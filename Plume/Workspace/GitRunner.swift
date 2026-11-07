@@ -23,8 +23,6 @@ nonisolated struct GitError: LocalizedError {
 /// serial `GitService`.
 nonisolated enum GitRunner {
     @discardableResult
-    /// A `timeout` SIGKILLs `git` itself, so it bounds only commands that
-    /// spawn no children holding its pipes.
     static func run(
         _ arguments: [String],
         in directory: String? = nil,
@@ -97,7 +95,10 @@ nonisolated enum GitRunner {
         let cancelTimeout = timeout.map { timeout in
             scheduler.schedule(after: timeout) { [processIdentifier = process.processIdentifier] in
                 timedOut.withLock { $0 = true }
-                kill(processIdentifier, SIGKILL)
+                // A git shim can leave its child holding both pipes open.
+                if kill(-processIdentifier, SIGKILL) == -1 {
+                    kill(processIdentifier, SIGKILL)
+                }
             }
         }
         defer { cancelTimeout?() }
