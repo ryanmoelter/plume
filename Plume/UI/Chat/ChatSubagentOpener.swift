@@ -8,11 +8,16 @@ struct ChatSubagentOpener {
     let tabID: UUID
     let subagents: () -> [SubagentTranscript]
     let open: (SubagentTranscript) -> Void
+    var workflowRuns: () -> [String: WorkflowRun] = { [:] }
 
     /// Reads the store's observable state, so a row calling this from `body`
     /// redraws as the subagent's status changes.
     func subagent(forToolUseID toolUseID: String) -> SubagentTranscript? {
         Self.subagent(forToolUseID: toolUseID, in: subagents())
+    }
+
+    func workflowRun(forRunID runID: String) -> WorkflowRun? {
+        workflowRuns()[runID]
     }
 
     nonisolated static func subagent(forToolUseID toolUseID: String, in subagents: [SubagentTranscript]) -> SubagentTranscript? {

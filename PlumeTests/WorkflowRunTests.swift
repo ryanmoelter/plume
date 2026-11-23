@@ -1,0 +1,271 @@
+import Foundation
+import Testing
+@testable import Plume
+
+/// A `Workflow` run read from the files Claude Code 2.1.325 writes beside a
+/// session: the launch on the call, the script's `meta`, the journal, the run
+/// record, and the agents grouped by phase. The fixture is a trimmed copy of a
+/// real two-phase, three-agent run.
+@MainActor
+struct WorkflowRunTests {
+    private static let script = """
+    export const meta = {
+      name: 'fixture-demo',
+      description: 'Tiny two-phase demo for a test fixture',
+      phases: [
+        { title: 'Survey', detail: 'two read-only haiku agents inspect README.md in parallel' },
+        { title: 'Summarize', detail: 'one agent combines their results into one sentence' },
+      ],
+    }
+
+    phase('Survey')
+    const [wordCount, fileList] = await parallel([
+      () => agent('Read README.md', {label: 'count-words', phase: 'Survey', model: 'haiku'}),
+      () => agent('Read README.md', {label: 'list-files', phase: 'Survey', model: 'haiku'}),
+    ])
+    """
+
+    private static let journal = """
+    {"type":"launched"}
+    {"type":"started","key":"v2:3c","agentId":"aa89","label":"count-words","phase":"Survey"}
+    {"type":"started","key":"v2:52","agentId":"af63","label":"list-files","phase":"Survey"}
+    {"type":"result","key":"v2:3c","agentId":"aa89","result":"5","toolsUsed":["Read"]}
+    {"type":"result","key":"v2:52","agentId":"af63","result":"none","toolsUsed":["Read"]}
+    {"type":"started","key":"v2:04","agentId":"a2ec","label":"summarize","phase":"Summarize"}
+
+    """
+
+    private static let record = """
+    {"runId":"wf_2ee2eca6-562","taskId":"wij583rwd","agentCount":3,"summary":"Tiny two-phase demo for a test fixture",\
+    "workflowName":"fixture-demo","status":"completed",\
+    "phases":[{"title":"Survey","detail":"…"},{"title":"Summarize","detail":"…"}]}
+    """
+
+    private static let workflowToolUse = #"""
+    {"type":"assistant","uuid":"a1","isSidechain":false,"message":{"role":"assistant","id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"Workflow","input":{"script":"export const meta = {\n  name: 'fixture-demo',\n  description: 'Tiny',\n}\n"}}]}}
+    """#
+
+    private static let workflowResult = #"""
+    {"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"Workflow launched in background. Task ID: wij583rwd\nRun ID: wf_2ee2eca6-562","is_error":false}]},"toolUseResult":{"status":"async_launched","taskId":"wij583rwd","taskType":"local_workflow","workflowName":"fixture-demo","runId":"wf_2ee2eca6-562","summary":"Tiny two-phase demo for a test fixture","transcriptDir":"/s/subagents/workflows/wf_2ee2eca6-562","scriptPath":"/s/workflows/scripts/fixture-demo-wf_2ee2eca6-562.js"}}
+    """#
+
+    private static func agentTranscript(_ id: String, finished: Bool) -> String {
+        let user = #"{"type":"user","uuid":"u-\#(id)","isSidechain":true,"agentId":"\#(id)","message":{"role":"user","content":"Go"}}"#
+        let assistant = #"{"type":"assistant","uuid":"a-\#(id)","isSidechain":true,"agentId":"\#(id)","message":{"role":"assistant","id":"m-\#(id)","content":[{"type":"text","text":"Reading"}],"stop_reason":"\#(finished ? "end_turn" : "tool_use")"}}"#
+        return user + "\n" + assistant + "\n"
+    }
+
+    private static func meta(label: String, phase: String) -> String {
+        #"{"agentType":"workflow-subagent","isBuiltIn":true,"description":"\#(label)","workflowPhase":"\#(phase)","model":"haiku"}"#
+    }
+
+    private func write(_ text: String, to path: String) {
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// A session transcript with the run's files beside it, all but the run
+    /// record unless `finished`.
+    private func makeSession(finished: Bool) -> (root: URL, transcriptPath: String) {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let transcriptPath = root.appending(path: "session.jsonl").path
+        let session = root.appending(path: "session").path
+        let run = session + "/subagents/workflows/wf_2ee2eca6-562"
+        write(Self.workflowToolUse + "\n" + Self.workflowResult + "\n", to: transcriptPath)
+        write(Self.journal, to: run + "/journal.jsonl")
+        for (id, label, phase) in [("aa89", "count-words", "Survey"), ("af63", "list-files", "Survey"), ("a2ec", "summarize", "Summarize")] {
+            write(Self.agentTranscript(id, finished: id != "a2ec"), to: run + "/agent-\(id).jsonl")
+            write(Self.meta(label: label, phase: phase), to: run + "/agent-\(id).meta.json")
+        }
+        write(Self.script, to: session + "/workflows/scripts/fixture-demo-wf_2ee2eca6-562.js")
+        if finished { write(Self.record, to: session + "/workflows/wf_2ee2eca6-562.json") }
+        return (root, transcriptPath)
+    }
+
+    private func readRun(transcriptPath: String, notification: SubagentParentSignal? = nil) -> WorkflowRun? {
+        let launch = WorkflowLaunch(runID: "wf_2ee2eca6-562", taskID: "wij583rwd")
+        guard let located = WorkflowRunReader.locate(launch, transcriptPath: transcriptPath) else { return nil }
+        var cache = SubagentTranscriptCache()
+        return WorkflowRunReader.read(
+            located,
+            transcriptPath: transcriptPath,
+            notification: notification,
+            transcript: { cache.transcript(atPath: $0) },
+            descriptor: { cache.descriptor(forSubagentPath: $0) }
+        )
+    }
+
+    // MARK: Launch
+
+    @Test func aWorkflowCallCarriesTheRunItsResultLaunched() throws {
+        let transcript = TranscriptParser.parse(Data((Self.workflowToolUse + "\n" + Self.workflowResult).utf8))
+        guard case .toolCall(let call) = try #require(transcript.messages.first?.blocks.first) else {
+            Issue.record("expected a tool call")
+            return
+        }
+        #expect(call.workflowLaunch == WorkflowLaunch(
+            runID: "wf_2ee2eca6-562",
+            taskID: "wij583rwd",
+            name: "fixture-demo",
+            summary: "Tiny two-phase demo for a test fixture"
+        ))
+        #expect(call.summary == ToolCallSummary(name: "Workflow", detail: "fixture-demo", detailStyle: .prose))
+        #expect(WorkflowLaunch.all(in: transcript.messages).map(\.runID) == ["wf_2ee2eca6-562"])
+    }
+
+    @Test func anAgentResultIsNotAWorkflowLaunch() {
+        let line = #"{"type":"user","uuid":"u1","toolUseResult":{"status":"completed","agentId":"a1"}}"#
+        let entry = Array(TranscriptParser.decodedEntries(in: Data(line.utf8))).first
+        #expect(entry?.toolUseResult?.agentID == "a1")
+        #expect(entry?.toolUseResult?.workflowLaunch == nil)
+    }
+
+    @Test func theSummaryNamesTheWorkflowHoweverTheCallNamesIt() {
+        let byName = ToolCallSummary(name: "Workflow", input: ["name": .string("review-pr")])
+        let byPath = ToolCallSummary(name: "Workflow", input: [
+            "scriptPath": .string("/s/workflows/scripts/fixture-demo-wf_2ee2eca6-562.js"),
+        ])
+        let byOwnScript = ToolCallSummary(name: "Workflow", input: ["scriptPath": .string("/tmp/audit.js")])
+        #expect(byName.detail == "review-pr")
+        #expect(byPath.detail == "fixture-demo")
+        #expect(byOwnScript.detail == "audit")
+        #expect(ToolCallSummary(name: "Workflow", input: [:]).detail == nil)
+    }
+
+    // MARK: Files
+
+    @Test func theScriptMetaGivesNameDescriptionAndPhaseOrder() {
+        let meta = WorkflowScriptMeta(script: Self.script)
+        #expect(meta?.name == "fixture-demo")
+        #expect(meta?.description == "Tiny two-phase demo for a test fixture")
+        #expect(meta?.phaseTitles == ["Survey", "Summarize"])
+    }
+
+    @Test func aScriptWithNoMetaReadsAsNothing() {
+        #expect(WorkflowScriptMeta(script: "phase('A')\nawait agent('x')") == nil)
+        #expect(WorkflowScriptMeta(script: "export const meta = { name: 'broken'") == nil)
+    }
+
+    @Test func theJournalListsStartsInOrderAndCountsResults() {
+        let journal = WorkflowJournal(data: Data((Self.journal + "not json\n").utf8))
+        #expect(journal.started.map(\.id) == ["aa89", "af63", "a2ec"])
+        #expect(journal.started.map(\.label) == ["count-words", "list-files", "summarize"])
+        #expect(journal.started.map(\.phase) == ["Survey", "Survey", "Summarize"])
+        #expect(journal.finished == ["aa89", "af63"])
+    }
+
+    @Test func theRunRecordDecodes() {
+        let record = WorkflowRunRecord.decode(Data(Self.record.utf8))
+        #expect(record?.status == "completed")
+        #expect(record?.agentCount == 3)
+        #expect(record?.phases?.compactMap(\.title) == ["Survey", "Summarize"])
+        #expect(WorkflowRunRecord.decode(Data("[]".utf8)) == nil)
+    }
+
+    // MARK: Grouping and status
+
+    private func agent(_ id: String) -> SubagentTranscript {
+        SubagentTranscript(id: id, transcript: Transcript(), modifiedAt: nil)
+    }
+
+    @Test func phasesFollowTheGivenOrderThenFirstAppearance() {
+        let phases = WorkflowRun.grouping(
+            [(agent("1"), "Build"), (agent("2"), nil), (agent("3"), "Survey"), (agent("4"), "Build")],
+            order: ["Survey", "Unused", "Build"]
+        )
+        #expect(phases.map(\.title) == ["Survey", "Build", nil])
+        #expect(phases.map { $0.agents.map(\.id) } == [["3"], ["1", "4"], ["2"]])
+    }
+
+    @Test func theNotificationOutranksTheRecord() {
+        #expect(WorkflowRun.status(notification: nil, recordStatus: nil) == .working)
+        #expect(WorkflowRun.status(notification: .launched, recordStatus: nil) == .working)
+        #expect(WorkflowRun.status(notification: nil, recordStatus: "completed") == .done)
+        #expect(WorkflowRun.status(notification: nil, recordStatus: "failed") == .error)
+        #expect(WorkflowRun.status(notification: .failed, recordStatus: "completed") == .error)
+        #expect(WorkflowRun.status(notification: .stopped, recordStatus: nil) == .interrupted)
+    }
+
+    // MARK: Reading a run
+
+    @Test func aRunningRunGroupsItsAgentsAndCountsTheFinishedOnes() throws {
+        let session = makeSession(finished: false)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+
+        let run = try #require(readRun(transcriptPath: session.transcriptPath))
+        #expect(run.status == .working)
+        #expect(run.title == "fixture-demo")
+        #expect(run.description == "Tiny two-phase demo for a test fixture")
+        #expect(run.countText == "2/3")
+        #expect(run.phases.map(\.title) == ["Survey", "Summarize"])
+        #expect(run.agents.map(\.title) == ["count-words", "list-files", "summarize"])
+        #expect(run.agents.map(\.status) == [.done, .done, .working])
+        #expect(run.agents.first?.descriptor?.agentType == nil)
+    }
+
+    @Test func aFinishedRunStopsAnAgentThatNeverReported() throws {
+        let session = makeSession(finished: true)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+
+        let run = try #require(readRun(transcriptPath: session.transcriptPath, notification: .completed))
+        #expect(run.status == .done)
+        #expect(run.totalCount == 3)
+        #expect(run.agents.last?.status == .interrupted)
+    }
+
+    @Test func aRunWithNoDirectoryReadsAsNothing() {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        write(Self.workflowToolUse, to: root.appending(path: "session.jsonl").path)
+
+        #expect(readRun(transcriptPath: root.appending(path: "session.jsonl").path) == nil)
+        #expect(WorkflowRunReader.locate(WorkflowLaunch(runID: "../x"), transcriptPath: "/s/session.jsonl") == nil)
+    }
+
+    @Test func theStoreKeepsWorkflowAgentsOutOfTheSubagentList() async {
+        let session = makeSession(finished: false)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+        let store = TranscriptStore(debounce: .milliseconds(10), isTabLive: { _ in true })
+        let tab = UUID()
+        defer { store.stopWatching(tabID: tab) }
+
+        store.watch(tabID: tab, transcriptPath: session.transcriptPath)
+        await waitUntil(store) { store.transcript(forTab: tab) != nil }
+
+        #expect(store.subagents(forTab: tab).isEmpty)
+        #expect(store.workflowRuns(forTab: tab)["wf_2ee2eca6-562"]?.agents.count == 3)
+    }
+
+    private func waitUntil(_ store: TranscriptStore, _ condition: @escaping () -> Bool) async {
+        guard !condition() else { return }
+        await withCheckedContinuation { continuation in
+            var resumed = false
+            store.didRead = { _ in
+                guard !resumed, condition() else { return }
+                resumed = true
+                continuation.resume()
+            }
+        }
+        store.didRead = nil
+    }
+
+    // MARK: Home
+
+    @Test func aWorkflowChipCountsItsFinishedAgents() {
+        let run = WorkflowRun(
+            id: "wf_1", taskID: "wij583rwd", name: "fixture-demo", description: nil,
+            status: .working, phases: [], finishedCount: 2, totalCount: 3
+        )
+        let items = HomeSideWork.items(
+            subagents: [],
+            hasSettled: { _ in false },
+            backgroundTasks: [
+                BackgroundTaskTracker.Entry(id: "wij583rwd", kind: .workflow, startedAt: Date(), expiresAt: nil),
+                BackgroundTaskTracker.Entry(id: "other", kind: .workflow, description: "lint", startedAt: Date(), expiresAt: nil),
+            ],
+            workflowRuns: [run]
+        )
+        #expect(items.map(\.detail) == ["fixture-demo · 2/3", "lint"])
+    }
+}

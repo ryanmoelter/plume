@@ -458,6 +458,11 @@ enum AccessibilityID {
     static let subagentClearOverride = "subagent-clear-override"
     static let subagentTranscriptClose = "subagent-transcript-close"
 
+    // MARK: Workflow runs
+
+    static let workflowRunToggle = "workflow-run-toggle"
+    static let workflowAgentRow = "workflow-agent-row"
+
     // MARK: Sidebar
 
     static let sidebarResizeHandle = "sidebar-resize-handle"

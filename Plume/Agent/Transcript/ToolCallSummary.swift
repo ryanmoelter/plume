@@ -76,12 +76,27 @@ nonisolated struct ToolCallSummary: Equatable {
         case SentUserFiles.toolName:
             guard let sent = SentUserFiles(name: name, input: input) else { return nil }
             return (sent.caption ?? sent.files.map(\.lastPathComponent).joined(separator: ", "), .prose)
+        case "Workflow":
+            return workflowName(input: input).map { ($0, .prose) }
         case "WebFetch":
             guard let urlString = input["url"]?.stringValue else { return nil }
             return (URL(string: urlString)?.host ?? urlString, .code)
         default:
             return nil
         }
+    }
+
+    /// A call names its workflow directly, inside the script it sends, or
+    /// through the file a run saved its script to, `<name>-<runId>.js`.
+    private static func workflowName(input: [String: JSONValue]) -> String? {
+        if let name = input["name"]?.stringValue, !name.isEmpty { return name }
+        if let script = input["script"]?.stringValue, let name = WorkflowScriptMeta(script: script)?.name {
+            return name
+        }
+        guard let path = input["scriptPath"]?.stringValue else { return nil }
+        let stem = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        guard let runSuffix = stem.range(of: "-wf_", options: .backwards) else { return stem.isEmpty ? nil : stem }
+        return String(stem[..<runSuffix.lowerBound])
     }
 
     private static func elide(_ text: String) -> String {

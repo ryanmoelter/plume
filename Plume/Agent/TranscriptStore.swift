@@ -45,6 +45,9 @@ final class TranscriptStore {
 
     private(set) var transcripts: [UUID: Transcript] = [:]
     private(set) var subagentTranscripts: [UUID: [SubagentTranscript]] = [:]
+    /// Each tab's `Workflow` runs by run id. Their agents are listed here and
+    /// never in `subagentTranscripts`, so they appear only under their run.
+    private(set) var workflowRuns: [UUID: [String: WorkflowRun]] = [:]
 
     private var watchers: [UUID: FileWatcher] = [:]
     /// One watcher per subagent transcript, keyed by tab then by file path.
@@ -223,6 +226,7 @@ final class TranscriptStore {
         transcripts.removeValue(forKey: tabID)
         reportedLatestMessageIDs.removeValue(forKey: tabID)
         subagentTranscripts.removeValue(forKey: tabID)
+        workflowRuns.removeValue(forKey: tabID)
         // A new session file, or a closed tab, so no finish recorded for the
         // old one should decide whether a subagent of the new one lingers.
         completionTracker.forget(tabID: tabID)
@@ -270,6 +274,7 @@ final class TranscriptStore {
             statusEngine.setSubagentActivity(tabID: tabID, working: false)
         }
         subagentTranscripts.removeAll()
+        workflowRuns.removeAll()
         backgroundTasks.reset()
     }
 
@@ -381,6 +386,11 @@ final class TranscriptStore {
         subagentTranscripts[tabID] ?? []
     }
 
+    /// The tab's `Workflow` runs by run id, from the same cache as `subagents`.
+    func workflowRuns(forTab tabID: UUID) -> [String: WorkflowRun] {
+        workflowRuns[tabID] ?? [:]
+    }
+
     /// Parses every subagent transcript for a session, describing and scoring
     /// each against the parent's parse. `cache` keeps each file's parse, so
     /// only the files that changed since the last read are parsed again.
@@ -392,12 +402,18 @@ final class TranscriptStore {
         transcriptPath: String,
         parent: ParentParse,
         cache: inout SubagentTranscriptCache
-    ) -> (subagents: [SubagentTranscript], evidence: [LinearEvidence], intact: Bool) {
+    ) -> SubagentRead {
         let listed = SessionJSONLReader.listedSubagentTranscriptPaths(forTranscriptPath: transcriptPath)
-        cache.beginRead(paths: listed)
+        let located = listed == nil ? [] : WorkflowLaunch.all(in: parent.transcript.messages).compactMap {
+            WorkflowRunReader.locate($0, transcriptPath: transcriptPath)
+        }
+        cache.beginRead(paths: listed.map { $0 + located.flatMap(\.agentPaths) })
         defer { cache.endRead() }
-        guard let paths = listed else { return ([], [], false) }
-        guard !paths.isEmpty else { return ([], [], true) }
+        guard let paths = listed else { return SubagentRead(intact: false) }
+        let workflows = readWorkflowRuns(located, transcriptPath: transcriptPath, parent: parent, cache: &cache)
+        guard !paths.isEmpty else {
+            return SubagentRead(intact: true, workflowRuns: workflows.runs, workflowWatchPaths: workflows.watchPaths)
+        }
 
         var subagents: [SubagentTranscript] = []
         var evidence: [LinearEvidence] = []
@@ -427,7 +443,48 @@ final class TranscriptStore {
                 subagent: LinearSubagentRef(id: id, label: subagent.title)
             )
         }
-        return (subagents, evidence, subagents.count == paths.count)
+        return SubagentRead(
+            subagents: subagents,
+            evidence: evidence,
+            intact: subagents.count == paths.count,
+            workflowRuns: workflows.runs,
+            workflowWatchPaths: workflows.watchPaths
+        )
+    }
+
+    private nonisolated struct SubagentRead: Sendable {
+        var subagents: [SubagentTranscript] = []
+        var evidence: [LinearEvidence] = []
+        /// Whether `subagents/` was there and every file it listed was read.
+        var intact: Bool
+        var workflowRuns: [String: WorkflowRun] = [:]
+        /// The journals and agent files of runs still going.
+        var workflowWatchPaths: [String] = []
+    }
+
+    private nonisolated static func readWorkflowRuns(
+        _ located: [WorkflowRunReader.Located],
+        transcriptPath: String,
+        parent: ParentParse,
+        cache: inout SubagentTranscriptCache
+    ) -> (runs: [String: WorkflowRun], watchPaths: [String]) {
+        var runs: [String: WorkflowRun] = [:]
+        var watchPaths: [String] = []
+        for run in located {
+            let read = WorkflowRunReader.read(
+                run,
+                transcriptPath: transcriptPath,
+                notification: run.launch.taskID.flatMap(parent.spawnResults.signal(forAgentID:)),
+                transcript: { cache.transcript(atPath: $0) },
+                descriptor: { cache.descriptor(forSubagentPath: $0) }
+            )
+            runs[read.id] = read
+            if read.status == .working {
+                watchPaths.append(WorkflowRunReader.journalPath(runDirectory: run.directory))
+                watchPaths += run.agentPaths
+            }
+        }
+        return (runs, watchPaths)
     }
 
     nonisolated enum ParentReadPath: Sendable, Equatable {
@@ -568,6 +625,8 @@ final class TranscriptStore {
         let subagentsIntact: Bool
         let subagentEvidence: [LinearEvidence]
         let subagentCache: SubagentTranscriptCache
+        let workflowRuns: [String: WorkflowRun]
+        let workflowWatchPaths: [String]
         let parentPath: ParentReadPath
         var reusedParent: Bool { parentPath == .reused }
     }
@@ -670,7 +729,7 @@ final class TranscriptStore {
             let parentPath = reusable != nil ? ParentReadPath.reused : parentParse?.path ?? .full
             let parsed = parentParse.map { parent in
                 var subagentCache = subagentCache
-                let (subagents, evidence, intact) = timings.time(\.subagents) {
+                let read = timings.time(\.subagents) {
                     Self.readSubagents(transcriptPath: path, parent: parent, cache: &subagentCache)
                 }
                 timings.log(
@@ -681,10 +740,12 @@ final class TranscriptStore {
                 )
                 return ParsedRead(
                     parent: parent,
-                    subagents: subagents,
-                    subagentsIntact: intact,
-                    subagentEvidence: evidence,
+                    subagents: read.subagents,
+                    subagentsIntact: read.intact,
+                    subagentEvidence: read.evidence,
                     subagentCache: subagentCache,
+                    workflowRuns: read.workflowRuns,
+                    workflowWatchPaths: read.workflowWatchPaths,
                     parentPath: parentPath
                 )
             }
@@ -734,6 +795,10 @@ final class TranscriptStore {
                     )
                     self.subagentTranscripts[tabID] = self.settled(merge.subagents, tabID: tabID)
                     self.subagentLinearEvidence[tabID] = merge.evidence
+                    // A directory mid-move lists nothing, so the runs last read stay up.
+                    if parsed.subagentsIntact || !parsed.workflowRuns.isEmpty {
+                        self.workflowRuns[tabID] = self.settled(parsed.workflowRuns, tabID: tabID)
+                    }
                     if merge.carried.isEmpty {
                         self.carriedSubagentIDs.removeValue(forKey: tabID)
                         self.stopAwaitingSubagents(tabID: tabID)
@@ -755,7 +820,11 @@ final class TranscriptStore {
                     self.linearActivity.replaceMentions(tabID: tabID, identifiers: parsed.parent.references.linearIdentifiers)
                     self.linkedPullRequests.replace(tabID: tabID, references: parsed.parent.references.pullRequests)
                     self.referenceCaches[tabID] = parsed.parent.referenceCache
-                    self.syncSubagentWatchers(tabID: tabID, transcriptPath: path)
+                    self.syncSubagentWatchers(
+                        tabID: tabID,
+                        transcriptPath: path,
+                        workflowPaths: parsed.workflowWatchPaths
+                    )
                 }
             }
         }
@@ -799,6 +868,22 @@ final class TranscriptStore {
         statusOverrides.applying(settlingDormant(subagents, tabID: tabID), tabID: tabID)
     }
 
+    /// A run left working on a tab with nothing behind it reads as
+    /// interrupted, as its agents do.
+    private func settled(_ runs: [String: WorkflowRun], tabID: UUID) -> [String: WorkflowRun] {
+        let isDormant = statusEngine.isDormant(tabID: tabID) || !isTabLive(tabID)
+        return runs.mapValues { run in
+            var settled = run
+            if isDormant, settled.status == .working { settled.status = .interrupted }
+            settled.phases = run.phases.map { phase in
+                var phase = phase
+                phase.agents = self.settled(phase.agents, tabID: tabID)
+                return phase
+            }
+            return settled
+        }
+    }
+
     /// Records a status the user set by hand on a subagent row, and republishes
     /// the tab's rows so the change lands without waiting for a file write.
     func setOverride(
@@ -807,6 +892,17 @@ final class TranscriptStore {
         subagentID: String
     ) {
         statusOverrides.set(override, tabID: tabID, subagentID: subagentID)
+        if let runs = workflowRuns[tabID] {
+            workflowRuns[tabID] = runs.mapValues { run in
+                var run = run
+                run.phases = run.phases.map { phase in
+                    var phase = phase
+                    phase.agents = settled(Self.rederived(phase.agents), tabID: tabID)
+                    return phase
+                }
+                return run
+            }
+        }
         guard let subagents = subagentTranscripts[tabID] else { return }
         subagentTranscripts[tabID] = settled(Self.rederived(subagents), tabID: tabID)
         publishSubagentActivity(tabID: tabID, subagents: subagentTranscripts[tabID] ?? [])
@@ -868,8 +964,9 @@ final class TranscriptStore {
     /// The set is reconciled after each read rather than on a timer, because a
     /// new subagent's file appearing is itself preceded by a parent write —
     /// the spawning tool call.
-    private func syncSubagentWatchers(tabID: UUID, transcriptPath: String) {
+    private func syncSubagentWatchers(tabID: UUID, transcriptPath: String, workflowPaths: [String]) {
         let paths = Set(SessionJSONLReader.subagentTranscriptPaths(forTranscriptPath: transcriptPath))
+            .union(workflowPaths)
         var watchers = subagentWatchers[tabID] ?? [:]
 
         for (path, watcher) in watchers where !paths.contains(path) {

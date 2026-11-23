@@ -297,9 +297,12 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
     /// Set on a `TaskOutput` result, which reports the agent's state when the
     /// parent blocked on it. The CLI writes no notification for that finish.
     let task: TranscriptTaskOutput?
+    /// Set on a `Workflow` call's result.
+    let workflowLaunch: WorkflowLaunch?
 
     private enum CodingKeys: String, CodingKey {
         case agentId, status, resumedAgentId, task
+        case runId, taskId, workflowName, summary
     }
 
     init(from decoder: Decoder) throws {
@@ -308,6 +311,14 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
         status = try? container.decodeIfPresent(String.self, forKey: .status)
         resumedAgentID = try? container.decodeIfPresent(String.self, forKey: .resumedAgentId)
         task = try? container.decodeIfPresent(TranscriptTaskOutput.self, forKey: .task)
+        workflowLaunch = (try? container.decodeIfPresent(String.self, forKey: .runId)).flatMap { runID in
+            WorkflowLaunch(
+                runID: runID,
+                taskID: try? container.decodeIfPresent(String.self, forKey: .taskId),
+                name: try? container.decodeIfPresent(String.self, forKey: .workflowName),
+                summary: try? container.decodeIfPresent(String.self, forKey: .summary)
+            )
+        }
     }
 }
 

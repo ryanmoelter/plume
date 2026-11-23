@@ -181,7 +181,13 @@ struct ChatTabView: View, ThemedView {
                 case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
                 }
             },
-            open: { openSubagentID = $0.id }
+            open: { openSubagentID = $0.id },
+            workflowRuns: {
+                switch tab.provider {
+                case .claudeCode: TranscriptStore.shared.workflowRuns(forTab: tab.id)
+                case .codex: [:]
+                }
+            }
         )
     }
 
@@ -209,7 +215,10 @@ struct ChatTabView: View, ThemedView {
 
     private var openSubagent: SubagentTranscript? {
         guard let openSubagentID else { return nil }
-        return subagents.first { $0.id == openSubagentID }
+        if let subagent = subagents.first(where: { $0.id == openSubagentID }) { return subagent }
+        guard tab.provider == .claudeCode else { return nil }
+        return TranscriptStore.shared.workflowRuns(forTab: tab.id).values
+            .lazy.flatMap(\.agents).first { $0.id == openSubagentID }
     }
 
     /// The transcript's own `cwd` follows the agent, including through

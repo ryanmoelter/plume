@@ -347,6 +347,19 @@ Every event also carries `uuid` and `session_id`. What the run showed:
 
 A background `Agent` appears in the list as `local_agent`, before the `result` of the turn that launched it. Measured on **2.1.296** with Plume's flags: the list named the agent 1.0 s before the `result`, and the subagent's first envelope came 1.3 s *after* it. The transcript scan cannot be relied on to see the subagent by then, so `HeadlessSession` reports the list's subagents to `StatusEngine.setLiveSubagentActivity`, and a turn ending with one listed reads `waitingOnSubagents` rather than `awaitingReply`. When the subagent finishes, the list drops it 0.06 s before the woken turn's `status` `requesting`. The session holds that drop for a short grace between turns, so the gap never reads as a finished turn.
 
+## Workflow runs on disk
+
+A `Workflow` call launches a run in the background. Its files sit beside the session transcript, in a layout nothing documents. This is how it looked on **2.1.325**, from a two-phase, three-agent run:
+
+- **The call's line names the run.** The tool_result text says `Workflow launched in background. Task ID: wij583rwd …`, and the line's structured `toolUseResult` carries `{"status":"async_launched","taskId":"wij583rwd","taskType":"local_workflow","workflowName":"fixture-demo","runId":"wf_2ee2eca6-562","summary":"…","transcriptDir":"…","scriptPath":"…"}`. The call's own `input` carries `script`, `scriptPath` or `name`.
+- **`<session>/subagents/workflows/<runId>/`** holds an `agent-<id>.jsonl` and an `agent-<id>.meta.json` per agent. The sidecar's `agentType` is always `workflow-subagent`, `description` is the agent's label, and `workflowPhase` its phase.
+- **`journal.jsonl` in the same directory is the live record.** It holds `{"type":"launched"}`, then `{"type":"started","agentId","label","phase","key"}` as each agent starts and `{"type":"result","agentId","result",…}` as each returns.
+- **`<session>/workflows/<runId>.json` appears when the run ends.** It holds `status` (`completed`), `workflowName`, `summary`, `taskId`, `agentCount`, `phases` (`[{title, detail}]`) and a `workflowProgress` per agent.
+- **`<session>/workflows/scripts/<name>-<runId>.js` is the script.** It opens with `export const meta = { name, description, phases: [{ title, detail }] }`.
+- **The end also reaches the parent** as a `<task-notification>` naming the run's `taskId`, with `<status>completed</status>`.
+
+`WorkflowRunReader` reads this layout, and `TranscriptStore` publishes each run apart from the tab's subagents. Phase order comes from the run record, then the script's `meta`, then the order the journal first names each phase. If a run's directory is missing, the reader shows nothing extra, and the call renders as a plain tool row.
+
 ## Other host-to-CLI control requests
 
 Read from the CLI's own dispatcher; `interrupt`, `set_permission_mode` and `set_model` were exercised, the rest are listed as available:
