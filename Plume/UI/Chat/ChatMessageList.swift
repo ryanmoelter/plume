@@ -283,7 +283,12 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
-                referenceTitle: { store.title(for: $0) }
+                teamKeys: LinearStore.shared.teamKeys,
+                referenceTitle: { store.title(for: $0) },
+                linearIssueURL: { identifier in
+                    guard case .linear(let issue) = store.detail(for: .linear(identifier: identifier)) else { return nil }
+                    return URL(string: issue.url)
+                }
             )
         }
         var rebuilt = split(status)

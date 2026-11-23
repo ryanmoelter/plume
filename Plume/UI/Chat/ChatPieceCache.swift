@@ -40,6 +40,7 @@ final class ChatPieceCache {
         let dimensions: Dimensions
         let referenceRevision: Int
         let linkBase: URL?
+        let teamKeys: Set<String>
     }
 
     /// One markdown source a message drew, parsed, with its chips written in.
@@ -147,7 +148,9 @@ final class ChatPieceCache {
         dimensions: Dimensions,
         referenceRevision: Int = 0,
         linkBase: URL? = nil,
-        referenceTitle: @escaping (ReferenceTarget) -> String? = { _ in nil }
+        teamKeys: Set<String> = [],
+        referenceTitle: @escaping (ReferenceTarget) -> String? = { _ in nil },
+        linearIssueURL: @escaping (String) -> URL? = { _ in nil }
     ) -> [ChatPiece] {
         let inputs = Inputs(
             messages: messages,
@@ -156,7 +159,8 @@ final class ChatPieceCache {
             expandedAgentMessages: expandedAgentMessages,
             dimensions: dimensions,
             referenceRevision: referenceRevision,
-            linkBase: linkBase
+            linkBase: linkBase,
+            teamKeys: teamKeys
         )
         if let lastBuild, lastBuild.inputs == inputs {
             #if DEBUG
@@ -172,11 +176,13 @@ final class ChatPieceCache {
             previous: entries,
             sources: sources,
             linkBase: linkBase,
-            targetsReusable: lastBuild.map { $0.inputs.linkBase == linkBase } ?? true,
+            teamKeys: teamKeys,
+            targetsReusable: lastBuild.map { $0.inputs.linkBase == linkBase && $0.inputs.teamKeys == teamKeys } ?? true,
             titlesReusable: lastBuild?.inputs.referenceRevision == referenceRevision
                 && self.artifactTitles == artifactTitles,
             artifactTitles: artifactTitles,
-            referenceTitle: referenceTitle
+            referenceTitle: referenceTitle,
+            linearIssueURL: linearIssueURL
         )
         let pieces = ChatPieceSplitter.pieces(
             for: messages,
@@ -204,6 +210,7 @@ final class ChatPieceCache {
         private let previous: [String: MessageEntry]
         private let sources: SourceTable
         private let linkBase: URL?
+        private let teamKeys: Set<String>
         /// False when the link base changed, which reclassifies every link.
         private let targetsReusable: Bool
         /// False when a reference title or an artifact's title may have
@@ -211,6 +218,7 @@ final class ChatPieceCache {
         private let titlesReusable: Bool
         private let artifactTitles: ArtifactChipTitles
         private let referenceTitle: (ReferenceTarget) -> String?
+        private let linearIssueURL: (String) -> URL?
 
         private(set) var entries: [String: MessageEntry] = [:]
         private(set) var foundTargets = Set<ReferenceTarget>()
@@ -224,18 +232,22 @@ final class ChatPieceCache {
             previous: [String: MessageEntry],
             sources: SourceTable,
             linkBase: URL?,
+            teamKeys: Set<String>,
             targetsReusable: Bool,
             titlesReusable: Bool,
             artifactTitles: ArtifactChipTitles,
-            referenceTitle: @escaping (ReferenceTarget) -> String?
+            referenceTitle: @escaping (ReferenceTarget) -> String?,
+            linearIssueURL: @escaping (String) -> URL?
         ) {
             self.previous = previous
             self.sources = sources
             self.linkBase = linkBase
+            self.teamKeys = teamKeys
             self.targetsReusable = targetsReusable
             self.titlesReusable = titlesReusable
             self.artifactTitles = artifactTitles
             self.referenceTitle = referenceTitle
+            self.linearIssueURL = linearIssueURL
             entries.reserveCapacity(previous.count + 1)
             if !targetsReusable {
                 sources.sources = sources.sources.mapValues { Source(blocks: $0.blocks) }
@@ -315,9 +327,9 @@ final class ChatPieceCache {
                 splitting[markdown] = source
                 sources.sources[markdown] = source
             }
-            guard markdown.contains("](") || markdown.contains("://") else { return source.output }
+            guard markdown.contains("](") || markdown.contains("://") || markdown.contains("-") else { return source.output }
 
-            let targets = source.targets ?? ChatPieceCache.targets(in: source.blocks, base: linkBase)
+            let targets = source.targets ?? ChatPieceCache.targets(in: source.blocks, base: linkBase, teamKeys: teamKeys)
             source.targets = targets
             foundTargets.formUnion(targets.compactMap { $0 })
             let titles = targets.map { $0.flatMap(chipTitle) }
@@ -332,14 +344,22 @@ final class ChatPieceCache {
             blocks.map { entry in
                 MarkdownBlock.Parsed(
                     block: entry.block.mappingInline { text in
-                        ReferenceChipText.rewrite(text) { destination, label in
-                            let target = ReferenceChipText.url(forDestination: destination)
-                                .flatMap { ReferenceTarget.classify($0, base: linkBase) }
-                            if case .artifact(let id) = target {
-                                return artifactTitles.title(forArtifact: id, label: label, destination: destination)
+                        ReferenceChipText.rewrite(
+                            text,
+                            title: { destination, label in
+                                let target = ReferenceChipText.url(forDestination: destination)
+                                    .flatMap { ReferenceTarget.classify($0, base: linkBase) }
+                                if case .artifact(let id) = target {
+                                    return artifactTitles.title(forArtifact: id, label: label, destination: destination)
+                                }
+                                return target.flatMap(chipTitle)
+                            },
+                            linearMention: { identifier in
+                                guard let title = chipTitle(.linear(identifier: identifier)),
+                                      let url = linearIssueURL(identifier) else { return nil }
+                                return (title, url)
                             }
-                            return target.flatMap(chipTitle)
-                        }
+                        )
                     },
                     source: entry.source
                 )
@@ -349,7 +369,7 @@ final class ChatPieceCache {
 
     /// Scanned per block, so a fence's backtick can't pair with an inline
     /// one after it and hide the links between them as code.
-    private static func targets(in blocks: [MarkdownBlock.Parsed], base: URL?) -> [ReferenceTarget?] {
+    private static func targets(in blocks: [MarkdownBlock.Parsed], base: URL?, teamKeys: Set<String>) -> [ReferenceTarget?] {
         blocks.flatMap { entry -> [ReferenceTarget?] in
             if case .codeBlock = entry.block { return [] }
             let ns = entry.source as NSString
@@ -361,7 +381,10 @@ final class ChatPieceCache {
                 ReferenceChipText.url(forDestination: ns.substring(with: link.url))
                     .flatMap { ReferenceTarget.classify($0, base: base) }
             }
-            return labeled + bare
+            let mentions = MarkdownHighlighter.bareLinearMentionRanges(in: entry.source)
+                .filter { teamKeys.contains(LinearIdentifier.teamKey(of: $0.identifier)) }
+                .map { ReferenceTarget.linear(identifier: $0.identifier) as ReferenceTarget? }
+            return labeled + bare + mentions
         }
     }
 }
