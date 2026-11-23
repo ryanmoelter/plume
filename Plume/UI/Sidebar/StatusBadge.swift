@@ -78,11 +78,12 @@ struct StatusBadge: View {
                     .emphasis(.secondary)
                     .transition(.symbolEffect)
             }
+        // A dot rather than the awaiting-reply symbol, which is too loud for a
+        // resting state; gray keeps it apart from the unread dot.
         case .awaitingReply:
             if showsRestingGlyph {
-                Image(systemName: StatusSymbol.awaitingReply.filled)
-                    .emphasis(.secondary)
-                    .transition(.symbolEffect)
+                StatusDot(fill: Emphasis.secondary.textHierarchy, scalesWithFont: true)
+                    .transition(.opacity)
             }
         case .working:
             WorkingEllipsis(color: ChatRole.activity(for: colorScheme))
@@ -124,11 +125,20 @@ struct StatusBadge: View {
 
 /// Marks a finished turn the user hasn't read.
 struct UnreadDot: View {
+    var scalesWithFont = false
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        StatusDot(fill: ChatRole.attention(for: colorScheme), scalesWithFont: scalesWithFont)
+    }
+}
+
+struct StatusDot<Fill: ShapeStyle>: View {
+    let fill: Fill
     /// Sizes the dot from a symbol, so it shrinks with the font and image scale
     /// as the status symbols do. The fraction makes the dot 8 pt at the task
     /// row's default font.
     var scalesWithFont = false
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         if scalesWithFont {
@@ -137,17 +147,15 @@ struct UnreadDot: View {
                 .overlay {
                     GeometryReader { proxy in
                         Circle()
-                            .fill(color)
+                            .fill(fill)
                             .frame(width: proxy.size.width * 0.53, height: proxy.size.height * 0.53)
                             .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                     }
                 }
         } else {
-            Circle().fill(color).frame(width: 8, height: 8)
+            Circle().fill(fill).frame(width: 8, height: 8)
         }
     }
-
-    private var color: Color { ChatRole.attention(for: colorScheme) }
 }
 
 /// How long the current stretch of work has been going, counting up.
