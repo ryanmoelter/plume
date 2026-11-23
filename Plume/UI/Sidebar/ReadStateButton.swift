@@ -43,7 +43,7 @@ private struct ReadStateItem {
             unreadTargets = []
         } else {
             let statuses = Dictionary(
-                tabIDs.map { ($0, StatusEngine.shared.status(forTab: $0)) },
+                tabIDs.map { ($0, StatusEngine.shared.agentStatus(forTab: $0)) },
                 uniquingKeysWith: { first, _ in first }
             )
             unreadTargets = UnreadStore.shared.tabsToMarkUnread(statuses)

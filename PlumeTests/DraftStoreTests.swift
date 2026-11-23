@@ -61,4 +61,95 @@ struct DraftStoreTests {
 
         #expect(!store.isCommandMode(forTab: tab))
     }
+
+    private func scratchFile() -> URL {
+        FileManager.default.temporaryDirectory
+            .appending(path: "DraftStoreTests-\(UUID().uuidString)")
+            .appending(path: "drafts.json")
+    }
+
+    @Test func aDraftAndCommandModeSurviveARelaunch() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (prose, command) = (UUID(), UUID())
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.setDraft("half a thought", forTab: prose)
+        store.setCommandMode(true, forTab: command)
+        store.setDraft("ls", forTab: command)
+        store.attach([ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")], toTab: prose)
+        await store.waitForWrites()
+
+        let relaunched = DraftStore(file: file)
+
+        #expect(relaunched.draft(forTab: prose) == "half a thought")
+        #expect(!relaunched.isCommandMode(forTab: prose))
+        #expect(relaunched.attachments(forTab: prose).isEmpty)
+        #expect(relaunched.draft(forTab: command) == "ls")
+        #expect(relaunched.isCommandMode(forTab: command))
+    }
+
+    @Test func forgettingATabRemovesItFromDisk() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (kept, closed) = (UUID(), UUID())
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.setDraft("kept", forTab: kept)
+        store.setDraft("closed", forTab: closed)
+        await store.waitForWrites()
+
+        store.forget(tabID: closed)
+        await store.waitForWrites()
+
+        let relaunched = DraftStore(file: file)
+        #expect(relaunched.draft(forTab: closed) == "")
+        #expect(relaunched.draft(forTab: kept) == "kept")
+    }
+
+    @Test func clearingEveryDraftRemovesTheFile() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let tab = UUID()
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.setDraft("typed", forTab: tab)
+        await store.waitForWrites()
+
+        store.setDraft("", forTab: tab)
+        await store.waitForWrites()
+
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func flushWritesAPendingDraftImmediately() {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let tab = UUID()
+        let store = DraftStore(file: file, writeDelay: .seconds(60))
+        store.setDraft("before quit", forTab: tab)
+
+        store.flush()
+
+        #expect(DraftStore(file: file).draft(forTab: tab) == "before quit")
+    }
+
+    /// A tab made this launch is not in the keep set yet, so pruning must
+    /// spare everything that did not come from the file.
+    @Test func pruningDropsOnlyRestoredDraftsOfGoneTabs() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (open, closed, new) = (UUID(), UUID(), UUID())
+        let earlier = DraftStore(file: file, writeDelay: .zero)
+        earlier.setDraft("open", forTab: open)
+        earlier.setDraft("closed", forTab: closed)
+        await earlier.waitForWrites()
+
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.setDraft("new", forTab: new)
+        store.pruneRestored(keeping: [open])
+        await store.waitForWrites()
+
+        #expect(store.draft(forTab: open) == "open")
+        #expect(store.draft(forTab: closed) == "")
+        #expect(store.draft(forTab: new) == "new")
+        #expect(DraftStore(file: file).draft(forTab: closed) == "")
+    }
 }

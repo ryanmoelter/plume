@@ -85,6 +85,10 @@ struct StatusBadge: View {
                 StatusDot(fill: Emphasis.secondary.textHierarchy, scalesWithFont: true)
                     .transition(.opacity)
             }
+        case .drafted:
+            Image(systemName: StatusSymbol.draft.filled)
+                .emphasis(.secondary)
+                .transition(.symbolEffect)
         case .working:
             WorkingEllipsis(color: ChatRole.activity(for: colorScheme))
         case .waitingOnSubagents:

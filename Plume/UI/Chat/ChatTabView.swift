@@ -399,7 +399,7 @@ struct ChatTabView: View, ThemedView {
     /// `working`: the conversation must not claim the main agent is still
     /// speaking.
     private var status: TaskStatus {
-        StatusEngine.shared.status(forTab: tab.id)
+        StatusEngine.shared.agentStatus(forTab: tab.id)
     }
 
     private var displayedContextUsedTokens: Int? {

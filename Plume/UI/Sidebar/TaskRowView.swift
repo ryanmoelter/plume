@@ -276,6 +276,7 @@ struct TaskRowView: View {
                     isUnread: isUnread,
                     glyphWidth: hasSeveralAgents ? Self.badgeColumnWidth : nil
                 )
+                .plumeID(AccessibilityID.taskStatusBadge, label: TitleStore.shared.displayTitle(for: task), value: status.rawValue)
             }
 
             ForEach(Array(lines.dropFirst(badgeLineCount)).filter { TaskRowDetails.isDrawn($0.element) }, id: \.offset) { index, line in

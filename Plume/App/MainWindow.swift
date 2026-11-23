@@ -513,5 +513,6 @@ struct MainWindow: View {
             }
         }
         UnreadPersistence().restore(tasks.flatMap(\.tabs))
+        DraftStore.shared.pruneRestored(keeping: Set(tasks.flatMap(\.tabs).map(\.id)))
     }
 }
