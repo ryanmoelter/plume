@@ -314,6 +314,16 @@ final class ChatPieceCache {
             return referenceTitle(target)
         }
 
+        /// A cheap check for the early-exit guard: the actual identifier
+        /// shape, not a bare hyphen, so an ordinary bullet or dash doesn't
+        /// defeat the fast path.
+        private func mayContainBareLinearMention(_ markdown: String) -> Bool {
+            let ns = markdown as NSString
+            return ConversationReferenceScanner.identifierPattern.firstMatch(
+                in: markdown, range: NSRange(location: 0, length: ns.length)
+            ) != nil
+        }
+
         func parse(_ markdown: String) -> [MarkdownBlock.Parsed] {
             if let source = splitting[markdown] { return source.output }
             var source: Source
@@ -327,7 +337,9 @@ final class ChatPieceCache {
                 splitting[markdown] = source
                 sources.sources[markdown] = source
             }
-            guard markdown.contains("](") || markdown.contains("://") || markdown.contains("-") else { return source.output }
+            guard markdown.contains("](") || markdown.contains("://") || mayContainBareLinearMention(markdown) else {
+                return source.output
+            }
 
             let targets = source.targets ?? ChatPieceCache.targets(in: source.blocks, base: linkBase, teamKeys: teamKeys)
             source.targets = targets
