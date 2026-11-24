@@ -98,6 +98,21 @@ struct ReferenceChipTextTests {
         #expect(rewrite(text, titles: [:]) == text)
     }
 
+    @Test func aBareLinearMentionWithAResolutionBecomesAChip() {
+        let url = URL(string: "https://linear.app/p/issue/PLUME-1")!
+        let rewritten = ReferenceChipText.rewrite(
+            "See PLUME-1 now.",
+            title: { _, _ in nil },
+            linearMention: { identifier in identifier == "PLUME-1" ? ("Add chips", url) : nil }
+        )
+        #expect(rewritten == "See [\(chip)Add chips](\(url.absoluteString)) now.")
+    }
+
+    @Test func aBareLinearMentionWithNoResolutionIsLeftAlone() {
+        let text = "See PLUME-1 now."
+        #expect(ReferenceChipText.rewrite(text, title: { _, _ in nil }) == text)
+    }
+
     @Test func imagesAndCodeAreLeftAlone() {
         let text = "![shot](a.png) and `[x](a.png)`"
         #expect(rewrite(text, titles: ["a.png": "Title"]) == text)

@@ -38,8 +38,13 @@ nonisolated enum ReferenceChipText {
     /// `text` with each link whose destination has a title given rewritten as
     /// a chip. `label` is the link's own label, nil for a bare URL. Images and
     /// links inside code are left alone, and so is every destination, byte
-    /// for byte.
-    static func rewrite(_ text: String, title: (_ destination: String, _ label: String?) -> String?) -> String {
+    /// for byte. `linearMention` turns a plain-text `PLUME-123` into a chip
+    /// too, as a synthesized link to the URL it returns.
+    static func rewrite(
+        _ text: String,
+        title: (_ destination: String, _ label: String?) -> String?,
+        linearMention: (_ identifier: String) -> (title: String, url: URL)? = { _ in nil }
+    ) -> String {
         let links = MarkdownHighlighter.linkRanges(in: text)
         let ns = text as NSString
         let rewritten = NSMutableString(string: text)
@@ -47,7 +52,8 @@ nonisolated enum ReferenceChipText {
             guard let title = title(ns.substring(with: link.destination), ns.substring(with: link.label)) else { continue }
             rewritten.replaceCharacters(in: link.label, with: chipLabel(title))
         }
-        return rewriteBareLinks(in: rewritten as String, title: title)
+        let afterLinks = rewriteBareLinks(in: rewritten as String, title: title)
+        return rewriteBareLinearMentions(in: afterLinks, linearMention: linearMention)
     }
 
     /// Each bare `https://…` with a title given becomes `[chip label](url)`.
@@ -60,6 +66,21 @@ nonisolated enum ReferenceChipText {
             let destination = ns.substring(with: link.url)
             guard let title = title(destination, nil) else { continue }
             rewritten.replaceCharacters(in: link.range, with: "[\(chipLabel(title))](\(destination))")
+        }
+        return rewritten as String
+    }
+
+    /// Each bare `PLUME-123` with a resolution given becomes `[chip label](url)`.
+    private static func rewriteBareLinearMentions(
+        in text: String,
+        linearMention: (_ identifier: String) -> (title: String, url: URL)?
+    ) -> String {
+        let mentions = MarkdownHighlighter.bareLinearMentionRanges(in: text)
+        guard !mentions.isEmpty else { return text }
+        let rewritten = NSMutableString(string: text)
+        for mention in mentions.reversed() {
+            guard let resolved = linearMention(mention.identifier) else { continue }
+            rewritten.replaceCharacters(in: mention.range, with: "[\(chipLabel(resolved.title))](\(resolved.url.absoluteString))")
         }
         return rewritten as String
     }
