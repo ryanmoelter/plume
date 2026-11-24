@@ -18,6 +18,7 @@ nonisolated enum StatusSymbol: CaseIterable {
     case error
     case awaitingReply
     case notStarted
+    case draft
     /// A session someone can drive from elsewhere.
     case remoteControl
     /// The agents working under a conversation.
@@ -38,6 +39,7 @@ nonisolated enum StatusSymbol: CaseIterable {
         case .error: "exclamationmark.triangle"
         case .awaitingReply: "arrow.uturn.backward"
         case .notStarted: "circle"
+        case .draft: "ellipsis.bubble"
         case .remoteControl: "antenna.radiowaves.left.and.right"
         case .subagents: "gearshape.2"
         case .backgroundTasks: "clock.arrow.circlepath"
@@ -49,11 +51,12 @@ nonisolated enum StatusSymbol: CaseIterable {
     /// Not every symbol has one — `arrow.uturn.backward`, the antenna and the
     /// clock arrow are strokes with nothing to fill — and naming a symbol that
     /// does not exist draws nothing at all, so those stand as themselves. A
-    /// filled `circle` would read as the unread dot, so it stays a stroke.
+    /// filled `circle` would read as the unread dot, so it stays a stroke. A
+    /// draft wants nothing from the user, so it stays unfilled too.
     /// `StatusSymbolTests` is what keeps this list honest.
     var filled: String {
         switch self {
-        case .awaitingReply, .notStarted, .remoteControl, .backgroundTasks: name
+        case .awaitingReply, .notStarted, .draft, .remoteControl, .backgroundTasks: name
         default: "\(name).fill"
         }
     }

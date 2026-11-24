@@ -26,6 +26,10 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// user, and calling that "done" would claim a decision only the user can
     /// make by archiving the task.
     case done
+    /// A resting tab whose composer holds an unsent message. Derived for
+    /// display by `StatusEngine.status(forTab:)` from `DraftStore`; no event
+    /// ever sets it.
+    case drafted
     case planApproval
     case questionAsked
     case permissionNeeded
@@ -50,6 +54,7 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         case .waitingOnSubagents: "Waiting on subagents"
         case .awaitingReply: "Awaiting reply"
         case .done: "Done"
+        case .drafted: "Unsent draft"
         case .planApproval: "Plan ready for review"
         case .questionAsked: "Asked a question"
         case .permissionNeeded: "Wants permission"
@@ -70,15 +75,16 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         case .notStarted: 0
         case .done: 1
         case .awaitingReply: 2
-        case .interrupted: 3
-        case .interruptedByRestart: 4
-        case .error: 5
-        case .waitingOnSubagents: 6
-        case .working: 7
-        case .needsTerminalInput: 8
-        case .permissionNeeded: 9
-        case .questionAsked: 10
-        case .planApproval: 11
+        case .drafted: 3
+        case .interrupted: 4
+        case .interruptedByRestart: 5
+        case .error: 6
+        case .waitingOnSubagents: 7
+        case .working: 8
+        case .needsTerminalInput: 9
+        case .permissionNeeded: 10
+        case .questionAsked: 11
+        case .planApproval: 12
         }
     }
 
@@ -87,7 +93,7 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         switch self {
         case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput:
             true
-        case .notStarted, .working, .waitingOnSubagents, .awaitingReply, .done, .interrupted,
+        case .notStarted, .working, .waitingOnSubagents, .awaitingReply, .done, .drafted, .interrupted,
              .interruptedByRestart, .error:
             false
         }
@@ -107,11 +113,13 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// - `working`, `waitingOnSubagents` and `awaitingReply` claimed a live
     ///   process and say nothing that outlives it, so they read as
     ///   `notStarted`.
+    /// - `drafted` reads as `notStarted` too: the draft is persisted on its
+    ///   own, and `StatusEngine` derives `drafted` from it again.
     var afterRelaunch: TaskStatus {
         switch self {
         case .interrupted, .interruptedByRestart, .error, .done: self
         case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput: .interruptedByRestart
-        case .notStarted, .working, .waitingOnSubagents, .awaitingReply: .notStarted
+        case .notStarted, .working, .waitingOnSubagents, .awaitingReply, .drafted: .notStarted
         }
     }
 

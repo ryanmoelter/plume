@@ -5,8 +5,8 @@ import SwiftUI
 ///
 /// Pure so the composition order and the suppression rules are testable
 /// without a view — `TaskRowDetails` is the same arrangement.
-nonisolated struct PullRequestGlyph: Equatable {
-    enum Tint: Equatable {
+nonisolated struct PullRequestGlyph: Hashable {
+    enum Tint: Hashable {
         case success
         case danger
         case attention
@@ -17,6 +17,12 @@ nonisolated struct PullRequestGlyph: Equatable {
         case neutral
     }
 
+    /// What the mark reports, unique within one chip or line, so a list of
+    /// marks keyed by it transitions only the mark whose own value changed.
+    enum Role: Hashable {
+        case number, status, conflict, draft, checks, review
+    }
+
     /// An SF Symbol name, or nil when the mark is literal text.
     let symbol: String?
     let text: String?
@@ -25,13 +31,15 @@ nonisolated struct PullRequestGlyph: Equatable {
     let label: String
     /// A neutral mark with less to say than the text beside it.
     let isDim: Bool
+    let role: Role
 
-    init(symbol: String? = nil, text: String? = nil, tint: Tint, label: String, isDim: Bool = false) {
+    init(symbol: String? = nil, text: String? = nil, tint: Tint, label: String, isDim: Bool = false, role: Role = .status) {
         self.symbol = symbol
         self.text = text
         self.tint = tint
         self.label = label
         self.isDim = isDim
+        self.role = role
     }
 }
 
@@ -70,7 +78,8 @@ nonisolated enum PullRequestChipContent {
         let number = PullRequestGlyph(
             text: "#\(pullRequest.number)",
             tint: .neutral,
-            label: "PR #\(pullRequest.number)"
+            label: "PR #\(pullRequest.number)",
+            role: .number
         )
         if let finished = finishedGlyph(pullRequest.state) { return [number, finished] }
 
@@ -87,9 +96,9 @@ nonisolated enum PullRequestChipContent {
         return glyphs
     }
 
-    static let draft = PullRequestGlyph(symbol: "circle.dashed", tint: .neutral, label: "draft")
+    static let draft = PullRequestGlyph(symbol: "circle.dashed", tint: .neutral, label: "draft", role: .draft)
     static let conflict = PullRequestGlyph(
-        symbol: "exclamationmark.triangle.fill", tint: .conflict, label: "merge conflict"
+        symbol: "exclamationmark.triangle.fill", tint: .conflict, label: "merge conflict", role: .conflict
     )
     static let open = PullRequestGlyph(symbol: "inset.filled.circle", tint: .neutral, label: "open")
 
@@ -104,9 +113,9 @@ nonisolated enum PullRequestChipContent {
 
     static func checkGlyph(_ rollup: CheckRollup) -> PullRequestGlyph? {
         switch rollup {
-        case .success: PullRequestGlyph(symbol: "checkmark.circle.fill", tint: .success, label: "checks pass")
-        case .failure: PullRequestGlyph(symbol: "xmark.circle.fill", tint: .danger, label: "checks fail")
-        case .pending: PullRequestGlyph(symbol: "circle.fill", tint: .attention, label: "checks pending")
+        case .success: PullRequestGlyph(symbol: "checkmark.circle.fill", tint: .success, label: "checks pass", role: .checks)
+        case .failure: PullRequestGlyph(symbol: "xmark.circle.fill", tint: .danger, label: "checks fail", role: .checks)
+        case .pending: PullRequestGlyph(symbol: "circle.fill", tint: .attention, label: "checks pending", role: .checks)
         case .none: nil
         }
     }
@@ -115,11 +124,11 @@ nonisolated enum PullRequestChipContent {
     /// says so; one nobody was asked to review shows nothing.
     static func reviewGlyph(_ decision: ReviewDecision, hasReviewers: Bool) -> PullRequestGlyph? {
         switch decision {
-        case .approved: PullRequestGlyph(symbol: "person.fill.checkmark", tint: .success, label: "approved")
-        case .changesRequested: PullRequestGlyph(symbol: "person.fill.xmark", tint: .danger, label: "changes requested")
+        case .approved: PullRequestGlyph(symbol: "person.fill.checkmark", tint: .success, label: "approved", role: .review)
+        case .changesRequested: PullRequestGlyph(symbol: "person.fill.xmark", tint: .danger, label: "changes requested", role: .review)
         case .none:
             hasReviewers
-                ? PullRequestGlyph(symbol: "person.badge.clock", tint: .neutral, label: "awaiting review")
+                ? PullRequestGlyph(symbol: "person.badge.clock", tint: .neutral, label: "awaiting review", role: .review)
                 : nil
         }
     }
@@ -156,6 +165,9 @@ struct PullRequestChip: View {
     var imageScale: Image.Scale = .small
     /// Symbols carry little ink at the sidebar's size, so it asks for bold.
     var symbolWeight: Font.Weight = .regular
+    /// What the chip belongs to, so another line taking its place changes
+    /// its glyphs without a transition.
+    var changeKey: AnyHashable? = nil
 
     var body: some View {
         let glyphs = PullRequestChipContent.glyphs(for: state, checkRollup: checkRollup)
@@ -169,7 +181,7 @@ struct PullRequestChip: View {
                     .offset(y: -fontSize / 20)
             }
             HStack(spacing: 3) {
-                ForEach(Array(glyphs.enumerated()), id: \.offset) { _, glyph in
+                ForEach(glyphs, id: \.role) { glyph in
                     if let text = glyph.text {
                         // The number is digits and a pound sign, with
                         // nothing below the baseline, so it centers on its
@@ -180,7 +192,7 @@ struct PullRequestChip: View {
                             }
                             .foregroundStyle(emphasis.textHierarchy)
                     } else {
-                        PullRequestGlyphImage(glyph: glyph, emphasis: emphasis)
+                        PullRequestGlyphImage(glyph: glyph, emphasis: emphasis, changeKey: changeKey)
                             .fontWeight(symbolWeight)
                     }
                 }
@@ -201,18 +213,23 @@ struct PullRequestChip: View {
 struct PullRequestGlyphImage: View {
     let glyph: PullRequestGlyph
     var emphasis: Emphasis = .primary
+    /// What the glyph belongs to, so another pull request taking its place
+    /// changes it without a transition.
+    var changeKey: AnyHashable? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let symbol = glyph.symbol {
-            Image(systemName: symbol)
-                .foregroundStyle(color)
-                .help(glyph.label)
+        IconTransition(glyph, key: changeKey, isSymbol: { $0.symbol != nil }) { glyph in
+            if let symbol = glyph.symbol {
+                Image(systemName: symbol)
+                    .foregroundStyle(color(glyph))
+                    .help(glyph.label)
+            }
         }
     }
 
-    private var color: AnyShapeStyle {
+    private func color(_ glyph: PullRequestGlyph) -> AnyShapeStyle {
         switch glyph.tint {
         case .success: AnyShapeStyle(ChatRole.success(for: colorScheme))
         case .danger: AnyShapeStyle(ChatRole.danger(for: colorScheme))

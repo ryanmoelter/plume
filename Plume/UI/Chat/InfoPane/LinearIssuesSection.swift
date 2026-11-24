@@ -149,10 +149,12 @@ private struct IssueRow: View, ThemedView {
             HStack(alignment: .top, spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { icon }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(issue.title ?? issue.identifier)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .emphasis(showsBubble ? .secondary : .primary)
+                    FadeWipeText(issue.title ?? issue.identifier) {
+                        Text($0)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .emphasis(showsBubble ? .secondary : .primary)
+                    }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     detailLine
                 }
@@ -181,7 +183,7 @@ private struct IssueRow: View, ThemedView {
         if showsBubble {
             Image(systemName: "questionmark.bubble").emphasis(.secondary)
         } else if let type = issue.stateType {
-            LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor)
+            LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor, changeKey: issue.id)
         } else {
             Image(systemName: "circle.dotted").emphasis(.subtle)
         }

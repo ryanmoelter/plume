@@ -49,8 +49,8 @@ struct PullRequestLine: View {
                 .emphasis(.secondary)
                 .lineLimit(1)
                 .fixedSize()
-            ForEach(Array(PullRequestRowContent.trailing(summary).enumerated()), id: \.offset) {
-                glyph($0.element)
+            ForEach(PullRequestRowContent.trailing(summary), id: \.role) {
+                glyph($0)
             }
         }
         .font(.caption)
@@ -59,7 +59,7 @@ struct PullRequestLine: View {
 
     /// Symbols carry little ink at the sidebar's size, so they draw bold.
     private func glyph(_ glyph: PullRequestGlyph) -> some View {
-        PullRequestGlyphImage(glyph: glyph, emphasis: .secondary)
+        PullRequestGlyphImage(glyph: glyph, emphasis: .secondary, changeKey: titleKey)
             .fontWeight(.bold)
     }
 }

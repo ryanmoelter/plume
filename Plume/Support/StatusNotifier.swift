@@ -67,7 +67,7 @@ final class StatusNotifier {
         // subagent finishing is one step inside a turn the chat already shows,
         // and several can land in a row.
         // A restart interruption is restored, never reported live.
-        case .working, .waitingOnSubagents, .notStarted, .interrupted, .interruptedByRestart, .done: nil
+        case .working, .waitingOnSubagents, .notStarted, .interrupted, .interruptedByRestart, .done, .drafted: nil
         }
     }
 }

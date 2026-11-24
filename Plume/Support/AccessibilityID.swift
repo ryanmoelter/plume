@@ -7,6 +7,7 @@ enum AccessibilityID {
     // MARK: Sidebar
 
     static let taskRow = "task-row"
+    static let taskStatusBadge = "task-status-badge"
     static let sidebarHomeRow = "sidebar-home-row"
     static let groupHeader = "group-header"
     static let groupHeaderNewTaskButton = "group-header-new-task-button"

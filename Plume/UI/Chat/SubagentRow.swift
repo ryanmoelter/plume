@@ -108,6 +108,7 @@ struct StatusRow<Badge: View>: View, ThemedView {
     let title: String
     let caption: Text
     let columns: StatusRowColumns
+    var changeKey: AnyHashable?
     let onOpen: () -> Void
     @ViewBuilder let badge: Badge
 
@@ -119,9 +120,11 @@ struct StatusRow<Badge: View>: View, ThemedView {
                 badge
                     .frame(width: columns.badgeWidth, alignment: .center)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    FadeWipeText(title, key: changeKey) {
+                        Text($0)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                     // Rendered even while empty, so a row keeps its height as
                     // the facts arrive on the next read.
                     caption

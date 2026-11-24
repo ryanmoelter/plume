@@ -111,11 +111,17 @@ struct RemoteControlRow: View, ThemedView {
             }
         } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Image(systemName: status.symbol) }
+                InfoPaneIcon {
+                    IconTransition(symbol: status.symbol) {
+                        Image(systemName: $0)
+                    }
+                }
                     .foregroundStyle(tint)
-                Text(status.title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                FadeWipeText(status.title) {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 Spacer(minLength: 4)
                 Image(systemName: "ellipsis")
                     .foregroundStyle(colors.selection)

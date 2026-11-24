@@ -278,9 +278,11 @@ struct InfoPaneContent: View, ThemedView {
         Button(action: onOpenPlan) {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { Image(systemName: StatusSymbol.plan.name) }
-                Text(facts.planTitle ?? "Plan")
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                FadeWipeText(facts.planTitle ?? "Plan") {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
                     .foregroundStyle(colors.selection)
@@ -366,10 +368,16 @@ struct InfoPaneContent: View, ThemedView {
     private var branch: some View {
         if let branch = facts.branch {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Image(systemName: branch.isWorktree ? "tree" : "arrow.triangle.branch") }
-                Text(branch.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                InfoPaneIcon {
+                    IconTransition(symbol: branch.isWorktree ? "tree" : "arrow.triangle.branch") {
+                        Image(systemName: $0)
+                    }
+                }
+                FadeWipeText(branch.name) {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Spacer(minLength: 4)
                 Group {
                     if let ahead = branch.ahead, ahead > 0 { Text("↑\(ahead)") }
@@ -542,7 +550,7 @@ private struct StatusGlyphs: View, ThemedView {
     var body: some View {
         HStack(spacing: 4) {
             ForEach(glyphs.prefix(Self.limit)) { glyph in
-                StatusBadge(status: glyph.status, isUnread: glyph.isUnread, showsRestingGlyph: glyph.showsRestingGlyph)
+                StatusBadge(status: glyph.status, isUnread: glyph.isUnread, scalesDotWithFont: true, showsRestingGlyph: glyph.showsRestingGlyph)
                     .imageScale(.small)
                     .help(glyph.title)
             }
@@ -616,9 +624,17 @@ private struct InfoPaneSessionRow: View {
             title: session.title,
             caption: Text(caption),
             columns: .infoPane(wash: wash),
+            changeKey: session.id,
             onOpen: onSelect
         ) {
-            StatusBadge(status: session.status, isUnread: session.isUnread, showsElapsed: false, showsRestingGlyph: true)
+            StatusBadge(
+                status: session.status,
+                isUnread: session.isUnread,
+                showsElapsed: false,
+                scalesDotWithFont: true,
+                showsRestingGlyph: true,
+                changeKey: session.id
+            )
         }
         .padding(.horizontal, -wash.inset)
         .help(session.title)
