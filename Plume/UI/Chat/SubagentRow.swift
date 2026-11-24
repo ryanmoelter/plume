@@ -92,6 +92,7 @@ struct StatusRowColumns {
 
     /// How far the hover wash reaches past the badge and the chevron.
     static let washInset: CGFloat = 8
+    static let verticalPadding: CGFloat = 5
 
     /// The badge in the info pane's icon column, under its section's icon.
     static let infoPane = StatusRowColumns(
@@ -101,49 +102,58 @@ struct StatusRowColumns {
 }
 
 /// A status badge, a title over a one-line caption, and a chevron: a row that
-/// opens another conversation, a subagent's or a child session's.
+/// opens another conversation, a subagent's or a child session's. Without
+/// `onOpen` it only names the conversation, and draws no chevron.
 struct StatusRow<Badge: View>: View, ThemedView {
     @Environment(\.theme) var theme
 
     let title: String
     let caption: Text
     let columns: StatusRowColumns
-    let onOpen: () -> Void
+    let onOpen: (() -> Void)?
     @ViewBuilder let badge: Badge
 
     @State private var isHovering = false
 
     var body: some View {
-        Button(action: onOpen) {
-            HStack(alignment: .firstTextBaseline, spacing: columns.spacing) {
-                badge
-                    .frame(width: columns.badgeWidth, alignment: .center)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    // Rendered even while empty, so a row keeps its height as
-                    // the facts arrive on the next read.
-                    caption
-                        .font(typography.caption.font)
-                        .emphasis(.subtle)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
+        if let onOpen {
+            Button(action: onOpen) { content }
+                .buttonStyle(.plain)
+                .plumeHover { isHovering = $0 }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        HStack(alignment: .firstTextBaseline, spacing: columns.spacing) {
+            badge
+                .frame(width: columns.badgeWidth, alignment: .center)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                // Rendered even while empty, so a row keeps its height as
+                // the facts arrive on the next read.
+                caption
+                    .font(typography.caption.font)
+                    .emphasis(.subtle)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if onOpen != nil {
                 Image(systemName: "chevron.right")
                     .font(typography.caption.font)
                     .foregroundStyle(colors.selection)
             }
-            .padding(.leading, columns.leadingWashInset)
-            .padding(.trailing, columns.trailingWashInset)
-            .padding(.vertical, 5)
-            .contentShape(.rect(cornerRadius: columns.washCornerRadius))
-            .background(
-                isHovering ? colors.surfaceTint : Color.clear,
-                in: .rect(cornerRadius: columns.washCornerRadius)
-            )
         }
-        .buttonStyle(.plain)
-        .plumeHover { isHovering = $0 }
+        .padding(.leading, columns.leadingWashInset)
+        .padding(.trailing, columns.trailingWashInset)
+        .padding(.vertical, StatusRowColumns.verticalPadding)
+        .contentShape(.rect(cornerRadius: columns.washCornerRadius))
+        .background(
+            isHovering ? colors.surfaceTint : Color.clear,
+            in: .rect(cornerRadius: columns.washCornerRadius)
+        )
     }
 }

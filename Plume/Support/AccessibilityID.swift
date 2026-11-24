@@ -201,8 +201,6 @@ enum AccessibilityID {
     static let taskAgentChildMarker = "task-agent-child-marker"
     /// The starter's name above a detached child; `value` is the name shown.
     static let taskAgentStarter = "task-agent-starter"
-    /// A note from another session in the chat, which selects its tab.
-    static let sideSessionEventRow = "side-session-event-row"
     /// A proposed session's whole card and its buttons; `label` is the
     /// proposal's task_id.
     static let proposalCard = "proposal-card"
@@ -538,13 +536,16 @@ enum AccessibilityID {
     static let rewindFailureToast = "rewind-failure-toast"
     static let messageForkMarker = "message-fork-marker"
     static let chatForkFailureCloseTab = "chat-fork-failure-close-tab"
-    /// The title of a collapsible agent message, labelled with the message's
-    /// key; clicking it collapses or expands the message.
-    static let agentMessageToggle = "agent-message-toggle"
     /// The disclosure under a slash command, labelled with its piece id.
     static let slashCommandPrompt = "slash-command-prompt"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
+    /// The other agent's row beside a message between agents, labelled
+    /// with its title. `value` is its status once it is found, or the
+    /// relation ("To subagent") when it can't be; invoking it opens the
+    /// subagent or selects the session.
+    static let agentMessageRecipientRow = "agent-message-recipient-row"
+    static let agentMessageSenderRow = "agent-message-sender-row"
 
     // MARK: Minimap
 

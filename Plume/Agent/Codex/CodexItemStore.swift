@@ -576,6 +576,7 @@ final class CodexItemStore {
                     result: text?.nonEmpty
                 )
                 childCall.didFail = item["success"] == .bool(false)
+                childCall.agentMessageSend = AgentMessageSend(name: tool, input: item["arguments"]?.objectValue ?? [:])
                 return childCall
             }
             let output = CodexImageDecoder.extracting(item["contentItems"])

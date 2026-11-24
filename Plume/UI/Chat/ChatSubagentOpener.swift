@@ -20,6 +20,16 @@ struct ChatSubagentOpener {
         workflowRuns()[runID]
     }
 
+    /// The subagent a `SendMessage` call or an agent message names.
+    func subagent(named reference: String) -> SubagentTranscript? {
+        Self.subagent(named: reference, in: subagents())
+    }
+
+    /// By id, or failing that by the description it was spawned with.
+    nonisolated static func subagent(named reference: String, in subagents: [SubagentTranscript]) -> SubagentTranscript? {
+        subagents.first { $0.id == reference } ?? subagents.first { $0.descriptor?.description == reference }
+    }
+
     nonisolated static func subagent(forToolUseID toolUseID: String, in subagents: [SubagentTranscript]) -> SubagentTranscript? {
         subagents.first { $0.descriptor?.toolUseID == toolUseID }
     }

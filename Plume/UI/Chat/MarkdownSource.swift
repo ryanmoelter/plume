@@ -17,7 +17,7 @@ enum MarkdownSource {
         case let .codeSegment(segment): markdown(of: segment)
         case let .listSegment(segment): markdown(of: segment)
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .notice, .image, .working,
-             .waitingOnSubagents, .agentMessageTitle, .agentMessageToggle:
+             .waitingOnSubagents, .agentPeer, .agentMessageToggle:
             nil
         }
     }

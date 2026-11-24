@@ -191,6 +191,26 @@ struct ChatTabView: View, ThemedView {
         )
     }
 
+    private var sessionDirectory: ChatSessionDirectory {
+        let view = self
+        let tab = tab
+        return ChatSessionDirectory(
+            session: { [weak tab] reference in
+                guard let tab else { return nil }
+                let parent = TaskStore.openParent(of: tab)
+                if let parent, reference == AgentPeerLink.parentAlias
+                    || reference.caseInsensitiveCompare(parent.id.uuidString) == .orderedSame {
+                    return .init(facts: view.sessionFacts(for: parent, ownBranch: nil), isParent: true)
+                }
+                guard let id = UUID(uuidString: reference),
+                      let child = TaskStore.openChildren(of: tab).first(where: { $0.id == id })
+                else { return nil }
+                return .init(facts: view.sessionFacts(for: child, ownBranch: nil), isParent: false)
+            },
+            select: { view.selectTab(id: $0) }
+        )
+    }
+
     /// A forked child's transcript carries copies of its parent's cards, but
     /// a proposal belongs to the chat it was made in, so they read as made in
     /// another session.
@@ -1237,6 +1257,7 @@ struct ChatTabView: View, ThemedView {
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatHeight = $0 }
         .environment(\.chatSubagentOpener, subagentOpener)
+        .environment(\.chatSessionDirectory, sessionDirectory)
         .environment(\.chatProposalBoard, proposalBoard)
         .overlay(alignment: .bottom) {
             let reserve = geometry.chatTrailingReserve

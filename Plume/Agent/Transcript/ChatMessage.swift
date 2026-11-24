@@ -50,6 +50,7 @@ nonisolated struct ToolCall: Identifiable, Equatable {
     var sentFiles: SentUserFiles?
     /// Set on a `Workflow` call once its result names the run it launched.
     var workflowLaunch: WorkflowLaunch?
+    var agentMessageSend: AgentMessageSend?
 
     /// The claude.ai page an Artifact call worked on, to link from its row.
     var artifactURL: URL? {

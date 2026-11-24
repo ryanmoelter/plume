@@ -31,6 +31,7 @@ struct ChatListView: NSViewRepresentable {
         controller.open(at: initialPosition)
         apply(to: controller)
         controller.subagentOpener = context.environment.chatSubagentOpener
+        controller.sessionDirectory = context.environment.chatSessionDirectory
         controller.proposalBoard = context.environment.chatProposalBoard
         return controller.scrollView
     }
@@ -38,6 +39,7 @@ struct ChatListView: NSViewRepresentable {
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         apply(to: context.coordinator)
         context.coordinator.subagentOpener = context.environment.chatSubagentOpener
+        context.coordinator.sessionDirectory = context.environment.chatSessionDirectory
         context.coordinator.proposalBoard = context.environment.chatProposalBoard
     }
 

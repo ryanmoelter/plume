@@ -152,31 +152,13 @@ struct ChatPieceView: View, ThemedView {
             // disclosure — see `ShellCommandRow`.
             if kind.isShell, case let shell = ShellTranscript.parse(text), !shell.isEmpty {
                 ShellCommandRow(shell: shell)
-            } else if case let .sideSessionEvent(event) = kind {
-                SideSessionEventRow(event: event)
             } else {
                 InjectedContentRow(kind: kind, text: text)
             }
         case let .slashCommandPrompt(kind, text):
             SlashCommandPromptRow(kind: kind, text: text, key: piece.id)
-        case let .agentMessageTitle(name, isSubagent, isExpanded):
-            let title = AgentMessageTitle(name: name, isSubagent: isSubagent, isExpanded: isExpanded)
-            if let toggle = agentMessageToggle, let key = piece.agentMessageKey {
-                Button(action: toggle) {
-                    title
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .plumeID(
-                    AccessibilityID.agentMessageToggle,
-                    label: key,
-                    value: isExpanded ? "expanded" : "collapsed",
-                    invoke: toggle
-                )
-            } else {
-                title
-            }
+        case let .agentPeer(link):
+            AgentPeerRow(link: link)
         case let .agentMessageToggle(isExpanded):
             AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
         case let .notice(notice):
