@@ -33,14 +33,19 @@ final class StatusPersistence {
         }
     }
 
+    /// `drafted` follows the composer, which `DraftStore` persists on its own.
+    static func stored(_ status: TaskStatus) -> TaskStatus {
+        status == .drafted ? status.afterRelaunch : status
+    }
+
     private func record(taskID: UUID, status: TaskStatus) {
-        pending[taskID] = status
+        pending[taskID] = Self.stored(status)
         updateDockBadge()
         scheduleFlush()
     }
 
     private func record(tabID: UUID, status: TaskStatus) {
-        pendingTabs[tabID] = status
+        pendingTabs[tabID] = Self.stored(status)
         scheduleFlush()
     }
 

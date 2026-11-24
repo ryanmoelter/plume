@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import Plume
 
@@ -81,6 +83,35 @@ struct DraftedStatusTests {
         drafts.attach([ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")], toTab: tab)
 
         #expect(engine.status(forTab: tab) == .drafted)
+    }
+
+    /// Keep Awake, the quit prompt and the dock badge care only about what the
+    /// agents are doing, so typing must neither show in nor re-arm them.
+    @Test func agentReadersIgnoreTheDraft() {
+        let (engine, drafts, task, tab) = engineWithTab()
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = engine.activeTabs
+            _ = engine.effectiveTabStatuses
+            _ = engine.tasksNeedingInput
+        } onChange: {
+            changed.withLock { $0 = true }
+        }
+
+        drafts.setDraft("next question", forTab: tab)
+
+        #expect(!changed.withLock { $0 })
+        #expect(engine.effectiveTabStatuses == [.awaitingReply])
+        #expect(engine.agentStatus(forTask: task) == .awaitingReply)
+        #expect(engine.status(forTask: task) == .drafted)
+    }
+
+    @Test func persistenceNeverStoresDrafted() {
+        #expect(StatusPersistence.stored(.drafted) == .notStarted)
+        for status in TaskStatus.allCases where status != .drafted {
+            #expect(StatusPersistence.stored(status) == status, "\(status)")
+        }
     }
 
     /// The unread mark and the notifier key off `awaitingReply`, so a turn that

@@ -113,9 +113,9 @@ final class StatusEngine {
         tabsWithWorkingSubagents.contains(tabID) || tabsWithLiveSubagents.contains(tabID)
     }
 
-    /// Every tab's status as the user sees it.
+    /// Every tab's status as its agent left it, without any draft.
     var effectiveTabStatuses: [TaskStatus] {
-        tabStatuses.keys.map { status(forTab: $0) }
+        tabStatuses.keys.map { agentStatus(forTab: $0) }
     }
 
     /// The tab's own status, ignoring its subagents.
@@ -165,6 +165,9 @@ final class StatusEngine {
         tabsByTask.first(where: { $0.value.contains(id) })?.key
     }
 
+    /// Sees a draft only in a registered tab. A view showing the task reads
+    /// `status(forTask:tabIDs:)`, and code that reacts to what the agents did
+    /// reads `agentStatus(forTask:)`.
     func status(forTask id: UUID) -> TaskStatus {
         guard let tabs = tabsByTask[id] else { return .notStarted }
         return TaskStatus.aggregate(tabs.map { status(forTab: $0) })
@@ -185,7 +188,7 @@ final class StatusEngine {
     }
 
     var tasksNeedingInput: Int {
-        tabsByTask.keys.count { status(forTask: $0).wantsAttention }
+        tabsByTask.keys.count { agentStatus(forTask: $0).wantsAttention }
     }
 
     /// Every tab doing something, with the task it belongs to.
@@ -200,7 +203,7 @@ final class StatusEngine {
                 // for permission does not stop its other children working.
                 // Stay Awake must see that independent live activity.
                 let childWorking = hasWorkingSubagents(tabID: tabID)
-                let status: TaskStatus = childWorking ? .working : status(forTab: tabID)
+                let status: TaskStatus = childWorking ? .working : agentStatus(forTab: tabID)
                 guard status == .working || status.wantsAttention else { return nil }
                 return (taskID, tabID, status)
             }
