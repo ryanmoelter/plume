@@ -183,7 +183,7 @@ private struct IssueRow: View, ThemedView {
         if showsBubble {
             Image(systemName: "questionmark.bubble").emphasis(.secondary)
         } else if let type = issue.stateType {
-            LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor)
+            LinearIssueGlyph(stateType: type, progress: issue.startedProgress, colorHex: issue.stateColor, changeKey: issue.id)
         } else {
             Image(systemName: "circle.dotted").emphasis(.subtle)
         }

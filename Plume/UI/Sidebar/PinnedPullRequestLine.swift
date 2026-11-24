@@ -49,8 +49,8 @@ struct PullRequestLine: View {
                 .emphasis(.secondary)
                 .lineLimit(1)
                 .fixedSize()
-            ForEach(Array(PullRequestRowContent.trailing(summary).enumerated()), id: \.offset) {
-                glyph($0.element)
+            ForEach(PullRequestRowContent.trailing(summary), id: \.role) {
+                glyph($0)
             }
         }
         .font(.caption)

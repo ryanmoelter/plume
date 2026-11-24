@@ -170,6 +170,15 @@ final class StatusEngine {
         return TaskStatus.aggregate(tabs.map { status(forTab: $0) })
     }
 
+    /// `status(forTask:)` that also counts a draft in any of `tabIDs`, since a
+    /// tab registers only when its agent first launches.
+    func status(forTask id: UUID, tabIDs: [UUID]) -> TaskStatus {
+        let registered = tabsByTask[id] ?? []
+        let drafted = tabIDs.contains { !registered.contains($0) && drafts.hasDraft(forTab: $0) }
+        guard drafted else { return status(forTask: id) }
+        return TaskStatus.aggregate(registered.map { status(forTab: $0) } + [.drafted])
+    }
+
     func agentStatus(forTask id: UUID) -> TaskStatus {
         guard let tabs = tabsByTask[id] else { return .notStarted }
         return TaskStatus.aggregate(tabs.map { agentStatus(forTab: $0) })

@@ -1,26 +1,26 @@
 import Testing
 @testable import Plume
 
-/// A change between two status symbols keeps one transition slot, so the
-/// symbol replaces in place; a dot, the working ellipsis or a blank each
-/// take their own slot and crossfade.
+/// A change between two status symbols replaces the symbol in place; a dot,
+/// the working ellipsis or a blank are distinct values that crossfade.
 @MainActor
 struct StatusBadgeGlyphTests {
-    private func slot(_ status: TaskStatus, unread: Bool = false, resting: Bool = false) -> AnyHashable {
-        StatusBadge.glyph(status: status, isUnread: unread, showsRestingGlyph: resting).transitionSlot
+    private func glyph(_ status: TaskStatus, unread: Bool = false, resting: Bool = false) -> StatusBadge.Glyph {
+        StatusBadge.glyph(status: status, isUnread: unread, showsRestingGlyph: resting)
     }
 
-    @Test func symbolsShareASlot() {
-        #expect(slot(.done) == slot(.error))
-        #expect(slot(.drafted) == slot(.questionAsked))
-        #expect(slot(.notStarted, resting: true) == slot(.done))
+    @Test func statusesDrawSymbols() {
+        #expect(glyph(.done).isSymbol)
+        #expect(glyph(.error).isSymbol)
+        #expect(glyph(.drafted).isSymbol)
+        #expect(glyph(.questionAsked).isSymbol)
+        #expect(glyph(.notStarted, resting: true).isSymbol)
     }
 
-    @Test func nonSymbolsTakeTheirOwnSlots() {
-        let slots: [AnyHashable] = [
-            slot(.done), slot(.working), slot(.done, unread: true), slot(.awaitingReply, resting: true), slot(.awaitingReply),
-        ]
-        #expect(Set(slots).count == slots.count)
+    @Test func nonSymbolsAreDistinct() {
+        let glyphs = [glyph(.working), glyph(.done, unread: true), glyph(.awaitingReply, resting: true), glyph(.awaitingReply)]
+        #expect(glyphs.allSatisfy { !$0.isSymbol })
+        #expect(Set(glyphs).count == glyphs.count)
     }
 
     @Test func unreadWinsOverEveryStatus() {

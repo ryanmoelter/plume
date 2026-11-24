@@ -369,7 +369,7 @@ struct InfoPaneContent: View, ThemedView {
         if let branch = facts.branch {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon {
-                    IconTransition(branch.isWorktree ? "tree" : "arrow.triangle.branch", slot: { _ in "symbol" }) {
+                    IconTransition(symbol: branch.isWorktree ? "tree" : "arrow.triangle.branch") {
                         Image(systemName: $0).symbolReplaceTransition()
                     }
                 }
@@ -550,7 +550,7 @@ private struct StatusGlyphs: View, ThemedView {
     var body: some View {
         HStack(spacing: 4) {
             ForEach(glyphs.prefix(Self.limit)) { glyph in
-                StatusBadge(status: glyph.status, isUnread: glyph.isUnread, showsRestingGlyph: glyph.showsRestingGlyph)
+                StatusBadge(status: glyph.status, isUnread: glyph.isUnread, scalesDotWithFont: true, showsRestingGlyph: glyph.showsRestingGlyph)
                     .imageScale(.small)
                     .help(glyph.title)
             }
@@ -626,7 +626,14 @@ private struct InfoPaneSessionRow: View {
             columns: .infoPane(wash: wash),
             onOpen: onSelect
         ) {
-            StatusBadge(status: session.status, isUnread: session.isUnread, showsElapsed: false, showsRestingGlyph: true)
+            StatusBadge(
+                status: session.status,
+                isUnread: session.isUnread,
+                showsElapsed: false,
+                scalesDotWithFont: true,
+                showsRestingGlyph: true,
+                changeKey: session.id
+            )
         }
         .padding(.horizontal, -wash.inset)
         .help(session.title)

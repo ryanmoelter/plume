@@ -13,7 +13,7 @@ struct StatusBadge: View {
     /// Centers the glyph in a column this wide, so badges of different sizes
     /// stacked in one column share a center.
     var glyphWidth: CGFloat?
-    /// Shrinks the unread dot with the font, for a badge drawn smaller than the task's.
+    /// Shrinks the dots with the font, for a badge drawn smaller than the task's.
     var scalesDotWithFont = false
     /// Draws a glyph for the resting states too, for a row that names one
     /// session and would otherwise lead with a blank.
@@ -23,17 +23,23 @@ struct StatusBadge: View {
     var changeKey: AnyHashable?
     @Environment(\.colorScheme) private var colorScheme
 
+    /// A blank badge draws no view at all, so it takes no room or spacing in
+    /// its caller's stack.
     var body: some View {
-        HStack(spacing: 4) {
-            if showsElapsed, status.isActive, let workStartedAt {
-                ElapsedLabel(since: workStartedAt)
-                    .font(.caption)
-                    .emphasis(.secondary)
-                    .transition(.opacity)
+        let glyph = Self.glyph(status: status, isUnread: isUnread, showsRestingGlyph: showsRestingGlyph)
+        if glyph != .blank {
+            HStack(spacing: 4) {
+                if showsElapsed, status.isActive, let workStartedAt {
+                    ElapsedLabel(since: workStartedAt)
+                        .font(.caption)
+                        .emphasis(.secondary)
+                        .transition(.opacity)
+                }
+                columnGlyph(glyph)
             }
-            columnGlyph
+            .animation(.default, value: status.isActive)
+            .transition(.opacity)
         }
-        .animation(.default, value: status.isActive)
     }
 
     /// Whether the badge draws nothing, so a caller can put a placeholder there.
@@ -42,12 +48,8 @@ struct StatusBadge: View {
     }
 
     @ViewBuilder
-    private var columnGlyph: some View {
-        let transition = IconTransition(
-            Self.glyph(status: status, isUnread: isUnread, showsRestingGlyph: showsRestingGlyph),
-            key: changeKey,
-            slot: \.transitionSlot
-        ) { glyph in
+    private func columnGlyph(_ glyph: Glyph) -> some View {
+        let transition = IconTransition(glyph, key: changeKey, isSymbol: \.isSymbol) { glyph in
             glyphView(glyph)
         }
         if let glyphWidth {
@@ -68,7 +70,7 @@ struct StatusBadge: View {
         // A dot rather than the awaiting-reply symbol, which is too loud for a
         // resting state; gray keeps it apart from the unread dot.
         case .restingDot:
-            StatusDot(fill: Emphasis.secondary.textHierarchy, scalesWithFont: true)
+            StatusDot(fill: Emphasis.secondary.textHierarchy, scalesWithFont: scalesDotWithFont)
         case .working:
             WorkingEllipsis(color: ChatRole.activity(for: colorScheme))
         case .symbol(let name, let tint):
@@ -98,11 +100,9 @@ struct StatusBadge: View {
         case blank, unreadDot, restingDot, working
         case symbol(String, Tint)
 
-        /// Every symbol shares one slot, so a change between two of them
-        /// replaces the symbol in place; anything else crossfades.
-        var transitionSlot: AnyHashable {
-            if case .symbol = self { return "symbol" }
-            return self
+        var isSymbol: Bool {
+            if case .symbol = self { return true }
+            return false
         }
     }
 

@@ -31,7 +31,7 @@ struct TaskRowView: View {
     /// Live status once the engine knows the task; the persisted snapshot
     /// covers the window before any agent has run this launch.
     private var status: TaskStatus {
-        let live = StatusEngine.shared.status(forTask: task.id)
+        let live = StatusEngine.shared.status(forTask: task.id, tabIDs: task.liveTabs.map(\.id))
         return live == .notStarted ? task.lastStatus.afterRelaunch : live
     }
 
@@ -276,8 +276,10 @@ struct TaskRowView: View {
                     isUnread: isUnread,
                     glyphWidth: hasSeveralAgents ? Self.badgeColumnWidth : nil
                 )
-                .plumeID(AccessibilityID.taskStatusBadge, label: TitleStore.shared.displayTitle(for: task), value: status.rawValue)
             }
+            .animation(.default, value: StatusBadge.isBlank(status: status, isUnread: isUnread))
+            // On the line rather than the badge, which draws no view while blank.
+            .plumeID(AccessibilityID.taskStatusBadge, label: TitleStore.shared.displayTitle(for: task), value: status.rawValue)
 
             ForEach(Array(lines.dropFirst(badgeLineCount)).filter { TaskRowDetails.isDrawn($0.element) }, id: \.offset) { index, line in
                 groupedDetailLine(line, at: index, owner: owners[index], wipeKey: wipeKeys[index], icons: icons, groups: groups, firstDrawnLine: firstDrawnLine)
@@ -441,7 +443,7 @@ struct TaskRowView: View {
         let appearance = appearance
         let style = appearance.iconTint.flatMap(theme.colors.color(for:)).map { AnyShapeStyle($0.opacity(tintOpacity)) }
             ?? AnyShapeStyle((isInactive ? Emphasis.secondary : .primary).textHierarchy)
-        return IconTransition(name, slot: { _ in "symbol" }) { name in
+        return IconTransition(symbol: name) { name in
             Image(systemName: name)
                 .symbolRenderingMode(SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons))
                 .fontWeight(appearance.weight)

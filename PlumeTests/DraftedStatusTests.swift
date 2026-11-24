@@ -55,6 +55,27 @@ struct DraftedStatusTests {
         #expect(engine.status(forTask: task) == .drafted)
     }
 
+    @Test func aDraftInATabThatNeverLaunchedReachesItsTask() {
+        let drafts = DraftStore()
+        let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker(), drafts: drafts)
+        let (task, tab) = (UUID(), UUID())
+        #expect(engine.status(forTask: task, tabIDs: [tab]) == .notStarted)
+
+        drafts.setDraft("first message", forTab: tab)
+
+        #expect(engine.status(forTask: task) == .notStarted)
+        #expect(engine.status(forTask: task, tabIDs: [tab]) == .drafted)
+    }
+
+    @Test func aRegisteredTabOutranksAnUnlaunchedDraft() {
+        let (engine, drafts, task, tab) = engineWithTab()
+        let unlaunched = UUID()
+        engine.setStatus(.questionAsked, taskID: task, tabID: tab)
+        drafts.setDraft("first message", forTab: unlaunched)
+
+        #expect(engine.status(forTask: task, tabIDs: [tab, unlaunched]) == .questionAsked)
+    }
+
     @Test func anImageAloneIsADraft() {
         let (engine, drafts, _, tab) = engineWithTab()
         drafts.attach([ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")], toTab: tab)
