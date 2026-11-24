@@ -275,6 +275,7 @@ Called with no point, `drag` instead surveys the window: every registered destin
   c pointerDrag fromX=640 fromY=300 toX=560 toY=300
   c click x=560 y=300 clickCount=2
   ```
+- **Launch with `-NSAppSleepDisabled YES` before timing a `resize`.** An instance that is never frontmost falls under App Nap after a minute or two: its priority drops and each step's timing jumps several-fold with nothing in the app changed. The argument turns App Nap off for that launch only and writes nothing to defaults.
 - **Set the sidebar's width with `sidebar.width`, not a drag.** Dragging the divider past the sidebar's minimum collapses it. `sidebar.width` clamps instead and reports `isCollapsed`, which is true after a drag or a narrow window collapsed it. `expand=true` brings it back. The collapse persists in the debug build's shared defaults, so restore the sidebar before quitting a scratch instance. While collapsed, the sidebar's controls unregister, so a `list` of them comes back empty rather than with their old frames. `sidebar-resize-handle` still takes `setValue` with a width and `invoke` to reset to the ideal width, but reports nothing back.
 
   ```
