@@ -41,12 +41,12 @@ nonisolated extension ChatNotice {
                 detail: entry.errorDescription
             )
         case "informational", "local_command":
-            guard let content = entry.systemContent?.nonEmpty else { return nil }
+            guard let content = entry.systemContent?.trimmedNonEmpty else { return nil }
             return ChatNotice(kind: kind(forLevel: entry.level), title: content, detail: nil)
         default:
             // An unrecognized subtype still matters when it is flagged as an
             // error; anything quieter is bookkeeping.
-            guard entry.level == "error", let content = entry.systemContent?.nonEmpty else { return nil }
+            guard entry.level == "error", let content = entry.systemContent?.trimmedNonEmpty else { return nil }
             return ChatNotice(kind: .error, title: content, detail: nil)
         }
     }
@@ -78,11 +78,4 @@ nonisolated struct CompactMetadata: Decodable, Equatable {
     let trigger: String?
     let preTokens: Int?
     let postTokens: Int?
-}
-
-nonisolated private extension String {
-    var nonEmpty: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
 }

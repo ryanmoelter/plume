@@ -17,10 +17,13 @@ nonisolated struct SubagentDescriptor: Equatable {
     /// notification like any other, so this flag is the only thing that
     /// separates the two.
     var stoppedByUser: Bool = false
+    /// The `name` the spawning call gave it, which `SendMessage` may address
+    /// it by. Only the parent's call records it; the sidecar never does.
+    var name: String?
+    /// The phase a `Workflow` agent's sidecar places it in.
+    var workflowPhase: String?
 
-    var isEmpty: Bool {
-        description == nil && agentType == nil && toolUseID == nil && model == nil && !stoppedByUser
-    }
+    var isEmpty: Bool { self == SubagentDescriptor() }
 
     /// `agentType: description`, matching how `ToolCallSummary` renders an
     /// `Agent` call, and falling back to whichever half exists.
@@ -50,11 +53,12 @@ nonisolated enum SubagentMetadataReader {
     static func decode(_ data: Data) -> SubagentDescriptor? {
         guard let sidecar = try? JSONDecoder().decode(Sidecar.self, from: data) else { return nil }
         let descriptor = SubagentDescriptor(
-            description: sidecar.description?.nonEmpty,
-            agentType: sidecar.agentType?.nonEmpty,
-            toolUseID: sidecar.toolUseId?.nonEmpty,
-            model: sidecar.model?.nonEmpty,
-            stoppedByUser: sidecar.stoppedByUser ?? false
+            description: sidecar.description?.trimmedNonEmpty,
+            agentType: sidecar.agentType?.trimmedNonEmpty,
+            toolUseID: sidecar.toolUseId?.trimmedNonEmpty,
+            model: sidecar.model?.trimmedNonEmpty,
+            stoppedByUser: sidecar.stoppedByUser ?? false,
+            workflowPhase: sidecar.workflowPhase?.trimmedNonEmpty
         )
         return descriptor.isEmpty ? nil : descriptor
     }
@@ -65,6 +69,14 @@ nonisolated enum SubagentMetadataReader {
         let toolUseId: String?
         let model: String?
         let stoppedByUser: Bool?
+        let workflowPhase: String?
+    }
+
+    /// The id in a subagent transcript's filename, `agent-<id>.jsonl`.
+    static func agentID(forSubagentPath path: String) -> String {
+        (path as NSString).lastPathComponent
+            .replacingOccurrences(of: "agent-", with: "")
+            .replacingOccurrences(of: ".jsonl", with: "")
     }
 }
 
@@ -100,9 +112,10 @@ nonisolated enum SubagentSpawnScanner {
                 case .toolUse(let id, let name, let input):
                     guard spawnToolNames.contains(name) else { continue }
                     byToolUseID[id] = SubagentDescriptor(
-                        description: input["description"]?.stringValue?.nonEmpty,
-                        agentType: input["subagent_type"]?.stringValue?.nonEmpty,
-                        toolUseID: id
+                        description: input["description"]?.stringValue?.trimmedNonEmpty,
+                        agentType: input["subagent_type"]?.stringValue?.trimmedNonEmpty,
+                        toolUseID: id,
+                        name: input["name"]?.stringValue?.trimmedNonEmpty
                     )
                 case .toolResult(let toolUseId, let content, _, _):
                     guard let content, let agentID = agentID(in: content) else { continue }
@@ -216,12 +229,5 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
         case "failed", "error": .failed
         default: .completed
         }
-    }
-}
-
-nonisolated private extension String {
-    var nonEmpty: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

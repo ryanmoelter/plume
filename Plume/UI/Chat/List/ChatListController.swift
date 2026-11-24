@@ -88,6 +88,13 @@ final class ChatListController: NSObject {
             documentView.needsLayout = true
         }
     }
+    var sessionDirectory: ChatSessionDirectory? {
+        didSet {
+            guard (oldValue == nil) != (sessionDirectory == nil) else { return }
+            refreshRoots(Set(hosts.keys))
+            documentView.needsLayout = true
+        }
+    }
     var proposalBoard: ChatProposalBoard? {
         didSet {
             guard oldValue?.tabID != proposalBoard?.tabID else { return }
@@ -729,7 +736,7 @@ final class ChatListController: NSObject {
 
     /// A working indicator that leaves while showing fades and collapses
     /// rather than vanishing, which would jump everything below it. So do
-    /// the rows of an agent message collapsing, whose title stays.
+    /// the rows of an agent message collapsing, whose toggle row stays.
     private func startDepartures(from previous: [ChatPiece], staying next: [String: Item]) {
         guard inputs.animate, model.viewportHeight > 0, documentView.window != nil else { return }
         var survivor: String?
@@ -739,7 +746,7 @@ final class ChatListController: NSObject {
                 continue
             }
             let departs = piece.content.isActivityIndicator
-                || piece.agentMessageKey.map { next[$0] != nil } == true
+                || piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
             guard departs, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
             departing[piece.id] = Departure(piece: piece, after: survivor, order: index)
         }
@@ -1117,6 +1124,7 @@ final class ChatListController: NSObject {
             linkDirectory: inputs.linkDirectory,
             redoContext: redoContext,
             subagentOpener: subagentOpener,
+            sessionDirectory: sessionDirectory,
             proposalBoard: proposalBoard,
             selectionSpan: selection.isSelectable(id)
                 ? ChatSelectionSpan(store: selection, pieceID: id, piece: selection.box(for: id))
@@ -1638,6 +1646,7 @@ struct ChatListItemEnvironment {
     /// has no live session to rewind.
     var redoContext: MessageRedoContext?
     var subagentOpener: ChatSubagentOpener?
+    var sessionDirectory: ChatSessionDirectory?
     var proposalBoard: ChatProposalBoard?
     /// Set only on a piece whose text joins the transcript's selection.
     var selectionSpan: ChatSelectionSpan?
@@ -1659,6 +1668,7 @@ struct ChatListItemRoot<Content: View>: View {
             .environment(\.workStartedAt, environment.workStartedAt)
             .environment(\.messageRedoContext, environment.redoContext)
             .environment(\.chatSubagentOpener, environment.subagentOpener)
+            .environment(\.chatSessionDirectory, environment.sessionDirectory)
             .environment(\.chatProposalBoard, environment.proposalBoard)
             .environment(\.chatSelectionSpan, environment.selectionSpan)
             .chatLinkHandling(directory: environment.linkDirectory)

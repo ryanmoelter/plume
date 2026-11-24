@@ -97,7 +97,10 @@ extension HomeSideWork {
         return items(
             subagents: subagents,
             hasSettled: { SubagentCompletionTracker.shared.hasSettled($0, tabID: tab.id) },
-            backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id)
+            backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id),
+            workflowRuns: tab.provider == .claudeCode
+                ? Array(TranscriptStore.shared.workflowRuns(forTab: tab.id).values)
+                : []
         )
     }
 }

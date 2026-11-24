@@ -37,6 +37,9 @@ struct ToolCallRow: View, ThemedView {
                 board: proposalBoard,
                 fallback: { ChildSessionFormats.proposalFallback(of: call) }
             )
+        } else if let subagentOpener, let runID = call.workflowLaunch?.runID,
+                  let run = subagentOpener.workflowRun(forRunID: runID) {
+            WorkflowRunRow(run: run, opener: subagentOpener)
         } else if let subagentOpener, let subagent = spawnedSubagent(opener: subagentOpener) {
             SubagentRow(
                 subagent: subagent,
@@ -246,7 +249,7 @@ struct ToolCallRow: View, ThemedView {
         case "Read": "doc.text"
         case "Write", "Edit": "pencil"
         case "Grep", "Glob": "magnifyingglass"
-        case "Agent": StatusSymbol.subagents.name
+        case "Agent", WorkflowLaunch.toolName: StatusSymbol.subagents.name
         case "Skill": "sparkles"
         case "WebFetch", "WebSearch": "globe"
         default: "wrench.and.screwdriver"

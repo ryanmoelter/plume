@@ -14,8 +14,9 @@ struct ChatPiece: Identifiable, Equatable {
     /// kind: `<message>/<block>` for a whole block, one component deeper for a
     /// markdown block within it, one deeper again for a segment of a split
     /// one. Every component is an `Int`, so no shorter path can collide with a
-    /// longer one — except a collapsible agent message's `<message>/<block>/toggle`,
-    /// whose last component no index can equal. A duplicate here is a hang
+    /// longer one — except a collapsible agent message's `<message>/<block>/toggle`
+    /// and a sent message's `<message>/<block>/recipient`, whose last
+    /// components no index can equal. A duplicate here is a hang
     /// rather than a visible glitch, so `ChatPieceSplitterTests` asserts it.
     var id: String
     var messageID: String
@@ -24,6 +25,9 @@ struct ChatPiece: Identifiable, Equatable {
     var wash: Wash
     /// Where this piece sits in its message's wash group.
     var segment: Segment = .single
+    /// Opens a new wash group even when the piece before it has the same
+    /// wash, so back-to-back bubbles stay separate.
+    var startsWashGroup = false
     var topInset: CGFloat = 0
     var bottomInset: CGFloat = 0
     /// Whether the stream is still writing this piece's message.
@@ -71,10 +75,9 @@ struct ChatPiece: Identifiable, Equatable {
         /// The prompt a slash command expanded into, behind a disclosure
         /// under the command.
         case slashCommandPrompt(InjectedContent, text: String)
-        /// Names the agent whose message the pieces below it are.
-        /// `isExpanded` is set only on a message that can collapse and
-        /// currently doesn't.
-        case agentMessageTitle(name: String?, isSubagent: Bool = false, isExpanded: Bool = false)
+        /// The other agent in a message between agents: the sender above
+        /// the bubble, or the recipient below it.
+        case agentPeer(AgentPeerLink)
         /// "Show more" or "Hide message", closing a collapsible agent message.
         case agentMessageToggle(isExpanded: Bool)
         case notice(ChatNotice)
@@ -130,7 +133,7 @@ struct ChatPiece: Identifiable, Equatable {
         case .toolCall: "toolCall"
         case .injected: "injected"
         case .slashCommandPrompt: "slashCommandPrompt"
-        case .agentMessageTitle: "agentMessageTitle"
+        case .agentPeer: "agentPeer"
         case .agentMessageToggle: "agentMessageToggle"
         case .notice: "notice"
         case .image: "image"
