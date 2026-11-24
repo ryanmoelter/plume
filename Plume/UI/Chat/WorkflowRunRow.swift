@@ -14,7 +14,6 @@ struct WorkflowRunRow: View, ThemedView {
     let opener: ChatSubagentOpener
 
     @State private var expanded: Bool
-    @State private var isHovering = false
 
     private let columns = StatusRowColumns()
 
@@ -40,39 +39,16 @@ struct WorkflowRunRow: View, ThemedView {
     }
 
     private var header: some View {
-        Button(action: toggle) {
-            HStack(alignment: .firstTextBaseline, spacing: columns.spacing) {
-                StatusBadge(status: run.status)
-                    .frame(width: columns.badgeWidth, alignment: .center)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(run.title)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(run.description ?? "")
-                        .font(typography.caption.font)
-                        .emphasis(.subtle)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Text(run.countText)
-                    .font(typography.caption.font)
-                    .monospacedDigit()
-                    .emphasis(.subtle)
-                Image(systemName: "chevron.right")
-                    .font(typography.caption.font)
-                    .foregroundStyle(colors.selection)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-            }
-            .padding(.horizontal, columns.leadingWashInset)
-            .padding(.vertical, 5)
-            .contentShape(.rect(cornerRadius: columns.washCornerRadius))
-            .background(
-                isHovering ? colors.surfaceTint : Color.clear,
-                in: .rect(cornerRadius: columns.washCornerRadius)
-            )
+        StatusRow(
+            title: run.title,
+            caption: Text(run.description ?? ""),
+            columns: columns,
+            onOpen: toggle,
+            detail: Text(run.countText),
+            isExpanded: expanded
+        ) {
+            StatusBadge(status: run.status)
         }
-        .buttonStyle(.plain)
-        .plumeHover { isHovering = $0 }
         .help(run.description ?? run.title)
         .plumeID(
             AccessibilityID.workflowRunToggle,

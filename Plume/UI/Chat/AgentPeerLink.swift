@@ -59,7 +59,8 @@ nonisolated struct AgentPeerLink: Equatable {
     }
 
     /// A message another agent sent, from the block that carries it. Nil for
-    /// any other injected content.
+    /// any other injected content, and for a `.other` note: its text is
+    /// written for the model, so it draws as one line instead.
     init?(receiving kind: InjectedContent) {
         direction = .from
         switch kind {
@@ -67,10 +68,8 @@ nonisolated struct AgentPeerLink: Equatable {
             peer = subagentID.map(Peer.subagent) ?? .unknown
             self.name = name ?? subagentID
             event = "Message"
-        case .sideSessionEvent(let event):
-            peer = event.kind == .other && event.sessionID == nil
-                ? .unknown
-                : .session(event.sessionID, isParent: event.fromParent)
+        case .sideSessionEvent(let event) where event.kind != .other:
+            peer = .session(event.sessionID, isParent: event.fromParent)
             name = event.displayName
             self.event = Self.eventText(event.kind)
             joinsMessage = !Self.messageText(of: event).isEmpty

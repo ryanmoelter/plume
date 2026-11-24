@@ -20,14 +20,22 @@ struct ChatSubagentOpener {
         workflowRuns()[runID]
     }
 
-    /// The subagent a `SendMessage` call or an agent message names.
+    /// The subagent or workflow agent a `SendMessage` call or an agent
+    /// message names.
     func subagent(named reference: String) -> SubagentTranscript? {
-        Self.subagent(named: reference, in: subagents())
+        Self.subagent(named: reference, in: subagents() + workflowRuns().values.flatMap(\.agents))
     }
 
-    /// By id, or failing that by the description it was spawned with.
+    /// By id, then by the `name` it was spawned with, then by its
+    /// description. A name or description several agents share means the
+    /// latest of them.
     nonisolated static func subagent(named reference: String, in subagents: [SubagentTranscript]) -> SubagentTranscript? {
-        subagents.first { $0.id == reference } ?? subagents.first { $0.descriptor?.description == reference }
+        if let byID = subagents.first(where: { $0.id == reference }) { return byID }
+        let latest = { (matches: [SubagentTranscript]) in
+            matches.max { ($0.modifiedAt ?? .distantPast) < ($1.modifiedAt ?? .distantPast) }
+        }
+        return latest(subagents.filter { $0.descriptor?.name == reference })
+            ?? latest(subagents.filter { $0.descriptor?.description == reference })
     }
 
     nonisolated static func subagent(forToolUseID toolUseID: String, in subagents: [SubagentTranscript]) -> SubagentTranscript? {

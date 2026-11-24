@@ -17,9 +17,15 @@ nonisolated struct SubagentDescriptor: Equatable {
     /// notification like any other, so this flag is the only thing that
     /// separates the two.
     var stoppedByUser: Bool = false
+    /// The `name` the spawning call gave it, which `SendMessage` may address
+    /// it by. Only the parent's call records it; the sidecar never does.
+    var name: String?
+    /// The phase a `Workflow` agent's sidecar places it in.
+    var workflowPhase: String?
 
     var isEmpty: Bool {
         description == nil && agentType == nil && toolUseID == nil && model == nil && !stoppedByUser
+            && name == nil && workflowPhase == nil
     }
 
     /// `agentType: description`, matching how `ToolCallSummary` renders an
@@ -54,7 +60,8 @@ nonisolated enum SubagentMetadataReader {
             agentType: sidecar.agentType?.nonEmpty,
             toolUseID: sidecar.toolUseId?.nonEmpty,
             model: sidecar.model?.nonEmpty,
-            stoppedByUser: sidecar.stoppedByUser ?? false
+            stoppedByUser: sidecar.stoppedByUser ?? false,
+            workflowPhase: sidecar.workflowPhase?.nonEmpty
         )
         return descriptor.isEmpty ? nil : descriptor
     }
@@ -65,6 +72,14 @@ nonisolated enum SubagentMetadataReader {
         let toolUseId: String?
         let model: String?
         let stoppedByUser: Bool?
+        let workflowPhase: String?
+    }
+
+    /// The id in a subagent transcript's filename, `agent-<id>.jsonl`.
+    static func agentID(forSubagentPath path: String) -> String {
+        (path as NSString).lastPathComponent
+            .replacingOccurrences(of: "agent-", with: "")
+            .replacingOccurrences(of: ".jsonl", with: "")
     }
 }
 
@@ -102,7 +117,8 @@ nonisolated enum SubagentSpawnScanner {
                     byToolUseID[id] = SubagentDescriptor(
                         description: input["description"]?.stringValue?.nonEmpty,
                         agentType: input["subagent_type"]?.stringValue?.nonEmpty,
-                        toolUseID: id
+                        toolUseID: id,
+                        name: input["name"]?.stringValue?.nonEmpty
                     )
                 case .toolResult(let toolUseId, let content, _, _):
                     guard let content, let agentID = agentID(in: content) else { continue }

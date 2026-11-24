@@ -14,13 +14,16 @@ enum ChatBlockSpacing {
         case other
     }
 
-    /// A skill body or system note the harness slips in mid-turn draws as the
-    /// same one-line disclosure as a call, so it joins the run rather than
-    /// opening a message-sized gap in the middle of it.
+    /// A skill body, a system note or a one-line note from another session
+    /// draws as the same one-line disclosure as a call, so it joins the run
+    /// rather than opening a message-sized gap in the middle of it. A message
+    /// between agents draws as a bubble, sent through a call or not, so it
+    /// keeps the full gap.
     static func kind(of block: ChatBlock) -> Kind {
         switch block {
-        case .toolCall: return .toolCall
-        case .injected(.skill, _), .injected(.systemNote, _), .injected(.sideSessionEvent, _): return .toolCall
+        case .toolCall(let call): return call.agentMessageSend != nil && !call.didFail ? .other : .toolCall
+        case .injected(.skill, _), .injected(.systemNote, _): return .toolCall
+        case .injected(.sideSessionEvent(let event), _): return event.kind == .other ? .toolCall : .other
         default: return .other
         }
     }

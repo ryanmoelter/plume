@@ -201,6 +201,8 @@ enum AccessibilityID {
     static let taskAgentChildMarker = "task-agent-child-marker"
     /// The starter's name above a detached child; `value` is the name shown.
     static let taskAgentStarter = "task-agent-starter"
+    /// A `.other` note from another session in the chat, which selects its tab.
+    static let sideSessionEventRow = "side-session-event-row"
     /// A proposed session's whole card and its buttons; `label` is the
     /// proposal's task_id.
     static let proposalCard = "proposal-card"

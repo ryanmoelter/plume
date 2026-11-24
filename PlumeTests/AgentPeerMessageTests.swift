@@ -155,9 +155,67 @@ struct AgentPeerMessageTests {
         #expect(result.map(\.segment) == [.single, .single, .single])
     }
 
-    @Test func aSubagentIsFoundByIdOrByDescription() {
-        let first = SubagentTranscript(id: "a1", transcript: Transcript(), modifiedAt: nil)
-        #expect(ChatSubagentOpener.subagent(named: "a1", in: [first])?.id == "a1")
-        #expect(ChatSubagentOpener.subagent(named: "nope", in: [first]) == nil)
+    /// Plume's wake footer is a `.other` note of instructions for the model,
+    /// so it draws as one line, with no row for a peer and no bubble.
+    @Test func theWakeFooterIsOneLine() throws {
+        let kind = InjectedContent.classify(text: ChildSessionFormats.wakeFooter, isMeta: false)
+        guard case .sideSessionEvent(let event) = kind else {
+            Issue.record("expected a side-session event")
+            return
+        }
+        #expect(event.kind == .other)
+        #expect(AgentPeerLink(receiving: kind) == nil)
+        let result = pieces([message("m", .user, [.injected(kind, text: ChildSessionFormats.wakeFooter)])])
+        #expect(result.map(\.kindName) == ["injected"])
+        #expect(result.allSatisfy { $0.wash != .agentBubble })
+        #expect(ChatBlockSpacing.kind(of: .injected(kind, text: ChildSessionFormats.wakeFooter)) == .toolCall)
+    }
+
+    @Test func aMessageBetweenAgentsTakesABubblesSpacing() {
+        let note = SideSessionEvent(kind: .message, sessionID: "6F1C", name: "fix-login", text: "Hi")
+        #expect(ChatBlockSpacing.kind(of: .injected(.sideSessionEvent(note), text: note.footer)) == .other)
+        #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.")) == .other)
+        #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.", didFail: true)) == .toolCall)
+    }
+
+    private func subagent(_ id: String, name: String? = nil, description: String? = nil, modifiedAt: Date? = nil) -> SubagentTranscript {
+        SubagentTranscript(
+            id: id,
+            transcript: Transcript(),
+            modifiedAt: modifiedAt,
+            descriptor: SubagentDescriptor(description: description, name: name)
+        )
+    }
+
+    @Test func aSubagentIsFoundByIdNameOrDescription() {
+        let subagents = [
+            subagent("a1", name: "reviewer", description: "Review the diff", modifiedAt: Date(timeIntervalSince1970: 1)),
+            subagent("a2", description: "Review the diff", modifiedAt: Date(timeIntervalSince1970: 2)),
+            subagent("a3", description: "Lint", modifiedAt: Date(timeIntervalSince1970: 0)),
+        ]
+        #expect(ChatSubagentOpener.subagent(named: "a3", in: subagents)?.id == "a3")
+        #expect(ChatSubagentOpener.subagent(named: "reviewer", in: subagents)?.id == "a1")
+        #expect(ChatSubagentOpener.subagent(named: "Review the diff", in: subagents)?.id == "a2")
+        #expect(ChatSubagentOpener.subagent(named: "nope", in: subagents) == nil)
+    }
+
+    @Test func theOpenerFindsAWorkflowsAgentToo() {
+        let run = WorkflowRun(
+            id: "wf_1", status: .working,
+            phases: [WorkflowRun.Phase(title: nil, agents: [subagent("w1", description: "count-words")])],
+            finishedCount: 0, totalCount: 1
+        )
+        let opener = ChatSubagentOpener(
+            tabID: UUID(), subagents: { [] }, open: { _ in }, workflowRuns: { ["wf_1": run] }
+        )
+        #expect(opener.subagent(named: "count-words")?.id == "w1")
+    }
+
+    @Test func theSpawnScannerKeepsTheAgentsName() {
+        let lines = #"""
+        {"type":"assistant","uuid":"a1","message":{"role":"assistant","id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"Agent","input":{"description":"Review","name":"reviewer","prompt":"Go"}}]}}
+        {"type":"user","uuid":"u1","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"Launched.\nagentId: a42"}]}}
+        """#
+        #expect(SubagentSpawnScanner.descriptors(in: Data(lines.utf8))["a42"]?.name == "reviewer")
     }
 }

@@ -179,6 +179,13 @@ struct WorkflowRun: Identifiable, Equatable {
     var phases: [Phase]
     var finishedCount: Int
     var totalCount: Int
+    /// For a run that neither a notification nor a run record has settled:
+    /// when it reads as interrupted, if nothing writes to its files first.
+    var staleAt: Date?
+
+    /// The same cap as inferred background work, since a CLI killed mid-run
+    /// writes neither a notification nor a run record.
+    nonisolated static let staleAfter: TimeInterval = 30 * 60
 
     nonisolated var title: String { name ?? id }
 
@@ -189,14 +196,15 @@ struct WorkflowRun: Identifiable, Equatable {
     nonisolated var isFinished: Bool { status != .working }
 
     /// Phases in `order` first, then any others in the order their first agent
-    /// appears. Phases with no agents are left out.
+    /// appears. Phases with no agents are left out, and a title given twice
+    /// counts once.
     nonisolated static func grouping(
         _ agents: [(agent: SubagentTranscript, phase: String?)],
         order: [String]
     ) -> [Phase] {
-        var titles: [String?] = order
-        for (_, phase) in agents where !titles.contains(phase) {
-            titles.append(phase)
+        var titles: [String?] = []
+        for title in order.map(Optional.some) + agents.map(\.phase) where !titles.contains(title) {
+            titles.append(title)
         }
         return titles.compactMap { title in
             let members = agents.filter { $0.phase == title }.map(\.agent)
@@ -218,6 +226,26 @@ struct WorkflowRun: Identifiable, Equatable {
         case "failed", "error": return .error
         case "killed", "stopped", "cancelled": return .interrupted
         default: return .done
+        }
+    }
+
+    /// An agent's status. One the journal started before its transcript
+    /// exists is working, not unstarted, until the run says otherwise.
+    nonisolated static func agentStatus(
+        transcript: Transcript,
+        parentSignal: SubagentParentSignal?,
+        stoppedByUser: Bool
+    ) -> TaskStatus {
+        guard transcript.messages.isEmpty else {
+            return SubagentStatusDeriver.derive(
+                transcript: transcript, parentSignal: parentSignal, stoppedByUser: stoppedByUser
+            )
+        }
+        switch parentSignal {
+        case .completed: return .done
+        case .stopped: return .interrupted
+        case .failed: return .error
+        case .launched, nil: return .working
         }
     }
 }
@@ -246,10 +274,15 @@ nonisolated enum WorkflowRunReader {
         sessionDirectory + "/subagents/workflows/" + runID
     }
 
+    /// Whether `id` names a file inside the directory it is joined to.
+    static func isSafePathComponent(_ id: String) -> Bool {
+        !id.isEmpty && !id.contains("/") && !id.hasPrefix(".")
+    }
+
     /// The run's directory and agent transcripts. Nil when the run id could
     /// name a path outside it, or the directory is not there.
     static func locate(_ launch: WorkflowLaunch, transcriptPath: String) -> Located? {
-        guard !launch.runID.isEmpty, !launch.runID.contains("/"), !launch.runID.hasPrefix(".") else { return nil }
+        guard isSafePathComponent(launch.runID) else { return nil }
         let directory = runDirectory(
             sessionDirectory: sessionDirectory(forTranscriptPath: transcriptPath),
             runID: launch.runID
@@ -266,8 +299,16 @@ nonisolated enum WorkflowRunReader {
         runDirectory + "/journal.jsonl"
     }
 
+    static func agentPath(runDirectory: String, agentID: String) -> String {
+        runDirectory + "/agent-\(agentID).jsonl"
+    }
+
+    static func recordPath(sessionDirectory: String, runID: String) -> String {
+        sessionDirectory + "/workflows/\(runID).json"
+    }
+
     static func record(sessionDirectory: String, runID: String) -> WorkflowRunRecord? {
-        FileManager.default.contents(atPath: sessionDirectory + "/workflows/\(runID).json")
+        FileManager.default.contents(atPath: recordPath(sessionDirectory: sessionDirectory, runID: runID))
             .flatMap(WorkflowRunRecord.decode)
     }
 
@@ -281,76 +322,83 @@ nonisolated enum WorkflowRunReader {
         return WorkflowScriptMeta(script: script)
     }
 
-    /// The `workflowPhase` an agent's sidecar records, for an agent the
-    /// journal started without one.
-    static func sidecarPhase(forAgentPath path: String) -> String? {
-        guard let data = FileManager.default.contents(atPath: SubagentMetadataReader.metadataPath(forSubagentPath: path)),
-              let sidecar = try? JSONDecoder().decode(Sidecar.self, from: data)
-        else { return nil }
-        return sidecar.workflowPhase?.nonEmpty
+    static func journal(runDirectory: String) -> WorkflowJournal {
+        FileManager.default.contents(atPath: journalPath(runDirectory: runDirectory))
+            .map(WorkflowJournal.init(data:)) ?? WorkflowJournal(data: Data())
     }
 
-    private struct Sidecar: Decodable {
-        let workflowPhase: String?
-    }
-
-    static func agentID(forPath path: String) -> String {
-        (path as NSString).lastPathComponent
-            .replacingOccurrences(of: "agent-", with: "")
-            .replacingOccurrences(of: ".jsonl", with: "")
-    }
-
-    /// Builds the run from its files. `transcript` parses an agent file and
-    /// `descriptor` reads its sidecar, both through the caller's cache.
+    /// Builds the run from its files. `transcript` parses an agent file,
+    /// `descriptor` reads its sidecar, and `journal` and `scriptMeta` read
+    /// the run's, all through the caller's cache.
     static func read(
         _ located: Located,
         transcriptPath: String,
         notification: SubagentParentSignal?,
+        now: Date = Date(),
         transcript: (String) -> (transcript: Transcript, modifiedAt: Date?)?,
-        descriptor: (String) -> SubagentDescriptor?
+        descriptor: (String) -> SubagentDescriptor?,
+        journal readJournal: (String) -> WorkflowJournal = WorkflowRunReader.journal(runDirectory:),
+        scriptMeta readScriptMeta: (String, String) -> WorkflowScriptMeta? = WorkflowRunReader.scriptMeta(sessionDirectory:runID:)
     ) -> WorkflowRun {
         let launch = located.launch
         let session = sessionDirectory(forTranscriptPath: transcriptPath)
-        let journal = FileManager.default.contents(atPath: journalPath(runDirectory: located.directory))
-            .map(WorkflowJournal.init(data:)) ?? WorkflowJournal(data: Data())
+        let journal = readJournal(located.directory)
         let record = record(sessionDirectory: session, runID: launch.runID)
         let recordPhases = record?.phases?.compactMap { $0.title?.nonEmpty } ?? []
         let meta = recordPhases.isEmpty || launch.name == nil || launch.summary == nil
-            ? scriptMeta(sessionDirectory: session, runID: launch.runID)
+            ? readScriptMeta(session, launch.runID)
             : nil
-        let status = WorkflowRun.status(notification: notification, recordStatus: record?.status)
 
-        let pathByID = Dictionary(located.agentPaths.map { (agentID(forPath: $0), $0) }, uniquingKeysWith: { first, _ in first })
-        let startedByID = Dictionary(journal.started.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let orderedIDs = journal.started.map(\.id).filter { pathByID[$0] != nil }
-            + located.agentPaths.map(agentID(forPath:)).filter { startedByID[$0] == nil }
+        let listedIDs = located.agentPaths.map(SubagentMetadataReader.agentID(forSubagentPath:))
+        let pathByID = Dictionary(zip(listedIDs, located.agentPaths).map { ($0, $1) }, uniquingKeysWith: { first, _ in first })
+        let started = journal.started.filter { isSafePathComponent($0.id) }
+        let startedByID = Dictionary(started.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let orderedIDs = started.map(\.id) + listedIDs.filter { startedByID[$0] == nil }
+
+        var parsedByID: [String: (transcript: Transcript, modifiedAt: Date?)] = [:]
+        for id in orderedIDs {
+            if let path = pathByID[id] { parsedByID[id] = transcript(path) }
+        }
+        let lastWrite = ([FileFingerprint(path: journalPath(runDirectory: located.directory))?.modifiedAt,
+                          FileFingerprint(path: located.directory)?.modifiedAt]
+            + parsedByID.values.map(\.modifiedAt)).compactMap { $0 }.max()
+        var status = WorkflowRun.status(notification: notification, recordStatus: record?.status)
+        let staleAt = status == .working ? lastWrite.map { $0 + WorkflowRun.staleAfter } : nil
+        if let staleAt, now >= staleAt { status = .interrupted }
 
         var agents: [(agent: SubagentTranscript, phase: String?)] = []
         for id in orderedIDs {
-            guard let path = pathByID[id], let (parsed, modifiedAt) = transcript(path) else { continue }
+            let path = pathByID[id]
+            let parsed = parsedByID[id]
             let started = startedByID[id]
-            let sidecar = descriptor(path)
+            // A listed file that could not be read would show as not started.
+            guard parsed != nil || (started != nil && path == nil) else { continue }
+            let sidecar = path.flatMap(descriptor)
             let parentSignal: SubagentParentSignal? = journal.finished.contains(id)
                 ? .completed
                 : (status == .working ? nil : .stopped)
+            let stoppedByUser = sidecar?.stoppedByUser ?? false
+            let agentTranscript = parsed?.transcript ?? Transcript()
             let agent = SubagentTranscript(
                 id: id,
-                transcript: parsed,
-                modifiedAt: modifiedAt,
+                transcript: agentTranscript,
+                modifiedAt: parsed?.modifiedAt,
                 // The sidecar's type is always `workflow-subagent`, which says
                 // nothing under a workflow's own header.
                 descriptor: SubagentDescriptor(
                     description: started?.label ?? sidecar?.description,
-                    model: sidecar?.model
+                    model: sidecar?.model,
+                    stoppedByUser: stoppedByUser
                 ),
                 parentSignal: parentSignal,
-                status: SubagentStatusDeriver.derive(transcript: parsed, parentSignal: parentSignal)
+                status: WorkflowRun.agentStatus(
+                    transcript: agentTranscript, parentSignal: parentSignal, stoppedByUser: stoppedByUser
+                )
             )
-            agents.append((agent, started?.phase ?? sidecarPhase(forAgentPath: path)))
+            agents.append((agent, started?.phase ?? sidecar?.workflowPhase))
         }
 
-        let knownIDs = Set(journal.started.map(\.id)).union(pathByID.keys)
-        let total = max(record?.agentCount ?? 0, knownIDs.count)
+        let total = max(record?.agentCount ?? 0, Set(orderedIDs).count)
         return WorkflowRun(
             id: launch.runID,
             taskID: launch.taskID ?? record?.taskId,
@@ -359,8 +407,131 @@ nonisolated enum WorkflowRunReader {
             status: status,
             phases: WorkflowRun.grouping(agents, order: recordPhases.isEmpty ? meta?.phaseTitles ?? [] : recordPhases),
             finishedCount: min(journal.finished.count, total),
-            totalCount: total
+            totalCount: total,
+            staleAt: staleAt
         )
+    }
+}
+
+/// Each tab's workflow reads, kept between reads so a write re-reads only
+/// what changed: agent transcripts and sidecars through their own
+/// `SubagentTranscriptCache`, journals by fingerprint, each run's script
+/// `meta` once, and a settled run not at all until one of its files changes.
+nonisolated struct WorkflowRunCache: Sendable {
+    struct Result: Sendable {
+        var runs: [String: WorkflowRun] = [:]
+        /// The journals and agent files of runs still going, including ones
+        /// not written yet, whose watch waits for them to appear.
+        var watchPaths: [String] = []
+        /// The earliest moment a running run goes stale, which nothing
+        /// writes to announce.
+        var nextStaleAt: Date?
+    }
+
+    /// What a settled run's files looked like when it was read.
+    private struct Stamp: Equatable, Sendable {
+        let directory: FileFingerprint?
+        let journal: FileFingerprint?
+        let record: FileFingerprint?
+        let notification: SubagentParentSignal?
+    }
+
+    private struct Settled: Sendable {
+        let stamp: Stamp
+        let run: WorkflowRun
+        let agentPaths: [String]
+    }
+
+    private var agents = SubagentTranscriptCache()
+    private var settled: [String: Settled] = [:]
+    private var journals: [String: (fingerprint: FileFingerprint, journal: WorkflowJournal)] = [:]
+    private var scriptMetas: [String: WorkflowScriptMeta] = [:]
+
+    init() {}
+
+    mutating func read(
+        _ launches: [WorkflowLaunch],
+        transcriptPath: String,
+        spawnResults: SubagentSpawnResults,
+        now: Date = Date()
+    ) -> Result {
+        let session = WorkflowRunReader.sessionDirectory(forTranscriptPath: transcriptPath)
+        var result = Result()
+        var keptPaths: [String] = []
+        var keptSettled: [String: Settled] = [:]
+        var toRead: [(located: WorkflowRunReader.Located, stamp: Stamp)] = []
+
+        for launch in launches where WorkflowRunReader.isSafePathComponent(launch.runID) {
+            let directory = WorkflowRunReader.runDirectory(sessionDirectory: session, runID: launch.runID)
+            let stamp = Stamp(
+                directory: FileFingerprint(path: directory),
+                journal: FileFingerprint(path: WorkflowRunReader.journalPath(runDirectory: directory)),
+                record: FileFingerprint(path: WorkflowRunReader.recordPath(sessionDirectory: session, runID: launch.runID)),
+                notification: launch.taskID.flatMap(spawnResults.signal(forAgentID:))
+            )
+            if let cached = settled[launch.runID], cached.stamp == stamp {
+                result.runs[launch.runID] = cached.run
+                keptPaths += cached.agentPaths
+                keptSettled[launch.runID] = cached
+                continue
+            }
+            guard let located = WorkflowRunReader.locate(launch, transcriptPath: transcriptPath) else {
+                // Not written yet: the watch on its journal reads it once it is.
+                if WorkflowRun.status(notification: stamp.notification, recordStatus: nil) == .working, stamp.record == nil {
+                    result.watchPaths.append(WorkflowRunReader.journalPath(runDirectory: directory))
+                }
+                continue
+            }
+            toRead.append((located, stamp))
+        }
+
+        agents.beginRead(paths: keptPaths + toRead.flatMap(\.located.agentPaths))
+        defer { agents.endRead() }
+        for (located, stamp) in toRead {
+            let run = WorkflowRunReader.read(
+                located,
+                transcriptPath: transcriptPath,
+                notification: stamp.notification,
+                now: now,
+                transcript: { agents.transcript(atPath: $0, now: now) },
+                descriptor: { agents.descriptor(forSubagentPath: $0) },
+                journal: { journal(runDirectory: $0) },
+                scriptMeta: { scriptMeta(sessionDirectory: $0, runID: $1) }
+            )
+            result.runs[run.id] = run
+            guard let staleAt = run.staleAt else {
+                keptSettled[run.id] = Settled(stamp: stamp, run: run, agentPaths: located.agentPaths)
+                continue
+            }
+            if staleAt > now { result.nextStaleAt = min(result.nextStaleAt ?? staleAt, staleAt) }
+            result.watchPaths.append(WorkflowRunReader.journalPath(runDirectory: located.directory))
+            let listed = Set(located.agentPaths)
+            result.watchPaths += located.agentPaths
+                + run.agents.map { WorkflowRunReader.agentPath(runDirectory: located.directory, agentID: $0.id) }
+                    .filter { !listed.contains($0) }
+        }
+        settled = keptSettled
+        let live = Set(toRead.map(\.located.directory))
+        journals = journals.filter { live.contains($0.key) }
+        return result
+    }
+
+    private mutating func journal(runDirectory: String) -> WorkflowJournal {
+        let path = WorkflowRunReader.journalPath(runDirectory: runDirectory)
+        guard let fingerprint = FileFingerprint(path: path) else { return WorkflowJournal(data: Data()) }
+        if let cached = journals[runDirectory], cached.fingerprint == fingerprint { return cached.journal }
+        let journal = WorkflowRunReader.journal(runDirectory: runDirectory)
+        journals[runDirectory] = (fingerprint, journal)
+        return journal
+    }
+
+    /// Kept once found. The CLI writes the script before the run starts, so a
+    /// miss is only retried.
+    private mutating func scriptMeta(sessionDirectory: String, runID: String) -> WorkflowScriptMeta? {
+        if let cached = scriptMetas[runID] { return cached }
+        let meta = WorkflowRunReader.scriptMeta(sessionDirectory: sessionDirectory, runID: runID)
+        scriptMetas[runID] = meta
+        return meta
     }
 }
 

@@ -55,8 +55,8 @@ struct WorkflowRunTests {
         return user + "\n" + assistant + "\n"
     }
 
-    private static func meta(label: String, phase: String) -> String {
-        #"{"agentType":"workflow-subagent","isBuiltIn":true,"description":"\#(label)","workflowPhase":"\#(phase)","model":"haiku"}"#
+    private static func meta(label: String, phase: String, stoppedByUser: Bool = false) -> String {
+        #"{"agentType":"workflow-subagent","isBuiltIn":true,"description":"\#(label)","workflowPhase":"\#(phase)","model":"haiku","stoppedByUser":\#(stoppedByUser)}"#
     }
 
     private func write(_ text: String, to path: String) {
@@ -67,23 +67,33 @@ struct WorkflowRunTests {
 
     /// A session transcript with the run's files beside it, all but the run
     /// record unless `finished`.
-    private func makeSession(finished: Bool) -> (root: URL, transcriptPath: String) {
+    private func makeSession(
+        finished: Bool,
+        journal: String = journal,
+        withoutFiles: Set<String> = [],
+        stoppedByUser: Set<String> = []
+    ) -> (root: URL, transcriptPath: String) {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let transcriptPath = root.appending(path: "session.jsonl").path
         let session = root.appending(path: "session").path
         let run = session + "/subagents/workflows/wf_2ee2eca6-562"
         write(Self.workflowToolUse + "\n" + Self.workflowResult + "\n", to: transcriptPath)
-        write(Self.journal, to: run + "/journal.jsonl")
-        for (id, label, phase) in [("aa89", "count-words", "Survey"), ("af63", "list-files", "Survey"), ("a2ec", "summarize", "Summarize")] {
+        write(journal, to: run + "/journal.jsonl")
+        for (id, label, phase) in [("aa89", "count-words", "Survey"), ("af63", "list-files", "Survey"), ("a2ec", "summarize", "Summarize")]
+        where !withoutFiles.contains(id) {
             write(Self.agentTranscript(id, finished: id != "a2ec"), to: run + "/agent-\(id).jsonl")
-            write(Self.meta(label: label, phase: phase), to: run + "/agent-\(id).meta.json")
+            write(Self.meta(label: label, phase: phase, stoppedByUser: stoppedByUser.contains(id)), to: run + "/agent-\(id).meta.json")
         }
         write(Self.script, to: session + "/workflows/scripts/fixture-demo-wf_2ee2eca6-562.js")
         if finished { write(Self.record, to: session + "/workflows/wf_2ee2eca6-562.json") }
         return (root, transcriptPath)
     }
 
-    private func readRun(transcriptPath: String, notification: SubagentParentSignal? = nil) -> WorkflowRun? {
+    private func readRun(
+        transcriptPath: String,
+        notification: SubagentParentSignal? = nil,
+        now: Date = Date()
+    ) -> WorkflowRun? {
         let launch = WorkflowLaunch(runID: "wf_2ee2eca6-562", taskID: "wij583rwd")
         guard let located = WorkflowRunReader.locate(launch, transcriptPath: transcriptPath) else { return nil }
         var cache = SubagentTranscriptCache()
@@ -91,6 +101,7 @@ struct WorkflowRunTests {
             located,
             transcriptPath: transcriptPath,
             notification: notification,
+            now: now,
             transcript: { cache.transcript(atPath: $0) },
             descriptor: { cache.descriptor(forSubagentPath: $0) }
         )
@@ -178,6 +189,16 @@ struct WorkflowRunTests {
         #expect(phases.map { $0.agents.map(\.id) } == [["3"], ["1", "4"], ["2"]])
     }
 
+    @Test func aPhaseTitleGivenTwiceGroupsOnce() {
+        let phases = WorkflowRun.grouping(
+            [(agent("1"), "Survey"), (agent("2"), "Build")],
+            order: ["Survey", "Build", "Survey"]
+        )
+        #expect(phases.map(\.title) == ["Survey", "Build"])
+        #expect(phases.map(\.id) == ["Survey", "Build"])
+        #expect(phases.flatMap(\.agents).map(\.id) == ["1", "2"])
+    }
+
     @Test func theNotificationOutranksTheRecord() {
         #expect(WorkflowRun.status(notification: nil, recordStatus: nil) == .working)
         #expect(WorkflowRun.status(notification: .launched, recordStatus: nil) == .working)
@@ -212,6 +233,80 @@ struct WorkflowRunTests {
         #expect(run.status == .done)
         #expect(run.totalCount == 3)
         #expect(run.agents.last?.status == .interrupted)
+    }
+
+    /// The sidecar's flag keeps a stopped agent's `result` from reading as a
+    /// real finish, as it does for a plain subagent.
+    @Test func anAgentTheUserStoppedKeepsItsSidecarsFlag() throws {
+        let journal = Self.journal + #"{"type":"result","key":"v2:04","agentId":"a2ec","result":""}"# + "\n"
+        let stopped = makeSession(finished: false, journal: journal, stoppedByUser: ["a2ec"])
+        let reported = makeSession(finished: false, journal: journal)
+        defer {
+            try? FileManager.default.removeItem(at: stopped.root)
+            try? FileManager.default.removeItem(at: reported.root)
+        }
+
+        let stoppedAgent = try #require(readRun(transcriptPath: stopped.transcriptPath)?.agents.last)
+        let reportedAgent = try #require(readRun(transcriptPath: reported.transcriptPath)?.agents.last)
+        #expect(stoppedAgent.descriptor?.stoppedByUser == true)
+        #expect(reportedAgent.status == .done)
+        #expect(stoppedAgent.status != .done)
+    }
+
+    @Test func anAgentStartedBeforeItsFileExistsShowsAsWorking() throws {
+        let session = makeSession(finished: false, withoutFiles: ["a2ec"])
+        defer { try? FileManager.default.removeItem(at: session.root) }
+
+        let run = try #require(readRun(transcriptPath: session.transcriptPath))
+        let agent = try #require(run.agents.last)
+        #expect(agent.id == "a2ec")
+        #expect(agent.title == "summarize")
+        #expect(agent.status == .working)
+        #expect(run.phases.map(\.title) == ["Survey", "Summarize"])
+        #expect(run.totalCount == 3)
+
+        var cache = WorkflowRunCache()
+        let read = cache.read(
+            [WorkflowLaunch(runID: "wf_2ee2eca6-562", taskID: "wij583rwd")],
+            transcriptPath: session.transcriptPath,
+            spawnResults: SubagentSpawnResults()
+        )
+        #expect(read.watchPaths.contains { $0.hasSuffix("/wf_2ee2eca6-562/agent-a2ec.jsonl") })
+        #expect(read.watchPaths.contains { $0.hasSuffix("/wf_2ee2eca6-562/journal.jsonl") })
+    }
+
+    @Test func aRunNotWrittenYetIsWatchedForItsJournal() {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let transcriptPath = root.appending(path: "session.jsonl").path
+        write(Self.workflowToolUse, to: transcriptPath)
+
+        var cache = WorkflowRunCache()
+        let read = cache.read(
+            [WorkflowLaunch(runID: "wf_2ee2eca6-562", taskID: "wij583rwd")],
+            transcriptPath: transcriptPath,
+            spawnResults: SubagentSpawnResults()
+        )
+        #expect(read.runs.isEmpty)
+        #expect(read.watchPaths == [root.appending(path: "session/subagents/workflows/wf_2ee2eca6-562/journal.jsonl").path])
+    }
+
+    @Test func aRunNothingHasWrittenToForHalfAnHourReadsAsInterrupted() throws {
+        let session = makeSession(finished: false)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+
+        let live = try #require(readRun(transcriptPath: session.transcriptPath))
+        let staleAt = try #require(live.staleAt)
+        #expect(live.status == .working)
+        #expect(staleAt > Date().addingTimeInterval(WorkflowRun.staleAfter - 60))
+
+        let stale = try #require(readRun(transcriptPath: session.transcriptPath, now: staleAt))
+        #expect(stale.status == .interrupted)
+        #expect(stale.agents.map(\.status) == [.done, .done, .interrupted])
+
+        let finished = try #require(readRun(transcriptPath: session.transcriptPath, notification: .completed, now: staleAt))
+        #expect(finished.status == .done)
+        #expect(finished.staleAt == nil)
     }
 
     @Test func aRunWithNoDirectoryReadsAsNothing() {

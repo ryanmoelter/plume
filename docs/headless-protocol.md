@@ -358,7 +358,7 @@ A `Workflow` call launches a run in the background. Its files sit beside the ses
 - **`<session>/workflows/scripts/<name>-<runId>.js` is the script.** It opens with `export const meta = { name, description, phases: [{ title, detail }] }`.
 - **The end also reaches the parent** as a `<task-notification>` naming the run's `taskId`, with `<status>completed</status>`.
 
-`WorkflowRunReader` reads this layout, and `TranscriptStore` publishes each run apart from the tab's subagents. Phase order comes from the run record, then the script's `meta`, then the order the journal first names each phase. If a run's directory is missing, the reader shows nothing extra, and the call renders as a plain tool row.
+`WorkflowRunReader` reads this layout, and `TranscriptStore` publishes each run apart from the tab's subagents. Phase order comes from the run record, then the script's `meta`, then the order the journal first names each phase. An agent the journal started before its file exists shows as working. If a run's directory is missing, the reader shows nothing extra and the call renders as a plain tool row; on a live tab, a watch on the run's journal path reads it once the directory appears. A run that neither a notification nor a run record settles reads as interrupted 30 minutes after its last write to the journal, the directory or an agent file, since a CLI killed mid-run writes neither. `WorkflowRunCache` keeps each tab's reads, so a settled run is not read again until one of its files changes.
 
 ## Other host-to-CLI control requests
 

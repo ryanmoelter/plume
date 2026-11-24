@@ -104,6 +104,9 @@ struct StatusRowColumns {
 /// A status badge, a title over a one-line caption, and a chevron: a row that
 /// opens another conversation, a subagent's or a child session's. Without
 /// `onOpen` it only names the conversation, and draws no chevron.
+///
+/// A row that discloses rather than opens sets `isExpanded`, which turns the
+/// chevron down while it is open.
 struct StatusRow<Badge: View>: View, ThemedView {
     @Environment(\.theme) var theme
 
@@ -111,6 +114,9 @@ struct StatusRow<Badge: View>: View, ThemedView {
     let caption: Text
     let columns: StatusRowColumns
     let onOpen: (() -> Void)?
+    /// Drawn before the chevron, such as a count.
+    var detail: Text?
+    var isExpanded: Bool?
     @ViewBuilder let badge: Badge
 
     @State private var isHovering = false
@@ -141,10 +147,17 @@ struct StatusRow<Badge: View>: View, ThemedView {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
+            if let detail {
+                detail
+                    .font(typography.caption.font)
+                    .monospacedDigit()
+                    .emphasis(.subtle)
+            }
             if onOpen != nil {
                 Image(systemName: "chevron.right")
                     .font(typography.caption.font)
                     .foregroundStyle(colors.selection)
+                    .rotationEffect(.degrees(isExpanded == true ? 90 : 0))
             }
         }
         .padding(.leading, columns.leadingWashInset)

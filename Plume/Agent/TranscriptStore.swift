@@ -116,6 +116,10 @@ final class TranscriptStore {
     private var referenceCaches: [UUID: ConversationReferenceScanner.Cache] = [:]
     /// Per tab, so a read re-parses only the subagent files that changed.
     private var subagentCaches: [UUID: SubagentTranscriptCache] = [:]
+    private var workflowCaches: [UUID: WorkflowRunCache] = [:]
+    /// Per tab, a read due when a running workflow goes stale, since nothing
+    /// writes to say so.
+    private var workflowStaleReads: [UUID: Task<Void, Never>] = [:]
     /// Per tab: the last parse of the main transcript, reused while the file
     /// is unchanged so a subagent's write never re-parses the parent, and
     /// continued from where it stopped when the file only grew. A read takes
@@ -238,6 +242,8 @@ final class TranscriptStore {
         linkedPullRequests.forget(tabID: tabID)
         referenceCaches.removeValue(forKey: tabID)
         subagentCaches.removeValue(forKey: tabID)
+        workflowCaches.removeValue(forKey: tabID)
+        workflowStaleReads.removeValue(forKey: tabID)?.cancel()
         parentParses.removeValue(forKey: tabID)
     }
 
@@ -253,6 +259,9 @@ final class TranscriptStore {
         }
         referenceCaches.removeAll()
         subagentCaches.removeAll()
+        workflowCaches.removeAll()
+        for read in workflowStaleReads.values { read.cancel() }
+        workflowStaleReads.removeAll()
         parentParses.removeAll()
         watchers.removeAll()
         subagentWatchers.removeAll()
@@ -401,18 +410,17 @@ final class TranscriptStore {
     private nonisolated static func readSubagents(
         transcriptPath: String,
         parent: ParentParse,
-        cache: inout SubagentTranscriptCache
+        cache: inout SubagentTranscriptCache,
+        workflowCache: inout WorkflowRunCache
     ) -> SubagentRead {
+        let workflows = workflowCache.read(
+            parent.workflowLaunches, transcriptPath: transcriptPath, spawnResults: parent.spawnResults
+        )
         let listed = SessionJSONLReader.listedSubagentTranscriptPaths(forTranscriptPath: transcriptPath)
-        let located = listed == nil ? [] : WorkflowLaunch.all(in: parent.transcript.messages).compactMap {
-            WorkflowRunReader.locate($0, transcriptPath: transcriptPath)
-        }
-        cache.beginRead(paths: listed.map { $0 + located.flatMap(\.agentPaths) })
+        cache.beginRead(paths: listed)
         defer { cache.endRead() }
-        guard let paths = listed else { return SubagentRead(intact: false) }
-        let workflows = readWorkflowRuns(located, transcriptPath: transcriptPath, parent: parent, cache: &cache)
-        guard !paths.isEmpty else {
-            return SubagentRead(intact: true, workflowRuns: workflows.runs, workflowWatchPaths: workflows.watchPaths)
+        guard let paths = listed, !paths.isEmpty else {
+            return SubagentRead(intact: listed != nil, workflows: workflows)
         }
 
         var subagents: [SubagentTranscript] = []
@@ -420,9 +428,11 @@ final class TranscriptStore {
         for subagentPath in paths {
             // Parsing nothing would show it as not started.
             guard let (transcript, modifiedAt) = cache.transcript(atPath: subagentPath) else { continue }
-            let id = Self.subagentID(forPath: subagentPath)
+            let id = SubagentMetadataReader.agentID(forSubagentPath: subagentPath)
 
-            let descriptor = cache.descriptor(forSubagentPath: subagentPath) ?? parent.spawnDescriptors[id]
+            let spawn = parent.spawnDescriptors[id]
+            var descriptor = cache.descriptor(forSubagentPath: subagentPath) ?? spawn
+            if descriptor?.name == nil { descriptor?.name = spawn?.name }
 
             let parentSignal = parent.spawnResults.signal(forAgentID: id)
             let subagent = SubagentTranscript(
@@ -447,8 +457,7 @@ final class TranscriptStore {
             subagents: subagents,
             evidence: evidence,
             intact: subagents.count == paths.count,
-            workflowRuns: workflows.runs,
-            workflowWatchPaths: workflows.watchPaths
+            workflows: workflows
         )
     }
 
@@ -457,34 +466,7 @@ final class TranscriptStore {
         var evidence: [LinearEvidence] = []
         /// Whether `subagents/` was there and every file it listed was read.
         var intact: Bool
-        var workflowRuns: [String: WorkflowRun] = [:]
-        /// The journals and agent files of runs still going.
-        var workflowWatchPaths: [String] = []
-    }
-
-    private nonisolated static func readWorkflowRuns(
-        _ located: [WorkflowRunReader.Located],
-        transcriptPath: String,
-        parent: ParentParse,
-        cache: inout SubagentTranscriptCache
-    ) -> (runs: [String: WorkflowRun], watchPaths: [String]) {
-        var runs: [String: WorkflowRun] = [:]
-        var watchPaths: [String] = []
-        for run in located {
-            let read = WorkflowRunReader.read(
-                run,
-                transcriptPath: transcriptPath,
-                notification: run.launch.taskID.flatMap(parent.spawnResults.signal(forAgentID:)),
-                transcript: { cache.transcript(atPath: $0) },
-                descriptor: { cache.descriptor(forSubagentPath: $0) }
-            )
-            runs[read.id] = read
-            if read.status == .working {
-                watchPaths.append(WorkflowRunReader.journalPath(runDirectory: run.directory))
-                watchPaths += run.agentPaths
-            }
-        }
-        return (runs, watchPaths)
+        var workflows: WorkflowRunCache.Result
     }
 
     nonisolated enum ParentReadPath: Sendable, Equatable {
@@ -539,6 +521,7 @@ final class TranscriptStore {
         let spawnResults: SubagentSpawnResults
         /// What each spawning call asked for, for a subagent with no sidecar.
         let spawnDescriptors: [String: SubagentDescriptor]
+        let workflowLaunches: [WorkflowLaunch]
         let path: ParentReadPath
 
         /// `continuing` is the fold that `.appended` bytes continue.
@@ -576,6 +559,7 @@ final class TranscriptStore {
             self.referenceCache = referenceCache
             spawnResults = snapshot.spawnResults
             spawnDescriptors = snapshot.spawnDescriptors
+            workflowLaunches = WorkflowLaunch.all(in: transcript.messages)
         }
     }
 
@@ -625,21 +609,14 @@ final class TranscriptStore {
         let subagentsIntact: Bool
         let subagentEvidence: [LinearEvidence]
         let subagentCache: SubagentTranscriptCache
-        let workflowRuns: [String: WorkflowRun]
-        let workflowWatchPaths: [String]
+        let workflows: WorkflowRunCache.Result
+        let workflowCache: WorkflowRunCache
         let parentPath: ParentReadPath
         var reusedParent: Bool { parentPath == .reused }
     }
 
     private nonisolated static func sessionID(forPath path: String) -> String {
         (path as NSString).lastPathComponent.replacingOccurrences(of: ".jsonl", with: "")
-    }
-
-    private nonisolated static func subagentID(forPath path: String) -> String {
-        (path as NSString)
-            .lastPathComponent
-            .replacingOccurrences(of: "agent-", with: "")
-            .replacingOccurrences(of: ".jsonl", with: "")
     }
 
     /// Reads at once on the first change of a burst, so a sent message shows
@@ -696,6 +673,7 @@ final class TranscriptStore {
         // Emptied by the task, where a plain capture would keep a copy of the fold alive.
         let previousParent = OSAllocatedUnfairLock(initialState: parentParses.removeValue(forKey: tabID))
         let subagentCache = subagentCaches[tabID] ?? SubagentTranscriptCache()
+        let workflowCache = workflowCaches[tabID] ?? WorkflowRunCache()
         let projectsDirectory = projectsDirectory
         #if DEBUG
         let afterLoading = afterLoadingTranscript
@@ -729,8 +707,11 @@ final class TranscriptStore {
             let parentPath = reusable != nil ? ParentReadPath.reused : parentParse?.path ?? .full
             let parsed = parentParse.map { parent in
                 var subagentCache = subagentCache
+                var workflowCache = workflowCache
                 let read = timings.time(\.subagents) {
-                    Self.readSubagents(transcriptPath: path, parent: parent, cache: &subagentCache)
+                    Self.readSubagents(
+                        transcriptPath: path, parent: parent, cache: &subagentCache, workflowCache: &workflowCache
+                    )
                 }
                 timings.log(
                     since: readBegan,
@@ -744,8 +725,8 @@ final class TranscriptStore {
                     subagentsIntact: read.intact,
                     subagentEvidence: read.evidence,
                     subagentCache: subagentCache,
-                    workflowRuns: read.workflowRuns,
-                    workflowWatchPaths: read.workflowWatchPaths,
+                    workflows: read.workflows,
+                    workflowCache: workflowCache,
                     parentPath: parentPath
                 )
             }
@@ -778,6 +759,7 @@ final class TranscriptStore {
                     }
                     self.parentParses[tabID] = parsed.parent
                     self.subagentCaches[tabID] = parsed.subagentCache
+                    self.workflowCaches[tabID] = parsed.workflowCache
                     #if DEBUG
                     self.didParseSubagents?(tabID, parsed.subagentCache.stats, parsed.reusedParent)
                     self.didReadParent?(tabID, parsed.parentPath)
@@ -796,9 +778,10 @@ final class TranscriptStore {
                     self.subagentTranscripts[tabID] = self.settled(merge.subagents, tabID: tabID)
                     self.subagentLinearEvidence[tabID] = merge.evidence
                     // A directory mid-move lists nothing, so the runs last read stay up.
-                    if parsed.subagentsIntact || !parsed.workflowRuns.isEmpty {
-                        self.workflowRuns[tabID] = self.settled(parsed.workflowRuns, tabID: tabID)
+                    if parsed.subagentsIntact || !parsed.workflows.runs.isEmpty {
+                        self.workflowRuns[tabID] = self.settled(parsed.workflows.runs, tabID: tabID)
                     }
+                    self.scheduleStaleWorkflowRead(tabID: tabID, at: parsed.workflows.nextStaleAt)
                     if merge.carried.isEmpty {
                         self.carriedSubagentIDs.removeValue(forKey: tabID)
                         self.stopAwaitingSubagents(tabID: tabID)
@@ -823,7 +806,8 @@ final class TranscriptStore {
                     self.syncSubagentWatchers(
                         tabID: tabID,
                         transcriptPath: path,
-                        workflowPaths: parsed.workflowWatchPaths
+                        // Nothing behind a dormant tab will write them.
+                        workflowPaths: self.isTabLive(tabID) ? parsed.workflows.watchPaths : []
                     )
                 }
             }
@@ -884,6 +868,18 @@ final class TranscriptStore {
         }
     }
 
+    private func scheduleStaleWorkflowRead(tabID: UUID, at staleAt: Date?) {
+        workflowStaleReads.removeValue(forKey: tabID)?.cancel()
+        guard let staleAt, isTabLive(tabID) else { return }
+        let delay = max(staleAt.timeIntervalSinceNow, 0) + 1
+        workflowStaleReads[tabID] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.workflowStaleReads.removeValue(forKey: tabID)
+            self.scheduleRead(tabID: tabID)
+        }
+    }
+
     /// Records a status the user set by hand on a subagent row, and republishes
     /// the tab's rows so the change lands without waiting for a file write.
     func setOverride(
@@ -897,7 +893,7 @@ final class TranscriptStore {
                 var run = run
                 run.phases = run.phases.map { phase in
                     var phase = phase
-                    phase.agents = settled(Self.rederived(phase.agents), tabID: tabID)
+                    phase.agents = settled(Self.rederivedWorkflowAgents(phase.agents), tabID: tabID)
                     return phase
                 }
                 return run
@@ -918,6 +914,18 @@ final class TranscriptStore {
                 transcript: subagent.transcript,
                 parentSignal: subagent.parentSignal,
                 stoppedByUser: subagent.descriptor?.stoppedByUser ?? false
+            )
+            return reset
+        }
+    }
+
+    private static func rederivedWorkflowAgents(_ agents: [SubagentTranscript]) -> [SubagentTranscript] {
+        agents.map { agent in
+            var reset = agent
+            reset.status = WorkflowRun.agentStatus(
+                transcript: agent.transcript,
+                parentSignal: agent.parentSignal,
+                stoppedByUser: agent.descriptor?.stoppedByUser ?? false
             )
             return reset
         }

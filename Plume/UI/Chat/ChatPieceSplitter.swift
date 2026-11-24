@@ -377,8 +377,7 @@ enum ChatPieceSplitter {
             send.message,
             key: "\(message.id)/\(blockIndex)",
             in: context,
-            // A tool call's tight spacing would crowd the bubble's wash.
-            leading: max(leading, context.dimensions.messageBlockSpacing),
+            leading: leading,
             parse: parse
         )
         if let next = adjacentSend(to: blockIndex, step: 1, in: context), next.send.sharesRecipient(with: send) {
