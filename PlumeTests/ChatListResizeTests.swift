@@ -2,11 +2,30 @@ import AppKit
 import Testing
 @testable import Plume
 
-/// During a live resize only the rows on screen lay out again at a new
-/// width; the rest catch up when the resize ends.
+/// Rows lay out at the list's width up to `Dimensions.bleedRowWidth`, and
+/// center in anything wider. During a live resize only the rows on screen
+/// lay out again at a new width; the rest catch up when the resize ends.
 @MainActor
 struct ChatListResizeTests {
     private let viewportHeight: CGFloat = 600
+
+    @Test func aRowLaysOutAtTheBleedRowWidthAndCentersInAWiderList() throws {
+        let cap = Dimensions(bodySize: AppSettings.defaultChatFontSize).bleedRowWidth
+        let (controller, window) = makeList(width: cap + 200)
+        defer { close(controller, window) }
+        let frame = try #require(controller.hostFrame(of: "m/0"))
+        #expect(frame.width == cap)
+        #expect(frame.minX == 100)
+
+        let realizations = controller.realizations
+        let height = controller.displayHeight(of: "m/0")
+        resize(window, controller, to: cap + 400)
+        let wider = try #require(controller.hostFrame(of: "m/0"))
+        #expect(wider.width == cap)
+        #expect(wider.minX == 200)
+        #expect(controller.displayHeight(of: "m/0") == height)
+        #expect(controller.realizations == realizations)
+    }
 
     @Test func aLiveResizeLaysOutOnlyTheRowsOnScreen() throws {
         let (controller, window) = makeList(width: 400)

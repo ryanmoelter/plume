@@ -786,7 +786,14 @@ final class ChatListController: NSObject {
         }
     }
 
+    /// The width rows lay out at, so a resize past `bleedRowWidth` moves
+    /// rows without measuring them again.
     private func rowWidth(in clip: NSClipView) -> CGFloat {
+        min(columnWidth(in: clip), Dimensions(bodySize: inputs.chatFontSize).bleedRowWidth)
+    }
+
+    /// What the side reserve leaves of the clip view. Rows center in it.
+    private func columnWidth(in clip: NSClipView) -> CGFloat {
         max(0, clip.bounds.width - inputs.sideReserve)
     }
 
@@ -851,10 +858,11 @@ final class ChatListController: NSObject {
             setDetached(ChatScrollAnchor.isDetached(distanceFromBottom: distance, wasDetached: isDetached))
         }
 
+        let column = columnWidth(in: clip)
         #if DEBUG
-        SwitchLatencyProbe.time("placeHosts") { placeHosts() }
+        SwitchLatencyProbe.time("placeHosts") { placeHosts(column: column) }
         #else
-        placeHosts()
+        placeHosts(column: column)
         #endif
         publishVisibleIDs(offset: offset)
         logPass(offset: offset, viewport: viewport)
@@ -870,11 +878,12 @@ final class ChatListController: NSObject {
         #endif
     }
 
-    private func placeHosts() {
+    private func placeHosts(column: CGFloat) {
         for (id, host) in hosts {
             guard let frame = model.frame(of: id) else { continue }
             let overhang = ChatListItemState.overhang
-            host.view.frame = NSRect(x: 0, y: frame.minY - overhang, width: host.width, height: frame.height + 2 * overhang)
+            let x = ((column - host.width) / 2).rounded(.down)
+            host.view.frame = NSRect(x: x, y: frame.minY - overhang, width: host.width, height: frame.height + 2 * overhang)
         }
     }
 
