@@ -75,20 +75,27 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     }
 }
 
-/// The section's rows split into the branch's and pinned pull requests, and
-/// the mentioned ones under their own subsection.
+/// The section's rows split into Edited (the branch's own), Pinned, and
+/// Mentioned, each its own labeled subsection.
 struct InfoPanePullRequestGroups: Equatable {
-    let main: [InfoPanePullRequestItem]
+    let edited: [InfoPanePullRequestItem]
+    let pinned: [InfoPanePullRequestItem]
     let mentioned: [InfoPanePullRequestItem]
 
     init(_ items: [InfoPanePullRequestItem]) {
-        main = items.filter { $0.role != .mentioned }
+        edited = items.filter { $0.role == .branch }
+        pinned = items.filter { $0.role == .pinned }
         mentioned = items.filter { $0.role == .mentioned }
     }
 
-    /// A lone row has no header to hold a Mentioned subsection, so a single
-    /// mentioned pull request still forms a group.
-    var isGrouped: Bool { main.count + mentioned.count > 1 || !mentioned.isEmpty }
+    /// A lone row has no header to hold a subsection label. A lone edited
+    /// pull request keeps showing as that unlabeled lone row; a lone pinned
+    /// or mentioned one still forms its own labeled group, matching the
+    /// precedent a lone mentioned pull request already set.
+    var isGrouped: Bool {
+        let total = edited.count + pinned.count + mentioned.count
+        return total > 1 || (total == 1 && edited.isEmpty)
+    }
 }
 
 /// Open, then draft, then unknown, then closed, then merged.
@@ -176,11 +183,26 @@ struct PullRequestsSection: View, ThemedView {
             }
         } rows: {
             if isExpanded {
-                ForEach(groups.main) { row($0) }
+                if !groups.edited.isEmpty {
+                    staticGroup(title: "Edited", groups.edited)
+                }
+                if !groups.pinned.isEmpty {
+                    staticGroup(title: "Pinned", groups.pinned)
+                }
                 if !groups.mentioned.isEmpty {
                     mentionedGroup(groups.mentioned)
                 }
             }
+        }
+    }
+
+    /// A labeled subsection that always shows its rows, for Edited and
+    /// Pinned — unlike Mentioned, neither collapses.
+    private func staticGroup(title: String, _ items: [InfoPanePullRequestItem]) -> some View {
+        InfoPaneBracketedSection(isExpanded: true, level: .nested) {
+            InfoPaneStaticSubgroupHeader(title: title, count: items.count)
+        } rows: {
+            ForEach(items) { row($0) }
         }
     }
 
@@ -247,6 +269,23 @@ struct PullRequestsSection: View, ThemedView {
                 ForEach(mentioned) { row($0) }
             }
         }
+    }
+}
+
+/// Edited's and Pinned's label, in the same nested-bracket column as
+/// Mentioned's but with no disclosure — those two subsections never
+/// collapse.
+private struct InfoPaneStaticSubgroupHeader: View {
+    let title: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: InfoPaneLayout.columnSpacing) {
+            InfoPaneIcon { Color.clear.frame(height: 0) }
+            InfoPaneHeaderTitle(title: title, count: count)
+            Spacer(minLength: 0)
+        }
+        .emphasis(.subtle)
     }
 }
 
