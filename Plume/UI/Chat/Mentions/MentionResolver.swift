@@ -5,7 +5,7 @@ nonisolated struct ResolvedMention: Hashable, Sendable {
     enum State: Hashable, Sendable {
         /// `colorHex` is a `#rrggbb` string, as Linear reports it.
         case linear(LinearStateType, progress: LinearStartedProgress, colorHex: String)
-        case pullRequest(PullRequestState, isDraft: Bool)
+        case pullRequest(PullRequestState, isDraft: Bool, reviewDecision: ReviewDecision = .none, hasReviewers: Bool = false)
         case file(isDirectory: Bool)
     }
 
@@ -150,7 +150,11 @@ extension ResolvedMention {
     }
 
     nonisolated init(_ pull: MentionCandidate.PullRequestEntry) {
-        self.init(target: pull.url, title: pull.title, state: .pullRequest(pull.state, isDraft: pull.isDraft))
+        self.init(
+            target: pull.url,
+            title: pull.title,
+            state: .pullRequest(pull.state, isDraft: pull.isDraft, reviewDecision: pull.reviewDecision, hasReviewers: pull.hasReviewers)
+        )
     }
 }
 
