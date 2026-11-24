@@ -23,10 +23,7 @@ nonisolated struct SubagentDescriptor: Equatable {
     /// The phase a `Workflow` agent's sidecar places it in.
     var workflowPhase: String?
 
-    var isEmpty: Bool {
-        description == nil && agentType == nil && toolUseID == nil && model == nil && !stoppedByUser
-            && name == nil && workflowPhase == nil
-    }
+    var isEmpty: Bool { self == SubagentDescriptor() }
 
     /// `agentType: description`, matching how `ToolCallSummary` renders an
     /// `Agent` call, and falling back to whichever half exists.
@@ -56,12 +53,12 @@ nonisolated enum SubagentMetadataReader {
     static func decode(_ data: Data) -> SubagentDescriptor? {
         guard let sidecar = try? JSONDecoder().decode(Sidecar.self, from: data) else { return nil }
         let descriptor = SubagentDescriptor(
-            description: sidecar.description?.nonEmpty,
-            agentType: sidecar.agentType?.nonEmpty,
-            toolUseID: sidecar.toolUseId?.nonEmpty,
-            model: sidecar.model?.nonEmpty,
+            description: sidecar.description?.trimmedNonEmpty,
+            agentType: sidecar.agentType?.trimmedNonEmpty,
+            toolUseID: sidecar.toolUseId?.trimmedNonEmpty,
+            model: sidecar.model?.trimmedNonEmpty,
             stoppedByUser: sidecar.stoppedByUser ?? false,
-            workflowPhase: sidecar.workflowPhase?.nonEmpty
+            workflowPhase: sidecar.workflowPhase?.trimmedNonEmpty
         )
         return descriptor.isEmpty ? nil : descriptor
     }
@@ -115,10 +112,10 @@ nonisolated enum SubagentSpawnScanner {
                 case .toolUse(let id, let name, let input):
                     guard spawnToolNames.contains(name) else { continue }
                     byToolUseID[id] = SubagentDescriptor(
-                        description: input["description"]?.stringValue?.nonEmpty,
-                        agentType: input["subagent_type"]?.stringValue?.nonEmpty,
+                        description: input["description"]?.stringValue?.trimmedNonEmpty,
+                        agentType: input["subagent_type"]?.stringValue?.trimmedNonEmpty,
                         toolUseID: id,
-                        name: input["name"]?.stringValue?.nonEmpty
+                        name: input["name"]?.stringValue?.trimmedNonEmpty
                     )
                 case .toolResult(let toolUseId, let content, _, _):
                     guard let content, let agentID = agentID(in: content) else { continue }
@@ -232,12 +229,5 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
         case "failed", "error": .failed
         default: .completed
         }
-    }
-}
-
-nonisolated private extension String {
-    var nonEmpty: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

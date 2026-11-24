@@ -313,9 +313,7 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
         task = try? container.decodeIfPresent(TranscriptTaskOutput.self, forKey: .task)
         workflowLaunch = (try? container.decodeIfPresent(String.self, forKey: .runId)).flatMap { runID in
             let text = { (key: CodingKeys) -> String? in
-                guard let value = try? container.decodeIfPresent(String.self, forKey: key) else { return nil }
-                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? nil : trimmed
+                (try? container.decodeIfPresent(String.self, forKey: key))?.trimmedNonEmpty
             }
             return WorkflowLaunch(
                 runID: runID,

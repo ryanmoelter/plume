@@ -167,6 +167,11 @@ final class BackgroundTaskTracker {
         armExpiryTimer()
     }
 
+    /// The ids in the tab's live list, nil when it has none.
+    func liveTaskIDs(tabID: UUID) -> Set<String>? {
+        liveEntriesByTab[tabID].map { Set($0.map(\.id)) }
+    }
+
     func inFlight(tabID: UUID, now: Date = Date()) -> [Entry] {
         _ = revision
         let primary: [Entry]

@@ -300,13 +300,10 @@ enum ChatPieceSplitter {
         case .thinking(let text):
             return single(.thinking(text))
         case .toolCall(let call):
-            // The positional guess, for the TUI transport. Headless, a
-            // stalled call is named exactly and the dock draws it instead.
-            let isPending = context.needsInput && blockIndex == message.blocks.count - 1
-            if !isPending, let send = call.deliveredSend {
+            if let send = bubbleSend(call, at: blockIndex, in: context) {
                 return sentMessagePieces(send, at: blockIndex, in: context, leading: leading, parse: parse)
             }
-            return single(.toolCall(call, isPending: isPending))
+            return single(.toolCall(call, isPending: isPending(blockIndex, in: context)))
         case .injected(let kind, let text):
             if let command = kind.slashCommandLine {
                 var line = markdownPieces(
@@ -399,6 +396,17 @@ enum ChatPieceSplitter {
         return pieces
     }
 
+    /// The positional guess, for the TUI transport. Headless, a stalled call
+    /// is named exactly and the dock draws it instead.
+    private static func isPending(_ blockIndex: Int, in context: MessageContext) -> Bool {
+        context.needsInput && blockIndex == context.message.blocks.count - 1
+    }
+
+    /// The send a call draws as a bubble: one delivered and not pending.
+    private static func bubbleSend(_ call: ToolCall, at blockIndex: Int, in context: MessageContext) -> AgentMessageSend? {
+        isPending(blockIndex, in: context) ? nil : call.deliveredSend
+    }
+
     /// The nearest rendered block before or after `blockIndex`, when it is a
     /// send that draws as a bubble.
     private static func adjacentSend(
@@ -411,7 +419,7 @@ enum ChatPieceSplitter {
         while blocks.indices.contains(index) {
             let block = blocks[index]
             if ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs) {
-                guard case .toolCall(let call) = block, let send = call.deliveredSend else { return nil }
+                guard case .toolCall(let call) = block, let send = bubbleSend(call, at: index, in: context) else { return nil }
                 return (index, send)
             }
             index += step

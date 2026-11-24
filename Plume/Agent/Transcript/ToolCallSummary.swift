@@ -76,7 +76,7 @@ nonisolated struct ToolCallSummary: Equatable {
         case SentUserFiles.toolName:
             guard let sent = SentUserFiles(name: name, input: input) else { return nil }
             return (sent.caption ?? sent.files.map(\.lastPathComponent).joined(separator: ", "), .prose)
-        case "Workflow":
+        case WorkflowLaunch.toolName:
             return workflowName(input: input).map { ($0, .prose) }
         case "WebFetch":
             guard let urlString = input["url"]?.stringValue else { return nil }

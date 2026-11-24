@@ -249,7 +249,7 @@ struct ToolCallRow: View, ThemedView {
         case "Read": "doc.text"
         case "Write", "Edit": "pencil"
         case "Grep", "Glob": "magnifyingglass"
-        case "Agent", "Workflow": StatusSymbol.subagents.name
+        case "Agent", WorkflowLaunch.toolName: StatusSymbol.subagents.name
         case "Skill": "sparkles"
         case "WebFetch", "WebSearch": "globe"
         default: "wrench.and.screwdriver"

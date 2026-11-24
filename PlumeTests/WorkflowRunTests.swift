@@ -92,6 +92,7 @@ struct WorkflowRunTests {
     private func readRun(
         transcriptPath: String,
         notification: SubagentParentSignal? = nil,
+        isListedLive: Bool = false,
         now: Date = Date()
     ) -> WorkflowRun? {
         let launch = WorkflowLaunch(runID: "wf_2ee2eca6-562", taskID: "wij583rwd")
@@ -101,6 +102,7 @@ struct WorkflowRunTests {
             located,
             transcriptPath: transcriptPath,
             notification: notification,
+            isListedLive: isListedLive,
             now: now,
             transcript: { cache.transcript(atPath: $0) },
             descriptor: { cache.descriptor(forSubagentPath: $0) }
@@ -188,6 +190,23 @@ struct WorkflowRunTests {
         #expect(meta?.phaseTitles == ["Survey", "Summarize"])
     }
 
+    @Test func onlyTheMetaObjectsOwnKeysNameTheWorkflow() {
+        let script = """
+        export const meta = {
+          inputs: { name: 'target', description: 'The branch to review' },
+          name: 'review-pr',
+          steps: [{ description: 'nested' }],
+          description: 'Reviews a pull request',
+        }
+        """
+        let meta = WorkflowScriptMeta(script: script)
+        #expect(meta?.name == "review-pr")
+        #expect(meta?.description == "Reviews a pull request")
+        let nestedOnly = WorkflowScriptMeta(script: "export const meta = { inputs: { name: 'x' }, phases: [{ title: 'A' }] }")
+        #expect(nestedOnly?.name == nil)
+        #expect(nestedOnly?.phaseTitles == ["A"])
+    }
+
     @Test func aScriptWithNoMetaReadsAsNothing() {
         #expect(WorkflowScriptMeta(script: "phase('A')\nawait agent('x')") == nil)
         #expect(WorkflowScriptMeta(script: "export const meta = { name: 'broken'") == nil)
@@ -241,6 +260,27 @@ struct WorkflowRunTests {
         #expect(WorkflowRun.status(notification: nil, recordStatus: "failed") == .error)
         #expect(WorkflowRun.status(notification: .failed, recordStatus: "completed") == .error)
         #expect(WorkflowRun.status(notification: .stopped, recordStatus: nil) == .interrupted)
+    }
+
+    @Test func anUnknownRecordStatusKeepsTheRunGoing() {
+        #expect(WorkflowRun.status(notification: nil, recordStatus: "succeeded") == .done)
+        #expect(WorkflowRun.status(notification: nil, recordStatus: "cancelled") == .interrupted)
+        #expect(WorkflowRun.status(notification: nil, recordStatus: "paused") == .working)
+        #expect(WorkflowRun.status(notification: .completed, recordStatus: "paused") == .done)
+    }
+
+    @Test func theFinishedCountFollowsTheAgentsStatuses() {
+        var run = WorkflowRun(
+            id: "wf_1", status: .working,
+            phases: [WorkflowRun.Phase(title: nil, agents: [agent("1"), agent("2")])],
+            totalCount: 3
+        )
+        run.phases[0].agents[0].status = .done
+        #expect(run.countText == "1/3")
+        run.phases[0].agents[1].status = .interrupted
+        #expect(run.countText == "2/3")
+        run.phases[0].agents[1].status = .working
+        #expect(run.finishedCount == 1)
     }
 
     // MARK: Reading a run
@@ -411,6 +451,59 @@ struct WorkflowRunTests {
         #expect(second.runs.values.first?.agents.last?.status == .interrupted)
     }
 
+    /// The CLI's live list vouches for a headless run, so silence alone
+    /// never stops it; without a list, or off it, the time cap still does.
+    @Test func aRunTheLiveListHoldsNeverGoesStale() throws {
+        let session = makeSession(finished: false)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+        let later = Date().addingTimeInterval(WorkflowRun.staleAfter + 60)
+
+        let listed = try #require(readRun(transcriptPath: session.transcriptPath, isListedLive: true, now: later))
+        #expect(listed.status == .working)
+        #expect(listed.staleAt == nil)
+        #expect(listed.agents.last?.status == .working)
+
+        let launches = [WorkflowLaunch(runID: "wf_2ee2eca6-562", taskID: "wij583rwd")]
+        var cache = WorkflowRunCache()
+        let live = cache.read(
+            launches, transcriptPath: session.transcriptPath, spawnResults: SubagentSpawnResults(),
+            liveTaskIDs: ["wij583rwd"], now: later
+        )
+        #expect(live.runs.values.first?.status == .working)
+        #expect(live.nextReadAt == nil)
+        let unlisted = cache.read(
+            launches, transcriptPath: session.transcriptPath, spawnResults: SubagentSpawnResults(),
+            liveTaskIDs: [], now: later
+        )
+        #expect(unlisted.runs.values.first?.status == .interrupted)
+        let noList = cache.read(launches, transcriptPath: session.transcriptPath, spawnResults: SubagentSpawnResults(), now: later)
+        #expect(noList.runs.values.first?.status == .interrupted)
+    }
+
+    @Test func aSettledRunsAgentsAreWatchedOnlyThroughTheGrace() throws {
+        let session = makeSession(finished: true)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+        let launches = [WorkflowLaunch(runID: "wf_2ee2eca6-562", taskID: "wij583rwd")]
+        let now = Date()
+
+        var cache = WorkflowRunCache()
+        let settled = cache.read(launches, transcriptPath: session.transcriptPath, spawnResults: SubagentSpawnResults(), now: now)
+        #expect(settled.watchPaths.contains { $0.hasSuffix("/agent-a2ec.meta.json") })
+        #expect(settled.watchPaths.contains { $0.hasSuffix("/agent-a2ec.jsonl") })
+        #expect(settled.nextReadAt == now + WorkflowRunCache.settledGrace)
+
+        let after = now + WorkflowRunCache.settledGrace + 1
+        let past = cache.read(launches, transcriptPath: session.transcriptPath, spawnResults: SubagentSpawnResults(), now: after)
+        #expect(past.watchPaths.isEmpty)
+        #expect(past.nextReadAt == nil)
+        let sidecar = session.root.appending(path: "session/subagents/workflows/wf_2ee2eca6-562/agent-a2ec.meta.json")
+        // In place, since a new file would change the directory's own stamp.
+        try (Self.meta(label: "summarize", phase: "Summarize", stoppedByUser: true) + " ")
+            .write(to: sidecar, atomically: false, encoding: .utf8)
+        let unstamped = cache.read(launches, transcriptPath: session.transcriptPath, spawnResults: SubagentSpawnResults(), now: after)
+        #expect(unstamped.runs.values.first?.agents.last?.status == .done)
+    }
+
     @Test func aRunWithNoDirectoryReadsAsNothing() {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -434,6 +527,42 @@ struct WorkflowRunTests {
         #expect(store.workflowRuns(forTab: tab)["wf_2ee2eca6-562"]?.agents.count == 3)
     }
 
+    /// An agent's sidecar can change after the record settles its run, and
+    /// the watch kept through the grace reads it.
+    @Test func theStoreSeesAnAgentStoppedAfterItsRunSettled() async {
+        let session = makeSession(finished: true)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+        let store = TranscriptStore(debounce: .milliseconds(10), isTabLive: { _ in true })
+        let tab = UUID()
+        defer { store.stopWatching(tabID: tab) }
+        let lastAgent = { store.workflowRuns(forTab: tab)["wf_2ee2eca6-562"]?.agents.last?.status }
+
+        store.watch(tabID: tab, transcriptPath: session.transcriptPath)
+        await waitUntil(store) { lastAgent() == .done }
+        let sidecar = session.root.appending(path: "session/subagents/workflows/wf_2ee2eca6-562/agent-a2ec.meta.json").path
+        write(Self.meta(label: "summarize", phase: "Summarize", stoppedByUser: true) + " ", to: sidecar)
+        await waitUntil(store) { lastAgent() == .interrupted }
+
+        #expect(store.workflowRuns(forTab: tab)["wf_2ee2eca6-562"]?.countText == "3/3")
+    }
+
+    /// A dormant tab settles a running run's working agent, and the count
+    /// follows it.
+    @Test func theStoresSettledRunCountsTheAgentsItSettled() async {
+        let session = makeSession(finished: false)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+        let store = TranscriptStore(debounce: .milliseconds(10), isTabLive: { _ in false })
+        let tab = UUID()
+        defer { store.stopWatching(tabID: tab) }
+
+        store.watch(tabID: tab, transcriptPath: session.transcriptPath)
+        await waitUntil(store) { store.workflowRuns(forTab: tab)["wf_2ee2eca6-562"] != nil }
+        let run = store.workflowRuns(forTab: tab)["wf_2ee2eca6-562"]
+        #expect(run?.status == .interrupted)
+        #expect(run?.agents.last?.status == .interrupted)
+        #expect(run?.countText == "3/3")
+    }
+
     private func waitUntil(_ store: TranscriptStore, _ condition: @escaping () -> Bool) async {
         guard !condition() else { return }
         await withCheckedContinuation { continuation in
@@ -450,9 +579,13 @@ struct WorkflowRunTests {
     // MARK: Home
 
     @Test func aWorkflowChipCountsItsFinishedAgents() {
+        var done = agent("1")
+        done.status = .done
+        var alsoDone = agent("2")
+        alsoDone.status = .done
         let run = WorkflowRun(
             id: "wf_1", taskID: "wij583rwd", name: "fixture-demo", description: nil,
-            status: .working, phases: [], finishedCount: 2, totalCount: 3
+            status: .working, phases: [WorkflowRun.Phase(title: nil, agents: [done, alsoDone, agent("3")])], totalCount: 3
         )
         let items = HomeSideWork.items(
             subagents: [],

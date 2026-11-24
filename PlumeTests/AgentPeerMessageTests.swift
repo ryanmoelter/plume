@@ -91,6 +91,17 @@ struct AgentPeerMessageTests {
         #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.", result: nil)) == .toolCall)
     }
 
+    /// A trailing pending send is a plain row, so the send before it closes
+    /// its own run with the recipient's row.
+    @Test func aSendBeforeAPendingOneKeepsItsRow() {
+        let result = pieces([message("m", .assistant, [
+            send("t1", to: "a1", "First."),
+            send("t2", to: "a1", "Second."),
+        ])], status: .permissionNeeded)
+        #expect(result.map(\.id) == ["m/0/0", "m/0/recipient", "m/1"])
+        #expect(result.last?.kindName == "toolCall")
+    }
+
     @Test func aPendingSendStaysAToolRow() {
         let result = pieces([message("m", .assistant, [send("t1", to: "a1", "Re-run it.")])], status: .permissionNeeded)
         #expect(result.map(\.kindName) == ["toolCall"])
@@ -248,16 +259,20 @@ struct AgentPeerMessageTests {
         #expect(ChatSubagentOpener.subagent(named: "nope", in: subagents) == nil)
     }
 
-    @Test func theOpenerFindsAWorkflowsAgentToo() {
+    /// A workflow agent's label is the script's, so only its id finds it.
+    @Test func theOpenerFindsAWorkflowsAgentByIDOnly() {
         let run = WorkflowRun(
             id: "wf_1", status: .working,
-            phases: [WorkflowRun.Phase(title: nil, agents: [subagent("w1", description: "count-words")])],
-            finishedCount: 0, totalCount: 1
+            phases: [WorkflowRun.Phase(title: nil, agents: [subagent("w1", description: "reviewer")])],
+            totalCount: 1
         )
         let opener = ChatSubagentOpener(
-            tabID: UUID(), subagents: { [] }, open: { _ in }, workflowRuns: { ["wf_1": run] }
+            tabID: UUID(), subagents: { [subagent("a1", name: "reviewer")] }, open: { _ in }, workflowRuns: { ["wf_1": run] }
         )
-        #expect(opener.subagent(named: "count-words")?.id == "w1")
+        #expect(opener.subagent(named: "w1")?.id == "w1")
+        #expect(opener.subagent(named: "reviewer")?.id == "a1")
+        let alone = ChatSubagentOpener(tabID: UUID(), subagents: { [] }, open: { _ in }, workflowRuns: { ["wf_1": run] })
+        #expect(alone.subagent(named: "reviewer") == nil)
     }
 
     @Test func theSpawnScannerKeepsTheAgentsName() {

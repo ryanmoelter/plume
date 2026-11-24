@@ -464,7 +464,7 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
-                if call.name == "Workflow" { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
+                if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
                 pendingAssistantBlocks[blockIndex] = .toolCall(call)
             case .flushedMessage(let messageIndex, let blockIndex):
                 guard transcript.messages.indices.contains(messageIndex),
@@ -474,7 +474,7 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
-                if call.name == "Workflow" { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
+                if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
                 transcript.messages[messageIndex].blocks[blockIndex] = .toolCall(call)
             }
         }

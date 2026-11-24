@@ -68,7 +68,7 @@ nonisolated struct AgentPeerLink: Equatable {
         case .subagent: peer = .subagent(send.to)
         case .session: peer = .session(send.to, isParent: send.to == Self.parentAlias ? true : nil)
         }
-        name = send.channel == .subagent ? send.to.nonEmptyPeerName : nil
+        name = send.channel == .subagent ? send.to.trimmedNonEmpty : nil
     }
 
     /// A message another agent sent, from the block that carries it. Nil for
@@ -78,7 +78,7 @@ nonisolated struct AgentPeerLink: Equatable {
         direction = .from
         switch kind {
         case .agentMessage(let name, let subagentID):
-            let id = subagentID?.nonEmptyPeerName
+            let id = subagentID?.trimmedNonEmpty
             peer = subagentID == nil ? .unknown : .subagent(id)
             self.name = name ?? id
             event = "Message"
@@ -116,12 +116,5 @@ nonisolated struct AgentPeerLink: Equatable {
         case .offerStarted: "Started from its offer"
         case .other: "Update"
         }
-    }
-}
-
-nonisolated private extension String {
-    var nonEmptyPeerName: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

@@ -117,9 +117,9 @@ final class TranscriptStore {
     /// Per tab, so a read re-parses only the subagent files that changed.
     private var subagentCaches: [UUID: SubagentTranscriptCache] = [:]
     private var workflowCaches: [UUID: WorkflowRunCache] = [:]
-    /// Per tab, a read due when a running workflow goes stale, since nothing
-    /// writes to say so.
-    private var workflowStaleReads: [UUID: Task<Void, Never>] = [:]
+    /// Per tab, a read due when a running workflow goes stale or a settled
+    /// one's grace ends, since nothing writes to say so.
+    private var workflowTimedReads: [UUID: Task<Void, Never>] = [:]
     /// Per tab: the last parse of the main transcript, reused while the file
     /// is unchanged so a subagent's write never re-parses the parent, and
     /// continued from where it stopped when the file only grew. A read takes
@@ -243,7 +243,7 @@ final class TranscriptStore {
         referenceCaches.removeValue(forKey: tabID)
         subagentCaches.removeValue(forKey: tabID)
         workflowCaches.removeValue(forKey: tabID)
-        workflowStaleReads.removeValue(forKey: tabID)?.cancel()
+        workflowTimedReads.removeValue(forKey: tabID)?.cancel()
         parentParses.removeValue(forKey: tabID)
     }
 
@@ -260,8 +260,8 @@ final class TranscriptStore {
         referenceCaches.removeAll()
         subagentCaches.removeAll()
         workflowCaches.removeAll()
-        for read in workflowStaleReads.values { read.cancel() }
-        workflowStaleReads.removeAll()
+        for read in workflowTimedReads.values { read.cancel() }
+        workflowTimedReads.removeAll()
         parentParses.removeAll()
         watchers.removeAll()
         subagentWatchers.removeAll()
@@ -411,10 +411,14 @@ final class TranscriptStore {
         transcriptPath: String,
         parent: ParentParse,
         cache: inout SubagentTranscriptCache,
-        workflowCache: inout WorkflowRunCache
+        workflowCache: inout WorkflowRunCache,
+        liveTaskIDs: Set<String>?
     ) -> SubagentRead {
         let workflows = workflowCache.read(
-            parent.workflowLaunches, transcriptPath: transcriptPath, spawnResults: parent.spawnResults
+            parent.workflowLaunches,
+            transcriptPath: transcriptPath,
+            spawnResults: parent.spawnResults,
+            liveTaskIDs: liveTaskIDs
         )
         let listed = SessionJSONLReader.listedSubagentTranscriptPaths(forTranscriptPath: transcriptPath)
         cache.beginRead(paths: listed)
@@ -674,6 +678,7 @@ final class TranscriptStore {
         let previousParent = OSAllocatedUnfairLock(initialState: parentParses.removeValue(forKey: tabID))
         let subagentCache = subagentCaches[tabID] ?? SubagentTranscriptCache()
         let workflowCache = workflowCaches[tabID] ?? WorkflowRunCache()
+        let liveTaskIDs = backgroundTasks.liveTaskIDs(tabID: tabID)
         let projectsDirectory = projectsDirectory
         #if DEBUG
         let afterLoading = afterLoadingTranscript
@@ -710,7 +715,8 @@ final class TranscriptStore {
                 var workflowCache = workflowCache
                 let read = timings.time(\.subagents) {
                     Self.readSubagents(
-                        transcriptPath: path, parent: parent, cache: &subagentCache, workflowCache: &workflowCache
+                        transcriptPath: path, parent: parent, cache: &subagentCache, workflowCache: &workflowCache,
+                        liveTaskIDs: liveTaskIDs
                     )
                 }
                 timings.log(
@@ -781,7 +787,7 @@ final class TranscriptStore {
                     if parsed.subagentsIntact || !parsed.workflows.runs.isEmpty {
                         self.workflowRuns[tabID] = self.settled(parsed.workflows.runs, tabID: tabID)
                     }
-                    self.scheduleStaleWorkflowRead(tabID: tabID, at: parsed.workflows.nextStaleAt)
+                    self.scheduleWorkflowRead(tabID: tabID, at: parsed.workflows.nextReadAt)
                     if merge.carried.isEmpty {
                         self.carriedSubagentIDs.removeValue(forKey: tabID)
                         self.stopAwaitingSubagents(tabID: tabID)
@@ -868,14 +874,14 @@ final class TranscriptStore {
         }
     }
 
-    private func scheduleStaleWorkflowRead(tabID: UUID, at staleAt: Date?) {
-        workflowStaleReads.removeValue(forKey: tabID)?.cancel()
-        guard let staleAt, isTabLive(tabID) else { return }
-        let delay = max(staleAt.timeIntervalSinceNow, 0) + 1
-        workflowStaleReads[tabID] = Task { [weak self] in
+    private func scheduleWorkflowRead(tabID: UUID, at date: Date?) {
+        workflowTimedReads.removeValue(forKey: tabID)?.cancel()
+        guard let date, isTabLive(tabID) else { return }
+        let delay = max(date.timeIntervalSinceNow, 0) + 1
+        workflowTimedReads[tabID] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self else { return }
-            self.workflowStaleReads.removeValue(forKey: tabID)
+            self.workflowTimedReads.removeValue(forKey: tabID)
             self.scheduleRead(tabID: tabID)
         }
     }
