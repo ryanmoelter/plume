@@ -444,16 +444,21 @@ final class InProcessControlBackend: ControlBackend {
             sizes.append(Size(contentSize(of: window)))
         }
         if params.live {
-            try await WindowLiveResize.run(window) {
-                let start = contentSize(of: window)
-                for step in 1...params.steps {
-                    let fraction = CGFloat(step) / CGFloat(params.steps)
-                    setContentSize(CGSize(
-                        width: (start.width + (target.width - start.width) * fraction).rounded(),
-                        height: (start.height + (target.height - start.height) * fraction).rounded()
-                    ))
-                    try? await Task.sleep(for: .seconds(params.stepDelay))
+            do {
+                try await WindowLiveResize.run(window) {
+                    let start = contentSize(of: window)
+                    for step in 1...params.steps {
+                        let fraction = CGFloat(step) / CGFloat(params.steps)
+                        setContentSize(CGSize(
+                            width: (start.width + (target.width - start.width) * fraction).rounded(),
+                            height: (start.height + (target.height - start.height) * fraction).rounded()
+                        ))
+                        try? await Task.sleep(for: .seconds(params.stepDelay))
+                    }
                 }
+            } catch {
+                _ = timer.finish()
+                throw error
             }
         } else {
             setContentSize(target)
