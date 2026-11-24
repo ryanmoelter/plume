@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 
 @testable import Plume
@@ -80,6 +82,7 @@ struct DraftStoreTests {
         await store.waitForWrites()
 
         let relaunched = DraftStore(file: file)
+        await relaunched.waitForLoad()
 
         #expect(relaunched.draft(forTab: prose) == "half a thought")
         #expect(!relaunched.isCommandMode(forTab: prose))
@@ -101,6 +104,7 @@ struct DraftStoreTests {
         await store.waitForWrites()
 
         let relaunched = DraftStore(file: file)
+        await relaunched.waitForLoad()
         #expect(relaunched.draft(forTab: closed) == "")
         #expect(relaunched.draft(forTab: kept) == "kept")
     }
@@ -119,7 +123,7 @@ struct DraftStoreTests {
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
-    @Test func flushWritesAPendingDraftImmediately() {
+    @Test func flushWritesAPendingDraftImmediately() async {
         let file = scratchFile()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let tab = UUID()
@@ -128,7 +132,7 @@ struct DraftStoreTests {
 
         store.flush()
 
-        #expect(DraftStore(file: file).draft(forTab: tab) == "before quit")
+        #expect(await loaded(file).draft(forTab: tab) == "before quit")
     }
 
     /// A tab made this launch is not in the keep set yet, so pruning must
@@ -143,6 +147,7 @@ struct DraftStoreTests {
         await earlier.waitForWrites()
 
         let store = DraftStore(file: file, writeDelay: .zero)
+        await store.waitForLoad()
         store.setDraft("new", forTab: new)
         store.pruneRestored(keeping: [open])
         await store.waitForWrites()
@@ -150,6 +155,96 @@ struct DraftStoreTests {
         #expect(store.draft(forTab: open) == "open")
         #expect(store.draft(forTab: closed) == "")
         #expect(store.draft(forTab: new) == "new")
-        #expect(DraftStore(file: file).draft(forTab: closed) == "")
+        #expect(await loaded(file).draft(forTab: closed) == "")
+    }
+
+    private func loaded(_ file: URL) async -> DraftStore {
+        let store = DraftStore(file: file)
+        await store.waitForLoad()
+        return store
+    }
+
+    /// Restore runs before the file is read on a fast launch, so the prune it
+    /// asks for waits for the load.
+    @Test func pruningBeforeTheLoadAppliesOnceItLands() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (open, closed) = (UUID(), UUID())
+        let earlier = DraftStore(file: file, writeDelay: .zero)
+        earlier.setDraft("open", forTab: open)
+        earlier.setDraft("closed", forTab: closed)
+        await earlier.waitForWrites()
+
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.pruneRestored(keeping: [open])
+        await store.waitForLoad()
+        await store.waitForWrites()
+
+        #expect(store.draft(forTab: open) == "open")
+        #expect(store.draft(forTab: closed) == "")
+        #expect(await loaded(file).draft(forTab: closed) == "")
+    }
+
+    @Test func anEditBeforeTheLoadWinsOverTheFile() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (edited, cleared, untouched) = (UUID(), UUID(), UUID())
+        let earlier = DraftStore(file: file, writeDelay: .zero)
+        earlier.setDraft("old", forTab: edited)
+        earlier.setDraft("old", forTab: cleared)
+        earlier.setDraft("kept", forTab: untouched)
+        await earlier.waitForWrites()
+
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.setDraft("new", forTab: edited)
+        store.forget(tabID: cleared)
+        await store.waitForLoad()
+        await store.waitForWrites()
+
+        #expect(store.draft(forTab: edited) == "new")
+        #expect(store.draft(forTab: cleared) == "")
+        #expect(store.draft(forTab: untouched) == "kept")
+        #expect(store.hasDraft(forTab: untouched))
+        let relaunched = await loaded(file)
+        #expect(relaunched.draft(forTab: edited) == "new")
+        #expect(relaunched.draft(forTab: cleared) == "")
+        #expect(relaunched.draft(forTab: untouched) == "kept")
+    }
+
+    @Test func flushBeforeTheLoadKeepsTheFile() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (saved, typed) = (UUID(), UUID())
+        let earlier = DraftStore(file: file, writeDelay: .zero)
+        earlier.setDraft("saved", forTab: saved)
+        await earlier.waitForWrites()
+
+        let store = DraftStore(file: file, writeDelay: .seconds(60))
+        store.setDraft("typed", forTab: typed)
+        store.flush()
+
+        let relaunched = await loaded(file)
+        #expect(relaunched.draft(forTab: saved) == "saved")
+        #expect(relaunched.draft(forTab: typed) == "typed")
+    }
+
+    /// Typing that keeps a draft non-blank must not redraw every status view.
+    @Test func hasDraftChangesOnlyWhenADraftAppearsOrGoes() {
+        let store = DraftStore()
+        let tab = UUID()
+        func tracksChange(_ edit: () -> Void) -> Bool {
+            let changed = Mutex(false)
+            withObservationTracking { _ = store.hasDraft(forTab: tab) } onChange: { changed.withLock { $0 = true } }
+            edit()
+            return changed.withLock { $0 }
+        }
+
+        #expect(tracksChange { store.setDraft("a", forTab: tab) })
+        #expect(!tracksChange { store.setDraft("ab", forTab: tab) })
+        #expect(!tracksChange { store.attach([ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")], toTab: tab) })
+        #expect(!tracksChange { store.setDraft("", forTab: tab) })
+        #expect(store.hasDraft(forTab: tab))
+        #expect(tracksChange { store.clearAttachments(forTab: tab) })
+        #expect(!store.hasDraft(forTab: tab))
     }
 }

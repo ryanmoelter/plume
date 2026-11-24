@@ -10,8 +10,8 @@ import os
 /// anything else. Keeping it here, keyed by tab, is what lets a half-written
 /// message survive a tab or task switch.
 ///
-/// Text and command mode also survive a relaunch, in a JSON file read once at
-/// init and rewritten off the main thread after a short delay. Images stay in
+/// Text and command mode also survive a relaunch, in a JSON file read off the
+/// main thread at init and rewritten off it after a short delay. Images stay in
 /// memory, since one can run to megabytes. A store made with no file keeps
 /// everything in memory.
 @MainActor
@@ -27,6 +27,9 @@ final class DraftStore {
 
     private var drafts: [UUID: String] = [:]
     private var attachments: [UUID: [ChatImage]] = [:]
+    /// Tabs with non-blank text or an image. Changes only when a tab gains or
+    /// loses its draft, so a status view reading it is not redrawn per keystroke.
+    private var draftedTabs: Set<UUID> = []
     /// Tabs whose composer is in command mode. Kept beside the draft because
     /// it is part of the same unsent state: the `!` that starts the mode is
     /// taken out of the text, so nothing in the draft records it.
@@ -40,22 +43,48 @@ final class DraftStore {
     /// Tabs read from the file and not yet checked against the store's tabs.
     @ObservationIgnored private var restoredTabIDs: Set<UUID> = []
 
+    /// Until the file is read, a write would replace it with a snapshot that
+    /// lacks what it holds, so writes wait for the load.
+    @ObservationIgnored private var isLoaded: Bool
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var writeAfterLoad = false
+    /// Tabs changed before the load landed. Their live state wins over the file.
+    @ObservationIgnored private var editedBeforeLoad: Set<UUID> = []
+    @ObservationIgnored private var pruneAfterLoad: Set<UUID>?
+
     init(file: URL? = nil, writeDelay: Duration = .milliseconds(500)) {
         self.file = file
         self.writeDelay = writeDelay
-        guard let file, let stored = Self.load(from: file) else { return }
-        for (id, entry) in stored {
-            if !entry.text.isEmpty { drafts[id] = entry.text }
-            if entry.isCommandMode { commandModeTabs.insert(id) }
+        isLoaded = file == nil
+        guard let file else { return }
+        loading = Task { [weak self, disk] in
+            let stored = await withCheckedContinuation { continuation in
+                disk.async { continuation.resume(returning: Self.load(from: file)) }
+            }
+            self?.apply(loaded: stored ?? [:])
         }
-        restoredTabIDs = Set(stored.keys)
+    }
+
+    /// Waits for the file read at init to be applied.
+    func waitForLoad() async {
+        await loading?.value
     }
 
     /// Whether the tab holds anything the user would lose by closing it:
     /// non-blank text or an image.
     func hasDraft(forTab id: UUID) -> Bool {
-        !(attachments[id] ?? []).isEmpty
+        draftedTabs.contains(id)
+    }
+
+    private func updateDrafted(_ id: UUID) {
+        let drafted = !(attachments[id] ?? []).isEmpty
             || !(drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard drafted != draftedTabs.contains(id) else { return }
+        if drafted {
+            draftedTabs.insert(id)
+        } else {
+            draftedTabs.remove(id)
+        }
     }
 
     func attachments(forTab id: UUID) -> [ChatImage] {
@@ -65,16 +94,19 @@ final class DraftStore {
     func attach(_ images: [ChatImage], toTab id: UUID) {
         guard !images.isEmpty else { return }
         attachments[id, default: []].append(contentsOf: images)
+        updateDrafted(id)
     }
 
     func removeAttachment(at index: Int, fromTab id: UUID) {
         guard var existing = attachments[id], existing.indices.contains(index) else { return }
         existing.remove(at: index)
         attachments[id] = existing.isEmpty ? nil : existing
+        updateDrafted(id)
     }
 
     func clearAttachments(forTab id: UUID) {
-        attachments.removeValue(forKey: id)
+        guard attachments.removeValue(forKey: id) != nil else { return }
+        updateDrafted(id)
     }
 
     func draft(forTab id: UUID) -> String {
@@ -88,6 +120,8 @@ final class DraftStore {
         } else {
             drafts[id] = text
         }
+        updateDrafted(id)
+        noteEdit(id)
         scheduleWrite()
     }
 
@@ -97,35 +131,80 @@ final class DraftStore {
 
     func setCommandMode(_ isCommandMode: Bool, forTab id: UUID) {
         let changed = isCommandMode ? commandModeTabs.insert(id).inserted : commandModeTabs.remove(id) != nil
-        if changed { scheduleWrite() }
+        guard changed else { return }
+        noteEdit(id)
+        scheduleWrite()
     }
 
     func forget(tabID: UUID) {
         drafts.removeValue(forKey: tabID)
         attachments.removeValue(forKey: tabID)
         commandModeTabs.remove(tabID)
+        updateDrafted(tabID)
+        noteEdit(tabID)
         scheduleWrite()
     }
 
     /// Drops drafts read from the file whose tab no longer exists. Only those:
-    /// a tab created this launch may not be in `tabIDs` yet.
+    /// a tab created this launch may not be in `tabIDs` yet. Called before the
+    /// file is read, it prunes once the load lands.
     func pruneRestored(keeping tabIDs: Set<UUID>) {
+        guard isLoaded else {
+            pruneAfterLoad = tabIDs
+            return
+        }
         let gone = restoredTabIDs.subtracting(tabIDs)
         restoredTabIDs.removeAll()
         guard !gone.isEmpty else { return }
         for id in gone {
             drafts.removeValue(forKey: id)
             commandModeTabs.remove(id)
+            updateDrafted(id)
         }
         scheduleWrite()
     }
 
+    /// Also discards a file read still in flight.
     func reset() {
+        isLoaded = true
+        pruneAfterLoad = nil
+        editedBeforeLoad.removeAll()
         drafts.removeAll()
         attachments.removeAll()
         commandModeTabs.removeAll()
+        draftedTabs.removeAll()
         restoredTabIDs.removeAll()
         scheduleWrite()
+    }
+
+    private func noteEdit(_ id: UUID) {
+        if !isLoaded { editedBeforeLoad.insert(id) }
+    }
+
+    private func apply(loaded stored: [UUID: Entry]) {
+        guard !isLoaded else { return }
+        isLoaded = true
+        var drafts = drafts
+        var commandModeTabs = commandModeTabs
+        var restored: Set<UUID> = []
+        for (id, entry) in stored where !editedBeforeLoad.contains(id) {
+            restored.insert(id)
+            if !entry.text.isEmpty { drafts[id] = entry.text }
+            if entry.isCommandMode { commandModeTabs.insert(id) }
+        }
+        editedBeforeLoad.removeAll()
+        self.drafts = drafts
+        self.commandModeTabs = commandModeTabs
+        restored.forEach(updateDrafted)
+        restoredTabIDs = restored
+        if let kept = pruneAfterLoad {
+            pruneAfterLoad = nil
+            pruneRestored(keeping: kept)
+        }
+        if writeAfterLoad {
+            writeAfterLoad = false
+            scheduleWrite()
+        }
     }
 
     // MARK: - Persistence
@@ -143,7 +222,12 @@ final class DraftStore {
     }
 
     private func scheduleWrite() {
-        guard file != nil, pendingWrite == nil else { return }
+        guard file != nil else { return }
+        guard isLoaded else {
+            writeAfterLoad = true
+            return
+        }
+        guard pendingWrite == nil else { return }
         pendingWrite = Task { [weak self, writeDelay] in
             do { try await Task.sleep(for: writeDelay) } catch { return }
             await self?.write()
@@ -162,16 +246,20 @@ final class DraftStore {
         }
     }
 
-    /// Waits for the pending write, if any, and everything queued before it.
+    /// Waits for the load, the pending write, if any, and everything queued
+    /// before it.
     func waitForWrites() async {
+        await loading?.value
         await pendingWrite?.value
         await withCheckedContinuation { continuation in disk.async { continuation.resume() } }
     }
 
     /// Writes any pending change now, blocking until it is on disk. For
-    /// termination, when a delayed write would never run.
+    /// termination, when a delayed write would never run, so it reads the
+    /// file itself if the load has not landed.
     func flush() {
         guard let file else { return }
+        if !isLoaded { apply(loaded: disk.sync { Self.load(from: file) } ?? [:]) }
         guard let pending = pendingWrite else {
             disk.sync {}
             return
