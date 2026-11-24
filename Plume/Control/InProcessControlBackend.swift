@@ -438,8 +438,9 @@ final class InProcessControlBackend: ControlBackend {
         let target = CGSize(width: params.width, height: params.height)
         guard target.width > 0, target.height > 0 else { throw ControlError.badParams("width and height must be positive") }
         var sizes: [Size] = []
+        let timer = ResizeStepTimer()
         func setContentSize(_ size: CGSize) {
-            window.setContentSize(size)
+            timer.step(window) { window.setContentSize(size) }
             sizes.append(Size(contentSize(of: window)))
         }
         if params.live {
@@ -458,8 +459,11 @@ final class InProcessControlBackend: ControlBackend {
             setContentSize(target)
         }
         await Task.yield()
+        let timing = timer.finish()
         let final = contentSize(of: window)
-        return ResizeResult(windowNumber: window.windowNumber, width: final.width, height: final.height, sizes: sizes, live: params.live)
+        return ResizeResult(
+            windowNumber: window.windowNumber, width: final.width, height: final.height, sizes: sizes, live: params.live, timing: timing
+        )
     }
 
     private func contentSize(of window: NSWindow) -> CGSize {
