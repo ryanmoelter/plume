@@ -252,8 +252,10 @@ nonisolated struct ResizeResult: Codable, Equatable {
 nonisolated struct ResizeTiming: Codable, Equatable {
     var forcedMs: [Double]
     var busyMs: [Double]
+    var cpuMs: [Double]
     var forced: Summary
     var busy: Summary
+    var cpu: Summary
 
     nonisolated struct Summary: Codable, Equatable {
         var median: Double
@@ -271,11 +273,13 @@ nonisolated struct ResizeTiming: Codable, Equatable {
         }
     }
 
-    init(forcedMs: [Double], busyMs: [Double]) {
+    init(forcedMs: [Double], busyMs: [Double], cpuMs: [Double]) {
         self.forcedMs = forcedMs.map { ($0 * 100).rounded() / 100 }
         self.busyMs = busyMs.map { ($0 * 100).rounded() / 100 }
+        self.cpuMs = cpuMs.map { ($0 * 100).rounded() / 100 }
         forced = Summary(self.forcedMs)
         busy = Summary(self.busyMs)
+        cpu = Summary(self.cpuMs)
     }
 }
 

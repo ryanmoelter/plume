@@ -2,17 +2,19 @@
 import AppKit
 import QuartzCore
 
-/// Times each step of a `resize`, two ways.
+/// Times each step of a `resize`, three ways.
 ///
 /// `forced` is the synchronous work one drag step costs: the size change,
 /// then the layout, display and commit AppKit would run before the next
-/// drag event. `busy` is the main thread's time not waiting in the run loop
+/// drag event. `cpu` is the main thread's CPU time over the same span, which
+/// other processes competing for the cores inflate far less. `busy` is the main thread's time not waiting in the run loop
 /// from one step's start to the next, so it also counts work a step defers
 /// to a later pass, and any unrelated main-thread work in that window.
 @MainActor
 final class ResizeStepTimer {
     private var forcedMs: [Double] = []
     private var busyMs: [Double] = []
+    private var cpuMs: [Double] = []
     private var waitedSeconds: Double = 0
     private var waitStart: Double?
     private var stepStart: Double?
@@ -32,6 +34,7 @@ final class ResizeStepTimer {
     func step(_ window: NSWindow, _ resize: () -> Void) {
         closeStep()
         let start = CACurrentMediaTime()
+        let cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         stepStart = start
         stepWaitedAtStart = waitedSeconds
         resize()
@@ -39,13 +42,14 @@ final class ResizeStepTimer {
         window.displayIfNeeded()
         CATransaction.flush()
         forcedMs.append((CACurrentMediaTime() - start) * 1000)
+        cpuMs.append(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart) / 1_000_000)
     }
 
     func finish() -> ResizeTiming {
         closeStep()
         if let observer { CFRunLoopObserverInvalidate(observer) }
         observer = nil
-        return ResizeTiming(forcedMs: forcedMs, busyMs: busyMs)
+        return ResizeTiming(forcedMs: forcedMs, busyMs: busyMs, cpuMs: cpuMs)
     }
 
     private func closeStep() {
