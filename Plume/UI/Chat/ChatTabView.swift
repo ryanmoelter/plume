@@ -60,7 +60,7 @@ struct ChatTabView: View, ThemedView {
     /// message starts below it.
     /// Both start from the last chat measured, so a task opens with its pane
     /// already in place rather than animating there.
-    @State private var conversationWidth = Self.lastConversationWidth
+    @State private var conversationWidth = ChatConversationWidth(Self.lastConversationWidth)
     @State private var collapsedInfoPaneHeight = Self.lastCollapsedInfoPaneHeight
     /// What `InfoPaneLayout.showsBeside` last answered. Seeded across mounts,
     /// so switching tasks inside the dead band keeps the pane as it was.
@@ -1276,11 +1276,13 @@ struct ChatTabView: View, ThemedView {
                 .animation(.easeOut(duration: 0.22), value: reserve)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            conversationWidth = width
+            let redraws = !sideInfoPaneGeometry(width: width)
+                .drawsSame(as: sideInfoPaneGeometry(width: conversationWidth.value))
+            conversationWidth.update(width, redraws: redraws)
             Self.lastConversationWidth = width
         }
         .onChange(of: geometry.isPinned) { _, isPinned in
-            guard conversationWidth > 0, settings.infoPaneState == .expanded else { return }
+            guard conversationWidth.value > 0, settings.infoPaneState == .expanded else { return }
             setShowsInfoPaneBeside(isPinned)
         }
     }
@@ -1298,8 +1300,12 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var sideInfoPaneGeometry: InfoPaneLayout.SideGeometry {
+        sideInfoPaneGeometry(width: conversationWidth.observed)
+    }
+
+    private func sideInfoPaneGeometry(width: CGFloat) -> InfoPaneLayout.SideGeometry {
         InfoPaneLayout.side(
-            width: conversationWidth,
+            width: width,
             gap: dimensions.panelInset,
             chatColumnWidth: dimensions.contentWidth + chatEdgePadding,
             comfortableChatWidth: max(
@@ -1324,6 +1330,7 @@ struct ChatTabView: View, ThemedView {
             facts: infoPaneFacts(linearLinks: linearLinks),
             glass: planGlass,
             geometry: geometry,
+            maxPaneWidth: { sideInfoPaneGeometry(width: conversationWidth.value).maxPaneWidth },
             bottomInset: floatingPanelHeight,
             onCollapsedHeight: { height in
                 collapsedInfoPaneHeight = height

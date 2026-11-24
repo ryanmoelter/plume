@@ -245,6 +245,42 @@ nonisolated struct ResizeResult: Codable, Equatable {
     /// Every content size set along the way; one entry unless `live`.
     var sizes: [Size]
     var live: Bool
+    var timing: ResizeTiming?
+}
+
+/// Milliseconds per resize step; `ResizeStepTimer` says what each measures.
+nonisolated struct ResizeTiming: Codable, Equatable {
+    var forcedMs: [Double]
+    var busyMs: [Double]
+    var cpuMs: [Double]
+    var forced: Summary
+    var busy: Summary
+    var cpu: Summary
+
+    nonisolated struct Summary: Codable, Equatable {
+        var median: Double
+        var p90: Double
+        var max: Double
+
+        init(_ values: [Double]) {
+            let sorted = values.sorted()
+            func at(_ fraction: Double) -> Double {
+                sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int((Double(sorted.count - 1) * fraction).rounded()))]
+            }
+            median = at(0.5)
+            p90 = at(0.9)
+            max = sorted.last ?? 0
+        }
+    }
+
+    init(forcedMs: [Double], busyMs: [Double], cpuMs: [Double]) {
+        self.forcedMs = forcedMs.map { ($0 * 100).rounded() / 100 }
+        self.busyMs = busyMs.map { ($0 * 100).rounded() / 100 }
+        self.cpuMs = cpuMs.map { ($0 * 100).rounded() / 100 }
+        forced = Summary(self.forcedMs)
+        busy = Summary(self.busyMs)
+        cpu = Summary(self.cpuMs)
+    }
 }
 
 /// Selects `task` and measures the switch with `SwitchLatencyProbe`,

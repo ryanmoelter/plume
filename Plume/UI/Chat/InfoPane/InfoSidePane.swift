@@ -14,6 +14,9 @@ struct InfoSidePane: View, ThemedView {
     let facts: InfoPaneFacts
     let glass: Glass
     let geometry: InfoPaneLayout.SideGeometry
+    /// Read when a drag sets the width, since a window resize changes it
+    /// without rebuilding this view.
+    let maxPaneWidth: () -> CGFloat
     /// How much of the bottom edge the composer covers. The open pane and its
     /// dismiss target stop clear of it, so a click there still reaches the
     /// composer.
@@ -209,7 +212,7 @@ struct InfoSidePane: View, ThemedView {
     }
 
     private func setWidth(_ width: CGFloat) {
-        settings.infoPaneWidth = min(InfoPaneLayout.clampedPaneWidth(width), geometry.maxPaneWidth)
+        settings.infoPaneWidth = min(InfoPaneLayout.clampedPaneWidth(width), maxPaneWidth())
     }
 
     private static var resizeHandleWidth: CGFloat { 6 }
