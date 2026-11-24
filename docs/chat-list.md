@@ -67,6 +67,8 @@ A piece is measured twice, on purpose.
 
 Every report is stamped with the **generation** the row was realized at and the **width** it was measured against (`setTargetHeight` rejects a report whose generation or width no longer matches). A row freed and later re-realized bumps its generation, so a measurement that arrives late for the old incarnation is silently dropped instead of corrupting a different piece's height. Reports queue in `pendingMeasurements` and are applied at the top of the next `layoutPass()`, never inline. Measurement never re-enters layout.
 
+**During a live resize, only the rows on screen lay out at a new width.** Each host records the width it was measured at (`Host.width`), and `remeasureStaleHosts(offset:)` re-measures the stale ones on screen at each step. The rest keep their old frame, height and width until `viewDidEndLiveResize`, so a drag pays for the visible rows rather than the whole realized window. Their stale heights only move rows off screen, because the follow and reader-anchor policies place the visible rows from the rows at and below the anchor. A stale row that scrolls into view, or whose content changes, is measured at once.
+
 Intrinsic sizing never fights an explicit frame the controller sets afterward. A host given, say, a 20 pt frame keeps it through layout rather than snapping back to its natural size, which is what lets `layoutPass()` assign every host's `NSRect` from the model's resolved geometry without a second pass fighting it back.
 
 **Why the height lives inside SwiftUI, not on the host's AppKit frame.** A SwiftUI root taller than the frame it's drawn into is *centered* inside that frame, not top-pinned, no matter what alignment the root itself asks for. So easing a row's height by resizing the `NSHostingView`'s own frame during the ease would center the content inside a frame that doesn't yet match its natural size: a visible jump once the ease catches up. `ChatListItemState.containerHeight` avoids that. It's read *inside* the SwiftUI tree, at the same point in `ChatPieceView`'s modifier chain where `AnimatedHeight` sits for the lazy engine, through `HeightSource` in `ChatPieceView.swift`. The wash sizes to the animated `containerHeight`, and the host's own AppKit frame only ever gets set to the model's already-resolved `displayHeight` once a pass has computed it. It never drives the animation itself.
@@ -204,7 +206,7 @@ Manual checklist:
 - Jump-to-bottom button appears once scrolled away, and returns to the bottom.
 - Minimap select jumps to a piece and lands it below the leading inset; select-end jumps to the bottom.
 - Composer growth (gaining a line) slides the list rather than jumping it.
-- Resizing the window re-measures rather than leaving stale heights.
+- Resizing the window re-measures rather than leaving stale heights, including rows that were off screen during a live resize.
 - Send-to-top with a short reply leaves visible slack below the pinned prompt.
 - Sending a message while scrolled up still jumps to the pinned prompt.
 - Trackpad momentum scrolling through a long thread never hangs.

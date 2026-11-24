@@ -183,6 +183,8 @@ final class ChatListController: NSObject {
         let view: NSHostingView<AnyView>
         let state: ChatListItemState
         let generation: Int
+        /// The row width its content was laid out and measured at.
+        var width: CGFloat
     }
 
     private struct Departure {
@@ -435,6 +437,10 @@ final class ChatListController: NSObject {
     private func refreshRoots(_ ids: Set<String>) {
         for id in ids {
             guard let host = hosts[id], let item = items[id] else { continue }
+            if host.width != model.measurementWidth, departing[id] == nil {
+                remeasure(id: id, item: item, host: host)
+                continue
+            }
             host.view.rootView = makeRoot(for: item, id: id, state: host.state, generation: host.generation)
             applyClipping(for: item, view: host.view, state: host.state)
         }
@@ -715,6 +721,7 @@ final class ChatListController: NSObject {
     }
 
     var realizedIDs: Set<String> { Set(hosts.keys) }
+    func hostFrame(of id: String) -> CGRect? { hosts[id]?.view.frame }
     func displayHeight(of id: String) -> CGFloat { model.displayHeight(of: id) }
     func containerHeight(of id: String) -> CGFloat? { hosts[id]?.state.containerHeight }
     func heightEase(of id: String) -> ChatListAnimator.Ease? { animator.eases[id] }
@@ -808,13 +815,8 @@ final class ChatListController: NSObject {
         model.viewportHeight = viewport
 
         applyPendingMeasurements()
-        if widthChanged, width > 0 {
-            reestimateUnmeasured()
-            for (id, host) in hosts where departing[id] == nil {
-                guard let item = items[id] else { continue }
-                remeasure(id: id, item: item, host: host)
-            }
-        }
+        if widthChanged, width > 0 { reestimateUnmeasured() }
+        if width > 0 { remeasureStaleHosts(offset: clip.bounds.origin.y) }
 
         let actual = clip.bounds.origin.y
         if width > 0, viewport > 0 {
@@ -837,6 +839,9 @@ final class ChatListController: NSObject {
             realizeWindow(around: offset)
             offset = commitOffset(in: clip, viewport: viewport)
         }
+        if width > 0, remeasureStaleHosts(offset: offset) {
+            offset = commitOffset(in: clip, viewport: viewport)
+        }
         if width > 0, viewport > 0, model.realizedRange(offset: offset) != lastRealizedRange {
             documentView.needsLayout = true
         }
@@ -847,9 +852,9 @@ final class ChatListController: NSObject {
         }
 
         #if DEBUG
-        SwitchLatencyProbe.time("placeHosts") { placeHosts(width: width) }
+        SwitchLatencyProbe.time("placeHosts") { placeHosts() }
         #else
-        placeHosts(width: width)
+        placeHosts()
         #endif
         publishVisibleIDs(offset: offset)
         logPass(offset: offset, viewport: viewport)
@@ -865,11 +870,11 @@ final class ChatListController: NSObject {
         #endif
     }
 
-    private func placeHosts(width: CGFloat) {
+    private func placeHosts() {
         for (id, host) in hosts {
             guard let frame = model.frame(of: id) else { continue }
             let overhang = ChatListItemState.overhang
-            host.view.frame = NSRect(x: 0, y: frame.minY - overhang, width: width, height: frame.height + 2 * overhang)
+            host.view.frame = NSRect(x: 0, y: frame.minY - overhang, width: host.width, height: frame.height + 2 * overhang)
         }
     }
 
@@ -989,7 +994,7 @@ final class ChatListController: NSObject {
         let view = dequeueHost()
         view.rootView = makeRoot(for: item, id: id, state: state, generation: generation)
         applyClipping(for: item, view: view, state: state)
-        let host = Host(view: view, state: state, generation: generation)
+        let host = Host(view: view, state: state, generation: generation, width: model.measurementWidth)
         hosts[id] = host
         let hadMeasurement = model.hasMeasurement(id)
         let before = model.displayHeight(of: id)
@@ -1019,12 +1024,38 @@ final class ChatListController: NSObject {
         view.isHidden = false
     }
 
+    /// Lays out again every host measured at another width. During a live
+    /// resize only the ones on screen do: the rest keep their old size until
+    /// it ends, so each step of a drag pays only for the rows the reader sees.
+    /// Returns whether any host was measured.
+    @discardableResult
+    private func remeasureStaleHosts(offset: CGFloat) -> Bool {
+        let width = model.measurementWidth
+        let stale = hosts.filter { id, host in host.width != width && departing[id] == nil }
+        guard !stale.isEmpty else { return false }
+        let onScreen: Set<String>? = isInLiveResize
+            ? Set(model.realizedRange(offset: offset, overscan: 0).map { model.id(at: $0) })
+            : nil
+        var measured = false
+        for (id, host) in stale where onScreen?.contains(id) ?? true {
+            guard let item = items[id] else { continue }
+            remeasure(id: id, item: item, host: host)
+            measured = true
+        }
+        return measured
+    }
+
+    var isInLiveResize: Bool { liveResizeOverride ?? documentView.inLiveResize }
+    /// Stands in for the window's live resize in a test.
+    var liveResizeOverride: Bool?
+
     private func remeasure(id: String, item: Item, host: Host) {
         // Measured at its natural height: with a container height still
         // applied, `fittingSize` would report the frame, not the content.
         host.state.containerHeight = nil
         host.view.rootView = makeRoot(for: item, id: id, state: host.state, generation: host.generation)
         applyClipping(for: item, view: host.view, state: host.state)
+        hosts[id]?.width = model.measurementWidth
         let measured = naturalHeight(of: host.view)
         model.setTargetHeight(measured, for: id, width: model.measurementWidth, generation: host.generation)
         // A width change re-wraps everything at once; easing every row would
@@ -1196,6 +1227,12 @@ final class ChatListDocumentView: NSView {
     override func layout() {
         super.layout()
         controller?.layoutPass()
+    }
+
+    /// Rows a live resize left at their old width catch up.
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        needsLayout = true
     }
 
     override func updateTrackingAreas() {
