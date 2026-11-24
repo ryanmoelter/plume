@@ -24,22 +24,26 @@ struct StatusBadge: View {
     @Environment(\.colorScheme) private var colorScheme
 
     /// A blank badge draws no view at all, so it takes no room or spacing in
-    /// its caller's stack.
+    /// its caller's stack. Changes between glyphs belong to `IconTransition`;
+    /// this animates only the badge appearing and disappearing.
     var body: some View {
         let glyph = Self.glyph(status: status, isUnread: isUnread, showsRestingGlyph: showsRestingGlyph)
-        if glyph != .blank {
-            HStack(spacing: 4) {
-                if showsElapsed, status.isActive, let workStartedAt {
-                    ElapsedLabel(since: workStartedAt)
-                        .font(.caption)
-                        .emphasis(.secondary)
-                        .transition(.opacity)
+        Group {
+            if glyph != .blank {
+                HStack(spacing: 4) {
+                    if showsElapsed, status.isActive, let workStartedAt {
+                        ElapsedLabel(since: workStartedAt)
+                            .font(.caption)
+                            .emphasis(.secondary)
+                            .transition(.opacity)
+                    }
+                    columnGlyph(glyph)
                 }
-                columnGlyph(glyph)
+                .animation(.default, value: status.isActive)
+                .transition(.opacity)
             }
-            .animation(.default, value: status.isActive)
-            .transition(.opacity)
         }
+        .animation(.default, value: glyph == .blank)
     }
 
     /// Whether the badge draws nothing, so a caller can put a placeholder there.
@@ -76,7 +80,6 @@ struct StatusBadge: View {
         case .symbol(let name, let tint):
             Image(systemName: name)
                 .foregroundStyle(style(tint))
-                .symbolReplaceTransition()
         }
     }
 

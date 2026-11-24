@@ -224,7 +224,6 @@ struct PullRequestGlyphImage: View {
             if let symbol = glyph.symbol {
                 Image(systemName: symbol)
                     .foregroundStyle(color(glyph))
-                    .symbolReplaceTransition()
                     .help(glyph.label)
             }
         }

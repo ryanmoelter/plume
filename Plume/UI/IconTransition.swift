@@ -4,8 +4,7 @@ import SwiftUI
 /// counterpart of `FadeWipeText`. The first value shows without animation.
 ///
 /// A change between two values `isSymbol` accepts keeps the view, so an SF
-/// Symbol in it that carries `.symbolReplaceTransition()` plays the replace
-/// effect. Any other change crossfades the old content out and the new in,
+/// Symbol in it plays the replace effect. Any other change crossfades the old content out and the new in,
 /// overlapped rather than side by side, so the line never holds both widths.
 /// With Reduce Motion on, every change crossfades.
 struct IconTransition<Value: Hashable, Content: View>: View {
@@ -46,6 +45,7 @@ struct IconTransition<Value: Hashable, Content: View>: View {
         ZStack(alignment: alignment) {
             ForEach([Shown(id: reduceMotion || !isSymbol(shown) ? AnyHashable(shown) : Self.symbolSlot, value: shown)]) {
                 content($0.value)
+                    .contentTransition(isSymbol($0.value) ? .symbolEffect(.replace) : .identity)
                     .transition(.opacity)
             }
         }
@@ -77,13 +77,5 @@ extension IconTransition where Value == String {
     /// An SF Symbol by name, replaced in place on every change.
     init(symbol name: String, key: AnyHashable? = nil, alignment: Alignment = .center, @ViewBuilder content: @escaping (String) -> Content) {
         self.init(name, key: key, alignment: alignment, isSymbol: { _ in true }, content: content)
-    }
-}
-
-extension View {
-    /// The replace effect for a symbol whose name changes inside an
-    /// `IconTransition` slot.
-    func symbolReplaceTransition() -> some View {
-        contentTransition(.symbolEffect(.replace))
     }
 }

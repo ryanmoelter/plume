@@ -113,7 +113,7 @@ struct RemoteControlRow: View, ThemedView {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon {
                     IconTransition(symbol: status.symbol) {
-                        Image(systemName: $0).symbolReplaceTransition()
+                        Image(systemName: $0)
                     }
                 }
                     .foregroundStyle(tint)

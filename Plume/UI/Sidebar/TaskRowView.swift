@@ -26,17 +26,14 @@ struct TaskRowView: View {
     }
 
     static let inactiveTintOpacity = 0.7
-    private var tintOpacity: Double { isInactive ? Self.inactiveTintOpacity : 1 }
+    private static func tintOpacity(isInactive: Bool) -> Double { isInactive ? inactiveTintOpacity : 1 }
 
     /// Live status once the engine knows the task; the persisted snapshot
-    /// covers the window before any agent has run this launch.
-    private var status: TaskStatus {
+    /// covers the window before any agent has run this launch. Aggregates
+    /// every tab, so `body` reads it once.
+    private var liveStatus: TaskStatus {
         let live = StatusEngine.shared.status(forTask: task.id, tabIDs: task.liveTabs.map(\.id))
         return live == .notStarted ? task.lastStatus.afterRelaunch : live
-    }
-
-    private var isInactive: Bool {
-        Self.isInactive(status: status, tabKinds: task.liveTabs.map(\.kind))
     }
 
     /// A task that hasn't started, or that a relaunch resumed mid-turn
@@ -211,6 +208,9 @@ struct TaskRowView: View {
     }
 
     var body: some View {
+        let status = liveStatus
+        let isInactive = Self.isInactive(status: status, tabKinds: task.liveTabs.map(\.kind))
+        let isUnread = self.isUnread(status: status)
         let nestedAgentTabs = TaskStore.nestedAgentTabs(of: task)
         let agentTabIDs = nestedAgentTabs.map(\.item.id)
         let hasSeveralAgents = agentTabIDs.count > 1
@@ -244,7 +244,7 @@ struct TaskRowView: View {
         VStack(alignment: .leading, spacing: Self.lineSpacing) {
             // Above the title's line, so the task's badge stays beside the title.
             if let starter = titleMark?.starter {
-                SidebarIconTitle(icon: icon.map { AnyView($0.hidden()) }, iconMinWidth: SidebarMetrics.taskIconMinWidth, spacing: 5) {
+                SidebarIconTitle(icon: icon(isInactive: isInactive).map { AnyView($0.hidden()) }, iconMinWidth: SidebarMetrics.taskIconMinWidth, spacing: 5) {
                     starterLine(
                         starter,
                         label: TitleStore.shared.displayTitle(for: task),
@@ -262,7 +262,8 @@ struct TaskRowView: View {
                             (titleIcons?.heldDevices ?? []) + (hasSeveralAgents ? taskLevelHeldDevices() : [])
                         ),
                         isRemoteControlled: titleIcons?.isRemoteControlled ?? false,
-                        isDetachedChild: titleMark?.isDetached == true
+                        isDetachedChild: titleMark?.isDetached == true,
+                        isInactive: isInactive
                     )
                     descriptionLine
                     ForEach(Array(lines.prefix(badgeLineCount)).filter { TaskRowDetails.isDrawn($0.element) }, id: \.offset) { index, line in
@@ -277,7 +278,6 @@ struct TaskRowView: View {
                     glyphWidth: hasSeveralAgents ? Self.badgeColumnWidth : nil
                 )
             }
-            .animation(.default, value: StatusBadge.isBlank(status: status, isUnread: isUnread))
             // On the line rather than the badge, which draws no view while blank.
             .plumeID(AccessibilityID.taskStatusBadge, label: TitleStore.shared.displayTitle(for: task), value: status.rawValue)
 
@@ -298,7 +298,7 @@ struct TaskRowView: View {
         .padding(.vertical, 2)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel(lines: allLines, agentTabIDs: agentTabIDs, starter: titleMark?.starter))
+        .accessibilityLabel(accessibilityLabel(lines: allLines, agentTabIDs: agentTabIDs, starter: titleMark?.starter, isUnread: isUnread))
         .plumeID(AccessibilityID.taskRow, label: TitleStore.shared.displayTitle(for: task), value: isSelected ? "selected" : nil, invoke: selectRow)
         // Adding or closing an agent tab changes how many groups the row
         // shows, so its height eases rather than snapping the rows below it.
@@ -373,9 +373,9 @@ struct TaskRowView: View {
         return selected?.kind == .agent ? selected?.id : task.lastFocusedAgentTabID
     }
 
-    private func title(heldDevices: String?, isRemoteControlled: Bool, isDetachedChild: Bool) -> some View {
+    private func title(heldDevices: String?, isRemoteControlled: Bool, isDetachedChild: Bool, isInactive: Bool) -> some View {
         SidebarIconTitle(
-            icon: icon,
+            icon: icon(isInactive: isInactive),
             iconMinWidth: SidebarMetrics.taskIconMinWidth,
             spacing: 5
         ) {
@@ -383,7 +383,7 @@ struct TaskRowView: View {
                 if isDetachedChild {
                     detachedChildMarker(label: TitleStore.shared.displayTitle(for: task))
                 }
-                titleText
+                titleText(isInactive: isInactive)
                 if isRemoteControlled {
                     remoteControlIcon()
                 }
@@ -435,29 +435,28 @@ struct TaskRowView: View {
             .plumeID(AccessibilityID.taskDeviceLeaseBadge, label: label, value: summary)
     }
 
-    private var icon: AnyView? {
-        task.iconName.map { AnyView(taskIcon($0)) }
+    private func icon(isInactive: Bool) -> AnyView? {
+        task.iconName.map { AnyView(taskIcon($0, isInactive: isInactive)) }
     }
 
-    private func taskIcon(_ name: String) -> some View {
+    private func taskIcon(_ name: String, isInactive: Bool) -> some View {
         let appearance = appearance
-        let style = appearance.iconTint.flatMap(theme.colors.color(for:)).map { AnyShapeStyle($0.opacity(tintOpacity)) }
+        let style = appearance.iconTint.flatMap(theme.colors.color(for:)).map { AnyShapeStyle($0.opacity(Self.tintOpacity(isInactive: isInactive))) }
             ?? AnyShapeStyle((isInactive ? Emphasis.secondary : .primary).textHierarchy)
         return IconTransition(symbol: name) { name in
             Image(systemName: name)
                 .symbolRenderingMode(SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons))
                 .fontWeight(appearance.weight)
                 .foregroundStyle(style)
-                .symbolReplaceTransition()
         }
     }
 
     /// Switching agent tabs can rename the task, so the title wipes rather
     /// than swapping.
     @ViewBuilder
-    private var titleText: some View {
+    private func titleText(isInactive: Bool) -> some View {
         let isBold = appearance.weight == .bold
-        let tint = appearance.titleTint.flatMap(theme.colors.color(for:))?.opacity(tintOpacity)
+        let tint = appearance.titleTint.flatMap(theme.colors.color(for:))?.opacity(Self.tintOpacity(isInactive: isInactive))
         let emphasis: Emphasis = isInactive ? .secondary : .primary
         // The styling branches inside the content, so a tint change never
         // gives the wipe a new identity mid-wipe.
@@ -820,14 +819,14 @@ struct TaskRowView: View {
         }
     }
 
-    private var isUnread: Bool {
+    private func isUnread(status: TaskStatus) -> Bool {
         UnreadStore.showsUnread(
             taskStatus: status,
             hasUnreadTab: UnreadStore.shared.hasUnread(among: task.liveTabs.map(\.id))
         )
     }
 
-    private func accessibilityLabel(lines: [TaskRowDetails.Line], agentTabIDs: [UUID], starter: TaskRowDetails.Starter?) -> String {
+    private func accessibilityLabel(lines: [TaskRowDetails.Line], agentTabIDs: [UUID], starter: TaskRowDetails.Starter?, isUnread: Bool) -> String {
         ([TitleStore.shared.displayTitle(for: task)]
             + (starter.map { [$0.accessibilityText] } ?? [])
             + (task.taskDescription.isEmpty ? [] : [task.taskDescription])

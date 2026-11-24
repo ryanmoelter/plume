@@ -370,7 +370,7 @@ struct InfoPaneContent: View, ThemedView {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon {
                     IconTransition(symbol: branch.isWorktree ? "tree" : "arrow.triangle.branch") {
-                        Image(systemName: $0).symbolReplaceTransition()
+                        Image(systemName: $0)
                     }
                 }
                 FadeWipeText(branch.name) {

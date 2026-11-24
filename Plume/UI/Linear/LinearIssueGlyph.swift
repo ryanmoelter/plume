@@ -45,7 +45,6 @@ struct LinearIssueGlyph: View, ThemedView {
         IconTransition(Shown(glyph: Self.glyph(for: stateType, progress: progress), color: color), key: changeKey, isSymbol: \.isSymbol) {
             StatusGlyphView($0.glyph)
                 .foregroundStyle($0.color.map(AnyShapeStyle.init) ?? AnyShapeStyle(Emphasis.secondary.textHierarchy))
-                .symbolReplaceTransition()
         }
     }
 
