@@ -81,7 +81,7 @@ final class DraftStore {
 
     private func updateDrafted(_ id: UUID) {
         let drafted = !(attachments[id] ?? []).isEmpty
-            || !(drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (drafts[id] ?? "").contains { !$0.isWhitespace }
         guard drafted != draftedTabs.contains(id) else { return }
         if drafted {
             draftedTabs.insert(id)
@@ -292,7 +292,7 @@ final class DraftStore {
         guard FileManager.default.fileExists(atPath: file.path) else { return .loaded([:]) }
         do {
             let raw = try JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: file))
-            return .loaded(Dictionary(uniqueKeysWithValues: raw.compactMap { key, entry in UUID(uuidString: key).map { ($0, entry) } }))
+            return .loaded(Dictionary(raw.compactMap { key, entry in UUID(uuidString: key).map { ($0, entry) } }, uniquingKeysWith: { _, last in last }))
         } catch {
             Log.app.error("Could not read the saved drafts: \(error, privacy: .public)")
         }

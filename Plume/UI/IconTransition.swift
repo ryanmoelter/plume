@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// An icon that changes in place with one short transition, the icon
-/// counterpart of `FadeWipeText`. The first value shows without animation.
+/// An icon that changes in place with one short transition. The first value
+/// shows without animation.
 ///
 /// A change between two values `isSymbol` accepts keeps the view, so an SF
 /// Symbol in it plays the replace effect. Any other change crossfades the old content out and the new in,

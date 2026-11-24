@@ -33,7 +33,8 @@ final class StatusPersistence {
         }
     }
 
-    /// `drafted` follows the composer, which `DraftStore` persists on its own.
+    /// Guard: observers get `agentStatus`, which is never `drafted`; the
+    /// composer's draft is persisted by `DraftStore`.
     static func stored(_ status: TaskStatus) -> TaskStatus {
         status == .drafted ? status.afterRelaunch : status
     }

@@ -266,6 +266,26 @@ struct DraftStoreTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
+    @Test func keysDifferingOnlyInCaseLoadWithoutTrapping() throws {
+        let file = scratchFile()
+        let folder = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let id = UUID()
+        let json = """
+        {"\(id.uuidString.lowercased())": {"text": "a", "isCommandMode": false},
+         "\(id.uuidString.uppercased())": {"text": "b", "isCommandMode": false}}
+        """
+        try Data(json.utf8).write(to: file)
+
+        guard case .loaded(let entries) = DraftStore.load(from: file) else {
+            Issue.record("the file should load")
+            return
+        }
+        #expect(entries.count == 1)
+        #expect(entries[id] != nil)
+    }
+
     /// Typing that keeps a draft non-blank must not redraw every status view.
     @Test func hasDraftChangesOnlyWhenADraftAppearsOrGoes() {
         let store = DraftStore()

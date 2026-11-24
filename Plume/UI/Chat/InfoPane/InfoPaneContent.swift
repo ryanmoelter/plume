@@ -624,6 +624,7 @@ private struct InfoPaneSessionRow: View {
             title: session.title,
             caption: Text(caption),
             columns: .infoPane(wash: wash),
+            changeKey: session.id,
             onOpen: onSelect
         ) {
             StatusBadge(

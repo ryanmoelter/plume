@@ -74,7 +74,7 @@ struct StatusBadge: View {
         // A dot rather than the awaiting-reply symbol, which is too loud for a
         // resting state; gray keeps it apart from the unread dot.
         case .restingDot:
-            StatusDot(fill: Emphasis.secondary.textHierarchy, scalesWithFont: scalesDotWithFont)
+            StatusDot(fill: Color.primary.emphasized(.secondary, colorScheme: colorScheme), scalesWithFont: scalesDotWithFont)
         case .working:
             WorkingEllipsis(color: ChatRole.activity(for: colorScheme))
         case .symbol(let name, let tint):

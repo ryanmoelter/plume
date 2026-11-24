@@ -537,8 +537,9 @@ struct ChatComposer: View, ThemedView {
         }
         // The text view reports only the user's edits, so a draft written from
         // elsewhere — the file load, a prefill, a launch — catches up here.
-        // `hasDraft` flips only when the draft appears or goes, not per keystroke.
-        .onChange(of: drafts.hasDraft(forTab: tab.id)) {
+        // Keyed on sendability, which flips only when the text turns blank or
+        // not, so an attached image doesn't mask it and typing doesn't fire it.
+        .onChange(of: sendableText(drafts.draft(forTab: tab.id))) {
             hasSendableText = sendableText(drafts.draft(forTab: tab.id))
         }
         .onChange(of: isCommandMode) {
