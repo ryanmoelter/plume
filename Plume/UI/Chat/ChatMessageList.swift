@@ -202,6 +202,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         .onChange(of: dimensions.contentWidth) { rebuildPieces() }
         .onChange(of: referenceRevision) { rebuildPieces() }
         .onChange(of: linkDirectory) { rebuildPieces() }
+        .onChange(of: linearTeamKeys) { rebuildPieces() }
         .onDisappear {
             pendingStreamRebuild?.cancel()
             pendingStreamRebuild = nil
@@ -259,6 +260,13 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
 
     private var referenceRevision: Int {
         tabID.map { ReferenceChipStore.shared.revision(for: $0) } ?? 0
+    }
+
+    /// A chat opened before Linear finishes loading its catalogs builds with
+    /// no team keys, so a bare mention stays plain text until something else
+    /// rebuilds. Read here so SwiftUI tracks it and rebuilds once it changes.
+    private var linearTeamKeys: Set<String> {
+        LinearStore.shared.teamKeys
     }
 
     private func rebuildPieces() {
