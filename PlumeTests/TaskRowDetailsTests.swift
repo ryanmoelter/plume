@@ -475,7 +475,7 @@ struct TaskRowPinnedPullRequestLinesTests {
     }
 
     /// Two pull requests of the same rank keep their original pin order.
-    @Test func samerankPullRequestsKeepPinOrder() {
+    @Test func sameRankPullRequestsKeepPinOrder() {
         let lines = TaskRowDetails.pinnedPullRequestLines(
             [ref(1), ref(2)],
             groups: [],
