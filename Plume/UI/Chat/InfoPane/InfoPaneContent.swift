@@ -278,9 +278,11 @@ struct InfoPaneContent: View, ThemedView {
         Button(action: onOpenPlan) {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { Image(systemName: StatusSymbol.plan.name) }
-                Text(facts.planTitle ?? "Plan")
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                FadeWipeText(facts.planTitle ?? "Plan") {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
                     .foregroundStyle(colors.selection)
@@ -366,10 +368,16 @@ struct InfoPaneContent: View, ThemedView {
     private var branch: some View {
         if let branch = facts.branch {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Image(systemName: branch.isWorktree ? "tree" : "arrow.triangle.branch") }
-                Text(branch.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                InfoPaneIcon {
+                    IconTransition(branch.isWorktree ? "tree" : "arrow.triangle.branch", slot: { _ in "symbol" }) {
+                        Image(systemName: $0).symbolReplaceTransition()
+                    }
+                }
+                FadeWipeText(branch.name) {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Spacer(minLength: 4)
                 Group {
                     if let ahead = branch.ahead, ahead > 0 { Text("↑\(ahead)") }

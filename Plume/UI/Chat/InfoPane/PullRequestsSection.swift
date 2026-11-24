@@ -282,10 +282,12 @@ private struct PullRequestRow: View, ThemedView {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         if isLone { leadingGlyph }
-                        Text(item.title)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .emphasis(titleEmphasis)
+                        FadeWipeText(item.title) {
+                            Text($0)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .emphasis(titleEmphasis)
+                        }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     Text(item.summary.map(PullRequestRowContent.detail) ?? label)

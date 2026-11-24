@@ -149,10 +149,12 @@ private struct IssueRow: View, ThemedView {
             HStack(alignment: .top, spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { icon }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(issue.title ?? issue.identifier)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .emphasis(showsBubble ? .secondary : .primary)
+                    FadeWipeText(issue.title ?? issue.identifier) {
+                        Text($0)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .emphasis(showsBubble ? .secondary : .primary)
+                    }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     detailLine
                 }
