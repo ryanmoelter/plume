@@ -228,6 +228,44 @@ struct DraftStoreTests {
         #expect(relaunched.draft(forTab: typed) == "typed")
     }
 
+    /// An empty snapshot deletes the file, so an unreadable one has to be out
+    /// of the way before the first write.
+    @Test func anUnreadableFileIsMovedAsideBeforeAnyWrite() async throws {
+        let file = scratchFile()
+        let folder = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let garbage = Data("{not json".utf8)
+        try garbage.write(to: file)
+        let tab = UUID()
+
+        let store = DraftStore(file: file, writeDelay: .zero)
+        await store.waitForLoad()
+        store.setDraft("typed", forTab: tab)
+        store.setDraft("", forTab: tab)
+        await store.waitForWrites()
+
+        let backups = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".bak") }
+        #expect(backups.count == 1)
+        let backup = try #require(backups.first)
+        #expect(backup.hasPrefix("drafts.json."))
+        #expect(try Data(contentsOf: folder.appending(path: backup)) == garbage)
+    }
+
+    @Test func aMissingFileLoadsEmptyAndLeavesNoBackup() async throws {
+        let file = scratchFile()
+        let folder = file.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        guard case .loaded(let entries) = DraftStore.load(from: file) else {
+            Issue.record("a missing file should load as empty")
+            return
+        }
+        #expect(entries.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
     /// Typing that keeps a draft non-blank must not redraw every status view.
     @Test func hasDraftChangesOnlyWhenADraftAppearsOrGoes() {
         let store = DraftStore()

@@ -51,6 +51,9 @@ final class DraftStore {
     /// Tabs changed before the load landed. Their live state wins over the file.
     @ObservationIgnored private var editedBeforeLoad: Set<UUID> = []
     @ObservationIgnored private var pruneAfterLoad: Set<UUID>?
+    /// Set when the file could be neither read nor moved aside, so no write
+    /// replaces what the user may still recover from it.
+    @ObservationIgnored private var isFileKept = false
 
     init(file: URL? = nil, writeDelay: Duration = .milliseconds(500)) {
         self.file = file
@@ -61,7 +64,7 @@ final class DraftStore {
             let stored = await withCheckedContinuation { continuation in
                 disk.async { continuation.resume(returning: Self.load(from: file)) }
             }
-            self?.apply(loaded: stored ?? [:])
+            self?.apply(stored)
         }
     }
 
@@ -181,9 +184,16 @@ final class DraftStore {
         if !isLoaded { editedBeforeLoad.insert(id) }
     }
 
-    private func apply(loaded stored: [UUID: Entry]) {
+    private func apply(_ result: LoadResult) {
         guard !isLoaded else { return }
         isLoaded = true
+        let stored: [UUID: Entry]
+        switch result {
+        case .loaded(let entries): stored = entries
+        case .kept:
+            stored = [:]
+            isFileKept = true
+        }
         var drafts = drafts
         var commandModeTabs = commandModeTabs
         var restored: Set<UUID> = []
@@ -222,7 +232,7 @@ final class DraftStore {
     }
 
     private func scheduleWrite() {
-        guard file != nil else { return }
+        guard file != nil, !isFileKept else { return }
         guard isLoaded else {
             writeAfterLoad = true
             return
@@ -259,7 +269,7 @@ final class DraftStore {
     /// file itself if the load has not landed.
     func flush() {
         guard let file else { return }
-        if !isLoaded { apply(loaded: disk.sync { Self.load(from: file) } ?? [:]) }
+        if !isLoaded { apply(disk.sync { Self.load(from: file) }) }
         guard let pending = pendingWrite else {
             disk.sync {}
             return
@@ -270,14 +280,30 @@ final class DraftStore {
         disk.sync { Self.persist(stored, to: file) }
     }
 
-    private nonisolated static func load(from file: URL) -> [UUID: Entry]? {
-        guard let data = try? Data(contentsOf: file) else { return nil }
+    nonisolated enum LoadResult: Sendable {
+        case loaded([UUID: Entry])
+        /// The file is unreadable and still in place.
+        case kept
+    }
+
+    /// A file that exists but cannot be read is moved aside before anything
+    /// can write over it, since an empty snapshot deletes the file.
+    nonisolated static func load(from file: URL) -> LoadResult {
+        guard FileManager.default.fileExists(atPath: file.path) else { return .loaded([:]) }
         do {
-            let raw = try JSONDecoder().decode([String: Entry].self, from: data)
-            return Dictionary(uniqueKeysWithValues: raw.compactMap { key, entry in UUID(uuidString: key).map { ($0, entry) } })
+            let raw = try JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: file))
+            return .loaded(Dictionary(uniqueKeysWithValues: raw.compactMap { key, entry in UUID(uuidString: key).map { ($0, entry) } }))
         } catch {
             Log.app.error("Could not read the saved drafts: \(error, privacy: .public)")
-            return nil
+        }
+        let backup = file.path + ".\(Int(Date.now.timeIntervalSince1970)).bak"
+        do {
+            try FileManager.default.moveItem(atPath: file.path, toPath: backup)
+            Log.app.error("Moved the unreadable drafts aside to \(backup, privacy: .public)")
+            return .loaded([:])
+        } catch {
+            Log.app.error("Could not move the unreadable drafts aside, so drafts will not be saved: \(error, privacy: .public)")
+            return .kept
         }
     }
 
