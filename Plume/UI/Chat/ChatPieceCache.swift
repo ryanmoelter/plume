@@ -367,7 +367,8 @@ final class ChatPieceCache {
                                 return target.flatMap(chipTitle)
                             },
                             linearMention: { identifier in
-                                guard let title = chipTitle(.linear(identifier: identifier)),
+                                guard teamKeys.contains(LinearIdentifier.teamKey(of: identifier)),
+                                      let title = chipTitle(.linear(identifier: identifier)),
                                       let url = linearIssueURL(identifier) else { return nil }
                                 return (title, url)
                             }

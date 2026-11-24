@@ -35,8 +35,9 @@ nonisolated struct ReferenceChipIcon: Hashable, Sendable {
     }
 
     /// The pull request chip's own state mark: merged, closed, draft, review
-    /// decision or open, in the same priority as the Info Pane's single-icon
-    /// row (`PullRequestRowContent.leadingWithoutChecks`).
+    /// decision or open, in the Info Pane's single-icon priority
+    /// (`PullRequestRowContent.leadingWithoutChecks`) minus its merge-conflict
+    /// step — nothing on this path carries that signal.
     static func pullRequest(
         number: Int,
         state: PullRequestState,
