@@ -302,7 +302,7 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case agentId, status, resumedAgentId, task
-        case runId, taskId, workflowName, summary
+        case runId, taskId, workflowName, summary, transcriptDir, scriptPath
     }
 
     init(from decoder: Decoder) throws {
@@ -312,11 +312,18 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
         resumedAgentID = try? container.decodeIfPresent(String.self, forKey: .resumedAgentId)
         task = try? container.decodeIfPresent(TranscriptTaskOutput.self, forKey: .task)
         workflowLaunch = (try? container.decodeIfPresent(String.self, forKey: .runId)).flatMap { runID in
-            WorkflowLaunch(
+            let text = { (key: CodingKeys) -> String? in
+                guard let value = try? container.decodeIfPresent(String.self, forKey: key) else { return nil }
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            }
+            return WorkflowLaunch(
                 runID: runID,
-                taskID: try? container.decodeIfPresent(String.self, forKey: .taskId),
-                name: try? container.decodeIfPresent(String.self, forKey: .workflowName),
-                summary: try? container.decodeIfPresent(String.self, forKey: .summary)
+                taskID: text(.taskId),
+                name: text(.workflowName),
+                summary: text(.summary),
+                transcriptDirectory: text(.transcriptDir),
+                scriptPath: text(.scriptPath)
             )
         }
     }

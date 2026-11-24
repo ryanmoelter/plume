@@ -395,7 +395,7 @@ final class TranscriptStore {
         subagentTranscripts[tabID] ?? []
     }
 
-    /// The tab's `Workflow` runs by run id, from the same cache as `subagents`.
+    /// The tab's `Workflow` runs by run id.
     func workflowRuns(forTab tabID: UUID) -> [String: WorkflowRun] {
         workflowRuns[tabID] ?? [:]
     }
@@ -559,7 +559,7 @@ final class TranscriptStore {
             self.referenceCache = referenceCache
             spawnResults = snapshot.spawnResults
             spawnDescriptors = snapshot.spawnDescriptors
-            workflowLaunches = WorkflowLaunch.all(in: transcript.messages)
+            workflowLaunches = snapshot.workflowLaunches
         }
     }
 

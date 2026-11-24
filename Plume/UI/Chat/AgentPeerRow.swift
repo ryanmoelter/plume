@@ -46,7 +46,7 @@ struct AgentPeerRow: View, ThemedView {
 
     private func resolve() -> Resolved {
         switch link.peer {
-        case .subagent(let reference):
+        case .subagent(let reference?):
             if let subagentOpener, let subagent = subagentOpener.subagent(named: reference) {
                 return Resolved(
                     title: subagent.descriptor?.description ?? subagent.id,
@@ -63,7 +63,7 @@ struct AgentPeerRow: View, ThemedView {
                     title: facts.title,
                     caption: caption(
                         lead: link.event.map { Text($0) } ?? Text(facts.status.label),
-                        relation: link.relation(isParent: session.isParent)
+                        relation: link.relation(isParent: session.isParent, isRelated: session.isRelated)
                     ),
                     status: facts.status,
                     badge: AnyView(StatusBadge(
@@ -75,11 +75,11 @@ struct AgentPeerRow: View, ThemedView {
                     open: { sessionDirectory.select(facts.id) }
                 )
             }
-        case .unknown:
+        case .subagent(nil), .unknown:
             break
         }
         return Resolved(
-            title: link.name ?? "Another agent",
+            title: link.fallbackTitle,
             caption: caption(lead: link.event.map { Text($0) }, relation: link.relation()),
             badge: AnyView(
                 Image(systemName: "bubble.left.and.bubble.right")

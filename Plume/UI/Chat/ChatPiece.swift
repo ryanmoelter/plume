@@ -25,6 +25,9 @@ struct ChatPiece: Identifiable, Equatable {
     var wash: Wash
     /// Where this piece sits in its message's wash group.
     var segment: Segment = .single
+    /// Opens a new wash group even when the piece before it has the same
+    /// wash, so back-to-back bubbles stay separate.
+    var startsWashGroup = false
     var topInset: CGFloat = 0
     var bottomInset: CGFloat = 0
     /// Whether the stream is still writing this piece's message.

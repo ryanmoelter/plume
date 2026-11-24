@@ -12,6 +12,7 @@ nonisolated struct TranscriptFold: Sendable {
         let backgroundTasks: [BackgroundTaskTracker.Entry]
         let spawnResults: SubagentSpawnResults
         let spawnDescriptors: [String: SubagentDescriptor]
+        let workflowLaunches: [WorkflowLaunch]
         /// Milliseconds per stage, measured only in a Debug build.
         let timings: Timings
     }
@@ -27,6 +28,7 @@ nonisolated struct TranscriptFold: Sendable {
     private var backgroundTasks = BackgroundTaskScanner.State()
     private var spawnResults = SubagentSpawnResults()
     private var spawns = SubagentSpawnScanner.State()
+    private var workflowLaunches = WorkflowLaunch.Scanner()
     private(set) var cursor = AppendCursor()
 
     var consumed: UInt64 { cursor.consumed }
@@ -58,6 +60,7 @@ nonisolated struct TranscriptFold: Sendable {
             backgroundTasks: backgroundTasks,
             spawnResults: withUnfinished.spawnResults,
             spawnDescriptors: withUnfinished.spawns.descriptors,
+            workflowLaunches: withUnfinished.workflowLaunches.launches,
             timings: timings
         )
     }
@@ -75,6 +78,7 @@ nonisolated struct TranscriptFold: Sendable {
         Self.measure(&timings.spawnResults) {
             spawnResults.consume(entry)
             spawns.consume(entry)
+            workflowLaunches.consume(entry)
         }
     }
 

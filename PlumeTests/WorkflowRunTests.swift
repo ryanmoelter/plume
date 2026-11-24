@@ -119,10 +119,45 @@ struct WorkflowRunTests {
             runID: "wf_2ee2eca6-562",
             taskID: "wij583rwd",
             name: "fixture-demo",
-            summary: "Tiny two-phase demo for a test fixture"
+            summary: "Tiny two-phase demo for a test fixture",
+            transcriptDirectory: "/s/subagents/workflows/wf_2ee2eca6-562",
+            scriptPath: "/s/workflows/scripts/fixture-demo-wf_2ee2eca6-562.js"
         ))
         #expect(call.summary == ToolCallSummary(name: "Workflow", detail: "fixture-demo", detailStyle: .prose))
-        #expect(WorkflowLaunch.all(in: transcript.messages).map(\.runID) == ["wf_2ee2eca6-562"])
+    }
+
+    @Test func theScannerFindsEachLaunchOnceAsEntriesArrive() {
+        var scanner = WorkflowLaunch.Scanner()
+        for entry in TranscriptParser.decodedEntries(in: Data(Self.workflowToolUse.utf8)) { scanner.consume(entry) }
+        #expect(scanner.launches.isEmpty)
+        for entry in TranscriptParser.decodedEntries(in: Data((Self.workflowResult + "\n" + Self.workflowResult).utf8)) {
+            scanner.consume(entry)
+        }
+        #expect(scanner.launches.map(\.runID) == ["wf_2ee2eca6-562"])
+        #expect(scanner.launches.first?.name == "fixture-demo")
+    }
+
+    /// An empty name or summary in the result is no name: the run takes the
+    /// call's own, which this script's `meta` gives when the input has none.
+    @Test func anEmptyNameFallsBackToTheCallsName() throws {
+        let result = Self.workflowResult
+            .replacingOccurrences(of: #""workflowName":"fixture-demo""#, with: #""workflowName":"""#)
+            .replacingOccurrences(of: #""summary":"Tiny two-phase demo for a test fixture""#, with: #""summary":" ""#)
+        let toolUse = Self.workflowToolUse.replacingOccurrences(of: #""input":{"#, with: #""input":{"name":"from-call","#)
+        let transcript = TranscriptParser.parse(Data((toolUse + "\n" + result).utf8))
+        guard case .toolCall(let call) = try #require(transcript.messages.first?.blocks.first) else {
+            Issue.record("expected a tool call")
+            return
+        }
+        #expect(call.workflowLaunch?.name == "from-call")
+        #expect(call.workflowLaunch?.summary == nil)
+
+        var scanner = WorkflowLaunch.Scanner()
+        for entry in TranscriptParser.decodedEntries(in: Data((Self.workflowToolUse + "\n" + result).utf8)) {
+            scanner.consume(entry)
+        }
+        #expect(scanner.launches.first?.name == "fixture-demo")
+        #expect(scanner.launches.first?.summary == nil)
     }
 
     @Test func anAgentResultIsNotAWorkflowLaunch() {
@@ -232,7 +267,32 @@ struct WorkflowRunTests {
         let run = try #require(readRun(transcriptPath: session.transcriptPath, notification: .completed))
         #expect(run.status == .done)
         #expect(run.totalCount == 3)
-        #expect(run.agents.last?.status == .interrupted)
+        #expect(run.agents.last?.status == .done)
+        #expect(run.finishedCount == 3)
+    }
+
+    /// An agent with no `result` of its own takes a settled run's outcome.
+    @Test func aSettledRunsOutcomeReachesAnAgentThatNeverReported() throws {
+        let session = makeSession(finished: false)
+        let stopped = makeSession(finished: false, stoppedByUser: ["a2ec"])
+        let unstarted = makeSession(finished: false, withoutFiles: ["a2ec"])
+        defer {
+            for root in [session.root, stopped.root, unstarted.root] { try? FileManager.default.removeItem(at: root) }
+        }
+
+        let failed = try #require(readRun(transcriptPath: session.transcriptPath, notification: .failed))
+        #expect(failed.agents.map(\.status) == [.done, .done, .error])
+        #expect(failed.countText == "3/3")
+        let interrupted = try #require(readRun(transcriptPath: session.transcriptPath, notification: .stopped))
+        #expect(interrupted.agents.last?.status == .interrupted)
+        #expect(interrupted.finishedCount == 3)
+        let stoppedRun = try #require(readRun(transcriptPath: stopped.transcriptPath, notification: .completed))
+        #expect(stoppedRun.agents.last?.status == .interrupted)
+        let unstartedRun = try #require(readRun(transcriptPath: unstarted.transcriptPath, notification: .completed))
+        #expect(unstartedRun.agents.last?.status == .done)
+
+        let running = try #require(readRun(transcriptPath: session.transcriptPath))
+        #expect(running.finishedCount == 2)
     }
 
     /// The sidecar's flag keeps a stopped agent's `result` from reading as a
@@ -250,7 +310,7 @@ struct WorkflowRunTests {
         let reportedAgent = try #require(readRun(transcriptPath: reported.transcriptPath)?.agents.last)
         #expect(stoppedAgent.descriptor?.stoppedByUser == true)
         #expect(reportedAgent.status == .done)
-        #expect(stoppedAgent.status != .done)
+        #expect(stoppedAgent.status == .interrupted)
     }
 
     @Test func anAgentStartedBeforeItsFileExistsShowsAsWorking() throws {
@@ -307,6 +367,48 @@ struct WorkflowRunTests {
         let finished = try #require(readRun(transcriptPath: session.transcriptPath, notification: .completed, now: staleAt))
         #expect(finished.status == .done)
         #expect(finished.staleAt == nil)
+    }
+
+    /// A session moved since the launch keeps its runs beside it, so a named
+    /// directory or script that is gone falls back to the derived one.
+    @Test func theLaunchsOwnDirectoryAndScriptWinWhileTheyExist() throws {
+        let session = makeSession(finished: false)
+        let elsewhere = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: session.root)
+            try? FileManager.default.removeItem(at: elsewhere)
+        }
+        let derived = session.root.appending(path: "session/subagents/workflows/wf_2ee2eca6-562").path
+        let named = elsewhere.appending(path: "run").path
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: derived, toPath: named)
+        let script = elsewhere.appending(path: "own.js").path
+        write(Self.script.replacingOccurrences(of: "fixture-demo", with: "own-script"), to: script)
+
+        let launch = WorkflowLaunch(runID: "wf_2ee2eca6-562", transcriptDirectory: named, scriptPath: script)
+        #expect(WorkflowRunReader.locate(launch, transcriptPath: session.transcriptPath)?.directory == named)
+        let sessionDirectory = WorkflowRunReader.sessionDirectory(forTranscriptPath: session.transcriptPath)
+        #expect(WorkflowRunReader.scriptMeta(launch, sessionDirectory: sessionDirectory)?.name == "own-script")
+
+        let gone = WorkflowLaunch(runID: "wf_2ee2eca6-562", transcriptDirectory: "/nonexistent/run", scriptPath: "/nonexistent/x.js")
+        #expect(WorkflowRunReader.locate(gone, transcriptPath: session.transcriptPath)?.directory == derived)
+        #expect(WorkflowRunReader.scriptMeta(gone, sessionDirectory: sessionDirectory)?.name == "fixture-demo")
+    }
+
+    @Test func aSettledRunRereadsWhenAnAgentsSidecarChanges() throws {
+        let session = makeSession(finished: true)
+        defer { try? FileManager.default.removeItem(at: session.root) }
+        let launches = [WorkflowLaunch(runID: "wf_2ee2eca6-562", taskID: "wij583rwd")]
+        let results = SubagentSpawnResults()
+
+        var cache = WorkflowRunCache()
+        let first = cache.read(launches, transcriptPath: session.transcriptPath, spawnResults: results)
+        #expect(first.runs.values.first?.agents.last?.status == .done)
+
+        let sidecar = session.root.appending(path: "session/subagents/workflows/wf_2ee2eca6-562/agent-a2ec.meta.json").path
+        write(Self.meta(label: "summarize", phase: "Summarize", stoppedByUser: true) + " ", to: sidecar)
+        let second = cache.read(launches, transcriptPath: session.transcriptPath, spawnResults: results)
+        #expect(second.runs.values.first?.agents.last?.status == .interrupted)
     }
 
     @Test func aRunWithNoDirectoryReadsAsNothing() {

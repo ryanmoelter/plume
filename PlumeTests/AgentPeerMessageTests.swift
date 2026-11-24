@@ -9,10 +9,10 @@ import Testing
 struct AgentPeerMessageTests {
     private let dimensions = Dimensions(bodySize: 13)
 
-    private func pieces(_ messages: [ChatMessage], expanded: Set<String> = []) -> [ChatPiece] {
+    private func pieces(_ messages: [ChatMessage], status: TaskStatus = .awaitingReply, expanded: Set<String> = []) -> [ChatPiece] {
         ChatPieceSplitter.pieces(
             for: messages,
-            status: .awaitingReply,
+            status: status,
             hiddenToolUseIDs: [],
             expandedAgentMessages: expanded,
             dimensions: dimensions
@@ -23,8 +23,10 @@ struct AgentPeerMessageTests {
         ChatMessage(id: id, role: role, blocks: blocks, timestamp: nil)
     }
 
-    private func send(_ id: String, to: String, _ text: String, name: String = "SendMessage", didFail: Bool = false) -> ChatBlock {
-        var call = ToolCall(id: id, name: name, summary: ToolCallSummary(name: name), input: .json("{}"))
+    private func send(
+        _ id: String, to: String, _ text: String, name: String = "SendMessage", didFail: Bool = false, result: String? = "Sent."
+    ) -> ChatBlock {
+        var call = ToolCall(id: id, name: name, summary: ToolCallSummary(name: name), input: .json("{}"), result: result)
         call.agentMessageSend = AgentMessageSend(name: name, input: ["to": .string(to), "message": .string(text)])
         call.didFail = didFail
         return .toolCall(call)
@@ -79,6 +81,53 @@ struct AgentPeerMessageTests {
         ])])
         #expect(result.map(\.id) == ["m/0/0", "m/1/0", "m/0/recipient"])
         #expect(recipients(result).count == 1)
+        #expect(result.map(\.segment) == [.single, .single, .single])
+        #expect(result[1].topInset == dimensions.messageBlockSpacing)
+    }
+
+    @Test func aSendWithoutAResultStaysAToolRow() {
+        let result = pieces([message("m", .assistant, [send("t1", to: "a1", "Re-run it.", result: nil)])])
+        #expect(result.map(\.kindName) == ["toolCall"])
+        #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.", result: nil)) == .toolCall)
+    }
+
+    @Test func aPendingSendStaysAToolRow() {
+        let result = pieces([message("m", .assistant, [send("t1", to: "a1", "Re-run it.")])], status: .permissionNeeded)
+        #expect(result.map(\.kindName) == ["toolCall"])
+    }
+
+    /// A piece holds one wash, so a send in a reply that needs attention
+    /// takes the attention wash and stays inside the one box.
+    @Test func aSendInsideAnAttentionReplyStaysInItsBox() {
+        let result = pieces([message("m", .assistant, [
+            .markdown("Sending."),
+            send("t1", to: "a1", "Re-run it."),
+            .markdown("Approve this?"),
+        ])], status: .permissionNeeded)
+        #expect(result.map(\.id) == ["m/0/0", "m/1/0", "m/1/recipient", "m/2/0"])
+        #expect(result.allSatisfy { $0.wash == .attention })
+        #expect(result.map(\.segment) == [.first, .middle, .middle, .last])
+    }
+
+    @Test func aMessageWithoutASenderIsFromASubagent() {
+        let link = AgentPeerLink(receiving: .agentMessage(name: nil, subagentID: ""))
+        #expect(link?.peer == .subagent(nil))
+        #expect(link?.name == nil)
+        #expect(link?.fallbackTitle == "A subagent")
+        #expect(link?.relation() == "From subagent")
+        #expect(AgentPeerLink(receiving: .agentMessage(name: nil, subagentID: "a1"))?.peer == .subagent("a1"))
+        #expect(AgentPeerLink(receiving: .agentMessage(name: "Ana"))?.peer == .unknown)
+    }
+
+    @Test func aSessionIsNeverTitledByItsID() {
+        let id = "6F1C2B3A-0000-4000-8000-000000000001"
+        let link = AgentPeerLink(sending: AgentMessageSend(
+            name: "mcp__plume__send_message", input: ["to": .string(id), "message": .string("Hi")]
+        )!)
+        #expect(link.name == nil)
+        #expect(link.fallbackTitle == "Another session")
+        #expect(link.relation(isParent: false, isRelated: false) == "To another session")
+        #expect(link.relation(isParent: false) == "To child session")
     }
 
     @Test func sendsToDifferentRecipientsEachGetARow() {

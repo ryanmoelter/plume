@@ -192,22 +192,27 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var sessionDirectory: ChatSessionDirectory {
-        let view = self
         let tab = tab
+        let task = task
         return ChatSessionDirectory(
             session: { [weak tab] reference in
                 guard let tab else { return nil }
                 let parent = TaskStore.openParent(of: tab)
                 if let parent, reference == AgentPeerLink.parentAlias
                     || reference.caseInsensitiveCompare(parent.id.uuidString) == .orderedSame {
-                    return .init(facts: view.sessionFacts(for: parent, ownBranch: nil), isParent: true)
+                    return .init(facts: Self.sessionFacts(for: parent, ownBranch: nil), isParent: true)
                 }
-                guard let id = UUID(uuidString: reference),
-                      let child = TaskStore.openChildren(of: tab).first(where: { $0.id == id })
-                else { return nil }
-                return .init(facts: view.sessionFacts(for: child, ownBranch: nil), isParent: false)
+                guard let id = UUID(uuidString: reference) else { return nil }
+                if let child = TaskStore.openChildren(of: tab).first(where: { $0.id == id }) {
+                    return .init(facts: Self.sessionFacts(for: child, ownBranch: nil), isParent: false)
+                }
+                guard let other = ChildSessionCoordinator.shared.openTab(sessionID: reference)?.tab else { return nil }
+                return .init(facts: Self.sessionFacts(for: other, ownBranch: nil), isParent: false, isRelated: false)
             },
-            select: { view.selectTab(id: $0) }
+            select: { [weak task] id in
+                guard let task else { return }
+                Self.selectTab(id: id, from: task)
+            }
         )
     }
 
@@ -356,8 +361,8 @@ struct ChatTabView: View, ThemedView {
         let relations = InfoPaneFacts.directRelations(of: tab.id, in: family, id: \.id, parentID: \.parentTabID)
         return InfoPaneFacts(
             tabID: tab.id,
-            parentSession: relations.parent.map { sessionFacts(for: $0, ownBranch: branch?.name) },
-            childSessions: relations.children.map { sessionFacts(for: $0, ownBranch: branch?.name) },
+            parentSession: relations.parent.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
+            childSessions: relations.children.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
             liveSubagents: split.live,
             completedSubagents: split.completed,
             backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id),
@@ -390,7 +395,7 @@ struct ChatTabView: View, ThemedView {
         )
     }
 
-    private func sessionFacts(for related: TaskTab, ownBranch: String?) -> InfoPaneFacts.SessionFacts {
+    private static func sessionFacts(for related: TaskTab, ownBranch: String?) -> InfoPaneFacts.SessionFacts {
         let status = TaskRowView.status(of: related)
         let directory = TabDirectoryStore.shared.directory(for: related)
         let branch = GitState.displayedBranch(
@@ -410,7 +415,7 @@ struct ChatTabView: View, ThemedView {
     }
 
     /// A related session may sit in another task, which then opens.
-    private func selectTab(id: UUID) {
+    private static func selectTab(id: UUID, from task: WorkTask) {
         if let target = task.liveTabs.first(where: { $0.id == id }) {
             TaskStore.selectTab(target, in: task)
         } else {
@@ -1328,7 +1333,7 @@ struct ChatTabView: View, ThemedView {
             linearActions: linearActions,
             pullRequestActions: pullRequestActions,
             folderActions: folderActions,
-            onSelectTab: selectTab(id:)
+            onSelectTab: { [task] in Self.selectTab(id: $0, from: task) }
         )
     }
 

@@ -573,7 +573,8 @@ final class CodexItemStore {
                 let text = item["contentItems"]?.arrayValue?.compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
                 var childCall = call(
                     id, tool, summary: tool, input: .json(pretty(item["arguments"])),
-                    result: text?.nonEmpty
+                    // A send draws as a bubble only once it has a result.
+                    result: text?.nonEmpty ?? (item["success"] == .bool(true) || item["status"]?.stringValue == "completed" ? "" : nil)
                 )
                 childCall.didFail = item["success"] == .bool(false)
                 childCall.agentMessageSend = AgentMessageSend(name: tool, input: item["arguments"]?.objectValue ?? [:])

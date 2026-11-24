@@ -300,12 +300,12 @@ enum ChatPieceSplitter {
         case .thinking(let text):
             return single(.thinking(text))
         case .toolCall(let call):
-            if let send = call.agentMessageSend, !call.didFail {
-                return sentMessagePieces(send, at: blockIndex, in: context, leading: leading, parse: parse)
-            }
             // The positional guess, for the TUI transport. Headless, a
             // stalled call is named exactly and the dock draws it instead.
             let isPending = context.needsInput && blockIndex == message.blocks.count - 1
+            if !isPending, let send = call.deliveredSend {
+                return sentMessagePieces(send, at: blockIndex, in: context, leading: leading, parse: parse)
+            }
             return single(.toolCall(call, isPending: isPending))
         case .injected(let kind, let text):
             if let command = kind.slashCommandLine {
@@ -357,7 +357,7 @@ enum ChatPieceSplitter {
             messageID: context.message.id,
             role: context.message.role,
             content: .agentPeer(link),
-            wash: .none,
+            wash: peerRowWash(in: context),
             topInset: leading
         )
         return [row] + bubble
@@ -394,7 +394,7 @@ enum ChatPieceSplitter {
             messageID: message.id,
             role: message.role,
             content: .agentPeer(AgentPeerLink(sending: send)),
-            wash: .none
+            wash: peerRowWash(in: context)
         ))
         return pieces
     }
@@ -411,7 +411,7 @@ enum ChatPieceSplitter {
         while blocks.indices.contains(index) {
             let block = blocks[index]
             if ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs) {
-                guard case .toolCall(let call) = block, !call.didFail, let send = call.agentMessageSend else { return nil }
+                guard case .toolCall(let call) = block, let send = call.deliveredSend else { return nil }
                 return (index, send)
             }
             index += step
@@ -422,6 +422,18 @@ enum ChatPieceSplitter {
     private static func receivedText(of kind: InjectedContent, _ text: String) -> String {
         if case .sideSessionEvent(let event) = kind { return AgentPeerLink.messageText(of: event) }
         return kind.bodyText(text)
+    }
+
+    /// A piece holds one wash, so a bubble can't nest inside an attention
+    /// box. In a message that needs attention, the bubble and its row take
+    /// the attention wash instead, and the box contains them rather than
+    /// breaking around them.
+    private static func bubbleWash(in context: MessageContext) -> ChatPiece.Wash {
+        context.wash == .attention ? .attention : .agentBubble
+    }
+
+    private static func peerRowWash(in context: MessageContext) -> ChatPiece.Wash {
+        context.wash == .attention ? .attention : .none
     }
 
     /// A message between agents as a bubble of markdown pieces. One longer
@@ -440,10 +452,11 @@ enum ChatPieceSplitter {
             idPrefix: key,
             messageID: message.id,
             role: message.role,
-            wash: .agentBubble,
+            wash: bubbleWash(in: context),
             leading: leading,
             dimensions: context.dimensions
         )
+        if !body.isEmpty, body[0].wash == .agentBubble { body[0].startsWashGroup = true }
         let width = context.dimensions.contentWidth
         let lineCounts = body.map { AgentMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
         guard !body.isEmpty, AgentMessageCollapse.isCollapsible(lineCounts: lineCounts) else { return body }
@@ -463,7 +476,7 @@ enum ChatPieceSplitter {
             messageID: message.id,
             role: message.role,
             content: .agentMessageToggle(isExpanded: isExpanded),
-            wash: .agentBubble,
+            wash: bubbleWash(in: context),
             topInset: context.dimensions.messageBlockSpacing
         )
         return (body + [toggle]).map { piece in
@@ -647,7 +660,7 @@ enum ChatPieceSplitter {
         var start = result.startIndex
         while start < result.endIndex {
             var end = start + 1
-            while end < result.endIndex, result[end].wash == result[start].wash { end += 1 }
+            while end < result.endIndex, result[end].wash == result[start].wash, !result[end].startsWashGroup { end += 1 }
             for index in start..<end {
                 result[index].segment = place(index - start, of: end - start)
             }

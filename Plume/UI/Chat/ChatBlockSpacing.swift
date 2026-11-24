@@ -21,7 +21,7 @@ enum ChatBlockSpacing {
     /// keeps the full gap.
     static func kind(of block: ChatBlock) -> Kind {
         switch block {
-        case .toolCall(let call): return call.agentMessageSend != nil && !call.didFail ? .other : .toolCall
+        case .toolCall(let call): return call.deliveredSend != nil ? .other : .toolCall
         case .injected(.skill, _), .injected(.systemNote, _): return .toolCall
         case .injected(.sideSessionEvent(let event), _): return event.kind == .other ? .toolCall : .other
         default: return .other
