@@ -535,6 +535,12 @@ struct ChatComposer: View, ThemedView {
         .onChange(of: availableSlashCommands) { _, commands in
             autocomplete.slash.update(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation, commands: commands, prefix: completionPrefix)
         }
+        // The text view reports only the user's edits, so a draft written from
+        // elsewhere — the file load, a prefill, a launch — catches up here.
+        // `hasDraft` flips only when the draft appears or goes, not per keystroke.
+        .onChange(of: drafts.hasDraft(forTab: tab.id)) {
+            hasSendableText = sendableText(drafts.draft(forTab: tab.id))
+        }
         .onChange(of: isCommandMode) {
             updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
         }
