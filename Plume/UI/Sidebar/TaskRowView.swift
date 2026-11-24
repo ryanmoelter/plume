@@ -437,16 +437,16 @@ struct TaskRowView: View {
         task.iconName.map { AnyView(taskIcon($0)) }
     }
 
-    @ViewBuilder
     private func taskIcon(_ name: String) -> some View {
         let appearance = appearance
-        let icon = Image(systemName: name)
-            .symbolRenderingMode(SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons))
-            .fontWeight(appearance.weight)
-        if let color = appearance.iconTint.flatMap(theme.colors.color(for:)) {
-            icon.foregroundStyle(color.opacity(tintOpacity))
-        } else {
-            icon.emphasis(isInactive ? .secondary : .primary)
+        let style = appearance.iconTint.flatMap(theme.colors.color(for:)).map { AnyShapeStyle($0.opacity(tintOpacity)) }
+            ?? AnyShapeStyle((isInactive ? Emphasis.secondary : .primary).textHierarchy)
+        return IconTransition(name, slot: { _ in "symbol" }) { name in
+            Image(systemName: name)
+                .symbolRenderingMode(SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons))
+                .fontWeight(appearance.weight)
+                .foregroundStyle(style)
+                .symbolReplaceTransition()
         }
     }
 
@@ -691,7 +691,8 @@ struct TaskRowView: View {
                 status: header.status,
                 isUnread: header.isUnread,
                 showsElapsed: false,
-                scalesDotWithFont: true
+                scalesDotWithFont: true,
+                changeKey: wipeKey
             )
                 .imageScale(.small)
                 .frame(width: Self.badgeColumnWidth)
@@ -768,7 +769,7 @@ struct TaskRowView: View {
                         .truncationMode(.middle)
                 }
                 if let companion {
-                    PullRequestChip(state: companion, emphasis: emphasis, symbolWeight: .bold)
+                    PullRequestChip(state: companion, emphasis: emphasis, symbolWeight: .bold, changeKey: wipeKey)
                 }
             }
             .plumeID(
@@ -804,7 +805,8 @@ struct TaskRowView: View {
                         state: state,
                         forge: PullRequestStore.shared.forge(for: directory),
                         checkRollup: { PullRequestStore.shared.checkRollup(for: directory, of: $0) },
-                        symbolWeight: .bold
+                        symbolWeight: .bold,
+                        changeKey: wipeKey
                     )
                 }
             }

@@ -59,7 +59,7 @@ struct PullRequestLine: View {
 
     /// Symbols carry little ink at the sidebar's size, so they draw bold.
     private func glyph(_ glyph: PullRequestGlyph) -> some View {
-        PullRequestGlyphImage(glyph: glyph, emphasis: .secondary)
+        PullRequestGlyphImage(glyph: glyph, emphasis: .secondary, changeKey: titleKey)
             .fontWeight(.bold)
     }
 }

@@ -18,111 +18,111 @@ struct StatusBadge: View {
     /// Draws a glyph for the resting states too, for a row that names one
     /// session and would otherwise lead with a blank.
     var showsRestingGlyph = false
+    /// Distinguishes the rows a list recycles, so a badge that now shows
+    /// another session changes without a transition.
+    var changeKey: AnyHashable?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Group {
+        HStack(spacing: 4) {
             if showsElapsed, status.isActive, let workStartedAt {
-                HStack(spacing: 4) {
-                    ElapsedLabel(since: workStartedAt)
-                        .font(.caption)
-                        .emphasis(.secondary)
-                    columnGlyph
-                }
-            } else {
-                columnGlyph
+                ElapsedLabel(since: workStartedAt)
+                    .font(.caption)
+                    .emphasis(.secondary)
+                    .transition(.opacity)
             }
+            columnGlyph
         }
-        .animation(.default, value: status)
-        .animation(.default, value: isUnread)
+        .animation(.default, value: status.isActive)
     }
 
     /// Whether the badge draws nothing, so a caller can put a placeholder there.
     static func isBlank(status: TaskStatus, isUnread: Bool, showsRestingGlyph: Bool = false) -> Bool {
-        switch status {
-        case .notStarted, .awaitingReply: return !isUnread && !showsRestingGlyph
-        default: return false
-        }
+        glyph(status: status, isUnread: isUnread, showsRestingGlyph: showsRestingGlyph) == .blank
     }
 
     @ViewBuilder
     private var columnGlyph: some View {
+        let transition = IconTransition(
+            Self.glyph(status: status, isUnread: isUnread, showsRestingGlyph: showsRestingGlyph),
+            key: changeKey,
+            slot: \.transitionSlot
+        ) { glyph in
+            glyphView(glyph)
+        }
         if let glyphWidth {
-            glyph.frame(width: glyphWidth)
+            transition.frame(width: glyphWidth)
         } else {
-            glyph
+            transition
         }
     }
 
     @ViewBuilder
-    private var glyph: some View {
-        if isUnread {
+    private func glyphView(_ glyph: Glyph) -> some View {
+        switch glyph {
+        case .blank:
+            EmptyView()
+        case .unreadDot:
             UnreadDot(scalesWithFont: scalesDotWithFont)
                 .help("Finished a turn you haven't read")
-                .transition(.opacity)
-        } else {
-            symbol
+        // A dot rather than the awaiting-reply symbol, which is too loud for a
+        // resting state; gray keeps it apart from the unread dot.
+        case .restingDot:
+            StatusDot(fill: Emphasis.secondary.textHierarchy, scalesWithFont: true)
+        case .working:
+            WorkingEllipsis(color: ChatRole.activity(for: colorScheme))
+        case .symbol(let name, let tint):
+            Image(systemName: name)
+                .foregroundStyle(style(tint))
+                .symbolReplaceTransition()
         }
     }
 
-    // Each case is its own branch, so a status change replaces the view
-    // rather than mutating it — `.transition` is what animates that swap.
-    @ViewBuilder
-    private var symbol: some View {
+    private func style(_ tint: Glyph.Tint) -> AnyShapeStyle {
+        switch tint {
+        case .secondary: AnyShapeStyle(Emphasis.secondary.textHierarchy)
+        case .primary: AnyShapeStyle(Emphasis.primary.textHierarchy)
+        case .activity: AnyShapeStyle(ChatRole.activity(for: colorScheme))
+        case .success: AnyShapeStyle(ChatRole.success(for: colorScheme))
+        case .attention: AnyShapeStyle(ChatRole.attention(for: colorScheme))
+        case .warning: AnyShapeStyle(ChatRole.warning(for: colorScheme))
+        case .danger: AnyShapeStyle(ChatRole.danger(for: colorScheme))
+        }
+    }
+
+    enum Glyph: Hashable {
+        enum Tint: Hashable {
+            case secondary, primary, activity, success, attention, warning, danger
+        }
+
+        case blank, unreadDot, restingDot, working
+        case symbol(String, Tint)
+
+        /// Every symbol shares one slot, so a change between two of them
+        /// replaces the symbol in place; anything else crossfades.
+        var transitionSlot: AnyHashable {
+            if case .symbol = self { return "symbol" }
+            return self
+        }
+    }
+
+    static func glyph(status: TaskStatus, isUnread: Bool, showsRestingGlyph: Bool) -> Glyph {
+        if isUnread { return .unreadDot }
         switch status {
         // A finished turn the user has read is the resting state, so it
         // draws nothing unless asked; an unread one draws the dot instead.
-        case .notStarted:
-            if showsRestingGlyph {
-                Image(systemName: StatusSymbol.notStarted.filled)
-                    .emphasis(.secondary)
-                    .transition(.symbolEffect)
-            }
-        // A dot rather than the awaiting-reply symbol, which is too loud for a
-        // resting state; gray keeps it apart from the unread dot.
-        case .awaitingReply:
-            if showsRestingGlyph {
-                StatusDot(fill: Emphasis.secondary.textHierarchy, scalesWithFont: true)
-                    .transition(.opacity)
-            }
-        case .drafted:
-            Image(systemName: StatusSymbol.draft.filled)
-                .emphasis(.secondary)
-                .transition(.symbolEffect)
-        case .working:
-            WorkingEllipsis(color: ChatRole.activity(for: colorScheme))
-        case .waitingOnSubagents:
-            Image(systemName: StatusSymbol.subagents.filled)
-                .foregroundStyle(ChatRole.activity(for: colorScheme))
-                .transition(.symbolEffect)
-        case .done:
-            Image(systemName: StatusSymbol.done.filled)
-                .foregroundStyle(ChatRole.success(for: colorScheme))
-                .transition(.symbolEffect)
-        case .planApproval:
-            Image(systemName: StatusSymbol.plan.filled)
-                .foregroundStyle(ChatRole.attention(for: colorScheme))
-                .transition(.symbolEffect)
-        case .questionAsked:
-            Image(systemName: StatusSymbol.question.filled)
-                .foregroundStyle(ChatRole.attention(for: colorScheme))
-                .transition(.symbolEffect)
-        case .permissionNeeded:
-            Image(systemName: StatusSymbol.permission.filled)
-                .foregroundStyle(ChatRole.warning(for: colorScheme))
-                .transition(.symbolEffect)
-        case .needsTerminalInput:
-            Image(systemName: StatusSymbol.terminalInput.filled)
-                .foregroundStyle(ChatRole.attention(for: colorScheme))
-                .transition(.symbolEffect)
-        case .interrupted, .interruptedByRestart:
-            Image(systemName: StatusSymbol.interruption.filled)
-                .foregroundStyle(Emphasis.primary.textHierarchy)
-                .transition(.symbolEffect)
-        case .error:
-            Image(systemName: StatusSymbol.error.filled)
-                .foregroundStyle(ChatRole.danger(for: colorScheme))
-                .transition(.symbolEffect)
+        case .notStarted: return showsRestingGlyph ? .symbol(StatusSymbol.notStarted.filled, .secondary) : .blank
+        case .awaitingReply: return showsRestingGlyph ? .restingDot : .blank
+        case .drafted: return .symbol(StatusSymbol.draft.filled, .secondary)
+        case .working: return .working
+        case .waitingOnSubagents: return .symbol(StatusSymbol.subagents.filled, .activity)
+        case .done: return .symbol(StatusSymbol.done.filled, .success)
+        case .planApproval: return .symbol(StatusSymbol.plan.filled, .attention)
+        case .questionAsked: return .symbol(StatusSymbol.question.filled, .attention)
+        case .permissionNeeded: return .symbol(StatusSymbol.permission.filled, .warning)
+        case .needsTerminalInput: return .symbol(StatusSymbol.terminalInput.filled, .attention)
+        case .interrupted, .interruptedByRestart: return .symbol(StatusSymbol.interruption.filled, .primary)
+        case .error: return .symbol(StatusSymbol.error.filled, .danger)
         }
     }
 }

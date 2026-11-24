@@ -5,8 +5,8 @@ import SwiftUI
 ///
 /// Pure so the composition order and the suppression rules are testable
 /// without a view — `TaskRowDetails` is the same arrangement.
-nonisolated struct PullRequestGlyph: Equatable {
-    enum Tint: Equatable {
+nonisolated struct PullRequestGlyph: Hashable {
+    enum Tint: Hashable {
         case success
         case danger
         case attention
@@ -156,6 +156,9 @@ struct PullRequestChip: View {
     var imageScale: Image.Scale = .small
     /// Symbols carry little ink at the sidebar's size, so it asks for bold.
     var symbolWeight: Font.Weight = .regular
+    /// What the chip belongs to, so another line taking its place changes
+    /// its glyphs without a transition.
+    var changeKey: AnyHashable? = nil
 
     var body: some View {
         let glyphs = PullRequestChipContent.glyphs(for: state, checkRollup: checkRollup)
@@ -180,7 +183,7 @@ struct PullRequestChip: View {
                             }
                             .foregroundStyle(emphasis.textHierarchy)
                     } else {
-                        PullRequestGlyphImage(glyph: glyph, emphasis: emphasis)
+                        PullRequestGlyphImage(glyph: glyph, emphasis: emphasis, changeKey: changeKey)
                             .fontWeight(symbolWeight)
                     }
                 }
@@ -201,18 +204,24 @@ struct PullRequestChip: View {
 struct PullRequestGlyphImage: View {
     let glyph: PullRequestGlyph
     var emphasis: Emphasis = .primary
+    /// What the glyph belongs to, so another pull request taking its place
+    /// changes it without a transition.
+    var changeKey: AnyHashable? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let symbol = glyph.symbol {
-            Image(systemName: symbol)
-                .foregroundStyle(color)
-                .help(glyph.label)
+        IconTransition(glyph, key: changeKey, slot: { $0.symbol == nil ? AnyHashable($0) : "symbol" }) { glyph in
+            if let symbol = glyph.symbol {
+                Image(systemName: symbol)
+                    .foregroundStyle(color(glyph))
+                    .symbolReplaceTransition()
+                    .help(glyph.label)
+            }
         }
     }
 
-    private var color: AnyShapeStyle {
+    private func color(_ glyph: PullRequestGlyph) -> AnyShapeStyle {
         switch glyph.tint {
         case .success: AnyShapeStyle(ChatRole.success(for: colorScheme))
         case .danger: AnyShapeStyle(ChatRole.danger(for: colorScheme))

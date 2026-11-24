@@ -13,6 +13,9 @@ struct LinearIssueGlyph: View, ThemedView {
     let strategy: LinearStateColorStrategy?
     /// Only a `started` state reads it.
     let progress: LinearStartedProgress
+    /// What the glyph belongs to, so another issue taking its place changes
+    /// it without a transition.
+    var changeKey: AnyHashable?
 
     init(stateType: LinearStateType, progress: LinearStartedProgress, colorHex: String?) {
         self.init(
@@ -20,8 +23,9 @@ struct LinearIssueGlyph: View, ThemedView {
         )
     }
 
-    init(_ issue: LinearIssue) {
+    init(_ issue: LinearIssue, changeKey: AnyHashable? = nil) {
         self.init(stateType: issue.stateType, progress: issue.startedProgress, colorHex: issue.stateColor)
+        self.changeKey = changeKey
     }
 
     init(
@@ -36,12 +40,22 @@ struct LinearIssueGlyph: View, ThemedView {
         self.progress = progress
     }
 
+    /// A symbol replaces the one before it; the progress ring crossfades.
     var body: some View {
-        let image = StatusGlyphView(Self.glyph(for: stateType, progress: progress))
-        if let color {
-            image.foregroundStyle(color)
-        } else {
-            image.emphasis(.secondary)
+        IconTransition(Shown(glyph: Self.glyph(for: stateType, progress: progress), color: color), key: changeKey, slot: \.slot) {
+            StatusGlyphView($0.glyph)
+                .foregroundStyle($0.color.map(AnyShapeStyle.init) ?? AnyShapeStyle(Emphasis.secondary.textHierarchy))
+                .symbolReplaceTransition()
+        }
+    }
+
+    private struct Shown: Hashable {
+        let glyph: StatusGlyph
+        let color: Color?
+
+        var slot: AnyHashable {
+            if case .symbol = glyph { return "symbol" }
+            return self
         }
     }
 
