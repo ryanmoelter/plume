@@ -114,6 +114,9 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
     /// A tool call's structured outcome, which is where a spawning `Task` call
     /// records the subagent it launched and whether that agent finished.
     let toolUseResult: TranscriptToolUseResult?
+    /// Why the CLI answered a tool call without a real result. `interrupted`
+    /// means the call ran but the session ended before its result was recorded.
+    let toolDenialKind: String?
     /// Set on `queue-operation` lines: `enqueue` or `dequeue`.
     let operation: String?
     /// The task notification a `queue-operation` line carries, which is how
@@ -141,6 +144,7 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
         case isCompactSummary
         case attachment
         case toolUseResult
+        case toolDenialKind
         case subtype, level, content, compactMetadata, error
         case operation
         case isApiErrorMessage
@@ -166,6 +170,7 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
         // Sometimes a bare string rather than an object, so a failure here is
         // ordinary rather than a malformed line.
         toolUseResult = try? container.decodeIfPresent(TranscriptToolUseResult.self, forKey: .toolUseResult)
+        toolDenialKind = try? container.decodeIfPresent(String.self, forKey: .toolDenialKind)
         operation = try container.decodeIfPresent(String.self, forKey: .operation)
         subtype = try container.decodeIfPresent(String.self, forKey: .subtype)
         level = try container.decodeIfPresent(String.self, forKey: .level)

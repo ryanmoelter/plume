@@ -408,7 +408,7 @@ final class TranscriptStore {
 
             let descriptor = cache.descriptor(forSubagentPath: subagentPath) ?? parent.spawnDescriptors[id]
 
-            let parentSignal = parent.spawnResults.signal(forAgentID: id)
+            let parentSignal = parent.spawnResults.signal(forAgentID: id, toolUseID: descriptor?.toolUseID)
             let subagent = SubagentTranscript(
                 id: id,
                 transcript: transcript,
