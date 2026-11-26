@@ -151,6 +151,13 @@ final class ChatListController: NSObject {
     private var easedOffset: CGFloat?
     private var isOwnScroll = false
     private var isLayingOut = false
+    /// AppKit throws once a window needs more constraint passes in one display
+    /// cycle than it has views. A pass that re-dirties the list — a realized
+    /// range measurements keep moving — would spin until it does, so passes
+    /// past this budget wait for the next run-loop turn instead.
+    static let passBudgetPerTurn = 64
+    private(set) var passesThisTurn = 0
+    private var followUpPassScheduled = false
     /// The offset the policy last asked for. A pass writes the offset only
     /// when its policy asks for a different one, so a reader mid-gesture —
     /// rubber-banding past the end included — is left where they are.
@@ -795,6 +802,18 @@ final class ChatListController: NSObject {
 
     /// The width rows lay out at, so a resize past `bleedRowWidth` moves
     /// rows without measuring them again.
+    /// A request made from inside `layout()` can land in the same display
+    /// cycle, so a follow-up pass is asked for on the next run-loop turn.
+    private func requestFollowUpPass() {
+        guard !followUpPassScheduled else { return }
+        followUpPassScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            followUpPassScheduled = false
+            documentView.needsLayout = true
+        }
+    }
+
     private func rowWidth(in clip: NSClipView) -> CGFloat {
         min(columnWidth(in: clip), Dimensions(bodySize: inputs.chatFontSize).bleedRowWidth)
     }
@@ -818,6 +837,14 @@ final class ChatListController: NSObject {
 
     private func layoutPassNow() {
         guard !isLayingOut else { return }
+        passesThisTurn += 1
+        if passesThisTurn == 1 {
+            DispatchQueue.main.async { [weak self] in self?.passesThisTurn = 0 }
+        }
+        guard passesThisTurn <= Self.passBudgetPerTurn else {
+            requestFollowUpPass()
+            return
+        }
         isLayingOut = true
         defer { isLayingOut = false }
 
@@ -857,7 +884,7 @@ final class ChatListController: NSObject {
             offset = commitOffset(in: clip, viewport: viewport)
         }
         if width > 0, viewport > 0, model.realizedRange(offset: offset) != lastRealizedRange {
-            documentView.needsLayout = true
+            requestFollowUpPass()
         }
         lastPlacedOffset = clip.bounds.origin.y
         if !isFollowing, easedOffset == nil {
