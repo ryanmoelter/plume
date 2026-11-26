@@ -599,7 +599,7 @@ nonisolated struct WorkflowRunCache: Sendable {
                 directory: directory.fingerprint,
                 journal: FileFingerprint(path: WorkflowRunReader.journalPath(runDirectory: directory.path)),
                 record: FileFingerprint(path: WorkflowRunReader.recordPath(sessionDirectory: session, runID: launch.runID)),
-                notification: launch.taskID.flatMap(spawnResults.signal(forAgentID:))
+                notification: launch.taskID.flatMap { spawnResults.signal(forAgentID: $0, toolUseID: nil) }
             )
             if let cached = settled[launch.runID], cached.stamp == stamp {
                 let isInGrace = cached.isInGrace(at: now)
