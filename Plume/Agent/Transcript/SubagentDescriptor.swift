@@ -145,17 +145,22 @@ nonisolated enum SubagentSpawnScanner {
 /// What the parent transcript says about each subagent's outcome, keyed by the
 /// spawned agent's id.
 ///
-/// Every record that carries it names the agent directly, so nothing here has
-/// to go through the spawning tool call: a `toolUseResult` reports `agentId`
-/// with its status, a `task_status` attachment reports `taskId`, a
+/// Every record but one names the agent directly: a `toolUseResult` reports
+/// `agentId` with its status, a `task_status` attachment reports `taskId`, a
 /// `TaskOutput` result reports `task.task_id`, and the `<task-notification>`
 /// on a `queue-operation` line reports `task-id`.
 ///
-/// The notification is the one current CLI builds actually write. `task_status`
-/// appears nowhere in the sampled corpus, which is what left finished
-/// subagents reading `working`.
+/// The exception is the synthetic `interrupted` tool result a resumed session
+/// writes for a foreground call the CLI died inside. It names only the
+/// spawning call's `tool_use_id`, which `signal(forAgentID:toolUseID:)` joins
+/// to the agent through the sidecar's `toolUseId`.
+///
+/// Of the named records, the notification is the one current CLI builds
+/// actually write. `task_status` appears nowhere in the sampled corpus, which
+/// is what left finished subagents reading `working`.
 nonisolated struct SubagentSpawnResults: Sendable, Equatable {
     private var signalsByAgentID: [String: SubagentParentSignal] = [:]
+    private var interruptedToolUseIDs: Set<String> = []
 
     init() {}
 
@@ -166,6 +171,11 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
     }
 
     mutating func consume(_ entry: TranscriptEntry) {
+        if entry.toolDenialKind == "interrupted", let blocks = entry.message?.content?.blocks {
+            for case .toolResult(let toolUseId, _, _, _) in blocks {
+                interruptedToolUseIDs.insert(toolUseId)
+            }
+        }
         if let outcome = entry.toolUseResult, let agentID = outcome.agentID {
             record(Self.signal(forStatus: outcome.status), for: agentID)
         }
@@ -199,8 +209,11 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
         signalsByAgentID[agentID] = signal
     }
 
-    func signal(forAgentID agentID: String) -> SubagentParentSignal? {
-        signalsByAgentID[agentID]
+    /// An interruption is only a fallback, used when no record names the agent.
+    func signal(forAgentID agentID: String, toolUseID: String?) -> SubagentParentSignal? {
+        if let signal = signalsByAgentID[agentID] { return signal }
+        guard let toolUseID, interruptedToolUseIDs.contains(toolUseID) else { return nil }
+        return .stopped
     }
 
     /// Anything that is not a launch acknowledgement and not an outright
