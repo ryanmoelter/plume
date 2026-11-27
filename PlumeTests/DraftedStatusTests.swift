@@ -57,6 +57,24 @@ struct DraftedStatusTests {
         #expect(engine.status(forTask: task) == .drafted)
     }
 
+    @Test func aRestoredImageOnlyDraftIsADraft() async {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "DraftedStatusTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "drafts.json")
+        let (task, tab) = (UUID(), UUID())
+        let earlier = DraftStore(file: file, writeDelay: .zero)
+        earlier.attach([ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")], toTab: tab)
+        await earlier.waitForWrites()
+
+        let drafts = DraftStore(file: file)
+        let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker(), drafts: drafts)
+        engine.register(tabID: tab, taskID: task)
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+        await drafts.waitForLoad()
+
+        #expect(engine.status(forTab: tab) == .drafted)
+    }
+
     @Test func aDraftInATabThatNeverLaunchedReachesItsTask() {
         let drafts = DraftStore()
         let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker(), drafts: drafts)
