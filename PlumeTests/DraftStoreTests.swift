@@ -86,7 +86,7 @@ struct DraftStoreTests {
 
         #expect(relaunched.draft(forTab: prose) == "half a thought")
         #expect(!relaunched.isCommandMode(forTab: prose))
-        #expect(relaunched.attachments(forTab: prose).isEmpty)
+        #expect(relaunched.attachments(forTab: prose) == [ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")])
         #expect(relaunched.draft(forTab: command) == "ls")
         #expect(relaunched.isCommandMode(forTab: command))
     }
@@ -284,6 +284,144 @@ struct DraftStoreTests {
         }
         #expect(entries.count == 1)
         #expect(entries[id] != nil)
+    }
+
+    private let image = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+
+    private func attachmentFile(_ tab: UUID, beside file: URL) -> URL {
+        DraftStore.attachmentsFolder(beside: file).appending(path: "\(tab.uuidString).json")
+    }
+
+    @Test func anImageOnlyDraftSurvivesARelaunchOutsideTheTextFile() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let tab = UUID()
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.attach([image, image], toTab: tab)
+        await store.waitForWrites()
+
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(FileManager.default.fileExists(atPath: attachmentFile(tab, beside: file).path))
+        let relaunched = await loaded(file)
+        #expect(relaunched.attachments(forTab: tab) == [image, image])
+        #expect(relaunched.hasDraft(forTab: tab))
+    }
+
+    @Test func clearingAttachmentsDeletesTheirFile() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (sent, removed) = (UUID(), UUID())
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.attach([image], toTab: sent)
+        store.attach([image], toTab: removed)
+        await store.waitForWrites()
+
+        store.clearAttachments(forTab: sent)
+        store.removeAttachment(at: 0, fromTab: removed)
+        await store.waitForWrites()
+
+        #expect(!FileManager.default.fileExists(atPath: attachmentFile(sent, beside: file).path))
+        #expect(!FileManager.default.fileExists(atPath: attachmentFile(removed, beside: file).path))
+        #expect(await loaded(file).attachments(forTab: sent).isEmpty)
+    }
+
+    @Test func forgettingATabDeletesItsAttachmentFile() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let tab = UUID()
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.attach([image], toTab: tab)
+        await store.waitForWrites()
+
+        store.forget(tabID: tab)
+        await store.waitForWrites()
+
+        #expect(!FileManager.default.fileExists(atPath: attachmentFile(tab, beside: file).path))
+    }
+
+    @Test func pruningDeletesAttachmentsOfGoneTabsAndOrphans() async throws {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (open, closed, new) = (UUID(), UUID(), UUID())
+        let earlier = DraftStore(file: file, writeDelay: .zero)
+        earlier.attach([image], toTab: open)
+        earlier.attach([image], toTab: closed)
+        await earlier.waitForWrites()
+        let orphan = UUID()
+        try FileManager.default.copyItem(at: attachmentFile(open, beside: file), to: attachmentFile(orphan, beside: file))
+
+        let store = DraftStore(file: file, writeDelay: .zero)
+        await store.waitForLoad()
+        store.attach([image], toTab: new)
+        store.pruneRestored(keeping: [open])
+        await store.waitForWrites()
+
+        #expect(store.attachments(forTab: closed).isEmpty)
+        #expect(!store.hasDraft(forTab: closed))
+        let remaining = try Set(FileManager.default.contentsOfDirectory(atPath: DraftStore.attachmentsFolder(beside: file).path))
+        #expect(remaining == ["\(open.uuidString).json", "\(new.uuidString).json"])
+    }
+
+    @Test func anAttachBeforeTheLoadWinsOverTheFile() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (attached, typed) = (UUID(), UUID())
+        let earlier = DraftStore(file: file, writeDelay: .zero)
+        earlier.attach([image], toTab: attached)
+        earlier.attach([image], toTab: typed)
+        await earlier.waitForWrites()
+
+        let store = DraftStore(file: file, writeDelay: .zero)
+        let pasted = ChatImage(mediaType: "image/jpeg", base64: "cGFzdGVk")
+        store.attach([pasted], toTab: attached)
+        store.setDraft("caption", forTab: typed)
+        await store.waitForLoad()
+        await store.waitForWrites()
+
+        #expect(store.attachments(forTab: attached) == [pasted])
+        #expect(store.attachments(forTab: typed) == [image])
+        let relaunched = await loaded(file)
+        #expect(relaunched.attachments(forTab: attached) == [pasted])
+        #expect(relaunched.attachments(forTab: typed) == [image])
+    }
+
+    @Test func anUnreadableAttachmentFileIsDropped() async throws {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let tab = UUID()
+        let folder = DraftStore.attachmentsFolder(beside: file)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{not json".utf8).write(to: attachmentFile(tab, beside: file))
+
+        let store = await loaded(file)
+
+        #expect(store.attachments(forTab: tab).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    @Test func flushWritesPendingAttachmentsBeforeTheLoad() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let tab = UUID()
+        let store = DraftStore(file: file, writeDelay: .seconds(60))
+        store.attach([image], toTab: tab)
+
+        store.flush()
+
+        #expect(FileManager.default.fileExists(atPath: attachmentFile(tab, beside: file).path))
+    }
+
+    @Test func resetDeletesEveryAttachmentFile() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.attach([image], toTab: UUID())
+        await store.waitForWrites()
+
+        store.reset()
+        await store.waitForWrites()
+
+        #expect(!FileManager.default.fileExists(atPath: DraftStore.attachmentsFolder(beside: file).path))
     }
 
     /// Typing that keeps a draft non-blank must not redraw every status view.

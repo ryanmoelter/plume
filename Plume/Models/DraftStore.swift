@@ -10,10 +10,13 @@ import os
 /// anything else. Keeping it here, keyed by tab, is what lets a half-written
 /// message survive a tab or task switch.
 ///
-/// Text and command mode also survive a relaunch, in a JSON file read off the
-/// main thread at init and rewritten off it after a short delay. Images stay in
-/// memory, since one can run to megabytes. A store made with no file keeps
-/// everything in memory.
+/// Everything also survives a relaunch, read off the main thread at init.
+/// Text and command mode share one JSON file, rewritten off the main thread
+/// after a short delay. Images, which can run to megabytes, get a file per tab
+/// in `draft-attachments/` beside it, written only when that tab's images
+/// change, so typing never rewrites image data. Sending clears a tab's images,
+/// which deletes its file. A store made with no file keeps everything in
+/// memory.
 @MainActor
 @Observable
 final class DraftStore {
@@ -36,6 +39,7 @@ final class DraftStore {
     private var commandModeTabs: Set<UUID> = []
 
     @ObservationIgnored private let file: URL?
+    @ObservationIgnored private let attachmentsFolder: URL?
     @ObservationIgnored private let writeDelay: Duration
     /// Serial, so writes land on disk in order and `flush()` can wait for them.
     @ObservationIgnored private let disk = DispatchQueue(label: "DraftStore", qos: .utility)
@@ -50,6 +54,9 @@ final class DraftStore {
     @ObservationIgnored private var writeAfterLoad = false
     /// Tabs changed before the load landed. Their live state wins over the file.
     @ObservationIgnored private var editedBeforeLoad: Set<UUID> = []
+    /// Kept apart from `editedBeforeLoad` because each half has its own file:
+    /// typing before the load must not discard the tab's restored images.
+    @ObservationIgnored private var attachmentsEditedBeforeLoad: Set<UUID> = []
     @ObservationIgnored private var pruneAfterLoad: Set<UUID>?
     /// Set when the file could be neither read nor moved aside, so no write
     /// replaces what the user may still recover from it.
@@ -57,15 +64,22 @@ final class DraftStore {
 
     init(file: URL? = nil, writeDelay: Duration = .milliseconds(500)) {
         self.file = file
+        attachmentsFolder = file.map(Self.attachmentsFolder(beside:))
         self.writeDelay = writeDelay
         isLoaded = file == nil
-        guard let file else { return }
+        guard let file, let attachmentsFolder else { return }
         loading = Task { [weak self, disk] in
             let stored = await withCheckedContinuation { continuation in
-                disk.async { continuation.resume(returning: Self.load(from: file)) }
+                disk.async {
+                    continuation.resume(returning: (Self.load(from: file), Self.loadAttachments(in: attachmentsFolder)))
+                }
             }
-            self?.apply(stored)
+            self?.apply(stored.0, attachments: stored.1)
         }
+    }
+
+    nonisolated static func attachmentsFolder(beside file: URL) -> URL {
+        file.deletingLastPathComponent().appending(path: "draft-attachments")
     }
 
     /// Waits for the file read at init to be applied.
@@ -98,6 +112,7 @@ final class DraftStore {
         guard !images.isEmpty else { return }
         attachments[id, default: []].append(contentsOf: images)
         updateDrafted(id)
+        attachmentsChanged(id)
     }
 
     func removeAttachment(at index: Int, fromTab id: UUID) {
@@ -105,11 +120,13 @@ final class DraftStore {
         existing.remove(at: index)
         attachments[id] = existing.isEmpty ? nil : existing
         updateDrafted(id)
+        attachmentsChanged(id)
     }
 
     func clearAttachments(forTab id: UUID) {
         guard attachments.removeValue(forKey: id) != nil else { return }
         updateDrafted(id)
+        attachmentsChanged(id)
     }
 
     func draft(forTab id: UUID) -> String {
@@ -145,6 +162,7 @@ final class DraftStore {
         commandModeTabs.remove(tabID)
         updateDrafted(tabID)
         noteEdit(tabID)
+        attachmentsChanged(tabID)
         scheduleWrite()
     }
 
@@ -158,12 +176,14 @@ final class DraftStore {
         }
         let gone = restoredTabIDs.subtracting(tabIDs)
         restoredTabIDs.removeAll()
-        guard !gone.isEmpty else { return }
         for id in gone {
             drafts.removeValue(forKey: id)
+            attachments.removeValue(forKey: id)
             commandModeTabs.remove(id)
             updateDrafted(id)
         }
+        sweepAttachmentFiles(keeping: tabIDs.union(attachments.keys))
+        guard !gone.isEmpty else { return }
         scheduleWrite()
     }
 
@@ -172,11 +192,15 @@ final class DraftStore {
         isLoaded = true
         pruneAfterLoad = nil
         editedBeforeLoad.removeAll()
+        attachmentsEditedBeforeLoad.removeAll()
         drafts.removeAll()
         attachments.removeAll()
         commandModeTabs.removeAll()
         draftedTabs.removeAll()
         restoredTabIDs.removeAll()
+        if let attachmentsFolder {
+            disk.async { try? FileManager.default.removeItem(at: attachmentsFolder) }
+        }
         scheduleWrite()
     }
 
@@ -184,7 +208,22 @@ final class DraftStore {
         if !isLoaded { editedBeforeLoad.insert(id) }
     }
 
-    private func apply(_ result: LoadResult) {
+    /// Written straight away rather than debounced: images change a few times
+    /// a message at most. The load was queued first at init, so a write
+    /// before it lands never races the read.
+    private func attachmentsChanged(_ id: UUID) {
+        if !isLoaded { attachmentsEditedBeforeLoad.insert(id) }
+        guard let attachmentsFolder else { return }
+        let images = attachments[id] ?? []
+        disk.async { Self.persistAttachments(images, forTab: id, in: attachmentsFolder) }
+    }
+
+    private func sweepAttachmentFiles(keeping tabIDs: Set<UUID>) {
+        guard let attachmentsFolder else { return }
+        disk.async { Self.removeAttachmentFiles(in: attachmentsFolder, except: tabIDs) }
+    }
+
+    private func apply(_ result: LoadResult, attachments storedAttachments: [UUID: [ChatImage]] = [:]) {
         guard !isLoaded else { return }
         isLoaded = true
         let stored: [UUID: Entry]
@@ -196,15 +235,22 @@ final class DraftStore {
         }
         var drafts = drafts
         var commandModeTabs = commandModeTabs
+        var attachments = attachments
         var restored: Set<UUID> = []
         for (id, entry) in stored where !editedBeforeLoad.contains(id) {
             restored.insert(id)
             if !entry.text.isEmpty { drafts[id] = entry.text }
             if entry.isCommandMode { commandModeTabs.insert(id) }
         }
+        for (id, images) in storedAttachments where !attachmentsEditedBeforeLoad.contains(id) {
+            restored.insert(id)
+            attachments[id] = images
+        }
         editedBeforeLoad.removeAll()
+        attachmentsEditedBeforeLoad.removeAll()
         self.drafts = drafts
         self.commandModeTabs = commandModeTabs
+        self.attachments = attachments
         restored.forEach(updateDrafted)
         restoredTabIDs = restored
         if let kept = pruneAfterLoad {
@@ -268,8 +314,11 @@ final class DraftStore {
     /// termination, when a delayed write would never run, so it reads the
     /// file itself if the load has not landed.
     func flush() {
-        guard let file else { return }
-        if !isLoaded { apply(disk.sync { Self.load(from: file) }) }
+        guard let file, let attachmentsFolder else { return }
+        if !isLoaded {
+            let stored = disk.sync { (Self.load(from: file), Self.loadAttachments(in: attachmentsFolder)) }
+            apply(stored.0, attachments: stored.1)
+        }
         guard let pending = pendingWrite else {
             disk.sync {}
             return
@@ -319,6 +368,60 @@ final class DraftStore {
             try JSONEncoder().encode(raw).write(to: file, options: .atomic)
         } catch {
             Log.app.error("Could not write the drafts: \(error, privacy: .public)")
+        }
+    }
+
+    private nonisolated struct StoredImage: Codable {
+        var mediaType: String
+        var base64: String
+    }
+
+    private nonisolated static func attachmentFile(forTab id: UUID, in folder: URL) -> URL {
+        folder.appending(path: "\(id.uuidString).json")
+    }
+
+    /// An unreadable file is deleted rather than moved aside: a half-written
+    /// image is no use to recover by hand, and keeping one would pile up a
+    /// multi-megabyte backup per failure.
+    nonisolated static func loadAttachments(in folder: URL) -> [UUID: [ChatImage]] {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [:] }
+        var loaded: [UUID: [ChatImage]] = [:]
+        for name in names where name.hasSuffix(".json") {
+            guard let id = UUID(uuidString: String(name.dropLast(".json".count))) else { continue }
+            let file = folder.appending(path: name)
+            do {
+                let stored = try JSONDecoder().decode([StoredImage].self, from: Data(contentsOf: file))
+                guard !stored.isEmpty else { continue }
+                loaded[id] = stored.map { ChatImage(mediaType: $0.mediaType, base64: $0.base64) }
+            } catch {
+                Log.app.error("Dropping an unreadable draft attachment file \(name, privacy: .public): \(error, privacy: .public)")
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+        return loaded
+    }
+
+    /// No images removes the tab's file.
+    private nonisolated static func persistAttachments(_ images: [ChatImage], forTab id: UUID, in folder: URL) {
+        let file = attachmentFile(forTab: id, in: folder)
+        guard !images.isEmpty else {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let stored = images.map { StoredImage(mediaType: $0.mediaType, base64: $0.base64) }
+            try JSONEncoder().encode(stored).write(to: file, options: .atomic)
+        } catch {
+            Log.app.error("Could not write the draft attachments: \(error, privacy: .public)")
+        }
+    }
+
+    private nonisolated static func removeAttachmentFiles(in folder: URL, except tabIDs: Set<UUID>) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where name.hasSuffix(".json") {
+            guard let id = UUID(uuidString: String(name.dropLast(".json".count))), !tabIDs.contains(id) else { continue }
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
         }
     }
 }
