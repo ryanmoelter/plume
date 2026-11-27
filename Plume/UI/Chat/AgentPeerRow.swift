@@ -106,12 +106,13 @@ struct AgentPeerRow: View, ThemedView {
     /// at the bubble for one received.
     private nonisolated struct Connector: Shape {
         /// Room left of the badge: the line and the arrowhead.
-        static let width: CGFloat = 28
+        static let width: CGFloat = 34
         /// Past the bubble's rounded corner, on its flat edge.
         private static let lineX: CGFloat = 11
-        private static let tipX: CGFloat = 24
+        private static let tipX: CGFloat = 27
         private static let bend: CGFloat = 5
-        private static let head: CGFloat = 3
+        /// About the head of `arrow.turn.down.right` at body size.
+        private static let head: CGFloat = 4.5
 
         let direction: AgentPeerLink.Direction
         let bendY: CGFloat
