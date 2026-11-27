@@ -567,4 +567,8 @@ enum AccessibilityID {
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
+
+    // MARK: Composer attachments
+
+    static let composerAttachmentRemoveButton = "composer-attachment-remove-button"
 }
