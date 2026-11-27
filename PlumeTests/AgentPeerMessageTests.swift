@@ -3,8 +3,12 @@ import Testing
 @testable import Plume
 
 /// A message between agents splits into its bubble and one row for the other
-/// agent: the recipient's row after a run of sends to it, the sender's row
-/// above a message received. A failed send stays a plain tool row.
+/// agent. The parent's row sits above the bubble and a child's below it,
+/// whichever way the message travels, with the arrowhead at the row for a send
+/// and at the bubble for a receipt. A sibling's row sits above a message
+/// received. A run of sends to one recipient shares one row, before the first
+/// bubble for the parent and after the last for anyone else. A failed send
+/// stays a plain tool row.
 @MainActor
 struct AgentPeerMessageTests {
     private let dimensions = Dimensions(bodySize: 13)
@@ -175,18 +179,104 @@ struct AgentPeerMessageTests {
         #expect(expanded[20].content == .agentMessageToggle(isExpanded: true))
     }
 
-    @Test func aChildsNoteIsItsRowThenItsText() {
+    @Test func aChildsNoteIsItsTextThenItsRow() {
         let event = SideSessionEvent(
             kind: .turnFinished, sessionID: "6F1C", name: "fix-login", text: "Tests pass\(ChildSessionFormats.newlineMark)Pushed"
         )
         let result = pieces([message("m", .user, [.injected(.sideSessionEvent(event), text: event.footer)])])
-        #expect(result.map(\.id) == ["m/0", "m/0/0"])
+        #expect(result.map(\.id) == ["m/0/0", "m/0"])
         #expect(recipients(result) == [AgentPeerLink(
             direction: .from, peer: .session("6F1C", isParent: false), name: "fix-login", event: "Finished a turn"
         )])
         #expect(recipients(result).first?.relation() == "From child session")
-        #expect(result[1].wash == .agentBubble)
-        #expect(result[1].copySource == "Tests pass\nPushed")
+        #expect(result[0].wash == .agentBubble)
+        #expect(result[0].copySource == "Tests pass\nPushed")
+    }
+
+    private func kinds(_ result: [ChatPiece]) -> [String] {
+        result.map { $0.kindName == "agentPeer" ? "row" : "bubble" }
+    }
+
+    private func sideNote(fromParent: Bool, text: String = "Hello") -> ChatBlock {
+        let event = SideSessionEvent(kind: .message, sessionID: "6F1C", name: "peer", text: text, fromParent: fromParent)
+        return .injected(.sideSessionEvent(event), text: event.footer)
+    }
+
+    @Test func aParentsNoteIsItsRowThenItsText() {
+        let result = pieces([message("m", .user, [sideNote(fromParent: true)])])
+        #expect(kinds(result) == ["row", "bubble"])
+        #expect(result.map(\.id) == ["m/0", "m/0/0"])
+        let link = recipients(result).first
+        #expect(link?.sitsAbove == true)
+        #expect(link?.direction == .from)
+    }
+
+    @Test func aSendToTheParentIsItsRowThenItsBubble() {
+        let result = pieces([message("m", .assistant, [send("t1", to: "parent", "Done.", name: "mcp__plume__send_message")])])
+        #expect(kinds(result) == ["row", "bubble"])
+        #expect(result.map(\.id) == ["m/0/recipient", "m/0/0"])
+        let link = recipients(result).first
+        #expect(link?.sitsAbove == true)
+        #expect(link?.direction == .to)
+    }
+
+    @Test func sendsToTheParentShareOneRowBeforeTheFirst() {
+        let result = pieces([message("m", .assistant, [
+            send("t1", to: "parent", "First.", name: "mcp__plume__send_message"),
+            send("t2", to: "parent", "Second.", name: "mcp__plume__send_message"),
+        ])])
+        #expect(kinds(result) == ["row", "bubble", "bubble"])
+        #expect(result.map(\.id) == ["m/0/recipient", "m/0/0", "m/1/0"])
+        #expect(result[1].topInset == 0)
+        #expect(result[2].topInset == dimensions.messageBlockSpacing)
+    }
+
+    @Test func aChildsNoteSitsBelowItsText() {
+        let result = pieces([message("m", .user, [sideNote(fromParent: false)])])
+        #expect(kinds(result) == ["bubble", "row"])
+        let link = recipients(result).first
+        #expect(link?.sitsAbove == false)
+        #expect(link?.direction == .from)
+    }
+
+    @Test func aSubagentsMessageSitsBelowItsText() {
+        let text = "<agent-message from=\"a1\">\nDone.\n</agent-message>"
+        let result = pieces([message("m", .user, [.injected(.agentMessage(name: "Explore", subagentID: "a1"), text: text)])])
+        #expect(kinds(result) == ["bubble", "row"])
+        let link = recipients(result).first
+        #expect(link?.sitsAbove == false)
+        #expect(link?.direction == .from)
+    }
+
+    @Test func aSendToAChildSitsBelowItsBubble() {
+        let id = "6F1C2B3A-0000-4000-8000-000000000001"
+        let toSubagent = pieces([message("m", .assistant, [send("t1", to: "a1", "Go.")])])
+        let toSession = pieces([message("m", .assistant, [send("t1", to: id, "Go.", name: "mcp__plume__send_message")])])
+        for result in [toSubagent, toSession] {
+            #expect(kinds(result) == ["bubble", "row"])
+            #expect(result.map(\.id) == ["m/0/0", "m/0/recipient"])
+            let link = recipients(result).first
+            #expect(link?.sitsAbove == false)
+            #expect(link?.direction == .to)
+        }
+    }
+
+    @Test func aSiblingsMessageIsItsRowThenItsText() {
+        let text = "<cross-session-message from-name=\"plume-8b\">\nHi.\n</cross-session-message>"
+        let result = pieces([message("m", .user, [.injected(.agentMessage(name: "plume-8b"), text: text)])])
+        #expect(kinds(result) == ["row", "bubble"])
+        let link = recipients(result).first
+        #expect(link?.peer == .unknown)
+        #expect(link?.sitsAbove == true)
+        #expect(link?.direction == .from)
+    }
+
+    @Test func aReceivedNoteWithNoTextIsOnlyItsRow() {
+        for fromParent in [true, false] {
+            let result = pieces([message("m", .user, [sideNote(fromParent: fromParent, text: "")])])
+            #expect(kinds(result) == ["row"])
+            #expect(recipients(result).first?.joinsMessage == false)
+        }
     }
 
     @Test func aNoteWithNoTextIsOnlyItsRow() {
@@ -211,7 +301,7 @@ struct AgentPeerMessageTests {
             .injected(.sideSessionEvent(event), text: event.footer),
             .markdown("And my question."),
         ])])
-        #expect(result.map(\.wash) == [.none, .agentBubble, .bubble])
+        #expect(result.map(\.wash) == [.agentBubble, .none, .bubble])
         #expect(result.map(\.segment) == [.single, .single, .single])
     }
 

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The other agent in a message between agents: a status row that opens it,
-/// joined by a connector to the bubble holding the message — the bubble
-/// above for a message sent, the one below for a message received.
+/// joined by a connector to the bubble holding the message, above or below it
+/// (`AgentPeerLink.sitsAbove`).
 ///
 /// The row lines up with the bubble rather than the prose column, so the
 /// connector leaves the bubble's edge and meets the badge at any window
@@ -29,7 +29,7 @@ struct AgentPeerRow: View, ThemedView {
         .padding(.leading, Connector.width - StatusRowColumns.washInset)
         .background(alignment: .topLeading) {
             if link.joinsMessage {
-                Connector(direction: link.direction, bendY: StatusRowColumns.verticalPadding + typography.body.lineHeight / 2)
+                Connector(sitsAbove: link.sitsAbove, pointsAtRow: link.direction == .to, bendY: StatusRowColumns.verticalPadding + typography.body.lineHeight / 2)
                     .stroke(colors.divider, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
             }
         }
@@ -114,31 +114,31 @@ struct AgentPeerRow: View, ThemedView {
         /// About the head of `arrow.turn.down.right` at body size.
         private static let head: CGFloat = 4.5
 
-        let direction: AgentPeerLink.Direction
+        let sitsAbove: Bool
+        let pointsAtRow: Bool
         let bendY: CGFloat
 
         func path(in rect: CGRect) -> Path {
             let x = rect.minX + Self.lineX
             let tip = rect.minX + Self.tipX
             let y = rect.minY + bendY
+            let bubbleEdge = sitsAbove ? rect.maxY : rect.minY
+            // Toward the bubble: down from a row above it, up from one below.
+            let toward: CGFloat = sitsAbove ? 1 : -1
             var path = Path()
-            switch direction {
-            case .to:
-                path.move(to: CGPoint(x: x, y: rect.minY))
-                path.addLine(to: CGPoint(x: x, y: y - Self.bend))
-                path.addQuadCurve(to: CGPoint(x: x + Self.bend, y: y), control: CGPoint(x: x, y: y))
-                path.addLine(to: CGPoint(x: tip, y: y))
+            path.move(to: CGPoint(x: x, y: bubbleEdge))
+            path.addLine(to: CGPoint(x: x, y: y + toward * Self.bend))
+            path.addQuadCurve(to: CGPoint(x: x + Self.bend, y: y), control: CGPoint(x: x, y: y))
+            path.addLine(to: CGPoint(x: tip, y: y))
+            if pointsAtRow {
                 path.move(to: CGPoint(x: tip - Self.head, y: y - Self.head))
                 path.addLine(to: CGPoint(x: tip, y: y))
                 path.addLine(to: CGPoint(x: tip - Self.head, y: y + Self.head))
-            case .from:
-                path.move(to: CGPoint(x: tip, y: y))
-                path.addLine(to: CGPoint(x: x + Self.bend, y: y))
-                path.addQuadCurve(to: CGPoint(x: x, y: y + Self.bend), control: CGPoint(x: x, y: y))
-                path.addLine(to: CGPoint(x: x, y: rect.maxY))
-                path.move(to: CGPoint(x: x - Self.head, y: rect.maxY - Self.head))
-                path.addLine(to: CGPoint(x: x, y: rect.maxY))
-                path.addLine(to: CGPoint(x: x + Self.head, y: rect.maxY - Self.head))
+            } else {
+                let back = bubbleEdge - toward * Self.head
+                path.move(to: CGPoint(x: x - Self.head, y: back))
+                path.addLine(to: CGPoint(x: x, y: bubbleEdge))
+                path.addLine(to: CGPoint(x: x + Self.head, y: back))
             }
             return path
         }

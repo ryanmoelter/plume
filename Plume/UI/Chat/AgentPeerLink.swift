@@ -31,9 +31,23 @@ nonisolated struct AgentPeerLink: Equatable {
     var name: String?
     /// What the other agent did, for a message it sent: "Finished a turn".
     var event: String?
-    /// Whether a bubble sits against the row, which the connector joins: the
-    /// one above for a message sent, the one below for a message received.
+    /// Whether a bubble sits against the row, which the connector joins.
     var joinsMessage = true
+
+    /// The parent's row sits above the message and a child's below it,
+    /// whichever way the message travels. Any other agent's row sits where
+    /// the message starts from: above a message received, below one sent.
+    ///
+    /// A Plume session that is neither parent nor child reads as a child,
+    /// since only its tab can tell the two apart and a piece's place can't
+    /// wait on that.
+    var sitsAbove: Bool {
+        switch peer {
+        case .session(let id, let isParent): isParent ?? (id == Self.parentAlias)
+        case .subagent: false
+        case .unknown: direction == .from
+        }
+    }
 
     /// "To subagent", "From parent". A session that is neither this one's
     /// parent nor its child reads as another session.

@@ -334,7 +334,8 @@ enum ChatPieceSplitter {
         }
     }
 
-    /// Another agent's message: the sender's row, then the bubble below it.
+    /// Another agent's message: its bubble with the sender's row above or
+    /// below it (`AgentPeerLink.sitsAbove`).
     private static func receivedMessagePieces(
         _ link: AgentPeerLink,
         text: String,
@@ -345,8 +346,9 @@ enum ChatPieceSplitter {
     ) -> [ChatPiece] {
         let key = "\(context.message.id)/\(blockIndex)"
         let bubble = link.joinsMessage
-            ? messageBubble(text, key: key, in: context, leading: 0, parse: parse)
+            ? messageBubble(text, key: key, in: context, leading: link.sitsAbove ? 0 : leading, parse: parse)
             : []
+        let rowFirst = link.sitsAbove || bubble.isEmpty
         var link = link
         link.joinsMessage = !bubble.isEmpty
         let row = ChatPiece(
@@ -355,13 +357,14 @@ enum ChatPieceSplitter {
             role: context.message.role,
             content: .agentPeer(link),
             wash: peerRowWash(in: context),
-            topInset: leading
+            topInset: rowFirst ? leading : 0
         )
-        return [row] + bubble
+        return rowFirst ? [row] + bubble : bubble + [row]
     }
 
-    /// A message this agent sent: its bubble, then the recipient's row. A run
-    /// of messages to one recipient shares one row, after the last of them.
+    /// A message this agent sent: its bubble with the recipient's row above
+    /// or below it (`AgentPeerLink.sitsAbove`). A run of messages to one
+    /// recipient shares one row, before the first of them or after the last.
     private static func sentMessagePieces(
         _ send: AgentMessageSend,
         at blockIndex: Int,
@@ -370,30 +373,32 @@ enum ChatPieceSplitter {
         parse: (String) -> [MarkdownBlock.Parsed]
     ) -> [ChatPiece] {
         let message = context.message
-        var pieces = messageBubble(
-            send.message,
-            key: "\(message.id)/\(blockIndex)",
-            in: context,
-            leading: leading,
-            parse: parse
-        )
-        if let next = adjacentSend(to: blockIndex, step: 1, in: context), next.send.sharesRecipient(with: send) {
-            return pieces
-        }
+        let link = AgentPeerLink(sending: send)
         var runStart = blockIndex
         while let previous = adjacentSend(to: runStart, step: -1, in: context), previous.send.sharesRecipient(with: send) {
             runStart = previous.index
         }
+        let endsRun = adjacentSend(to: blockIndex, step: 1, in: context).map { !$0.send.sharesRecipient(with: send) } ?? true
+        let rowFirst = link.sitsAbove && runStart == blockIndex
+        let bubble = messageBubble(
+            send.message,
+            key: "\(message.id)/\(blockIndex)",
+            in: context,
+            leading: rowFirst ? 0 : leading,
+            parse: parse
+        )
+        guard rowFirst || (!link.sitsAbove && endsRun) else { return bubble }
         // Named by the run's first send, so a send joining the run moves
         // the row rather than replacing it.
-        pieces.append(ChatPiece(
+        let row = ChatPiece(
             id: recipientID("\(message.id)/\(runStart)"),
             messageID: message.id,
             role: message.role,
-            content: .agentPeer(AgentPeerLink(sending: send)),
-            wash: peerRowWash(in: context)
-        ))
-        return pieces
+            content: .agentPeer(link),
+            wash: peerRowWash(in: context),
+            topInset: rowFirst ? leading : 0
+        )
+        return rowFirst ? [row] + bubble : bubble + [row]
     }
 
     /// The positional guess, for the TUI transport. Headless, a stalled call
