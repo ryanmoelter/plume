@@ -26,9 +26,9 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// user, and calling that "done" would claim a decision only the user can
     /// make by archiving the task.
     case done
-    /// A resting tab whose composer holds an unsent message. Derived for
-    /// display by `StatusEngine.status(forTab:)` from `DraftStore`; no event
-    /// ever sets it.
+    /// A resting or interrupted tab whose composer holds an unsent message.
+    /// Derived for display by `StatusEngine.status(forTab:)` from
+    /// `DraftStore`; no event ever sets it.
     case drafted
     case planApproval
     case questionAsked
@@ -75,9 +75,9 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         case .notStarted: 0
         case .done: 1
         case .awaitingReply: 2
-        case .drafted: 3
-        case .interrupted: 4
-        case .interruptedByRestart: 5
+        case .interrupted: 3
+        case .interruptedByRestart: 4
+        case .drafted: 5
         case .error: 6
         case .waitingOnSubagents: 7
         case .working: 8
