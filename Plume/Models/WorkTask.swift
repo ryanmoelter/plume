@@ -57,6 +57,11 @@ final class WorkTask {
     /// Which agent tab's title stands in for the task in the sidebar, so
     /// dipping into a terminal tab doesn't relabel the row.
     var lastFocusedAgentTabID: UUID?
+    /// The last summary of this task's chat titles (`TaskTitleSummarizer`)
+    /// and the sorted titles it was made from, so a relaunch shows it without
+    /// waiting on the model.
+    var summarizedTitle: String? = nil
+    var summarizedChatTitles: [String] = []
     /// Each pane's selected tab, left to right, as comma-separated UUIDs.
     /// `selectedTabID` is the focused pane's and wins over its entry here.
     /// Only `TaskStore` writes it.

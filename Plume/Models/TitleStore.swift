@@ -177,7 +177,14 @@ final class TitleStore {
         guard let summarizer else { return nil }
         let topLevel = TaskStore.nestedAgentTabs(of: task).filter { $0.depth == 0 }
         guard topLevel.count > 1 else { return nil }
-        return summarizer.summary(forTask: task.id, chatTitles: topLevel.compactMap { displayTitle(forTab: $0.item) })
+        let stored = task.summarizedTitle.map {
+            TaskTitleSummarizer.StoredSummary(chatTitles: task.summarizedChatTitles, title: $0)
+        }
+        return summarizer.summary(
+            forTask: task.id,
+            chatTitles: topLevel.compactMap { displayTitle(forTab: $0.item) },
+            stored: stored
+        )
     }
 
     /// The tab's live title, else the snapshot saved from an earlier launch.
