@@ -25,6 +25,8 @@ struct InfoPaneContent: View, ThemedView {
     /// opens and closes.
     @Binding var showsCompleted: Bool
     @Binding var showsMentionedLinearIssues: Bool
+    @Binding var showsPinnedPullRequests: Bool
+    @Binding var showsEditedPullRequests: Bool
     @Binding var showsMentionedPullRequests: Bool
 
     @State private var settings = AppSettings.shared
@@ -91,6 +93,8 @@ struct InfoPaneContent: View, ThemedView {
             PullRequestsSection(
                 items: InfoPanePullRequestItem.items(branch: facts.pullRequest, linked: facts.linkedPullRequests),
                 actions: pullRequestActions,
+                showsPinned: $showsPinnedPullRequests,
+                showsEdited: $showsEditedPullRequests,
                 showsMentioned: $showsMentionedPullRequests
             )
         case .linearIssues:

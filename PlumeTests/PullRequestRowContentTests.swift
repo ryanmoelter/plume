@@ -219,12 +219,9 @@ struct InfoPanePullRequestItemTests {
         #expect(InfoPanePullRequestGroups(items).isGrouped)
     }
 
-    /// Unlike a lone edited pull request, a lone pinned one now gets its own
-    /// labeled subsection too, matching the precedent a lone mentioned one
-    /// already set.
-    @Test func aLonePinnedPullRequestFormsItsOwnSubsection() {
+    @Test func aLonePinnedPullRequestKeepsItsOwnRow() {
         let items = InfoPanePullRequestItem.items(branch: nil, linked: [.init(reference: pinned, role: .pinned)])
-        #expect(InfoPanePullRequestGroups(items).isGrouped)
+        #expect(!InfoPanePullRequestGroups(items).isGrouped)
     }
 
     @Test func aLoneEditedPullRequestKeepsItsOwnRow() {

@@ -75,26 +75,25 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     }
 }
 
-/// The section's rows split into Edited (the branch's own), Pinned, and
+/// The section's rows split into Pinned, Edited (the branch's own), and
 /// Mentioned, each its own labeled subsection.
 struct InfoPanePullRequestGroups: Equatable {
-    let edited: [InfoPanePullRequestItem]
     let pinned: [InfoPanePullRequestItem]
+    let edited: [InfoPanePullRequestItem]
     let mentioned: [InfoPanePullRequestItem]
 
     init(_ items: [InfoPanePullRequestItem]) {
-        edited = items.filter { $0.role == .branch }
         pinned = items.filter { $0.role == .pinned }
+        edited = items.filter { $0.role == .branch }
         mentioned = items.filter { $0.role == .mentioned }
     }
 
-    /// A lone row has no header to hold a subsection label. A lone edited
-    /// pull request keeps showing as that unlabeled lone row; a lone pinned
-    /// or mentioned one still forms its own labeled group, matching the
-    /// precedent a lone mentioned pull request already set.
+    /// A lone row has no header to hold a subsection label, for either
+    /// pinned or edited. A lone mentioned pull request still forms its own
+    /// labeled group, the precedent this keeps.
     var isGrouped: Bool {
-        let total = edited.count + pinned.count + mentioned.count
-        return total > 1 || (total == 1 && edited.isEmpty)
+        let total = pinned.count + edited.count + mentioned.count
+        return total > 1 || (total == 1 && mentioned.count == 1)
     }
 }
 
@@ -133,6 +132,8 @@ struct PullRequestsSection: View, ThemedView {
 
     let items: [InfoPanePullRequestItem]
     let actions: InfoPanePullRequestActions
+    @Binding var showsPinned: Bool
+    @Binding var showsEdited: Bool
     @Binding var showsMentioned: Bool
 
     @Environment(\.infoPaneIsOpen) private var isPaneOpen
@@ -183,26 +184,55 @@ struct PullRequestsSection: View, ThemedView {
             }
         } rows: {
             if isExpanded {
-                if !groups.edited.isEmpty {
-                    staticGroup(title: "Edited", groups.edited)
-                }
                 if !groups.pinned.isEmpty {
-                    staticGroup(title: "Pinned", groups.pinned)
+                    collapsibleGroup(
+                        title: "Pinned",
+                        groups.pinned,
+                        isExpanded: $showsPinned,
+                        accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsPinnedToggle
+                    )
+                }
+                if !groups.edited.isEmpty {
+                    collapsibleGroup(
+                        title: "Edited",
+                        groups.edited,
+                        isExpanded: $showsEdited,
+                        accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsEditedToggle
+                    )
                 }
                 if !groups.mentioned.isEmpty {
-                    mentionedGroup(groups.mentioned)
+                    collapsibleGroup(
+                        title: "Mentioned",
+                        groups.mentioned,
+                        isExpanded: $showsMentioned,
+                        accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsMentionedToggle
+                    )
                 }
             }
         }
     }
 
-    /// A labeled subsection that always shows its rows, for Edited and
-    /// Pinned — unlike Mentioned, neither collapses.
-    private func staticGroup(title: String, _ items: [InfoPanePullRequestItem]) -> some View {
-        InfoPaneBracketedSection(isExpanded: true, level: .nested) {
-            InfoPaneStaticSubgroupHeader(title: title, count: items.count)
+    /// A labeled subsection anyone can collapse — Pinned, Edited, and
+    /// Mentioned all share this.
+    private func collapsibleGroup(
+        title: String,
+        _ items: [InfoPanePullRequestItem],
+        isExpanded: Binding<Bool>,
+        accessibilityID: String
+    ) -> some View {
+        InfoPaneBracketedSection(isExpanded: isExpanded.wrappedValue, level: .nested) {
+            InfoPaneSubgroupHeader(
+                title: title,
+                count: items.count,
+                isExpanded: isExpanded.wrappedValue,
+                accessibilityID: accessibilityID
+            ) {
+                withAnimation(InfoPaneLayout.sectionAnimation) { isExpanded.wrappedValue.toggle() }
+            }
         } rows: {
-            ForEach(items) { row($0) }
+            if isExpanded.wrappedValue {
+                ForEach(items) { row($0) }
+            }
         }
     }
 
@@ -254,39 +284,6 @@ struct PullRequestsSection: View, ThemedView {
         .padding(-OverlaidControlWash.inset)
     }
 
-    private func mentionedGroup(_ mentioned: [InfoPanePullRequestItem]) -> some View {
-        InfoPaneBracketedSection(isExpanded: showsMentioned, level: .nested) {
-            InfoPaneSubgroupHeader(
-                title: "Mentioned",
-                count: mentioned.count,
-                isExpanded: showsMentioned,
-                accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsMentionedToggle
-            ) {
-                withAnimation(InfoPaneLayout.sectionAnimation) { showsMentioned.toggle() }
-            }
-        } rows: {
-            if showsMentioned {
-                ForEach(mentioned) { row($0) }
-            }
-        }
-    }
-}
-
-/// Edited's and Pinned's label, in the same nested-bracket column as
-/// Mentioned's but with no disclosure — those two subsections never
-/// collapse.
-private struct InfoPaneStaticSubgroupHeader: View {
-    let title: String
-    let count: Int
-
-    var body: some View {
-        HStack(spacing: InfoPaneLayout.columnSpacing) {
-            InfoPaneIcon { Color.clear.frame(height: 0) }
-            InfoPaneHeaderTitle(title: title, count: count)
-            Spacer(minLength: 0)
-        }
-        .emphasis(.subtle)
-    }
 }
 
 /// Clicking opens the pull request. The open mark tops the trailing edge
