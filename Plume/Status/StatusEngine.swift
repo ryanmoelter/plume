@@ -135,8 +135,9 @@ final class StatusEngine {
     /// Restored tabs are dormant and never raised at all: their subagents'
     /// "working" is the state the transcript was left in, not a live process.
     ///
-    /// A draft shows only over a resting status; anything the agent is doing
-    /// or wants outranks it.
+    /// A draft shows over a resting or interrupted status, since the user's
+    /// next message is the news there; anything the agent is doing or wants,
+    /// and an error, outranks it.
     static func effectiveStatus(
         own: TaskStatus,
         subagentsWorking: Bool,
@@ -145,7 +146,7 @@ final class StatusEngine {
     ) -> TaskStatus {
         let status = raised(own, subagentsWorking: subagentsWorking && !dormant)
         switch status {
-        case .notStarted, .awaitingReply: return hasDraft ? .drafted : status
+        case .notStarted, .awaitingReply, .interrupted, .interruptedByRestart: return hasDraft ? .drafted : status
         default: return status
         }
     }
