@@ -141,6 +141,65 @@ struct TaskTitleSummarizerTests {
         #expect(model.calls.count == 2)
     }
 
+    @Test func aStoredSummaryForTheSameTitlesShowsWithoutAskingTheModel() async throws {
+        let context = try makeContext()
+        let model = FakeTitleModel()
+        let summarizer = TaskTitleSummarizer(model: model, isEnabled: { true })
+        let store = TitleStore(summarizer: summarizer)
+        let (task, _, _) = twoChatTask(in: context, titles: store)
+        task.summarizedTitle = "Account sessions"
+        task.summarizedChatTitles = ["Add logout", "Fix login"]
+
+        #expect(store.displayTitle(for: task) == "Account sessions")
+        await summarizer.idle()
+        #expect(model.calls.isEmpty)
+    }
+
+    @Test func aStoredSummaryForOlderTitlesStandsInUntilANewOneArrives() async throws {
+        let context = try makeContext()
+        let model = FakeTitleModel()
+        let summarizer = TaskTitleSummarizer(model: model, isEnabled: { true })
+        let store = TitleStore(summarizer: summarizer)
+        let (task, _, _) = twoChatTask(in: context, titles: store)
+        task.summarizedTitle = "Account sessions"
+        task.summarizedChatTitles = ["Fix login", "Old chat"]
+
+        #expect(store.displayTitle(for: task) == "Account sessions")
+        await summarizer.idle()
+
+        #expect(store.displayTitle(for: task) == "Shared work")
+        #expect(model.calls == [["Add logout", "Fix login"]])
+    }
+
+    @Test func aMadeSummaryIsReportedForSaving() async throws {
+        let context = try makeContext()
+        let summarizer = TaskTitleSummarizer(model: FakeTitleModel(), isEnabled: { true })
+        var saved: [(UUID, TaskTitleSummarizer.StoredSummary)] = []
+        summarizer.onSummaryMade = { saved.append(($0, $1)) }
+        let store = TitleStore(summarizer: summarizer)
+        let (task, _, _) = twoChatTask(in: context, titles: store)
+        _ = store.displayTitle(for: task)
+        await summarizer.idle()
+
+        #expect(saved.map(\.0) == [task.id])
+        #expect(saved.first?.1 == .init(chatTitles: ["Add logout", "Fix login"], title: "Shared work"))
+    }
+
+    @Test func aFailedSummaryIsNotReportedForSaving() async throws {
+        let context = try makeContext()
+        let model = FakeTitleModel()
+        model.reply = .failure(ModelFailure())
+        let summarizer = TaskTitleSummarizer(model: model, isEnabled: { true })
+        var saved = 0
+        summarizer.onSummaryMade = { _, _ in saved += 1 }
+        let store = TitleStore(summarizer: summarizer)
+        let (task, _, _) = twoChatTask(in: context, titles: store)
+        _ = store.displayTitle(for: task)
+        await summarizer.idle()
+
+        #expect(saved == 0)
+    }
+
     @Test func aRetitledChatKeepsTheOldSummaryUntilTheNewOneArrives() async throws {
         let context = try makeContext()
         let model = FakeTitleModel()
@@ -177,6 +236,8 @@ struct TaskTitleSummarizerTests {
         ("\"Auth flow.\"", "Auth flow"),
         ("Title: Auth flow", "Auth flow"),
         ("\n  Auth flow\nBecause both chats…", "Auth flow"),
+        ("auth flow cleanup", "Auth flow cleanup"),
+        ("\"ébauche du login\"", "Ébauche du login"),
         ("  ", nil),
     ] as [(String, String?)])
     func aReplyIsCleanedToOneLine(reply: String, expected: String?) {

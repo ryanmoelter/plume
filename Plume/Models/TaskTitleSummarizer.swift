@@ -40,6 +40,11 @@ final class TaskTitleSummarizer {
         isEnabled: { AppSettings.shared.summarizesTaskTitles }
     )
 
+    struct StoredSummary: Equatable {
+        let chatTitles: [String]
+        let title: String
+    }
+
     private struct Summary {
         let chatTitles: [String]
         /// Nil when the model failed or answered with nothing usable for these
@@ -62,6 +67,9 @@ final class TaskTitleSummarizer {
     @ObservationIgnored private var inFlight: (taskID: UUID, chatTitles: [String])?
     @ObservationIgnored private var worker: Task<Void, Never>?
 
+    /// Called when a summary is made, so it can be saved with the task.
+    @ObservationIgnored var onSummaryMade: ((UUID, StoredSummary) -> Void)?
+
     init(model: TaskTitleModel, isEnabled: @escaping () -> Bool, now: @escaping () -> Date = Date.init) {
         self.model = model
         self.isEnabled = isEnabled
@@ -74,12 +82,16 @@ final class TaskTitleSummarizer {
     /// when summarizing is off, the model is unavailable, or fewer than two
     /// chats have titles. Safe to call from a view body: it only schedules
     /// work, and the result lands later.
-    func summary(forTask id: UUID, chatTitles: [String]) -> String? {
+    ///
+    /// `stored` is the summary saved with the task. It stands in until this
+    /// launch makes one, and spares the model when its titles still match.
+    func summary(forTask id: UUID, chatTitles: [String], stored: StoredSummary? = nil) -> String? {
         guard chatTitles.count > 1, isEnabled(), model.isAvailable else { return nil }
         let key = chatTitles.sorted()
         let current = summaries[id]
-        if current?.chatTitles != key || current.map(isRetryable) == true { request(id, chatTitles: key) }
-        return current?.title
+        let isStale = current.map { $0.chatTitles != key || isRetryable($0) } ?? (stored?.chatTitles != key)
+        if isStale { request(id, chatTitles: key) }
+        return current?.title ?? stored?.title
     }
 
     private func isRetryable(_ summary: Summary) -> Bool {
@@ -110,12 +122,15 @@ final class TaskTitleSummarizer {
             inFlight = (id, chatTitles)
             let reply = try? await model.summarize(chatTitles: chatTitles)
             inFlight = nil
-            summaries[id] = Summary(chatTitles: chatTitles, title: reply.flatMap(Self.cleaned), madeAt: now())
+            let title = reply.flatMap(Self.cleaned)
+            summaries[id] = Summary(chatTitles: chatTitles, title: title, madeAt: now())
+            if let title { onSummaryMade?(id, StoredSummary(chatTitles: chatTitles, title: title)) }
         }
     }
 
     /// The model's reply reduced to a sidebar-sized title: its first line,
-    /// without a "Title:" lead-in, wrapping quotes or a final period.
+    /// without a "Title:" lead-in, wrapping quotes or a final period, and
+    /// starting with a capital letter.
     static func cleaned(_ reply: String) -> String? {
         guard var line = reply.split(whereSeparator: \.isNewline)
             .map({ $0.trimmingCharacters(in: .whitespaces) })
@@ -126,7 +141,8 @@ final class TaskTitleSummarizer {
         }
         line = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”*`."))
             .trimmingCharacters(in: .whitespaces)
-        guard !line.isEmpty else { return nil }
+        guard let first = line.first else { return nil }
+        line = first.uppercased() + line.dropFirst()
         return line.count > 60 ? String(line.prefix(60)).trimmingCharacters(in: .whitespaces) + "…" : line
     }
 }
