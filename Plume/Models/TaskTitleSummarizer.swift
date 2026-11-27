@@ -130,7 +130,8 @@ final class TaskTitleSummarizer {
 
     /// The model's reply reduced to a sidebar-sized title: its first line,
     /// without a "Title:" lead-in, wrapping quotes or a final period, and
-    /// starting with a capital letter.
+    /// in sentence case. A first word with a capital already in it ("iOS",
+    /// "macOS") is left as written.
     static func cleaned(_ reply: String) -> String? {
         guard var line = reply.split(whereSeparator: \.isNewline)
             .map({ $0.trimmingCharacters(in: .whitespaces) })
@@ -142,7 +143,10 @@ final class TaskTitleSummarizer {
         line = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”*`."))
             .trimmingCharacters(in: .whitespaces)
         guard let first = line.first else { return nil }
-        line = first.uppercased() + line.dropFirst()
+        let firstWord = line.prefix { !$0.isWhitespace }
+        if !firstWord.contains(where: \.isUppercase) {
+            line = first.uppercased() + line.dropFirst()
+        }
         return line.count > 60 ? String(line.prefix(60)).trimmingCharacters(in: .whitespaces) + "…" : line
     }
 }

@@ -237,6 +237,10 @@ struct TaskTitleSummarizerTests {
         ("Title: Auth flow", "Auth flow"),
         ("\n  Auth flow\nBecause both chats…", "Auth flow"),
         ("auth flow cleanup", "Auth flow cleanup"),
+        ("iOS build fixes", "iOS build fixes"),
+        ("macOS window chrome", "macOS window chrome"),
+        ("GitHub PR sync", "GitHub PR sync"),
+        ("login for iOS", "Login for iOS"),
         ("\"ébauche du login\"", "Ébauche du login"),
         ("  ", nil),
     ] as [(String, String?)])
