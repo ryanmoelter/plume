@@ -142,7 +142,7 @@ struct WorkspacePickerView: View, ThemedView {
                     .plumeID(AccessibilityID.statuslineBranch, value: workspaceValue)
             }
             if directory != nil && !directoryExists {
-                Label("Missing", systemImage: "exclamationmark.triangle.fill")
+                Label("Folder missing", systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .fixedSize()
                     .help("This directory no longer exists.")
