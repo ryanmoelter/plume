@@ -495,6 +495,8 @@ enum AccessibilityID {
     static let infoPaneLinkedPullRequestRow = "info-pane-linked-pull-request-row"
     static let infoPaneLinkedPullRequestsToggle = "info-pane-linked-pull-requests-toggle"
     static let infoPaneLinkedPullRequestsMentionedToggle = "info-pane-linked-pull-requests-mentioned-toggle"
+    static let infoPaneLinkedPullRequestsPinnedToggle = "info-pane-linked-pull-requests-pinned-toggle"
+    static let infoPaneLinkedPullRequestsEditedToggle = "info-pane-linked-pull-requests-edited-toggle"
     static let infoPaneLinkedPullRequestRowMenu = "info-pane-linked-pull-request-row-menu"
     static let infoPaneLinkedPullRequestPinButton = "info-pane-linked-pull-request-pin-button"
     static let infoPaneLinkedPullRequestUnpinButton = "info-pane-linked-pull-request-unpin-button"

@@ -38,6 +38,8 @@ struct InfoSidePane: View, ThemedView {
     @State private var isFloatingOpen = false
     @State private var showsCompletedSubagents = false
     @State private var showsMentionedLinearIssues = false
+    @State private var showsPinnedPullRequests = true
+    @State private var showsEditedPullRequests = true
     @State private var showsMentionedPullRequests = true
     @State private var pendingHover: Task<Void, Never>?
     @State private var collapsedSize: CGSize = .zero
@@ -165,6 +167,8 @@ struct InfoSidePane: View, ThemedView {
             },
             showsCompleted: $showsCompletedSubagents,
             showsMentionedLinearIssues: $showsMentionedLinearIssues,
+            showsPinnedPullRequests: $showsPinnedPullRequests,
+            showsEditedPullRequests: $showsEditedPullRequests,
             showsMentionedPullRequests: $showsMentionedPullRequests
         )
         .environment(\.infoPaneIsOpen, isOpen)
