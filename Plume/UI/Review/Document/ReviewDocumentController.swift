@@ -353,8 +353,9 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
                 return
             }
             pendingReveal = nil
-            let lineAbove = max(row - Self.threadRevealContext, header)
-            scroll(toY: tableView.rect(ofRow: lineAbove).minY)
+            let top = max(tableView.rect(ofRow: row).minY - Self.threadRevealContext, tableView.rect(ofRow: header).minY)
+            scroll(toY: top)
+            pinThread(threadID, in: reveal.path, offset: top - tableView.rect(ofRow: row).minY)
             revealedPath = reveal.path
             lastTop = reveal.path
             Task { reveal.done() }
@@ -365,8 +366,18 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         Task { reveal.done() }
     }
 
-    /// Rows of the diff kept above a revealed thread.
-    private static let threadRevealContext = 4
+    /// Space kept above a revealed thread, in points rather than rows,
+    /// since the rows above may be other tall threads.
+    private static let threadRevealContext: CGFloat = 84
+
+    /// Rows around a revealed thread measure their real height only once
+    /// they mount, which moves the thread and can clamp the scroll short of
+    /// it, so for a moment the thread rather than the top row holds still.
+    private var pinnedThread: (path: String, id: String, offset: CGFloat, until: Date)?
+
+    private func pinThread(_ id: String, in path: String, offset: CGFloat) {
+        pinnedThread = (path, id, offset, Date().addingTimeInterval(1))
+    }
 
     private func showFileHeader(_ header: Int, path: String) {
         scroll(toY: tableView.rect(ofRow: header).minY)
@@ -391,6 +402,15 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
 
     private func captureAnchor() -> Anchor? {
         let clip = scrollView.contentView.bounds
+        if let pin = pinnedThread {
+            if pin.until > Date(), index(of: .thread(pin.id), in: pin.path) != nil, let header = segmentStarts[pin.path] {
+                return Anchor(
+                    path: pin.path, identity: .thread(pin.id), offset: pin.offset,
+                    headerOffset: clip.minY - tableView.rect(ofRow: header).minY
+                )
+            }
+            pinnedThread = nil
+        }
         guard clip.minY > 0 else { return nil }
         let row = tableView.row(at: NSPoint(x: clip.minX, y: clip.minY))
         guard rows.indices.contains(row), let header = segmentStarts[rows[row].path] else { return nil }
