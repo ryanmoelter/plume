@@ -299,7 +299,7 @@ struct MainWindow: View {
                         isReviewEnabled: AppSettings.shared.labsReviewEnabled,
                         promptOpenPullRequest: { OpenPullRequestPrompt.shared.taskID = task.id },
                         showPullRequestMode: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
-                            guard tab.kind == .review, case .pullRequest = tab.reviewTarget else { return nil }
+                            guard AppSettings.shared.labsReviewEnabled, tab.kind == .review, case .pullRequest = tab.reviewTarget else { return nil }
                             return { mode in ReviewModeStore.shared.setMode(mode, for: tab.id) }
                         }
                     )
