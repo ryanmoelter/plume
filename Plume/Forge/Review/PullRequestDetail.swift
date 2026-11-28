@@ -365,11 +365,15 @@ nonisolated struct PullRequestReviewSubmission: Hashable, Sendable {
     var event: Event
     var body: String
     var comments: [DraftThread]
+    /// The head the drafts were written against. Nil uses the head loaded
+    /// when the review is sent.
+    var commitOID: String?
 
-    init(event: Event, body: String = "", comments: [DraftThread] = []) {
+    init(event: Event, body: String = "", comments: [DraftThread] = [], commitOID: String? = nil) {
         self.event = event
         self.body = body
         self.comments = comments
+        self.commitOID = commitOID
     }
 }
 

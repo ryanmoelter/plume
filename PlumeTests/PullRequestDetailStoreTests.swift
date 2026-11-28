@@ -176,6 +176,19 @@ struct PullRequestDetailStoreTests {
         #expect(await github.requests.count == 2)
     }
 
+    @Test func aReviewNamesTheHeadItsDraftsWereWrittenAgainst() async throws {
+        let data = fixture
+        let github = FakeGitHub { request, _ in isDetail(request) ? data : ok }
+        let store = PullRequestDetailStore(reference: reference, directory: nil, run: github.runner)
+        await store.refresh()
+        #expect(store.detail?.headRefOid != "shown-head")
+
+        try await store.submitReview(PullRequestReviewSubmission(event: .comment, body: "Hi", commitOID: "shown-head"))
+
+        let review = try #require(await github.requests.first { $0.query.contains("addPullRequestReview") })
+        #expect(review.variables["input"]?["commitOID"] == .string("shown-head"))
+    }
+
     @Test func aWriteBeforeTheFirstLoadFails() async {
         let github = FakeGitHub { _, _ in ok }
         let store = PullRequestDetailStore(reference: reference, directory: nil, run: github.runner)

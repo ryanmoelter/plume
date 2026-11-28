@@ -114,7 +114,7 @@ final class PullRequestDetailStore: PullRequestReviewing {
     func submitReview(_ submission: PullRequestReviewSubmission) async throws {
         try await write { [run] detail in
             _ = try await GitHubGraphQL.send(
-                GitHubPullRequestMutations.submitReview(pullRequestID: detail.id, headOid: detail.headRefOid, submission),
+                GitHubPullRequestMutations.submitReview(pullRequestID: detail.id, headOid: submission.commitOID ?? detail.headRefOid, submission),
                 run: run
             )
         } optimistic: { detail in

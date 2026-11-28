@@ -393,7 +393,8 @@ private struct PullRequestReviewForm: View, ThemedView {
         let submission = PullRequestReviewSubmission(
             event: event.submissionEvent,
             body: summary.trimmingCharacters(in: .whitespacesAndNewlines),
-            comments: PullRequestFilesLogic.draftThreads(written)
+            comments: PullRequestFilesLogic.draftThreads(written),
+            commitOID: session.shownHeadOid
         )
         isSubmitting = true
         error = nil
