@@ -24,6 +24,9 @@ struct InfoPaneContent: View, ThemedView {
     /// Held by the presentation, which outlives this view as the side pane
     /// opens and closes.
     @Binding var showsCompleted: Bool
+    @Binding var showsPinnedLinearIssues: Bool
+    @Binding var showsStartedLinearIssues: Bool
+    @Binding var showsCreatedLinearIssues: Bool
     @Binding var showsMentionedLinearIssues: Bool
     @Binding var showsPinnedPullRequests: Bool
     @Binding var showsEditedPullRequests: Bool
@@ -98,7 +101,14 @@ struct InfoPaneContent: View, ThemedView {
                 showsMentioned: $showsMentionedPullRequests
             )
         case .linearIssues:
-            LinearIssuesSection(linear: facts.linear, actions: linearActions, showsMentioned: $showsMentionedLinearIssues)
+            LinearIssuesSection(
+                linear: facts.linear,
+                actions: linearActions,
+                showsPinned: $showsPinnedLinearIssues,
+                showsStarted: $showsStartedLinearIssues,
+                showsCreated: $showsCreatedLinearIssues,
+                showsMentioned: $showsMentionedLinearIssues
+            )
         }
     }
 
