@@ -304,7 +304,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         try? store.withLock {
             let loaded = try load()
             var state = loaded
-            if state.registry.pending[udid] == pending { state.registry.pending[udid] = nil }
+            if state.registry.pending[udid]?.isSameClaim(as: pending) == true { state.registry.pending[udid] = nil }
             if isUp == false, state.registry.leases[udid] == nil { state.boots[.simulator, udid] = nil }
             try save(state, over: loaded)
         }
@@ -417,7 +417,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 owner: claimant.owner,
                 startedAt: now,
                 expiresAt: now.addingTimeInterval(Self.pendingBootTTL),
-                pid: environment.processID
+                pid: environment.processID,
+                claimID: UUID()
             )
             state.registry.pending[target.udid] = pending
             // Recorded before the boot, so a claim killed mid-boot leaves a device Plume shuts down
@@ -448,7 +449,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 let loaded = try load()
                 var state = loaded
                 let now = environment.now()
-                if state.registry.pending[target.udid] == pending { state.registry.pending[target.udid] = nil }
+                if state.registry.pending[target.udid]?.isSameClaim(as: pending) == true { state.registry.pending[target.udid] = nil }
                 // Dated at the finish, so a sweep that read simctl mid-boot sees a row newer than its list.
                 if startsBoot { state.boots[.simulator, target.udid] = BootRecord(bootedAt: now, idleSince: nil) }
                 let held = state.registry.leases[target.udid]

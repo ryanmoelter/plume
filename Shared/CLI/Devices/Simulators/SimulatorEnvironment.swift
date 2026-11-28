@@ -120,12 +120,15 @@ nonisolated enum SimctlDeviceList {
         return simulators.sorted(by: preferred)
     }
 
-    /// `com.apple.CoreSimulator.SimRuntime.iOS-18-2` → `iOS 18.2`.
+    /// `com.apple.CoreSimulator.SimRuntime.iOS-18-2` → `iOS 18.2`. A runtime built for one device
+    /// carries that device after its version (`iOS-27-2-iPhone19-4`), so the version stops at the
+    /// first part that isn't a number.
     static func runtimeName(_ identifier: String) -> String {
         let last = identifier.split(separator: ".").last.map(String.init) ?? identifier
         let parts = last.split(separator: "-").map(String.init)
-        guard let platform = parts.first, parts.count > 1 else { return last }
-        return platform + " " + parts.dropFirst().joined(separator: ".")
+        let version = parts.dropFirst().prefix { Int($0) != nil }
+        guard let platform = parts.first, !version.isEmpty else { return last }
+        return platform + " " + version.joined(separator: ".")
     }
 
     static func version(_ runtime: String) -> [Int] {

@@ -64,6 +64,11 @@ nonisolated struct PendingSimulator: Codable, Equatable, Sendable {
     /// The claiming process, for a boot: two claims under one owner must not take over each
     /// other's boot while both run.
     var pid: Int32? = nil
+    /// Names one claim's boot, so it clears only its own entry. The entry itself can't be compared,
+    /// because the file keeps dates to the whole second.
+    var claimID: UUID? = nil
+
+    func isSameClaim(as other: PendingSimulator) -> Bool { claimID != nil && claimID == other.claimID }
 }
 
 /// `simulators.json`, keyed by UDID. Separate from `registry.json` because `DeviceKind` decodes

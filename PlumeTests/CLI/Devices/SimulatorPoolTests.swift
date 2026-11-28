@@ -251,6 +251,15 @@ struct SimulatorPoolTests {
         #expect(try store.loadSimulators().pending[udid] == bobs)
     }
 
+    /// The store writes whole seconds, so a fractional clock makes the reloaded entry differ from
+    /// the one the claim wrote.
+    @Test func aFinishedBootClearsItsPendingEntryAfterAFileRoundTrip() throws {
+        env.clock = Date(timeIntervalSince1970: 1_000_000.75)
+        env.add(1)
+        _ = try claim(alice)
+        #expect(try store.loadSimulators().pending.isEmpty)
+    }
+
     @Test func listRenewAndInstalledNeverShutDown() throws {
         let idle = env.add(1)
         let held = env.add(2)
@@ -549,5 +558,39 @@ struct SimulatorFilterTests {
         #expect(simulators[0].runtime == "iOS 18.2")
         #expect(simulators[0].isBooted)
         #expect(simulators.map(\.form) == [.phone, .phone, .tablet, .watch])
+    }
+
+    /// Captured from `simctl list devices available --json` on Xcode 27, trimmed to the fields read.
+    @Test func parsesADeviceSpecificRuntime() throws {
+        let json = """
+            {"devices": {
+              "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4" : [
+                {"dataPath" : "/Users/someone/Library/Developer/CoreSimulator/Devices/9A743936-0001-4473-A8A4-55C7B3C3C3D6/data",
+                 "dataPathSize" : 4760866816,
+                 "logPath" : "/Users/someone/Library/Logs/CoreSimulator/9A743936-0001-4473-A8A4-55C7B3C3C3D6",
+                 "udid" : "9A743936-0001-4473-A8A4-55C7B3C3C3D6", "lastUsedAt" : "2026-11-28T17:48:56Z",
+                 "isAvailable" : true, "logPathSize" : 348160,
+                 "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
+                 "state" : "Shutdown", "name" : "iPhone Duo"}],
+              "com.apple.CoreSimulator.SimRuntime.iOS-27-1" : [
+                {"udid" : "EEF6C0B1-71F0-430A-9B4F-4D7E12321289", "lastUsedAt" : "2026-10-04T20:35:41Z",
+                 "isAvailable" : true, "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
+                 "state" : "Shutdown", "name" : "iPhone Duo"}],
+              "com.apple.CoreSimulator.SimRuntime.iOS-26-4" : [
+                {"udid" : "79EA139B-5E80-4D70-9979-A14369E011C1", "isAvailable" : true,
+                 "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+                 "state" : "Shutdown", "name" : "iPhone 17 Pro"}],
+              "com.apple.CoreSimulator.SimRuntime.iOS-18-2" : [ ]
+            }}
+            """
+        let simulators = try SimctlDeviceList.parse(Data(json.utf8))
+        #expect(simulators.map(\.udid) == [
+            "9A743936-0001-4473-A8A4-55C7B3C3C3D6", "EEF6C0B1-71F0-430A-9B4F-4D7E12321289", "79EA139B-5E80-4D70-9979-A14369E011C1",
+        ])
+        #expect(simulators.map(\.runtime) == ["iOS 27.2", "iOS 27.1", "iOS 26.4"])
+        #expect(simulators.allSatisfy { $0.form == .phone })
+        #expect(SimulatorFilter(runtime: "27.2").admits(simulators[0]))
+        #expect(!SimulatorFilter(runtime: "27.2").admits(simulators[1]))
+        #expect(SimulatorFilter(runtime: "27").admits(simulators[1]))
     }
 }
