@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// One GitHub pull request, fetched through `gh` and kept current while a
 /// tab shows it.
@@ -20,6 +21,7 @@ final class PullRequestDetailStore: PullRequestReviewing {
     private(set) var lastError: String?
 
     @ObservationIgnored private let run: GitHubGraphQL.Runner
+    @ObservationIgnored private let directory: OSAllocatedUnfairLock<String?>
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private var teamIDs: [String: String] = [:]
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -36,8 +38,17 @@ final class PullRequestDetailStore: PullRequestReviewing {
     ) {
         self.reference = reference
         self.pollInterval = pollInterval
-        self.run = run ?? GitHubGraphQL.ghRunner(directory: directory)
+        let box = OSAllocatedUnfairLock(initialState: directory)
+        self.directory = box
+        self.run = run ?? GitHubGraphQL.ghRunner(directory: { box.withLock { $0 } })
     }
+
+    /// The folder `gh` runs in from the next request on.
+    func useDirectory(_ directory: String) {
+        self.directory.withLock { $0 = directory }
+    }
+
+    var currentDirectory: String? { directory.withLock { $0 } }
 
     // MARK: Loading
 

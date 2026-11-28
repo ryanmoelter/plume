@@ -30,7 +30,10 @@ final class PullRequestReviewRegistry {
     private var reviewings: [PullRequestReference: any PullRequestReviewing] = [:]
 
     func reviewing(for reference: PullRequestReference, directory: String?) -> any PullRequestReviewing {
-        if let existing = reviewings[reference] { return existing }
+        if let existing = reviewings[reference] {
+            if let directory, let store = existing as? PullRequestDetailStore { store.useDirectory(directory) }
+            return existing
+        }
         let made = Self.makeReviewing(reference, directory)
         reviewings[reference] = made
         if let detail = made.detail { PullRequestTabTitles.shared.record(detail) }

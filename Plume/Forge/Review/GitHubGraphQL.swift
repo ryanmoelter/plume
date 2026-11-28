@@ -36,8 +36,14 @@ nonisolated enum GitHubGraphQL {
     /// goes through a temporary file rather than stdin, because `gh` runs
     /// under an interactive login shell whose startup files may read stdin.
     static func ghRunner(directory: String?, timeout: Duration = .seconds(30)) -> Runner {
-        let directory = directory ?? NSHomeDirectory()
-        return { request in
+        ghRunner(directory: { directory }, timeout: timeout)
+    }
+
+    /// Reads `directory` on every request, so a folder removed since falls
+    /// back to the home directory instead of failing every call.
+    static func ghRunner(directory: @escaping @Sendable () -> String?, timeout: Duration = .seconds(30)) -> Runner {
+        { request in
+            let directory = workingDirectory(directory())
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("plume-graphql-\(UUID().uuidString).json")
             try request.body().write(to: url, options: .atomic)
@@ -48,6 +54,16 @@ nonisolated enum GitHubGraphQL {
                 timeout: timeout
             )
         }
+    }
+
+    /// `gh` reads the host from the folder's remotes, so a task folder is
+    /// preferred while it exists.
+    static func workingDirectory(_ preferred: String?) -> String {
+        var isDirectory: ObjCBool = false
+        if let preferred, FileManager.default.fileExists(atPath: preferred, isDirectory: &isDirectory), isDirectory.boolValue {
+            return preferred
+        }
+        return NSHomeDirectory()
     }
 
     /// Sends a request off the main actor and throws GitHub's message for a

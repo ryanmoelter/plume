@@ -8,7 +8,7 @@
 
 Every request is `gh api graphql --input <file>`. `GitHubGraphQLRequest` builds the whole body (`query` plus `variables`), and `GitHubGraphQL.ghRunner` writes it to a temporary file. A file, not stdin, because `GHCommand` runs `gh` under an interactive login shell, and its startup files may read stdin. `gh` owns auth and the host. Plume holds no token.
 
-Every query names the repository with `owner` and `name` variables, so the working directory does not matter. The store passes the task folder when it has one, and the home directory otherwise.
+Every query names the repository with `owner` and `name` variables, so the working directory picks only the host. `gh` runs in the task folder while it exists, and in the home directory otherwise. The folder comes from the latest tab that opened the pull request with one.
 
 If GitHub answers with `errors[]`, `gh` prints `gh: <message>` and exits 1. `GitHubGraphQL.message(for:)` strips the prefix, so a banner shows GitHub's own words, such as "Can not approve your own pull request".
 

@@ -236,6 +236,21 @@ struct PullRequestDetailStoreTests {
         #expect(await github.queries.filter { $0.contains("requestReviews") }.isEmpty)
     }
 
+    @Test func ghRunsInTheTaskFolderOnlyWhileItExists() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plume-gh-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        #expect(GitHubGraphQL.workingDirectory(folder) == folder)
+        try FileManager.default.removeItem(atPath: folder)
+        #expect(GitHubGraphQL.workingDirectory(folder) == NSHomeDirectory())
+        #expect(GitHubGraphQL.workingDirectory(nil) == NSHomeDirectory())
+    }
+
+    @Test func aLaterOpenerSuppliesTheFolder() {
+        let store = PullRequestDetailStore(reference: reference, directory: "/gone", run: FakeGitHub { _, _ in ok }.runner)
+        store.useDirectory("/elsewhere")
+        #expect(store.currentDirectory == "/elsewhere")
+    }
+
     @Test func pollingRunsOnlyWhileActive() async {
         let data = fixture
         let github = FakeGitHub { _, _ in data }
