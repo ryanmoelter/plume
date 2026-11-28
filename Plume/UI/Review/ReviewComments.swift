@@ -343,7 +343,7 @@ struct ReviewCommentBar<Action: View>: View, ThemedView {
     @ViewBuilder let action: () -> Action
 
     var body: some View {
-        let written = model.writtenComments.count
+        let written = model.savedCommentCount
         HStack(spacing: 6) {
             if written > 0 {
                 Text(written == 1 ? "1 comment" : "\(written) comments")

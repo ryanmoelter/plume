@@ -162,6 +162,11 @@ final class ReviewModel {
 
     /// The placed drafts that would go now, each with its open editor's text
     /// over the saved body.
+    /// What the counts show: an editor's text counts once it is saved.
+    var savedCommentCount: Int {
+        placedComments.count { !Self.isBlank($0.body) }
+    }
+
     var writtenComments: [ReviewComment] {
         placedComments.compactMap { comment in
             var comment = comment
