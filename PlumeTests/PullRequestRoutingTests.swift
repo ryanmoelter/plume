@@ -83,3 +83,28 @@ struct PullRequestRoutingTests {
         #expect(!PullRequestRouting.shouldOpenInPlume(url: url, labEnabled: true, destination: .plume))
     }
 }
+
+/// A pull request link opens in the task of the window it was clicked in:
+/// the key window's, else the main window's, else the browser.
+struct PullRequestOpeningWindowTests {
+    private let first = UUID()
+    private let second = UUID()
+
+    @Test func theKeyWindowsTaskOpensTheLink() {
+        let windows: [UUID: Int?] = [first: 10, second: 20]
+        #expect(PullRequestOpening.owner(among: windows, keyWindow: 10, mainWindow: 20) == first)
+        #expect(PullRequestOpening.owner(among: windows, keyWindow: 20, mainWindow: 10) == second)
+    }
+
+    @Test func aKeyWindowWithNoTaskFallsBackToTheMainWindow() {
+        let windows: [UUID: Int?] = [first: 10, second: 20]
+        #expect(PullRequestOpening.owner(among: windows, keyWindow: 99, mainWindow: 20) == second)
+        #expect(PullRequestOpening.owner(among: windows, keyWindow: nil, mainWindow: 10) == first)
+    }
+
+    @Test func noTaskInEitherWindowOpensTheBrowser() {
+        #expect(PullRequestOpening.owner(among: [first: 10, second: nil], keyWindow: 99, mainWindow: 98) == nil)
+        #expect(PullRequestOpening.owner(among: [:], keyWindow: 10, mainWindow: 10) == nil)
+        #expect(PullRequestOpening.owner(among: [first: nil], keyWindow: nil, mainWindow: nil) == nil)
+    }
+}

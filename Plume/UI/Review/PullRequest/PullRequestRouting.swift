@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 extension ProjectsConfiguration {
@@ -32,34 +33,65 @@ enum PullRequestRouting {
     }
 }
 
-/// Opens a pull request as a tab in the task on screen. `TaskDetailView`
-/// registers itself, because a chat row is hosted in AppKit and inherits no
-/// environment to carry a handler.
+/// Opens a pull request as a tab in the task on screen, in the window the
+/// click came from. Each `TaskDetailView` registers itself with its window,
+/// because a chat row is hosted in AppKit and inherits no environment to
+/// carry a handler.
 @MainActor
 final class PullRequestOpening {
     static let shared = PullRequestOpening()
 
-    private var owner: UUID?
-    private var handler: ((PullRequestReference) -> Void)?
+    private final class Entry {
+        weak var window: NSWindow?
+        var handler: (PullRequestReference) -> Void
 
-    var isAvailable: Bool { handler != nil }
+        init(handler: @escaping (PullRequestReference) -> Void) {
+            self.handler = handler
+        }
+    }
+
+    private var entries: [UUID: Entry] = [:]
+
+    var isAvailable: Bool { target() != nil }
 
     func register(owner: UUID, handler: @escaping (PullRequestReference) -> Void) {
-        self.owner = owner
-        self.handler = handler
+        if let entry = entries[owner] {
+            entry.handler = handler
+        } else {
+            entries[owner] = Entry(handler: handler)
+        }
+    }
+
+    func setWindow(_ window: NSWindow?, for owner: UUID) {
+        entries[owner]?.window = window
     }
 
     func unregister(owner: UUID) {
-        guard self.owner == owner else { return }
-        self.owner = nil
-        handler = nil
+        entries[owner] = nil
     }
 
-    /// False when no task is on screen, so the caller falls back to the browser.
+    /// False when no task is on screen in the key or main window, so the
+    /// caller falls back to the browser.
     @discardableResult
     func open(_ reference: PullRequestReference) -> Bool {
-        guard let handler else { return false }
-        handler(reference)
+        guard let entry = target() else { return false }
+        entry.handler(reference)
         return true
+    }
+
+    private func target() -> Entry? {
+        let windows = entries.mapValues { $0.window?.windowNumber }
+        guard let owner = Self.owner(
+            among: windows, keyWindow: NSApp.keyWindow?.windowNumber, mainWindow: NSApp.mainWindow?.windowNumber
+        ) else { return nil }
+        return entries[owner]
+    }
+
+    /// The owner whose window is the key window, else the main window.
+    nonisolated static func owner(among windows: [UUID: Int?], keyWindow: Int?, mainWindow: Int?) -> UUID? {
+        for candidate in [keyWindow, mainWindow].compactMap({ $0 }) {
+            if let owner = windows.first(where: { $0.value == candidate })?.key { return owner }
+        }
+        return nil
     }
 }

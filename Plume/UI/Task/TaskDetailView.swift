@@ -9,6 +9,7 @@ struct TaskDetailView: View {
     /// once on release rather than on every pointer move. Held here so the
     /// strips follow the drag along with the content.
     @State private var draggedFraction: Double?
+    @State private var openingOwner = UUID()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -19,16 +20,19 @@ struct TaskDetailView: View {
                     .frame(width: 300)
             }
         }
-        .onChange(of: task.id, initial: true) { old, new in
-            PullRequestOpening.shared.unregister(owner: old)
-            PullRequestOpening.shared.register(owner: new) { reference in
-                ReviewNavigation.openPullRequest(reference, in: task, context: context)
-            }
-        }
-        .onDisappear { PullRequestOpening.shared.unregister(owner: task.id) }
+        .background(WindowProbe { window in PullRequestOpening.shared.setWindow(window, for: openingOwner) })
+        .onChange(of: task.id, initial: true) { registerPullRequestOpening() }
+        .onAppear { registerPullRequestOpening() }
+        .onDisappear { PullRequestOpening.shared.unregister(owner: openingOwner) }
         .navigationTitle(TitleStore.shared.displayTitle(for: task))
         .sheet(isPresented: openPullRequestPromptShown) {
             OpenPullRequestSheet(task: task)
+        }
+    }
+
+    private func registerPullRequestOpening() {
+        PullRequestOpening.shared.register(owner: openingOwner) { [task, context] reference in
+            ReviewNavigation.openPullRequest(reference, in: task, context: context)
         }
     }
 
