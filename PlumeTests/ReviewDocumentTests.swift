@@ -203,6 +203,31 @@ struct ReviewDocumentTests {
         #expect(shown == [10, 11, 27, 28, 29])
     }
 
+    @Test func aFileWhoseNewSideIsUnreadCountsInnerGapsButNotTheTrailingOne() throws {
+        let state = ReviewContentState.loaded(
+            ReviewDocument.body(for: .text(DiffContextExpanderTests.hunks), path: "a.swift", hasNewSide: true),
+            version: 1
+        )
+        let segment = ReviewDocument.segment(file: Self.file("a.swift"), state: state, collapsed: false, comments: [])
+        let gaps = segment.rows.compactMap { row -> ReviewGapRow? in
+            if case .expander(let gap) = row.kind { return gap }
+            return nil
+        }
+        #expect(gaps.count == 3)
+        #expect(gaps[0].isCountKnown && gaps[1].isCountKnown)
+        #expect(gaps[1].gap.count == 39)
+        let bottom = try #require(gaps.last)
+        #expect(bottom.isBottom && !bottom.isCountKnown)
+    }
+
+    @Test func aDiffEndsAtTheLastLineOnlyWhenItSaysSo() {
+        let added = DiffHunk(header: "@@ -0,0 +1,1 @@", oldStart: 0, oldCount: 0, newStart: 1, newCount: 1, lines: [
+            DiffLine(kind: .added, text: "one", oldNumber: nil, newNumber: 1),
+        ])
+        #expect(DiffContextExpander.endsAtLastLine([added]))
+        #expect(!DiffContextExpander.endsAtLastLine(DiffContextExpanderTests.hunks))
+    }
+
     @Test func aFileWithoutItsNewSideKeepsPlainHunkHeaders() {
         let segment = Self.segment("a", lines: ["one"])
         #expect(!segment.rows.contains { if case .expander = $0.kind { true } else { false } })

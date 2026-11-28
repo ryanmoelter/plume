@@ -502,6 +502,7 @@ final class ReviewExpanderCell: ReviewDocumentCell {
     /// Which buttons a gap shows: one that shows everything when the gap is
     /// no longer than a step, else a step toward each hunk beside it.
     static func directions(for gap: ReviewGapRow) -> [ReviewModel.ExpandDirection] {
+        if !gap.isCountKnown { return [.down, .all] }
         if gap.gap.count <= ReviewModel.expandStep { return [.all] }
         if gap.isTop { return [.up, .all] }
         if gap.isBottom { return [.down, .all] }
@@ -513,7 +514,7 @@ final class ReviewExpanderCell: ReviewDocumentCell {
         self.path = path
         self.gap = gap
         let appearance = controller.appearance
-        let hidden = gap.gap.count == 1 ? "1 hidden line" : "\(gap.gap.count) hidden lines"
+        let hidden = !gap.isCountKnown ? "More lines below" : gap.gap.count == 1 ? "1 hidden line" : "\(gap.gap.count) hidden lines"
         let string = NSMutableAttributedString()
         if let header = gap.header {
             string.append(NSAttributedString(string: header + "  ", attributes: [.font: appearance.font, .foregroundColor: appearance.attention]))
@@ -525,8 +526,8 @@ final class ReviewExpanderCell: ReviewDocumentCell {
         down.isHidden = !directions.contains(.down)
         all.isHidden = !directions.contains(.all)
         for button in [up, down, all] { button.contentTintColor = appearance.subtle }
-        let label = "\(path):\(gap.gap.new.lowerBound)-\(gap.gap.new.upperBound - 1)"
-        registration.set(id: AccessibilityID.reviewExpander, label: label, value: "\(gap.gap.count)", invoke: nil)
+        let label = gap.isCountKnown ? "\(path):\(gap.gap.new.lowerBound)-\(gap.gap.new.upperBound - 1)" : "\(path):\(gap.gap.new.lowerBound)-end"
+        registration.set(id: AccessibilityID.reviewExpander, label: label, value: gap.isCountKnown ? "\(gap.gap.count)" : "unknown", invoke: nil)
         for (button, registration, direction, id) in [
             (up, upRegistration, ReviewModel.ExpandDirection.up, AccessibilityID.reviewExpandUp),
             (down, downRegistration, .down, AccessibilityID.reviewExpandDown),

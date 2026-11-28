@@ -68,6 +68,14 @@ nonisolated enum DiffContextExpander {
         return gaps
     }
 
+    /// Whether the diff itself shows that nothing follows the last hunk: an
+    /// added file's one hunk, or a last new line with no newline after it.
+    static func endsAtLastLine(_ hunks: [DiffHunk]) -> Bool {
+        guard let last = hunks.last else { return true }
+        if hunks.count == 1, last.oldCount == 0, last.newStart <= 1 { return true }
+        return last.lines.last(where: { $0.newNumber != nil })?.missingNewline == true
+    }
+
     private static func gap(index: Int, old: Range<Int>, new: Range<Int>) -> Gap? {
         guard !new.isEmpty, old.count == new.count else { return nil }
         return Gap(index: index, old: old, new: new)

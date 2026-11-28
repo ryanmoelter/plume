@@ -36,6 +36,8 @@ nonisolated struct ReviewGapRow: Equatable, Sendable {
     let gap: DiffContextExpander.Gap
     /// The `@@` header of the hunk below; nil below the last hunk.
     let header: String?
+    /// False below the last hunk until the new side is read.
+    var isCountKnown = true
 
     var isTop: Bool { gap.index == 0 }
     var isBottom: Bool { header == nil }
@@ -142,9 +144,18 @@ nonisolated struct ReviewTextBody: Sendable {
     /// prose.
     let columns: Int
     let wraps: Bool
-    /// The new side's lines, which expanding context reads from. Nil when
-    /// the file has none, which shows no expanders.
-    let newLines: [String]?
+    /// The new side's lines, which expanding context reads from. Nil until
+    /// read; a file with context to show reads it then.
+    var newLines: [String]?
+    /// False for a file with no new side, such as a deleted one, which
+    /// shows no expanders.
+    var hasNewSide = true
+
+    func withNewLines(_ lines: [String]?) -> ReviewTextBody {
+        var body = self
+        if let lines { body.newLines = lines }
+        return body
+    }
 }
 
 /// A file's content once loaded, built off the main actor.
@@ -259,7 +270,7 @@ nonisolated enum ReviewDocument {
     }
 
     /// Each line highlighted. Runs off the main actor, once per load.
-    static func body(for content: DiffFileContent, path: String, newLines: [String]? = nil) -> ReviewFileBody {
+    static func body(for content: DiffFileContent, path: String, newLines: [String]? = nil, hasNewSide: Bool? = nil) -> ReviewFileBody {
         switch content {
         case .binary: return .placeholder(.binary)
         case .empty: return .placeholder(.empty)
@@ -274,7 +285,9 @@ nonisolated enum ReviewDocument {
                     return Self.spans(for: line.text, language: language)
                 }
             }
-            return .text(ReviewTextBody(hunks: hunks, spans: spans, columns: columns, wraps: wraps, newLines: newLines))
+            return .text(ReviewTextBody(
+                hunks: hunks, spans: spans, columns: columns, wraps: wraps, newLines: newLines, hasNewSide: hasNewSide ?? (newLines != nil)
+            ))
         }
     }
 
@@ -328,8 +341,11 @@ nonisolated enum ReviewDocument {
     /// with each draft and thread after the line it ends at.
     ///
     /// Context the reader expanded, or that an anchor needs, merges into the
-    /// hunks, and an expander row stands for each run still hidden. A file
-    /// with no new side to read from shows plain hunk headers instead.
+    /// hunks, and an expander row stands for each run still hidden. Until
+    /// the new side is read, only the runs between hunks have a known size,
+    /// and the one below the last hunk shows without a count unless the
+    /// diff shows the file ends there. A file with no new side shows plain
+    /// hunk headers instead.
     static func segment(
         file: DiffFileSummary,
         state: ReviewContentState?,
@@ -406,7 +422,16 @@ nonisolated enum ReviewDocument {
             var hunks = body.hunks
             var gaps: [DiffContextExpander.Gap?] = []
             var lineSpans = body.spans
-            if let newLines = body.newLines {
+            var trailingCountUnknown = false
+            if body.newLines == nil, body.hasNewSide {
+                gaps = DiffContextExpander.gaps(of: body.hunks, newLineCount: nil)
+                if !DiffContextExpander.endsAtLastLine(body.hunks), let last = body.hunks.last {
+                    let old = DiffContextExpander.bounds(start: last.oldStart, count: last.oldCount).upperBound
+                    let new = DiffContextExpander.bounds(start: last.newStart, count: last.newCount).upperBound
+                    gaps[gaps.count - 1] = DiffContextExpander.Gap(index: body.hunks.count, old: old ..< old, new: new ..< new)
+                    trailingCountUnknown = true
+                }
+            } else if let newLines = body.newLines {
                 gaps = DiffContextExpander.gaps(of: body.hunks, newLineCount: newLines.count)
                 let effective = ReviewDocument.expansions(expansions, revealing: anchors, in: gaps)
                 if !effective.isEmpty {
@@ -460,7 +485,9 @@ nonisolated enum ReviewDocument {
                 }
             }
             if gaps.count > hunks.count, let last = gaps.last, let gap = last {
-                rows.append(ReviewDocumentRow(path: path, kind: .expander(ReviewGapRow(gap: gap, header: nil))))
+                rows.append(ReviewDocumentRow(path: path, kind: .expander(ReviewGapRow(
+                    gap: gap, header: nil, isCountKnown: !trailingCountUnknown
+                ))))
             }
         }
 

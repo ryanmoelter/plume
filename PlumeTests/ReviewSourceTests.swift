@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -58,39 +59,107 @@ struct ReviewSourceTests {
             Issue.record("expected text")
             return
         }
-        #expect(body.newLines?.count == 60)
-        #expect(body.newLines?[29] == "line 30 changed")
+        #expect(body.newLines == nil)
+        #expect(model.newSides["a.txt"] == nil)
 
         let gap = try #require(DiffContextExpander.gaps(of: body.hunks, newLineCount: 60).compactMap { $0 }.first)
         model.expand("a.txt", gap: gap, .all)
-        #expect(model.expansions["a.txt"]?[gap.index] != nil)
+        try await Self.waitUntil { model.expansions["a.txt"]?[gap.index] != nil }
+        #expect(model.newSides["a.txt"]?.count == 60)
+        #expect(model.newSides["a.txt"]?[29] == "line 30 changed")
         try await Self.waitUntil { model.contextSpans["a.txt"]?.count == gap.count }
+    }
+
+    private static func loadedBody(_ model: ReviewModel, _ path: String) async throws -> ReviewTextBody {
+        try await waitUntil {
+            if case .loaded = model.contents[path] { return true }
+            return false
+        }
+        guard case .loaded(.text(let body), _) = model.contents[path] else { throw CancellationError() }
+        return body
+    }
+
+    private static func fixedModel(_ repository: (root: String, base: String, head: String)) async throws -> ReviewModel {
+        let source = ReviewSource(directory: repository.root, range: .commits(base: repository.base, head: repository.head))
+        let model = ReviewModel(source: source, key: "fixed-\(UUID())", draftStore: nil)
+        model.retain()
+        try await waitUntil { model.phase == .loaded }
+        model.loadContent(for: "a.txt")
+        return model
     }
 
     @Test func twoQuickExpandsBothCountWithTheSameStaleGap() async throws {
         let repository = try Self.makeRepository()
         defer { try? FileManager.default.removeItem(atPath: repository.root) }
-        let source = ReviewSource(directory: repository.root, range: .commits(base: repository.base, head: repository.head))
-        let model = ReviewModel(source: source, key: "fixed-expand", draftStore: nil)
-        model.retain()
+        let model = try await Self.fixedModel(repository)
         defer { model.release() }
-        try await Self.waitUntil { model.phase == .loaded }
-        model.loadContent(for: "a.txt")
-        try await Self.waitUntil {
-            if case .loaded = model.contents["a.txt"] { return true }
-            return false
-        }
-        guard case .loaded(.text(let body), _) = model.contents["a.txt"] else {
-            Issue.record("expected text")
-            return
-        }
+        let body = try await Self.loadedBody(model, "a.txt")
         let gap = try #require(DiffContextExpander.gaps(of: body.hunks, newLineCount: 60).compactMap { $0 }.last)
         #expect(gap.count > ReviewModel.expandStep)
 
         model.expand("a.txt", gap: gap, .down)
         model.expand("a.txt", gap: gap, .down)
-        #expect(model.expansions["a.txt"]?[gap.index]?.fromTop == min(2 * ReviewModel.expandStep, gap.count))
+        try await Self.waitUntil { model.expansions["a.txt"]?[gap.index]?.fromTop == min(2 * ReviewModel.expandStep, gap.count) }
         try await Self.waitUntil { model.contextSpans["a.txt"]?.count == min(2 * ReviewModel.expandStep, gap.count) }
+        model.expand("a.txt", gap: gap, .down)
+        #expect(model.expansions["a.txt"]?[gap.index]?.fromTop == gap.count)
+    }
+
+    @Test func expandedContextOutlivesAReleaseAndALiftedCap() async throws {
+        let repository = try Self.makeRepository()
+        defer { try? FileManager.default.removeItem(atPath: repository.root) }
+        let model = try await Self.fixedModel(repository)
+        let body = try await Self.loadedBody(model, "a.txt")
+        let gap = try #require(DiffContextExpander.gaps(of: body.hunks, newLineCount: 60).compactMap { $0 }.first)
+        model.expand("a.txt", gap: gap, .all)
+        try await Self.waitUntil { model.contextSpans["a.txt"]?.count == gap.count }
+
+        model.release()
+        #expect(model.newSides.isEmpty)
+        model.retain()
+        defer { model.release() }
+        try await Self.waitUntil { model.phase == .loaded }
+        model.loadContent(for: "a.txt")
+        _ = try await Self.loadedBody(model, "a.txt")
+        #expect(model.expansions["a.txt"]?[gap.index] != nil)
+        try await Self.waitUntil { model.newSides["a.txt"] != nil }
+
+        model.loadContent(for: "a.txt", liftingCap: true)
+        _ = try await Self.loadedBody(model, "a.txt")
+        #expect(model.expansions["a.txt"]?[gap.index] != nil)
+        #expect(model.contextSpans["a.txt"]?.count == gap.count)
+    }
+
+    @Test func aReloadOfTheSameDiffKeepsHighlightsInFlight() async throws {
+        let repository = try Self.makeRepository()
+        defer { try? FileManager.default.removeItem(atPath: repository.root) }
+        let model = try await Self.fixedModel(repository)
+        defer { model.release() }
+        let body = try await Self.loadedBody(model, "a.txt")
+        let gap = try #require(DiffContextExpander.gaps(of: body.hunks, newLineCount: 60).compactMap { $0 }.last)
+        model.expand("a.txt", gap: gap, .all)
+        try await Self.waitUntil { model.newSides["a.txt"] != nil }
+        model.loadContent(for: "a.txt", reloading: true)
+        try await Self.waitUntil { model.contextSpans["a.txt"]?.count == gap.count }
+        #expect(model.expansions["a.txt"]?[gap.index] != nil)
+    }
+
+    @Test func expandingCountsFromContextAThreadAlreadyOpened() async throws {
+        let repository = try Self.makeRepository()
+        defer { try? FileManager.default.removeItem(atPath: repository.root) }
+        let model = try await Self.fixedModel(repository)
+        defer { model.release() }
+        let body = try await Self.loadedBody(model, "a.txt")
+        model.threadContent = { _ in AnyView(EmptyView()) }
+        model.setInlineThreads([ReviewInlineThread(id: "t", path: "a.txt", side: .new, line: 10)])
+        try await Self.waitUntil { model.newSides["a.txt"] != nil }
+        let gap = try #require(DiffContextExpander.gaps(of: body.hunks, newLineCount: 60).compactMap { $0 }.first)
+        #expect(gap.new == 1 ..< 27)
+
+        model.expand("a.txt", gap: gap, .down)
+        // The thread at line 10 already shows lines 1–13: itself, the lines
+        // above it and three below. One step shows the 13 left.
+        #expect(model.expansions["a.txt"]?[gap.index]?.fromTop == 26)
     }
 
     @Test func theStoreHandsOutOneModelPerKeyAndReplacesItForANewSource() {

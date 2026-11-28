@@ -241,6 +241,7 @@ final class ReviewModel {
     func setInlineThreads(_ threads: [ReviewInlineThread]) {
         guard threads != inlineThreads else { return }
         inlineThreads = threads
+        for path in Set(threads.map(\.path)) { loadNewSideIfNeeded(path) }
     }
 
     /// Asks the document to measure the thread's row again.
@@ -250,11 +251,21 @@ final class ReviewModel {
 
     // MARK: Context
 
-    /// Per file, how much of each gap the reader expanded. A load that
-    /// changes the file's diff resets it.
+    /// Per file, how much of each gap the reader expanded. Kept across
+    /// `release()` and a lifted line cap; a load whose diff differs resets
+    /// it.
     private(set) var expansions: [String: [Int: DiffContextExpander.Expansion]] = [:]
     /// Highlights for expanded context lines, by new line number.
     private(set) var contextSpans: [String: [Int: [CodeSyntax.Span]]] = [:]
+    /// The new side's lines, which expanding context reads from. Read only
+    /// for a file whose context shows, and dropped by `release()`.
+    private(set) var newSides: [String: [String]] = [:]
+    /// Per file, a hash of the range and hunks that `expansions`,
+    /// `contextSpans` and `newSides` belong to.
+    @ObservationIgnored private var contentIdentities: [String: Int] = [:]
+    @ObservationIgnored private var newSideLoads: Set<String> = []
+    /// Expands asked for before the new side was read.
+    @ObservationIgnored private var pendingExpands: [String: [(gap: Int, direction: ExpandDirection)]] = [:]
 
     enum ExpandDirection: String, Equatable, Sendable {
         /// Shows lines at the bottom of the gap, above the hunk below it.
@@ -267,42 +278,97 @@ final class ReviewModel {
     static let expandStep = 20
 
     /// Shows more of the gap at `gap.index`, counting from what is already
-    /// shown rather than from `gap`, which a quick second click can carry
-    /// stale. Highlights for the new lines arrive later, off the main actor.
+    /// shown, including context a draft or thread opened, rather than from
+    /// `gap`, which a quick second click can carry stale. The first expand
+    /// of a file reads its new side first. Highlights for the shown lines
+    /// arrive later, off the main actor.
     func expand(_ path: String, gap: DiffContextExpander.Gap, _ direction: ExpandDirection) {
-        guard case .loaded(.text(let body), let version) = contents[path], let newLines = body.newLines,
-              let original = DiffContextExpander.gaps(of: body.hunks, newLineCount: newLines.count)
-              .compactMap({ $0 }).first(where: { $0.index == gap.index })
-        else { return }
-        var expansion = expansions[path]?[gap.index] ?? DiffContextExpander.Expansion()
+        guard case .loaded(.text(let body), _) = contents[path], body.hasNewSide else { return }
+        guard let newLines = newSides[path] ?? body.newLines else {
+            pendingExpands[path, default: []].append((gap.index, direction))
+            loadNewSide(for: path)
+            return
+        }
+        let gaps = DiffContextExpander.gaps(of: body.hunks, newLineCount: newLines.count)
+        guard let original = gaps.compactMap({ $0 }).first(where: { $0.index == gap.index }) else { return }
+        let shown = ReviewDocument.expansions(expansions[path] ?? [:], revealing: anchors(in: path), in: gaps)
+        var expansion = shown[gap.index] ?? DiffContextExpander.Expansion()
+        expansion.fromTop = min(max(expansion.fromTop, 0), original.count)
+        expansion.fromBottom = min(max(expansion.fromBottom, 0), original.count - expansion.fromTop)
         let firstHidden = original.new.lowerBound + expansion.fromTop
         let endHidden = original.new.upperBound - expansion.fromBottom
         guard firstHidden < endHidden else { return }
         let step = min(Self.expandStep, endHidden - firstHidden)
-        let revealed: Range<Int>
         switch direction {
-        case .all:
-            expansion.fromTop = original.count
-            revealed = firstHidden ..< endHidden
-        case .down:
-            expansion.fromTop += step
-            revealed = firstHidden ..< firstHidden + step
-        case .up:
-            expansion.fromBottom += step
-            revealed = endHidden - step ..< endHidden
+        case .all: expansion.fromTop = original.count - expansion.fromBottom
+        case .down: expansion.fromTop += step
+        case .up: expansion.fromBottom += step
         }
         expansions[path, default: [:]][gap.index] = expansion
         let language = (path as NSString).pathExtension
         let known = contextSpans[path] ?? [:]
-        let wanted = revealed.filter { known[$0] == nil && newLines.indices.contains($0 - 1) }
+        let isShown = { (number: Int) in
+            number < original.new.lowerBound + expansion.fromTop || number >= original.new.upperBound - expansion.fromBottom
+        }
+        let wanted = original.new.filter { isShown($0) && known[$0] == nil && newLines.indices.contains($0 - 1) }
         guard !wanted.isEmpty else { return }
         let texts = wanted.map { newLines[$0 - 1] }
+        let identity = contentIdentities[path]
         Task {
             let spans = await Task.detached(priority: .userInitiated) {
                 Dictionary(uniqueKeysWithValues: zip(wanted, texts.map { ReviewDocument.spans(for: $0, language: language) }))
             }.value
-            guard case .loaded(_, let current) = contents[path], current == version else { return }
+            guard contentIdentities[path] == identity else { return }
             contextSpans[path, default: [:]].merge(spans) { _, new in new }
+        }
+    }
+
+    /// The drafts and threads the document places in `path`.
+    private func anchors(in path: String) -> [ReviewAnchor] {
+        placedComments.filter { $0.path == path }.map(ReviewAnchor.init)
+            + (threadContent == nil ? [] : inlineThreads.filter { $0.path == path }.map(ReviewAnchor.init))
+    }
+
+    /// Reads the new side once something shows context from it: an
+    /// expansion kept from earlier, or a draft or thread outside the hunks.
+    private func loadNewSideIfNeeded(_ path: String) {
+        guard newSides[path] == nil, case .loaded(.text(let body), _) = contents[path], body.hasNewSide, body.newLines == nil
+        else { return }
+        let expanded = !(expansions[path] ?? [:]).isEmpty
+        if expanded || anchors(in: path).contains(where: { !Self.covers(body.hunks, $0) }) {
+            loadNewSide(for: path)
+        }
+    }
+
+    /// Whether both ends of `anchor` are lines of `hunks`.
+    private static func covers(_ hunks: [DiffHunk], _ anchor: ReviewAnchor) -> Bool {
+        [anchor.lines.lowerBound, anchor.lines.upperBound].allSatisfy { number in
+            hunks.contains { hunk in hunk.lines.contains { anchor.matches($0, number) } }
+        }
+    }
+
+    private func loadNewSide(for path: String) {
+        guard viewers > 0, newSides[path] == nil, !newSideLoads.contains(path), let range,
+              let file = files.first(where: { $0.path == path }) else { return }
+        newSideLoads.insert(path)
+        let identity = contentIdentities[path]
+        let releases = releaseCount
+        Task {
+            let lines = await Task.detached(priority: .userInitiated) {
+                try? GitDiffEngine.newSideLines(for: file, in: range)
+            }.value
+            guard releases == releaseCount else { return }
+            newSideLoads.remove(path)
+            let pending = pendingExpands.removeValue(forKey: path) ?? []
+            guard contentIdentities[path] == identity, let lines else { return }
+            newSides[path] = lines
+            for expand in pending {
+                guard case .loaded(.text(let body), _) = contents[path],
+                      let gap = DiffContextExpander.gaps(of: body.hunks, newLineCount: lines.count)
+                      .compactMap({ $0 }).first(where: { $0.index == expand.gap })
+                else { continue }
+                self.expand(path, gap: gap, expand.direction)
+            }
         }
     }
 
@@ -341,6 +407,9 @@ final class ReviewModel {
         untrackedCounts.keepOnly([])
         ignoredDirectories.removeAll()
         releaseCount += 1
+        newSides = [:]
+        newSideLoads = []
+        pendingExpands = [:]
         contents = [:]
         files = []
         tree = .empty
@@ -609,6 +678,8 @@ final class ReviewModel {
             contents = contents.filter { listed[$0.key] != nil }
             expansions = expansions.filter { listed[$0.key] != nil }
             contextSpans = contextSpans.filter { listed[$0.key] != nil }
+            newSides = newSides.filter { listed[$0.key] != nil }
+            contentIdentities = contentIdentities.filter { listed[$0.key] != nil }
             staleContents.formIntersection(contents.keys)
             for path in contents.keys {
                 guard let file = listed[path] else { continue }
@@ -656,21 +727,18 @@ final class ReviewModel {
         loadTokens[path] = token
         if liftingCap || !isCached { contents[path] = .loading }
         let lineCap = liftedCaps.contains(path) ? nil : GitDiffEngine.defaultLineCap
-        let previous: ReviewTextBody? = if case .loaded(.text(let body), _) = contents[path] { body } else { nil }
         Task {
             let signpost = Log.reviewSignposter.beginInterval("ReviewFile")
             let started = ContinuousClock.now
             let result = await Task.detached(priority: .userInitiated) {
-                Result { () throws -> (ReviewFileBody, Bool) in
+                Result { () throws -> (ReviewFileBody, Int?) in
                     let content = try GitDiffEngine.content(for: file, in: range, lineCap: lineCap)
-                    var newLines: [String]?
-                    if case .text = content { newLines = try? GitDiffEngine.newSideLines(for: file, in: range) }
-                    let body = ReviewDocument.body(for: content, path: path, newLines: newLines)
-                    var unchanged = false
-                    if let previous, case .text(let text) = body {
-                        unchanged = text.hunks == previous.hunks && text.newLines == previous.newLines
-                    }
-                    return (body, unchanged)
+                    let body = ReviewDocument.body(for: content, path: path, hasNewSide: file.kind != .deleted && !file.isBinary)
+                    guard case .text(let hunks) = content else { return (body, nil) }
+                    var hasher = Hasher()
+                    hasher.combine(range.revisions)
+                    hasher.combine(hunks)
+                    return (body, hasher.finalize())
                 }
             }.value
             let elapsed = ContinuousClock.now - started
@@ -679,15 +747,19 @@ final class ReviewModel {
             loadTokens[path] = nil
             staleContents.remove(path)
             switch result {
-            case .success(let (body, unchanged)):
-                if !unchanged {
+            case .success(let (body, identity)):
+                let isCapped = if case .placeholder(.tooLarge) = body { true } else { false }
+                if !isCapped, contentIdentities[path] != identity {
                     expansions[path] = nil
                     contextSpans[path] = nil
+                    newSides[path] = nil
+                    contentIdentities[path] = identity
                 }
                 lastContentDuration = elapsed
                 Log.review.info("Loaded \(path, privacy: .public) in \(String(describing: elapsed), privacy: .public)")
                 nextContentVersion += 1
                 contents[path] = .loaded(body, version: nextContentVersion)
+                loadNewSideIfNeeded(path)
             case .failure(let error):
                 contents[path] = .failed(error.localizedDescription)
             }

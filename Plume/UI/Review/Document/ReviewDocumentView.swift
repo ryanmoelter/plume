@@ -56,6 +56,7 @@ final class ReviewDocumentBridge {
         let comments: [Anchor]
         let threads: [ReviewInlineThread]
         let expansions: [Int: DiffContextExpander.Expansion]
+        let newSideLines: Int?
         let contextLines: Int
         let commentsStayInDiff: Bool
     }
@@ -143,6 +144,7 @@ final class ReviewDocumentBridge {
         let contents = model.contents
         let expansions = model.expansions
         let contextSpans = model.contextSpans
+        let newSides = model.newSides
         var segments: [ReviewDocumentSegment] = []
         segments.reserveCapacity(model.files.count)
         var next: [String: Cached] = [:]
@@ -150,21 +152,27 @@ final class ReviewDocumentBridge {
             let drafts = comments[file.path] ?? []
             let fileThreads = threads[file.path] ?? []
             let spans = contextSpans[file.path] ?? [:]
+            let newSide = newSides[file.path]
+            var state = contents[file.path]
+            if let newSide, case .loaded(.text(let body), let version) = state {
+                state = .loaded(.text(body.withNewLines(newSide)), version: version)
+            }
             let key = Key(
                 file: file,
                 collapsed: collapsed.contains(file.path),
-                state: State(contents[file.path]),
+                state: State(state),
                 layout: layout,
                 comments: drafts.map { Anchor(id: $0.id, side: $0.side, lines: $0.lines) },
                 threads: fileThreads,
                 expansions: expansions[file.path] ?? [:],
+                newSideLines: newSide?.count,
                 contextLines: spans.count,
                 commentsStayInDiff: model.commentsStayInDiff
             )
             let cached = cache[file.path].flatMap { $0.key == key ? $0 : nil } ?? Cached(
                 key: key,
                 segment: ReviewDocument.segment(
-                    file: file, state: contents[file.path], collapsed: key.collapsed, comments: drafts,
+                    file: file, state: state, collapsed: key.collapsed, comments: drafts,
                     threads: fileThreads, layout: layout, expansions: key.expansions, contextSpans: spans,
                     commentsStayInDiff: key.commentsStayInDiff
                 )
