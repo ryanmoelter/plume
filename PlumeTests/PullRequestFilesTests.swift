@@ -237,6 +237,15 @@ struct PullRequestFilesTests {
         let draftStore = ReviewDraftStore(directory: drafts, writeDelay: .zero)
         let session = PullRequestFilesSession(reference: reference, store: ReviewStore(draftStore: draftStore)) { request in
             ReviewSource(directory: "/tmp/plume-pr", range: .commits(base: "base", head: request.headOid))
+        } readDiff: { _, _ in
+            [PullRequestDraftReanchoring.File(path: "a.txt", hunks: [DiffHunk(
+                header: "@@", oldStart: 1, oldCount: 0, newStart: 1, newCount: 3,
+                lines: [
+                    DiffLine(kind: .added, text: "new", oldNumber: nil, newNumber: 1),
+                    DiffLine(kind: .added, text: "new", oldNumber: nil, newNumber: 2),
+                    DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 3),
+                ]
+            )])]
         }
         var detail = PullRequestDetail.fixture(reference: reference)
         detail.headRefOid = "aaaa"
@@ -247,6 +256,10 @@ struct PullRequestFilesTests {
         let id = try #require(first.addComment(path: "a.txt", lines: [DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 2)]))
         first.setEditingText("Keep me", for: id)
         first.saveEditing(id)
+        #expect(first.comments.first?.headOid == "aaaa")
+        let gone = try #require(first.addComment(path: "a.txt", lines: [DiffLine(kind: .added, text: "y", oldNumber: nil, newNumber: 1)]))
+        first.setEditingText("Lost my line", for: gone)
+        first.saveEditing(gone)
         try await Self.waitUntil { FileManager.default.fileExists(atPath: draftStore.file(forKey: session.modelKey).path) }
         await draftStore.flush()
 
@@ -260,8 +273,13 @@ struct PullRequestFilesTests {
         let second = try #require(session.model)
         #expect(second !== first)
         #expect(second.source.range == .commits(base: "base", head: "bbbb"))
-        try await Self.waitUntil { !second.comments.isEmpty }
-        #expect(second.comments.map(\.body) == ["Keep me"])
+        #expect(second.comments.map(\.body) == ["Keep me", "Lost my line"])
+        #expect(second.placedComments.map(\.lines) == [3...3])
+        #expect(second.placedComments.first?.headOid == "bbbb")
+        #expect(second.staleComments.map(\.id) == [gone])
+        #expect(PullRequestFilesLogic.draftBlocker(second.comments, shownHeadOid: "bbbb") != nil)
+        second.deleteComment(gone)
+        #expect(PullRequestFilesLogic.draftBlocker(second.comments, shownHeadOid: "bbbb") == nil)
         #expect(!session.hasNewCommits(in: detail))
     }
 

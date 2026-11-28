@@ -30,6 +30,23 @@ nonisolated enum PullRequestFilesLogic {
         }
     }
 
+    /// Why the drafts can't go with a review of `shownHeadOid`, or nil when
+    /// they can. A draft counts lines in the head it was written against, so
+    /// one on any other head would land on the wrong code.
+    static func draftBlocker(_ drafts: [ReviewComment], shownHeadOid: String?) -> String? {
+        let comments = drafts.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let stale = comments.count(where: \.isStale)
+        if stale > 0 {
+            return stale == 1
+                ? "1 comment needs a new place — the code changed. Delete it or copy its text first."
+                : "\(stale) comments need a new place — the code changed. Delete them or copy their text first."
+        }
+        if comments.contains(where: { $0.headOid != shownHeadOid }) {
+            return "Some comments are still being placed on the new commits."
+        }
+        return nil
+    }
+
     static func resolvedCount(_ threads: [PullRequestDetail.ReviewThread]) -> Int {
         threads.count { !$0.isOutdated && $0.line != nil && $0.isResolved }
     }

@@ -119,6 +119,13 @@ private struct PullRequestFilesLoaded: View, ThemedView {
             if let detail = reviewing.detail, session.hasNewCommits(in: detail) {
                 newCommitsStrip(detail)
             }
+            if !model.staleComments.isEmpty {
+                PullRequestStaleDrafts(model: model)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary)
+            }
             ReviewFilesBody(model: model)
         }
         .reviewFileNavigation(model: model, isFocused: isFocused)
@@ -299,6 +306,9 @@ private struct PullRequestReviewForm: View, ThemedView {
         if let detail = reviewing.detail, session.hasNewCommits(in: detail) {
             return "New commits were pushed. Reload the diff before you submit."
         }
+        if let reason = PullRequestFilesLogic.draftBlocker(model.comments, shownHeadOid: session.shownHeadOid) {
+            return reason
+        }
         return event.submitBlocker(body: summary, draftCount: model.writtenComments.count, canReview: canReview, isAuthor: isAuthor)
     }
 
@@ -329,6 +339,10 @@ private struct PullRequestReviewForm: View, ThemedView {
                 ForEach(PullRequestReviewEvent.allCases, id: \.self) { choice in
                     eventRow(choice)
                 }
+            }
+            if !model.staleComments.isEmpty {
+                PullRequestStaleDrafts(model: model)
+                    .frame(width: 360, alignment: .leading)
             }
             if let error {
                 Text(error)
@@ -390,6 +404,7 @@ private struct PullRequestReviewForm: View, ThemedView {
     private func submit() {
         guard blocker == nil, !isSubmitting else { return }
         let written = model.writtenComments
+        guard written.allSatisfy({ $0.headOid == session.shownHeadOid && !$0.isStale }) else { return }
         let submission = PullRequestReviewSubmission(
             event: event.submissionEvent,
             body: summary.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -410,5 +425,71 @@ private struct PullRequestReviewForm: View, ThemedView {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+/// Drafts whose code changed in a newer head, so they have no line to sit
+/// on. They are never sent; the reader deletes each one or copies its text.
+private struct PullRequestStaleDrafts: View, ThemedView {
+    @Environment(\.theme) var theme
+    let model: ReviewModel
+
+    var body: some View {
+        let stale = model.staleComments
+        VStack(alignment: .leading, spacing: 6) {
+            Label(
+                stale.count == 1 ? "1 comment needs a new place — the code changed" : "\(stale.count) comments need a new place — the code changed",
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(typography.caption.font.weight(.semibold))
+            .foregroundStyle(colors.attention)
+            ForEach(stale) { comment in
+                row(comment)
+            }
+        }
+        .plumeID(AccessibilityID.prStaleDrafts, value: "\(stale.count)")
+    }
+
+    private func row(_ comment: ReviewComment) -> some View {
+        let label = Self.location(comment)
+        let delete = { model.deleteComment(comment.id) }
+        let copy = { Self.copy(comment) }
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(typography.caption.font)
+                    .emphasis(.secondary)
+                if let first = comment.quote.first {
+                    Text(first.trimmingCharacters(in: .whitespaces))
+                        .font(.system(.caption, design: .monospaced))
+                        .emphasis(.subtle)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Text(comment.body)
+                    .font(typography.body.font)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Copy text", action: copy)
+                .controlSize(.small)
+                .plumeID(AccessibilityID.prStaleDraftCopy, label: label, invoke: copy)
+            Button("Delete", action: delete)
+                .controlSize(.small)
+                .plumeID(AccessibilityID.prStaleDraftDelete, label: label, invoke: delete)
+        }
+        .plumeID(AccessibilityID.prStaleDraft, label: label, value: comment.body)
+    }
+
+    static func location(_ comment: ReviewComment) -> String {
+        let range = comment.lines
+        let span = range.count == 1 ? "line \(range.lowerBound)" : "lines \(range.lowerBound)–\(range.upperBound)"
+        return "\(comment.path), was \(span)\(comment.side == .old ? " (base)" : "")"
+    }
+
+    private static func copy(_ comment: ReviewComment) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(comment.body, forType: .string)
     }
 }

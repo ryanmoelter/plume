@@ -6,7 +6,9 @@ import Observation
 /// for the app's lifetime, so it outlives the view on a task switch.
 ///
 /// The model is keyed by the pull request alone, so a new head swaps the
-/// model's source and keeps the drafts on disk under the same key.
+/// model's source and keeps the key's drafts. Before the swap, each draft
+/// written against an older head moves onto the new head's diff or turns
+/// stale (`PullRequestDraftReanchoring`).
 @MainActor
 @Observable
 final class PullRequestFilesSession {
@@ -40,6 +42,7 @@ final class PullRequestFilesSession {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let store: ReviewStore
     @ObservationIgnored private let prepare: @Sendable (Request) async throws -> ReviewSource?
+    @ObservationIgnored private let readDiff: @Sendable (ReviewSource, Set<String>) async throws -> [PullRequestDraftReanchoring.File]
     @ObservationIgnored private var highlightClear: Task<Void, Never>?
 
     nonisolated struct Request: Sendable {
@@ -59,12 +62,17 @@ final class PullRequestFilesSession {
     init(
         reference: PullRequestReference,
         store: ReviewStore = .shared,
-        prepare: @escaping @Sendable (Request) async throws -> ReviewSource? = PullRequestFilesSession.prepareFromClone
+        prepare: @escaping @Sendable (Request) async throws -> ReviewSource? = PullRequestFilesSession.prepareFromClone,
+        readDiff: @escaping @Sendable (ReviewSource, Set<String>) async throws -> [PullRequestDraftReanchoring.File]
+            = PullRequestFilesSession.readDiff
     ) {
         self.reference = reference
         self.store = store
         self.prepare = prepare
+        self.readDiff = readDiff
     }
+
+    var drafts: ReviewDrafts { store.drafts(forKey: modelKey) }
 
     func hasNewCommits(in detail: PullRequestDetail) -> Bool {
         shownHeadOid != nil && shownHeadOid != detail.headRefOid
@@ -99,11 +107,17 @@ final class PullRequestFilesSession {
             let result: Result<ReviewSource?, any Error>
             do { result = .success(try await prepare(request)) } catch { result = .failure(error) }
             guard generation == self.generation else { return }
+            if case .success(let source?) = result {
+                await placeDrafts(on: request.headOid, in: source)
+                guard generation == self.generation else { return }
+            }
             switch result {
             case .success(let source?):
-                model = store.model(forKey: modelKey, source: source)
-                model?.commentsStayInDiff = true
-                model?.addCommentTitle = "Add to review"
+                let model = store.model(forKey: modelKey, source: source)
+                model.commentsStayInDiff = true
+                model.addCommentTitle = "Add to review"
+                model.draftHeadOid = request.headOid
+                self.model = model
                 shownHeadOid = request.headOid
                 phase = .loaded
             case .success(nil):
@@ -114,6 +128,21 @@ final class PullRequestFilesSession {
         }
     }
 
+    /// Moves every draft written against another head onto `head`, or marks
+    /// it stale. A diff that can't be read leaves nothing to place on.
+    private func placeDrafts(on head: String, in source: ReviewSource) async {
+        let drafts = drafts
+        await drafts.loaded()
+        let moving = drafts.comments.filter { !$0.isStale && $0.headOid != head }
+        guard !moving.isEmpty else { return }
+        let files = (try? await readDiff(source, Set(moving.map(\.path)))) ?? []
+        drafts.applyPlacement(PullRequestDraftReanchoring.reanchor(moving, in: files, head: head))
+        // A draft written on the old head while the diff was read.
+        let movedIDs = Set(moving.map(\.id))
+        let late = drafts.comments.filter { !$0.isStale && $0.headOid != head && !movedIDs.contains($0.id) }
+        drafts.applyPlacement(PullRequestDraftReanchoring.reanchor(late, in: files, head: head))
+    }
+
     func highlight(threadID: String) {
         highlightedThreadID = threadID
         highlightClear?.cancel()
@@ -122,6 +151,20 @@ final class PullRequestFilesSession {
             guard !Task.isCancelled else { return }
             self?.highlightedThreadID = nil
         }
+    }
+
+    /// The hunks of the files at `paths`, or renamed from them, in full.
+    nonisolated static func readDiff(_ source: ReviewSource, paths: Set<String>) async throws -> [PullRequestDraftReanchoring.File] {
+        try await Task.detached(priority: .userInitiated) {
+            guard let range = source.diffRange else { return [] }
+            let resolved = try GitDiffEngine.resolve(range, in: source.directory)
+            let files = try GitDiffEngine.snapshot(in: resolved, listsPaths: false).files
+            return try files.filter { paths.contains($0.path) || $0.oldPath.map(paths.contains) == true }.map { file in
+                let content = try GitDiffEngine.content(for: file, in: resolved, lineCap: nil)
+                let hunks: [DiffHunk] = if case .text(let hunks) = content { hunks } else { [] }
+                return PullRequestDraftReanchoring.File(path: file.path, oldPath: file.oldPath, hunks: hunks)
+            }
+        }.value
     }
 
     nonisolated static func prepareFromClone(_ request: Request) async throws -> ReviewSource? {
