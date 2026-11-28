@@ -6,7 +6,7 @@
 
 ### Transport
 
-Every request is `gh api graphql --input <file>`. `GitHubGraphQLRequest` builds the whole body (`query` plus `variables`), and `GitHubGraphQL.ghRunner` writes it to a temporary file. A file, not stdin, because `GHCommand` runs `gh` under an interactive login shell, and its startup files may read stdin. `gh` owns auth and the host. Plume holds no token.
+Every request is `gh api graphql --input <file>`. `GitHubGraphQLRequest` builds the whole body (`query` plus `variables`), and `GitHubGraphQL.ghRunner` writes it to a uniquely named file in the per-user temporary directory and removes it when the request ends, failed or cancelled. A file, not stdin, because `GHCommand` runs `gh` under an interactive login shell, and its startup files may read stdin. `gh` owns auth and the host. Plume holds no token.
 
 Every query names the repository with `owner` and `name` variables, so the working directory picks only the host. `gh` runs in the task folder while it exists, and in the home directory otherwise. The folder comes from the latest tab that opened the pull request with one.
 
@@ -19,10 +19,10 @@ If GitHub answers with `errors[]`, `gh` prints `gh: <message>` and exits 1. `Git
 - Core fields, author, labels (50), assignees (50), and the head commit's `statusCheckRollup` contexts (100), folded by `CheckContext.latestRuns`.
 - `reviewRequests`, `latestOpinionatedReviews` and `latestReviews`, merged into `reviewers`.
 - `mergeable`, `mergeStateStatus`, the repository's allowed merge methods, `viewerPermission` and the pull request's `viewerCan…` flags.
-- `reviewThreads` (100 per page), each with its first 100 comments.
-- `timelineItems` (100 per page), limited to the 17 types in `timelineItemTypes`.
+- `reviewThreads` (the newest 100), each with its first 100 comments.
+- `timelineItems` (the newest 100), limited to the 17 types in `timelineItemTypes`.
 
-If a thread list or a timeline has more pages, the store fetches them with `threadsPageQuery` and `timelinePageQuery`. It stops at `maxPages` (10) per connection and drops the rest. The model has no field that marks a truncated list.
+Both connections page backward (`last:` and `before:`). If a thread list or a timeline has older pages, the store fetches them with `threadsPageQuery` and `timelinePageQuery` and puts each one in front. It stops at `maxPages` (10) per connection, so a longer list loses its oldest items, never the newest. `isTimelineTruncated` and `areThreadsTruncated` mark a list cut short, and the Overview then shows "Earlier activity isn't shown" above the timeline, with a link to GitHub.
 
 ### Assembly rules
 
@@ -44,7 +44,9 @@ If a thread list or a timeline has more pages, the store fetches them with `thre
 - Reviewers are replaced with `requestReviews(union: false)`. The store keeps the requested teams' ids so the call can name them again. A login that already reviewed is not asked again.
 - Assignees and reviewers need node ids, so the store looks up logins first, one aliased `user` field per login.
 
-After a write succeeds, the store applies its obvious effect to `detail` at once, then refetches. A refresh that started before the write is discarded. A failed write sets `lastError` and throws `GitHubGraphQLError`.
+After a write succeeds, the store applies its obvious effect to `detail` at once, then refetches. A refresh that started before the write is discarded. A failed write changes nothing in `detail`, sets `lastError` and throws `GitHubGraphQLError`.
+
+A review, a merge, a conversation comment and a reply to one thread each run one at a time. GitHub would post a second copy, so the store refuses a second call while the first runs, whichever view sent it.
 
 ### Polling
 
@@ -67,10 +69,11 @@ Each project picks where its pull request links open (Settings ▸ Projects ▸ 
 - With no choice, the destination is Plume while the Review lab is on, and GitHub otherwise. `PullRequestRouting.effectiveDestination` holds the rule. The setting itself lives in `Shared/`, where the CLI also reads it and treats Plume as GitHub.
 - An explicit choice wins. An explicit Plume with the lab off opens GitHub.
 - `ChatLinkOpener.open` routes a `github.com/<owner>/<repo>/pull/<n>` link, with any `/files` suffix or `#discussion_r…` fragment, to a pull request tab in the task on screen. The tab ignores the suffix and fragment.
-- `TaskDetailView` registers the task with `PullRequestOpening.shared`. Chat rows are hosted in AppKit and inherit no environment, so a global handler reaches them where an environment value would not. A click with no task on screen, such as on Home, opens the browser.
+- Each `TaskDetailView` registers its task with `PullRequestOpening.shared`, along with the window it sits in. Chat rows are hosted in AppKit and inherit no environment, so a global handler reaches them where an environment value would not. A link opens in the key window's task, or else the main window's (`PullRequestOpening.owner`). With neither, such as on Home, it opens the browser.
 - Holding ⌘ while clicking always opens the browser. The info pane row's menu offers "Open in Plume" and "Open on GitHub" whatever the default, plus "Always Open PRs In…", which opens Settings ▸ Projects.
 - While a pull request tab is on screen it tells its store it is active, and the store polls. The tab keeps showing the last detail when a refresh fails, with a "Couldn't refresh" strip and Retry.
 - Tab ▸ Show Overview and Show Files switch the mode of a pull request tab. Neither has a default chord.
+- With the lab off, nothing about review shows: the menu commands are disabled, links open in the browser, and a review tab left from before shows a placeholder. The placeholder mounts no store, so nothing polls GitHub or fetches from git.
 
 ## Diff document
 
@@ -93,11 +96,15 @@ A `ReviewSource` names a folder and a range: `.workingTree` or `.commits(base:he
 
 `DiffContextExpander` finds the unchanged runs between hunks, above the first and below the last. An expander row stands for each run still hidden. It shows 20 more lines from either end, or all of a run of 20 or fewer. A run shown in full joins the hunks beside it.
 
-The model loads the new side with each diff load. Deleted and binary files have no new side, so they get no expanders. Expansion state lives per file and resets when the file's diff changes.
+The model reads a file's new side only when it needs it: on the first expand, or when a draft or thread sits outside the hunks. Until then the gaps come from the hunk headers. The trailing gap's length is unknown, so its expander reads "More lines below" and offers only down and all. It is left out when the diff already ends at the file's last line: an added file, or a hunk ending in "No newline at end of file". `release()` drops the new side. Deleted and binary files have no new side, so they get no expanders.
+
+Expansions and highlighted context live per file, keyed by the file's content identity: the range's revisions plus its hunks. They survive `release()`, lifting the size cap and a reload of the same diff, and reset only when that identity changes. An expand counts from what is already open, including lines a draft or thread opened.
 
 ### Comments and threads
 
 A gutter click drafts a comment on one line. A drag drafts on a range, and shift-click extends the last one. In split, the half clicked sets the side. A draft opens in an editor: ⌘↩ saves and Esc cancels. Drafts persist per review key under `review-drafts/` in Application Support.
+
+`ReviewDrafts` owns a key's drafts in memory, one per key from `ReviewStore.drafts(forKey:)`. A model that replaces another for the same key shares its `ReviewDrafts`, so a draft saved just before a reload is never lost.
 
 `ReviewModel.setInlineThreads(_:)` places threads from elsewhere. Each one shows after the line it ends at. A thread inside a hidden run opens enough of it to show the thread with three lines around it. The host draws a thread through `ReviewModel.threadContent`. Call `invalidateThreadHeight(_:)` when its content changes size.
 
@@ -121,9 +128,11 @@ GitHub's API gives no diff Plume can expand, so the diff comes from a local clon
 
 The model's key is `pr:<owner>/<repo>#<n>`, with no commit in it. A new head replaces the model's source under the same key, so drafts carry over. When the pull request's head moves past the diff on screen, a strip offers Reload. Submit refuses until the diff is reloaded, since a review names the head commit it was written against.
 
+Each draft records the head it was written on (`ReviewComment.headOid`). On Reload, `PullRequestFilesSession` moves the drafts before it shows the new diff. `PullRequestDraftReanchoring` looks for each draft's quoted lines in the new diff, following a rename, and takes the match nearest the old line. A draft with no match, or with two equally near, is marked stale and leaves the diff. A strip lists stale drafts, and the review form lists them too, each with Copy text and Delete. Submit refuses while any stale draft remains, or while a draft is still on another head (`PullRequestFilesLogic.draftBlocker`).
+
 ### Threads
 
-Threads that are not outdated and have a line show inline through `ReviewModel.threadContent`, which draws `PullRequestThreadView` in its compact form. The row reads the thread from the live detail, so a reply or a resolution shows without rebuilding the row. Resolved threads start collapsed, and Hide resolved drops them. A thread header in the Overview opens Files at that thread: `PullRequestFilesFocus` carries the thread ID, and `ReviewModel.reveal(threadID:in:)` scrolls to it and highlights it briefly. Revealing a hidden resolved thread turns Hide resolved off first.
+Threads show at their places in the head on screen. While a newer head waits for Reload, GitHub's `line` already counts in that head, so the session keeps a snapshot of each thread's place from the last fetch on the shown head. A thread started since then shows only if it was started on the shown head, at its original line. Threads that are not outdated and have a line show inline through `ReviewModel.threadContent`, which draws `PullRequestThreadView` in its compact form. The row reads the thread from the live detail, so a reply or a resolution shows without rebuilding the row. Resolved threads start collapsed, and Hide resolved drops them. A thread header in the Overview opens Files at that thread: `PullRequestFilesFocus` carries the thread ID, and `ReviewModel.reveal(threadID:in:)` scrolls to it and highlights it briefly. Revealing a hidden resolved thread turns Hide resolved off first.
 
 ### Diff-only drafts
 
@@ -135,4 +144,4 @@ GitHub refuses a review comment on a line outside the diff's hunks with "Line co
 
 ### Control ids
 
-`pr-files`, `pr-files-state` (`loading`, `loaded`, `no-clone` or `failed`, with the failure as its label), `pr-files-summary`, `pr-files-retry`, `pr-files-open-on-github`, `pr-hide-resolved-toggle`, `pr-new-commits-reload`, `pr-show-files` (the Overview's changed-files row), and `pr-submit-review-button`. The form registers `pr-review-form`, `pr-review-summary-field`, `pr-review-event` (labels `comment`, `approve` and `request-changes`, value `selected` on the chosen one), `pr-review-submit-confirm` (value is why submit is blocked) and `pr-review-error`. The diff's own ids (`review-diff-gutter`, `review-expand-*`, `review-comment-*`) work unchanged.
+`pr-files`, `pr-files-state` (`loading`, `loaded`, `no-clone` or `failed`, with the failure as its label), `pr-files-summary`, `pr-files-retry`, `pr-files-open-on-github`, `pr-hide-resolved-toggle`, `pr-new-commits-reload`, `pr-show-files` (the Overview's changed-files row), and `pr-submit-review-button`. The form registers `pr-review-form`, `pr-review-summary-field`, `pr-review-event` (labels `comment`, `approve` and `request-changes`, value `selected` on the chosen one), `pr-review-submit-confirm` (value is why submit is blocked) and `pr-review-error`. Stale drafts register `pr-stale-drafts`, and each row `pr-stale-draft`, `pr-stale-draft-copy` and `pr-stale-draft-delete`. The Overview's truncation link is `pr-timeline-truncated`. The diff's own ids (`review-diff-gutter`, `review-expand-*`, `review-comment-*`) work unchanged.
