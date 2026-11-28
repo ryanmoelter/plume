@@ -32,11 +32,7 @@ struct ReviewSourceTests {
     }
 
     private static func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition() {
-            guard ContinuousClock.now < deadline else { throw CancellationError() }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitForObservedCondition(condition)
     }
 
     @Test func aFixedRangeListsOnlyItsCommitsAndReadsTheNewSideFromHead() async throws {
@@ -229,8 +225,9 @@ struct ReviewSourceTests {
         model.saveEditing(id)
         #expect(!model.isEditing(id))
         #expect(model.writtenComments.map(\.body) == ["Looks off"])
-        try await Self.waitUntil { FileManager.default.fileExists(atPath: store.file(forKey: "/repo").path) }
+        await model.drafts.loaded()
         await store.flush()
+        #expect(FileManager.default.fileExists(atPath: store.file(forKey: "/repo").path))
 
         let reopened = ReviewModel(source: .workingTree("/repo"), key: "/repo", draftStore: store)
         try await Self.waitUntil { !reopened.comments.isEmpty }

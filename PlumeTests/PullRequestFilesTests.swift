@@ -336,8 +336,8 @@ struct PullRequestFilesTests {
         let gone = try #require(first.addComment(path: "a.txt", lines: [DiffLine(kind: .added, text: "y", oldNumber: nil, newNumber: 1)]))
         first.setEditingText("Lost my line", for: gone)
         first.saveEditing(gone)
-        try await Self.waitUntil { FileManager.default.fileExists(atPath: draftStore.file(forKey: session.modelKey).path) }
         await draftStore.flush()
+        #expect(FileManager.default.fileExists(atPath: draftStore.file(forKey: session.modelKey).path))
 
         detail.headRefOid = "bbbb"
         #expect(session.hasNewCommits(in: detail))
@@ -493,11 +493,7 @@ struct PullRequestFilesTests {
     // MARK: Helpers
 
     private static func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition() {
-            guard ContinuousClock.now < deadline else { throw CancellationError() }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitForObservedCondition(condition)
     }
 
 }
