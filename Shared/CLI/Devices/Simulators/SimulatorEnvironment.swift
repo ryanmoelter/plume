@@ -76,7 +76,9 @@ nonisolated protocol SimulatorEnvironment: AnyObject {
     /// Whether an Xcode with simctl is selected, checked without running simctl.
     func isAvailable() -> Bool
     /// Every available simulator. Throws when simctl can't be run.
-    func simulators() throws -> [Simulator]
+    func simulators(timeout: Duration) throws -> [Simulator]
+    var processID: Int32 { get }
+    func isProcessAlive(_ pid: Int32) -> Bool
     /// Boots the device and waits until it finishes booting.
     func boot(udid: String, log: (String) -> Void) throws
     func shutdown(udid: String) throws

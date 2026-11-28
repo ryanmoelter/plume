@@ -73,8 +73,6 @@ final class FakeSimulatorEnvironment: SimulatorEnvironment {
     private(set) var shutDown: [String] = []
     /// Runs inside `boot`, while the registry lock is free.
     var duringBoot: () -> Void = {}
-    /// Runs once, after the next list is read.
-    var afterNextList: (() -> Void)?
     /// A failed boot that still brought the device up.
     var bootFailureLeavesBooted = false
 
@@ -85,14 +83,17 @@ final class FakeSimulatorEnvironment: SimulatorEnvironment {
     func now() -> Date { clock }
     func isAvailable() -> Bool { available }
 
-    func simulators() throws -> [Simulator] {
+    var processID: Int32 = 100
+    var deadPIDs: Set<Int32> = []
+    func isProcessAlive(_ pid: Int32) -> Bool { !deadPIDs.contains(pid) }
+
+    /// The timeout of each list, in order.
+    private(set) var listTimeouts: [Duration] = []
+
+    func simulators(timeout: Duration) throws -> [Simulator] {
+        listTimeouts.append(timeout)
         if let listFailure { throw CLIFailure(listFailure) }
-        let listed = devices.sorted(by: SimctlDeviceList.preferred)
-        if let afterNextList {
-            self.afterNextList = nil
-            afterNextList()
-        }
-        return listed
+        return devices.sorted(by: SimctlDeviceList.preferred)
     }
 
     func boot(udid: String, log: (String) -> Void) throws {

@@ -108,14 +108,83 @@ struct SimulatorPoolTests {
         #expect(try store.loadBoots()[.simulator, udid]?.idleSince == env.clock)
     }
 
-    @Test func checksTheTargetAgainUnderTheLock() throws {
+    @Test func aClaimListsOnceUnderTheLockWithTheShortTimeout() throws {
+        env.add(1)
+        _ = try claim(alice)
+        #expect(env.listTimeouts == [LiveSimulatorEnvironment.lockedListTimeout])
+    }
+
+    @Test func aGraceShutdownDoesntBlockAClaimAtTheCap() throws {
+        let leaving = env.add(1)
+        _ = try claim(alice, cap: 1)
+        _ = try pool(cap: 1).release(leaving, owner: alice.owner, force: false)
+        advance(300)
+        let shut = env.add(2)
+        #expect(try claim(bob, cap: 1).udid == shut)
+        #expect(env.shutDown == [leaving])
+        #expect(env.booted == [leaving, shut])
+    }
+
+    @Test func shutdownEntriesQueueBehindEachOther() {
+        var state = SimulatorPool.State(registry: SimulatorRegistry(), boots: BootRegistry())
+        let idleSince = env.clock
+        let udids = (1...3).map { env.add($0, state: "Booted") }
+        for udid in udids { state.boots[.simulator, udid] = BootRecord(bootedAt: idleSince, idleSince: idleSince) }
+        let now = idleSince.addingTimeInterval(300)
+        let swept = SimulatorPool.sweep(
+            &state, live: env.devices, readAt: now, now: now, budget: DeviceLimits(maxSimulators: 8).budget
+        )
+        #expect(swept.shutdowns == udids)
+        #expect(udids.map { state.registry.pending[$0]?.expiresAt } == [120, 180, 240].map { now.addingTimeInterval($0) })
+    }
+
+    @Test func anEmptyListingKeepsBootRows() throws {
         let udid = env.add(1)
-        _ = try claim(bob)
-        _ = try pool().release(udid, owner: bob.owner, force: false)
-        env.afterNextList = { [self] in env.setState(udid, "Shutdown") }
-        #expect(try claim(alice).udid == udid)
-        #expect(env.booted == [udid, udid])
-        #expect(env.state(udid) == "Booted")
+        _ = try claim(alice)
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        let devices = env.devices
+        env.devices = []
+        advance(1)
+        _ = try pool().sweep()
+        #expect(try store.loadBoots()[.simulator, udid] != nil)
+        env.devices = devices
+    }
+
+    @Test func concurrentClaimsBySameOwnerNeverShareABoot() throws {
+        let first = env.add(1)
+        let second = env.add(2)
+        var unnamed: SimulatorPool.Claim?
+        var named: Result<SimulatorPool.Claim, any Error>?
+        env.duringBoot = { [self] in
+            env.duringBoot = {}
+            named = Result { try self.claim(self.alice, first) }
+            unnamed = try? self.claim(self.alice)
+        }
+        #expect(try claim(alice).udid == first)
+        guard case .failure(SimulatorPoolError.busy(first, _)) = named else {
+            Issue.record("expected busy, got \(String(describing: named))")
+            return
+        }
+        #expect(unnamed?.udid == second)
+    }
+
+    @Test func aDeadClaimsBootIsTakenOverByItsOwner() throws {
+        let udid = env.add(1)
+        let entry = PendingSimulator(
+            action: .boot, owner: alice.owner, startedAt: env.clock, expiresAt: env.clock.addingTimeInterval(600), pid: 999
+        )
+        try store.saveSimulators(SimulatorRegistry(leases: [:], pending: [udid: entry]))
+        #expect(throws: SimulatorPoolError.self) { try claim(alice, udid) }
+        env.deadPIDs = [999]
+        #expect(try claim(alice, udid).udid == udid)
+        #expect(env.booted == [udid])
+    }
+
+    @Test func aUDIDThatDoesntMatchTheFilterFails() throws {
+        let udid = env.add(1)
+        #expect(throws: CLIFailure.self) { try claim(alice, udid, filter: .init(form: .tablet)) }
+        #expect(throws: CLIFailure.self) { try claim(alice, udid, filter: .init(runtime: "17")) }
+        #expect(try claim(alice, udid, filter: .init(form: .phone, runtime: "18")).udid == udid)
     }
 
     @Test func aPendingBootOutlastsTheSlowestClaim() {

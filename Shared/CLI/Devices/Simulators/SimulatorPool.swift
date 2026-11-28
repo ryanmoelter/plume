@@ -50,7 +50,10 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     static let pendingBootTTL: TimeInterval = seconds(LiveSimulatorEnvironment.bootTimeout)
         + Double(DeviceLimits.maxSimulatorsRange.upperBound) * seconds(LiveSimulatorEnvironment.shutdownTimeout)
         + 300
-    static let pendingShutdownTTL: TimeInterval = 120
+    /// Shutdowns run one after another, so each entry waits out the ones queued before it.
+    static func pendingShutdownTTL(position: Int) -> TimeInterval {
+        Double(position) * seconds(LiveSimulatorEnvironment.shutdownTimeout) + 60
+    }
 
     let store: DeviceRegistryStore
     let environment: any SimulatorEnvironment
@@ -88,9 +91,26 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         var readAt: Date
     }
 
-    private func readLive() -> Live {
+    private func readLive(timeout: Duration = LiveSimulatorEnvironment.listTimeout) -> Live {
         let readAt = environment.now()
-        return Live(simulators: Result { try environment.simulators() }, readAt: readAt)
+        return Live(simulators: Result { try environment.simulators(timeout: timeout) }, readAt: readAt)
+    }
+
+    /// Marks `udids` for shutdown, queued behind every shutdown already pending.
+    private static func markShuttingDown(_ udids: [String], in state: inout State, now: Date) {
+        var queued = state.registry.pending.values.filter { $0.action == .shutdown && $0.expiresAt >= now }.count
+        for udid in udids {
+            queued += 1
+            state.registry.pending[udid] = PendingSimulator(
+                action: .shutdown, owner: nil, startedAt: now, expiresAt: now.addingTimeInterval(pendingShutdownTTL(position: queued))
+            )
+        }
+    }
+
+    /// A claimant's own pending boot whose process has died is theirs to take over. A live one is
+    /// another concurrent claim under the same owner, such as a second shell in one worktree.
+    private func isAbandoned(_ pending: PendingSimulator) -> Bool {
+        pending.pid.map { !environment.isProcessAlive($0) } ?? true
     }
 
     private func load() throws -> State {
@@ -107,20 +127,23 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     // MARK: Sweeping
 
     /// Sweeps, then runs `body` under the lock, then, when `shutsDown`, shuts down what the sweep
-    /// found past its grace. simctl is read first, so the sweep holds the lock only for file I/O;
-    /// when simctl fails, it goes by expiry alone, so a missing Xcode never stops a release. A body
-    /// that throws still saves the sweep. Only commands that change who holds a device shut one
-    /// down, so a `list` never stops a simulator.
+    /// found past its grace. simctl is read before the lock, so the sweep holds it only for file
+    /// I/O, unless `listsUnderLock`: a claim must decide on a list no other claim can change, so it
+    /// reads one there, with a shorter timeout. When simctl fails, the sweep goes by expiry alone,
+    /// so a missing Xcode never stops a release. A body that throws still saves the sweep. Only
+    /// commands that change who holds a device shut one down, so a `list` never stops a simulator.
     private func withSwept<T>(
-        live: Live? = nil,
+        live given: Live? = nil,
+        listsUnderLock: Bool = false,
         onlyApp: String? = nil,
         warnReaped: Bool = true,
         shutsDown: Bool = true,
-        _ body: (inout State) throws -> T
+        _ body: (inout State, Live) throws -> T
     ) throws -> (value: T, messages: [String]) {
-        let live = live ?? readLive()
+        let before = listsUnderLock ? nil : given ?? readLive()
         var swept: (messages: [String], shutdowns: [String]) = ([], [])
         let outcome: Result<T, any Error> = try store.withLock {
+            let live = before ?? readLive(timeout: LiveSimulatorEnvironment.lockedListTimeout)
             let loaded = try load()
             var state = loaded
             swept = Self.sweep(
@@ -133,7 +156,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 shutsDown: shutsDown
             )
             let afterSweep = state
-            let outcome = Result { try body(&state) }
+            let outcome = Result { try body(&state, live) }
             if case .failure = outcome { state = afterSweep }
             try save(state, over: loaded)
             return outcome
@@ -182,7 +205,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         }
         for udid in state.boots.ids(of: .simulator) {
             guard var record = state.boots[.simulator, udid] else { continue }
-            if let listed, state.registry.pending[udid] == nil, record.bootedAt < readAt, listed[udid]?.isUp != true {
+            if let listed, !listed.isEmpty, state.registry.pending[udid] == nil, record.bootedAt < readAt, listed[udid]?.isUp != true {
                 state.boots[.simulator, udid] = nil
                 continue
             }
@@ -196,22 +219,21 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         }
 
         guard let live, shutsDown else { return (messages, []) }
-        var shutdowns: [String] = []
-        for device in budget.expired(bootedDevices(state, live: live), now: now) {
-            state.registry.pending[device.id] = PendingSimulator(
-                action: .shutdown, owner: nil, startedAt: now, expiresAt: now.addingTimeInterval(pendingShutdownTTL)
-            )
-            shutdowns.append(device.id)
+        let expired = budget.expired(bootedDevices(state, live: live), now: now)
+        markShuttingDown(expired.map(\.id), in: &state, now: now)
+        for device in expired {
             let idle = device.idleSince.map { DevicePool.relativeTime(now.timeIntervalSince($0)) } ?? "?"
             messages.append("shutting down simulator \(device.id), idle for \(idle)")
         }
-        return (messages, shutdowns)
+        return (messages, expired.map(\.id))
     }
 
-    /// Every simulator up or booting for a claimant, as the budget counts them.
+    /// Every simulator up or booting for a claimant, as the budget counts them. One shutting down
+    /// is leaving, so it neither counts nor can be evicted again.
     static func bootedDevices(_ state: State, live: [Simulator]) -> [BootedDevice] {
         var udids = Set(live.filter(\.isUp).map(\.udid))
         udids.formUnion(state.registry.pending.filter { $0.value.action == .boot }.keys)
+        udids.subtract(state.registry.pending.filter { $0.value.action == .shutdown }.keys)
         return udids.sorted().map { udid in
             let record = state.boots[.simulator, udid]
             return BootedDevice(
@@ -254,7 +276,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     /// Clears this claim's pending entry, never a later claimant's. A boot that failed may still
     /// have brought the device up, so its row goes only once simctl shows the device down.
     private func abandonBoot(_ udid: String, pending: PendingSimulator, recordedBoot: Bool) {
-        let isUp = recordedBoot ? (try? environment.simulators())?.first { $0.udid == udid }?.isUp : nil
+        let isUp = recordedBoot ? (try? environment.simulators(timeout: LiveSimulatorEnvironment.listTimeout))?.first { $0.udid == udid }?.isUp : nil
         try? store.withLock {
             let loaded = try load()
             var state = loaded
@@ -294,17 +316,15 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     /// idle longest; with none, the claim is refused.
     func acquire(claimant: DeviceClaimant, ttl: TimeInterval, udid: String?, filter requested: SimulatorFilter) throws -> Claim {
         let filter = udid == nil && requested.form == nil ? SimulatorFilter(form: .phone, runtime: requested.runtime) : requested
-        let live = readLive()
-        let plan: Plan = try withSwept(live: live) { state in
+        let plan: Plan = try withSwept(listsUnderLock: true) { state, live in
             let now = environment.now()
-            // Read again under the lock: another claim may have booted or shut down a device since.
-            let simulators = try environment.simulators()
+            let simulators = try live.simulators.get()
             let registry = state.registry
             let boots = state.boots
             func isFree(_ simulator: Simulator) -> Bool {
                 guard registry.leases[simulator.udid] == nil else { return false }
                 guard let pending = registry.pending[simulator.udid] else { return true }
-                return pending.action == .boot && pending.owner == claimant.owner
+                return pending.action == .boot && pending.owner == claimant.owner && isAbandoned(pending)
             }
             func isBootedByHand(_ simulator: Simulator) -> Bool { simulator.isUp && boots[.simulator, simulator.udid] == nil }
             let target: Simulator
@@ -315,8 +335,13 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 if let held = registry.leases[udid], held.owner != claimant.owner {
                     throw SimulatorPoolError.conflict(udid: udid, lease: held)
                 }
-                if let pending = registry.pending[udid], pending.action == .shutdown || pending.owner != claimant.owner {
+                if let pending = registry.pending[udid], pending.action == .shutdown || pending.owner != claimant.owner || !isAbandoned(pending) {
                     throw SimulatorPoolError.busy(udid: udid, pending: pending)
+                }
+                if !filter.admits(simulator) {
+                    var what = simulator.runtime
+                    if let form = simulator.form { what = "a \(form.rawValue) on \(what)" }
+                    throw CLIFailure("\(udid) (\(simulator.name)) is \(what), which doesn't match --form or --runtime")
                 }
                 target = simulator
             } else {
@@ -334,8 +359,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
             }
 
             let held = state.registry.leases[target.udid]
-            // The claimant's own boot, left by an interrupted claim, is theirs to take over.
-            if let pending = state.registry.pending[target.udid], pending.action == .boot, pending.owner == claimant.owner {
+            // The claimant's own boot, left by a claim whose process died, is theirs to take over.
+            if let pending = state.registry.pending[target.udid], pending.action == .boot, pending.owner == claimant.owner, isAbandoned(pending) {
                 state.registry.pending[target.udid] = nil
             }
             if target.isBooted {
@@ -358,12 +383,14 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                     throw SimulatorPoolError.capReached(cap: limits.maxSimulators, lines: Self.lines(booted, grace: limits.simulatorGrace, now: now))
                 }
             }
-            for udid in evict {
-                state.registry.pending[udid] = PendingSimulator(
-                    action: .shutdown, owner: nil, startedAt: now, expiresAt: now.addingTimeInterval(Self.pendingShutdownTTL)
-                )
-            }
-            let pending = PendingSimulator(action: .boot, owner: claimant.owner, startedAt: now, expiresAt: now.addingTimeInterval(Self.pendingBootTTL))
+            Self.markShuttingDown(evict, in: &state, now: now)
+            let pending = PendingSimulator(
+                action: .boot,
+                owner: claimant.owner,
+                startedAt: now,
+                expiresAt: now.addingTimeInterval(Self.pendingBootTTL),
+                pid: environment.processID
+            )
             state.registry.pending[target.udid] = pending
             // Recorded before the boot, so a claim killed mid-boot leaves a device Plume shuts down
             // after its grace, not one that reads as booted by hand.
@@ -419,7 +446,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
 
     /// The lease removed, or nil when `udid` wasn't leased. Another owner's lease needs `force`.
     func release(_ udid: String, owner: DeviceLeaseOwner, force: Bool) throws -> SimulatorLease? {
-        try withSwept { state in
+        try withSwept { state, _ in
             guard let held = state.registry.leases[udid] else { return nil }
             guard held.owner == owner || force else { throw SimulatorPoolError.conflict(udid: udid, lease: held) }
             Self.endLease(udid, in: &state, now: environment.now())
@@ -428,7 +455,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     }
 
     func releaseMine(owner: DeviceLeaseOwner) throws -> [(udid: String, lease: SimulatorLease)] {
-        try withSwept { state in
+        try withSwept { state, _ in
             let mine = state.registry.leases.filter { $0.value.owner == owner }.sorted { $0.key < $1.key }
             for (udid, _) in mine { Self.endLease(udid, in: &state, now: environment.now()) }
             return mine.map { (udid: $0.key, lease: $0.value) }
@@ -450,7 +477,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     }
 
     func renew(_ udid: String, owner: DeviceLeaseOwner, ttl: TimeInterval) throws -> SimulatorLease {
-        try withSwept(shutsDown: false) { state in
+        try withSwept(shutsDown: false) { state, _ in
             guard var held = state.registry.leases[udid] else { throw CLIFailure("\(udid) is not leased") }
             guard held.owner == owner else { throw SimulatorPoolError.conflict(udid: udid, lease: held) }
             held.expiresAt = environment.now().addingTimeInterval(ttl)
@@ -461,7 +488,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
 
     /// Records which build is on the simulator. False when it has no lease to annotate.
     func noteInstalled(_ udid: String, branch: String, worktree: String?) throws -> Bool {
-        try withSwept(shutsDown: false) { state in
+        try withSwept(shutsDown: false) { state, _ in
             guard state.registry.leases[udid] != nil else { return false }
             state.registry.leases[udid]?.installed = .init(branch: branch, worktree: worktree, at: environment.now())
             return true
@@ -470,7 +497,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
 
     /// Sweeps now, and returns what changed. `onlyApp` limits reaping to that app's leases.
     func sweep(onlyApp: String? = nil) throws -> [String] {
-        try withSwept(onlyApp: onlyApp, warnReaped: false) { _ in }.messages
+        try withSwept(onlyApp: onlyApp, warnReaped: false) { _, _ in }.messages
     }
 
     /// Whether either file holds anything for simulators, read without the lock: a cheap check
@@ -485,7 +512,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     func listing() throws -> SimulatorListing {
         let live = readLive()
         let simulators = try live.simulators.get()
-        let state = try withSwept(live: live, shutsDown: false) { state in state }.value
+        let state = try withSwept(live: live, shutsDown: false) { state, _ in state }.value
         return SimulatorListing(cap: limits.maxSimulators, booted: simulators.filter(\.isUp).count, simulators: Self.rows(state, live: simulators))
     }
 

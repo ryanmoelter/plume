@@ -61,6 +61,9 @@ nonisolated struct PendingSimulator: Codable, Equatable, Sendable {
     var owner: DeviceLeaseOwner?
     var startedAt: Date
     var expiresAt: Date
+    /// The claiming process, for a boot: two claims under one owner must not take over each
+    /// other's boot while both run.
+    var pid: Int32? = nil
 }
 
 /// `simulators.json`, keyed by UDID. Separate from `registry.json` because `DeviceKind` decodes

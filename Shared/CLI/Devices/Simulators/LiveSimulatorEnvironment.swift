@@ -1,29 +1,39 @@
+import Darwin
 import Foundation
 
 /// The real simctl behind `plume devices --kind=simulator`. Plume boots and shuts down existing
-/// devices only; it never creates or deletes one.
-nonisolated final class LiveSimulatorEnvironment: SimulatorEnvironment {
+/// devices only; it never creates or deletes one. It keeps no state, so a long-running app sees
+/// an Xcode selected after launch.
+nonisolated final class LiveSimulatorEnvironment: SimulatorEnvironment, Sendable {
     /// An absolute path, since a GUI-launched app doesn't inherit the shell's PATH.
     static let xcrun = "/usr/bin/xcrun"
     static let listTimeout: Duration = .seconds(30)
+    /// For a list read while holding the registry lock, which every other command waits on.
+    static let lockedListTimeout: Duration = .seconds(10)
     static let shutdownTimeout: Duration = .seconds(60)
     /// A first boot after an Xcode update can migrate data for minutes.
     static let bootTimeout: Duration = .seconds(600)
 
     func now() -> Date { Date() }
 
+    var processID: Int32 { getpid() }
+
+    func isProcessAlive(_ pid: Int32) -> Bool {
+        kill(pid, 0) == 0 || errno != ESRCH
+    }
+
     /// `xcode-select -p`, which never prompts. `xcrun` with only the command line tools installed,
     /// or none, offers to install them in a dialog, so nothing runs it without an Xcode selected.
-    private lazy var developerDirectory: String? = {
+    private static func developerDirectory() -> String? {
         guard let result = try? ChildProcess.run(executable: "/usr/bin/xcode-select", arguments: ["-p"], timeout: .seconds(10)),
               result.status == 0
         else { return nil }
         let path = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         return path.isEmpty ? nil : path
-    }()
+    }
 
     func isAvailable() -> Bool {
-        guard let developerDirectory else { return false }
+        guard let developerDirectory = Self.developerDirectory() else { return false }
         return FileManager.default.isExecutableFile(atPath: "\(developerDirectory)/usr/bin/simctl")
     }
 
@@ -50,9 +60,9 @@ nonisolated final class LiveSimulatorEnvironment: SimulatorEnvironment {
         return CLIFailure("`simctl \(arguments.joined(separator: " "))` failed: \(reason.isEmpty ? "exit \(result.status)" : reason)\(hint)")
     }
 
-    func simulators() throws -> [Simulator] {
+    func simulators(timeout: Duration) throws -> [Simulator] {
         let arguments = ["list", "devices", "available", "--json"]
-        let result = try simctl(arguments, timeout: Self.listTimeout)
+        let result = try simctl(arguments, timeout: timeout)
         guard result.status == 0 else { throw Self.failure(arguments, result) }
         return try SimctlDeviceList.parse(Data(result.stdout.utf8))
     }
