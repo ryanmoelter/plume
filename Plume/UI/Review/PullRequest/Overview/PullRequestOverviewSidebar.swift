@@ -5,13 +5,18 @@ import SwiftUI
 struct PullRequestOverviewSidebar: View {
     let detail: PullRequestDetail
     let reviewing: any PullRequestReviewing
-    /// Lays the sections out in wrapping columns, for a narrow tab.
+    /// Lays the sections out in two columns, for a narrow tab.
     var isCompact = false
     var onShowFiles: () -> Void = {}
 
+    private static let compactColumns = [
+        GridItem(.flexible(), spacing: 20, alignment: .topLeading),
+        GridItem(.flexible(), alignment: .topLeading),
+    ]
+
     var body: some View {
         if isCompact {
-            FlowLayout(spacing: 20, lineSpacing: 14, centersLines: false) { Group { sections }.frame(width: 210, alignment: .topLeading) }
+            LazyVGrid(columns: Self.compactColumns, alignment: .leading, spacing: 14) { sections }
         } else {
             VStack(alignment: .leading, spacing: 18) { sections }
         }
