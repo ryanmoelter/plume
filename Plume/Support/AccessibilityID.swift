@@ -608,6 +608,7 @@ enum AccessibilityID {
     static let prOverview = "pr-overview"
     static let prDescription = "pr-description"
     static let prTimelineItem = "pr-timeline-item"
+    static let prTimelineTruncated = "pr-timeline-truncated"
     static let prReviewCard = "pr-review-card"
     static let prThread = "pr-thread"
     static let prThreadToggle = "pr-thread-toggle"

@@ -43,6 +43,9 @@ nonisolated struct PullRequestDetail: Hashable, Sendable, Identifiable {
     /// Oldest first.
     var timeline: [TimelineItem]
     var threads: [ReviewThread]
+    /// GitHub holds older items than `timeline` or `threads` carry.
+    var isTimelineTruncated = false
+    var areThreadsTruncated = false
 
     var checkRollup: CheckRollup { CheckRollup.folding(checks) }
 

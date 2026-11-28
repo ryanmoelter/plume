@@ -10,6 +10,16 @@ struct PullRequestTimeline: View, ThemedView {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 10) {
+            if detail.isTimelineTruncated || detail.areThreadsTruncated {
+                HStack(spacing: 6) {
+                    Text("Earlier activity isn't shown.")
+                        .emphasis(.secondary)
+                    Button("View on GitHub") { NSWorkspace.shared.open(detail.url) }
+                        .buttonStyle(.link)
+                        .plumeID(AccessibilityID.prTimelineTruncated)
+                }
+                .font(typography.caption.font)
+            }
             ForEach(TimelineRow.rows(detail.timeline)) { row in
                 rowView(row)
             }

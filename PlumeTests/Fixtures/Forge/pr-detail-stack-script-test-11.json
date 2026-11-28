@@ -319,8 +319,8 @@
             }
           ],
           "pageInfo" : {
-            "endCursor" : "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yOFQwODo1MDoxOFrOvQgRIg==",
-            "hasNextPage" : false
+            "startCursor" : "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yOFQwODo1MDoxOFrOvQgRIg==",
+            "hasPreviousPage" : false
           }
         },
         "state" : "OPEN",
@@ -507,8 +507,8 @@
             }
           ],
           "pageInfo" : {
-            "endCursor" : "Y3Vyc29yOnYyOpPPAAABoiFZgqABqzM3NTQwNDc4MjU1",
-            "hasNextPage" : false
+            "startCursor" : "Y3Vyc29yOnYyOpPPAAABoiFZgqABqzM3NTQwNDc4MjU1",
+            "hasPreviousPage" : false
           }
         },
         "title" : "Review tab live check",

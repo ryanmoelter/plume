@@ -81,8 +81,8 @@
 
           ],
           "pageInfo" : {
-            "endCursor" : null,
-            "hasNextPage" : false
+            "hasPreviousPage" : false,
+            "startCursor" : null
           }
         },
         "state" : "OPEN",
@@ -735,8 +735,8 @@
             }
           ],
           "pageInfo" : {
-            "endCursor" : "Y3Vyc29yOnYyOpPPAAABof77uEABqzM2ODcxNTA0Njcy",
-            "hasNextPage" : false
+            "hasPreviousPage" : false,
+            "startCursor" : "Y3Vyc29yOnYyOpPPAAABobeG_sAAqjY3MTIxMTQzNjU="
           }
         },
         "title" : "Run PlumeTests on macOS in CI",

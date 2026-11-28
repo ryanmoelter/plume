@@ -2,11 +2,11 @@ import Foundation
 
 /// Fetches one pull request as a `PullRequestDetail`: one query for the
 /// whole pull request, then cursor pages for a timeline or a thread list
-/// longer than one page.
+/// longer than one page. Both connections page backward from the newest, so
+/// a list past `maxPages` loses its oldest items.
 nonisolated enum GitHubPullRequestDetailQuery {
     static let pageSize = 100
-    /// Pages fetched per connection, the first included. Anything past this
-    /// is dropped.
+    /// Pages fetched per connection, the first included.
     static let maxPages = 10
 
     static let timelineItemTypes = [
@@ -18,12 +18,12 @@ nonisolated enum GitHubPullRequestDetailQuery {
     ]
 
     private static func timelineConnection(_ pageSize: Int) -> String {
-        "timelineItems(first: \(pageSize), after: $timelineAfter, itemTypes: [\(timelineItemTypes.joined(separator: ", "))]) "
-            + "{ pageInfo { hasNextPage endCursor } nodes { ...TimelineItem } }"
+        "timelineItems(last: \(pageSize), before: $timelineBefore, itemTypes: [\(timelineItemTypes.joined(separator: ", "))]) "
+            + "{ pageInfo { hasPreviousPage startCursor } nodes { ...TimelineItem } }"
     }
 
     private static func threadsConnection(_ pageSize: Int) -> String {
-        "reviewThreads(first: \(pageSize), after: $threadsAfter) { pageInfo { hasNextPage endCursor } nodes { ...Thread } }"
+        "reviewThreads(last: \(pageSize), before: $threadsBefore) { pageInfo { hasPreviousPage startCursor } nodes { ...Thread } }"
     }
 
     private static let actorFragment = "fragment Who on Actor { __typename login avatarUrl ... on User { name } }"
@@ -69,7 +69,7 @@ nonisolated enum GitHubPullRequestDetailQuery {
 
     static func detailQuery(pageSize: Int = pageSize) -> String {
         """
-        \(header("timelineAfter", "threadsAfter")) { viewer { login } repository(owner: $owner, name: $name) { \
+        \(header("timelineBefore", "threadsBefore")) { viewer { login } repository(owner: $owner, name: $name) { \
         mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerPermission \
         pullRequest(number: $number) { id number title body url state isDraft createdAt updatedAt locked \
         author { ...Who } baseRefName headRefName baseRefOid headRefOid headRepositoryOwner { login } \
@@ -89,12 +89,12 @@ nonisolated enum GitHubPullRequestDetailQuery {
     }
 
     static func timelinePageQuery(pageSize: Int = pageSize) -> String {
-        "\(header("timelineAfter")) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(timelineConnection(pageSize)) } } } "
+        "\(header("timelineBefore")) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(timelineConnection(pageSize)) } } } "
             + "\(actorFragment) \(labelFragment) \(timelineFragment)"
     }
 
     static func threadsPageQuery(pageSize: Int = pageSize) -> String {
-        "\(header("threadsAfter")) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(threadsConnection(pageSize)) } } } "
+        "\(header("threadsBefore")) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(threadsConnection(pageSize)) } } } "
             + "\(actorFragment) \(threadFragment)"
     }
 
@@ -111,16 +111,16 @@ nonisolated enum GitHubPullRequestDetailQuery {
     static func detailRequest(_ reference: PullRequestReference, pageSize: Int = pageSize) -> GitHubGraphQLRequest {
         GitHubGraphQLRequest(
             query: detailQuery(pageSize: pageSize),
-            variables: variables(reference, cursors: ["timelineAfter": nil, "threadsAfter": nil])
+            variables: variables(reference, cursors: ["timelineBefore": nil, "threadsBefore": nil])
         )
     }
 
-    static func timelinePageRequest(_ reference: PullRequestReference, after cursor: String, pageSize: Int = pageSize) -> GitHubGraphQLRequest {
-        GitHubGraphQLRequest(query: timelinePageQuery(pageSize: pageSize), variables: variables(reference, cursors: ["timelineAfter": cursor]))
+    static func timelinePageRequest(_ reference: PullRequestReference, before cursor: String, pageSize: Int = pageSize) -> GitHubGraphQLRequest {
+        GitHubGraphQLRequest(query: timelinePageQuery(pageSize: pageSize), variables: variables(reference, cursors: ["timelineBefore": cursor]))
     }
 
-    static func threadsPageRequest(_ reference: PullRequestReference, after cursor: String, pageSize: Int = pageSize) -> GitHubGraphQLRequest {
-        GitHubGraphQLRequest(query: threadsPageQuery(pageSize: pageSize), variables: variables(reference, cursors: ["threadsAfter": cursor]))
+    static func threadsPageRequest(_ reference: PullRequestReference, before cursor: String, pageSize: Int = pageSize) -> GitHubGraphQLRequest {
+        GitHubGraphQLRequest(query: threadsPageQuery(pageSize: pageSize), variables: variables(reference, cursors: ["threadsBefore": cursor]))
     }
 
     /// A pull request as fetched: the detail plus what writes need that the
@@ -141,25 +141,25 @@ nonisolated enum GitHubPullRequestDetailQuery {
         var timeline = pullRequest.timelineItems?.nodes ?? []
         var timelinePage = pullRequest.timelineItems?.pageInfo
         var pages = 1
-        while let cursor = timelinePage?.nextCursor, pages < maxPages {
-            let page = try await GitHubGraphQL.send(timelinePageRequest(reference, after: cursor, pageSize: pageSize), decoding: Response.self, run: run)
+        while let cursor = timelinePage?.previousCursor, pages < maxPages {
+            let page = try await GitHubGraphQL.send(timelinePageRequest(reference, before: cursor, pageSize: pageSize), decoding: Response.self, run: run)
             let connection = page.data?.repository?.pullRequest?.timelineItems
-            timeline += connection?.nodes ?? []
+            timeline = (connection?.nodes ?? []) + timeline
             timelinePage = connection?.pageInfo
             pages += 1
         }
         var threads = pullRequest.reviewThreads?.nodes ?? []
         var threadsPage = pullRequest.reviewThreads?.pageInfo
         pages = 1
-        while let cursor = threadsPage?.nextCursor, pages < maxPages {
-            let page = try await GitHubGraphQL.send(threadsPageRequest(reference, after: cursor, pageSize: pageSize), decoding: Response.self, run: run)
+        while let cursor = threadsPage?.previousCursor, pages < maxPages {
+            let page = try await GitHubGraphQL.send(threadsPageRequest(reference, before: cursor, pageSize: pageSize), decoding: Response.self, run: run)
             let connection = page.data?.repository?.pullRequest?.reviewThreads
-            threads += connection?.nodes ?? []
+            threads = (connection?.nodes ?? []) + threads
             threadsPage = connection?.pageInfo
             pages += 1
         }
-        pullRequest.timelineItems = Page(pageInfo: nil, nodes: timeline)
-        pullRequest.reviewThreads = Page(pageInfo: nil, nodes: threads)
+        pullRequest.timelineItems = Page(pageInfo: timelinePage, nodes: timeline)
+        pullRequest.reviewThreads = Page(pageInfo: threadsPage, nodes: threads)
         return try assemble(first, pullRequest: pullRequest, reference: reference)
     }
 
@@ -178,10 +178,13 @@ nonisolated enum GitHubPullRequestDetailQuery {
 
 nonisolated extension GitHubPullRequestDetailQuery {
     struct PageInfo: Decodable, Sendable {
-        let hasNextPage: Bool?
-        let endCursor: String?
+        var hasNextPage: Bool?
+        var endCursor: String?
+        var hasPreviousPage: Bool?
+        var startCursor: String?
 
         var nextCursor: String? { hasNextPage == true ? endCursor : nil }
+        var previousCursor: String? { hasPreviousPage == true ? startCursor : nil }
     }
 
     struct Page<Node: Decodable & Sendable>: Decodable, Sendable {
@@ -476,7 +479,9 @@ nonisolated extension GitHubPullRequestDetailQuery {
                 canEditAssignees: node.viewerCanAssign ?? canTriage
             ),
             timeline: timeline(node.timelineItems?.present ?? [], threadIDsByReview: threadReviewIDs),
-            threads: threads.map(\.thread)
+            threads: threads.map(\.thread),
+            isTimelineTruncated: node.timelineItems?.pageInfo?.hasPreviousPage == true,
+            areThreadsTruncated: node.reviewThreads?.pageInfo?.hasPreviousPage == true
         )
         return Fetched(detail: detail, teamIDs: teamIDs)
     }

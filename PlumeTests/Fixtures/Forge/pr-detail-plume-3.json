@@ -86,6 +86,9 @@
                     "diffHunk" : "@@ -60,15 +60,15 @@ Do not poll. Completion notifications arrive on their own. Use the wait to write\n ## 3. Merge to a release branch\n \n ```\n-git checkout -b ryanm/release-<version> main\n-git merge --no-ff ryanm/<slug>     # smallest package first, largest last\n+git checkout -b <prefix>/release-<version> main\n+git merge --no-ff <prefix>/<slug>     # smallest package first, largest last\n ```\n \n-If an agent used the auto-generated `worktree-agent-*` branch instead of creating `ryanm/<slug>`, merge that branch by name; the worktree list shows which is which. A trivial conflict you resolve yourself. A non-trivial one goes to a Sonnet agent with both sides and the two package summaries. Build after the last merge before moving on.\n+If an agent used the auto-generated `worktree-agent-*` branch instead of creating `<prefix>/<slug>`, merge that branch by name; the worktree list shows which is which. A trivial conflict you resolve yourself. A non-trivial one goes to a Sonnet agent with both sides and the two package summaries. Build after the last merge before moving on.\n \n-Then run the cross-cutting packages (step 1). **An `isolation: \"worktree\"` agent forks from `origin/main`, not from your current branch** — in the 0.13.0 run that was a commit dozens behind local `main`, since nothing had been pushed, so tell it to start with `git checkout -B ryanm/<slug> ryanm/release-<version>` before editing (a plain `git checkout ryanm/release-<version>` fails because the primary checkout already has that branch out), or its annotations land on stale files and every shared file conflicts. Merge it the same way.\n+Then run the cross-cutting packages (step 1). **An `isolation: \"worktree\"` agent forks from `origin/main`, not from your current branch** — in the 0.13.0 run that was a commit dozens behind local `main`, since nothing had been pushed, so tell it to start with `git checkout -B <prefix>/<slug> <prefix>/release-<version>` before editing (a plain `git checkout <prefix>/release-<version>` fails because the primary checkout already has that branch out), or its annotations land on stale files and every shared file conflicts. Merge it the same way.\n \n-Move every shipped issue to Done through the `roadmap` skill.\n+Leave shipped issues open. They move to Done through the `roadmap` skill only after the user reviews the shipped behavior; a green build and a merge are not that review.",
                     "id" : "PRRC_kwDOUTJT9s739OXF",
                     "isMinimized" : false,
+                    "originalCommit" : {
+                      "oid" : "088cb4c5846929f192158f042c72706786cd2990"
+                    },
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOUTJT9s8AAAABQPgiTA"
                     },
@@ -101,6 +104,7 @@
               "isResolved" : true,
               "line" : null,
               "originalLine" : 71,
+              "originalStartLine" : null,
               "path" : ".claude/skills/release-cycle/SKILL.md",
               "startLine" : null,
               "viewerCanReply" : true,
@@ -123,6 +127,9 @@
                     "diffHunk" : "@@ -109,11 +109,11 @@ Only after the user approves. Follow `docs/releasing.md`; do not duplicate it he\n - Tell the user the draft is ready for review, and wait. They edit the section and remove `Draft: ` from the heading to approve it. Then confirm the top heading is exactly `## <version> (<build>)`, and commit `CHANGELOG.md` on its own.\n - Merge the release branch into `main` (`--no-ff`).\n - Delegate the Release build and tests to Sonnet, telling it **not** to install — `xcodebuild -configuration Release clean build`, then `PlumeTests`, then verify the built bundle in `BUILT_PRODUCTS_DIR` (PlistBuddy, codesign, otool) rather than the installed one.\n-- **Check every commit is signed before anything is pushed:** `git log --format='%G? %h %s' <last-tag>..main | grep -v '^G'` must print nothing. Agents fall back to `--no-gpg-sign` when 1Password locks mid-run, and re-signing after the fact means rewriting every later commit and force-pushing the tag. Re-sign the offenders on the release branch before merging it (`git rebase --force-rebase --rebase-merges main` recreates and signs everything; resolve replayed conflicts by taking the file from the original merge commit, and confirm with `git diff <old-tip> HEAD --quiet` that the tree is unchanged).\n+- **Check every commit is signed before anything is pushed:** `git log --format='%G? %h %s' <last-tag>..main | grep -v '^G'` must print nothing. Agents fall back to `--no-gpg-sign` when the signing agent locks mid-run, and re-signing after the fact means rewriting every later commit and force-pushing the tag. Re-sign the offenders on the release branch before merging it (`git rebase --force-rebase --rebase-merges main` recreates and signs everything; resolve replayed conflicts by taking the file from the original merge commit, and confirm with `git diff <old-tip> HEAD --quiet` that the tree is unchanged).",
                     "id" : "PRRC_kwDOUTJT9s739SgD",
                     "isMinimized" : false,
+                    "originalCommit" : {
+                      "oid" : "088cb4c5846929f192158f042c72706786cd2990"
+                    },
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOUTJT9s8AAAABQPgiTA"
                     },
@@ -138,6 +145,7 @@
               "isResolved" : true,
               "line" : null,
               "originalLine" : 112,
+              "originalStartLine" : null,
               "path" : ".claude/skills/release-cycle/SKILL.md",
               "startLine" : null,
               "viewerCanReply" : true,
@@ -160,6 +168,9 @@
                     "diffHunk" : "@@ -123,8 +123,8 @@ Only after the user approves. Follow `docs/releasing.md`; do not duplicate it he\n \n - **Tell every agent to run its verification in the foreground.** Three agents in the 0.3.3 run handed a build or test to a background watcher and ended their turn waiting for a notification that never came — one of them left finished work uncommitted. They resume fine with a message saying to poll in the foreground instead, but it costs a round trip each time. Say it in the prompt.\n \n-- **A failed push is not a failed commit.** `git push` signs with the SSH agent, so a locked 1Password fails with `sign_and_send_pubkey: signing failed` and `Permission denied (publickey)`. There is no `--no-gpg-sign` equivalent — the only fix is unlocking, so ask. This is unrelated to the commit-signing fallback in CLAUDE.md, and the commits themselves may all be signed while the push still fails.\n+- **A failed push is not a failed commit.** If your SSH key lives in a password manager's agent, `git push` signs through it, so a locked agent fails with `sign_and_send_pubkey: signing failed` and `Permission denied (publickey)`. There is no `--no-gpg-sign` equivalent — the only fix is unlocking, so ask. This is unrelated to the commit-signing fallback in CLAUDE.md, and the commits themselves may all be signed while the push still fails.\n - A schema change meets the installed store for the first time on the first launch after updating. Watch the log for a `Plume.store.<timestamp>.bak` move.\n-- Roadmap edits: only the coordinator writes to Linear. An issue is Done when its work is on the release branch, not when an agent's turn ends.\n+- Roadmap edits: only the coordinator writes to Linear. An issue is Done when the user has reviewed its shipped behavior, not when an agent's turn ends or its work merges.",
                     "id" : "PRRC_kwDOUTJT9s739Xx2",
                     "isMinimized" : false,
+                    "originalCommit" : {
+                      "oid" : "088cb4c5846929f192158f042c72706786cd2990"
+                    },
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOUTJT9s8AAAABQPgiTA"
                     },
@@ -175,6 +186,7 @@
               "isResolved" : true,
               "line" : null,
               "originalLine" : 128,
+              "originalStartLine" : null,
               "path" : ".claude/skills/release-cycle/SKILL.md",
               "startLine" : null,
               "viewerCanReply" : true,
@@ -197,6 +209,9 @@
                     "diffHunk" : "@@ -1,6 +1,6 @@\n # Releasing\n \n-Plume ships two ways. A **local install** on the machine that builds it — no archive, no DMG — which is how Ryan installs it on his own Macs, and is what most of this document covers. And a **shared build** for other people, packaged as a DMG and attached to a GitHub release; that path is at the end, and `scripts/package-release.sh` runs it.\n+Plume ships two ways. A **local install** on the machine that builds it — no archive, no DMG — which is how the maintainer installs it, and is what most of this document covers. And a **shared build** for other people, packaged as a DMG and attached to a GitHub release; that path is at the end, and `scripts/package-release.sh` runs it.",
                     "id" : "PRRC_kwDOUTJT9s739bOW",
                     "isMinimized" : false,
+                    "originalCommit" : {
+                      "oid" : "088cb4c5846929f192158f042c72706786cd2990"
+                    },
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOUTJT9s8AAAABQPgiTA"
                     },
@@ -212,6 +227,7 @@
               "isResolved" : true,
               "line" : null,
               "originalLine" : 3,
+              "originalStartLine" : null,
               "path" : "docs/releasing.md",
               "startLine" : null,
               "viewerCanReply" : true,
@@ -234,6 +250,9 @@
                     "diffHunk" : "@@ -127,7 +127,7 @@ Tag the commit that carries the version bump, so the tag and `CFBundleShortVersi\n git branch --contains v0.1.0 | grep -qx '\\* main\\|  main' || echo \"NOT on main\"\n ```\n \n-Check every commit is signed before pushing. Agents fall back to `--no-gpg-sign` when 1Password locks mid-run, and re-signing afterwards means rewriting history the tag already points into:\n+Check every commit is signed before pushing. Agents fall back to `--no-gpg-sign` when the signing agent locks mid-run, and re-signing afterwards means rewriting history the tag already points into:",
                     "id" : "PRRC_kwDOUTJT9s739cvA",
                     "isMinimized" : false,
+                    "originalCommit" : {
+                      "oid" : "088cb4c5846929f192158f042c72706786cd2990"
+                    },
                     "pullRequestReview" : {
                       "id" : "PRR_kwDOUTJT9s8AAAABQPgiTA"
                     },
@@ -249,6 +268,7 @@
               "isResolved" : true,
               "line" : null,
               "originalLine" : 130,
+              "originalStartLine" : null,
               "path" : "docs/releasing.md",
               "startLine" : null,
               "viewerCanReply" : true,
@@ -257,8 +277,8 @@
             }
           ],
           "pageInfo" : {
-            "endCursor" : "Y3Vyc29yOnYyOpK0MjAyNi0xMC0wMVQyMDoyMTo0NFrOqB9oLA==",
-            "hasNextPage" : false
+            "hasPreviousPage" : false,
+            "startCursor" : "Y3Vyc29yOnYyOpK0MjAyNi0xMC0wMVQyMDoxNTo0OVrOqB7R2A=="
           }
         },
         "state" : "MERGED",
@@ -387,8 +407,8 @@
             }
           ],
           "pageInfo" : {
-            "endCursor" : "Y3Vyc29yOnYyOpPPAAABoPk8PjABqzMyMjg4MTAzOTk4",
-            "hasNextPage" : false
+            "hasPreviousPage" : false,
+            "startCursor" : "Y3Vyc29yOnYyOpPPAAABoPjthdgBqzMyMjgyMTIwMjg4"
           }
         },
         "title" : "Prepare docs for outside contributors",
