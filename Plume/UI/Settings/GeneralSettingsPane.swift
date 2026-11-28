@@ -4,6 +4,9 @@ import SwiftUI
 struct GeneralSettingsPane: View {
     @State private var settings = AppSettings.shared
     @State private var fullDiskAccessGranted = FullDiskAccess.isGranted
+    @State private var appleIntelligenceTurnedOff = TaskTitleSummarizer.shared.isModelTurnedOff
+
+    private static let taskTitlesCaption = "Uses Apple Intelligence securely on this Mac"
 
     var body: some View {
         Form {
@@ -29,19 +32,19 @@ struct GeneralSettingsPane: View {
             }
 
             Section {
-                Toggle("Summarize the title of a task with several chats", isOn: $settings.summarizesTaskTitles)
-                    .plumeID(
-                        AccessibilityID.settingsSummarizeTaskTitlesToggle,
-                        value: settings.summarizesTaskTitles ? "on" : "off",
-                        invoke: { settings.summarizesTaskTitles.toggle() }
-                    )
+                Toggle(isOn: $settings.summarizesTaskTitles) {
+                    Text("Summarize the title of a task with several chats")
+                    Text(Self.taskTitlesCaption)
+                        .plumeID(AccessibilityID.settingsTaskTitlesCaption, value: Self.taskTitlesCaption)
+                }
+                .plumeID(
+                    AccessibilityID.settingsSummarizeTaskTitlesToggle,
+                    value: settings.summarizesTaskTitles ? "on" : "off",
+                    invoke: { settings.summarizesTaskTitles.toggle() }
+                )
+                .disabled(appleIntelligenceTurnedOff)
             } header: {
                 Text("Task titles")
-            } footer: {
-                Text(taskTitlesFooter)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .plumeID(AccessibilityID.settingsTaskTitlesFooter, value: taskTitlesFooter)
             }
 
             Section {
@@ -78,18 +81,12 @@ struct GeneralSettingsPane: View {
         .formStyle(.grouped)
         .onAppear {
             fullDiskAccessGranted = FullDiskAccess.isGranted
+            appleIntelligenceTurnedOff = TaskTitleSummarizer.shared.isModelTurnedOff
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             fullDiskAccessGranted = FullDiskAccess.isGranted
+            appleIntelligenceTurnedOff = TaskTitleSummarizer.shared.isModelTurnedOff
         }
-    }
-
-    private var taskTitlesFooter: String {
-        let fallback = "the chat you used last names the task."
-        guard TaskTitleSummarizer.shared.isModelAvailable else {
-            return "Apple Intelligence isn't available on this Mac, so \(fallback)"
-        }
-        return "Uses Apple Intelligence on this Mac. Off, \(fallback)"
     }
 
     @ViewBuilder

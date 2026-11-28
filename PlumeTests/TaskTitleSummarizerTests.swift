@@ -1,11 +1,13 @@
 import Testing
 import Foundation
+import FoundationModels
 import SwiftData
 @testable import Plume
 
 @MainActor
 private final class FakeTitleModel: TaskTitleModel {
     var isAvailable = true
+    var isTurnedOff = false
     var reply: Result<String, Error> = .success("Shared work")
     private(set) var calls: [[String]] = []
 
@@ -246,6 +248,13 @@ struct TaskTitleSummarizerTests {
     ] as [(String, String?)])
     func aReplyIsCleanedToOneLine(reply: String, expected: String?) {
         #expect(TaskTitleSummarizer.cleaned(reply) == expected)
+    }
+
+    @Test func onlyAppleIntelligenceTurnedOffCountsAsTurnedOff() {
+        #expect(OnDeviceTaskTitleModel.isTurnedOff(.unavailable(.appleIntelligenceNotEnabled)))
+        #expect(!OnDeviceTaskTitleModel.isTurnedOff(.unavailable(.deviceNotEligible)))
+        #expect(!OnDeviceTaskTitleModel.isTurnedOff(.unavailable(.modelNotReady)))
+        #expect(!OnDeviceTaskTitleModel.isTurnedOff(.available))
     }
 
     @Test func aLongReplyIsTruncated() throws {

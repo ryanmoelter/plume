@@ -4,6 +4,9 @@ import Observation
 
 protocol TaskTitleModel {
     var isAvailable: Bool { get }
+    /// Whether the user turned Apple Intelligence off, as opposed to a Mac
+    /// that can't run it or a model still downloading.
+    var isTurnedOff: Bool { get }
     func summarize(chatTitles: [String]) async throws -> String
 }
 
@@ -16,6 +19,12 @@ struct OnDeviceTaskTitleModel: TaskTitleModel {
         """
 
     var isAvailable: Bool { SystemLanguageModel.default.isAvailable }
+
+    var isTurnedOff: Bool { Self.isTurnedOff(SystemLanguageModel.default.availability) }
+
+    static func isTurnedOff(_ availability: SystemLanguageModel.Availability) -> Bool {
+        availability == .unavailable(.appleIntelligenceNotEnabled)
+    }
 
     func summarize(chatTitles: [String]) async throws -> String {
         let session = LanguageModelSession(instructions: Self.instructions)
@@ -76,7 +85,7 @@ final class TaskTitleSummarizer {
         self.now = now
     }
 
-    var isModelAvailable: Bool { model.isAvailable }
+    var isModelTurnedOff: Bool { model.isTurnedOff }
 
     /// The summary for these chat titles, or nil while there is none yet, or
     /// when summarizing is off, the model is unavailable, or fewer than two
