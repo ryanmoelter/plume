@@ -410,9 +410,13 @@ nonisolated enum ReviewDocument {
                 gaps = DiffContextExpander.gaps(of: body.hunks, newLineCount: newLines.count)
                 let effective = ReviewDocument.expansions(expansions, revealing: anchors, in: gaps)
                 if !effective.isEmpty {
+                    let original = gaps.compactMap { $0 }
                     let expanded = DiffContextExpander.expand(body.hunks, newLines: newLines, expansions: effective)
                     (hunks, gaps) = (expanded.hunks, expanded.gaps)
-                    lineSpans = Self.spans(of: hunks, from: body, contextSpans: contextSpans, language: (path as NSString).pathExtension)
+                    lineSpans = Self.spans(
+                        of: hunks, from: body, contextSpans: contextSpans, language: (path as NSString).pathExtension,
+                        highlightedByModel: { ReviewDocument.isShown($0, by: expansions, in: original) }
+                    )
                     if !body.wraps {
                         for hunk in hunks {
                             for line in hunk.lines where line.kind == .context {
@@ -485,14 +489,17 @@ nonisolated enum ReviewDocument {
         }
 
         /// Spans for expanded hunks. A diff line keeps the ones its load
-        /// computed; a context line takes the model's, or is highlighted here.
+        /// computed, and a context line takes the model's. A line the model's
+        /// own expansion shows stays plain until those land, so only the few
+        /// lines a thread reveals are highlighted here, on the main actor.
         /// The diff's lines appear in the expanded hunks in their order, so
         /// one pass pairs them up.
         private static func spans(
             of hunks: [DiffHunk],
             from body: ReviewTextBody,
             contextSpans: [Int: [CodeSyntax.Span]],
-            language: String
+            language: String,
+            highlightedByModel: (Int) -> Bool
         ) -> [[[CodeSyntax.Span]]] {
             var hunk = 0
             var line = 0
@@ -511,9 +518,18 @@ nonisolated enum ReviewDocument {
                         return spans
                     }
                     guard let number = diffLine.newNumber else { return [] }
-                    return contextSpans[number] ?? ReviewDocument.spans(for: diffLine.text, language: language)
+                    if let spans = contextSpans[number] { return spans }
+                    return highlightedByModel(number) ? [] : ReviewDocument.spans(for: diffLine.text, language: language)
                 }
             }
+        }
+    }
+
+    /// Whether `expansions` shows new line `number` of one of `gaps`.
+    static func isShown(_ number: Int, by expansions: [Int: DiffContextExpander.Expansion], in gaps: [DiffContextExpander.Gap]) -> Bool {
+        gaps.contains { gap in
+            guard gap.new.contains(number), let expansion = expansions[gap.index] else { return false }
+            return number < gap.new.lowerBound + expansion.fromTop || number >= gap.new.upperBound - expansion.fromBottom
         }
     }
 }

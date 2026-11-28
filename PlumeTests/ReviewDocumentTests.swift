@@ -196,6 +196,13 @@ struct ReviewDocumentTests {
         #expect(open.uncommentableRows.isEmpty)
     }
 
+    @Test func onlyTheModelsExpansionCountsAsHighlightedByTheModel() {
+        let gap = DiffContextExpander.Gap(index: 1, old: 10..<30, new: 10..<30)
+        let expansions = [1: DiffContextExpander.Expansion(fromTop: 2, fromBottom: 3)]
+        let shown = (5..<35).filter { ReviewDocument.isShown($0, by: expansions, in: [gap]) }
+        #expect(shown == [10, 11, 27, 28, 29])
+    }
+
     @Test func aFileWithoutItsNewSideKeepsPlainHunkHeaders() {
         let segment = Self.segment("a", lines: ["one"])
         #expect(!segment.rows.contains { if case .expander = $0.kind { true } else { false } })
