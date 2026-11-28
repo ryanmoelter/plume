@@ -1,7 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The review's diff: every changed file in one scrolling document.
+/// The review's diff: every changed file in one scrolling document. A host
+/// embeds it with a model from `ReviewStore`, for the working tree or any
+/// fixed range.
 struct ReviewDocumentView: NSViewRepresentable {
     let model: ReviewModel
 
@@ -38,6 +40,8 @@ final class ReviewDocumentBridge {
     private(set) var controller: ReviewDocumentController!
     private var cache: [String: Cached] = [:]
     private var isActive = false
+    private var layout: ReviewDiffLayout?
+    private var threadRevisions: [String: Int] = [:]
 
     private struct Cached {
         let key: Key
@@ -48,7 +52,11 @@ final class ReviewDocumentBridge {
         let file: DiffFileSummary
         let collapsed: Bool
         let state: State
+        let layout: ReviewDiffLayout
         let comments: [Anchor]
+        let threads: [ReviewInlineThread]
+        let expansions: [Int: DiffContextExpander.Expansion]
+        let contextLines: Int
     }
 
     private enum State: Equatable {
@@ -84,18 +92,29 @@ final class ReviewDocumentBridge {
             topFileChanged: { model.noteTopFile($0) },
             toggleCollapsed: { model.toggleCollapsed($0) },
             loadAnyway: { model.loadContent(for: $0, liftingCap: true) },
-            comment: { path, lines, extending in
+            comment: { path, lines, side, extending in
                 if extending, let previous = model.comments.last, previous.path == path, previous.body.isEmpty {
                     model.deleteComment(previous.id)
                 }
-                model.addComment(path: path, lines: lines)
+                model.addComment(path: path, lines: lines, side: side)
             },
             commentRoot: { [weak controller] id in
                 guard let comment = model.comments.first(where: { $0.id == id }) else { return nil }
-                return AnyView(ReviewCommentRow(model: model, comment: comment) { height in
+                return AnyView(ReviewMeasuredRow {
+                    ReviewCommentEditor(model: model, comment: comment)
+                } onHeight: { height in
                     controller?.setCommentHeight(height, for: id)
                 })
             },
+            threadRoot: { [weak controller] id in
+                guard let content = model.threadContent else { return nil }
+                return AnyView(ReviewMeasuredRow {
+                    content(id).plumeID(AccessibilityID.reviewThread, label: id)
+                } onHeight: { height in
+                    controller?.setThreadHeight(height, for: id)
+                })
+            },
+            expand: { model.expand($0, gap: $1, $2) },
             moveFile: { model.selectFile(offset: $0) }
         )
         isActive = true
@@ -116,43 +135,63 @@ final class ReviewDocumentBridge {
     }
 
     private func apply() {
+        let layout = AppSettings.shared.reviewDiffLayout
         let comments = Dictionary(grouping: model.comments, by: \.path)
+        let threads = model.threadContent == nil ? [:] : Dictionary(grouping: model.inlineThreads, by: \.path)
         let collapsed = model.collapsedPaths
         let contents = model.contents
+        let expansions = model.expansions
+        let contextSpans = model.contextSpans
         var segments: [ReviewDocumentSegment] = []
         segments.reserveCapacity(model.files.count)
         var next: [String: Cached] = [:]
         for file in model.files {
             let drafts = comments[file.path] ?? []
+            let fileThreads = threads[file.path] ?? []
+            let spans = contextSpans[file.path] ?? [:]
             let key = Key(
                 file: file,
                 collapsed: collapsed.contains(file.path),
                 state: State(contents[file.path]),
-                comments: drafts.map { Anchor(id: $0.id, side: $0.side, lines: $0.lines) }
+                layout: layout,
+                comments: drafts.map { Anchor(id: $0.id, side: $0.side, lines: $0.lines) },
+                threads: fileThreads,
+                expansions: expansions[file.path] ?? [:],
+                contextLines: spans.count
             )
             let cached = cache[file.path].flatMap { $0.key == key ? $0 : nil } ?? Cached(
                 key: key,
-                segment: ReviewDocument.segment(file: file, state: contents[file.path], collapsed: key.collapsed, comments: drafts)
+                segment: ReviewDocument.segment(
+                    file: file, state: contents[file.path], collapsed: key.collapsed, comments: drafts,
+                    threads: fileThreads, layout: layout, expansions: key.expansions, contextSpans: spans
+                )
             )
             next[file.path] = cached
             segments.append(cached.segment)
         }
         cache = next
-        controller.setSegments(segments)
+        let relayout = self.layout != nil && self.layout != layout
+        self.layout = layout
+        controller.setSegments(segments, relayout: relayout)
+        let revisions = model.threadHeightRevisions
+        for (id, revision) in revisions where threadRevisions[id] != revision {
+            controller.reloadThread(id)
+        }
+        threadRevisions = revisions
         if let request = model.revealRequest {
             controller.reveal(request.path) { [weak model] in model?.consumeReveal(request) }
         }
     }
 }
 
-/// A draft in the document, top-aligned in its row, reporting its height.
-private struct ReviewCommentRow: View {
-    let model: ReviewModel
-    let comment: ReviewComment
+/// A draft or thread in the document, top-aligned in its row, reporting its
+/// height.
+private struct ReviewMeasuredRow<Content: View>: View {
+    @ViewBuilder let content: Content
     let onHeight: (CGFloat) -> Void
 
     var body: some View {
-        ReviewCommentEditor(model: model, comment: comment)
+        content
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 Task { onHeight(height) }

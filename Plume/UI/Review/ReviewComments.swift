@@ -1,8 +1,11 @@
+import AppKit
+import CryptoKit
 import Foundation
+import os
 import SwiftUI
 
-/// A local note on some lines of a review, sent to the agent in a batch.
-nonisolated struct ReviewComment: Identifiable, Equatable, Sendable {
+/// A local note on some lines of a review, sent on in a batch.
+nonisolated struct ReviewComment: Identifiable, Equatable, Sendable, Codable {
     typealias Side = DiffSide
 
     let id: UUID
@@ -27,32 +30,44 @@ nonisolated struct ReviewComment: Identifiable, Equatable, Sendable {
     /// old side.
     init?(path: String, lines: [DiffLine], body: String = "") {
         guard !lines.isEmpty else { return nil }
-        let newNumbers = lines.compactMap(\.newNumber)
-        let numbers = newNumbers.isEmpty ? lines.compactMap(\.oldNumber) : newNumbers
+        let side: Side = lines.contains { $0.newNumber != nil } ? .new : .old
+        self.init(path: path, lines: lines, side: side, body: body)
+    }
+
+    /// Anchors on `side`, numbered by the lines' numbers there. Nil when no
+    /// line has one.
+    init?(path: String, lines: [DiffLine], side: Side, body: String = "") {
+        let numbers = lines.compactMap { side == .new ? $0.newNumber : $0.oldNumber }
         guard let first = numbers.min(), let last = numbers.max() else { return nil }
-        self.init(
-            path: path,
-            side: newNumbers.isEmpty ? .old : .new,
-            lines: first...last,
-            quote: lines.map(\.text),
-            body: body
-        )
+        self.init(path: path, side: side, lines: first...last, quote: lines.map(\.text), body: body)
     }
 
     /// Whether `line` is the last one the comment covers, where it shows.
     func endsAt(_ line: DiffLine) -> Bool {
-        isOnSide(line, at: lines.upperBound)
+        ReviewAnchor(self).matches(line, lines.upperBound)
     }
 
     func startsAt(_ line: DiffLine) -> Bool {
-        isOnSide(line, at: lines.lowerBound)
+        ReviewAnchor(self).matches(line, lines.lowerBound)
     }
+}
 
-    private func isOnSide(_ line: DiffLine, at number: Int) -> Bool {
-        switch side {
-        case .new: line.newNumber == number
-        case .old: line.newNumber == nil && line.oldNumber == number
-        }
+/// A review thread from elsewhere, placed after the line it ends at. The
+/// host draws it; the document only places and sizes it.
+nonisolated struct ReviewInlineThread: Identifiable, Hashable, Sendable {
+    let id: String
+    let path: String
+    let side: DiffSide
+    let line: Int
+    /// The first line of a thread on a range.
+    let startLine: Int?
+
+    init(id: String, path: String, side: DiffSide, line: Int, startLine: Int? = nil) {
+        self.id = id
+        self.path = path
+        self.side = side
+        self.line = line
+        self.startLine = startLine
     }
 }
 
@@ -92,6 +107,78 @@ nonisolated enum ReviewCommentBatch {
     private static func clipped(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         return trimmed.count > maxQuotedLineLength ? String(trimmed.prefix(maxQuotedLineLength)) + "…" : trimmed
+    }
+}
+
+/// Drafts on disk, one JSON file per review key, so they outlive a restart.
+/// Reads and writes run on a serial queue; a burst of edits writes once.
+nonisolated final class ReviewDraftStore: Sendable {
+    /// The test host has no bundle ID, so `AppPaths` would point at the
+    /// installed app's folder; tests get a scratch one.
+    @MainActor static let shared = ReviewDraftStore(directory: NSClassFromString("XCTestCase") == nil
+        ? AppPaths.applicationSupport.appending(path: "review-drafts")
+        : FileManager.default.temporaryDirectory.appending(path: "review-drafts-\(UUID().uuidString)"))
+
+    let directory: URL
+    private let writeDelay: Duration
+    private let queue = DispatchQueue(label: "ReviewDraftStore", qos: .utility)
+    private let pending = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
+
+    init(directory: URL, writeDelay: Duration = .milliseconds(400)) {
+        self.directory = directory
+        self.writeDelay = writeDelay
+    }
+
+    nonisolated func file(forKey key: String) -> URL {
+        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory.appending(path: "\(digest.prefix(32)).json")
+    }
+
+    nonisolated func load(key: String) async -> [ReviewComment] {
+        let url = file(forKey: key)
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                let comments = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([ReviewComment].self, from: $0) }
+                continuation.resume(returning: comments ?? [])
+            }
+        }
+    }
+
+    nonisolated func save(_ comments: [ReviewComment], key: String) {
+        let url = file(forKey: key)
+        let directory = directory
+        let delay = writeDelay
+        let queue = queue
+        let task = Task.detached(priority: .utility) {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                queue.async {
+                    Self.write(comments, to: url, in: directory)
+                    continuation.resume()
+                }
+            }
+        }
+        pending.withLock { tasks in
+            tasks[key]?.cancel()
+            tasks[key] = task
+        }
+    }
+
+    /// Waits for every write scheduled so far.
+    nonisolated func flush() async {
+        let tasks = pending.withLock { Array($0.values) }
+        for task in tasks { await task.value }
+    }
+
+    private nonisolated static func write(_ comments: [ReviewComment], to url: URL, in directory: URL) {
+        if comments.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(comments) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 }
 
@@ -153,8 +240,71 @@ enum ReviewCommentDelivery {
     }
 }
 
-/// The header's comment count, and sending them.
-struct ReviewCommentBar: View, ThemedView {
+/// Where a host sends the written drafts: one button in the comment bar.
+/// `deliver` owns clearing what it sent, through `ReviewModel.markDelivered`
+/// or `clearComments`.
+struct ReviewCommentSink {
+    let title: String
+    var help = "Send every comment"
+    /// Why the drafts can't go yet, or nil when they can.
+    var unavailableReason: @MainActor ([ReviewComment]) -> String? = { written in
+        written.isEmpty ? "Write a comment first" : nil
+    }
+    let deliver: @MainActor (ReviewModel, [ReviewComment]) -> Void
+}
+
+/// The header's comment count, then the host's action on them.
+struct ReviewCommentBar<Action: View>: View, ThemedView {
+    @Environment(\.theme) var theme
+    let model: ReviewModel
+    @ViewBuilder let action: () -> Action
+
+    var body: some View {
+        let written = model.writtenComments.count
+        HStack(spacing: 6) {
+            if !model.comments.isEmpty {
+                Text(written == 1 ? "1 comment" : "\(written) comments")
+                    .font(typography.caption.font)
+                    .emphasis(.secondary)
+                    .plumeID(AccessibilityID.reviewCommentCount, value: "\(written)")
+            }
+            action()
+        }
+    }
+}
+
+extension ReviewCommentBar where Action == ReviewCommentSinkButton {
+    init(model: ReviewModel, sink: ReviewCommentSink) {
+        self.init(model: model) { ReviewCommentSinkButton(model: model, sink: sink) }
+    }
+}
+
+extension ReviewCommentBar where Action == AgentCommentAction {
+    /// Sends to the task's agent.
+    init(task: WorkTask, model: ReviewModel) {
+        self.init(model: model) { AgentCommentAction(task: task, model: model) }
+    }
+}
+
+struct ReviewCommentSinkButton: View {
+    let model: ReviewModel
+    let sink: ReviewCommentSink
+
+    var body: some View {
+        let written = model.writtenComments
+        let reason = sink.unavailableReason(written)
+        if !model.comments.isEmpty {
+            Button(sink.title) { sink.deliver(model, written) }
+                .controlSize(.small)
+                .disabled(reason != nil)
+                .help(reason ?? sink.help)
+                .plumeID(AccessibilityID.reviewCommentSendButton, value: reason, invoke: { sink.deliver(model, written) })
+        }
+    }
+}
+
+/// Sending to the task's agent, and the batch while the agent queues it.
+struct AgentCommentAction: View, ThemedView {
     @Environment(\.theme) var theme
     let task: WorkTask
     let model: ReviewModel
@@ -163,12 +313,6 @@ struct ReviewCommentBar: View, ThemedView {
         let written = model.writtenComments.count
         let queued = model.queuedBatch.flatMap { ReviewCommentDelivery.queuedIndex(of: $0, in: task) } != nil
         HStack(spacing: 6) {
-            if !model.comments.isEmpty {
-                Text(written == 1 ? "1 comment" : "\(written) comments")
-                    .font(typography.caption.font)
-                    .emphasis(.secondary)
-                    .plumeID(AccessibilityID.reviewCommentCount, value: "\(written)")
-            }
             if queued {
                 Text("Queued")
                     .font(typography.caption.font)
@@ -207,21 +351,32 @@ struct ReviewCommentBar: View, ThemedView {
     }
 }
 
-/// A draft below the line it ends at.
+/// A draft below the line it ends at: an editor while it is open, else a
+/// card marked Pending.
 struct ReviewCommentEditor: View, ThemedView {
     @Environment(\.theme) var theme
     let model: ReviewModel
     let comment: ReviewComment
 
-    @FocusState private var isEditing: Bool
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("Pending")
+                    .font(typography.caption.font.weight(.semibold))
+                    .foregroundStyle(colors.attention)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(colors.attention.opacity(0.15), in: .capsule)
                 Text(label)
                     .font(typography.caption.font)
                     .emphasis(.subtle)
                 Spacer()
+                if !model.isEditing(comment.id) {
+                    Button("Edit") { model.beginEditing(comment.id) }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .plumeID(AccessibilityID.reviewCommentEditButton, label: label, invoke: { model.beginEditing(comment.id) })
+                }
                 Button {
                     model.deleteComment(comment.id)
                 } label: {
@@ -233,12 +388,13 @@ struct ReviewCommentEditor: View, ThemedView {
                     model.deleteComment(comment.id)
                 })
             }
-            TextField("Comment for the agent", text: body(of: comment.id), axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(typography.body.font)
-                .lineLimit(1...8)
-                .focused($isEditing)
-                .plumeID(AccessibilityID.reviewCommentField, label: label, setValue: { model.updateComment(comment.id, body: $0) })
+            if let text = model.editingTexts[comment.id] {
+                editor(text)
+            } else {
+                Text(comment.body)
+                    .font(typography.body.font)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(8)
         .background(colors.attention.opacity(0.08), in: .rect(cornerRadius: 6))
@@ -246,19 +402,167 @@ struct ReviewCommentEditor: View, ThemedView {
         .padding(.leading, ReviewDocumentMetrics.gutterWidth)
         .padding(.trailing, 12)
         .padding(.vertical, 4)
-        .onAppear { if comment.body.isEmpty { isEditing = true } }
+    }
+
+    private func editor(_ text: String) -> some View {
+        let id = comment.id
+        return VStack(alignment: .trailing, spacing: 6) {
+            ReviewDraftTextField(
+                text: text,
+                font: NSFont.systemFont(ofSize: CGFloat(AppSettings.defaultChatFontSize)),
+                onChange: { model.setEditingText($0, for: id) },
+                onSubmit: { model.saveEditing(id) },
+                onCancel: { model.cancelEditing(id) }
+            )
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("Leave a comment")
+                        .font(typography.body.font)
+                        .emphasis(.subtle)
+                        .padding(.leading, 5)
+                        .padding(.top, 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(4)
+            .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+            .plumeID(AccessibilityID.reviewCommentField, label: label, value: text, setValue: { model.setEditingText($0, for: id) })
+            HStack(spacing: 8) {
+                Text("⌘↩ to save, Esc to cancel")
+                    .font(typography.caption.font)
+                    .emphasis(.subtle)
+                Spacer()
+                Button("Cancel") { model.cancelEditing(id) }
+                    .controlSize(.small)
+                    .plumeID(AccessibilityID.reviewCommentDiscardButton, label: label, invoke: { model.cancelEditing(id) })
+                let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button(comment.body.isEmpty ? "Add comment" : "Update comment") { model.saveEditing(id) }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isEmpty)
+                    .plumeID(AccessibilityID.reviewCommentSaveButton, label: label, invoke: { model.saveEditing(id) })
+            }
+        }
     }
 
     private var label: String {
         let range = comment.lines
         let span = range.count == 1 ? "Line \(range.lowerBound)" : "Lines \(range.lowerBound)–\(range.upperBound)"
-        return comment.side == .old ? "\(span) (removed)" : span
+        return comment.side == .old ? "\(span) (base)" : span
+    }
+}
+
+/// A growing, multi-line field on an AppKit text view. It takes first
+/// responder itself when it appears, never through `FocusState`, whose
+/// programmatic resign can detach a field editor mid-click.
+struct ReviewDraftTextField: NSViewRepresentable {
+    let text: String
+    let font: NSFont
+    let onChange: (String) -> Void
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+
+    func makeNSView(context: Context) -> ReviewDraftTextView {
+        let view = ReviewDraftTextView()
+        view.isRichText = false
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.textContainerInset = NSSize(width: 0, height: 2)
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.delegate = context.coordinator
+        view.font = font
+        view.string = text
+        return view
     }
 
-    private func body(of id: UUID) -> Binding<String> {
-        Binding(
-            get: { model.comments.first { $0.id == id }?.body ?? "" },
-            set: { model.updateComment(id, body: $0) }
-        )
+    func updateNSView(_ view: ReviewDraftTextView, context: Context) {
+        context.coordinator.field = self
+        if view.font != font { view.font = font }
+        if view.string != text { view.string = text }
+        view.onSubmit = onSubmit
+        view.onCancel = onCancel
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ReviewDraftTextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 400
+        return CGSize(width: width, height: nsView.height(forWidth: width))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(field: self) }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var field: ReviewDraftTextField
+
+        init(field: ReviewDraftTextField) {
+            self.field = field
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            field.onChange(view.string)
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if selector == #selector(NSResponder.cancelOperation(_:)) {
+                field.onCancel()
+                return true
+            }
+            return false
+        }
+    }
+}
+
+final class ReviewDraftTextView: NSTextView {
+    var onSubmit: () -> Void = {}
+    var onCancel: () -> Void = {}
+    private var hasFocused = false
+
+    /// Lines the field shows before it scrolls.
+    static let minimumLines = 3
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        let font = font ?? .systemFont(ofSize: NSFont.systemFontSize)
+        let padding = (textContainer?.lineFragmentPadding ?? 5) * 2
+        let measured = string.isEmpty || string.hasSuffix("\n") ? string + " " : string
+        let rect = NSAttributedString(string: measured, attributes: [.font: font]).boundingRect(
+            with: CGSize(width: max(width - padding, 1), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        let line = ceil(font.ascender - font.descender + font.leading)
+        return max(ceil(rect.height), line * CGFloat(Self.minimumLines)) + textContainerInset.height * 2
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, !hasFocused else { return }
+        hasFocused = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window === window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let returnKeys: Set<UInt16> = [36, 76]
+        if returnKeys.contains(event.keyCode), event.modifierFlags.contains(.command) {
+            onSubmit()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let returnKeys: Set<UInt16> = [36, 76]
+        if window?.firstResponder === self, returnKeys.contains(event.keyCode), event.modifierFlags.contains(.command) {
+            onSubmit()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
 }

@@ -60,15 +60,12 @@ struct ReviewDocumentTests {
     }
 
     @Test func proseWrapsAndHasNoColumns() {
-        guard case .rows(let rows, let columns) = Self.body("README.md", lines: ["a long line of prose"]) else {
-            Issue.record("expected rows")
+        guard case .text(let body) = Self.body("README.md", lines: ["a long line of prose"]) else {
+            Issue.record("expected text")
             return
         }
-        #expect(columns == 0)
-        #expect(rows.allSatisfy { row in
-            if case .line(_, _, let wraps) = row.kind { return wraps }
-            return true
-        })
+        #expect(body.columns == 0)
+        #expect(body.wraps)
     }
 
     // MARK: Changes
@@ -117,6 +114,101 @@ struct ReviewDocumentTests {
         #expect(changes.reloaded == [0])
         #expect(changes.removed == IndexSet(1...3))
         #expect(changes.inserted.isEmpty)
+    }
+
+    // MARK: Context and layouts
+
+    /// The two-hunk, 100-line file of `DiffContextExpanderTests`, with its
+    /// new side.
+    static func expandable(version: Int = 1) -> ReviewContentState {
+        .loaded(
+            ReviewDocument.body(for: .text(DiffContextExpanderTests.hunks), path: "a.swift", newLines: DiffContextExpanderTests.newLines),
+            version: version
+        )
+    }
+
+    @Test func unifiedRowsPutAnExpanderInEveryGap() {
+        let segment = ReviewDocument.segment(file: Self.file("a.swift"), state: Self.expandable(), collapsed: false, comments: [])
+        #expect(segment.rows.map(\.identity) == [
+            .fileHeader("a.swift"),
+            .expander("a.swift", 0),
+            .line("a.swift", old: 10, new: nil, "old 10"),
+            .line("a.swift", old: nil, new: 10, "new 10"),
+            .expander("a.swift", 1),
+            .line("a.swift", old: 50, new: nil, "old 50"),
+            .line("a.swift", old: nil, new: 50, "new 50"),
+            .expander("a.swift", 2),
+        ])
+        guard case .expander(let top) = segment.rows[1].kind, case .expander(let bottom) = segment.rows[7].kind else {
+            Issue.record("expected expanders")
+            return
+        }
+        #expect(top.header == "@@ -10,1 +10,1 @@ first")
+        #expect(top.isTop && !top.isBottom)
+        #expect(bottom.isBottom && bottom.gap.count == 50)
+    }
+
+    @Test func splitRowsPairEachChangeWithItsEmphasis() {
+        let segment = ReviewDocument.segment(
+            file: Self.file("a.swift"), state: Self.expandable(), collapsed: false, comments: [], layout: .split
+        )
+        #expect(segment.columns == 0)
+        let splits = segment.rows.compactMap { row -> ReviewSplitLine? in
+            if case .splitLine(let split) = row.kind { return split }
+            return nil
+        }
+        #expect(splits.count == 2)
+        #expect(splits[0].left?.oldNumber == 10 && splits[0].right?.newNumber == 10)
+        #expect(splits[0].leftEmphasis == 0..<3 && splits[0].rightEmphasis == 0..<3)
+        #expect(segment.rows.filter { if case .expander = $0.kind { true } else { false } }.count == 3)
+    }
+
+    @Test func anExpandedGapShowsItsContextAndKeepsTheRestBehindAnExpander() throws {
+        let segment = ReviewDocument.segment(
+            file: Self.file("a.swift"), state: Self.expandable(), collapsed: false, comments: [],
+            expansions: [1: DiffContextExpander.Expansion(fromTop: 2)]
+        )
+        let ids = segment.rows.map(\.identity)
+        let added = try #require(ids.firstIndex(of: .line("a.swift", old: nil, new: 10, "new 10")))
+        #expect(Array(ids[added + 1 ... added + 3]) == [
+            .line("a.swift", old: 11, new: 11, "line 11"),
+            .line("a.swift", old: 12, new: 12, "line 12"),
+            .expander("a.swift", 1),
+        ])
+    }
+
+    @Test func aFileWithoutItsNewSideKeepsPlainHunkHeaders() {
+        let segment = Self.segment("a", lines: ["one"])
+        #expect(!segment.rows.contains { if case .expander = $0.kind { true } else { false } })
+    }
+
+    @Test func aThreadInsideAHiddenGapShowsAfterItsLine() throws {
+        let thread = ReviewInlineThread(id: "t1", path: "a.swift", side: .new, line: 30, startLine: 28)
+        let segment = ReviewDocument.segment(
+            file: Self.file("a.swift"), state: Self.expandable(), collapsed: false, comments: [], threads: [thread]
+        )
+        let ids = segment.rows.map(\.identity)
+        let line = try #require(ids.firstIndex(of: .line("a.swift", old: 30, new: 30, "line 30")))
+        #expect(ids[line + 1] == .thread("t1"))
+        #expect(segment.threadMarks[line] == [.new])
+        let start = try #require(ids.firstIndex(of: .line("a.swift", old: 28, new: 28, "line 28")))
+        #expect(segment.draftedRows.contains(integersIn: start...line))
+        #expect(ids.contains(.expander("a.swift", 1)), "the rest of the gap stays hidden")
+        guard case .fileHeader(_, _, let count) = segment.rows[0].kind else {
+            Issue.record("expected a header")
+            return
+        }
+        #expect(count == 1)
+    }
+
+    @Test func anOldSideThreadAnchorsOnTheRemovedLineInSplit() throws {
+        let thread = ReviewInlineThread(id: "t2", path: "a.swift", side: .old, line: 10)
+        let segment = ReviewDocument.segment(
+            file: Self.file("a.swift"), state: Self.expandable(), collapsed: false, comments: [], threads: [thread], layout: .split
+        )
+        let row = try #require(segment.rows.firstIndex { $0.kind == .thread("t2") })
+        #expect(segment.rows[row - 1].line(on: .old)?.oldNumber == 10)
+        #expect(segment.threadMarks[row - 1] == [.old])
     }
 
     @Test func aLoadReplacesTheEstimateWithLines() {
@@ -244,7 +336,7 @@ struct ReviewDocumentControllerTests {
     @Test func aGutterDragDraftsACommentOnItsLines() throws {
         let controller = ReviewDocumentController(appearance: Self.appearance)
         var drafted: [(String, [Int])] = []
-        controller.actions.comment = { path, lines, _ in drafted.append((path, lines.compactMap(\.newNumber))) }
+        controller.actions.comment = { path, lines, _, _ in drafted.append((path, lines.compactMap(\.newNumber))) }
         let window = Self.makeWindow(controller)
         defer {
             window.contentView = nil
@@ -284,5 +376,39 @@ struct ReviewDocumentControllerTests {
 
         controller.gutter.click(row: 7, extending: false)
         #expect(drafted.last?.0 == "b" && drafted.last?.1 == [1])
+    }
+
+    @Test func switchingLayoutKeepsTheTopLineAndAClickPicksItsHalf() throws {
+        let controller = ReviewDocumentController(appearance: Self.appearance)
+        var sides: [DiffSide?] = []
+        controller.actions.comment = { _, _, side, _ in sides.append(side) }
+        let window = Self.makeWindow(controller)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let lines = (1...200).map { "line \($0)" }
+        func segment(_ layout: ReviewDiffLayout) -> ReviewDocumentSegment {
+            ReviewDocument.segment(
+                file: ReviewDocumentTests.file("b"), state: ReviewDocumentTests.loaded("b", lines: lines),
+                collapsed: false, comments: [], layout: layout
+            )
+        }
+        controller.setSegments([segment(.unified)])
+        Self.settle(window, controller)
+        let target = try #require(controller.index(of: .line("b", old: nil, new: 100, "line 100"), in: "b"))
+        let clip = controller.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: controller.tableView.rect(ofRow: target).minY))
+        controller.scrollView.reflectScrolledClipView(clip)
+
+        controller.setSegments([segment(.split)], relayout: true)
+        Self.settle(window, controller)
+        let top = controller.tableView.row(at: NSPoint(x: 0, y: clip.bounds.minY))
+        #expect(controller.rows[top].numbers?.new == 100)
+        #expect(controller.isSplit)
+
+        controller.gutter.click(row: top, side: .new, extending: false)
+        controller.gutter.click(row: top, side: .old, extending: false)
+        #expect(sides == [.new], "an added line has no old half to comment on")
     }
 }

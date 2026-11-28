@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import os
+import SwiftUI
 
 nonisolated enum ReviewContentState: Sendable {
     case loading
@@ -9,12 +10,13 @@ nonisolated enum ReviewContentState: Sendable {
     case failed(String)
 }
 
-/// The review of one task folder: the working tree against its merge base
-/// with the repository's default branch.
+/// The review of one source: a task folder's working tree against a base
+/// the reader picks, or two fixed commits.
 ///
-/// Shared by every view of that folder, so the detail pane and the review tab
+/// Shared by every view of that source, so the detail pane and the review tab
 /// agree on the selected file. All `git` work runs detached; only results land
-/// here. With no view left, it drops everything but the selection.
+/// here. With no view left, it drops everything but the selection, the
+/// drafts and the expanded context.
 @MainActor
 @Observable
 final class ReviewModel {
@@ -25,7 +27,10 @@ final class ReviewModel {
         case failed(String)
     }
 
-    let directory: String
+    let source: ReviewSource
+    /// What `ReviewStore` files the model under, and the drafts on disk.
+    let key: String
+    var directory: String { source.directory }
     private(set) var phase: Phase = .idle
     /// Nil until the first listing resolves them.
     private(set) var baseOptions: ReviewBaseOptions?
@@ -91,8 +96,18 @@ final class ReviewModel {
     /// compared its own against.
     @ObservationIgnored private var releaseCount = 0
 
-    init(directory: String) {
-        self.directory = directory
+    @ObservationIgnored private let draftStore: ReviewDraftStore?
+    @ObservationIgnored private var draftsLoaded = false
+
+    convenience init(directory: String) {
+        self.init(source: .workingTree(directory), key: directory, draftStore: nil)
+    }
+
+    init(source: ReviewSource, key: String, draftStore: ReviewDraftStore?) {
+        self.source = source
+        self.key = key
+        self.draftStore = draftStore
+        loadDrafts()
     }
 
     /// The base the review compares against. A pick no longer on offer, such
@@ -117,9 +132,11 @@ final class ReviewModel {
 
     // MARK: Comments
 
-    /// Drafts for the agent, kept for the session whether or not a view
-    /// shows the review.
+    /// Drafts, kept on disk per source whether or not a view shows the
+    /// review.
     private(set) var comments: [ReviewComment] = []
+    /// The drafts open in an editor, and the text each editor holds.
+    private(set) var editingTexts: [UUID: String] = [:]
     /// The batch waiting in the agent's queue, while it waits.
     private(set) var queuedBatch: SentBatch?
 
@@ -132,18 +149,59 @@ final class ReviewModel {
         comments.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    func addComment(path: String, lines: [DiffLine]) {
-        guard let comment = ReviewComment(path: path, lines: lines) else { return }
+    /// Pass `side` when the reader picked one, as in a split layout; else
+    /// the side follows from the lines' numbers. The new draft opens in an
+    /// editor.
+    @discardableResult
+    func addComment(path: String, lines: [DiffLine], side: DiffSide? = nil) -> UUID? {
+        guard let comment = side.flatMap({ ReviewComment(path: path, lines: lines, side: $0) })
+            ?? ReviewComment(path: path, lines: lines) else { return nil }
         comments.append(comment)
+        editingTexts[comment.id] = ""
+        persistComments()
+        return comment.id
     }
 
     func updateComment(_ id: UUID, body: String) {
         guard let index = comments.firstIndex(where: { $0.id == id }) else { return }
         comments[index].body = body
+        if editingTexts[id] != nil { editingTexts[id] = body }
+        persistComments()
+    }
+
+    func isEditing(_ id: UUID) -> Bool { editingTexts[id] != nil }
+
+    func beginEditing(_ id: UUID) {
+        guard let comment = comments.first(where: { $0.id == id }) else { return }
+        editingTexts[id] = comment.body
+    }
+
+    func setEditingText(_ text: String, for id: UUID) {
+        guard editingTexts[id] != nil, editingTexts[id] != text else { return }
+        editingTexts[id] = text
+    }
+
+    /// Keeps the editor's text; an empty one deletes the draft.
+    func saveEditing(_ id: UUID) {
+        guard let text = editingTexts[id] else { return }
+        editingTexts[id] = nil
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            deleteComment(id)
+        } else {
+            updateComment(id, body: text)
+        }
+    }
+
+    /// Drops the editor's text. A draft never saved goes with it.
+    func cancelEditing(_ id: UUID) {
+        editingTexts[id] = nil
+        if comments.first(where: { $0.id == id })?.body.isEmpty == true { deleteComment(id) }
     }
 
     func deleteComment(_ id: UUID) {
         comments.removeAll { $0.id == id }
+        editingTexts[id] = nil
+        persistComments()
     }
 
     func markQueued(_ batch: SentBatch?) {
@@ -152,7 +210,110 @@ final class ReviewModel {
 
     func clearComments() {
         comments = []
+        editingTexts = [:]
         queuedBatch = nil
+        persistComments()
+    }
+
+    /// Removes the drafts a sink delivered, keeping any written since.
+    func markDelivered(_ ids: Set<UUID>) {
+        comments.removeAll { ids.contains($0.id) }
+        for id in ids { editingTexts[id] = nil }
+        persistComments()
+    }
+
+    /// Drafts written before the load lands stay, after the loaded ones.
+    private func loadDrafts() {
+        guard let draftStore else {
+            draftsLoaded = true
+            return
+        }
+        let key = key
+        Task {
+            let loaded = await draftStore.load(key: key)
+            let known = Set(comments.map(\.id))
+            comments = loaded.filter { !known.contains($0.id) } + comments
+            draftsLoaded = true
+            persistComments()
+        }
+    }
+
+    private func persistComments() {
+        guard let draftStore, draftsLoaded else { return }
+        draftStore.save(comments, key: key)
+    }
+
+    // MARK: Threads
+
+    /// Review threads from elsewhere, such as a forge, shown in the document
+    /// after the line each one ends at.
+    private(set) var inlineThreads: [ReviewInlineThread] = []
+    /// The host's view for a thread, by id. Nil shows no thread rows.
+    var threadContent: ((String) -> AnyView)?
+    /// Bumped per thread whose content changed size without a new view.
+    private(set) var threadHeightRevisions: [String: Int] = [:]
+
+    func setInlineThreads(_ threads: [ReviewInlineThread]) {
+        guard threads != inlineThreads else { return }
+        inlineThreads = threads
+    }
+
+    /// Asks the document to measure the thread's row again.
+    func invalidateThreadHeight(_ id: String) {
+        threadHeightRevisions[id, default: 0] += 1
+    }
+
+    // MARK: Context
+
+    /// Per file, how much of each gap the reader expanded. A load that
+    /// changes the file's diff resets it.
+    private(set) var expansions: [String: [Int: DiffContextExpander.Expansion]] = [:]
+    /// Highlights for expanded context lines, by new line number.
+    private(set) var contextSpans: [String: [Int: [CodeSyntax.Span]]] = [:]
+
+    enum ExpandDirection: String, Equatable, Sendable {
+        /// Shows lines at the bottom of the gap, above the hunk below it.
+        case up
+        /// Shows lines at the top of the gap, below the hunk above it.
+        case down
+        case all
+    }
+
+    static let expandStep = 20
+
+    /// Shows lines of `gap`, the run an expander row shows as hidden,
+    /// highlighting them off the main actor first.
+    func expand(_ path: String, gap: DiffContextExpander.Gap, _ direction: ExpandDirection) {
+        guard case .loaded(.text(let body), let version) = contents[path], let newLines = body.newLines,
+              let original = DiffContextExpander.gaps(of: body.hunks, newLineCount: newLines.count)
+              .compactMap({ $0 }).first(where: { $0.index == gap.index })
+        else { return }
+        var expansion = expansions[path]?[gap.index] ?? DiffContextExpander.Expansion()
+        let step = min(Self.expandStep, gap.count)
+        let revealed: Range<Int>
+        switch direction {
+        case .all:
+            expansion.fromTop = original.count
+            revealed = gap.new
+        case .down:
+            expansion.fromTop = gap.new.lowerBound - original.new.lowerBound + step
+            revealed = gap.new.lowerBound ..< gap.new.lowerBound + step
+        case .up:
+            expansion.fromBottom = original.new.upperBound - gap.new.upperBound + step
+            revealed = gap.new.upperBound - step ..< gap.new.upperBound
+        }
+        let language = (path as NSString).pathExtension
+        let known = contextSpans[path] ?? [:]
+        let wanted = revealed.filter { known[$0] == nil && newLines.indices.contains($0 - 1) }
+        let texts = wanted.map { newLines[$0 - 1] }
+        Task {
+            let spans = await Task.detached(priority: .userInitiated) {
+                Dictionary(uniqueKeysWithValues: zip(wanted, texts.map { ReviewDocument.spans(for: $0, language: language) }))
+            }.value
+            guard case .loaded(_, let current) = contents[path], current == version else { return }
+            contextSpans[path, default: [:]].merge(spans) { _, new in new }
+            expansions[path, default: [:]][gap.index] = expansion
+        }
     }
 
     func selectBase(_ base: ReviewBase) {
@@ -161,11 +322,12 @@ final class ReviewModel {
         refresh()
     }
 
-    /// Takes a view's reference. The first starts watching the folder.
+    /// Takes a view's reference. The first starts watching the folder,
+    /// unless the range is fixed.
     func retain() {
         viewers += 1
         guard viewers == 1 else { return }
-        startWatching()
+        if !source.isFixed { startWatching() }
         refresh()
     }
 
@@ -285,7 +447,8 @@ final class ReviewModel {
 
     private struct Listing: Sendable {
         let root: String
-        let baseOptions: ReviewBaseOptions
+        /// Nil for a fixed range, which has no base to pick.
+        let baseOptions: ReviewBaseOptions?
         let base: ReviewBase
         let headRef: String?
         let range: ResolvedDiffRange
@@ -324,6 +487,7 @@ final class ReviewModel {
         // and upstream.
         let cachedOptions = baseRefIsStale || headRefIsStale ? nil : baseOptions
         let chosenBase = chosenBase
+        let fixedRange = source.diffRange
         let shown = (files: files, tree: tree, changedTree: changedTree, releaseCount: releaseCount)
         baseRefIsStale = false
         headRefIsStale = false
@@ -335,6 +499,9 @@ final class ReviewModel {
             let started = ContinuousClock.now
             let result = await Task.detached(priority: .userInitiated) {
                 Result { () throws -> Listing in
+                    if let fixedRange {
+                        return try ReviewModel.fixedListing(fixedRange, directory: directory, shown: shown)
+                    }
                     let root = try cachedRoot ?? GitDiffEngine.repositoryRoot(of: directory)
                     // Exit 1 means a detached `HEAD`.
                     let headRef = cachedHeadRef ?? (try? GitRunner.run(["symbolic-ref", "-q", "HEAD"], in: root))
@@ -375,6 +542,33 @@ final class ReviewModel {
         }
     }
 
+    private nonisolated static func fixedListing(
+        _ range: DiffRange,
+        directory: String,
+        shown: (files: [DiffFileSummary], tree: ReviewFileTree, changedTree: ReviewFileTree, releaseCount: Int)
+    ) throws -> Listing {
+        let resolved = try GitDiffEngine.resolve(range, in: directory)
+        let files = try GitDiffEngine.snapshot(in: resolved, listsPaths: false).files
+        let scope = ReviewModel.scope(of: directory, under: resolved.repositoryRoot)
+        let changedTree = ReviewFileTree(paths: [], files: files, scope: scope)
+        return Listing(
+            root: resolved.repositoryRoot,
+            baseOptions: nil,
+            base: .originDefault,
+            headRef: nil,
+            range: resolved,
+            files: files,
+            tree: changedTree,
+            changedTree: changedTree,
+            knownPaths: [],
+            nestedRepositories: [],
+            filesUnchanged: files == shown.files,
+            treeUnchanged: changedTree == shown.tree,
+            changedTreeUnchanged: changedTree == shown.changedTree,
+            releaseCount: shown.releaseCount
+        )
+    }
+
     private struct ContentReload {
         let touched: Set<String>
         let forced: Bool
@@ -397,12 +591,14 @@ final class ReviewModel {
             baseOptions = listing.baseOptions
             headRef = listing.headRef
             range = listing.range
-            triage = ReviewChangeTriage(
-                knownPaths: listing.knownPaths,
-                nestedRepositories: listing.nestedRepositories,
-                headRef: listing.headRef,
-                baseRef: listing.baseOptions.watchedRef(for: listing.base)
-            )
+            if let options = listing.baseOptions {
+                triage = ReviewChangeTriage(
+                    knownPaths: listing.knownPaths,
+                    nestedRepositories: listing.nestedRepositories,
+                    headRef: listing.headRef,
+                    baseRef: options.watchedRef(for: listing.base)
+                )
+            }
             let compared = listing.releaseCount == releaseCount
             if !(compared && listing.filesUnchanged) { files = listing.files }
             if !(compared && listing.treeUnchanged) { tree = listing.tree }
@@ -413,6 +609,8 @@ final class ReviewModel {
             // only if this relist could have changed it.
             let listed = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
             contents = contents.filter { listed[$0.key] != nil }
+            expansions = expansions.filter { listed[$0.key] != nil }
+            contextSpans = contextSpans.filter { listed[$0.key] != nil }
             staleContents.formIntersection(contents.keys)
             for path in contents.keys {
                 guard let file = listed[path] else { continue }
@@ -460,12 +658,21 @@ final class ReviewModel {
         loadTokens[path] = token
         if liftingCap || !isCached { contents[path] = .loading }
         let lineCap = liftedCaps.contains(path) ? nil : GitDiffEngine.defaultLineCap
+        let previous: ReviewTextBody? = if case .loaded(.text(let body), _) = contents[path] { body } else { nil }
         Task {
             let signpost = Log.reviewSignposter.beginInterval("ReviewFile")
             let started = ContinuousClock.now
             let result = await Task.detached(priority: .userInitiated) {
-                Result { () throws -> ReviewFileBody in
-                    ReviewDocument.body(for: try GitDiffEngine.content(for: file, in: range, lineCap: lineCap), path: path)
+                Result { () throws -> (ReviewFileBody, Bool) in
+                    let content = try GitDiffEngine.content(for: file, in: range, lineCap: lineCap)
+                    var newLines: [String]?
+                    if case .text = content { newLines = try? GitDiffEngine.newSideLines(for: file, in: range) }
+                    let body = ReviewDocument.body(for: content, path: path, newLines: newLines)
+                    var unchanged = false
+                    if let previous, case .text(let text) = body {
+                        unchanged = text.hunks == previous.hunks && text.newLines == previous.newLines
+                    }
+                    return (body, unchanged)
                 }
             }.value
             let elapsed = ContinuousClock.now - started
@@ -474,7 +681,11 @@ final class ReviewModel {
             loadTokens[path] = nil
             staleContents.remove(path)
             switch result {
-            case .success(let body):
+            case .success(let (body, unchanged)):
+                if !unchanged {
+                    expansions[path] = nil
+                    contextSpans[path] = nil
+                }
                 lastContentDuration = elapsed
                 Log.review.info("Loaded \(path, privacy: .public) in \(String(describing: elapsed), privacy: .public)")
                 nextContentVersion += 1
@@ -487,19 +698,32 @@ final class ReviewModel {
     }
 }
 
-/// One `ReviewModel` per folder, created on first use and kept for the
-/// session. Deliberately not observable: creating a model from a view's body
-/// must not invalidate that view.
+/// One `ReviewModel` per key, created on first use and kept for the
+/// session. A folder's own review is keyed by the folder. Deliberately not
+/// observable: creating a model from a view's body must not invalidate that
+/// view.
 @MainActor
 final class ReviewStore {
-    static let shared = ReviewStore()
+    static let shared = ReviewStore(draftStore: .shared)
 
+    private let draftStore: ReviewDraftStore?
     private var models: [String: ReviewModel] = [:]
 
+    init(draftStore: ReviewDraftStore? = nil) {
+        self.draftStore = draftStore
+    }
+
     func model(for directory: String) -> ReviewModel {
-        if let model = models[directory] { return model }
-        let model = ReviewModel(directory: directory)
-        models[directory] = model
+        model(forKey: directory, source: .workingTree(directory))
+    }
+
+    /// The model under `key`. A different source than the model's replaces
+    /// it, so a key that follows a moving head, such as a pull request's,
+    /// gets a fresh model; views holding the old one keep it until they go.
+    func model(forKey key: String, source: ReviewSource) -> ReviewModel {
+        if let model = models[key], model.source == source { return model }
+        let model = ReviewModel(source: source, key: key, draftStore: draftStore)
+        models[key] = model
         return model
     }
 }

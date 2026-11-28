@@ -8,26 +8,30 @@ struct ReviewDocumentActions {
     var topFileChanged: (String) -> Void = { _ in }
     var toggleCollapsed: (String) -> Void = { _ in }
     var loadAnyway: (String) -> Void = { _ in }
+    /// `side` is set when the reader picked one, in the split layout.
     /// `extending` replaces an empty draft the last click left in the file.
-    var comment: (_ path: String, _ lines: [DiffLine], _ extending: Bool) -> Void = { _, _, _ in }
+    var comment: (_ path: String, _ lines: [DiffLine], _ side: DiffSide?, _ extending: Bool) -> Void = { _, _, _, _ in }
     var commentRoot: (UUID) -> AnyView? = { _ in nil }
+    var threadRoot: (String) -> AnyView? = { _ in nil }
+    var expand: (_ path: String, _ gap: DiffContextExpander.Gap, _ direction: ReviewModel.ExpandDirection) -> Void = { _, _, _ in }
     var moveFile: (Int) -> Void = { _ in }
 }
 
 enum ReviewLineHighlight: Equatable {
     /// Under a gutter drag.
     case selecting
-    /// Covered by a draft.
+    /// Covered by a draft or thread.
     case drafted
 }
 
 /// Every changed file as one view-based table: rows recycle, line rows draw
-/// with Core Text, and only comment drafts host SwiftUI.
+/// with Core Text, and only drafts and threads host SwiftUI.
 ///
-/// Rows have fixed heights from the font, except prose lines, which wrap at
-/// heights measured off the main actor, comment drafts, which report their
-/// own, and a file not loaded yet, which reserves its estimate. Any change
-/// in height keeps the line at the top of the viewport where it was.
+/// Rows have fixed heights from the font, except wrapping lines — prose, and
+/// every split line — whose heights are measured off the main actor, drafts
+/// and threads, which report their own, and a file not loaded yet, which
+/// reserves its estimate. Any change in height keeps the line at the top of
+/// the viewport where it was.
 @MainActor
 final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let scrollView = NSScrollView()
@@ -43,14 +47,18 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private(set) var rows: [ReviewDocumentRow] = []
     private var segmentStarts: [String: Int] = [:]
     private var draftedRows = IndexSet()
+    private var threadMarks: [Int: Set<DiffSide>] = [:]
     private(set) var selectingRows: ClosedRange<Int>?
+    private(set) var selectingSide: DiffSide?
+    /// The line row under the pointer, and in a split row, its half.
+    private(set) var hover: (row: Int, side: DiffSide?)?
     private var hasLoaded = false
     private var maxColumns = 0
 
-    /// Wrapped heights by text, valid at `wrapWidth`.
-    private var wrapHeights: [String: CGFloat] = [:]
-    private var wrapWidth: CGFloat = 0
+    private var unifiedWraps = ReviewWrapCache()
+    private var splitWraps = ReviewWrapCache()
     private var commentHeights: [UUID: CGFloat] = [:]
+    private var threadHeights: [String: CGFloat] = [:]
 
     private var pendingReveal: (path: String, done: () -> Void)?
     /// Counts as the top file while its header is on screen, since the last
@@ -93,7 +101,9 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
 
     // MARK: Content
 
-    func setSegments(_ new: [ReviewDocumentSegment]) {
+    /// Pass `relayout` when the rows changed layout, so no row keeps its
+    /// identity: the scroll then stays on the nearest line by number.
+    func setSegments(_ new: [ReviewDocumentSegment], relayout: Bool = false) {
         guard hasLoaded else {
             hasLoaded = true
             adopt(new)
@@ -101,9 +111,18 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             didUpdate()
             return
         }
+        if relayout {
+            let anchor = captureLineAnchor()
+            adopt(new)
+            tableView.reloadData()
+            if let anchor { restore(anchor) }
+            didUpdate()
+            return
+        }
         let changes = ReviewDocumentChanges.between(segments, new)
         guard !changes.isEmpty else {
             adopt(new)
+            refreshHighlights()
             return
         }
         preservingAnchor {
@@ -128,8 +147,8 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         tableView.backgroundColor = new.background
         scrollView.backgroundColor = new.background
         if fontChanged {
-            wrapHeights = [:]
-            wrapWidth = 0
+            unifiedWraps = ReviewWrapCache()
+            splitWraps = ReviewWrapCache()
             updateDocumentWidth()
         }
         guard hasLoaded else { return }
@@ -147,7 +166,24 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         let height = ceil(height)
         guard height > 0, commentHeights[id] != height else { return }
         commentHeights[id] = height
-        guard let row = rows.firstIndex(where: { $0.identity == .comment(id) }) else { return }
+        noteHeight(of: .comment(id))
+    }
+
+    func setThreadHeight(_ height: CGFloat, for id: String) {
+        let height = ceil(height)
+        guard height > 0, threadHeights[id] != height else { return }
+        threadHeights[id] = height
+        noteHeight(of: .thread(id))
+    }
+
+    /// Hands the thread's row a fresh view, which measures itself again.
+    func reloadThread(_ id: String) {
+        guard let row = rows.firstIndex(where: { $0.identity == .thread(id) }) else { return }
+        tableView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+    }
+
+    private func noteHeight(of identity: ReviewDocumentRow.Identity) {
+        guard let row = rows.firstIndex(where: { $0.identity == identity }) else { return }
         preservingAnchor { tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integer: row)) }
     }
 
@@ -171,20 +207,66 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         return row >= 0 ? row : rows.count - 1
     }
 
+    var isSplit: Bool {
+        segments.contains { segment in segment.rows.contains { if case .splitLine = $0.kind { true } else { false } } }
+    }
+
+    /// Which half of a split row `windowPoint` is over.
+    func side(atWindowPoint windowPoint: NSPoint) -> DiffSide {
+        let x = tableView.convert(windowPoint, from: nil).x
+        let clip = scrollView.contentView.bounds
+        return x < clip.minX + clip.width / 2 ? .old : .new
+    }
+
     func highlight(ofRow row: Int) -> ReviewLineHighlight? {
         if let selectingRows, selectingRows.contains(row) { return .selecting }
         return draftedRows.contains(row) ? .drafted : nil
     }
 
-    func setSelectingRows(_ range: ClosedRange<Int>?) {
-        guard range != selectingRows else { return }
+    func threadSides(ofRow row: Int) -> Set<DiffSide> {
+        threadMarks[row] ?? []
+    }
+
+    func setSelectingRows(_ range: ClosedRange<Int>?, side: DiffSide? = nil) {
+        guard range != selectingRows || side != selectingSide else { return }
         selectingRows = range
+        selectingSide = side
         refreshHighlights()
+    }
+
+    /// Moves the hover's `+` to the line row under `windowPoint`, or clears
+    /// it for nil.
+    func setHover(atWindowPoint windowPoint: NSPoint?) {
+        var next: (row: Int, side: DiffSide?)?
+        if let windowPoint, !gutter.isDragging {
+            let point = tableView.convert(windowPoint, from: nil)
+            let row = tableView.row(at: point)
+            if rows.indices.contains(row) {
+                switch rows[row].kind {
+                case .line: next = (row, nil)
+                case .splitLine(let split):
+                    let side = side(atWindowPoint: windowPoint)
+                    if split.line(on: side) != nil { next = (row, side) }
+                default: break
+                }
+            }
+        }
+        guard next?.row != hover?.row || next?.side != hover?.side else { return }
+        let previous = hover?.row
+        hover = next
+        for row in [previous, next?.row].compactMap({ $0 }) {
+            (tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ReviewDocumentCell)?.redraw()
+        }
+    }
+
+    func isHovered(row: Int, side: DiffSide?) -> Bool {
+        guard let hover else { return false }
+        return hover.row == row && hover.side == side
     }
 
     private func refreshHighlights() {
         tableView.enumerateAvailableRowViews { rowView, row in
-            (rowView.view(atColumn: 0) as? ReviewLineCell)?.refreshHighlight(row: row)
+            (rowView.view(atColumn: 0) as? ReviewHighlightingCell)?.refreshHighlight(row: row)
         }
     }
 
@@ -210,16 +292,20 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         rows.reserveCapacity(new.reduce(0) { $0 + $1.rows.count })
         var starts: [String: Int] = [:]
         var drafted = IndexSet()
+        var marks: [Int: Set<DiffSide>] = [:]
         var columns = 0
         for segment in new {
             starts[segment.path] = rows.count
             for offset in segment.draftedRows { drafted.insert(rows.count + offset) }
+            for (offset, sides) in segment.threadMarks { marks[rows.count + offset] = sides }
             rows.append(contentsOf: segment.rows)
             columns = max(columns, segment.columns)
         }
         self.rows = rows
         segmentStarts = starts
         draftedRows = drafted
+        threadMarks = marks
+        hover = nil
         if columns != maxColumns {
             maxColumns = columns
             updateDocumentWidth()
@@ -281,6 +367,54 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             return
         }
         scroll(toY: y)
+    }
+
+    private struct LineAnchor {
+        let path: String
+        let old: Int?
+        let new: Int?
+        let headerOffset: CGFloat
+    }
+
+    /// The first line row at or below the top of the viewport, by its numbers.
+    private func captureLineAnchor() -> LineAnchor? {
+        let clip = scrollView.contentView.bounds
+        guard clip.minY > 0 else { return nil }
+        let top = tableView.row(at: NSPoint(x: clip.minX, y: clip.minY))
+        guard rows.indices.contains(top), let header = segmentStarts[rows[top].path] else { return nil }
+        let path = rows[top].path
+        var index = top
+        while index < rows.count, rows[index].path == path, rows[index].numbers == nil { index += 1 }
+        let numbers = index < rows.count && rows[index].path == path ? rows[index].numbers : nil
+        return LineAnchor(
+            path: path,
+            old: numbers?.old,
+            new: numbers?.new,
+            headerOffset: clip.minY - tableView.rect(ofRow: header).minY
+        )
+    }
+
+    private func restore(_ anchor: LineAnchor) {
+        guard let start = segmentStarts[anchor.path] else { return }
+        var index = start
+        var match: Int?
+        while index < rows.count, rows[index].path == anchor.path {
+            if let numbers = rows[index].numbers {
+                let sameNew = anchor.new != nil && numbers.new == anchor.new
+                let sameOld = anchor.old != nil && numbers.old == anchor.old
+                if sameNew || sameOld {
+                    match = index
+                    break
+                }
+                if match == nil, let new = anchor.new, let rowNew = numbers.new, rowNew > new { match = index }
+            }
+            index += 1
+        }
+        if let match {
+            scroll(toY: tableView.rect(ofRow: match).minY)
+        } else {
+            scroll(toY: tableView.rect(ofRow: start).minY + anchor.headerOffset)
+        }
     }
 
     private func scroll(toY y: CGFloat) {
@@ -371,25 +505,47 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
 
     // MARK: Wrapping
 
-    private var wrapTextWidth: CGFloat {
+    private var unifiedTextWidth: CGFloat {
         scrollView.contentView.bounds.width - ReviewDocumentMetrics.gutterWidth - ReviewDocumentMetrics.textInset - 8
     }
 
-    /// Measures prose lines off the main actor: every one when the width
-    /// changed, else only those not measured yet.
+    /// The text width in each half of a split row.
+    var splitTextWidth: CGFloat {
+        floor(scrollView.contentView.bounds.width / 2) - ReviewDocumentMetrics.splitGutterWidth - ReviewDocumentMetrics.textInset - 8
+    }
+
+    /// Measures wrapping lines off the main actor: every one when the width
+    /// changed, else only those not measured yet. A line that cannot reach
+    /// the width at one column per UTF-8 byte is one line high unmeasured.
     private func measureWraps() {
-        let width = wrapTextWidth
+        measure(\.unifiedWraps, width: unifiedTextWidth) { row in
+            if case .line(let line, _, true) = row.kind { return [line.text] }
+            return []
+        }
+        measure(\.splitWraps, width: splitTextWidth) { row in
+            guard case .splitLine(let split) = row.kind else { return [] }
+            return [split.left?.text, split.right?.text].compactMap { $0 }
+        }
+    }
+
+    private func measure(
+        _ cache: ReferenceWritableKeyPath<ReviewDocumentController, ReviewWrapCache>,
+        width: CGFloat,
+        texts: (ReviewDocumentRow) -> [String]
+    ) {
         guard width > 0 else { return }
-        let remeasures = width != wrapWidth
-        var texts: [String] = []
-        for segment in segments where ReviewDocument.wraps(segment.path) {
-            for row in segment.rows {
-                guard case .line(let line, _, true) = row.kind else { continue }
-                if remeasures || wrapHeights[line.text] == nil { texts.append(line.text) }
+        let current = self[keyPath: cache]
+        let remeasures = width != current.width
+        let maxColumns = Int(width / metrics.characterWidth)
+        var wanted: [String] = []
+        var seen = Set<String>()
+        for row in rows {
+            for text in texts(row) where ReviewWrapCache.mightWrap(text, columns: maxColumns) {
+                if (remeasures || current.heights[text] == nil), seen.insert(text).inserted { wanted.append(text) }
             }
         }
-        guard !texts.isEmpty else {
-            if remeasures { wrapWidth = width }
+        guard !wanted.isEmpty else {
+            if remeasures { self[keyPath: cache] = ReviewWrapCache(width: width) }
             return
         }
         let font = appearance.font
@@ -397,7 +553,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         let fontSize = font.pointSize
         let tabInterval = metrics.characterWidth * CGFloat(ReviewDocument.tabWidth)
         let lineHeight = metrics.lineHeight
-        let measured = texts
+        let measured = wanted
         Task { [weak self] in
             let heights = await Task.detached(priority: .userInitiated) {
                 ReviewWrapMeasure.heights(
@@ -405,26 +561,41 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
                     tabInterval: tabInterval, width: width, lineHeight: lineHeight
                 )
             }.value
-            self?.applyWrapHeights(heights, width: width, fontName: fontName, fontSize: fontSize)
+            self?.apply(heights, to: cache, width: width, fontName: fontName, fontSize: fontSize)
         }
     }
 
-    private func applyWrapHeights(_ heights: [String: CGFloat], width: CGFloat, fontName: String, fontSize: CGFloat) {
-        guard width == wrapTextWidth, fontName == appearance.font.fontName, fontSize == appearance.font.pointSize else { return }
-        if width == wrapWidth {
-            wrapHeights.merge(heights) { _, new in new }
+    private func apply(
+        _ heights: [String: CGFloat],
+        to cache: ReferenceWritableKeyPath<ReviewDocumentController, ReviewWrapCache>,
+        width: CGFloat,
+        fontName: String,
+        fontSize: CGFloat
+    ) {
+        let currentWidth = cache == \.splitWraps ? splitTextWidth : unifiedTextWidth
+        guard width == currentWidth, fontName == appearance.font.fontName, fontSize == appearance.font.pointSize else { return }
+        if width == self[keyPath: cache].width {
+            self[keyPath: cache].heights.merge(heights) { _, new in new }
         } else {
-            wrapHeights = heights
-            wrapWidth = width
+            self[keyPath: cache] = ReviewWrapCache(width: width, heights: heights)
         }
         var changed = IndexSet()
         for (index, row) in rows.enumerated() {
-            if case .line(let line, _, true) = row.kind, heights[line.text] != nil { changed.insert(index) }
+            switch row.kind {
+            case .line(let line, _, true) where cache == \.unifiedWraps:
+                if heights[line.text] != nil { changed.insert(index) }
+            case .splitLine(let split) where cache == \.splitWraps:
+                if [split.left?.text, split.right?.text].contains(where: { $0.map { heights[$0] != nil } ?? false }) {
+                    changed.insert(index)
+                }
+            default:
+                break
+            }
         }
         guard !changed.isEmpty else { return }
         preservingAnchor { tableView.noteHeightOfRows(withIndexesChanged: changed) }
         tableView.enumerateAvailableRowViews { rowView, _ in
-            (rowView.view(atColumn: 0) as? ReviewLineCell)?.redraw()
+            (rowView.view(atColumn: 0) as? ReviewDocumentCell)?.redraw()
         }
     }
 
@@ -436,12 +607,19 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         switch rows[row].kind {
         case .fileHeader: ReviewDocumentMetrics.headerHeight
         case .hunk: metrics.lineHeight + 6
-        case .line(let line, _, let wraps): wraps ? wrapHeights[line.text] ?? metrics.lineHeight : metrics.lineHeight
+        case .expander: metrics.lineHeight + 10
+        case .line(let line, _, let wraps): wraps ? unifiedWraps.height(of: line.text, lineHeight: metrics.lineHeight) : metrics.lineHeight
+        case .splitLine(let split):
+            max(
+                split.left.map { splitWraps.height(of: $0.text, lineHeight: metrics.lineHeight) } ?? metrics.lineHeight,
+                split.right.map { splitWraps.height(of: $0.text, lineHeight: metrics.lineHeight) } ?? metrics.lineHeight
+            )
         case .placeholder(.pending(let estimatedRows)):
             max(CGFloat(estimatedRows) * metrics.lineHeight, ReviewDocumentMetrics.messageHeight)
         case .placeholder(.tooLarge): ReviewPlaceholderCell.tooLargeHeight
         case .placeholder: ReviewDocumentMetrics.messageHeight
         case .comment(let id): commentHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
+        case .thread(let id): threadHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
         }
     }
 
@@ -455,24 +633,36 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             let lineCell = reuse(ReviewLineCell.reuseIdentifier, ReviewLineCell.init)
             lineCell.configure(path: item.path, line: line, spans: spans, wraps: wraps, controller: self)
             cell = lineCell
+        case .splitLine(let split):
+            let splitCell = reuse(ReviewSplitLineCell.reuseIdentifier, ReviewSplitLineCell.init)
+            splitCell.configure(path: item.path, split: split, controller: self)
+            cell = splitCell
         case .hunk(let header):
             let hunkCell = reuse(ReviewHunkCell.reuseIdentifier, ReviewHunkCell.init)
             hunkCell.configure(header: header, controller: self)
             cell = hunkCell
-        case .fileHeader(let file, let collapsed):
+        case .expander(let gap):
+            let expanderCell = reuse(ReviewExpanderCell.reuseIdentifier, ReviewExpanderCell.init)
+            expanderCell.configure(path: item.path, gap: gap, controller: self)
+            cell = expanderCell
+        case .fileHeader(let file, let collapsed, let comments):
             let headerCell = reuse(ReviewFileHeaderCell.reuseIdentifier, ReviewFileHeaderCell.init)
-            headerCell.configure(file: file, collapsed: collapsed, controller: self)
+            headerCell.configure(file: file, collapsed: collapsed, comments: comments, controller: self)
             cell = headerCell
         case .placeholder(let placeholder):
             let placeholderCell = reuse(ReviewPlaceholderCell.reuseIdentifier, ReviewPlaceholderCell.init)
             placeholderCell.configure(path: item.path, placeholder: placeholder, controller: self)
             cell = placeholderCell
         case .comment(let id):
-            let commentCell = reuse(ReviewCommentCell.reuseIdentifier, ReviewCommentCell.init)
+            let commentCell = reuse(ReviewHostingCell.commentIdentifier) { ReviewHostingCell(identifier: ReviewHostingCell.commentIdentifier) }
             if let root = actions.commentRoot(id) {
-                commentCell.configure(id: id, root: root, controller: self)
+                commentCell.configure(key: id.uuidString, root: root, controller: self)
             }
             cell = commentCell
+        case .thread(let id):
+            let threadCell = reuse(ReviewHostingCell.threadIdentifier) { ReviewHostingCell(identifier: ReviewHostingCell.threadIdentifier) }
+            threadCell.configure(key: id, root: actions.threadRoot(id) ?? AnyView(EmptyView()), controller: self, force: true)
+            cell = threadCell
         }
         let clip = scrollView.contentView.bounds
         cell.pin(x: clip.minX, width: clip.width)
@@ -484,10 +674,32 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     }
 }
 
+/// Wrapped heights by text, valid at `width`.
+struct ReviewWrapCache {
+    var width: CGFloat = 0
+    var heights: [String: CGFloat] = [:]
+
+    func height(of text: String, lineHeight: CGFloat) -> CGFloat {
+        heights[text] ?? lineHeight
+    }
+
+    /// Whether `text` could take more than `columns` columns: a tab takes up
+    /// to `tabWidth`, and nothing takes more columns than its UTF-8 bytes.
+    static func mightWrap(_ text: String, columns: Int) -> Bool {
+        var count = 0
+        for byte in text.utf8 {
+            count += byte == 0x09 ? ReviewDocument.tabWidth : 1
+            if count > columns { return true }
+        }
+        return false
+    }
+}
+
 /// Gutter presses, in rows. A press drafts a comment on its line, and a
 /// drag drafts one on every line it covers, within the file it started in.
 /// A shift-press starts from where the last comment started instead, so a
-/// shift-click extends that comment to this line.
+/// shift-click extends that comment to this line. In a split row the half
+/// pressed picks the side.
 ///
 /// The drag follows window events through a local monitor rather than the
 /// gutter view, because the view it started in can scroll away and be
@@ -495,7 +707,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
 @MainActor
 final class ReviewGutterInteraction {
     private unowned let controller: ReviewDocumentController
-    private var anchor: (path: String, identity: ReviewDocumentRow.Identity)?
+    private var anchor: (path: String, identity: ReviewDocumentRow.Identity, side: DiffSide?)?
     private var drag: Drag?
     private var monitor: Any?
     private var autoscrollTimer: Timer?
@@ -503,6 +715,7 @@ final class ReviewGutterInteraction {
     private struct Drag {
         let path: String
         let start: ReviewDocumentRow.Identity
+        let side: DiffSide?
         let extending: Bool
         var point: NSPoint
     }
@@ -513,8 +726,9 @@ final class ReviewGutterInteraction {
 
     var isDragging: Bool { drag != nil }
 
-    func mouseDown(row: Int, event: NSEvent) {
-        guard begin(row: row, extending: event.modifierFlags.contains(.shift), at: event.locationInWindow) else { return }
+    func mouseDown(row: Int, side: DiffSide? = nil, event: NSEvent) {
+        guard begin(row: row, side: side, extending: event.modifierFlags.contains(.shift), at: event.locationInWindow) else { return }
+        controller.setHover(atWindowPoint: nil)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
             guard let self else { return event }
             return handle(event)
@@ -522,9 +736,9 @@ final class ReviewGutterInteraction {
     }
 
     /// A press and release on `row`, as a click without a pointer.
-    func click(row: Int, extending: Bool) {
+    func click(row: Int, side: DiffSide? = nil, extending: Bool) {
         let point = controller.tableView.convert(NSPoint(x: 0, y: controller.tableView.rect(ofRow: row).midY), to: nil)
-        guard begin(row: row, extending: extending, at: point) else { return }
+        guard begin(row: row, side: side, extending: extending, at: point) else { return }
         finish()
     }
 
@@ -533,18 +747,18 @@ final class ReviewGutterInteraction {
         if drag != nil { update() }
     }
 
-    private func begin(row: Int, extending: Bool, at point: NSPoint) -> Bool {
+    private func begin(row: Int, side: DiffSide?, extending: Bool, at point: NSPoint) -> Bool {
         cancel()
         let rows = controller.rows
-        guard rows.indices.contains(row), case .line = rows[row].kind else { return false }
+        guard rows.indices.contains(row), rows[row].line(on: side) != nil else { return false }
         let path = rows[row].path
         var start = rows[row].identity
         var extends = false
-        if extending, let anchor, anchor.path == path, controller.index(of: anchor.identity, in: path) != nil {
+        if extending, let anchor, anchor.path == path, anchor.side == side, controller.index(of: anchor.identity, in: path) != nil {
             start = anchor.identity
             extends = true
         }
-        drag = Drag(path: path, start: start, extending: extends, point: point)
+        drag = Drag(path: path, start: start, side: side, extending: extends, point: point)
         update()
         return true
     }
@@ -574,23 +788,23 @@ final class ReviewGutterInteraction {
         guard let drag,
               let start = controller.index(of: drag.start, in: drag.path),
               let current = controller.row(atWindowPoint: drag.point),
-              let rows = ReviewLineSelection.rows(from: start, to: current, in: controller.rows)
+              let rows = ReviewLineSelection.rows(from: start, to: current, in: controller.rows, side: drag.side)
         else { return nil }
         return (drag.path, rows)
     }
 
     private func update() {
-        guard drag != nil else { return }
+        guard let drag else { return }
         guard let selection else { return cancel() }
-        controller.setSelectingRows(selection.rows)
+        controller.setSelectingRows(selection.rows, side: drag.side)
     }
 
     private func finish() {
         guard let drag, let selection else { return cancel() }
-        let lines = ReviewLineSelection.lines(in: selection.rows, of: controller.rows)
-        anchor = (drag.path, drag.start)
+        let lines = ReviewLineSelection.lines(in: selection.rows, of: controller.rows, side: drag.side)
+        anchor = (drag.path, drag.start, drag.side)
         end()
-        controller.actions.comment(drag.path, lines, drag.extending)
+        controller.actions.comment(drag.path, lines, drag.side, drag.extending)
     }
 
     private func cancel() {
@@ -631,6 +845,7 @@ final class ReviewGutterInteraction {
 
 final class ReviewDocumentTableView: NSTableView {
     weak var controller: ReviewDocumentController?
+    private var hoverArea: NSTrackingArea?
 
     override func keyDown(with event: NSEvent) {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
@@ -649,4 +864,29 @@ final class ReviewDocumentTableView: NSTableView {
     }
 
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        controller?.setHover(atWindowPoint: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        controller?.setHover(atWindowPoint: nil)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        super.scrollWheel(with: event)
+        if controller?.hover != nil, let window {
+            controller?.setHover(atWindowPoint: window.mouseLocationOutsideOfEventStream)
+        }
+    }
 }
