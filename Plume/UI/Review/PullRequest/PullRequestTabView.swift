@@ -1,0 +1,189 @@
+import AppKit
+import SwiftUI
+
+/// A review tab showing one pull request: a header, and the overview or the
+/// files beneath it.
+struct PullRequestTabView: View {
+    let tab: TaskTab
+    let reference: PullRequestReference
+    let directory: String?
+
+    /// Fetched from the registry on appear, not in `body`, since making one
+    /// can write observable state.
+    @State private var reviewing: (any PullRequestReviewing)?
+
+    var body: some View {
+        Group {
+            if let reviewing {
+                PullRequestTabContent(tabID: tab.id, reviewing: reviewing, directory: directory)
+            } else {
+                Color.clear
+            }
+        }
+        .plumeTheme(bodySize: CGFloat(AppSettings.defaultChatFontSize), setsAmbientFont: false)
+        .plumeID(AccessibilityID.reviewTab, value: reference.shorthand)
+        .onAppear {
+            if reviewing == nil {
+                reviewing = PullRequestReviewRegistry.shared.reviewing(for: reference, directory: directory)
+            }
+        }
+    }
+}
+
+private struct PullRequestTabContent: View {
+    @Environment(\.openSettings) private var openSettings
+    let tabID: UUID
+    let reviewing: any PullRequestReviewing
+    let directory: String?
+
+    private var mode: ReviewMode { ReviewModeStore.shared.mode(for: tabID) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .task {
+            if reviewing.detail == nil { await reviewing.refresh() }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch reviewing.state {
+        case .loaded:
+            switch mode {
+            case .overview: PullRequestOverview(reviewing: reviewing)
+            case .files: PullRequestFilesView(reviewing: reviewing, directory: directory)
+            }
+        case .loading:
+            ProgressView("Loading \(reviewing.reference.shorthand)…")
+        case .failed(let message):
+            VStack(spacing: 10) {
+                Text("Couldn't load \(reviewing.reference.shorthand)")
+                    .font(.headline)
+                Text(message)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Retry", action: refresh)
+                    .plumeID(AccessibilityID.prRetryButton, invoke: refresh)
+                    .disabled(reviewing.isRefreshing)
+            }
+            .padding(24)
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(reviewing.detail?.title ?? reviewing.reference.shorthand)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .plumeID(AccessibilityID.prTabTitle, value: reviewing.detail?.title)
+                    Text("#\(reviewing.reference.number)")
+                        .foregroundStyle(.secondary)
+                }
+                if let detail = reviewing.detail {
+                    HStack(spacing: 8) {
+                        PullRequestStateBadge(state: detail.state, isDraft: detail.isDraft)
+                        Text("\(detail.headRefName) → \(detail.baseRefName)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let author = detail.author {
+                            Text(author.login)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            Picker("Mode", selection: modeBinding) {
+                ForEach(ReviewMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .plumeID(
+                AccessibilityID.prModeSwitch,
+                value: mode.rawValue,
+                setValue: { raw in ReviewMode(rawValue: raw).map { ReviewModeStore.shared.setMode($0, for: tabID) } }
+            )
+            Button(action: refresh) {
+                if reviewing.isRefreshing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+            .buttonStyle(.borderless)
+            .help("Refresh")
+            .plumeID(AccessibilityID.prRefreshButton, invoke: refresh)
+            .disabled(reviewing.isRefreshing)
+            Menu {
+                Button("Open on GitHub", action: openOnGitHub)
+                Button("Always Open PRs In…", action: openProjectsSettings)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .plumeMenuItem(AccessibilityID.prOpenOnGitHub, invoke: openOnGitHub)
+            .plumeMenuItem(AccessibilityID.prAlwaysOpenIn, invoke: openProjectsSettings)
+            .plumeID(AccessibilityID.prMoreMenu)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var modeBinding: Binding<ReviewMode> {
+        Binding(
+            get: { ReviewModeStore.shared.mode(for: tabID) },
+            set: { ReviewModeStore.shared.setMode($0, for: tabID) }
+        )
+    }
+
+    private func refresh() {
+        Task { await reviewing.refresh() }
+    }
+
+    private func openOnGitHub() {
+        let url = reviewing.detail?.url ?? URL(string: reviewing.reference.url)
+        if let url { NSWorkspace.shared.open(url) }
+    }
+
+    private func openProjectsSettings() {
+        UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
+        openSettings()
+    }
+}
+
+/// Open, Draft, Merged or Closed, with the sidebar's glyph for it.
+struct PullRequestStateBadge: View {
+    let state: PullRequestState
+    let isDraft: Bool
+
+    private var glyph: PullRequestGlyph {
+        PullRequestChipContent.finishedGlyph(state) ?? (isDraft ? PullRequestChipContent.draft : PullRequestChipContent.open)
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            PullRequestGlyphImage(glyph: glyph)
+            Text(ReferenceChipTooltip.stateLabel(state, isDraft: isDraft))
+        }
+        .font(.caption.weight(.medium))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(.quaternary, in: Capsule())
+    }
+}

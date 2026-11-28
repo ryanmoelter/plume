@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import SwiftUI
 
@@ -495,4 +494,3 @@ enum ReviewDocumentSymbols {
         image.draw(in: target, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }
-#endif

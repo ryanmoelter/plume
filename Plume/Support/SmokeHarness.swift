@@ -16,6 +16,9 @@ import SwiftUI
 /// carries stubbed worktrees, branches, pull requests and Linear issues;
 /// `ChildSessionFixtures` lists what each case shows. It works with or
 /// without `PLUME_SEED_TASKS`.
+/// `PLUME_OPEN_PR=owner/repo#N` opens that pull request's review tab in the
+/// first seeded task; `PLUME_LABS_REVIEW=1` (read by `AppSettings`) turns the
+/// Review lab on for the launch without writing it.
 /// `PLUME_CYCLE_SELECTION=<seconds>` then rotates the selection on that
 /// interval, so surface survival across task switches is observable from
 /// outside the app by watching the child processes.
@@ -85,6 +88,11 @@ enum SmokeHarness {
         // agent tabs can launch without a folder picker.
         if let cwd = environment["PLUME_SEED_CWD"], let first = tasks.first {
             for tab in first.tabs { tab.workspace = .directory(cwd) }
+        }
+
+        if let spec = environment["PLUME_OPEN_PR"], let first = tasks.first,
+           let reference = PullRequestReference(parsing: spec) {
+            ReviewNavigation.openPullRequest(reference, in: first, context: context)
         }
 
         // PLUME_SEED_AGENT_SESSION_ID stores a session ID on the first task's

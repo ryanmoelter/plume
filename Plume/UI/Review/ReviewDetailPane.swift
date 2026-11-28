@@ -1,4 +1,3 @@
-#if DEBUG
 import Observation
 import SwiftData
 import SwiftUI
@@ -20,11 +19,17 @@ enum ReviewNavigation {
         if let directory = task.workingDirectoryPath {
             ReviewStore.shared.model(for: directory).reveal(path)
         }
-        if let tab = task.orderedTabs.first(where: { $0.kind == .review }) {
+        if let tab = task.orderedTabs.first(where: { $0.kind == .review && $0.reviewTarget == .local }) {
             TaskStore.selectTab(tab, in: task)
         } else {
             TaskStore.addTab(to: task, kind: .review, in: context)
         }
+    }
+
+    @discardableResult
+    static func openPullRequest(_ reference: PullRequestReference, in task: WorkTask, context: ModelContext) -> TaskTab {
+        ReviewPaneVisibility.shared.isShown = false
+        return TaskStore.openReviewTab(for: .pullRequest(reference), in: task, context: context)
     }
 }
 
@@ -154,4 +159,3 @@ private struct ReviewDetailPaneContent: View, ThemedView {
         )
     }
 }
-#endif

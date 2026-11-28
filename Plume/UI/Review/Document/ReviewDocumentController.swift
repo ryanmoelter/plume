@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import SwiftUI
 
@@ -651,4 +650,3 @@ final class ReviewDocumentTableView: NSTableView {
 
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 }
-#endif

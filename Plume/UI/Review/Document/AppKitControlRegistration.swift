@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 
 /// `plumeID` for an AppKit view: registers it with the control server while
@@ -31,6 +30,7 @@ final class AppKitControlRegistration {
 
     /// Call from `viewDidMoveToWindow`.
     func sync() {
+        #if DEBUG
         guard let id, let view, let window = view.window else {
             ControlRegistry.shared.remove(token: token)
             return
@@ -40,8 +40,10 @@ final class AppKitControlRegistration {
             frame: Self.contentFrame(of: view) ?? .zero, window: window, invoke: invoke, setValue: nil,
             liveFrame: { [weak view] in view.flatMap(Self.contentFrame(of:)) }
         ))
+        #endif
     }
 
+    #if DEBUG
     /// The part of `view` its scroll view shows, in top-left content-view
     /// coordinates, or nil when none of it shows.
     static func contentFrame(of view: NSView) -> CGRect? {
@@ -51,5 +53,5 @@ final class AppKitControlRegistration {
         let rect = view.convert(visible, to: content)
         return content.isFlipped ? rect : WindowGeometry.topLeftRect(fromAppKit: rect, contentHeight: content.bounds.height)
     }
+    #endif
 }
-#endif

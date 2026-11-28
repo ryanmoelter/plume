@@ -295,7 +295,9 @@ struct MainWindow: View {
                         },
                         isSplit: task.isSplit,
                         toggleSplit: splitToggle,
-                        focusOtherPane: task.isSplit ? { TaskStore.focusOtherPane(in: task) } : nil
+                        focusOtherPane: task.isSplit ? { TaskStore.focusOtherPane(in: task) } : nil,
+                        isReviewEnabled: AppSettings.shared.labsReviewEnabled,
+                        promptOpenPullRequest: { OpenPullRequestPrompt.shared.taskID = task.id }
                     )
                 })
         }

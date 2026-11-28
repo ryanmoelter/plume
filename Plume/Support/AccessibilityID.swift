@@ -267,6 +267,7 @@ enum AccessibilityID {
     /// A VM tab whose slot is free while Labs has VMs off.
     static let vmLabsOff = "vm-labs-off"
     static let labsVMsToggle = "labs-vms-toggle"
+    static let labsReviewToggle = "labs-review-toggle"
     static let shutDownEmulatorMenuItem = "shut-down-emulator-menu-item"
     static let deviceSurface = "device-surface"
     static let deviceBackButton = "device-back-button"
@@ -556,7 +557,7 @@ enum AccessibilityID {
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
 
-    // MARK: Review (DEBUG spike)
+    // MARK: Review
 
     static let newReviewTabCommand = "new-review-tab-command"
     static let toggleReviewPaneCommand = "toggle-review-pane-command"
@@ -578,4 +579,18 @@ enum AccessibilityID {
     static let reviewDiffGutter = "review-diff-gutter"
     static let reviewFileHeader = "review-file-header"
     static let reviewFileListToggle = "review-file-list-toggle"
+    static let reviewLabOffPlaceholder = "review-lab-off-placeholder"
+
+    // MARK: Pull request review
+
+    static let prTabTitle = "pr-tab-title"
+    static let prModeSwitch = "pr-mode-switch"
+    static let prRefreshButton = "pr-refresh-button"
+    static let prMoreMenu = "pr-more-menu"
+    static let prOpenOnGitHub = "pr-open-on-github"
+    static let prAlwaysOpenIn = "pr-always-open-in"
+    static let prRetryButton = "pr-retry-button"
+    static let openPRCommand = "open-pr-command"
+    static let openPRField = "open-pr-field"
+    static let openPRConfirm = "open-pr-confirm"
 }

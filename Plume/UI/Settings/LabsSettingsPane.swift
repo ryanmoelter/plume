@@ -27,6 +27,17 @@ struct LabsSettingsPane: View {
                 .foregroundStyle(.tint)
                 .plumeID("labs-vms-setup-guide-link")
             }
+            Section {
+                Toggle(isOn: $settings.labsReviewEnabled) {
+                    Text("Review")
+                    Text("Review a task's changes and GitHub pull requests in a tab.")
+                }
+                .plumeID(
+                    AccessibilityID.labsReviewToggle,
+                    value: String(settings.labsReviewEnabled),
+                    setValue: { settings.labsReviewEnabled = ($0 == "true" || $0 == "1") }
+                )
+            }
         }
         .formStyle(.grouped)
     }

@@ -284,15 +284,9 @@ private struct TabChip: View {
                     .font(.caption)
                     .accessibilityHidden(true)
             case .review:
-                #if DEBUG
-                Image(systemName: "plus.forwardslash.minus")
+                Image(systemName: tab.reviewTarget == .local ? "plus.forwardslash.minus" : "arrow.triangle.pull")
                     .font(.caption)
                     .accessibilityHidden(true)
-                #else
-                Image(systemName: "questionmark.square")
-                    .font(.caption)
-                    .accessibilityHidden(true)
-                #endif
             }
             Text(chipTitle)
                 .lineLimit(1)

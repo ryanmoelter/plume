@@ -1,10 +1,38 @@
-#if DEBUG
 import SwiftData
 import SwiftUI
 
-/// A review tab: the task folder's changes against its merge base with the
-/// default branch, as a file list beside every file's diff.
+/// A review tab: the task folder's own changes, or one pull request.
 struct ReviewTabView: View {
+    let task: WorkTask
+    let tab: TaskTab
+    let isFocused: Bool
+
+    var body: some View {
+        switch tab.reviewTarget {
+        case .local:
+            LocalReviewTabView(task: task, isFocused: isFocused)
+        case .pullRequest(let reference):
+            PullRequestTabView(tab: tab, reference: reference, directory: task.workingDirectoryPath)
+                .id(reference)
+        }
+    }
+}
+
+/// Shown for a review tab while the Review lab is off.
+struct ReviewLabOffPlaceholder: View {
+    var body: some View {
+        ContentUnavailableView(
+            "Review Is Off",
+            systemImage: "flask",
+            description: Text("Review is off. Turn it on in Settings ▸ Labs.")
+        )
+        .plumeID(AccessibilityID.reviewLabOffPlaceholder)
+    }
+}
+
+/// The task folder's changes against its merge base with the default
+/// branch, as a file list beside every file's diff.
+private struct LocalReviewTabView: View {
     let task: WorkTask
     let isFocused: Bool
 
@@ -288,4 +316,3 @@ private struct ReviewDiffPane: View, ThemedView {
             .plumeID(AccessibilityID.reviewDiffBody, label: model.selectedPath)
     }
 }
-#endif

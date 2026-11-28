@@ -159,16 +159,14 @@ struct TabContentView: View {
         case .vm:
             VMTabHost(tab: tab, isVisible: isVisible)
         case .review:
-            #if DEBUG
             // Holds no process, so a hidden one costs nothing unmounted.
-            if isVisible {
-                ReviewTabView(task: task, isFocused: isFocused)
-            } else {
+            if !isVisible {
                 Color.clear
+            } else if AppSettings.shared.labsReviewEnabled {
+                ReviewTabView(task: task, tab: tab, isFocused: isFocused)
+            } else {
+                ReviewLabOffPlaceholder()
             }
-            #else
-            Color.clear
-            #endif
         }
     }
 }

@@ -1,4 +1,3 @@
-#if DEBUG
 import SwiftUI
 
 /// A row of boxes, one per order of magnitude a file's changed lines reach,
@@ -57,4 +56,3 @@ struct ReviewChangeMagnitudeView: View, ThemedView {
         }
     }
 }
-#endif

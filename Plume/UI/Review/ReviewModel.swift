@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 import Observation
 import os
@@ -504,4 +503,3 @@ final class ReviewStore {
         return model
     }
 }
-#endif

@@ -12,15 +12,23 @@ struct TaskDetailView: View {
     var body: some View {
         HStack(spacing: 0) {
             tabs
-            #if DEBUG
-            if ReviewPaneVisibility.shared.isShown {
+            if ReviewPaneVisibility.shared.isShown && AppSettings.shared.labsReviewEnabled {
                 Divider()
                 ReviewDetailPane(task: task)
                     .frame(width: 300)
             }
-            #endif
         }
         .navigationTitle(TitleStore.shared.displayTitle(for: task))
+        .sheet(isPresented: openPullRequestPromptShown) {
+            OpenPullRequestSheet(task: task)
+        }
+    }
+
+    private var openPullRequestPromptShown: Binding<Bool> {
+        Binding(
+            get: { OpenPullRequestPrompt.shared.taskID == task.id },
+            set: { if !$0 { OpenPullRequestPrompt.shared.taskID = nil } }
+        )
     }
 
     private var tabs: some View {

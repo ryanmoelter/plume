@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 
 /// What a working-tree review compares the files on disk against.
@@ -127,4 +126,3 @@ nonisolated extension GitDiffEngine {
         }
     }
 }
-#endif

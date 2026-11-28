@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import SwiftUI
 
@@ -202,4 +201,3 @@ nonisolated enum ReviewWrapMeasure {
         return heights
     }
 }
-#endif

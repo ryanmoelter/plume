@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 
 /// One row of the review document: every changed file, one after another.
@@ -283,4 +282,3 @@ nonisolated struct ReviewDocumentChanges: Equatable, Sendable {
         }
     }
 }
-#endif

@@ -74,6 +74,7 @@ final class AppSettings {
         static let keepAwakeBatteryCutoffPercent = "keepAwakeBatteryCutoffPercent"
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
         static let labsVMsEnabled = "labsVMsEnabled"
+        static let labsReviewEnabled = "labsReviewEnabled"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
         static let showsKeepAwakeDebugReadout = "showsKeepAwakeDebugReadout"
@@ -286,6 +287,11 @@ final class AppSettings {
         // and asks for admin approval, which has to be the user's move.
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
+        self.labsReviewEnabled = defaults.bool(forKey: Key.labsReviewEnabled)
+        #if DEBUG
+        // Set in init, so the forced value never reaches the defaults.
+        if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
+        #endif
 
         // Unset reads as on: a remotely driven session that sleeps mid-turn
         // strands whoever is driving it, with no way to wake it from away.
@@ -837,6 +843,13 @@ final class AppSettings {
     var labsVMsEnabled: Bool {
         didSet {
             defaults.set(labsVMsEnabled, forKey: Key.labsVMsEnabled)
+        }
+    }
+
+    /// Labs: review tabs, for a task's changes and GitHub pull requests.
+    var labsReviewEnabled: Bool {
+        didSet {
+            defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
         }
     }
 
