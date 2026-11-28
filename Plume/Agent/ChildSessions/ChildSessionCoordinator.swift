@@ -187,7 +187,10 @@ final class ChildSessionCoordinator {
             case .failure(let error): result = .failure(error)
             }
         case .sendMessage:
-            result = sendMessage(call.arguments, from: tab)
+            switch SendMessageRequest.parse(call.arguments) {
+            case .success(let request): result = await sendMessage(request, from: tab)
+            case .failure(let error): result = .failure(error)
+            }
         case .dismissTask:
             guard let id = call.arguments["task_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
                 result = .failure(.invalid("task_id is required"))
@@ -655,13 +658,11 @@ final class ChildSessionCoordinator {
         return session.lastError ?? "The agent exited at launch."
     }
 
-    private func sendMessage(_ arguments: [String: JSONValue], from sender: TaskTab) -> Result<String, ChildSessionError> {
-        guard let to = arguments["to"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !to.isEmpty else {
-            return .failure(.invalid("to is required"))
-        }
-        guard let message = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !message.isEmpty
-        else { return .failure(.invalid("message is required")) }
+    /// `send_now` to a working child goes into its running turn as the
+    /// user's Send Now does: a Claude Code child sends its whole queue with
+    /// it, and a Codex child takes it as a steer.
+    private func sendMessage(_ request: SendMessageRequest, from sender: TaskTab) async -> Result<String, ChildSessionError> {
+        let (to, message) = (request.to, request.message)
         guard sender.task != nil else { return .failure(.failed("This session's task is gone.")) }
 
         if sender.isChildSession {
@@ -689,13 +690,27 @@ final class ChildSessionCoordinator {
         }
         guard target.parentTabID == sender.id else { return .failure(.notRelated(to)) }
         let note = ChildSessionFormats.messageFromParentNote(parent: participant(sender), text: message)
-        let queued = isWorking(target)
-        guard let targetTask = target.task,
-              submitFromHost(note, display: message, origin: .fromParent(text: message), to: target, in: targetTask)
-        else {
-            return .failure(.failed("Session \(to) could not be reached."))
+        let origin = HostMessageOrigin.fromParent(text: message)
+        let working = isWorking(target)
+        var sentNow = false
+        if working, request.sendNow, let codex = AgentSessionManager.shared.existingSession(for: target.id) as? CodexSession {
+            sentNow = await codex.steer(HostMessage(display: [.text(message)], wire: [.text(note)], origin: origin))
+            guard sentNow || target.isLive else { return .failure(.unknownSession(to)) }
         }
-        return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: target), queued ? .queued : .sent))
+        if !sentNow {
+            guard let targetTask = target.task,
+                  submitFromHost(note, display: message, origin: origin, to: target, in: targetTask)
+            else {
+                return .failure(.failed("Session \(to) could not be reached."))
+            }
+            if working, request.sendNow,
+               let headless = AgentSessionManager.shared.existingSession(for: target.id) as? HeadlessSession {
+                headless.sendNow(appending: [])
+                sentNow = headless.queue.isEmpty
+            }
+        }
+        let delivery = SendMessageRequest.delivery(working: working, sendNow: request.sendNow, sentNow: sentNow)
+        return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: target), delivery))
     }
 
     // MARK: - Closing a child
@@ -980,6 +995,12 @@ final class ChildSessionCoordinator {
         turnFinished(in: child, outcome: AgentTurnOutcome(
             text: text, isError: false, wasInterrupted: !wakes, isHostDriven: true, isParentDriven: true
         ))
+    }
+
+    /// Sends `request` from `parent` as if its agent had called
+    /// `send_message`, for the control server. Returns the call's result.
+    func simulateMessage(_ request: SendMessageRequest, from parent: TaskTab) async -> Result<String, ChildSessionError> {
+        await sendMessage(request, from: parent)
     }
     #endif
 }

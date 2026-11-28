@@ -137,7 +137,7 @@ final class PlumeMCPServer {
         case "initialize":
             return Self.result(id: id, initializeResult(params: params))
         case "tools/list":
-            return Self.result(id: id, .object(["tools": .array(tools(for: role()).map(Self.definition))]))
+            return Self.result(id: id, .object(["tools": .array(tools(for: role()).map { Self.definition($0, role: role()) })]))
         case "tools/call":
             return await callResult(id: id, params: params)
         case "ping":
@@ -215,11 +215,11 @@ final class PlumeMCPServer {
         ])
     }
 
-    private static func definition(_ tool: PlumeMCPTool) -> JSONValue {
+    private static func definition(_ tool: PlumeMCPTool, role: Role) -> JSONValue {
         .object([
             "name": .string(tool.rawValue),
-            "description": .string(ChildSessionFormats.description(of: tool)),
-            "inputSchema": ChildSessionFormats.inputSchema(of: tool)
+            "description": .string(ChildSessionFormats.description(of: tool, role: role)),
+            "inputSchema": ChildSessionFormats.inputSchema(of: tool, role: role)
         ])
     }
 }

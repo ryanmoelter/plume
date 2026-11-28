@@ -79,6 +79,20 @@ nonisolated struct ChildSessionCloseParams: Decodable, Equatable {
     }
 }
 
+/// `child-session.message`: `send_message`'s arguments, from `parent`, to the
+/// child `to`.
+nonisolated struct ChildSessionMessageParams: Decodable, Equatable {
+    var parent: String?
+    var to: String?
+    var message: String?
+    var sendNow: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case parent, to, message
+        case sendNow = "send_now"
+    }
+}
+
 nonisolated struct ChildSessionOffersResult: Encodable, Equatable {
     struct Entry: Encodable, Equatable {
         let toolUseID: String
@@ -294,6 +308,25 @@ enum ControlChildSessionCommands {
         switch await ChildSessionCoordinator.shared.closeSession(request, from: parent) {
         case .success(let message):
             return ChildSessionResult(parentTabID: parent.id, childTabID: UUID(uuidString: request.sessionID), message: message)
+        case .failure(let error):
+            throw ControlError.badParams(error.message)
+        }
+    }
+
+    static func message(_ params: ChildSessionMessageParams, in context: ModelContext) async throws -> ChildSessionResult {
+        let parent = try tab(params.parent, in: context)
+        var arguments: [String: JSONValue] = [:]
+        if let to = params.to { arguments["to"] = .string(to) }
+        if let message = params.message { arguments["message"] = .string(message) }
+        if let sendNow = params.sendNow { arguments["send_now"] = .bool(sendNow) }
+        let request: SendMessageRequest
+        switch SendMessageRequest.parse(arguments) {
+        case .success(let parsed): request = parsed
+        case .failure(let error): throw ControlError.badParams(error.message)
+        }
+        switch await ChildSessionCoordinator.shared.simulateMessage(request, from: parent) {
+        case .success(let message):
+            return ChildSessionResult(parentTabID: parent.id, childTabID: UUID(uuidString: request.to), message: message)
         case .failure(let error):
             throw ControlError.badParams(error.message)
         }

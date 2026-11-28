@@ -49,6 +49,52 @@ struct ControlChildSessionCommandsTests {
         #expect(close == ChildSessionCloseParams(parent: "Lead", sessionID: "ABC", force: true))
     }
 
+    @Test func theWireNamesMessage() throws {
+        guard case .messageChildSession(let message) = try decode(
+            #"{"id":"1","command":"child-session.message","parent":"Lead","to":"ABC","message":"Hi","send_now":true}"#
+        ) else {
+            Issue.record("expected child-session.message")
+            return
+        }
+        #expect(message == ChildSessionMessageParams(parent: "Lead", to: "ABC", message: "Hi", sendNow: true))
+    }
+
+    @Test func messageRefusesAnUnrelatedChild() async throws {
+        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+        let parent = try #require(task.tabs.first)
+        parent.title = "Lead"
+        let other = TaskStore.addTab(to: task, kind: .agent, in: context)
+        let stranger = TaskStore.addChildTab(to: task, parent: other, in: context)
+        try context.save()
+
+        await #expect(throws: ControlError.self) {
+            try await ControlChildSessionCommands.message(
+                .init(parent: "Lead", to: stranger.id.uuidString, message: "Hi"), in: context
+            )
+        }
+    }
+
+    @Test func messageToAnIdleChildIsSent() async throws {
+        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        try context.save()
+        let parentSession = HeadlessSession(tabID: parent.id, taskID: task.id)
+        ChildSessionCoordinator.shared.attach(to: parentSession, task: task, tab: parent)
+        _ = AgentSessionManager.shared.session(for: child.id, taskID: task.id)
+        defer {
+            TaskStore.closeTab(child, in: context)
+            ChildSessionCoordinator.shared.tabForgotten(parent.id)
+        }
+
+        let result = try await ControlChildSessionCommands.message(
+            .init(parent: parent.id.uuidString, to: child.id.uuidString, message: "Hi"), in: context
+        )
+
+        #expect(result.message.hasPrefix("Sent to"))
+        #expect(result.childTabID == child.id)
+    }
+
     @Test func closeNeedsASessionID() async throws {
         let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
         let parent = try #require(task.tabs.first)

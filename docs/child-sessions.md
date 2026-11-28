@@ -47,7 +47,13 @@ The result tells the parent to end its turn:
 
 ### `mcp__plume__send_message`
 
-`{to, message}`. A parent may message any child it started; a child may message only its parent, by id or as `"parent"`. Plume delivers the message itself, so the call returns at once: "Sent to …", "Queued for …" when the target is mid-turn, or "Delivered with the user's next message to …" when the user interrupted the parent or the wake could not reach it. Any other `to` is an error.
+`{to, message, send_now?}`. A parent may message any child it started; a child may message only its parent, by id or as `"parent"`. Plume delivers the message itself, so the call returns at once: "Sent to …", "Queued for …" when the target is mid-turn, or "Delivered with the user's next message to …" when the user interrupted the parent or the wake could not reach it. Any other `to` is an error.
+
+`send_now: true` lets a parent reach a working child after its current tool call instead of when its turn ends, as the user's Send Now button does. Only a parent's `send_message` schema has it, and a child's message to its parent ignores it. To an idle child it changes nothing. The message keeps its `.fromParent` origin either way, so the turn that reads it still counts as parent-driven and reports to the parent.
+
+- **A Claude Code child** queues the note with `submitFromHost`, then calls `HeadlessSession.sendNow(appending: [])`, which writes the whole queue as one `priority: "next"` line. Messages the user queued there go along with it, as they would with the button. The result is "Sent now to "Fix login"; it reads the message after its current tool call."
+- **A Codex child** takes the note as a steer (`CodexSession.steer(_:)` with the `HostMessage`, through `turn/steer`), which adds it to the turn's host messages. The button would interrupt the turn instead, which a parent must not do.
+- **If the running turn cannot take it**, as a Codex child whose turn has no id yet, or a Claude Code child that is restarting, the message queues as usual and the result says "Queued for …; its running turn could not take the message now, so it reads it when that turn ends."
 
 A child's `tools/list` has only `send_message`, so a child cannot start or close sessions of its own. A tab whose `parentTabIDRaw` is set stays a child after its parent closes; its `send_message` to the parent then returns an error saying the parent is closed.
 
@@ -210,4 +216,4 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
 
 ## Driving it
 
-The debug control server has `child-session.start`, `child-session.report`, `child-session.propose`, `child-session.proposals`, `child-session.proposal.start`, `child-session.proposal.dismiss`, `child-session.offer`, `child-session.offers`, `child-session.offer.answer` and `child-session.close`; `docs/control-server.md` has the parameters. `child-session.start`, `child-session.proposal.start` and an offer answered `new_session` launch a real `claude`. `child-session.report` exercises the wake policy without a model, the proposal commands exercise the store, the offer commands exercise the board, and `child-session.close` closes a child as `close_session` does.
+The debug control server has `child-session.start`, `child-session.report`, `child-session.propose`, `child-session.proposals`, `child-session.proposal.start`, `child-session.proposal.dismiss`, `child-session.offer`, `child-session.offers`, `child-session.offer.answer`, `child-session.close` and `child-session.message`; `docs/control-server.md` has the parameters. `child-session.start`, `child-session.proposal.start` and an offer answered `new_session` launch a real `claude`. `child-session.report` exercises the wake policy without a model, the proposal commands exercise the store, the offer commands exercise the board, and `child-session.close` closes a child as `close_session` does.

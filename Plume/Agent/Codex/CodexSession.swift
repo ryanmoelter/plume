@@ -686,10 +686,23 @@ final class CodexSession: AgentSession, SideQuestionSession {
 
     func steer(blocks: [UserContentBlock]) async -> Bool {
         let normalized = blocks.normalized
-        guard normalized.hasContent, canSteer,
-              let threadID = sessionID, let turnID = currentTurnID
-        else { return false }
+        guard normalized.hasContent, canSteer else { return false }
         hasUserSubmitted = true
+        return await steerTurn(with: normalized)
+    }
+
+    /// Steers with a message Plume writes on another session's behalf, which
+    /// then counts toward the running turn's outcome like one it started with.
+    func steer(_ message: HostMessage) async -> Bool {
+        let wire = message.wire.normalized
+        // A failure here falls back to the queue, so it is no error to show.
+        guard wire.hasContent, canSteer, await steerTurn(with: wire, reportsFailure: false) else { return false }
+        activeHosts.append(message)
+        return true
+    }
+
+    private func steerTurn(with normalized: [UserContentBlock], reportsFailure: Bool = true) async -> Bool {
+        guard let threadID = sessionID, let turnID = currentTurnID else { return false }
         isSteering = true
         defer { isSteering = false }
         do {
@@ -701,8 +714,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
             planProposal = nil
             return true
         } catch {
-            lastError = (error as? CodexAppServerClient.Failure).map(String.init(describing:))
-                ?? error.localizedDescription
+            if reportsFailure {
+                lastError = (error as? CodexAppServerClient.Failure).map(String.init(describing:))
+                    ?? error.localizedDescription
+            }
             return false
         }
     }
