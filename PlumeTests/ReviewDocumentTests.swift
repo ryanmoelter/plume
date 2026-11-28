@@ -431,7 +431,7 @@ struct ReviewDocumentControllerTests {
         Self.settle(window, controller)
         let top = controller.tableView.row(at: NSPoint(x: 0, y: clip.bounds.minY))
         #expect(controller.rows[top].numbers?.new == 100)
-        #expect(controller.isSplit)
+        #expect(controller.rows.contains { if case .splitLine = $0.kind { true } else { false } })
 
         controller.gutter.click(row: top, side: .new, extending: false)
         controller.gutter.click(row: top, side: .old, extending: false)

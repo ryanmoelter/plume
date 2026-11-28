@@ -222,10 +222,6 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         return row >= 0 ? row : rows.count - 1
     }
 
-    var isSplit: Bool {
-        segments.contains { segment in segment.rows.contains { if case .splitLine = $0.kind { true } else { false } } }
-    }
-
     /// Which half of a split row `windowPoint` is over.
     func side(atWindowPoint windowPoint: NSPoint) -> DiffSide {
         let x = tableView.convert(windowPoint, from: nil).x
