@@ -30,7 +30,7 @@ struct AgentPeerRow: View, ThemedView {
         .background(alignment: .topLeading) {
             if link.joinsMessage {
                 Connector(sitsAbove: link.sitsAbove, pointsAtRow: link.direction == .to, bendY: StatusRowColumns.verticalPadding + typography.body.lineHeight / 2)
-                    .stroke(colors.divider, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
+                    .stroke(Emphasis.secondary.textHierarchy, style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
             }
         }
         .frame(maxWidth: dimensions.contentWidth, alignment: .leading)
