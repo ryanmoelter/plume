@@ -160,8 +160,39 @@ final class ReviewModel {
         comments.filter { !$0.isStale && (draftHeadOid == nil || $0.headOid == draftHeadOid) }
     }
 
+    /// The placed drafts that would go now, each with its open editor's text
+    /// over the saved body.
     var writtenComments: [ReviewComment] {
-        placedComments.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        placedComments.compactMap { comment in
+            var comment = comment
+            if let text = editingTexts[comment.id] { comment.body = text }
+            return Self.isBlank(comment.body) ? nil : comment
+        }
+    }
+
+    /// Why open editors keep the drafts from going, or nil. An editor emptied
+    /// over a saved draft would either post text the reader erased or drop
+    /// the draft without asking.
+    var openEditorBlocker: String? {
+        let emptied = placedComments.contains { comment in
+            editingTexts[comment.id].map(Self.isBlank) == true && !Self.isBlank(comment.body)
+        }
+        return emptied ? "A comment's editor is empty. Write the comment or delete it first." : nil
+    }
+
+    /// Saves every open editor into its draft before the drafts go. A new
+    /// draft whose editor is empty goes away; an emptied saved draft keeps
+    /// its editor, since `openEditorBlocker` refuses to send it.
+    func commitOpenEditors() {
+        for (id, text) in editingTexts {
+            let saved = comments.first { $0.id == id }?.body ?? ""
+            guard !(Self.isBlank(text) && !Self.isBlank(saved)) else { continue }
+            saveEditing(id)
+        }
+    }
+
+    private nonisolated static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var staleComments: [ReviewComment] {

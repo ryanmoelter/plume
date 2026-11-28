@@ -266,6 +266,44 @@ struct PullRequestFilesTests {
         #expect(PullRequestReviewEvent.comment.unavailableReason(canReview: false, isAuthor: true) == nil)
     }
 
+    @Test func openEditorsGoWithTheReview() throws {
+        let model = ReviewModel(source: .workingTree("/repo"), key: "/repo", draftStore: nil)
+        let line = DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 3)
+        let saved = try #require(model.addComment(path: "a.swift", lines: [line]))
+        model.setEditingText("Saved", for: saved)
+        model.saveEditing(saved)
+        model.beginEditing(saved)
+        model.setEditingText("Edited", for: saved)
+        let typed = try #require(model.addComment(path: "a.swift", lines: [line]))
+        model.setEditingText("Typed", for: typed)
+        let blank = try #require(model.addComment(path: "a.swift", lines: [line]))
+        model.setEditingText("  ", for: blank)
+
+        #expect(model.writtenComments.map(\.body) == ["Edited", "Typed"])
+        #expect(model.openEditorBlocker == nil)
+        model.commitOpenEditors()
+        #expect(model.comments.map(\.body) == ["Edited", "Typed"])
+        #expect(model.editingTexts.isEmpty)
+        model.markDelivered(Set(model.writtenComments.map(\.id)))
+        #expect(model.comments.isEmpty)
+    }
+
+    @Test func anEmptiedSavedDraftBlocksSending() throws {
+        let model = ReviewModel(source: .workingTree("/repo"), key: "/repo", draftStore: nil)
+        let line = DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 3)
+        let id = try #require(model.addComment(path: "a.swift", lines: [line]))
+        model.setEditingText("Keep", for: id)
+        model.saveEditing(id)
+        model.beginEditing(id)
+        model.setEditingText(" ", for: id)
+
+        #expect(model.openEditorBlocker != nil)
+        #expect(model.writtenComments.isEmpty)
+        model.commitOpenEditors()
+        #expect(model.comments.map(\.body) == ["Keep"])
+        #expect(model.isEditing(id))
+    }
+
     // MARK: Head changes
 
     @Test func draftsSurviveANewHead() async throws {

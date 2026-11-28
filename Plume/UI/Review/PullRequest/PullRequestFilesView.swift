@@ -307,7 +307,8 @@ private struct PullRequestReviewForm: View, ThemedView {
         if let detail = reviewing.detail, session.hasNewCommits(in: detail) {
             return "New commits were pushed. Reload the diff before you submit."
         }
-        if let reason = PullRequestFilesLogic.draftBlocker(model.comments, shownHeadOid: session.shownHeadOid) {
+        if let reason = PullRequestFilesLogic.draftBlocker(model.comments, shownHeadOid: session.shownHeadOid)
+            ?? model.openEditorBlocker {
             return reason
         }
         return event.submitBlocker(body: summary, draftCount: model.writtenComments.count, canReview: canReview, isAuthor: isAuthor)
@@ -404,6 +405,7 @@ private struct PullRequestReviewForm: View, ThemedView {
 
     private func submit() {
         guard blocker == nil, !isSubmitting else { return }
+        model.commitOpenEditors()
         let written = model.writtenComments
         guard written.allSatisfy({ $0.headOid == session.shownHeadOid && !$0.isStale }) else { return }
         let submission = PullRequestReviewSubmission(

@@ -267,8 +267,10 @@ enum ReviewCommentDelivery {
     }
 
     static func send(_ model: ReviewModel, in task: WorkTask) {
-        guard case .ready(let tab, var session) = target(in: task) else { return }
-        let text = ReviewCommentBatch.message(model.writtenComments)
+        guard case .ready(let tab, var session) = target(in: task), model.openEditorBlocker == nil else { return }
+        model.commitOpenEditors()
+        let written = model.writtenComments
+        let text = ReviewCommentBatch.message(written)
         let blocks: [UserContentBlock] = [.text(text)]
         if session.hasExited {
             guard let resumed = AgentLauncher.relaunchHeadless(task: task, tab: tab) else { return }
@@ -276,7 +278,7 @@ enum ReviewCommentDelivery {
         }
         switch session.submit(blocks: blocks) {
         case .sent:
-            model.clearComments()
+            model.markDelivered(Set(written.map(\.id)))
         case .queued:
             model.markQueued(.init(tabID: tab.id, blocks: blocks))
         }
@@ -343,15 +345,20 @@ struct ReviewCommentSinkButton: View {
     let sink: ReviewCommentSink
 
     var body: some View {
-        let written = model.writtenComments
-        let reason = sink.unavailableReason(written)
+        let reason = model.openEditorBlocker ?? sink.unavailableReason(model.writtenComments)
         if !model.comments.isEmpty {
-            Button(sink.title) { sink.deliver(model, written) }
+            Button(sink.title, action: deliver)
                 .controlSize(.small)
                 .disabled(reason != nil)
                 .help(reason ?? sink.help)
-                .plumeID(AccessibilityID.reviewCommentSendButton, value: reason, invoke: { sink.deliver(model, written) })
+                .plumeID(AccessibilityID.reviewCommentSendButton, value: reason, invoke: deliver)
         }
+    }
+
+    private func deliver() {
+        guard model.openEditorBlocker == nil else { return }
+        model.commitOpenEditors()
+        sink.deliver(model, model.writtenComments)
     }
 }
 
@@ -388,7 +395,7 @@ struct AgentCommentAction: View, ThemedView {
     private func sendButton(written: Int) -> some View {
         let target = ReviewCommentDelivery.target(in: task)
         let reason: String? = switch target {
-        case .ready: written == 0 ? "Write a comment first" : nil
+        case .ready: model.openEditorBlocker ?? (written == 0 ? "Write a comment first" : nil)
         case .unavailable(let reason): reason
         }
         return Button("Send to agent") { ReviewCommentDelivery.send(model, in: task) }
