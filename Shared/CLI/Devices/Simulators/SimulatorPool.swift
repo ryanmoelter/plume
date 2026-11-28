@@ -1,0 +1,527 @@
+import Foundation
+
+nonisolated enum SimulatorPoolError: Error, Equatable {
+    /// `udid` is leased by another owner.
+    case conflict(udid: String, lease: SimulatorLease)
+    /// `udid` is booting for another claimant, or shutting down.
+    case busy(udid: String, pending: PendingSimulator)
+    /// Booting one more would pass the cap, and no simulator Plume booted is idle. `lines`
+    /// describes the booted ones.
+    case capReached(cap: Int, lines: [String])
+    /// Nothing free matches. `lines` describes what holds the simulators.
+    case exhausted(lines: [String])
+}
+
+nonisolated struct SimulatorListingRow: Encodable, Equatable {
+    var udid: String
+    var name: String
+    var runtime: String
+    var form: SimulatorForm?
+    /// simctl's word, lowercased (`booted`, `shutdown`, `booting`), or `absent` for a lease on a
+    /// device simctl no longer lists.
+    var state: String
+    var bootedByPlume: Bool
+    var idleSince: Date?
+    var lease: SimulatorLease?
+    var pending: PendingSimulator?
+
+    var isUp: Bool { state == "booted" || state == "booting" || pending?.action == .boot }
+}
+
+nonisolated struct SimulatorListing: Encodable, Equatable {
+    var cap: Int
+    /// Every booted simulator, hand-booted ones included.
+    var booted: Int
+    var simulators: [SimulatorListingRow]
+}
+
+/// The lease operations behind `plume devices --kind=simulator`. Each reads simctl, then takes the
+/// registry lock, sweeps, mutates and saves `simulators.json` and `booted.json`. A boot or shutdown
+/// runs outside the lock; its pending entry keeps anyone else off that device meanwhile.
+///
+/// The cap counts every booted simulator, but Plume only ever shuts down one it booted, once it
+/// has been idle for the grace period or to make room for a claim. `docs/device-leases.md` is the
+/// reference.
+///
+/// Unchecked because it holds only constants, and the file lock serializes everything it does.
+nonisolated final class SimulatorPool: @unchecked Sendable {
+    /// A cold boot after an Xcode update can migrate data for minutes.
+    static let pendingBootTTL: TimeInterval = 900
+    static let pendingShutdownTTL: TimeInterval = 120
+
+    let store: DeviceRegistryStore
+    let environment: any SimulatorEnvironment
+    let limits: DeviceLimits
+    let warn: (String) -> Void
+    let log: (String) -> Void
+
+    init(
+        store: DeviceRegistryStore,
+        environment: any SimulatorEnvironment,
+        limits: DeviceLimits,
+        warn: @escaping (String) -> Void,
+        log: @escaping (String) -> Void
+    ) {
+        self.store = store
+        self.environment = environment
+        self.limits = limits
+        self.warn = warn
+        self.log = log
+    }
+
+    struct State: Equatable {
+        var registry: SimulatorRegistry
+        var boots: BootRegistry
+    }
+
+    struct Claim: Equatable {
+        var udid: String
+        var lease: SimulatorLease
+        var reused: Bool
+    }
+
+    private struct Live {
+        var simulators: Result<[Simulator], any Error>
+        var readAt: Date
+    }
+
+    private func readLive() -> Live {
+        let readAt = environment.now()
+        return Live(simulators: Result { try environment.simulators() }, readAt: readAt)
+    }
+
+    private func load() throws -> State {
+        State(registry: try store.loadSimulators(), boots: try store.loadBoots())
+    }
+
+    private func save(_ state: State, over loaded: State) throws {
+        if state.registry != loaded.registry { try store.saveSimulators(state.registry) }
+        if state.boots != loaded.boots { try store.saveBoots(state.boots) }
+    }
+
+    static func isUDID(_ text: String) -> Bool { UUID(uuidString: text) != nil }
+
+    // MARK: Sweeping
+
+    /// Sweeps, then runs `body` under the lock, then shuts down what the sweep found past its
+    /// grace. simctl is read first, so the lock is held only for file I/O; when simctl fails, the
+    /// sweep goes by expiry alone, so a missing Xcode never stops a release. A body that throws
+    /// still saves the sweep.
+    private func withSwept<T>(
+        live: Live? = nil,
+        onlyApp: String? = nil,
+        warnReaped: Bool = true,
+        _ body: (inout State) throws -> T
+    ) throws -> (value: T, messages: [String]) {
+        let live = live ?? readLive()
+        var swept: (messages: [String], shutdowns: [String]) = ([], [])
+        let outcome: Result<T, any Error> = try store.withLock {
+            let loaded = try load()
+            var state = loaded
+            swept = Self.sweep(
+                &state, live: try? live.simulators.get(), readAt: live.readAt, now: environment.now(), budget: limits.budget, onlyApp: onlyApp
+            )
+            let afterSweep = state
+            let outcome = Result { try body(&state) }
+            if case .failure = outcome { state = afterSweep }
+            try save(state, over: loaded)
+            return outcome
+        }
+        if warnReaped { swept.messages.forEach(warn) }
+        finishShutdowns(swept.shutdowns)
+        return (try outcome.get(), swept.messages)
+    }
+
+    /// Drops expired leases and pending entries, and boot rows for devices no longer up, and marks
+    /// for shutdown each idle device Plume booted whose grace ran out. Returns a line for each
+    /// change and the UDIDs to shut down. `onlyApp` limits reaping to that app's leases, as the
+    /// app's own sweep must. A lease or boot row written since simctl was read at `readAt` is newer
+    /// than that list, so only expiry reaps it.
+    static func sweep(
+        _ state: inout State,
+        live: [Simulator]?,
+        readAt: Date,
+        now: Date,
+        budget: BootBudget,
+        onlyApp: String? = nil
+    ) -> (messages: [String], shutdowns: [String]) {
+        var messages: [String] = []
+        func inScope(_ owner: DeviceLeaseOwner?) -> Bool {
+            guard let onlyApp, let owner else { return true }
+            return owner.app == onlyApp
+        }
+        let listed = live.map { Dictionary($0.map { ($0.udid, $0) }, uniquingKeysWith: { first, _ in first }) }
+
+        for udid in state.registry.leases.keys.sorted() {
+            guard let lease = state.registry.leases[udid], inScope(lease.owner) else { continue }
+            if lease.expiresAt < now {
+                messages.append("reaped expired lease on \(udid) (\(lease.owner))")
+            } else if let listed, !listed.isEmpty, listed[udid] == nil, lease.claimedAt < readAt {
+                messages.append("reaped lease on vanished simulator \(udid) (\(lease.owner))")
+            } else {
+                continue
+            }
+            state.registry.leases[udid] = nil
+        }
+        for udid in state.registry.pending.keys.sorted() {
+            guard let entry = state.registry.pending[udid], entry.expiresAt < now, inScope(entry.owner) else { continue }
+            messages.append("reaped stale pending \(entry.action.rawValue) of \(udid)" + (entry.owner.map { " (\($0))" } ?? ""))
+            state.registry.pending[udid] = nil
+        }
+        for udid in state.boots.ids(of: .simulator) {
+            guard var record = state.boots[.simulator, udid] else { continue }
+            if let listed, state.registry.pending[udid] == nil, record.bootedAt < readAt, listed[udid]?.isUp != true {
+                state.boots[.simulator, udid] = nil
+                continue
+            }
+            let idleSince = state.registry.leases[udid] == nil ? record.idleSince ?? now : nil
+            if idleSince != record.idleSince {
+                record.idleSince = idleSince
+                state.boots[.simulator, udid] = record
+            }
+        }
+
+        guard let live else { return (messages, []) }
+        var shutdowns: [String] = []
+        for device in budget.expired(bootedDevices(state, live: live), now: now) {
+            state.registry.pending[device.id] = PendingSimulator(
+                action: .shutdown, owner: nil, startedAt: now, expiresAt: now.addingTimeInterval(pendingShutdownTTL)
+            )
+            shutdowns.append(device.id)
+            let idle = device.idleSince.map { DevicePool.relativeTime(now.timeIntervalSince($0)) } ?? "?"
+            messages.append("shutting down simulator \(device.id), idle for \(idle)")
+        }
+        return (messages, shutdowns)
+    }
+
+    /// Every simulator up or booting for a claimant, as the budget counts them.
+    static func bootedDevices(_ state: State, live: [Simulator]) -> [BootedDevice] {
+        var udids = Set(live.filter(\.isUp).map(\.udid))
+        udids.formUnion(state.registry.pending.filter { $0.value.action == .boot }.keys)
+        return udids.sorted().map { udid in
+            let record = state.boots[.simulator, udid]
+            return BootedDevice(
+                kind: .simulator,
+                id: udid,
+                inUse: state.registry.leases[udid] != nil || state.registry.pending[udid] != nil,
+                bootedByPlume: record != nil,
+                idleSince: record?.idleSince
+            )
+        }
+    }
+
+    /// Shuts each down, then clears its pending entry and, once down, its boot row. Returns the
+    /// UDIDs that failed; their rows stay, so the next sweep tries again.
+    @discardableResult
+    private func finishShutdowns(_ udids: [String]) -> [String] {
+        guard !udids.isEmpty else { return [] }
+        var failed: [String] = []
+        for udid in udids {
+            do {
+                log("shutting down simulator \(udid)…")
+                try environment.shutdown(udid: udid)
+            } catch {
+                warn("couldn't shut down \(udid): \(Devices.describe(error))")
+                failed.append(udid)
+            }
+        }
+        try? store.withLock {
+            let loaded = try load()
+            var state = loaded
+            for udid in udids where state.registry.pending[udid]?.action == .shutdown {
+                state.registry.pending[udid] = nil
+                if !failed.contains(udid) { state.boots[.simulator, udid] = nil }
+            }
+            try save(state, over: loaded)
+        }
+        return failed
+    }
+
+    private func dropPendingBoot(_ udid: String) {
+        try? store.withLock {
+            let loaded = try load()
+            var state = loaded
+            if state.registry.pending[udid]?.action == .boot { state.registry.pending[udid] = nil }
+            try save(state, over: loaded)
+        }
+    }
+
+    // MARK: Leasing
+
+    private enum Plan {
+        case leased(Claim)
+        case boot(Simulator, evict: [String], startsBoot: Bool)
+    }
+
+    private func newLease(_ simulator: Simulator, held: SimulatorLease?, claimant: DeviceClaimant, ttl: TimeInterval, now: Date) -> SimulatorLease {
+        var lease = held ?? SimulatorLease(
+            name: simulator.name,
+            runtime: simulator.runtime,
+            form: simulator.form,
+            owner: claimant.owner,
+            worktree: claimant.worktree,
+            branch: claimant.branch,
+            claimedAt: now,
+            expiresAt: now
+        )
+        lease.expiresAt = now.addingTimeInterval(ttl)
+        return lease
+    }
+
+    /// Claims `udid`, or a free simulator matching `filter`, booting one when none is up. Claiming
+    /// your own lease again renews it. Preferred, in order: your own lease, a booted free device,
+    /// then a shut-down one, newest runtime first. A boot past the cap first shuts down the
+    /// simulator Plume booted that has been idle longest; with none, the claim is refused.
+    func acquire(claimant: DeviceClaimant, ttl: TimeInterval, udid: String?, filter: SimulatorFilter) throws -> Claim {
+        let live = readLive()
+        let plan: Plan = try withSwept(live: live) { state in
+            let now = environment.now()
+            let simulators = try live.simulators.get()
+            let registry = state.registry
+            func isFree(_ simulator: Simulator) -> Bool {
+                guard registry.leases[simulator.udid] == nil else { return false }
+                guard let pending = registry.pending[simulator.udid] else { return true }
+                return pending.action == .boot && pending.owner == claimant.owner
+            }
+            let target: Simulator
+            if let udid {
+                guard let simulator = simulators.first(where: { $0.udid == udid }) else {
+                    throw CLIFailure("\(udid) is not an available simulator (not in `xcrun simctl list devices available`)")
+                }
+                if let held = registry.leases[udid], held.owner != claimant.owner {
+                    throw SimulatorPoolError.conflict(udid: udid, lease: held)
+                }
+                if let pending = registry.pending[udid], pending.action == .shutdown || pending.owner != claimant.owner {
+                    throw SimulatorPoolError.busy(udid: udid, pending: pending)
+                }
+                target = simulator
+            } else {
+                let matching = simulators.filter(filter.admits)
+                guard !matching.isEmpty else {
+                    throw CLIFailure("no available simulator matches; create one in Xcode's Devices and Simulators window")
+                }
+                let mine = matching.filter { registry.leases[$0.udid]?.owner == claimant.owner }
+                let free = matching.filter(isFree)
+                let candidates = mine.filter(\.isBooted) + mine.filter { !$0.isBooted } + free.filter(\.isBooted) + free.filter { !$0.isBooted }
+                guard let first = candidates.first else {
+                    throw SimulatorPoolError.exhausted(lines: Self.lines(Self.rows(state, live: simulators), grace: limits.simulatorGrace, now: now))
+                }
+                target = first
+            }
+
+            let held = state.registry.leases[target.udid]
+            // The claimant's own boot, left by an interrupted claim, is theirs to take over.
+            if let pending = state.registry.pending[target.udid], pending.action == .boot, pending.owner == claimant.owner {
+                state.registry.pending[target.udid] = nil
+            }
+            if target.isBooted {
+                let lease = newLease(target, held: held, claimant: claimant, ttl: ttl, now: now)
+                state.registry.leases[target.udid] = lease
+                if state.boots[.simulator, target.udid] != nil { state.boots[.simulator, target.udid]?.idleSince = nil }
+                return .leased(Claim(udid: target.udid, lease: lease, reused: held != nil))
+            }
+
+            var evict: [String] = []
+            if !target.isUp {
+                switch limits.budget.admit(.simulator, booted: Self.bootedDevices(state, live: simulators)) {
+                case .boot:
+                    break
+                case .evictThenBoot(let devices):
+                    evict = devices.map(\.id)
+                case .refuse:
+                    let booted = Self.rows(state, live: simulators).filter(\.isUp)
+                    throw SimulatorPoolError.capReached(cap: limits.maxSimulators, lines: Self.lines(booted, grace: limits.simulatorGrace, now: now))
+                }
+            }
+            for udid in evict {
+                state.registry.pending[udid] = PendingSimulator(
+                    action: .shutdown, owner: nil, startedAt: now, expiresAt: now.addingTimeInterval(Self.pendingShutdownTTL)
+                )
+            }
+            state.registry.pending[target.udid] = PendingSimulator(
+                action: .boot, owner: claimant.owner, startedAt: now, expiresAt: now.addingTimeInterval(Self.pendingBootTTL)
+            )
+            return .boot(target, evict: evict, startsBoot: !target.isUp)
+        }.value
+
+        switch plan {
+        case .leased(let claim):
+            return claim
+        case .boot(let target, let evict, let startsBoot):
+            if !evict.isEmpty {
+                log("at the cap of \(limits.maxSimulators) booted simulators; shutting down the longest idle")
+                let failed = finishShutdowns(evict)
+                guard failed.isEmpty else {
+                    dropPendingBoot(target.udid)
+                    throw CLIFailure("couldn't shut down \(failed.joined(separator: ", ")) to stay under the cap of \(limits.maxSimulators)")
+                }
+            }
+            do {
+                try environment.boot(udid: target.udid, log: log)
+            } catch {
+                dropPendingBoot(target.udid)
+                throw error
+            }
+            return try store.withLock {
+                let loaded = try load()
+                var state = loaded
+                let now = environment.now()
+                state.registry.pending[target.udid] = nil
+                let held = state.registry.leases[target.udid]
+                if let held, held.owner != claimant.owner {
+                    try save(state, over: loaded)
+                    throw SimulatorPoolError.conflict(udid: target.udid, lease: held)
+                }
+                let lease = newLease(target, held: held, claimant: claimant, ttl: ttl, now: now)
+                state.registry.leases[target.udid] = lease
+                if startsBoot {
+                    state.boots[.simulator, target.udid] = BootRecord(bootedAt: now, idleSince: nil)
+                } else if state.boots[.simulator, target.udid] != nil {
+                    state.boots[.simulator, target.udid]?.idleSince = nil
+                }
+                try save(state, over: loaded)
+                return Claim(udid: target.udid, lease: lease, reused: held != nil)
+            }
+        }
+    }
+
+    /// Ends a lease; a simulator Plume booted starts its grace period rather than shutting down.
+    private static func endLease(_ udid: String, in state: inout State, now: Date) {
+        state.registry.leases[udid] = nil
+        if state.boots[.simulator, udid] != nil { state.boots[.simulator, udid]?.idleSince = now }
+    }
+
+    /// The lease removed, or nil when `udid` wasn't leased. Another owner's lease needs `force`.
+    func release(_ udid: String, owner: DeviceLeaseOwner, force: Bool) throws -> SimulatorLease? {
+        try withSwept { state in
+            guard let held = state.registry.leases[udid] else { return nil }
+            guard held.owner == owner || force else { throw SimulatorPoolError.conflict(udid: udid, lease: held) }
+            Self.endLease(udid, in: &state, now: environment.now())
+            return held
+        }.value
+    }
+
+    func releaseMine(owner: DeviceLeaseOwner) throws -> [(udid: String, lease: SimulatorLease)] {
+        try withSwept { state in
+            let mine = state.registry.leases.filter { $0.value.owner == owner }.sorted { $0.key < $1.key }
+            for (udid, _) in mine { Self.endLease(udid, in: &state, now: environment.now()) }
+            return mine.map { (udid: $0.key, lease: $0.value) }
+        }.value
+    }
+
+    /// For the app: ends the leases `matches` picks without reading simctl, so a tab closing never
+    /// waits on it. Returns the UDIDs.
+    @discardableResult
+    func releaseLeases(where matches: (SimulatorLease) -> Bool) throws -> [String] {
+        try store.withLock {
+            let loaded = try load()
+            var state = loaded
+            let udids = state.registry.leases.filter { matches($0.value) }.keys.sorted()
+            for udid in udids { Self.endLease(udid, in: &state, now: environment.now()) }
+            try save(state, over: loaded)
+            return udids
+        }
+    }
+
+    func renew(_ udid: String, owner: DeviceLeaseOwner, ttl: TimeInterval) throws -> SimulatorLease {
+        try withSwept { state in
+            guard var held = state.registry.leases[udid] else { throw CLIFailure("\(udid) is not leased") }
+            guard held.owner == owner else { throw SimulatorPoolError.conflict(udid: udid, lease: held) }
+            held.expiresAt = environment.now().addingTimeInterval(ttl)
+            state.registry.leases[udid] = held
+            return held
+        }.value
+    }
+
+    /// Records which build is on the simulator. False when it has no lease to annotate.
+    func noteInstalled(_ udid: String, branch: String, worktree: String?) throws -> Bool {
+        try withSwept { state in
+            guard state.registry.leases[udid] != nil else { return false }
+            state.registry.leases[udid]?.installed = .init(branch: branch, worktree: worktree, at: environment.now())
+            return true
+        }.value
+    }
+
+    /// Sweeps now, and returns what changed. `onlyApp` limits reaping to that app's leases.
+    func sweep(onlyApp: String? = nil) throws -> [String] {
+        try withSwept(onlyApp: onlyApp, warnReaped: false) { _ in }.messages
+    }
+
+    /// Whether either file holds anything for simulators, read without the lock: a cheap check
+    /// before a sweep that would run simctl.
+    func hasTrackedState() -> Bool {
+        let registry = (try? store.loadSimulators()) ?? SimulatorRegistry()
+        let boots = (try? store.loadBoots()) ?? BootRegistry()
+        return !registry.leases.isEmpty || !registry.pending.isEmpty || !boots.ids(of: .simulator).isEmpty
+    }
+
+    /// The simulators up, leased or pending, then leases on devices simctl no longer lists.
+    func listing() throws -> SimulatorListing {
+        let live = readLive()
+        let simulators = try live.simulators.get()
+        let state = try withSwept(live: live) { state in state }.value
+        return SimulatorListing(cap: limits.maxSimulators, booted: simulators.filter(\.isUp).count, simulators: Self.rows(state, live: simulators))
+    }
+
+    static func rows(_ state: State, live: [Simulator]) -> [SimulatorListingRow] {
+        let registry = state.registry
+        var rows: [SimulatorListingRow] = []
+        for simulator in live {
+            let udid = simulator.udid
+            let record = state.boots[.simulator, udid]
+            guard simulator.isUp || registry.leases[udid] != nil || registry.pending[udid] != nil else { continue }
+            rows.append(SimulatorListingRow(
+                udid: udid,
+                name: simulator.name,
+                runtime: simulator.runtime,
+                form: simulator.form,
+                state: simulator.state.lowercased(),
+                bootedByPlume: record != nil,
+                idleSince: record?.idleSince,
+                lease: registry.leases[udid],
+                pending: registry.pending[udid]
+            ))
+        }
+        let listed = Set(live.map(\.udid))
+        for (udid, lease) in registry.leases.sorted(by: { $0.key < $1.key }) where !listed.contains(udid) {
+            rows.append(SimulatorListingRow(
+                udid: udid, name: lease.name, runtime: lease.runtime, form: lease.form, state: "absent",
+                bootedByPlume: state.boots[.simulator, udid] != nil, lease: lease
+            ))
+        }
+        return rows
+    }
+
+    static func lines(_ rows: [SimulatorListingRow], grace: TimeInterval, now: Date) -> [String] {
+        rows.map { "  " + line($0, grace: grace, now: now, color: false) }
+    }
+
+    static func holder(_ lease: SimulatorLease) -> String {
+        lease.branch.map { "\(lease.owner) (branch \($0))" } ?? lease.owner.description
+    }
+
+    static func line(_ row: SimulatorListingRow, grace: TimeInterval, now: Date, color: Bool) -> String {
+        func paint(_ text: String, _ code: String) -> String { color ? "\u{1B}[\(code)m\(text)\u{1B}[0m" : text }
+        var what = "\(row.name) (\(row.runtime))"
+        if let form = row.form { what += " [\(form.rawValue)]" }
+        let state: String
+        if let pending = row.pending {
+            state = paint(pending.action == .boot ? "booting for \(pending.owner?.description ?? "?")" : "shutting down", "33")
+        } else if let lease = row.lease {
+            var held = paint("held by \(holder(lease)), expires in \(DevicePool.relativeTime(lease.expiresAt.timeIntervalSince(now)))", "33")
+            if row.state != "booted" { held += paint(" · \(row.state)", "2") }
+            if let installed = lease.installed { held += paint(" · installed: \(installed.branch)", "2") }
+            state = held
+        } else if row.state == "booted", !row.bootedByPlume {
+            state = paint("free, booted by hand", "32")
+        } else if row.state == "booted", let idleSince = row.idleSince {
+            let idle = now.timeIntervalSince(idleSince)
+            state = paint("free, idle \(DevicePool.relativeTime(idle)), shuts down in \(DevicePool.relativeTime(grace - idle))", "32")
+        } else if row.state == "booted" {
+            state = paint("free", "32")
+        } else {
+            state = row.state
+        }
+        return Devices.pad(row.udid, 37) + " " + Devices.pad(what, 32) + " " + state
+    }
+}
