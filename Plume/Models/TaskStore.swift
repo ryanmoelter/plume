@@ -139,11 +139,15 @@ enum TaskStore {
     static func addChildTab(
         to task: WorkTask, parent: TaskTab, provider: AgentProviderKind = .claudeCode, in context: ModelContext
     ) -> TaskTab {
+        let isFirstChild = !task.tabs.contains { $0.parentTabID == parent.id }
         let tab = addTab(
             to: task, kind: .agent, provider: provider, pane: parent.paneIndex, selecting: false, in: context
         )
         tab.transport = .headless
         tab.parentTabID = parent.id
+        if isFirstChild {
+            parent.childrenCollapsed = true
+        }
         ChildSessionIndex.shared.record(child: tab, parent: parent)
         var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
         let index = childInsertionIndex(parentID: parent.id, in: pane.map { ($0.id, $0.parentTabID) })
@@ -234,7 +238,6 @@ enum TaskStore {
     /// pane's selected tab cannot drift out of step with it. Selecting a tab
     /// focuses its pane.
     static func selectTab(_ tab: TaskTab, in task: WorkTask) {
-        revealInStrip(tab, in: task)
         task.selectedTabID = tab.id
         if tab.kind == .agent {
             task.lastFocusedAgentTabID = tab.id
@@ -262,8 +265,8 @@ enum TaskStore {
 
     // MARK: - Child session groups
 
-    static func grouping(of tabs: [TaskTab]) -> TabStripGrouping {
-        TabStripGrouping(stripEntries(tabs))
+    static func grouping(of tabs: [TaskTab], shown: UUID? = nil) -> TabStripGrouping {
+        TabStripGrouping(stripEntries(tabs), shown: shown)
     }
 
     private static func stripEntries(_ tabs: [TaskTab]) -> [TabStripGrouping.Entry] {
@@ -278,39 +281,16 @@ enum TaskStore {
 
     static func visibleTabs(inPane pane: Int, of task: WorkTask) -> [TaskTab] {
         let tabs = task.tabs(inPane: pane)
-        let hidden = grouping(of: tabs).hidden
+        let panes = task.panes
+        let shownIDs = task.paneTabIDs(in: panes)
+        let shown = panes.indices.contains(pane) && shownIDs.indices.contains(pane) ? shownIDs[pane] : nil
+        let hidden = grouping(of: tabs, shown: shown).hidden
         return tabs.filter { !hidden.contains($0.id) }
     }
 
-    /// Collapsing never leaves a pane showing a tab whose chip it hides: the
-    /// pane shows the parent instead.
-    static func setChildrenCollapsed(_ collapsed: Bool, of tab: TaskTab, in task: WorkTask) {
+    static func setChildrenCollapsed(_ collapsed: Bool, of tab: TaskTab) {
         guard tab.childrenCollapsed != collapsed else { return }
         tab.childrenCollapsed = collapsed
-        guard collapsed else { return }
-        let panes = task.panes
-        let pane = tab.paneIndex
-        let shownIDs = task.paneTabIDs(in: panes)
-        guard panes.indices.contains(pane), shownIDs.indices.contains(pane) else { return }
-        let shown = shownIDs[pane]
-        guard grouping(of: panes[pane]).shownAfterCollapsing(tab.id, shown: shown) != nil else { return }
-        if shown == task.selectedTabID {
-            selectTab(tab, in: task)
-        } else {
-            var remembered = shownIDs.map(Optional.some)
-            remembered[pane] = tab.id
-            task.paneSelectedTabIDs = remembered
-        }
-    }
-
-    /// Expands every collapsed group hiding `tab`'s chip.
-    private static func revealInStrip(_ tab: TaskTab, in task: WorkTask) {
-        guard tab.isChildSession else { return }
-        let tabs = task.tabs(inPane: tab.paneIndex)
-        let parents = Set(grouping(of: tabs).collapsedParentsHiding(tab.id))
-        for parent in tabs where parents.contains(parent.id) {
-            parent.childrenCollapsed = false
-        }
     }
 
     // MARK: - Split

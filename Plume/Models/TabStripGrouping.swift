@@ -29,8 +29,12 @@ nonisolated struct TabStripGrouping: Equatable {
     let groups: [Group]
     /// Tabs whose chips a collapsed group hides.
     let hidden: Set<UUID>
+    /// The one tab, if any, exempt from every group's `hidden` set because
+    /// a pane is showing it despite its group being collapsed.
+    let shown: UUID?
 
-    init(_ entries: [Entry]) {
+    init(_ entries: [Entry], shown: UUID? = nil) {
+        self.shown = shown
         ids = entries.map(\.id)
         var ranges: [(parentID: UUID, range: ClosedRange<Int>, isCollapsed: Bool)] = []
         for (index, entry) in entries.enumerated() {
@@ -48,7 +52,7 @@ nonisolated struct TabStripGrouping: Equatable {
         }
         var hidden: Set<UUID> = []
         for group in groups where group.isCollapsed {
-            hidden.formUnion(ids[group.range].dropFirst())
+            hidden.formUnion(ids[group.range].dropFirst().filter { $0 != shown })
         }
         self.hidden = hidden
     }
@@ -76,13 +80,10 @@ nonisolated struct TabStripGrouping: Equatable {
         ids[group.range].last { !hidden.contains($0) } ?? group.parentID
     }
 
-    /// The parents of the collapsed groups that hide `id`, which must expand
-    /// for its chip to show.
-    func collapsedParentsHiding(_ id: UUID) -> [UUID] {
-        guard hidden.contains(id), let index = ids.firstIndex(of: id) else { return [] }
-        return groups
-            .filter { $0.isCollapsed && $0.range.lowerBound < index && $0.range.contains(index) }
-            .map(\.parentID)
+    /// `group`'s descendants the toggle hides or reveals — every descendant
+    /// except the one shown despite the group, when that is one of them.
+    func hiddenDescendantCount(of group: Group) -> Int {
+        group.descendantCount - (shown.map { isAttached($0, to: group.parentID) } == true ? 1 : 0)
     }
 
     /// The position in the whole pane of the gap before visible chip `gap`,
@@ -128,16 +129,6 @@ nonisolated struct TabStripGrouping: Equatable {
         }
         guard let outermost = refusing.min(by: { $0.range.lowerBound < $1.range.lowerBound }) else { return gap }
         return outermost.range.upperBound + 1
-    }
-
-    /// What a pane showing `shown` should show once `parentID` collapses:
-    /// the parent, when the collapse hides the shown tab, and nil otherwise.
-    func shownAfterCollapsing(_ parentID: UUID, shown: UUID?) -> UUID? {
-        guard let shown, let group = group(parentID: parentID),
-              let index = ids.firstIndex(of: shown),
-              group.range.lowerBound < index, group.range.contains(index)
-        else { return nil }
-        return parentID
     }
 }
 
