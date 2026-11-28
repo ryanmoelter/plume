@@ -357,9 +357,11 @@ nonisolated enum ReviewDocument {
         contextSpans: [Int: [CodeSyntax.Span]] = [:],
         commentsStayInDiff: Bool = false
     ) -> ReviewDocumentSegment {
-        let anchors = comments.filter { $0.path == file.path }.map(ReviewAnchor.init)
-            + threads.filter { $0.path == file.path }.map(ReviewAnchor.init)
-        let header = ReviewDocumentRow(path: file.path, kind: .fileHeader(file, collapsed: collapsed, comments: anchors.count))
+        let fileComments = comments.filter { $0.path == file.path }
+        let fileThreads = threads.filter { $0.path == file.path }
+        let anchors = fileComments.map(ReviewAnchor.init) + fileThreads.map(ReviewAnchor.init)
+        let saved = fileComments.count { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let header = ReviewDocumentRow(path: file.path, kind: .fileHeader(file, collapsed: collapsed, comments: saved + fileThreads.count))
         guard !collapsed else { return ReviewDocumentSegment(path: file.path, rows: [header], columns: 0) }
         var builder = SegmentBuilder(path: file.path, anchors: anchors)
         builder.rows.append(header)

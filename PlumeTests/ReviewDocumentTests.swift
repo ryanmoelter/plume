@@ -252,6 +252,27 @@ struct ReviewDocumentTests {
         #expect(count == 1)
     }
 
+    @Test func theHeaderCountsOnlySavedDrafts() throws {
+        let saved = ReviewComment(path: "a.swift", side: .new, lines: 2...2, quote: ["line 2"], body: "kept")
+        let empty = ReviewComment(path: "a.swift", side: .new, lines: 4...4, quote: ["line 4"], body: "  ")
+        let segment = ReviewDocument.segment(
+            file: Self.file("a.swift"), state: Self.expandable(), collapsed: false, comments: [saved, empty], threads: []
+        )
+        guard case .fileHeader(_, _, let count) = segment.rows[0].kind else {
+            Issue.record("expected a header")
+            return
+        }
+        #expect(count == 1)
+    }
+
+    @Test func tokenBreaksFollowPunctuationAndMapOffsets() {
+        let breaks = ReviewTokenBreaks("a.b(c, d)")
+        #expect(breaks.text == "a.\u{200B}b(\u{200B}c, d)")
+        #expect(breaks.offset(0) == 0)
+        #expect(breaks.offset(2) == 3)
+        #expect(breaks.range(2..<5) == 3..<7)
+    }
+
     @Test func anOldSideThreadAnchorsOnTheRemovedLineInSplit() throws {
         let thread = ReviewInlineThread(id: "t2", path: "a.swift", side: .old, line: 10)
         let segment = ReviewDocument.segment(

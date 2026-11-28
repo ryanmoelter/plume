@@ -345,7 +345,7 @@ struct ReviewCommentBar<Action: View>: View, ThemedView {
     var body: some View {
         let written = model.writtenComments.count
         HStack(spacing: 6) {
-            if !model.comments.isEmpty {
+            if written > 0 {
                 Text(written == 1 ? "1 comment" : "\(written) comments")
                     .font(typography.caption.font)
                     .emphasis(.secondary)
