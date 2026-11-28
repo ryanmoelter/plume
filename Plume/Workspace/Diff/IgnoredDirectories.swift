@@ -1,4 +1,3 @@
-#if DEBUG
 import Foundation
 
 /// Folders `check-ignore` has already called ignored, so writes under them,
@@ -48,4 +47,3 @@ nonisolated struct IgnoredDirectories: Sendable {
         return result
     }
 }
-#endif
