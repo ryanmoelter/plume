@@ -67,6 +67,18 @@ nonisolated struct ChildSessionOfferAnswerParams: Decodable, Equatable {
     }
 }
 
+/// `child-session.close`: `close_session`'s arguments, from `parent`.
+nonisolated struct ChildSessionCloseParams: Decodable, Equatable {
+    var parent: String?
+    var sessionID: String?
+    var force: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case parent, force
+        case sessionID = "session_id"
+    }
+}
+
 nonisolated struct ChildSessionOffersResult: Encodable, Equatable {
     struct Entry: Encodable, Equatable {
         let toolUseID: String
@@ -267,6 +279,24 @@ enum ControlChildSessionCommands {
         }
         board.answer(toolUseID, answer)
         return ChildSessionResult(parentTabID: offer.parentTabID, childTabID: nil, message: "answered", taskID: toolUseID)
+    }
+
+    static func close(_ params: ChildSessionCloseParams, in context: ModelContext) async throws -> ChildSessionResult {
+        let parent = try tab(params.parent, in: context)
+        var arguments: [String: JSONValue] = [:]
+        if let sessionID = params.sessionID { arguments["session_id"] = .string(sessionID) }
+        if let force = params.force { arguments["force"] = .bool(force) }
+        let request: CloseSessionRequest
+        switch CloseSessionRequest.parse(arguments) {
+        case .success(let parsed): request = parsed
+        case .failure(let error): throw ControlError.badParams(error.message)
+        }
+        switch await ChildSessionCoordinator.shared.closeSession(request, from: parent) {
+        case .success(let message):
+            return ChildSessionResult(parentTabID: parent.id, childTabID: UUID(uuidString: request.sessionID), message: message)
+        case .failure(let error):
+            throw ControlError.badParams(error.message)
+        }
     }
 
     private static func request(

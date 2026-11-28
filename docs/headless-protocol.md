@@ -482,6 +482,7 @@ The CLI then speaks JSON-RPC to it, one message per control request:
   ```
 
   A notification has no id and takes no JSON-RPC reply, but the control request still needs an answer: send `"response":{}`.
+- **Plume serves `start_session`, `send_message`, `dismiss_task` and `close_session`** to a parent, and only `send_message` to a child. `docs/child-sessions.md` documents each one.
 - **In `tools/call`, `params.name` is the bare tool name** (`start_session`), and `params._meta["claudecode/toolUseId"]` carries the call's `tool_use` id. A tool's failure is a `result` with `isError: true`, not a JSON-RPC `error`, so the model reads the message.
 - **The model knows the tool as `mcp__<server>__<tool>`**, and so does `can_use_tool`, which also carries `"mcp_server":{"name":"plume","source":"sdk"}`. Without a rule allowing it, every call asks like any other tool. Plume allows its own tools in the `can_use_tool` handler, except a `start_session` that starts a session in manual mode, or that would start one in bypass from a parent not in bypass, which it lets ask.
 - **Plan mode does not stop an MCP call.** Probed against 2.1.321 in `--permission-mode plan`: `can_use_tool` still arrived for `mcp__plume__start_session`, and an `allow` ran it. Plume denies a `start_session` that starts a session or offers one there instead, with a message telling the model to exit plan mode (`PlumeMCPServer.decision`). A proposal (`own_initiative` without `proposal_id`) starts nothing without the user's click, so it is allowed.

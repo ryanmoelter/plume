@@ -5,6 +5,7 @@ nonisolated enum PlumeMCPTool: String, CaseIterable {
     case startSession = "start_session"
     case sendMessage = "send_message"
     case dismissTask = "dismiss_task"
+    case closeSession = "close_session"
 
     /// The name the model and `can_use_tool` know the tool by.
     var qualifiedName: String { "mcp__\(PlumeMCPServer.serverName)__\(rawValue)" }
@@ -193,7 +194,7 @@ final class PlumeMCPServer {
             result = await running.value
             inFlight[key] = nil
         } else {
-            result = .failure("\(tool.rawValue) is not available here: a session another session started cannot start sessions of its own.")
+            result = .failure("\(tool.rawValue) is not available here: a session another session started can only message the session that started it.")
         }
         var payload: [String: JSONValue] = [
             "content": .array([.object(["type": .string("text"), "text": .string(result.text)])])

@@ -7,7 +7,7 @@ The code lives in `Plume/Agent/ChildSessions/`. Claude Code uses `mcp_message` a
 ## The pieces
 
 - **`PlumeMCPServer`** is Plume's own MCP server. Every headless Claude launch serves it, through `sdkMcpServers` in `initialize` and `mcp_message` control requests. It is pure JSON-RPC: it answers `initialize`, `tools/list`, `tools/call` and `ping`, and hands each call to a closure.
-- **`CodexChildSessionTools`** registers the parent tools as `plume_start_session`, `plume_dismiss_task` and `plume_send_message` when Plume starts a Codex parent thread. A Codex child thread registers only `plume_send_message` from this set. A resumed thread keeps the registration it started with.
+- **`CodexChildSessionTools`** registers the parent tools as `plume_start_session`, `plume_dismiss_task`, `plume_send_message` and `plume_close_session` when Plume starts a Codex parent thread. A Codex child thread registers only `plume_send_message` from this set. A resumed thread keeps the registration it started with.
 - **`ChildSessionCoordinator`** opens a child's tab, launches it, carries notes both ways and decides when a note wakes the parent. `AgentLauncher` attaches it to both headless providers before `start`.
 - **`ChildSessionWakePolicy`** is the pure state machine for one parent's notes.
 - **`ChildSessionFormats`** holds every piece of text the models see.
@@ -49,9 +49,18 @@ The result tells the parent to end its turn:
 
 `{to, message}`. A parent may message any child it started; a child may message only its parent, by id or as `"parent"`. Plume delivers the message itself, so the call returns at once: "Sent to …", "Queued for …" when the target is mid-turn, or "Delivered with the user's next message to …" when the user interrupted the parent or the wake could not reach it. Any other `to` is an error.
 
-A child's `tools/list` has only `send_message`, so a child cannot start sessions of its own. A tab whose `parentTabIDRaw` is set stays a child after its parent closes; its `send_message` to the parent then returns an error saying the parent is closed.
+A child's `tools/list` has only `send_message`, so a child cannot start or close sessions of its own. A tab whose `parentTabIDRaw` is set stays a child after its parent closes; its `send_message` to the parent then returns an error saying the parent is closed.
 
 A Codex child can call `plume_send_message` from any turn, including a turn the user starts. The final reply from a turn the parent starts still reaches it automatically. Explicit notes follow the same queue and wake rules as Claude Code notes. An existing Codex child thread that started without the tool needs a fresh conversation to gain it.
+
+### `mcp__plume__close_session`
+
+`{session_id, force?}` closes the tab of a session this one started, through `TaskStore.closeTab`, the path the tab's close button takes. Its process stops, its in-memory state goes, and `ChildSessionCoordinator.childClosing` turns a parent's message still unread there into a held note, as for any close. It never touches the child's worktree, its branch or the notes folder. The result is "Closed "Fix login": its tab is gone and its process has stopped.", followed by "Its worktree was left in place, with its branch: <path>" when the child has a worktree of its own.
+
+- **A child in the middle of a turn is refused** unless `force` is true. The error tells the agent to wait for its note or to pass `force: true`. A Codex child whose brief is still waiting for its thread counts as working too.
+- **`force: true` interrupts the turn first**, with the session's own `interrupt()`: a control request for Claude Code and `turn/interrupt` for Codex, never a signal. The call then waits up to 15 seconds (`ChildSessionCoordinator.closeInterruptTimeout`) for the turn to end, and closes the tab. If the turn is still running then, nothing is closed and the call fails. The interrupted turn reports to the parent as any interrupted turn does: held for its next turn, never waking it.
+- **Only a parent has it.** A child's `tools/list` does not, and a `session_id` that names no open tab or a tab this session did not start is the same error `send_message` returns.
+- It is allowed without asking, in every mode, plan mode included: it acts only inside Plume.
 
 ### Permissions
 
@@ -201,4 +210,4 @@ A session whose process has exited is resumed to take a note through `AgentLaunc
 
 ## Driving it
 
-The debug control server has `child-session.start`, `child-session.report`, `child-session.propose`, `child-session.proposals`, `child-session.proposal.start`, `child-session.proposal.dismiss`, `child-session.offer`, `child-session.offers` and `child-session.offer.answer`; `docs/control-server.md` has the parameters. `child-session.start`, `child-session.proposal.start` and an offer answered `new_session` launch a real `claude`. `child-session.report` exercises the wake policy without a model, the proposal commands exercise the store, and the offer commands exercise the board.
+The debug control server has `child-session.start`, `child-session.report`, `child-session.propose`, `child-session.proposals`, `child-session.proposal.start`, `child-session.proposal.dismiss`, `child-session.offer`, `child-session.offers`, `child-session.offer.answer` and `child-session.close`; `docs/control-server.md` has the parameters. `child-session.start`, `child-session.proposal.start` and an offer answered `new_session` launch a real `claude`. `child-session.report` exercises the wake policy without a model, the proposal commands exercise the store, the offer commands exercise the board, and `child-session.close` closes a child as `close_session` does.

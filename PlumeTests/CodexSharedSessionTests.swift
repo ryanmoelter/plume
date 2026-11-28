@@ -113,7 +113,7 @@ struct CodexSharedSessionTests {
         let threadParameters = try #require(h.newThreadParameters.first)
         let tools = try #require(threadParameters["dynamicTools"]?.arrayValue)
         #expect(tools.compactMap { $0["name"]?.stringValue } == [
-            "plume_presence", "plume_start_session", "plume_send_message", "plume_dismiss_task"
+            "plume_presence", "plume_start_session", "plume_send_message", "plume_dismiss_task", "plume_close_session"
         ])
         let startTool = try #require(tools.first { $0["name"] == .string("plume_start_session") })
         #expect(startTool["inputSchema"]?["properties"]?["context"]?["enum"] == .array([.string("fresh")]))

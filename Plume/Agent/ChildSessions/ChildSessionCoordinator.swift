@@ -23,6 +23,9 @@ final class ChildSessionCoordinator {
     private var policies: [UUID: ChildSessionWakePolicy] = [:]
     private var childNames: [UUID: String] = [:]
     private var silentChildren: Set<UUID> = []
+    /// Turns each tab has finished, so a forced close can tell its
+    /// interrupted turn ended even when a queued message starts the next one.
+    private var finishedTurns: [UUID: Int] = [:]
     /// Per parent, the wake check due when a working child reaches
     /// `ChildSessionWakePolicy.workingLimit`.
     private var limitChecks: [UUID: Task<Void, Never>] = [:]
@@ -89,6 +92,7 @@ final class ChildSessionCoordinator {
         policies.removeValue(forKey: tabID)
         childNames.removeValue(forKey: tabID)
         silentChildren.remove(tabID)
+        finishedTurns.removeValue(forKey: tabID)
         limitChecks.removeValue(forKey: tabID)?.cancel()
         ChildSessionProposalActivity.shared.forget(tabID)
         ChildSessionProposalStoreCache.shared.forget(tabID)
@@ -191,6 +195,11 @@ final class ChildSessionCoordinator {
             }
             let reason = call.arguments["reason"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
             result = dismissProposal(id, reason: reason.flatMap { $0.isEmpty ? nil : $0 }, from: tab, byUser: false)
+        case .closeSession:
+            switch CloseSessionRequest.parse(call.arguments) {
+            case .success(let request): result = await closeSession(request, from: tab)
+            case .failure(let error): result = .failure(error)
+            }
         }
         switch result {
         case .success(let text): return .success(text)
@@ -689,9 +698,53 @@ final class ChildSessionCoordinator {
         return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: target), queued ? .queued : .sent))
     }
 
+    // MARK: - Closing a child
+
+    /// How long a forced close waits for the interrupted turn to end.
+    static let closeInterruptTimeout: Duration = .seconds(15)
+
+    /// Closes a child's tab through `TaskStore.closeTab`, as its close button
+    /// does. A child in the middle of a turn is refused, or with `force`
+    /// interrupted first. Its worktree and branch are left alone.
+    func closeSession(
+        _ request: CloseSessionRequest, from sender: TaskTab, timeout: Duration = closeInterruptTimeout
+    ) async -> Result<String, ChildSessionError> {
+        guard !sender.isChildSession else { return .failure(.failed("This session cannot close sessions.")) }
+        guard let id = UUID(uuidString: request.sessionID), let target = TaskStore.openTab(id, in: sender.modelContext) else {
+            return .failure(.unknownSession(request.sessionID))
+        }
+        guard target.parentTabID == sender.id else { return .failure(.notRelated(request.sessionID)) }
+        let title = TitleStore.shared.chipTitle(for: target)
+        if isWorking(target) {
+            guard request.force else { return .failure(.failed(ChildSessionFormats.closeRefusedWhileWorking(title: title))) }
+            guard await interruptTurn(of: target, timeout: timeout) else {
+                return .failure(.failed(ChildSessionFormats.closeTimedOut(title: title, after: timeout)))
+            }
+        }
+        guard target.isLive, let context = target.modelContext else { return .failure(.unknownSession(request.sessionID)) }
+        let worktree = target.workspace.kind == .worktree ? target.workspace.directory : nil
+        TaskStore.closeTab(target, in: context)
+        return .success(ChildSessionFormats.closed(title: title, worktree: worktree))
+    }
+
+    /// Interrupts `tab`'s running turn and waits for it to end. A Codex
+    /// child whose brief is still waiting has no turn to interrupt.
+    private func interruptTurn(of tab: TaskTab, timeout: Duration) async -> Bool {
+        guard let session = AgentSessionManager.shared.existingSession(for: tab.id) else { return true }
+        let finishedBefore = finishedTurns[tab.id, default: 0]
+        session.interrupt()
+        let deadline = ContinuousClock.now + timeout
+        while session.isWorking, !session.hasExited, tab.isLive, finishedTurns[tab.id, default: 0] == finishedBefore {
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return true
+    }
+
     // MARK: - Notes
 
     private func turnFinished(in tab: TaskTab, outcome: AgentTurnOutcome) {
+        finishedTurns[tab.id, default: 0] += 1
         // A turn cannot end while a call waits, so the CLI has dropped any
         // offer still pending in it.
         ChildSessionOfferBoard.shared.withdrawAll(inTab: tab.id)

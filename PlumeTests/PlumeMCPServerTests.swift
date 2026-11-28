@@ -53,7 +53,7 @@ struct PlumeMCPServerTests {
     @Test func aParentListsEveryTool() async {
         let (server, _) = makeServer()
         let reply = await server.handle(request(1, "tools/list"))
-        #expect(toolNames(reply) == ["start_session", "send_message", "dismiss_task"])
+        #expect(toolNames(reply) == ["start_session", "send_message", "dismiss_task", "close_session"])
         let tools = reply?["result"]?["tools"]?.arrayValue ?? []
         // A start by proposal_id carries nothing else, so no argument is required.
         let start = tools.first { $0["name"]?.stringValue == "start_session" }
@@ -62,6 +62,32 @@ struct PlumeMCPServerTests {
         let dismiss = tools.first { $0["name"]?.stringValue == "dismiss_task" }
         #expect(dismiss?["inputSchema"]?["required"]?.arrayValue == [.string("task_id")])
         #expect(dismiss?["description"]?.stringValue?.hasPrefix("Withdraw a proposal you made with start_session") == true)
+        let close = tools.first { $0["name"]?.stringValue == "close_session" }
+        #expect(close?["inputSchema"]?["required"]?.arrayValue == [.string("session_id")])
+        #expect(close?["inputSchema"]?["properties"]?["force"]?["type"] == .string("boolean"))
+    }
+
+    @Test func instructionsOfferClosingAFinishedSession() async throws {
+        let (server, _) = makeServer()
+        let instructions = try #require(await server.handle(request(0, "initialize"))?["result"]?["instructions"]?.stringValue)
+        #expect(instructions.contains("mcp__plume__close_session"))
+    }
+
+    @Test func aChildCannotCloseSessions() async {
+        let (server, calls) = makeServer(role: .child(parentID: "p"))
+        let reply = await server.handle(request(5, "tools/call", [
+            "name": .string("close_session"), "arguments": .object(["session_id": .string("p")])
+        ]))
+        #expect(calls.received.isEmpty)
+        #expect(reply?["result"]?["isError"] == .bool(true))
+    }
+
+    @Test(arguments: [PermissionMode.manual, .plan, nil])
+    func closingASessionIsAllowedWithoutAsking(mode: PermissionMode?) {
+        let (server, _) = makeServer()
+        let input: [String: JSONValue] = ["session_id": .string("s"), "force": .bool(true)]
+        #expect(server.decision(toolName: PlumeMCPTool.closeSession.qualifiedName, input: input, permissionMode: mode)
+            == .allow(updatedInput: input))
     }
 
     @Test func instructionsExplainProposals() async throws {

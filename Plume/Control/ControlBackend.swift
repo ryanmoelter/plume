@@ -140,6 +140,10 @@ enum ControlDispatcher {
                 )
             case .answerChildSessionOffer(let params):
                 result = .childSession(try ControlChildSessionCommands.answerOffer(params))
+            case .closeChildSession(let params):
+                result = .childSession(
+                    try await ControlChildSessionCommands.close(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .injectUsage(let params):
                 result = .injectUsage(try await backend.injectUsage(params))
             case .scrollTo(let params): result = .scrollTo(try backend.scrollTo(params))

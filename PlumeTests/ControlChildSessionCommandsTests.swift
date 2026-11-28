@@ -39,6 +39,27 @@ struct ControlChildSessionCommandsTests {
         #expect(report == ChildSessionReportParams(child: "Fix", text: "Done", wakes: false))
     }
 
+    @Test func theWireNamesClose() throws {
+        guard case .closeChildSession(let close) = try decode(
+            #"{"id":"1","command":"child-session.close","parent":"Lead","session_id":"ABC","force":true}"#
+        ) else {
+            Issue.record("expected child-session.close")
+            return
+        }
+        #expect(close == ChildSessionCloseParams(parent: "Lead", sessionID: "ABC", force: true))
+    }
+
+    @Test func closeNeedsASessionID() async throws {
+        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+        let parent = try #require(task.tabs.first)
+        parent.title = "Lead"
+        try context.save()
+
+        await #expect(throws: ControlError.self) {
+            try await ControlChildSessionCommands.close(.init(parent: "Lead"), in: context)
+        }
+    }
+
     @Test func startRefusesArgumentsStartSessionWouldRefuse() async throws {
         let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
         let parent = try #require(task.tabs.first)
