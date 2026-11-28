@@ -110,7 +110,10 @@ struct ReviewDiffBenchmarkTests {
         defer { try? FileManager.default.removeItem(atPath: fixture.root) }
         let content = try GitDiffEngine.content(for: fixture.file, in: fixture.range, lineCap: nil)
         let state = ReviewContentState.loaded(ReviewDocument.body(for: content, path: fixture.file.path), version: 1)
-        let segment = ReviewDocument.segment(file: fixture.file, state: state, collapsed: false, comments: [], layout: layout)
+        var segment: ReviewDocumentSegment!
+        let build = Self.time {
+            segment = ReviewDocument.segment(file: fixture.file, state: state, collapsed: false, comments: [], layout: layout)
+        }
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800),
@@ -185,6 +188,6 @@ struct ReviewDiffBenchmarkTests {
         let sorted = steps.sorted()
         let median = sorted[sorted.count / 2]
         let p95 = sorted[Int(Double(sorted.count) * 0.95)]
-        Self.report("REVIEW-BENCH native \(layout.rawValue) rows=\(segment.rows.count): first paint \(mount)ms, documentHeight \(documentHeight), scroll-step median \(median)ms p95 \(p95)ms max \(sorted.last ?? 0)ms, jump-to-end \(jump)ms, one-line update \(update)ms (top moved \(clip.bounds.minY - topBefore)pt), footprint +\(memoryPainted - memoryBefore)MB after first paint, +\(memoryAfter - memoryBefore)MB after scrolling, \(controller.tableView.subviews.count) row views")
+        Self.report("REVIEW-BENCH native \(layout.rawValue) rows=\(segment.rows.count): segment build \(build)ms, first paint \(mount)ms, documentHeight \(documentHeight), scroll-step median \(median)ms p95 \(p95)ms max \(sorted.last ?? 0)ms, jump-to-end \(jump)ms, one-line update \(update)ms (top moved \(clip.bounds.minY - topBefore)pt), footprint +\(memoryPainted - memoryBefore)MB after first paint, +\(memoryAfter - memoryBefore)MB after scrolling, \(controller.tableView.subviews.count) row views")
     }
 }

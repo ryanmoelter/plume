@@ -147,7 +147,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
                 tableView.noteHeightOfRows(withIndexesChanged: changes.reloaded)
             }
         }
-        didUpdate()
+        didUpdate(changedRows: changes.inserted.union(changes.reloaded))
     }
 
     func setAppearance(_ new: ReviewDocumentAppearance) {
@@ -335,10 +335,12 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         }
     }
 
-    private func didUpdate() {
+    /// `changedRows` limits the wrap scan to rows new since the last
+    /// update; nil scans every row.
+    private func didUpdate(changedRows: IndexSet? = nil) {
         gutter.rowsChanged()
         refreshHighlights()
-        measureWraps()
+        measureWraps(changedRows)
         resolveReveal()
         scheduleViewportReport()
     }
@@ -584,12 +586,12 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     /// Measures wrapping lines off the main actor: every one when the width
     /// changed, else only those not measured yet. A line that cannot reach
     /// the width at one column per UTF-8 byte is one line high unmeasured.
-    private func measureWraps() {
-        measure(\.unifiedWraps, width: unifiedTextWidth) { row in
+    private func measureWraps(_ changedRows: IndexSet? = nil) {
+        measure(\.unifiedWraps, width: unifiedTextWidth, rows: changedRows) { row in
             if case .line(let line, _, true) = row.kind { return [line.text] }
             return []
         }
-        measure(\.splitWraps, width: splitTextWidth) { row in
+        measure(\.splitWraps, width: splitTextWidth, rows: changedRows) { row in
             guard case .splitLine(let split) = row.kind else { return [] }
             return [split.left?.text, split.right?.text].compactMap { $0 }
         }
@@ -598,6 +600,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private func measure(
         _ cache: ReferenceWritableKeyPath<ReviewDocumentController, ReviewWrapCache>,
         width: CGFloat,
+        rows changedRows: IndexSet?,
         texts: (ReviewDocumentRow) -> [String]
     ) {
         guard width > 0 else { return }
@@ -606,8 +609,13 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         let maxColumns = Int(width / metrics.characterWidth)
         var wanted: [String] = []
         var seen = Set<String>()
-        for row in rows {
-            for text in texts(row) where ReviewWrapCache.mightWrap(text, columns: maxColumns) {
+        let scanned: [Int] = if !remeasures, let changedRows {
+            changedRows.filter { rows.indices.contains($0) }
+        } else {
+            Array(rows.indices)
+        }
+        for index in scanned {
+            for text in texts(rows[index]) where ReviewWrapCache.mightWrap(text, columns: maxColumns) {
                 if (remeasures || current.heights[text] == nil), seen.insert(text).inserted { wanted.append(text) }
             }
         }

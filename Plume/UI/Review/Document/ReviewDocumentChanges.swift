@@ -51,18 +51,29 @@ nonisolated struct ReviewDocumentChanges: Equatable, Sendable {
         return changes
     }
 
+    /// A file the bridge did not rebuild keeps its rows array, so this
+    /// skips comparing it row by row.
+    private static func sharesStorage(_ old: [ReviewDocumentRow], _ new: [ReviewDocumentRow]) -> Bool {
+        old.withUnsafeBufferPointer { o in new.withUnsafeBufferPointer { n in o.baseAddress == n.baseAddress && o.count == n.count } }
+    }
+
     private mutating func compare(_ old: [ReviewDocumentRow], at oldStart: Int, with new: [ReviewDocumentRow], at newStart: Int) {
-        guard old != new else { return }
+        guard !Self.sharesStorage(old, new) else { return }
         let shorter = min(old.count, new.count)
         var prefix = 0
-        while prefix < shorter, old[prefix].identity == new[prefix].identity {
-            if old[prefix] != new[prefix] { reloaded.insert(newStart + prefix) }
+        while prefix < shorter {
+            if old[prefix] != new[prefix] {
+                guard old[prefix].identity == new[prefix].identity else { break }
+                reloaded.insert(newStart + prefix)
+            }
             prefix += 1
         }
         var suffix = 0
-        while suffix < shorter - prefix,
-              old[old.count - 1 - suffix].identity == new[new.count - 1 - suffix].identity {
-            if old[old.count - 1 - suffix] != new[new.count - 1 - suffix] {
+        while suffix < shorter - prefix {
+            let oldRow = old[old.count - 1 - suffix]
+            let newRow = new[new.count - 1 - suffix]
+            if oldRow != newRow {
+                guard oldRow.identity == newRow.identity else { break }
                 reloaded.insert(newStart + new.count - 1 - suffix)
             }
             suffix += 1
