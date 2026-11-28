@@ -251,6 +251,8 @@ final class FixturePullRequestReviewing: PullRequestReviewing {
     /// The detail a failed refresh keeps.
     private var storedDetail: PullRequestDetail?
 
+    func setActive(_ active: Bool) {}
+
     func refresh() async {
         isRefreshing = true
         defer { isRefreshing = false }

@@ -48,17 +48,58 @@ private struct PullRequestTabContent: View {
         .task {
             if reviewing.detail == nil { await reviewing.refresh() }
         }
+        .onAppear { reviewing.setActive(true) }
+        .onDisappear { reviewing.setActive(false) }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch reviewing.state {
-        case .loaded:
-            switch mode {
-            case .overview: PullRequestOverview(reviewing: reviewing, directory: directory)
-            case .files: PullRequestFilesView(reviewing: reviewing, directory: directory)
+        if reviewing.detail != nil {
+            VStack(spacing: 0) {
+                if case .failed(let message) = reviewing.state {
+                    refreshFailureStrip(message)
+                }
+                switch mode {
+                case .overview:
+                    PullRequestOverview(reviewing: reviewing, directory: directory, onOpenThread: openThread)
+                case .files:
+                    PullRequestFilesView(reviewing: reviewing, directory: directory)
+                }
             }
-        case .loading:
+        } else {
+            noDetailContent
+        }
+    }
+
+    private func refreshFailureStrip(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text("Couldn't refresh: \(message)")
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Button("Retry", action: refresh)
+                .buttonStyle(.borderless)
+                .disabled(reviewing.isRefreshing)
+                .plumeID(AccessibilityID.prRetryButton, invoke: refresh)
+        }
+        .font(.caption)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(.quaternary)
+        .plumeID(AccessibilityID.prRefreshFailureStrip, value: message)
+    }
+
+    private func openThread(_ thread: PullRequestDetail.ReviewThread) {
+        PullRequestFilesFocus.shared.setPendingThread(thread.id, for: tabID)
+        ReviewModeStore.shared.setMode(.files, for: tabID)
+    }
+
+    @ViewBuilder
+    private var noDetailContent: some View {
+        switch reviewing.state {
+        case .loading, .loaded:
             ProgressView("Loading \(reviewing.reference.shorthand)…")
         case .failed(let message):
             VStack(spacing: 10) {
@@ -90,6 +131,7 @@ private struct PullRequestTabContent: View {
                 if let detail = reviewing.detail {
                     HStack(spacing: 8) {
                         PullRequestStateBadge(state: detail.state, isDraft: detail.isDraft)
+                        if detail.state == .open { statusGlyphs(detail) }
                         Text("\(detail.headRefName) → \(detail.baseRefName)")
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
@@ -143,6 +185,18 @@ private struct PullRequestTabContent: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func statusGlyphs(_ detail: PullRequestDetail) -> some View {
+        let glyphs = [
+            PullRequestChipContent.checkGlyph(detail.checkRollup),
+            PullRequestChipContent.reviewGlyph(detail.reviewDecision, hasReviewers: !detail.reviewers.isEmpty),
+        ].compactMap { $0 }
+        ForEach(Array(glyphs.enumerated()), id: \.offset) { _, glyph in
+            PullRequestGlyphImage(glyph: glyph)
+                .help(glyph.label)
+        }
     }
 
     private var modeBinding: Binding<ReviewMode> {

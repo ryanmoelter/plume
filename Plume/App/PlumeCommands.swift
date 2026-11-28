@@ -46,6 +46,8 @@ struct TaskCommands {
     /// for a changed focused value and never for a changed `@Observable`.
     let isReviewEnabled: Bool
     let promptOpenPullRequest: () -> Void
+    /// Nil unless the selected tab shows a pull request.
+    let showPullRequestMode: ((ReviewMode) -> Void)?
 }
 
 struct TaskCommandsKey: FocusedValueKey {
@@ -268,6 +270,12 @@ struct PlumeCommands: Commands {
             }
                 .plumeID(AccessibilityID.openPRCommand)
                 .disabled(task?.isReviewEnabled != true)
+            Button("Show Overview") { task?.showPullRequestMode?(.overview) }
+                .plumeID(AccessibilityID.prShowOverviewCommand)
+                .disabled(task?.showPullRequestMode == nil)
+            Button("Show Files") { task?.showPullRequestMode?(.files) }
+                .plumeID(AccessibilityID.prShowFilesCommand)
+                .disabled(task?.showPullRequestMode == nil)
             Button("Toggle Review Pane") {
                 guard AppSettings.shared.labsReviewEnabled else { return }
                 ReviewPaneVisibility.shared.isShown.toggle()

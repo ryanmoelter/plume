@@ -393,6 +393,8 @@ protocol PullRequestReviewing: AnyObject, Observable {
     var lastError: String? { get }
 
     func refresh() async
+    /// Polling runs while any caller holds it active; calls must pair.
+    func setActive(_ active: Bool)
     func submitReview(_ submission: PullRequestReviewSubmission) async throws
     func reply(toThread id: String, body: String) async throws
     func setResolved(_ resolved: Bool, thread id: String) async throws

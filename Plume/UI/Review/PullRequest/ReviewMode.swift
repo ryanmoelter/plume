@@ -31,3 +31,17 @@ final class ReviewModeStore {
         modes[tabID] = mode
     }
 }
+
+/// The thread a pull request tab's Files view should reveal, set when the
+/// Overview jumps to it and cleared by the Files view once it has scrolled.
+@MainActor
+@Observable
+final class PullRequestFilesFocus {
+    static let shared = PullRequestFilesFocus()
+
+    private var pending: [UUID: String] = [:]
+
+    func pendingThreadID(for tabID: UUID) -> String? { pending[tabID] }
+
+    func setPendingThread(_ id: String?, for tabID: UUID) { pending[tabID] = id }
+}

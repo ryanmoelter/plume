@@ -59,3 +59,15 @@ The fixtures in `PlumeTests/Fixtures/Forge/pr-detail-*.json` are real responses 
 ### Offline fixture
 
 In a Debug build, launch with `PLUME_PR_FIXTURE=1` and the registry serves every pull request from `FixturePullRequestReviewing`. Nothing reaches GitHub, and writes edit the fixture in memory.
+
+## Opening a pull request
+
+Each project picks where its pull request links open (Settings ▸ Projects ▸ "Open pull requests in"): Plume, GitHub or Linear Diffs. The choice is `ProjectSettings.pullRequestDestination`, and nil means the user made none.
+
+- With no choice, the destination is Plume while the Review lab is on, and GitHub otherwise. `PullRequestRouting.effectiveDestination` holds the rule. The setting itself lives in `Shared/`, where the CLI also reads it and treats Plume as GitHub.
+- An explicit choice wins. An explicit Plume with the lab off opens GitHub.
+- `ChatLinkOpener.open` routes a `github.com/<owner>/<repo>/pull/<n>` link, with any `/files` suffix or `#discussion_r…` fragment, to a pull request tab in the task on screen. The tab ignores the suffix and fragment.
+- `TaskDetailView` registers the task with `PullRequestOpening.shared`. Chat rows are hosted in AppKit and inherit no environment, so a global handler reaches them where an environment value would not. A click with no task on screen, such as on Home, opens the browser.
+- Holding ⌘ while clicking always opens the browser. The info pane row's menu offers "Open in Plume" and "Open on GitHub" whatever the default, plus "Always Open PRs In…", which opens Settings ▸ Projects.
+- While a pull request tab is on screen it tells its store it is active, and the store polls. The tab keeps showing the last detail when a refresh fails, with a "Couldn't refresh" strip and Retry.
+- Tab ▸ Show Overview and Show Files switch the mode of a pull request tab. Neither has a default chord.

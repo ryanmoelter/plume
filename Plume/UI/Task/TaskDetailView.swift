@@ -3,6 +3,7 @@ import SwiftData
 
 struct TaskDetailView: View {
     @Bindable var task: WorkTask
+    @Environment(\.modelContext) private var context
 
     /// Where the divider is while it is being dragged, written to the task
     /// once on release rather than on every pointer move. Held here so the
@@ -18,6 +19,13 @@ struct TaskDetailView: View {
                     .frame(width: 300)
             }
         }
+        .onChange(of: task.id, initial: true) { old, new in
+            PullRequestOpening.shared.unregister(owner: old)
+            PullRequestOpening.shared.register(owner: new) { reference in
+                ReviewNavigation.openPullRequest(reference, in: task, context: context)
+            }
+        }
+        .onDisappear { PullRequestOpening.shared.unregister(owner: task.id) }
         .navigationTitle(TitleStore.shared.displayTitle(for: task))
         .sheet(isPresented: openPullRequestPromptShown) {
             OpenPullRequestSheet(task: task)

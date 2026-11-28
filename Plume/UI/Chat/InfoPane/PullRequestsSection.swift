@@ -257,6 +257,7 @@ struct PullRequestsSection: View, ThemedView {
 private struct PullRequestRow: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.chatLinkDirectory) private var linkDirectory
+    @Environment(\.openSettings) private var openSettings
 
     let item: InfoPanePullRequestItem
     /// A row with no header above it, which names its forge in the icon
@@ -358,6 +359,21 @@ private struct PullRequestRow: View, ThemedView {
         if let url = item.url { ChatLinkOpener.open(.web(url), directory: linkDirectory) }
     }
 
+    /// The branch's own row carries no reference, only a URL.
+    private var plumeReference: PullRequestReference? {
+        guard item.forge != .gitlab else { return nil }
+        return item.reference ?? item.url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
+    }
+
+    private func openInBrowser() {
+        if let url = item.url { ChatLinkOpener.open(.web(url), directory: linkDirectory, allowsPlume: false) }
+    }
+
+    private func openProjectsSettings() {
+        UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
+        openSettings()
+    }
+
     private var actionsMenu: some View {
         Menu { menuItems } label: {
             // On the title's line when it stands in for the open mark.
@@ -396,8 +412,16 @@ private struct PullRequestRow: View, ThemedView {
             })
             entries.append(.divider)
         }
-        entries.append(.action("Open on \(forgeName)", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: hasURL, perform: open))
+        if let reference = plumeReference, AppSettings.shared.labsReviewEnabled {
+            entries.append(.action("Open in Plume", AccessibilityID.infoPaneLinkedPullRequestOpenInPlumeButton, isEnabled: PullRequestOpening.shared.isAvailable) {
+                PullRequestOpening.shared.open(reference)
+            })
+        }
+        entries.append(.action("Open on \(forgeName)", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: hasURL, perform: openInBrowser))
         entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: hasURL, perform: copyURL))
+        if plumeReference != nil, AppSettings.shared.labsReviewEnabled {
+            entries.append(.action("Always Open PRs In…", AccessibilityID.infoPaneLinkedPullRequestAlwaysOpenInButton, isEnabled: true, perform: openProjectsSettings))
+        }
         if item.role != .mentioned {
             entries.append(.divider)
             entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {

@@ -107,17 +107,26 @@ enum ChatLinkOpener {
     /// blocks its caller while Launch Services starts the handler.
     ///
     /// `directory` is the task's folder, which picks its project's pull
-    /// request destination. Nil takes the defaults row's.
+    /// request destination. Nil takes the defaults row's. A pull request
+    /// link opens in Plume when that is the destination and a task is on
+    /// screen; `allowsPlume` false, or holding ⌘, sends it to the browser.
     @MainActor
-    static func open(_ target: Target, directory: URL? = nil) {
+    static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true) {
         switch target {
         case .web(let rawURL):
             let configuration = AppSettings.shared.projectsConfiguration
+            let labEnabled = AppSettings.shared.labsReviewEnabled
+            let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
             let path = directory?.path
             Task.detached(priority: .userInitiated) {
                 // Finding the project root runs git.
                 let root = path.flatMap(ProjectRoot.containing)
-                let destination = configuration.pullRequestDestination(forRoot: root)
+                let destination = configuration.resolvedPullRequestDestination(forRoot: root, labEnabled: labEnabled)
+                if routesToPlume,
+                   let reference = PullRequestRouting.reference(for: rawURL, labEnabled: labEnabled, destination: destination),
+                   await MainActor.run(body: { PullRequestOpening.shared.open(reference) }) {
+                    return
+                }
                 NSWorkspace.shared.open(destination.openingURL(for: rawURL))
             }
         case .file(let url):
