@@ -1,0 +1,323 @@
+import Foundation
+import Testing
+@testable import Plume
+
+/// Leasing simulators under the cap: a booted free one is reused, a boot past the cap first shuts
+/// down the longest-idle simulator Plume booted, and nothing booted by hand is ever shut down.
+struct SimulatorPoolTests {
+    let env = FakeSimulatorEnvironment()
+    let store: DeviceRegistryStore
+    let alice = DeviceClaimant(owner: .label("alice"), worktree: "/repo/a", branch: "a")
+    let bob = DeviceClaimant(owner: .label("bob"))
+
+    init() throws {
+        store = try makeDeviceStore()
+    }
+
+    func pool(cap: Int = 2, grace: TimeInterval = 300) -> SimulatorPool {
+        SimulatorPool(store: store, environment: env, limits: DeviceLimits(maxSimulators: cap, simulatorGrace: grace), warn: { _ in }, log: { _ in })
+    }
+
+    func claim(_ claimant: DeviceClaimant, _ udid: String? = nil, filter: SimulatorFilter = .init(), cap: Int = 2) throws -> SimulatorPool.Claim {
+        try pool(cap: cap).acquire(claimant: claimant, ttl: 3600, udid: udid, filter: filter)
+    }
+
+    func advance(_ seconds: TimeInterval) { env.clock = env.clock.addingTimeInterval(seconds) }
+
+    @Test func reusesABootedFreeSimulator() throws {
+        env.add(1)
+        let booted = env.add(2, state: "Booted")
+        let claim = try claim(alice)
+        #expect(claim.udid == booted)
+        #expect(!claim.reused)
+        #expect(env.booted.isEmpty)
+        #expect(claim.lease.name == "iPhone 16")
+        #expect(claim.lease.branch == "a")
+        #expect(try store.loadBoots().devices.isEmpty)
+    }
+
+    @Test func bootsUnderTheCapAndRecordsTheBoot() throws {
+        let udid = env.add(1)
+        let claim = try claim(alice)
+        #expect(claim.udid == udid)
+        #expect(env.booted == [udid])
+        #expect(try store.loadBoots()[.simulator, udid] == BootRecord(bootedAt: env.clock, idleSince: nil))
+        #expect(try store.loadSimulators().pending.isEmpty)
+        #expect(try store.loadSimulators().leases[udid]?.owner == .label("alice"))
+    }
+
+    @Test func claimingAgainRenews() throws {
+        let udid = env.add(1)
+        _ = try claim(alice)
+        advance(60)
+        let again = try claim(alice)
+        #expect(again.udid == udid)
+        #expect(again.reused)
+        #expect(again.lease.expiresAt == env.clock.addingTimeInterval(3600))
+        #expect(env.booted == [udid])
+    }
+
+    @Test func picksTheNewestRuntimeAndTheFilter() throws {
+        env.add(1, runtime: "iOS 17.5")
+        let newest = env.add(2, runtime: "iOS 18.2")
+        let tablet = env.add(3, name: "iPad Pro", runtime: "iOS 18.2")
+        env.add(4, name: "Apple Watch Series 10", runtime: "watchOS 11.2")
+        #expect(try claim(alice).udid == newest)
+        #expect(try claim(bob, filter: .init(form: .tablet)).udid == tablet)
+        #expect(try claim(DeviceClaimant(owner: .label("c")), filter: .init(runtime: "17"), cap: 3).udid == FakeSimulatorEnvironment.udid(1))
+    }
+
+    @Test func aFilterNothingMatchesIsAnError() {
+        env.add(1)
+        #expect(throws: CLIFailure.self) { try claim(alice, filter: .init(form: .watch)) }
+    }
+
+    @Test func evictsTheOldestIdlePlumeBootedSimulatorAtTheCap() throws {
+        let first = env.add(1)
+        let second = env.add(2)
+        let third = env.add(3)
+        _ = try claim(alice)
+        _ = try claim(bob)
+        advance(10)
+        _ = try pool().release(first, owner: alice.owner, force: false)
+        advance(10)
+        _ = try pool().release(second, owner: bob.owner, force: false)
+
+        let claim = try claim(DeviceClaimant(owner: .label("carol")), third)
+        #expect(claim.udid == third)
+        #expect(env.shutDown == [first])
+        #expect(env.state(first) == "Shutdown")
+        #expect(env.state(second) == "Booted")
+        let boots = try store.loadBoots()
+        #expect(boots[.simulator, first] == nil)
+        #expect(boots[.simulator, second] != nil)
+        #expect(try store.loadSimulators().pending.isEmpty)
+    }
+
+    @Test func refusesWhenOnlyHandBootedOrLeasedSimulatorsAreUp() throws {
+        env.add(1, state: "Booted")
+        let leased = env.add(2)
+        _ = try claim(alice, leased)
+        let shut = env.add(3)
+        #expect {
+            try claim(bob, shut)
+        } throws: { error in
+            guard case SimulatorPoolError.capReached(let cap, let lines) = error else { return false }
+            return cap == 2 && lines.count == 2 && lines.contains { $0.contains("booted by hand") } && lines.contains { $0.contains("held by alice") }
+        }
+        #expect(env.shutDown.isEmpty)
+    }
+
+    @Test func theCapCountsHandBootedSimulators() throws {
+        env.add(1, state: "Booted")
+        env.add(2, name: "iPad Air", state: "Booted")
+        let shut = env.add(3)
+        #expect(throws: SimulatorPoolError.self) { try claim(alice, shut) }
+        #expect(try claim(alice, shut, cap: 3).udid == shut)
+    }
+
+    @Test func graceShutsDownAtFiveMinutesNotBefore() throws {
+        let udid = env.add(1)
+        _ = try claim(alice)
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == env.clock)
+
+        advance(299)
+        _ = try pool().sweep()
+        #expect(env.shutDown.isEmpty)
+        advance(1)
+        let messages = try pool().sweep()
+        #expect(env.shutDown == [udid])
+        #expect(messages.contains { $0.contains("shutting down simulator \(udid)") })
+        #expect(try store.loadBoots().devices.isEmpty)
+        #expect(try store.loadSimulators().pending.isEmpty)
+    }
+
+    @Test func theGraceComesFromTheLimits() throws {
+        let udid = env.add(1)
+        _ = try claim(alice)
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        advance(5)
+        _ = try pool(grace: 5).sweep()
+        #expect(env.shutDown == [udid])
+    }
+
+    @Test func neverShutsDownAHandBootedSimulator() throws {
+        let udid = env.add(1, state: "Booted")
+        _ = try claim(alice)
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        advance(3600)
+        _ = try pool().sweep()
+        #expect(env.shutDown.isEmpty)
+        #expect(try store.loadBoots().devices.isEmpty)
+    }
+
+    @Test func anExpiredLeaseStartsTheGracePeriod() throws {
+        let udid = env.add(1)
+        _ = try pool().acquire(claimant: alice, ttl: 60, udid: nil, filter: .init())
+        advance(61)
+        let reaped = try pool().sweep()
+        #expect(reaped.contains { $0.contains("reaped expired lease on \(udid)") })
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == env.clock)
+        advance(299)
+        _ = try pool().sweep()
+        #expect(env.shutDown.isEmpty)
+        advance(1)
+        _ = try pool().sweep()
+        #expect(env.shutDown == [udid])
+    }
+
+    @Test func aPendingBootBlocksASecondClaimant() throws {
+        let udid = env.add(1)
+        var second: Result<SimulatorPool.Claim, any Error>?
+        env.duringBoot = { [self] in
+            second = Result { try self.claim(self.bob, udid) }
+        }
+        _ = try claim(alice)
+        guard case .failure(SimulatorPoolError.busy(let busy, let pending)) = second else {
+            Issue.record("expected busy, got \(String(describing: second))")
+            return
+        }
+        #expect(busy == udid)
+        #expect(pending.owner == .label("alice"))
+        #expect(env.booted == [udid])
+    }
+
+    @Test func aPendingBootIsSkippedByAnUnnamedClaim() throws {
+        env.add(1)
+        let other = env.add(2)
+        var second: SimulatorPool.Claim?
+        env.duringBoot = { [self] in
+            env.duringBoot = {}
+            second = try? self.claim(self.bob)
+        }
+        _ = try claim(alice)
+        #expect(second?.udid == other)
+    }
+
+    @Test func anotherOwnersLeaseConflicts() throws {
+        let udid = env.add(1, state: "Booted")
+        _ = try claim(alice, udid)
+        #expect(throws: SimulatorPoolError.self) { try claim(bob, udid) }
+        #expect(throws: SimulatorPoolError.self) { try pool().release(udid, owner: bob.owner, force: false) }
+        #expect(try pool().release(udid, owner: bob.owner, force: true)?.owner == .label("alice"))
+    }
+
+    @Test func aFailedBootLeavesNothingBehind() throws {
+        env.add(1)
+        env.bootFailure = "no"
+        #expect(throws: CLIFailure.self) { try claim(alice) }
+        #expect(try store.loadSimulators() == SimulatorRegistry())
+        #expect(try store.loadBoots().devices.isEmpty)
+    }
+
+    @Test func aRowForASimulatorShutDownElsewhereGoes() throws {
+        let udid = env.add(1)
+        _ = try claim(alice)
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        advance(1)
+        env.setState(udid, "Shutdown")
+        _ = try pool().sweep()
+        #expect(try store.loadBoots().devices.isEmpty)
+    }
+
+    @Test func releaseMineRenewAndInstalled() throws {
+        let first = env.add(1, state: "Booted")
+        let second = env.add(2, state: "Booted")
+        _ = try claim(alice, first)
+        _ = try claim(alice, second)
+        advance(60)
+        #expect(try pool().renew(first, owner: alice.owner, ttl: 120).expiresAt == env.clock.addingTimeInterval(120))
+        #expect(throws: CLIFailure.self) { try pool().renew(FakeSimulatorEnvironment.udid(9), owner: alice.owner, ttl: 60) }
+        #expect(try pool().noteInstalled(first, branch: "main", worktree: nil))
+        #expect(try store.loadSimulators().leases[first]?.installed?.branch == "main")
+        #expect(try pool().releaseMine(owner: alice.owner).map(\.udid) == [first, second])
+        #expect(try store.loadSimulators().leases.isEmpty)
+    }
+
+    @Test func releasingWithoutSimctlStillWorks() throws {
+        let udid = env.add(1, state: "Booted")
+        _ = try claim(alice, udid)
+        env.listFailure = "no Xcode"
+        #expect(try pool().release(udid, owner: alice.owner, force: false) != nil)
+    }
+
+    @Test func listingShowsUpLeasedAndIdleSimulators() throws {
+        env.add(1, state: "Booted")
+        let mine = env.add(2)
+        env.add(3)
+        _ = try claim(alice, mine)
+        let listing = try pool().listing()
+        #expect(listing.cap == 2)
+        #expect(listing.booted == 2)
+        #expect(listing.simulators.map(\.udid) == [FakeSimulatorEnvironment.udid(1), mine])
+        #expect(listing.simulators[1].bootedByPlume)
+        #expect(listing.simulators[1].lease?.owner == .label("alice"))
+        let line = SimulatorPool.line(listing.simulators[0], grace: 300, now: env.clock, color: false)
+        #expect(line.contains("free, booted by hand"))
+    }
+
+    @Test func theAppsSweepReapsOnlyItsOwnLeases() throws {
+        let tab = UUID()
+        let first = env.add(1, state: "Booted")
+        let second = env.add(2, state: "Booted")
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: .tab(id: tab, app: "/me.sock")), ttl: 60, udid: first, filter: .init())
+        _ = try pool().acquire(claimant: alice, ttl: 60, udid: second, filter: .init())
+        advance(61)
+        _ = try pool().sweep(onlyApp: "/me.sock")
+        #expect(try store.loadSimulators().leases.keys.sorted() == [second])
+    }
+
+    @Test func releaseLeasesStartsTheirGrace() throws {
+        let tab = UUID()
+        let udid = env.add(1)
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: .tab(id: tab, app: "/me.sock")), ttl: 3600, udid: nil, filter: .init())
+        advance(5)
+        #expect(try pool().releaseLeases { $0.owner.tabID == tab } == [udid])
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == env.clock)
+    }
+
+    @Test func neverTouchesTheAndroidRegistry() throws {
+        env.add(1)
+        _ = try claim(alice)
+        #expect(!FileManager.default.fileExists(atPath: store.registryFile))
+        let files = try FileManager.default.contentsOfDirectory(atPath: store.directory).sorted()
+        #expect(files == ["booted.json", "lock", "simulators.json"])
+    }
+}
+
+struct SimulatorFilterTests {
+    @Test func runtimeMatching() {
+        #expect(SimulatorFilter.runtime("iOS 18.2", matches: "18"))
+        #expect(SimulatorFilter.runtime("iOS 18.2", matches: "18.2"))
+        #expect(SimulatorFilter.runtime("iOS 18.2", matches: "iOS 18.2"))
+        #expect(SimulatorFilter.runtime("iOS 18.2", matches: "ios-18-2"))
+        #expect(!SimulatorFilter.runtime("iOS 18.2", matches: "1"))
+        #expect(!SimulatorFilter.runtime("iOS 18.2", matches: "18.1"))
+        #expect(!SimulatorFilter.runtime("watchOS 11.2", matches: "iOS 11"))
+    }
+
+    @Test func parsesSimctlJSON() throws {
+        let json = """
+            {"devices": {
+              "com.apple.CoreSimulator.SimRuntime.iOS-17-5": [
+                {"udid": "A", "name": "iPhone 15", "state": "Shutdown", "isAvailable": true,
+                 "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15"}],
+              "com.apple.CoreSimulator.SimRuntime.iOS-18-2": [
+                {"udid": "B", "name": "iPhone 16", "state": "Booted", "isAvailable": true,
+                 "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16"},
+                {"udid": "C", "name": "iPad Air", "state": "Shutdown",
+                 "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2"},
+                {"udid": "D", "name": "Gone", "state": "Shutdown", "isAvailable": false}],
+              "com.apple.CoreSimulator.SimRuntime.watchOS-11-2": [
+                {"udid": "E", "name": "Apple Watch Series 10 (46mm)", "state": "Shutdown",
+                 "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-10-46mm"}]
+            }}
+            """
+        let simulators = try SimctlDeviceList.parse(Data(json.utf8))
+        #expect(simulators.map(\.udid) == ["B", "A", "C", "E"])
+        #expect(simulators[0].runtime == "iOS 18.2")
+        #expect(simulators[0].isBooted)
+        #expect(simulators.map(\.form) == [.phone, .phone, .tablet, .watch])
+    }
+}

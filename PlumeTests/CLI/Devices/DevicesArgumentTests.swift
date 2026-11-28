@@ -37,6 +37,128 @@ struct DevicesArgumentTests {
         }
     }
 
+    // MARK: Simulators
+
+    static let udid = "A1B2C3D4-0000-0000-0000-000000000001"
+
+    @Test func parsesSimulatorClaims() throws {
+        #expect(try Devices.parse(["claim", "--kind=simulator"])
+            == .simulator(.claim(udid: nil, form: nil, runtime: nil, owner: nil, ttl: 3600, json: false)))
+        #expect(try Devices.parse(["claim", "--kind", "simulator", Self.udid.lowercased(), "--form=watch", "--runtime", "18.2", "--owner=ci", "--ttl=60", "--json"])
+            == .simulator(.claim(udid: Self.udid, form: .watch, runtime: "18.2", owner: "ci", ttl: 60, json: true)))
+        #expect(try Devices.parse(["claim", "--form=tablet", "--kind=simulator"])
+            == .simulator(.claim(udid: nil, form: .tablet, runtime: nil, owner: nil, ttl: 3600, json: false)))
+    }
+
+    @Test func rejectsBadSimulatorClaims() {
+        for arguments in [
+            ["claim", "--kind=simulator", "emulator-5554"], ["claim", "--kind=simulator", "--form=foldable"],
+            ["claim", "--kind=simulator", "--model=x"], ["claim", "--kind=simulator", "--worktree=/x"],
+            ["claim", "--kind=simulator", "--runtime="], ["claim", "--runtime=18"], ["claim", "--form=watch"],
+        ] {
+            #expect(throws: Devices.UsageError.self, "\(arguments)") { try Devices.parse(arguments) }
+        }
+    }
+
+    @Test func routesAUDIDToTheSimulatorPool() throws {
+        #expect(try Devices.parse(["release", Self.udid, "--force"]) == .simulator(.release(udid: Self.udid, owner: nil, force: true)))
+        #expect(try Devices.parse(["renew", Self.udid.lowercased(), "--ttl=30"]) == .simulator(.renew(udid: Self.udid, owner: nil, ttl: 30)))
+        #expect(try Devices.parse(["installed", Self.udid, "main"]) == .simulator(.installed(udid: Self.udid, branch: "main")))
+        #expect(try Devices.parse(["list", "--kind=simulator", "--json"]) == .simulator(.list(json: true)))
+        #expect(try Devices.parse(["release", "--mine"]) == .release(serial: nil, mine: true, owner: nil, force: false))
+        #expect(throws: Devices.UsageError.self) { try Devices.parse(["list", "--kind=emulator"]) }
+    }
+
+    @Test func simulatorClaimPrintsOnlyTheUDID() throws {
+        let run = try Run()
+        let udid = run.simulators.add(1)
+        let (code, console) = run(["claim", "--kind=simulator"])
+        #expect(code == 0)
+        #expect(console.stdout == "\(udid)\n")
+        #expect(console.stderr.contains("==> claimed \(udid) (iPhone 16, iOS 18.2)"))
+        #expect(try run.store.loadSimulators().leases[udid]?.owner == .label("/repo/wt"))
+    }
+
+    @Test func simulatorClaimJSON() throws {
+        let run = try Run()
+        let udid = run.simulators.add(1, state: "Booted")
+        let (code, console) = run(["claim", "--kind=simulator", "--json", "--owner=ci"])
+        #expect(code == 0)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(console.stdout.utf8)) as? [String: Any])
+        #expect(object["udid"] as? String == udid)
+        #expect(object["name"] as? String == "iPhone 16")
+        #expect(object["runtime"] as? String == "iOS 18.2")
+        #expect(object["form"] as? String == "phone")
+        #expect(object["reused"] as? Bool == false)
+    }
+
+    @Test func simulatorExitCodes() throws {
+        let run = try Run()
+        let booted = run.simulators.add(1, state: "Booted")
+        let shut = run.simulators.add(2)
+        #expect(run(["claim", "--kind=simulator", booted, "--owner=a"]).code == 0)
+        let conflict = run(["claim", "--kind=simulator", booted, "--owner=b"])
+        #expect(conflict.code == 2)
+        #expect(conflict.console.stderr.contains("\(booted) is leased by another owner"))
+        run.simulators.add(3, state: "Booted")
+        let capped = run(["claim", "--kind=simulator", shut, "--owner=b"])
+        #expect(capped.code == 3)
+        #expect(capped.console.stderr.contains("simulator cap reached (2 booted, cap 2)"))
+        #expect(capped.console.stderr.contains("booted by hand"))
+        #expect(capped.console.stdout.isEmpty)
+    }
+
+    @Test func simulatorReleaseRenewInstalledAndList() throws {
+        let run = try Run()
+        let udid = run.simulators.add(1)
+        #expect(run(["claim", "--kind=simulator"]).code == 0)
+        #expect(run(["renew", udid, "--ttl=120"]).console.stdout == "renewed \(udid) for 120s\n")
+        #expect(run(["installed", udid]).console.stdout == "recorded feature on \(udid)\n")
+        let list = run(["list", "--kind=simulator"])
+        #expect(list.code == 0)
+        #expect(list.console.stdout.hasPrefix("Simulators: 1 booted, cap 2\n"))
+        #expect(list.console.stdout.contains("held by /repo/wt (branch feature), expires in 2m"))
+        #expect(list.console.stdout.contains("installed: feature"))
+        #expect(run(["release", udid]).console.stdout == "released \(udid)\n")
+        #expect(run(["release", udid]).console.stdout == "\(udid) was not leased\n")
+        #expect(run(["list", "--kind=simulator"]).console.stdout.contains("free, idle 0s, shuts down in 5m"))
+        #expect(run.simulators.state(udid) == "Booted")
+    }
+
+    @Test func listingSimulatorsNeverRunsADB() throws {
+        let run = try Run()
+        run.env.adbFailure = "adb is gone"
+        run.simulators.add(1, state: "Booted")
+        let (code, console) = run(["list", "--kind=simulator", "--json"])
+        #expect(code == 0)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(console.stdout.utf8)) as? [String: Any])
+        let simulators = try #require(object["simulators"] as? [String: Any])
+        #expect(simulators["cap"] as? Int == 2)
+        #expect(simulators["booted"] as? Int == 1)
+    }
+
+    @Test func plainListAddsTheSimulatorSectionWhenXcodeIsThere() throws {
+        let run = try Run()
+        run.env.connect("R5")
+        #expect(!run(["ls"]).console.stdout.contains("Simulators"))
+        run.simulators.available = true
+        run.simulators.add(1, state: "Booted")
+        let list = run(["ls"]).console.stdout
+        #expect(list.contains("R5"))
+        #expect(list.contains("Simulators: 1 booted, cap 2"))
+        #expect(list.contains("free, booted by hand"))
+    }
+
+    @Test func releaseMineIncludesSimulators() throws {
+        let run = try Run()
+        run.env.connect("R5")
+        let udid = run.simulators.add(1)
+        #expect(run(["claim", "R5"]).code == 0)
+        #expect(run(["claim", "--kind=simulator"]).code == 0)
+        #expect(run(["release", "--mine"]).console.stdout == "released R5, \(udid)\n")
+        #expect(try run.store.loadSimulators().leases.isEmpty)
+    }
+
     // MARK: Owners
 
     @Test func ownerFlagWinsThenTheTabThenTheWorktree() throws {
@@ -56,12 +178,16 @@ struct DevicesArgumentTests {
     struct Run {
         let env = FakeDeviceEnvironment()
         let app = FakeDeviceAppClient()
+        let simulators = FakeSimulatorEnvironment(available: false)
         let store: DeviceRegistryStore
         init() throws { store = try makeDeviceStore() }
 
         func callAsFunction(_ arguments: [String], environment: [String: String] = [:]) -> (code: Int32, console: BufferConsole) {
             let console = BufferConsole()
-            let code = Devices.main(arguments, environment: environment, console: console, devices: env, store: store, app: app)
+            let code = Devices.main(
+                arguments, environment: environment, console: console, devices: env, store: store, app: app,
+                simulators: simulators, limits: DeviceLimits()
+            )
             return (code, console)
         }
     }
