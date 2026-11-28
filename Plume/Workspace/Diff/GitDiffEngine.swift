@@ -17,14 +17,24 @@ nonisolated enum GitDiffEngine {
 
     /// `--literal-pathspecs` keeps a file named `*.swift` or `:x` from being
     /// read as a pattern; `core.quotePath` keeps non-ASCII names readable in
-    /// patch headers.
-    private static let gitPrefix = ["--literal-pathspecs", "-c", "core.quotePath=false"]
+    /// patch headers. `diff.suppressBlankEmpty` has no flag to undo it.
+    private static let gitPrefix = [
+        "--literal-pathspecs", "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false",
+    ]
+
+    /// Hunks shaped the way GitHub shapes a pull request's, whatever the
+    /// user's `diff.*` config says, since a review comment counts in
+    /// GitHub's hunks.
+    private static let hunkOptions = [
+        "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "--inter-hunk-context=0",
+        "--diff-algorithm=myers", "--indent-heuristic",
+    ]
 
     /// `--no-relative` overrides a user's `diff.relative`, which would make
     /// paths relative to the working directory instead of the root.
-    private static let diffOptions = ["diff", "--no-color", "--no-ext-diff", "--no-relative", "-M"]
+    private static let diffOptions = ["diff"] + hunkOptions + ["--no-relative", "-M"]
 
-    private static let noIndexOptions = ["diff", "--no-index", "--no-color", "--no-ext-diff"]
+    private static let noIndexOptions = ["diff", "--no-index"] + hunkOptions
 
     /// What one relist reads.
     struct Snapshot: Sendable {

@@ -513,5 +513,41 @@ struct GitDiffEngineTests {
         let outcome = triage.triage([.workingTree("nested/inner.txt"), .workingTree("sub/x.txt")])
         #expect(outcome == .init())
     }
-}
 
+    @Test func hunksIgnoreTheUsersDiffConfig() throws {
+        let repository = try makeRepository()
+        defer { try? FileManager.default.removeItem(atPath: repository) }
+        let lines = (1...40).map { "line \($0)" }
+        try write(lines.joined(separator: "\n") + "\n", to: "long.txt", in: repository)
+        try git(["add", "."], in: repository)
+        try git(["commit", "-m", "long"], in: repository)
+        var changed = lines
+        changed[9] = "line 10 changed"
+        changed[19] = "line 20 changed"
+        changed.insert("{", at: 30)
+        changed.insert("}", at: 31)
+        try write(changed.joined(separator: "\n") + "\n", to: "long.txt", in: repository)
+        try git(["commit", "-am", "edit"], in: repository)
+        let range = try GitDiffEngine.resolve(.commit("HEAD"), in: repository)
+        let file = try #require(try GitDiffEngine.files(in: range).first { $0.path == "long.txt" })
+        let plain = try GitDiffEngine.content(for: file, in: range)
+
+        for (key, value) in [
+            ("diff.context", "10"), ("diff.algorithm", "patience"), ("diff.interHunkContext", "8"),
+            ("diff.indentHeuristic", "false"), ("diff.noprefix", "true"), ("diff.suppressBlankEmpty", "true"),
+        ] {
+            try git(["config", key, value], in: repository)
+        }
+        #expect(try git(["diff", "HEAD^", "HEAD"], in: repository).split(separator: "\n").count { $0.hasPrefix("@@") } == 1)
+        let configured = try GitDiffEngine.content(for: file, in: range)
+
+        #expect(configured == plain)
+        guard case .text(let hunks) = configured else { throw CancellationError() }
+        let starts: [Int] = hunks.map { $0.newStart }
+        #expect(starts == [7, 17, 28])
+        let contextAtBothEnds = hunks.allSatisfy { (hunk: DiffHunk) in
+            hunk.lines.first?.kind == .context && hunk.lines.last?.kind == .context
+        }
+        #expect(contextAtBothEnds)
+    }
+}
