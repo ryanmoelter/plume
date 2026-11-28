@@ -81,7 +81,7 @@ struct DevicesArgumentTests {
 
     @Test func simulatorClaimJSON() throws {
         let run = try Run()
-        let udid = run.simulators.add(1, state: "Booted")
+        let udid = run.simulators.add(1)
         let (code, console) = run(["claim", "--kind=simulator", "--json", "--owner=ci"])
         #expect(code == 0)
         let object = try #require(try JSONSerialization.jsonObject(with: Data(console.stdout.utf8)) as? [String: Any])
@@ -146,7 +146,7 @@ struct DevicesArgumentTests {
         let list = run(["ls"]).console.stdout
         #expect(list.contains("R5"))
         #expect(list.contains("Simulators: 1 booted, cap 2"))
-        #expect(list.contains("free, booted by hand"))
+        #expect(list.contains("booted by hand, claim by UDID"))
     }
 
     @Test func releaseMineIncludesSimulators() throws {

@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import Plume
 
-/// Leasing simulators under the cap: a booted free one is reused, a boot past the cap first shuts
-/// down the longest-idle simulator Plume booted, and nothing booted by hand is ever shut down.
+/// Leasing simulators under the cap: a booted free one Plume booted is reused, a boot past the cap
+/// first shuts down the longest-idle simulator Plume booted, and one booted by hand is never picked
+/// unless named, nor ever shut down.
 struct SimulatorPoolTests {
     let env = FakeSimulatorEnvironment()
     let store: DeviceRegistryStore
@@ -24,16 +25,130 @@ struct SimulatorPoolTests {
 
     func advance(_ seconds: TimeInterval) { env.clock = env.clock.addingTimeInterval(seconds) }
 
-    @Test func reusesABootedFreeSimulator() throws {
+    @Test func reusesABootedFreeSimulatorPlumeBooted() throws {
         env.add(1)
-        let booted = env.add(2, state: "Booted")
+        let booted = env.add(2)
+        _ = try claim(bob, booted)
+        _ = try pool().release(booted, owner: bob.owner, force: false)
         let claim = try claim(alice)
         #expect(claim.udid == booted)
         #expect(!claim.reused)
-        #expect(env.booted.isEmpty)
+        #expect(env.booted == [booted])
         #expect(claim.lease.name == "iPhone 16")
         #expect(claim.lease.branch == "a")
-        #expect(try store.loadBoots().devices.isEmpty)
+        #expect(try store.loadBoots()[.simulator, booted]?.idleSince == nil)
+    }
+
+    @Test func neverPicksAHandBootedSimulatorUnlessNamed() throws {
+        let byHand = env.add(1, state: "Booted")
+        let shut = env.add(2)
+        #expect(try claim(alice).udid == shut)
+        #expect(try claim(bob, byHand).udid == byHand)
+        #expect(try store.loadBoots()[.simulator, byHand] == nil)
+    }
+
+    @Test func aCapFullOfHandBootedSimulatorsNamesThem() throws {
+        let byHand = env.add(1, state: "Booted")
+        env.add(2)
+        #expect {
+            try claim(alice, cap: 1)
+        } throws: { error in
+            guard case SimulatorPoolError.capReached(1, let lines) = error else { return false }
+            return lines.count == 1 && lines[0].contains(byHand) && lines[0].contains("booted by hand")
+        }
+    }
+
+    @Test func noFormMeansAPhone() throws {
+        let watch = env.add(1, name: "Apple Watch Series 10", runtime: "watchOS 11.2")
+        _ = try claim(bob, filter: .init(form: .watch))
+        _ = try pool().release(watch, owner: bob.owner, force: false)
+        let phone = env.add(2)
+        #expect(try claim(alice).udid == phone)
+        #expect(try claim(DeviceClaimant(owner: .label("c")), watch).udid == watch)
+    }
+
+    @Test func recordsTheBootBeforeBooting() throws {
+        let udid = env.add(1)
+        var during: BootRecord?
+        env.duringBoot = { [self] in during = try? store.loadBoots()[.simulator, udid] }
+        _ = try claim(alice)
+        #expect(during == BootRecord(bootedAt: env.clock, idleSince: nil))
+    }
+
+    @Test func aClaimKilledMidBootIsShutDownAfterItsGrace() throws {
+        let udid = env.add(1, state: "Booted")
+        let started = env.clock
+        try store.saveSimulators(SimulatorRegistry(leases: [:], pending: [
+            udid: PendingSimulator(action: .boot, owner: alice.owner, startedAt: started, expiresAt: started.addingTimeInterval(SimulatorPool.pendingBootTTL)),
+        ]))
+        var boots = BootRegistry()
+        boots[.simulator, udid] = BootRecord(bootedAt: started, idleSince: nil)
+        try store.saveBoots(boots)
+
+        advance(60)
+        _ = try pool().sweep()
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == nil)
+        advance(SimulatorPool.pendingBootTTL)
+        _ = try pool().sweep()
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == env.clock)
+        advance(300)
+        _ = try pool().sweep()
+        #expect(env.shutDown == [udid])
+    }
+
+    @Test func aFailedBootThatLeftTheDeviceUpKeepsItsRow() throws {
+        let udid = env.add(1)
+        env.bootFailure = "timed out"
+        env.bootFailureLeavesBooted = true
+        #expect(throws: CLIFailure.self) { try claim(alice) }
+        #expect(try store.loadSimulators().pending.isEmpty)
+        #expect(try store.loadBoots()[.simulator, udid] != nil)
+        advance(1)
+        _ = try pool().sweep()
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == env.clock)
+    }
+
+    @Test func checksTheTargetAgainUnderTheLock() throws {
+        let udid = env.add(1)
+        _ = try claim(bob)
+        _ = try pool().release(udid, owner: bob.owner, force: false)
+        env.afterNextList = { [self] in env.setState(udid, "Shutdown") }
+        #expect(try claim(alice).udid == udid)
+        #expect(env.booted == [udid, udid])
+        #expect(env.state(udid) == "Booted")
+    }
+
+    @Test func aPendingBootOutlastsTheSlowestClaim() {
+        let boot = TimeInterval(LiveSimulatorEnvironment.bootTimeout.components.seconds)
+        let shutdowns = TimeInterval(LiveSimulatorEnvironment.shutdownTimeout.components.seconds) * Double(DeviceLimits.maxSimulatorsRange.upperBound)
+        #expect(SimulatorPool.pendingBootTTL > boot + shutdowns)
+    }
+
+    @Test func finishingABootLeavesAnotherClaimantsPendingEntry() throws {
+        let udid = env.add(1)
+        let bobs = PendingSimulator(action: .boot, owner: bob.owner, startedAt: env.clock, expiresAt: env.clock.addingTimeInterval(60))
+        env.duringBoot = { [self] in
+            var registry = (try? store.loadSimulators()) ?? SimulatorRegistry()
+            registry.pending[udid] = bobs
+            try? store.saveSimulators(registry)
+        }
+        _ = try claim(alice)
+        #expect(try store.loadSimulators().pending[udid] == bobs)
+    }
+
+    @Test func listRenewAndInstalledNeverShutDown() throws {
+        let idle = env.add(1)
+        let held = env.add(2)
+        _ = try claim(alice, idle)
+        _ = try claim(alice, held)
+        _ = try pool().release(idle, owner: alice.owner, force: false)
+        advance(300)
+        _ = try pool().listing()
+        _ = try pool().renew(held, owner: alice.owner, ttl: 3600)
+        _ = try pool().noteInstalled(held, branch: "main", worktree: nil)
+        #expect(env.shutDown.isEmpty)
+        _ = try pool().sweep()
+        #expect(env.shutDown == [idle])
     }
 
     @Test func bootsUnderTheCapAndRecordsTheBoot() throws {
@@ -144,7 +259,7 @@ struct SimulatorPoolTests {
 
     @Test func neverShutsDownAHandBootedSimulator() throws {
         let udid = env.add(1, state: "Booted")
-        _ = try claim(alice)
+        _ = try claim(alice, udid)
         _ = try pool().release(udid, owner: alice.owner, force: false)
         advance(3600)
         _ = try pool().sweep()
@@ -254,7 +369,7 @@ struct SimulatorPoolTests {
         #expect(listing.simulators[1].bootedByPlume)
         #expect(listing.simulators[1].lease?.owner == .label("alice"))
         let line = SimulatorPool.line(listing.simulators[0], grace: 300, now: env.clock, color: false)
-        #expect(line.contains("free, booted by hand"))
+        #expect(line.contains("booted by hand, claim by UDID"))
     }
 
     @Test func theAppsSweepReapsOnlyItsOwnLeases() throws {

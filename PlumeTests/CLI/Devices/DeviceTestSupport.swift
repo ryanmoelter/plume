@@ -73,6 +73,10 @@ final class FakeSimulatorEnvironment: SimulatorEnvironment {
     private(set) var shutDown: [String] = []
     /// Runs inside `boot`, while the registry lock is free.
     var duringBoot: () -> Void = {}
+    /// Runs once, after the next list is read.
+    var afterNextList: (() -> Void)?
+    /// A failed boot that still brought the device up.
+    var bootFailureLeavesBooted = false
 
     init(available: Bool = true) {
         self.available = available
@@ -83,13 +87,21 @@ final class FakeSimulatorEnvironment: SimulatorEnvironment {
 
     func simulators() throws -> [Simulator] {
         if let listFailure { throw CLIFailure(listFailure) }
-        return devices.sorted(by: SimctlDeviceList.preferred)
+        let listed = devices.sorted(by: SimctlDeviceList.preferred)
+        if let afterNextList {
+            self.afterNextList = nil
+            afterNextList()
+        }
+        return listed
     }
 
     func boot(udid: String, log: (String) -> Void) throws {
         booted.append(udid)
         duringBoot()
-        if let bootFailure { throw CLIFailure(bootFailure) }
+        if let bootFailure {
+            if bootFailureLeavesBooted { setState(udid, "Booted") }
+            throw CLIFailure(bootFailure)
+        }
         setState(udid, "Booted")
     }
 

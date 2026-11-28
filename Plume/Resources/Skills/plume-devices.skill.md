@@ -43,7 +43,8 @@ If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 
 Claim a simulator before any `simctl` or `xcodebuild -destination` use, and target it by UDID. Never run `simctl boot` yourself: Plume caps how many simulators are booted at once, because each holds gigabytes of memory.
 
-- `plume devices claim --kind=simulator [--form=phone|tablet|watch] [--runtime=18.2]` prints only the UDID, reusing a booted free simulator or booting one. `UDID=$(plume devices claim --kind=simulator)` is safe.
+- `plume devices claim --kind=simulator [--form=phone|tablet|watch] [--runtime=18.2]` prints only the UDID, reusing a free simulator Plume booted or booting one. Without `--form` it picks a phone. `UDID=$(plume devices claim --kind=simulator)` is safe.
+- A simulator booted by hand is never picked. `plume devices claim --kind=simulator <udid>` leases one by name, and only when the user says to use it.
 - Target it with `xcodebuild -destination "id=$UDID"` or `xcrun simctl <command> "$UDID"`.
 - `release`, `renew` and `installed` take the UDID. Release it when you finish; Plume shuts down a simulator it booted five minutes later.
-- Exit code 3 means the cap is reached and every booted simulator is in use or was booted by hand. Tell the user who holds them, then wait or ask. Never shut down a simulator you didn't claim.
+- Exit code 3 means the cap is reached and every booted simulator is in use or was booted by hand. The message names each. Tell the user who holds them, then wait or ask. Never shut down a simulator you didn't claim.
