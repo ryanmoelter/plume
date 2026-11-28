@@ -19,13 +19,17 @@ nonisolated struct DeviceLimits: Equatable, Sendable {
 
     init(environment: [String: String]) {
         let defaults = UserDefaultsProjectSettingsSource(environment: environment).defaults
-        let stored = defaults?.object(forKey: Self.maxSimulatorsKey) == nil ? nil : defaults?.integer(forKey: Self.maxSimulatorsKey)
-        self.init(maxSimulators: Self.clampedMaxSimulators(stored), simulatorGrace: Self.simulatorGrace(environment: environment))
+        self.init(maxSimulators: Self.storedMaxSimulators(in: defaults), simulatorGrace: Self.simulatorGrace(environment: environment))
     }
 
-    static func clampedMaxSimulators(_ stored: Int?) -> Int {
-        guard let stored else { return defaultMaxSimulators }
-        return min(max(stored, maxSimulatorsRange.lowerBound), maxSimulatorsRange.upperBound)
+    /// The Settings value, clamped; unset reads as the default.
+    static func storedMaxSimulators(in defaults: UserDefaults?) -> Int {
+        guard let defaults, defaults.object(forKey: maxSimulatorsKey) != nil else { return defaultMaxSimulators }
+        return clampedMaxSimulators(defaults.integer(forKey: maxSimulatorsKey))
+    }
+
+    static func clampedMaxSimulators(_ value: Int) -> Int {
+        min(max(value, maxSimulatorsRange.lowerBound), maxSimulatorsRange.upperBound)
     }
 
     static func simulatorGrace(environment: [String: String]) -> TimeInterval {

@@ -290,9 +290,7 @@ final class AppSettings {
         // and asks for admin approval, which has to be the user's move.
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
-        self.maxConcurrentSimulators = DeviceLimits.clampedMaxSimulators(
-            defaults.object(forKey: DeviceLimits.maxSimulatorsKey) == nil ? nil : defaults.integer(forKey: DeviceLimits.maxSimulatorsKey)
-        )
+        self.maxConcurrentSimulators = DeviceLimits.storedMaxSimulators(in: defaults)
 
         // Unset reads as on: a remotely driven session that sleeps mid-turn
         // strands whoever is driving it, with no way to wake it from away.
