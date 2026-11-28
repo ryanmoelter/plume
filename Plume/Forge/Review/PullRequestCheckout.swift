@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A pull request's diff from a local clone of its repository, read without
 /// a checkout: the head is fetched into `refs/plume/pr/<n>/head`, and no
@@ -62,10 +63,33 @@ nonisolated enum PullRequestCheckout {
 
     // MARK: Finding a clone
 
+    #if DEBUG
+    private enum FakeClone: Sendable {
+        case clone(Clone)
+        case absent
+    }
+
+    private static let fakeClones = OSAllocatedUnfairLock<[PullRequestReference: FakeClone]>(initialState: [:])
+
+    /// Answers `locateClone` for `reference` without looking at any folder.
+    /// The fake GitHub backend's repository already holds every commit its
+    /// pull request names, so `source` then fetches nothing.
+    static func useFakeClone(_ clone: Clone?, for reference: PullRequestReference) {
+        fakeClones.withLock { $0[reference] = clone.map(FakeClone.clone) ?? .absent }
+    }
+    #endif
+
     /// The first of `candidates` that is a working tree with a remote for
     /// `reference`'s repository. Folders outside git, and duplicates, are
     /// skipped.
     static func locateClone(for reference: PullRequestReference, candidates: [String]) -> Clone? {
+        #if DEBUG
+        switch fakeClones.withLock({ $0[reference] }) {
+        case .clone(let clone)?: return clone
+        case .absent?: return nil
+        case nil: break
+        }
+        #endif
         var seen = Set<String>()
         for candidate in candidates {
             guard let root = try? GitRunner.run(["rev-parse", "--show-toplevel"], in: candidate),

@@ -190,6 +190,9 @@ private struct PullRequestTabContent: View {
             Menu {
                 Button("Open on GitHub", action: openOnGitHub)
                 Button("Always Open PRs In…", action: openProjectsSettings)
+                #if DEBUG
+                FakeGitHubMenuSection(reviewing: reviewing)
+                #endif
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
@@ -198,6 +201,9 @@ private struct PullRequestTabContent: View {
             .fixedSize()
             .plumeMenuItem(AccessibilityID.prOpenOnGitHub, invoke: openOnGitHub)
             .plumeMenuItem(AccessibilityID.prAlwaysOpenIn, invoke: openProjectsSettings)
+            #if DEBUG
+            .fakeGitHubMenuItems(reviewing)
+            #endif
             .plumeID(AccessibilityID.prMoreMenu)
         }
         .padding(.horizontal, 12)
