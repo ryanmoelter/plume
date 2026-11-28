@@ -17,14 +17,17 @@ struct DiffHunkSnippet: View, ThemedView {
     let lines: [Line]
 
     var body: some View {
-        let numberWidth = CGFloat(String(lines.compactMap(\.number).max() ?? 0).count) * 7
+        let widestNumber = String(repeating: "0", count: String(lines.compactMap(\.number).max() ?? 0).count)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 HStack(spacing: 6) {
                     if let number = line.number {
-                        Text(verbatim: "\(number)")
-                            .frame(width: numberWidth, alignment: .trailing)
-                            .emphasis(.subtle)
+                        ZStack(alignment: .trailing) {
+                            Text(verbatim: widestNumber).hidden()
+                            Text(verbatim: "\(number)")
+                        }
+                        .fixedSize()
+                        .emphasis(.subtle)
                     }
                     Text(marker(line.kind))
                         .frame(width: 10, alignment: .center)
