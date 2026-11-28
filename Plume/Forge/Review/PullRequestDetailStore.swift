@@ -13,6 +13,9 @@ import os
 @Observable
 final class PullRequestDetailStore: PullRequestReviewing {
     static let pollInterval: Duration = .seconds(60)
+    /// A merged or closed pull request still changes, by a reopen or a late
+    /// comment, but rarely.
+    static let settledPollFactor = 10
 
     let reference: PullRequestReference
     private(set) var state: PullRequestDetailState = .loading
@@ -60,7 +63,8 @@ final class PullRequestDetailStore: PullRequestReviewing {
             let interval = pollInterval
             pollTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: interval)
+                    let isOpen = (self?.detail?.state ?? .open) == .open
+                    try? await Task.sleep(for: isOpen ? interval : interval * Self.settledPollFactor)
                     guard !Task.isCancelled, let self else { return }
                     await self.refresh()
                 }

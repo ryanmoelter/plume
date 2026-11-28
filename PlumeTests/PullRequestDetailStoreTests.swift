@@ -304,4 +304,16 @@ struct PullRequestDetailStoreTests {
         try? await Task.sleep(for: .milliseconds(100))
         #expect(await github.requests.count <= settled + 1)
     }
+
+    @Test func aMergedPullRequestPollsLessOften() async throws {
+        let data = try PullRequestDetailFixtures.data("plume-3")
+        let github = FakeGitHub { _, _ in data }
+        let store = PullRequestDetailStore(reference: reference, directory: nil, pollInterval: .milliseconds(30), run: github.runner)
+        await store.refresh()
+        #expect(store.detail?.state == .merged)
+        store.setActive(true)
+        defer { store.setActive(false) }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await github.requests.count == 1)
+    }
 }
