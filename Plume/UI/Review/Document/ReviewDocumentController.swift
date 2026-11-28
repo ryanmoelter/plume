@@ -60,6 +60,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private var splitWraps = ReviewWrapCache()
     private var commentHeights: [UUID: CGFloat] = [:]
     private var threadHeights: [String: CGFloat] = [:]
+    private var threadsNeedingFreshView: Set<String> = []
 
     private var pendingReveal: PendingReveal?
 
@@ -192,6 +193,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     /// Hands the thread's row a fresh view, which measures itself again.
     func reloadThread(_ id: String) {
         guard let row = rows.firstIndex(where: { $0.identity == .thread(id) }) else { return }
+        threadsNeedingFreshView.insert(id)
         tableView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
     }
 
@@ -726,7 +728,8 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             cell = commentCell
         case .thread(let id):
             let threadCell = reuse(ReviewHostingCell.threadIdentifier) { ReviewHostingCell(identifier: ReviewHostingCell.threadIdentifier) }
-            threadCell.configure(key: id, root: actions.threadRoot(id) ?? AnyView(EmptyView()), controller: self, force: true)
+            let fresh = threadsNeedingFreshView.remove(id) != nil
+            threadCell.configure(key: id, root: actions.threadRoot(id) ?? AnyView(EmptyView()), controller: self, force: fresh)
             cell = threadCell
         }
         let clip = scrollView.contentView.bounds

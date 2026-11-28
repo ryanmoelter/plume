@@ -213,22 +213,25 @@ struct PullRequestCommentComposer: View, ThemedView {
 
     let reviewing: any PullRequestReviewing
 
-    @State private var text = ""
     @State private var isSending = false
     @State private var error: String?
+
+    private var drafts: PullRequestDrafts { .forPullRequest(reviewing.reference) }
+
+    private var text: String { drafts.comment }
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topLeading) {
-                TextEditor(text: $text)
+                TextEditor(text: Bindable(drafts).comment)
                     .font(typography.body.font)
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .frame(minHeight: 80, maxHeight: 240)
                     .fixedSize(horizontal: false, vertical: true)
-                    .plumeID(AccessibilityID.prCommentField, value: text, setValue: { text = $0 })
+                    .plumeID(AccessibilityID.prCommentField, value: text, setValue: { [drafts] in drafts.comment = $0 })
                     .disabled(isSending)
                 if text.isEmpty {
                     Text("Leave a comment")
@@ -269,8 +272,8 @@ struct PullRequestCommentComposer: View, ThemedView {
         error = nil
         performPullRequestWrite(isWorking: $isSending, reporter: nil, onFailure: { error = $0 }) {
             try await reviewing.addComment(body)
-        } onSuccess: {
-            text = ""
+        } onSuccess: { [drafts] in
+            drafts.comment = ""
         }
     }
 }

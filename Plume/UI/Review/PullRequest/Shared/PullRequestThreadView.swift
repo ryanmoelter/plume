@@ -16,13 +16,21 @@ struct PullRequestThreadView: View, ThemedView {
     var compact = false
     var onOpenThread: (PullRequestDetail.ReviewThread) -> Void = { _ in }
 
-    @State private var isExpanded: Bool?
-    @State private var reply = ""
     @State private var isReplying = false
     @State private var isResolving = false
     @State private var inlineError: String?
 
-    private var expanded: Bool { isExpanded ?? !(thread.isResolved || thread.isCollapsed) }
+    private var drafts: PullRequestDrafts { .forPullRequest(reviewing.reference) }
+
+    private var expanded: Bool { drafts.isExpanded(thread.id) ?? !(thread.isResolved || thread.isCollapsed) }
+
+    private var reply: String { drafts.reply(toThread: thread.id) }
+
+    private var replyBinding: Binding<String> {
+        let drafts = drafts
+        let id = thread.id
+        return Binding { drafts.reply(toThread: id) } set: { drafts.setReply($0, toThread: id) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -138,11 +146,11 @@ struct PullRequestThreadView: View, ThemedView {
         if thread.viewerCanReply || thread.viewerCanResolve {
             VStack(alignment: .leading, spacing: 6) {
                 if thread.viewerCanReply {
-                    TextField("Reply…", text: $reply, axis: .vertical)
+                    TextField("Reply…", text: replyBinding, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(1...8)
                         .onSubmit(sendReply)
-                        .plumeID(AccessibilityID.prThreadReplyField, label: thread.id, value: reply, setValue: { reply = $0 })
+                        .plumeID(AccessibilityID.prThreadReplyField, label: thread.id, value: reply, setValue: { replyBinding.wrappedValue = $0 })
                         .disabled(isReplying)
                 }
                 HStack(spacing: 8) {
@@ -182,7 +190,7 @@ struct PullRequestThreadView: View, ThemedView {
 
     private var trimmedReply: String { reply.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private func toggle() { isExpanded = !expanded }
+    private func toggle() { drafts.setExpanded(!expanded, thread: thread.id) }
 
     private func open() { onOpenThread(thread) }
 
@@ -193,8 +201,8 @@ struct PullRequestThreadView: View, ThemedView {
         inlineError = nil
         performPullRequestWrite(isWorking: $isReplying, reporter: reporter, onFailure: showInline) {
             try await reviewing.reply(toThread: id, body: body)
-        } onSuccess: {
-            reply = ""
+        } onSuccess: { [drafts] in
+            drafts.setReply("", toThread: id)
         }
     }
 
@@ -204,8 +212,8 @@ struct PullRequestThreadView: View, ThemedView {
         inlineError = nil
         performPullRequestWrite(isWorking: $isResolving, reporter: reporter, onFailure: showInline) {
             try await reviewing.setResolved(resolve, thread: id)
-        } onSuccess: {
-            isExpanded = !resolve
+        } onSuccess: { [drafts] in
+            drafts.setExpanded(!resolve, thread: id)
         }
     }
 
