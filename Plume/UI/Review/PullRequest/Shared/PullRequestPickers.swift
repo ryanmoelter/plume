@@ -201,7 +201,7 @@ struct PullRequestLabelPicker: View, ThemedView {
             HStack {
                 Text("Changes apply when this closes.")
                     .font(typography.caption.font)
-                    .emphasis(.subtle)
+                    .emphasis(.secondary)
                 Spacer()
                 Button("Apply") { isPresented = false }
                     .keyboardShortcut(.defaultAction)
@@ -224,13 +224,14 @@ struct PullRequestLabelPicker: View, ThemedView {
                 Circle()
                     .fill(Color(hex: label.colorHex) ?? .gray)
                     .frame(width: 10, height: 10)
+                // One line each, the description's kept even when empty, so
+                // every row is the same height.
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(label.name).emphasis(.primary)
-                    if let description = label.description, !description.isEmpty {
-                        Text(description)
-                            .emphasis(.subtle)
-                            .lineLimit(2)
-                    }
+                    Text(label.name).emphasis(.primary).lineLimit(1)
+                    Text(verbatim: label.description.flatMap { $0.isEmpty ? nil : $0 } ?? " ")
+                        .emphasis(.secondary)
+                        .lineLimit(1)
+                        .help(label.description ?? "")
                 }
                 Spacer(minLength: 0)
             }

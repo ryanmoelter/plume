@@ -40,7 +40,7 @@ struct ReviewLabOffPlaceholder: View {
         ContentUnavailableView(
             "Review Is Off",
             systemImage: "flask",
-            description: Text("Review is off. Turn it on in Settings ▸ Labs.")
+            description: Text("Turn it on in Settings ▸ Labs.")
         )
         .plumeID(AccessibilityID.reviewLabOffPlaceholder)
     }
@@ -218,6 +218,8 @@ private struct ReviewFileList: View, ThemedView {
     @Environment(\.theme) var theme
     let model: ReviewModel
 
+    private static let selectedText = Color(nsColor: .alternateSelectedControlTextColor)
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -255,10 +257,11 @@ private struct ReviewFileList: View, ThemedView {
                     Text(name)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .foregroundStyle(isSelected ? Self.selectedText : Color.primary)
                     if !folder.isEmpty || file.oldPath != nil {
                         Text(file.oldPath.map { "from \($0)" } ?? folder)
                             .font(typography.caption.font)
-                            .emphasis(.subtle)
+                            .foregroundStyle(isSelected ? AnyShapeStyle(Self.selectedText.opacity(0.75)) : AnyShapeStyle(.tertiary))
                             .lineLimit(1)
                             .truncationMode(.head)
                     }
@@ -270,7 +273,7 @@ private struct ReviewFileList: View, ThemedView {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .contentShape(.rect)
-            .background(isSelected ? colors.selection : .clear, in: .rect(cornerRadius: 4))
+            .background(isSelected ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 5))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)

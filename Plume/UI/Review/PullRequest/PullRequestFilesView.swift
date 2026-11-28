@@ -152,9 +152,12 @@ private struct PullRequestFilesLoaded: View, ThemedView {
                 .font(typography.caption.font)
                 .emphasis(.secondary)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(-1)
                 .plumeID(AccessibilityID.prFilesSummary, value: summary)
-            Spacer(minLength: 8)
+            Spacer(minLength: 4)
             hideResolvedToggle
+                .fixedSize()
             ReviewCommentBar(model: model) {
                 PullRequestSubmitReviewButton(reviewing: reviewing, session: session, model: model)
             }
@@ -263,6 +266,12 @@ private struct PullRequestInlineThread: View, ThemedView {
     }
 }
 
+private struct UndimmedButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 /// Opens the form that submits every written draft as one review.
 private struct PullRequestSubmitReviewButton: View {
     let reviewing: any PullRequestReviewing
@@ -272,8 +281,8 @@ private struct PullRequestSubmitReviewButton: View {
     @State private var isPresented = false
 
     var body: some View {
-        let count = model.writtenComments.count
-        Button(count > 0 ? "Submit review (\(count))…" : "Submit review…") { isPresented = true }
+        let count = model.savedCommentCount
+        Button("Submit review…") { isPresented = true }
             .controlSize(.small)
             .buttonStyle(.borderedProminent)
             .help(reviewing.detail?.state == .open ? "Comment, approve or request changes" : "This pull request isn't open")
@@ -325,8 +334,8 @@ private struct PullRequestReviewForm: View, ThemedView {
                 .frame(width: 360, height: 90)
                 .scrollContentBackground(.hidden)
                 .padding(4)
-                .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(nsColor: .separatorColor)))
                 .overlay(alignment: .topLeading) {
                     if summary.isEmpty {
                         Text("Leave a summary (optional)")
@@ -386,20 +395,23 @@ private struct PullRequestReviewForm: View, ThemedView {
         return Button(action: select) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: event == choice ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(event == choice ? colors.attention : .secondary)
+                    .foregroundStyle(event == choice ? AnyShapeStyle(.tint) : AnyShapeStyle(reason == nil ? .secondary : .tertiary))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(choice.title)
                         .font(typography.body.font.weight(.medium))
+                        .foregroundStyle(reason == nil ? .primary : .secondary)
                     Text(reason ?? choice.help)
                         .font(typography.caption.font)
-                        .emphasis(.secondary)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .contentShape(.rect)
             .frame(width: 360, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        // Draws its own unavailable look: the plain style's dimming leaves
+        // the reason too faint to read.
+        .buttonStyle(UndimmedButtonStyle())
         .plumeID(AccessibilityID.prReviewEvent, label: choice.rawValue, value: event == choice ? "selected" : "", invoke: select)
         .disabled(reason != nil || isSubmitting)
     }
