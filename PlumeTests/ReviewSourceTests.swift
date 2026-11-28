@@ -102,6 +102,31 @@ struct ReviewSourceTests {
         #expect(store.model(for: "/tmp/x").source == .workingTree("/tmp/x"))
     }
 
+    @Test func aReplacingModelSharesTheDraftsOfItsKey() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-drafts-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let draftStore = ReviewDraftStore(directory: directory, writeDelay: .seconds(60))
+        let store = ReviewStore(draftStore: draftStore)
+        let first = store.model(forKey: "pr", source: ReviewSource(directory: "/tmp/x", range: .commits(base: "a", head: "b")))
+        await first.drafts.loaded()
+        let line = DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 3)
+        let sent = try #require(first.addComment(path: "a.swift", lines: [line]))
+        first.setEditingText("Sent", for: sent)
+        first.saveEditing(sent)
+        let open = try #require(first.addComment(path: "a.swift", lines: [line]))
+        first.setEditingText("Still typing", for: open)
+
+        let second = store.model(forKey: "pr", source: ReviewSource(directory: "/tmp/x", range: .commits(base: "a", head: "c")))
+        #expect(second !== first)
+        #expect(second.comments.map(\.body) == ["Sent", ""])
+        #expect(second.editingTexts[open] == "Still typing")
+
+        first.markDelivered([sent])
+        #expect(second.comments.map(\.id) == [open])
+        draftStore.flushNow()
+        #expect(await draftStore.load(key: "pr").isEmpty)
+    }
+
     @Test func draftsRoundTripThroughANewStore() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plume-drafts-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

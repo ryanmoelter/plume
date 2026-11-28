@@ -102,18 +102,18 @@ final class ReviewModel {
     /// compared its own against.
     @ObservationIgnored private var releaseCount = 0
 
-    @ObservationIgnored private let draftStore: ReviewDraftStore?
-    @ObservationIgnored private var draftsLoaded = false
-
     convenience init(directory: String) {
         self.init(source: .workingTree(directory), key: directory, draftStore: nil)
     }
 
-    init(source: ReviewSource, key: String, draftStore: ReviewDraftStore?) {
+    convenience init(source: ReviewSource, key: String, draftStore: ReviewDraftStore?) {
+        self.init(source: source, drafts: ReviewDrafts(key: key, store: draftStore))
+    }
+
+    init(source: ReviewSource, drafts: ReviewDrafts) {
         self.source = source
-        self.key = key
-        self.draftStore = draftStore
-        loadDrafts()
+        self.key = drafts.key
+        self.drafts = drafts
     }
 
     /// The base the review compares against. A pick no longer on offer, such
@@ -138,21 +138,34 @@ final class ReviewModel {
 
     // MARK: Comments
 
-    /// Drafts, kept on disk per source whether or not a view shows the
-    /// review.
-    private(set) var comments: [ReviewComment] = []
-    /// The drafts open in an editor, and the text each editor holds.
-    private(set) var editingTexts: [UUID: String] = [:]
-    /// The batch waiting in the agent's queue, while it waits.
-    private(set) var queuedBatch: SentBatch?
+    /// Shared with every model under the same key, and kept on disk whether
+    /// or not a view shows the review.
+    let drafts: ReviewDrafts
+    /// The head new drafts are written against. Set for a source whose head
+    /// moves under one key; then only drafts on this head show in the diff.
+    var draftHeadOid: String?
+
+    var comments: [ReviewComment] { drafts.comments }
+    var editingTexts: [UUID: String] { drafts.editingTexts }
+    var queuedBatch: SentBatch? { drafts.queuedBatch }
 
     struct SentBatch: Equatable {
         let tabID: UUID
         let blocks: [UserContentBlock]
     }
 
+    /// The drafts the diff shows: none that lost their place, and with a
+    /// moving head, only those written against the head on screen.
+    var placedComments: [ReviewComment] {
+        comments.filter { !$0.isStale && (draftHeadOid == nil || $0.headOid == draftHeadOid) }
+    }
+
     var writtenComments: [ReviewComment] {
-        comments.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        placedComments.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    var staleComments: [ReviewComment] {
+        comments.filter(\.isStale)
     }
 
     /// Pass `side` when the reader picked one, as in a split layout; else
@@ -160,37 +173,31 @@ final class ReviewModel {
     /// editor.
     @discardableResult
     func addComment(path: String, lines: [DiffLine], side: DiffSide? = nil) -> UUID? {
-        guard let comment = side.flatMap({ ReviewComment(path: path, lines: lines, side: $0) })
+        guard var comment = side.flatMap({ ReviewComment(path: path, lines: lines, side: $0) })
             ?? ReviewComment(path: path, lines: lines) else { return nil }
-        comments.append(comment)
-        editingTexts[comment.id] = ""
-        persistComments()
+        comment.headOid = draftHeadOid
+        drafts.add(comment)
         return comment.id
     }
 
     func updateComment(_ id: UUID, body: String) {
-        guard let index = comments.firstIndex(where: { $0.id == id }) else { return }
-        comments[index].body = body
-        if editingTexts[id] != nil { editingTexts[id] = body }
-        persistComments()
+        drafts.updateBody(id, body: body)
     }
 
     func isEditing(_ id: UUID) -> Bool { editingTexts[id] != nil }
 
     func beginEditing(_ id: UUID) {
-        guard let comment = comments.first(where: { $0.id == id }) else { return }
-        editingTexts[id] = comment.body
+        drafts.beginEditing(id)
     }
 
     func setEditingText(_ text: String, for id: UUID) {
-        guard editingTexts[id] != nil, editingTexts[id] != text else { return }
-        editingTexts[id] = text
+        drafts.setEditingText(text, for: id)
     }
 
     /// Keeps the editor's text; an empty one deletes the draft.
     func saveEditing(_ id: UUID) {
         guard let text = editingTexts[id] else { return }
-        editingTexts[id] = nil
+        drafts.endEditing(id)
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             deleteComment(id)
         } else {
@@ -200,55 +207,25 @@ final class ReviewModel {
 
     /// Drops the editor's text. A draft never saved goes with it.
     func cancelEditing(_ id: UUID) {
-        editingTexts[id] = nil
+        drafts.endEditing(id)
         if comments.first(where: { $0.id == id })?.body.isEmpty == true { deleteComment(id) }
     }
 
     func deleteComment(_ id: UUID) {
-        comments.removeAll { $0.id == id }
-        editingTexts[id] = nil
-        persistComments()
+        drafts.delete(id)
     }
 
     func markQueued(_ batch: SentBatch?) {
-        queuedBatch = batch
+        drafts.markQueued(batch)
     }
 
     func clearComments() {
-        comments = []
-        editingTexts = [:]
-        queuedBatch = nil
-        persistComments()
+        drafts.clear()
     }
 
     /// Removes the drafts a sink delivered, keeping any written since.
     func markDelivered(_ ids: Set<UUID>) {
-        comments.removeAll { ids.contains($0.id) }
-        for id in ids { editingTexts[id] = nil }
-        persistComments()
-    }
-
-    /// Drafts written before the load lands stay, after the loaded ones.
-    private func loadDrafts() {
-        guard let draftStore else {
-            draftsLoaded = true
-            return
-        }
-        let key = key
-        Task {
-            let loaded = await draftStore.load(key: key)
-            let known = Set(comments.map(\.id))
-            comments = loaded.filter { !known.contains($0.id) } + comments
-            draftsLoaded = true
-            persistComments()
-        }
-    }
-
-    /// A draft with no saved body lives only in its editor, so a restart
-    /// never brings back an empty card.
-    private func persistComments() {
-        guard let draftStore, draftsLoaded else { return }
-        draftStore.save(comments.filter { !$0.body.isEmpty }, key: key)
+        drafts.remove(ids)
     }
 
     // MARK: Threads
@@ -729,6 +706,7 @@ final class ReviewStore {
 
     private let draftStore: ReviewDraftStore?
     private var models: [String: ReviewModel] = [:]
+    private var drafts: [String: ReviewDrafts] = [:]
 
     init(draftStore: ReviewDraftStore? = nil) {
         self.draftStore = draftStore
@@ -741,10 +719,19 @@ final class ReviewStore {
     /// The model under `key`. A different source than the model's replaces
     /// it, so a key that follows a moving head, such as a pull request's,
     /// gets a fresh model; views holding the old one keep it until they go.
+    /// Both share the key's drafts.
     func model(forKey key: String, source: ReviewSource) -> ReviewModel {
         if let model = models[key], model.source == source { return model }
-        let model = ReviewModel(source: source, key: key, draftStore: draftStore)
+        let model = ReviewModel(source: source, drafts: drafts(forKey: key))
         models[key] = model
         return model
+    }
+
+    /// The one set of drafts under `key`, which every model for it shares.
+    func drafts(forKey key: String) -> ReviewDrafts {
+        if let drafts = drafts[key] { return drafts }
+        let made = ReviewDrafts(key: key, store: draftStore)
+        drafts[key] = made
+        return made
     }
 }

@@ -94,7 +94,7 @@ final class ReviewDocumentBridge {
             toggleCollapsed: { model.toggleCollapsed($0) },
             loadAnyway: { model.loadContent(for: $0, liftingCap: true) },
             comment: { path, lines, side, extending in
-                if extending, let previous = model.comments.last, previous.path == path, previous.body.isEmpty {
+                if extending, let previous = model.placedComments.last, previous.path == path, previous.body.isEmpty {
                     model.deleteComment(previous.id)
                 }
                 model.addComment(path: path, lines: lines, side: side)
@@ -137,7 +137,7 @@ final class ReviewDocumentBridge {
 
     private func apply() {
         let layout = AppSettings.shared.reviewDiffLayout
-        let comments = Dictionary(grouping: model.comments, by: \.path)
+        let comments = Dictionary(grouping: model.placedComments, by: \.path)
         let threads = model.threadContent == nil ? [:] : Dictionary(grouping: model.inlineThreads, by: \.path)
         let collapsed = model.collapsedPaths
         let contents = model.contents

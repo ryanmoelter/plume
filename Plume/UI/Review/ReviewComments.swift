@@ -9,20 +9,47 @@ nonisolated struct ReviewComment: Identifiable, Equatable, Sendable, Codable {
     typealias Side = DiffSide
 
     let id: UUID
-    let path: String
+    var path: String
     let side: Side
-    let lines: ClosedRange<Int>
+    var lines: ClosedRange<Int>
     /// The commented lines' text, as they read when the comment was made.
     let quote: [String]
     var body: String
+    /// The commit `lines` count in, for a review of a moving head such as a
+    /// pull request's. Nil where the source has no such head.
+    var headOid: String?
+    /// The code under the draft changed in a newer head, so it has no place
+    /// to show and must never be sent.
+    var isStale = false
 
-    init(id: UUID = UUID(), path: String, side: Side, lines: ClosedRange<Int>, quote: [String], body: String = "") {
+    init(
+        id: UUID = UUID(), path: String, side: Side, lines: ClosedRange<Int>, quote: [String], body: String = "",
+        headOid: String? = nil, isStale: Bool = false
+    ) {
         self.id = id
         self.path = path
         self.side = side
         self.lines = lines
         self.quote = quote
         self.body = body
+        self.headOid = headOid
+        self.isStale = isStale
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, path, side, lines, quote, body, headOid, isStale
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        path = try container.decode(String.self, forKey: .path)
+        side = try container.decode(Side.self, forKey: .side)
+        lines = try container.decode(ClosedRange<Int>.self, forKey: .lines)
+        quote = try container.decode([String].self, forKey: .quote)
+        body = try container.decode(String.self, forKey: .body)
+        headOid = try container.decodeIfPresent(String.self, forKey: .headOid)
+        isStale = try container.decodeIfPresent(Bool.self, forKey: .isStale) ?? false
     }
 
     /// Anchors on the new side where any line has a new number, since that
