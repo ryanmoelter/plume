@@ -98,6 +98,23 @@ nonisolated struct PullRequestCheckoutTests {
         }
     }
 
+    @Test func aBaseBranchGoneFromTheRemoteIsFetchedByOid() throws {
+        let fixture = try Self.makeRemoteAndClone()
+        defer { fixture.cleanUp() }
+        try GitRunner.run(["update-ref", "refs/keep/base", fixture.base], in: fixture.remote)
+        try GitRunner.run(["branch", "-q", "-m", "main", "trunk"], in: fixture.remote)
+        try GitRunner.run(["config", "uploadpack.allowAnySHA1InWant", "true"], in: fixture.remote)
+        #expect(!PullRequestCheckout.hasCommit(fixture.base, in: fixture.clone))
+
+        let source = try PullRequestCheckout.source(
+            number: 1, baseRefName: "main", baseOid: fixture.base, headOid: fixture.head,
+            in: PullRequestCheckout.Clone(directory: fixture.clone, remote: "origin")
+        )
+
+        #expect(source.range == .commits(base: fixture.mergeBase, head: fixture.head))
+        #expect(PullRequestCheckout.hasCommit(fixture.base, in: fixture.clone))
+    }
+
     // MARK: Helpers
 
     private static func scratchDirectory() throws -> String {

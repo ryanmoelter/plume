@@ -111,7 +111,9 @@ nonisolated enum PullRequestCheckout {
             }
         }
         if !hasCommit(baseOid, in: directory) {
-            try fetch([baseRefName], from: clone, timeout: timeout)
+            // Fails once the base branch is renamed or deleted; the fetch by
+            // oid still finds the commit.
+            try? fetch([baseRefName], from: clone, timeout: timeout)
             if !hasCommit(baseOid, in: directory) { try fetch([baseOid], from: clone, timeout: timeout) }
             guard hasCommit(baseOid, in: directory) else {
                 throw Failure(message: "Couldn't find the base commit \(baseOid.prefix(8)) on \(clone.remote).")
