@@ -270,6 +270,20 @@ nonisolated struct FakeGitHubServerTests {
         #expect(thread.line == line + 3)
     }
 
+    @Test func aReviewOnALineThePushChangedIsOutdated() throws {
+        var server = FakeGitHubFixture.server()
+        try server.pushNewCommits()
+        let line = line(#"        return "Hello, \(trimmed)\(punctuation)""#)
+        try server.submitReview(
+            .init(event: .comment, comments: [.init(path: greeter, side: .new, line: line, body: "x")], commitOID: built.head.oid),
+            clientHeadOid: built.head.oid
+        )
+        let thread = try #require(server.fetch().threads.last)
+        #expect(thread.isOutdated)
+        #expect(thread.line == nil)
+        #expect(thread.originalLine == line && thread.originalCommitOid == built.head.oid)
+    }
+
     @Test func repliesAndResolutionChangeTheThread() throws {
         var server = FakeGitHubFixture.server()
         try server.reply(toThread: "PRRT_phrase", body: "Done.")
