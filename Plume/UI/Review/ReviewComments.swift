@@ -437,7 +437,7 @@ struct ReviewCommentEditor: View, ThemedView {
                     .controlSize(.small)
                     .plumeID(AccessibilityID.reviewCommentDiscardButton, label: label, invoke: { model.cancelEditing(id) })
                 let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Button(comment.body.isEmpty ? "Add comment" : "Update comment") { model.saveEditing(id) }
+                Button(comment.body.isEmpty ? model.addCommentTitle : "Update comment") { model.saveEditing(id) }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .disabled(isEmpty)

@@ -10,16 +10,18 @@ final class AppKitControlRegistration {
     private var label: String?
     private var value: String?
     private var invoke: (() -> Void)?
+    private var setValue: ((String) -> Void)?
 
     init(view: NSView) {
         self.view = view
     }
 
-    func set(id: String, label: String?, value: String? = nil, invoke: (() -> Void)?) {
+    func set(id: String, label: String?, value: String? = nil, invoke: (() -> Void)?, setValue: ((String) -> Void)? = nil) {
         self.id = id
         self.label = label
         self.value = value
         self.invoke = invoke
+        self.setValue = setValue
         sync()
     }
 
@@ -37,7 +39,7 @@ final class AppKitControlRegistration {
         }
         ControlRegistry.shared.register(ControlEntry(
             token: token, id: id, label: label, value: value, isEnabled: true,
-            frame: Self.contentFrame(of: view) ?? .zero, window: window, invoke: invoke, setValue: nil,
+            frame: Self.contentFrame(of: view) ?? .zero, window: window, invoke: invoke, setValue: setValue,
             liveFrame: { [weak view] in view.flatMap(Self.contentFrame(of:)) }
         ))
         #endif

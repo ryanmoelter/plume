@@ -193,7 +193,7 @@ final class ReviewLineCell: ReviewDocumentCell, ReviewHighlightingCell {
         if controller?.highlight(ofRow: row) != drawnHighlight { redraw() }
     }
 
-    func configure(path: String, line: DiffLine, spans: [CodeSyntax.Span], wraps: Bool, controller: ReviewDocumentController) {
+    func configure(path: String, line: DiffLine, spans: [CodeSyntax.Span], wraps: Bool, commentable: Bool, controller: ReviewDocumentController) {
         self.controller = controller
         self.line = line
         let appearance = controller.appearance
@@ -208,7 +208,7 @@ final class ReviewLineCell: ReviewDocumentCell, ReviewHighlightingCell {
             wrappedText = nil
         }
         gutterText = ReviewGutterText(line, appearance: appearance)
-        gutter.configure(path: path, line: line, side: nil, controller: controller)
+        gutter.configure(path: path, line: line, side: nil, commentable: commentable, controller: controller)
         redraw()
     }
 
@@ -272,7 +272,7 @@ final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
         if controller?.highlight(ofRow: row) != drawnHighlight { redraw() }
     }
 
-    func configure(path: String, split: ReviewSplitLine, controller: ReviewDocumentController) {
+    func configure(path: String, split: ReviewSplitLine, commentable: Bool, controller: ReviewDocumentController) {
         self.controller = controller
         self.split = split
         let appearance = controller.appearance
@@ -287,8 +287,8 @@ final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
         rightGutterText = ReviewGutterText(split.right, showsOld: false, appearance: appearance)
         leftGutter.isHidden = split.left == nil
         rightGutter.isHidden = split.right == nil
-        if let left = split.left { leftGutter.configure(path: path, line: left, side: .old, controller: controller) }
-        if let right = split.right { rightGutter.configure(path: path, line: right, side: .new, controller: controller) }
+        if let left = split.left { leftGutter.configure(path: path, line: left, side: .old, commentable: commentable, controller: controller) }
+        if let right = split.right { rightGutter.configure(path: path, line: right, side: .new, commentable: commentable, controller: controller) }
         redraw()
     }
 
@@ -374,24 +374,44 @@ final class ReviewGutterView: NSView {
 
     override var isFlipped: Bool { true }
 
+    private static let commentHelp = "Comment on this line; drag or shift-click to comment on a range"
+    private var isCommentable = true
+
     init() {
         super.init(frame: .zero)
-        toolTip = "Comment on this line; drag or shift-click to comment on a range"
+        toolTip = Self.commentHelp
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     /// `side` is set in the split layout, where each half has a gutter.
-    func configure(path: String, line: DiffLine, side: DiffSide?, controller: ReviewDocumentController) {
+    func configure(path: String, line: DiffLine, side: DiffSide?, commentable: Bool, controller: ReviewDocumentController) {
         self.controller = controller
         self.side = side
         var label = "\(path):\(line.oldNumber.map(String.init) ?? "-"):\(line.newNumber.map(String.init) ?? "-")"
         if let side { label += ":\(side.rawValue)" }
-        registration.set(id: AccessibilityID.reviewDiffGutter, label: label) { [weak self] in
-            guard let self, let row = self.row else { return }
-            self.controller?.gutter.click(row: row, side: self.side, extending: false)
+        if commentable != isCommentable {
+            isCommentable = commentable
+            toolTip = commentable ? Self.commentHelp : nil
+            window?.invalidateCursorRects(for: self)
         }
+        // `extend` is a shift-click, which drafts from the last draft's first
+        // line to this one.
+        registration.set(
+            id: AccessibilityID.reviewDiffGutter,
+            label: label,
+            value: commentable ? nil : "uncommentable",
+            invoke: { [weak self] in self?.click(extending: false) },
+            setValue: { [weak self] command in
+                if command == "extend" { self?.click(extending: true) }
+            }
+        )
+    }
+
+    private func click(extending: Bool) {
+        guard let row else { return }
+        controller?.gutter.click(row: row, side: side, extending: extending)
     }
 
     private var row: Int? {
@@ -406,7 +426,7 @@ final class ReviewGutterView: NSView {
     }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .pointingHand)
+        if isCommentable { addCursorRect(bounds, cursor: .pointingHand) }
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -57,6 +57,7 @@ final class ReviewDocumentBridge {
         let threads: [ReviewInlineThread]
         let expansions: [Int: DiffContextExpander.Expansion]
         let contextLines: Int
+        let commentsStayInDiff: Bool
     }
 
     private enum State: Equatable {
@@ -157,13 +158,15 @@ final class ReviewDocumentBridge {
                 comments: drafts.map { Anchor(id: $0.id, side: $0.side, lines: $0.lines) },
                 threads: fileThreads,
                 expansions: expansions[file.path] ?? [:],
-                contextLines: spans.count
+                contextLines: spans.count,
+                commentsStayInDiff: model.commentsStayInDiff
             )
             let cached = cache[file.path].flatMap { $0.key == key ? $0 : nil } ?? Cached(
                 key: key,
                 segment: ReviewDocument.segment(
                     file: file, state: contents[file.path], collapsed: key.collapsed, comments: drafts,
-                    threads: fileThreads, layout: layout, expansions: key.expansions, contextSpans: spans
+                    threads: fileThreads, layout: layout, expansions: key.expansions, contextSpans: spans,
+                    commentsStayInDiff: key.commentsStayInDiff
                 )
             )
             next[file.path] = cached
@@ -179,7 +182,7 @@ final class ReviewDocumentBridge {
         }
         threadRevisions = revisions
         if let request = model.revealRequest {
-            controller.reveal(request.path) { [weak model] in model?.consumeReveal(request) }
+            controller.reveal(request.path, threadID: request.threadID) { [weak model] in model?.consumeReveal(request) }
         }
     }
 }

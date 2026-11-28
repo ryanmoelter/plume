@@ -48,6 +48,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private var segmentStarts: [String: Int] = [:]
     private var draftedRows = IndexSet()
     private var threadMarks: [Int: Set<DiffSide>] = [:]
+    private var uncommentableRows = IndexSet()
     private(set) var selectingRows: ClosedRange<Int>?
     private(set) var selectingSide: DiffSide?
     /// The line row under the pointer, and in a split row, its half.
@@ -60,7 +61,16 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private var commentHeights: [UUID: CGFloat] = [:]
     private var threadHeights: [String: CGFloat] = [:]
 
-    private var pendingReveal: (path: String, done: () -> Void)?
+    private var pendingReveal: PendingReveal?
+
+    private struct PendingReveal {
+        let path: String
+        let threadID: String?
+        let done: () -> Void
+        /// A thread's file scrolls into view once, while the thread waits
+        /// for the file to load.
+        var showedFile = false
+    }
     /// Counts as the top file while its header is on screen, since the last
     /// files can't scroll their headers to the top.
     private var revealedPath: String?
@@ -156,9 +166,12 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         if fontChanged { measureWraps() }
     }
 
-    /// Scrolls `path`'s header to the top, once the file is in the document.
-    func reveal(_ path: String, done: @escaping () -> Void) {
-        pendingReveal = (path, done)
+    /// Scrolls `path`'s header to the top, once the file is in the document,
+    /// or with `threadID`, that thread's row near the top once it has one.
+    func reveal(_ path: String, threadID: String? = nil, done: @escaping () -> Void) {
+        // The bridge asks again on every model change until the reveal lands.
+        let showedFile = pendingReveal.map { $0.path == path && $0.threadID == threadID && $0.showedFile } ?? false
+        pendingReveal = PendingReveal(path: path, threadID: threadID, done: done, showedFile: showedFile)
         resolveReveal()
     }
 
@@ -227,6 +240,10 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         threadMarks[row] ?? []
     }
 
+    func canComment(onRow row: Int) -> Bool {
+        !uncommentableRows.contains(row)
+    }
+
     func setSelectingRows(_ range: ClosedRange<Int>?, side: DiffSide? = nil) {
         guard range != selectingRows || side != selectingSide else { return }
         selectingRows = range
@@ -243,6 +260,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             let row = tableView.row(at: point)
             if rows.indices.contains(row) {
                 switch rows[row].kind {
+                case _ where !canComment(onRow: row): break
                 case .line: next = (row, nil)
                 case .splitLine(let split):
                     let side = side(atWindowPoint: windowPoint)
@@ -293,10 +311,12 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         var starts: [String: Int] = [:]
         var drafted = IndexSet()
         var marks: [Int: Set<DiffSide>] = [:]
+        var uncommentable = IndexSet()
         var columns = 0
         for segment in new {
             starts[segment.path] = rows.count
             for offset in segment.draftedRows { drafted.insert(rows.count + offset) }
+            for offset in segment.uncommentableRows { uncommentable.insert(rows.count + offset) }
             for (offset, sides) in segment.threadMarks { marks[rows.count + offset] = sides }
             rows.append(contentsOf: segment.rows)
             columns = max(columns, segment.columns)
@@ -305,6 +325,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         segmentStarts = starts
         draftedRows = drafted
         threadMarks = marks
+        uncommentableRows = uncommentable
         hover = nil
         if columns != maxColumns {
             maxColumns = columns
@@ -321,12 +342,36 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     }
 
     private func resolveReveal() {
-        guard let (path, done) = pendingReveal, let header = segmentStarts[path] else { return }
+        guard var reveal = pendingReveal, let header = segmentStarts[reveal.path] else { return }
+        if let threadID = reveal.threadID {
+            guard let row = index(of: .thread(threadID), in: reveal.path) else {
+                if !reveal.showedFile {
+                    reveal.showedFile = true
+                    pendingReveal = reveal
+                    showFileHeader(header, path: reveal.path)
+                }
+                return
+            }
+            pendingReveal = nil
+            let lineAbove = max(row - Self.threadRevealContext, header)
+            scroll(toY: tableView.rect(ofRow: lineAbove).minY)
+            revealedPath = reveal.path
+            lastTop = reveal.path
+            Task { reveal.done() }
+            return
+        }
         pendingReveal = nil
+        showFileHeader(header, path: reveal.path)
+        Task { reveal.done() }
+    }
+
+    /// Rows of the diff kept above a revealed thread.
+    private static let threadRevealContext = 4
+
+    private func showFileHeader(_ header: Int, path: String) {
         scroll(toY: tableView.rect(ofRow: header).minY)
         revealedPath = path
         lastTop = path
-        Task { done() }
     }
 
     // MARK: Anchoring
@@ -631,11 +676,11 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         switch item.kind {
         case .line(let line, let spans, let wraps):
             let lineCell = reuse(ReviewLineCell.reuseIdentifier, ReviewLineCell.init)
-            lineCell.configure(path: item.path, line: line, spans: spans, wraps: wraps, controller: self)
+            lineCell.configure(path: item.path, line: line, spans: spans, wraps: wraps, commentable: canComment(onRow: row), controller: self)
             cell = lineCell
         case .splitLine(let split):
             let splitCell = reuse(ReviewSplitLineCell.reuseIdentifier, ReviewSplitLineCell.init)
-            splitCell.configure(path: item.path, split: split, controller: self)
+            splitCell.configure(path: item.path, split: split, commentable: canComment(onRow: row), controller: self)
             cell = splitCell
         case .hunk(let header):
             let hunkCell = reuse(ReviewHunkCell.reuseIdentifier, ReviewHunkCell.init)
@@ -750,7 +795,7 @@ final class ReviewGutterInteraction {
     private func begin(row: Int, side: DiffSide?, extending: Bool, at point: NSPoint) -> Bool {
         cancel()
         let rows = controller.rows
-        guard rows.indices.contains(row), rows[row].line(on: side) != nil else { return false }
+        guard rows.indices.contains(row), rows[row].line(on: side) != nil, controller.canComment(onRow: row) else { return false }
         let path = rows[row].path
         var start = rows[row].identity
         var extends = false
@@ -788,7 +833,10 @@ final class ReviewGutterInteraction {
         guard let drag,
               let start = controller.index(of: drag.start, in: drag.path),
               let current = controller.row(atWindowPoint: drag.point),
-              let rows = ReviewLineSelection.rows(from: start, to: current, in: controller.rows, side: drag.side)
+              let rows = ReviewLineSelection.rows(
+                  from: start, to: current, in: controller.rows, side: drag.side,
+                  isBlocked: { [controller] in !controller.canComment(onRow: $0) }
+              )
         else { return nil }
         return (drag.path, rows)
     }

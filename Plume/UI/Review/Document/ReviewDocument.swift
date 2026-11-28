@@ -163,6 +163,9 @@ nonisolated struct ReviewDocumentSegment: Equatable, Sendable {
     var draftedRows = IndexSet()
     /// The line rows a thread ends at, with its side, as offsets into `rows`.
     var threadMarks: [Int: Set<DiffSide>] = [:]
+    /// Expanded context lines a draft may not start or end on, as offsets
+    /// into `rows`. Empty unless comments stay in the diff.
+    var uncommentableRows = IndexSet()
 }
 
 /// A drag in the gutter, from the line it started on to the row under the
@@ -171,8 +174,15 @@ nonisolated enum ReviewLineSelection {
     /// The rows from `anchor` toward `current`, stopping at the last line of
     /// the anchor's file in that direction. Nil unless `anchor` has a line on
     /// `side`. Hunk headers and drafts inside the range stay in it.
-    static func rows(from anchor: Int, to current: Int, in rows: [ReviewDocumentRow], side: DiffSide? = nil) -> ClosedRange<Int>? {
-        guard rows.indices.contains(anchor), rows[anchor].line(on: side) != nil else { return nil }
+    /// The range also stops before any row `isBlocked` refuses.
+    static func rows(
+        from anchor: Int,
+        to current: Int,
+        in rows: [ReviewDocumentRow],
+        side: DiffSide? = nil,
+        isBlocked: (Int) -> Bool = { _ in false }
+    ) -> ClosedRange<Int>? {
+        guard rows.indices.contains(anchor), rows[anchor].line(on: side) != nil, !isBlocked(anchor) else { return nil }
         let path = rows[anchor].path
         let target = min(max(current, 0), rows.count - 1)
         let step = target < anchor ? -1 : 1
@@ -180,7 +190,7 @@ nonisolated enum ReviewLineSelection {
         var index = anchor
         while index != target {
             index += step
-            guard rows[index].path == path else { break }
+            guard rows[index].path == path, !isBlocked(index) else { break }
             if rows[index].isLine { end = index }
         }
         return min(anchor, end) ... max(anchor, end)
@@ -327,7 +337,8 @@ nonisolated enum ReviewDocument {
         threads: [ReviewInlineThread] = [],
         layout: ReviewDiffLayout = .unified,
         expansions: [Int: DiffContextExpander.Expansion] = [:],
-        contextSpans: [Int: [CodeSyntax.Span]] = [:]
+        contextSpans: [Int: [CodeSyntax.Span]] = [:],
+        commentsStayInDiff: Bool = false
     ) -> ReviewDocumentSegment {
         let anchors = comments.filter { $0.path == file.path }.map(ReviewAnchor.init)
             + threads.filter { $0.path == file.path }.map(ReviewAnchor.init)
@@ -343,6 +354,7 @@ nonisolated enum ReviewDocument {
         case .loaded(.placeholder(let placeholder), _):
             builder.rows.append(ReviewDocumentRow(path: file.path, kind: .placeholder(placeholder)))
         case .loaded(.text(let body), _):
+            if commentsStayInDiff { builder.diffLines = Set(body.hunks.flatMap(\.lines).map(SegmentBuilder.LineKey.init)) }
             builder.build(body, layout: layout, expansions: expansions, contextSpans: contextSpans)
         }
         return ReviewDocumentSegment(
@@ -350,7 +362,8 @@ nonisolated enum ReviewDocument {
             rows: builder.rows,
             columns: layout == .split ? 0 : builder.columns,
             draftedRows: builder.drafted,
-            threadMarks: builder.marks
+            threadMarks: builder.marks,
+            uncommentableRows: builder.uncommentable
         )
     }
 
@@ -361,7 +374,21 @@ nonisolated enum ReviewDocument {
         var columns = 0
         var drafted = IndexSet()
         var marks: [Int: Set<DiffSide>] = [:]
+        var uncommentable = IndexSet()
+        /// The diff's own lines, before any expansion. Nil lets every line
+        /// take a comment.
+        var diffLines: Set<LineKey>?
         private var open = Set<Int>()
+
+        struct LineKey: Hashable {
+            let old: Int?
+            let new: Int?
+
+            init(_ line: DiffLine) {
+                old = line.oldNumber
+                new = line.newNumber
+            }
+        }
 
         init(path: String, anchors: [ReviewAnchor]) {
             self.path = path
@@ -434,8 +461,11 @@ nonisolated enum ReviewDocument {
         /// Appends a line row, then the rows of any anchor that ends on it.
         private mutating func append(_ row: ReviewDocumentRow) {
             rows.append(row)
-            guard !anchors.isEmpty else { return }
             let index = rows.count - 1
+            if let diffLines, let line = row.line(on: nil), !diffLines.contains(LineKey(line)) {
+                uncommentable.insert(index)
+            }
+            guard !anchors.isEmpty else { return }
             for (offset, anchor) in anchors.enumerated() where anchor.matches(row, anchor.lines.lowerBound) {
                 open.insert(offset)
             }

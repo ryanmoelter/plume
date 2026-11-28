@@ -54,9 +54,15 @@ final class ReviewModel {
     private(set) var collapsedPaths: Set<String> = []
     /// Whether the review tab shows its file list, kept for the session.
     var showsFileList = true
+    /// Keeps drafts to the diff's own lines, off any expanded context, for a
+    /// host whose comments the forge anchors only there.
+    var commentsStayInDiff = false
+    /// The draft editor's button for a new draft.
+    var addCommentTitle = "Add comment"
 
     struct RevealRequest: Equatable {
         let path: String
+        var threadID: String?
         let serial: Int
     }
 
@@ -371,6 +377,14 @@ final class ReviewModel {
         selectedPath = path
         revealSerial += 1
         revealRequest = RevealRequest(path: path, serial: revealSerial)
+    }
+
+    /// Selects the thread's file and asks the diff to scroll to the thread
+    /// once its row is there.
+    func reveal(threadID: String, in path: String) {
+        selectedPath = path
+        revealSerial += 1
+        revealRequest = RevealRequest(path: path, threadID: threadID, serial: revealSerial)
     }
 
     func consumeReveal(_ request: RevealRequest) {
