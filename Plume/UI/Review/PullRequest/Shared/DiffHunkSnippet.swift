@@ -22,7 +22,7 @@ struct DiffHunkSnippet: View, ThemedView {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 HStack(spacing: 6) {
                     if let number = line.number {
-                        Text("\(number)")
+                        Text(verbatim: "\(number)")
                             .frame(width: numberWidth, alignment: .trailing)
                             .emphasis(.subtle)
                     }

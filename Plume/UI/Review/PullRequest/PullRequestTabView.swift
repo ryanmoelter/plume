@@ -137,27 +137,33 @@ private struct PullRequestTabContent: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(reviewing.detail?.title ?? reviewing.reference.shorthand)
+                    Text(reviewing.detail?.title ?? "\(reviewing.reference.owner)/\(reviewing.reference.repo)")
                         .font(.headline)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .plumeID(AccessibilityID.prTabTitle, value: reviewing.detail?.title)
-                    Text("#\(reviewing.reference.number)")
+                    Text(verbatim: "#\(reviewing.reference.number)")
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                 }
                 if let detail = reviewing.detail {
                     HStack(spacing: 8) {
                         PullRequestStateBadge(state: detail.state, isDraft: detail.isDraft)
                         if detail.state == .open { statusGlyphs(detail) }
-                        Text("\(detail.headRefName) → \(detail.baseRefName)")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        HStack(spacing: 4) {
+                            Text(detail.headRefName).truncationMode(.middle)
+                            Text(verbatim: "→").fixedSize()
+                            Text(detail.baseRefName).truncationMode(.middle)
+                        }
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                         if let author = detail.author {
                             Text(author.login)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .layoutPriority(-1)
                         }
                     }
                 }
