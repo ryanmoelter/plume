@@ -138,6 +138,8 @@ A `ReviewSource` names a folder and a range: `.workingTree` or `.commits(base:he
 
 `AppSettings.reviewDiffLayout` picks unified or split for every document. `ReviewLayoutSwitch` is the control. In split, `DiffSplitPairing` pairs a run of removals with the run of additions after it. Each half wraps, and the row takes the taller half's height. A changed pair marks the part between its common prefix and suffix. A switch keeps the top line by its numbers.
 
+A wrapped line breaks at spaces and after `.,;:([{` (`ReviewTokenBreaks`, which inserts zero-width spaces and maps span offsets past them). `AppSettings.reviewShowsFileList` shows or hides the file list beside the document, and `ReviewFileListToggle` (`review-file-list-toggle`, value `shown` or `hidden`) is its control. Both settings persist, so a driver sets them with launch arguments (`-reviewDiffLayoutRaw split -reviewShowsFileList NO`) rather than clicking.
+
 ### Context
 
 `DiffContextExpander` finds the unchanged runs between hunks, above the first and below the last. An expander row stands for each run still hidden. It shows 20 more lines from either end, or all of a run of 20 or fewer. A run shown in full joins the hunks beside it.
