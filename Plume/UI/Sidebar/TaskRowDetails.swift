@@ -402,7 +402,7 @@ enum TaskRowDetails {
         return lines
     }
 
-    static let pinnedLineCap = 2
+    static let pinnedLineCap = 3
 
     /// One line per item up to `cap`, then a count of the rest.
     static func cappedLines<Item>(
@@ -416,23 +416,43 @@ enum TaskRowDetails {
         return lines
     }
 
-    /// Mentioned issues never take a line.
+    /// Mentioned issues never take a line. Ranked by `LinearIssueOrder` before
+    /// capping, so an open issue never hides behind a done one pinned earlier.
     static func linearLines(
         _ issues: [LinkedLinearIssue],
         states: (String) -> LinearIssueFetchState?,
         cap: Int = pinnedLineCap
     ) -> [Line] {
-        cappedLines(
+        let ranked = rankedByLinearType(
             issues.filter { $0.role == .working },
+            stateType: { states($0.identifier)?.issue?.stateType }
+        )
+        return cappedLines(
+            ranked,
             cap: cap,
             line: { .linearIssue(identifier: $0.identifier, state: states($0.identifier)) },
             overflow: Line.linearOverflow
         )
     }
 
+    /// Stable sort by `LinearIssueOrder.typeRank`, open issues first. Mirrors
+    /// `PullRequestStatusOrder.sorted`, which operates on a different element
+    /// type.
+    private static func rankedByLinearType<Element>(
+        _ elements: [Element],
+        stateType: (Element) -> LinearStateType?
+    ) -> [Element] {
+        elements.enumerated()
+            .map { (offset: $0.offset, element: $0.element, rank: LinearIssueOrder.typeRank(stateType($0.element))) }
+            .sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.offset < $1.offset }
+            .map(\.element)
+    }
+
     /// Leaves out a pull request a directory group already shows as its
     /// branch's. Until every group's pull request has loaded, that is not
-    /// known, so no pinned line shows rather than one that may vanish.
+    /// known, so no pinned line shows rather than one that may vanish. Ranked
+    /// by `PullRequestStatusOrder` before capping, so a merged or closed pull
+    /// request never hides an open one pinned later.
     static func pinnedPullRequestLines(
         _ pinned: [PullRequestReference],
         groups: [DirectoryGroup],
@@ -448,8 +468,15 @@ enum TaskRowDetails {
             guard case .pullRequest(let pullRequest) = group.pullRequest, let url = pullRequest.url else { return nil }
             return ConversationReferenceScanner.references(in: url).pullRequests.first
         })
-        return cappedLines(
+        let ranked = PullRequestStatusOrder.sorted(
             pinned.filter { !branchPullRequests.contains($0) },
+            summary: { reference in
+                guard case .pullRequest(let pull) = details(reference) else { return nil }
+                return PullRequestSummary(pull)
+            }
+        )
+        return cappedLines(
+            ranked,
             cap: cap,
             line: { .pinnedPullRequest($0, detail: details($0)) },
             overflow: Line.pinnedPullRequestOverflow

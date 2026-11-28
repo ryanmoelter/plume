@@ -14,6 +14,9 @@ struct InfoSidePane: View, ThemedView {
     let facts: InfoPaneFacts
     let glass: Glass
     let geometry: InfoPaneLayout.SideGeometry
+    /// Read when a drag sets the width, since a window resize changes it
+    /// without rebuilding this view.
+    let maxPaneWidth: () -> CGFloat
     /// How much of the bottom edge the composer covers. The open pane and its
     /// dismiss target stop clear of it, so a click there still reaches the
     /// composer.
@@ -34,7 +37,12 @@ struct InfoSidePane: View, ThemedView {
     @State private var isHoverOpen = false
     @State private var isFloatingOpen = false
     @State private var showsCompletedSubagents = false
+    @State private var showsPinnedLinearIssues = true
+    @State private var showsStartedLinearIssues = true
+    @State private var showsCreatedLinearIssues = true
     @State private var showsMentionedLinearIssues = false
+    @State private var showsPinnedPullRequests = true
+    @State private var showsEditedPullRequests = true
     @State private var showsMentionedPullRequests = true
     @State private var pendingHover: Task<Void, Never>?
     @State private var collapsedSize: CGSize = .zero
@@ -161,7 +169,12 @@ struct InfoSidePane: View, ThemedView {
                 onSelectTab(id)
             },
             showsCompleted: $showsCompletedSubagents,
+            showsPinnedLinearIssues: $showsPinnedLinearIssues,
+            showsStartedLinearIssues: $showsStartedLinearIssues,
+            showsCreatedLinearIssues: $showsCreatedLinearIssues,
             showsMentionedLinearIssues: $showsMentionedLinearIssues,
+            showsPinnedPullRequests: $showsPinnedPullRequests,
+            showsEditedPullRequests: $showsEditedPullRequests,
             showsMentionedPullRequests: $showsMentionedPullRequests
         )
         .environment(\.infoPaneIsOpen, isOpen)
@@ -209,7 +222,7 @@ struct InfoSidePane: View, ThemedView {
     }
 
     private func setWidth(_ width: CGFloat) {
-        settings.infoPaneWidth = min(InfoPaneLayout.clampedPaneWidth(width), geometry.maxPaneWidth)
+        settings.infoPaneWidth = min(InfoPaneLayout.clampedPaneWidth(width), maxPaneWidth())
     }
 
     private static var resizeHandleWidth: CGFloat { 6 }

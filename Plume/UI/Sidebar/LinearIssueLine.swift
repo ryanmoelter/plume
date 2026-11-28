@@ -11,7 +11,7 @@ struct LinearIssueLine: View {
             LinearLogo(size: 10)
                 .emphasis(.secondary)
             if let issue = state?.issue {
-                LinearIssueGlyph(issue)
+                LinearIssueGlyph(issue, changeKey: identifier)
                     .font(.caption)
                     .imageScale(.small)
                 FadeWipeText(issue.title, key: identifier) {

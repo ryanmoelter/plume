@@ -235,7 +235,7 @@ final class ReferenceChipStore {
                     nextLookups[target] = now.addingTimeInterval(lifetime)
                     publish(Resolution(
                         title: entry.title,
-                        icon: .pullRequest(number: entry.number, state: entry.state, isDraft: entry.isDraft),
+                        icon: .pullRequest(number: entry.number, state: entry.state, isDraft: entry.isDraft, reviewDecision: entry.reviewDecision),
                         detail: .pullRequest(entry)
                     ), for: target)
                 case .missing:

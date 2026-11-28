@@ -26,9 +26,10 @@ struct LinearLinkResolverTests {
         tool: String = "get_issue",
         state: String? = nil,
         sub: LinearSubagentRef? = nil,
-        outcome: LinearCallOutcome = .succeeded
+        outcome: LinearCallOutcome = .succeeded,
+        isCreate: Bool = false
     ) -> LinearEvidence {
-        LinearEvidence(identifier: id, tool: tool, requestedState: state, subagent: sub, outcome: outcome)
+        LinearEvidence(identifier: id, tool: tool, requestedState: state, subagent: sub, outcome: outcome, isCreate: isCreate)
     }
 
     private func resolve(
@@ -191,5 +192,28 @@ struct LinearLinkResolverTests {
     @Test func aFailedStartRequestIsOnlyMentioned() {
         let issues = resolve([evidence("PLUME-1", tool: "save_issue", state: "In Progress", outcome: .failed)])
         #expect(issues.first?.role == .mentioned)
+    }
+
+    @Test func createdByAgentReflectsACreateCall() {
+        let issues = resolve([evidence("PLUME-1", tool: "save_issue", isCreate: true)])
+        #expect(issues.first?.createdByAgent == true)
+    }
+
+    @Test func aCreatedIssueIsWorkingEvenWithoutStarting() {
+        let issues = resolve([evidence("PLUME-1", tool: "save_issue", isCreate: true)])
+        #expect(issues.first?.role == .working)
+    }
+
+    @Test func createdByAgentStaysTrueAfterALaterEdit() {
+        let issues = resolve([
+            evidence("PLUME-1", tool: "save_issue", isCreate: true),
+            evidence("PLUME-1", tool: "save_issue"),
+        ])
+        #expect(issues.first?.createdByAgent == true)
+    }
+
+    @Test func aFailedCreateCallIsNotACreate() {
+        let issues = resolve([evidence("PLUME-1", tool: "save_issue", outcome: .failed, isCreate: true)])
+        #expect(issues.first?.createdByAgent == false)
     }
 }

@@ -114,6 +114,9 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
     /// A tool call's structured outcome, which is where a spawning `Task` call
     /// records the subagent it launched and whether that agent finished.
     let toolUseResult: TranscriptToolUseResult?
+    /// Why the CLI answered a tool call without a real result. `interrupted`
+    /// means the call ran but the session ended before its result was recorded.
+    let toolDenialKind: String?
     /// Set on `queue-operation` lines: `enqueue` or `dequeue`.
     let operation: String?
     /// The task notification a `queue-operation` line carries, which is how
@@ -141,6 +144,7 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
         case isCompactSummary
         case attachment
         case toolUseResult
+        case toolDenialKind
         case subtype, level, content, compactMetadata, error
         case operation
         case isApiErrorMessage
@@ -166,6 +170,7 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
         // Sometimes a bare string rather than an object, so a failure here is
         // ordinary rather than a malformed line.
         toolUseResult = try? container.decodeIfPresent(TranscriptToolUseResult.self, forKey: .toolUseResult)
+        toolDenialKind = try? container.decodeIfPresent(String.self, forKey: .toolDenialKind)
         operation = try container.decodeIfPresent(String.self, forKey: .operation)
         subtype = try container.decodeIfPresent(String.self, forKey: .subtype)
         level = try container.decodeIfPresent(String.self, forKey: .level)
@@ -297,9 +302,12 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
     /// Set on a `TaskOutput` result, which reports the agent's state when the
     /// parent blocked on it. The CLI writes no notification for that finish.
     let task: TranscriptTaskOutput?
+    /// Set on a `Workflow` call's result.
+    let workflowLaunch: WorkflowLaunch?
 
     private enum CodingKeys: String, CodingKey {
         case agentId, status, resumedAgentId, task
+        case runId, taskId, workflowName, summary, transcriptDir, scriptPath
     }
 
     init(from decoder: Decoder) throws {
@@ -308,6 +316,19 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
         status = try? container.decodeIfPresent(String.self, forKey: .status)
         resumedAgentID = try? container.decodeIfPresent(String.self, forKey: .resumedAgentId)
         task = try? container.decodeIfPresent(TranscriptTaskOutput.self, forKey: .task)
+        workflowLaunch = (try? container.decodeIfPresent(String.self, forKey: .runId)).flatMap { runID in
+            let text = { (key: CodingKeys) -> String? in
+                (try? container.decodeIfPresent(String.self, forKey: key))?.trimmedNonEmpty
+            }
+            return WorkflowLaunch(
+                runID: runID,
+                taskID: text(.taskId),
+                name: text(.workflowName),
+                summary: text(.summary),
+                transcriptDirectory: text(.transcriptDir),
+                scriptPath: text(.scriptPath)
+            )
+        }
     }
 }
 

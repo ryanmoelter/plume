@@ -85,7 +85,7 @@ final class AgentEventMonitor {
         }
         ingester.rotateIfNeeded(at: url)
 
-        let status = statusEngine.status(forTask: taskID)
+        let status = statusEngine.agentStatus(forTask: taskID)
         Log.agent.info(
             "Ingested \(events.count) event(s) for tab \(tabID, privacy: .public); task status \(status.rawValue, privacy: .public)"
         )

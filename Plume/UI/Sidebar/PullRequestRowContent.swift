@@ -112,7 +112,8 @@ nonisolated enum PullRequestRowContent {
         symbol: PullRequestChipContent.draft.symbol,
         tint: .neutral,
         label: PullRequestChipContent.draft.label,
-        isDim: true
+        isDim: true,
+        role: .draft
     )
 
     /// Nil for a finished pull request, whose review no longer matters, and

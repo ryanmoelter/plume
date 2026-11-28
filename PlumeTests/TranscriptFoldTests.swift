@@ -64,7 +64,7 @@ struct TranscriptFoldTests {
         )
         #expect(Set(inFlight.map(\.id)) == ["bg1", "mon1"])
         #expect(BackgroundTaskScanner.inFlight(parentData: Self.data, now: Self.now).map(\.id) == ["bg1"])
-        #expect(SubagentSpawnResults(parentData: Self.data).signal(forAgentID: "agent123") == .completed)
+        #expect(SubagentSpawnResults(parentData: Self.data).signal(forAgentID: "agent123", toolUseID: nil) == .completed)
         #expect(SubagentSpawnScanner.descriptors(in: Self.data)["agent123"]?.agentType == "Explore")
     }
 

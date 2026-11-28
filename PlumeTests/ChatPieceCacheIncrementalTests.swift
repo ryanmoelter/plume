@@ -18,10 +18,13 @@ struct ChatPieceCacheIncrementalTests {
         var revision = 0
         var linkBase: URL? = URL(fileURLWithPath: "/repo")
         var titles: [ReferenceTarget: String] = [:]
+        var teamKeys: Set<String> = []
+        var linearIssueURLs: [String: URL] = [:]
     }
 
     static func build(_ cache: ChatPieceCache, _ inputs: Inputs) -> [ChatPiece] {
         let titles = inputs.titles
+        let linearIssueURLs = inputs.linearIssueURLs
         return cache.pieces(
             for: inputs.messages,
             status: inputs.status,
@@ -30,7 +33,9 @@ struct ChatPieceCacheIncrementalTests {
             dimensions: inputs.dimensions,
             referenceRevision: inputs.revision,
             linkBase: inputs.linkBase,
-            referenceTitle: { titles[$0] }
+            teamKeys: inputs.teamKeys,
+            referenceTitle: { titles[$0] },
+            linearIssueURL: { linearIssueURLs[$0] }
         )
     }
 
@@ -359,6 +364,35 @@ struct ChatPieceCacheIncrementalTests {
 
         inputs.messages.removeLast(2)
         step(cache, inputs)
+    }
+
+    @Test func aBareLinearMentionBecomesATargetOnlyForAKnownTeam() {
+        let cache = ChatPieceCache()
+        var inputs = Inputs(messages: [user("u0", "Fix PLUME-1.")] + conversation.dropFirst())
+        step(cache, inputs)
+        #expect(cache.referenceTargets.isEmpty)
+
+        inputs.teamKeys = ["PLUME"]
+        step(cache, inputs)
+        #expect(cache.referenceTargets == [.linear(identifier: "PLUME-1")])
+
+        inputs.teamKeys = []
+        step(cache, inputs)
+        #expect(cache.referenceTargets.isEmpty)
+    }
+
+    @Test func aResolvedBareLinearMentionChips() {
+        let cache = ChatPieceCache()
+        var inputs = Inputs(
+            messages: [user("u0", "Fix PLUME-1.")] + conversation.dropFirst(),
+            teamKeys: ["PLUME"]
+        )
+        step(cache, inputs)
+
+        inputs.revision = 1
+        inputs.titles = [.linear(identifier: "PLUME-1"): "Add chips"]
+        inputs.linearIssueURLs = ["PLUME-1": URL(string: issueURL)!]
+        #expect(step(cache, inputs) == 1)
     }
 
     @Test func aLinkBaseChangeReclassifiesEveryLink() {

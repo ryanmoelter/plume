@@ -1,0 +1,375 @@
+import Foundation
+import Testing
+@testable import Plume
+
+/// A message between agents splits into its bubble and one row for the other
+/// agent. The parent's row sits above the bubble and a child's below it,
+/// whichever way the message travels, with the arrowhead at the row for a send
+/// and at the bubble for a receipt. A sibling's row sits above a message
+/// received. A run of sends to one recipient shares one row, before the first
+/// bubble for the parent and after the last for anyone else. A failed send
+/// stays a plain tool row.
+@MainActor
+struct AgentPeerMessageTests {
+    private let dimensions = Dimensions(bodySize: 13)
+
+    private func pieces(_ messages: [ChatMessage], status: TaskStatus = .awaitingReply, expanded: Set<String> = []) -> [ChatPiece] {
+        ChatPieceSplitter.pieces(
+            for: messages,
+            status: status,
+            hiddenToolUseIDs: [],
+            expandedAgentMessages: expanded,
+            dimensions: dimensions
+        )
+    }
+
+    private func message(_ id: String, _ role: ChatMessage.Role, _ blocks: [ChatBlock]) -> ChatMessage {
+        ChatMessage(id: id, role: role, blocks: blocks, timestamp: nil)
+    }
+
+    private func send(
+        _ id: String, to: String, _ text: String, name: String = "SendMessage", didFail: Bool = false, result: String? = "Sent."
+    ) -> ChatBlock {
+        var call = ToolCall(id: id, name: name, summary: ToolCallSummary(name: name), input: .json("{}"), result: result)
+        call.agentMessageSend = AgentMessageSend(name: name, input: ["to": .string(to), "message": .string(text)])
+        call.didFail = didFail
+        return .toolCall(call)
+    }
+
+    private func recipients(_ result: [ChatPiece]) -> [AgentPeerLink] {
+        result.compactMap { piece in
+            if case .agentPeer(let link) = piece.content { return link }
+            return nil
+        }
+    }
+
+    // A real `SendMessage` line, trimmed.
+    private static let sendLine = #"""
+    {"type":"assistant","uuid":"a1","isSidechain":false,"message":{"role":"assistant","id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"SendMessage","input":{"to":"a99f80afc9f6d451a","summary":"Rerun the five failing tests in isolation","message":"Thanks. Re-run only the five failures."}}]}}
+    """#
+
+    @Test func theParserReadsASendOffItsCall() throws {
+        let transcript = TranscriptParser.parse(Data(Self.sendLine.utf8))
+        let block = try #require(transcript.messages.first?.blocks.first)
+        guard case .toolCall(let call) = block else {
+            Issue.record("expected a tool call")
+            return
+        }
+        #expect(call.agentMessageSend?.channel == .subagent)
+        #expect(call.agentMessageSend?.to == "a99f80afc9f6d451a")
+        #expect(call.agentMessageSend?.message == "Thanks. Re-run only the five failures.")
+    }
+
+    @Test func plumesSendToolsReachSessions() {
+        let input: [String: JSONValue] = ["to": .string("parent"), "message": .string("Done")]
+        #expect(AgentMessageSend(name: "mcp__plume__send_message", input: input)?.channel == .session)
+        #expect(AgentMessageSend(name: "plume_send_message", input: input)?.channel == .session)
+        #expect(AgentMessageSend(name: "Read", input: input) == nil)
+        #expect(AgentMessageSend(name: "SendMessage", input: ["to": .string("a1")]) == nil)
+    }
+
+    @Test func oneSendIsItsBubbleThenTheRecipientsRow() {
+        let result = pieces([message("m", .assistant, [.markdown("Asking."), send("t1", to: "a1", "Re-run it.")])])
+        #expect(result.map(\.id) == ["m/0/0", "m/1/0", "m/1/recipient"])
+        #expect(result[1].wash == .agentBubble)
+        #expect(result[1].segment == .single)
+        #expect(result[2].wash == ChatPiece.Wash.none)
+        #expect(result[2].topInset == 0)
+        #expect(recipients(result) == [AgentPeerLink(direction: .to, peer: .subagent("a1"), name: "a1")])
+    }
+
+    @Test func sendsToOneRecipientShareOneRowAfterTheLast() {
+        let result = pieces([message("m", .assistant, [
+            send("t1", to: "a1", "First."),
+            send("t2", to: "a1", "Second."),
+        ])])
+        #expect(result.map(\.id) == ["m/0/0", "m/1/0", "m/0/recipient"])
+        #expect(recipients(result).count == 1)
+        #expect(result.map(\.segment) == [.single, .single, .single])
+        #expect(result[1].topInset == dimensions.messageBlockSpacing)
+    }
+
+    @Test func aSendWithoutAResultStaysAToolRow() {
+        let result = pieces([message("m", .assistant, [send("t1", to: "a1", "Re-run it.", result: nil)])])
+        #expect(result.map(\.kindName) == ["toolCall"])
+        #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.", result: nil)) == .toolCall)
+    }
+
+    /// A trailing pending send is a plain row, so the send before it closes
+    /// its own run with the recipient's row.
+    @Test func aSendBeforeAPendingOneKeepsItsRow() {
+        let result = pieces([message("m", .assistant, [
+            send("t1", to: "a1", "First."),
+            send("t2", to: "a1", "Second."),
+        ])], status: .permissionNeeded)
+        #expect(result.map(\.id) == ["m/0/0", "m/0/recipient", "m/1"])
+        #expect(result.last?.kindName == "toolCall")
+    }
+
+    @Test func aPendingSendStaysAToolRow() {
+        let result = pieces([message("m", .assistant, [send("t1", to: "a1", "Re-run it.")])], status: .permissionNeeded)
+        #expect(result.map(\.kindName) == ["toolCall"])
+    }
+
+    /// A piece holds one wash, so a send in a reply that needs attention
+    /// takes the attention wash and stays inside the one box.
+    @Test func aSendInsideAnAttentionReplyStaysInItsBox() {
+        let result = pieces([message("m", .assistant, [
+            .markdown("Sending."),
+            send("t1", to: "a1", "Re-run it."),
+            .markdown("Approve this?"),
+        ])], status: .permissionNeeded)
+        #expect(result.map(\.id) == ["m/0/0", "m/1/0", "m/1/recipient", "m/2/0"])
+        #expect(result.allSatisfy { $0.wash == .attention })
+        #expect(result.map(\.segment) == [.first, .middle, .middle, .last])
+    }
+
+    @Test func aMessageWithoutASenderIsFromASubagent() {
+        let link = AgentPeerLink(receiving: .agentMessage(name: nil, subagentID: ""))
+        #expect(link?.peer == .subagent(nil))
+        #expect(link?.name == nil)
+        #expect(link?.fallbackTitle == "A subagent")
+        #expect(link?.relation() == "From subagent")
+        #expect(AgentPeerLink(receiving: .agentMessage(name: nil, subagentID: "a1"))?.peer == .subagent("a1"))
+        #expect(AgentPeerLink(receiving: .agentMessage(name: "Ana"))?.peer == .unknown)
+    }
+
+    @Test func aSessionIsNeverTitledByItsID() {
+        let id = "6F1C2B3A-0000-4000-8000-000000000001"
+        let link = AgentPeerLink(sending: AgentMessageSend(
+            name: "mcp__plume__send_message", input: ["to": .string(id), "message": .string("Hi")]
+        )!)
+        #expect(link.name == nil)
+        #expect(link.fallbackTitle == "Another session")
+        #expect(link.relation(isParent: false, isRelated: false) == "To another session")
+        #expect(link.relation(isParent: false) == "To child session")
+    }
+
+    @Test func sendsToDifferentRecipientsEachGetARow() {
+        let result = pieces([message("m", .assistant, [
+            send("t1", to: "a1", "First."),
+            send("t2", to: "a2", "Second."),
+            send("t3", to: "a1", "Third."),
+        ])])
+        #expect(result.map(\.id) == ["m/0/0", "m/0/recipient", "m/1/0", "m/1/recipient", "m/2/0", "m/2/recipient"])
+        #expect(Set(result.map(\.id)).count == result.count)
+    }
+
+    @Test func aSendToTheParentNamesTheParent() {
+        let result = pieces([message("m", .assistant, [send("t1", to: "parent", "Done.", name: "mcp__plume__send_message")])])
+        let link = recipients(result).first
+        #expect(link?.peer == .session("parent", isParent: true))
+        #expect(link?.relation() == "To parent")
+    }
+
+    @Test func aFailedSendStaysAToolRow() {
+        let result = pieces([message("m", .assistant, [send("t1", to: "a1", "Re-run it.", didFail: true)])])
+        #expect(result.map(\.kindName) == ["toolCall"])
+    }
+
+    @Test func aLongSendCollapsesAboveItsRow() {
+        let long = (1...20).map { "Line \($0)." }.joined(separator: "\n\n")
+        let collapsed = pieces([message("m", .assistant, [send("t1", to: "a1", long)])])
+        #expect(collapsed.map(\.id) == (0..<5).map { "m/0/\($0)" } + ["m/0/toggle", "m/0/recipient"])
+        #expect(collapsed.dropLast().allSatisfy { $0.agentMessageKey == "m/0" })
+        #expect(collapsed.last?.agentMessageKey == nil)
+
+        let expanded = pieces([message("m", .assistant, [send("t1", to: "a1", long)])], expanded: ["m/0"])
+        #expect(expanded.count == 22)
+        #expect(expanded[20].content == .agentMessageToggle(isExpanded: true))
+    }
+
+    @Test func aChildsNoteIsItsTextThenItsRow() {
+        let event = SideSessionEvent(
+            kind: .turnFinished, sessionID: "6F1C", name: "fix-login", text: "Tests pass\(ChildSessionFormats.newlineMark)Pushed"
+        )
+        let result = pieces([message("m", .user, [.injected(.sideSessionEvent(event), text: event.footer)])])
+        #expect(result.map(\.id) == ["m/0/0", "m/0"])
+        #expect(recipients(result) == [AgentPeerLink(
+            direction: .from, peer: .session("6F1C", isParent: false), name: "fix-login", event: "Finished a turn"
+        )])
+        #expect(recipients(result).first?.relation() == "From child session")
+        #expect(result[0].wash == .agentBubble)
+        #expect(result[0].copySource == "Tests pass\nPushed")
+    }
+
+    private func kinds(_ result: [ChatPiece]) -> [String] {
+        result.map { $0.kindName == "agentPeer" ? "row" : "bubble" }
+    }
+
+    private func sideNote(fromParent: Bool, text: String = "Hello") -> ChatBlock {
+        let event = SideSessionEvent(kind: .message, sessionID: "6F1C", name: "peer", text: text, fromParent: fromParent)
+        return .injected(.sideSessionEvent(event), text: event.footer)
+    }
+
+    @Test func aParentsNoteIsItsRowThenItsText() {
+        let result = pieces([message("m", .user, [sideNote(fromParent: true)])])
+        #expect(kinds(result) == ["row", "bubble"])
+        #expect(result.map(\.id) == ["m/0", "m/0/0"])
+        let link = recipients(result).first
+        #expect(link?.sitsAbove == true)
+        #expect(link?.direction == .from)
+    }
+
+    @Test func aSendToTheParentIsItsRowThenItsBubble() {
+        let result = pieces([message("m", .assistant, [send("t1", to: "parent", "Done.", name: "mcp__plume__send_message")])])
+        #expect(kinds(result) == ["row", "bubble"])
+        #expect(result.map(\.id) == ["m/0/recipient", "m/0/0"])
+        let link = recipients(result).first
+        #expect(link?.sitsAbove == true)
+        #expect(link?.direction == .to)
+    }
+
+    @Test func sendsToTheParentShareOneRowBeforeTheFirst() {
+        let result = pieces([message("m", .assistant, [
+            send("t1", to: "parent", "First.", name: "mcp__plume__send_message"),
+            send("t2", to: "parent", "Second.", name: "mcp__plume__send_message"),
+        ])])
+        #expect(kinds(result) == ["row", "bubble", "bubble"])
+        #expect(result.map(\.id) == ["m/0/recipient", "m/0/0", "m/1/0"])
+        #expect(result[1].topInset == 0)
+        #expect(result[2].topInset == dimensions.messageBlockSpacing)
+    }
+
+    @Test func aChildsNoteSitsBelowItsText() {
+        let result = pieces([message("m", .user, [sideNote(fromParent: false)])])
+        #expect(kinds(result) == ["bubble", "row"])
+        let link = recipients(result).first
+        #expect(link?.sitsAbove == false)
+        #expect(link?.direction == .from)
+    }
+
+    @Test func aSubagentsMessageSitsBelowItsText() {
+        let text = "<agent-message from=\"a1\">\nDone.\n</agent-message>"
+        let result = pieces([message("m", .user, [.injected(.agentMessage(name: "Explore", subagentID: "a1"), text: text)])])
+        #expect(kinds(result) == ["bubble", "row"])
+        let link = recipients(result).first
+        #expect(link?.sitsAbove == false)
+        #expect(link?.direction == .from)
+    }
+
+    @Test func aSendToAChildSitsBelowItsBubble() {
+        let id = "6F1C2B3A-0000-4000-8000-000000000001"
+        let toSubagent = pieces([message("m", .assistant, [send("t1", to: "a1", "Go.")])])
+        let toSession = pieces([message("m", .assistant, [send("t1", to: id, "Go.", name: "mcp__plume__send_message")])])
+        for result in [toSubagent, toSession] {
+            #expect(kinds(result) == ["bubble", "row"])
+            #expect(result.map(\.id) == ["m/0/0", "m/0/recipient"])
+            let link = recipients(result).first
+            #expect(link?.sitsAbove == false)
+            #expect(link?.direction == .to)
+        }
+    }
+
+    @Test func aSiblingsMessageIsItsRowThenItsText() {
+        let text = "<cross-session-message from-name=\"plume-8b\">\nHi.\n</cross-session-message>"
+        let result = pieces([message("m", .user, [.injected(.agentMessage(name: "plume-8b"), text: text)])])
+        #expect(kinds(result) == ["row", "bubble"])
+        let link = recipients(result).first
+        #expect(link?.peer == .unknown)
+        #expect(link?.sitsAbove == true)
+        #expect(link?.direction == .from)
+    }
+
+    @Test func aReceivedNoteWithNoTextIsOnlyItsRow() {
+        for fromParent in [true, false] {
+            let result = pieces([message("m", .user, [sideNote(fromParent: fromParent, text: "")])])
+            #expect(kinds(result) == ["row"])
+            #expect(recipients(result).first?.joinsMessage == false)
+        }
+    }
+
+    @Test func aNoteWithNoTextIsOnlyItsRow() {
+        let event = SideSessionEvent(kind: .proposalStarted, sessionID: "6F1C", name: "fix-login", text: "")
+        let result = pieces([message("m", .user, [.injected(.sideSessionEvent(event), text: event.footer)])])
+        #expect(result.count == 1)
+        #expect(recipients(result).first?.joinsMessage == false)
+    }
+
+    @Test func aParentsNoteComesFromTheParent() {
+        let event = SideSessionEvent(kind: .message, sessionID: "P1", name: "main", text: "Go ahead", fromParent: true)
+        let link = AgentPeerLink(receiving: .sideSessionEvent(event))
+        #expect(link?.relation() == "From parent")
+        #expect(link?.event == "Message")
+    }
+
+    /// The user's own words after a note keep their bubble, apart from the
+    /// note's.
+    @Test func aNoteBeforeTheUsersTextKeepsItsOwnBubble() {
+        let event = SideSessionEvent(kind: .message, sessionID: "6F1C", name: "fix-login", text: "Hi")
+        let result = pieces([message("m", .user, [
+            .injected(.sideSessionEvent(event), text: event.footer),
+            .markdown("And my question."),
+        ])])
+        #expect(result.map(\.wash) == [.agentBubble, .none, .bubble])
+        #expect(result.map(\.segment) == [.single, .single, .single])
+    }
+
+    /// Plume's wake footer is a `.other` note of instructions for the model,
+    /// so it draws as one line, with no row for a peer and no bubble.
+    @Test func theWakeFooterIsOneLine() throws {
+        let kind = InjectedContent.classify(text: ChildSessionFormats.wakeFooter, isMeta: false)
+        guard case .sideSessionEvent(let event) = kind else {
+            Issue.record("expected a side-session event")
+            return
+        }
+        #expect(event.kind == .other)
+        #expect(AgentPeerLink(receiving: kind) == nil)
+        let result = pieces([message("m", .user, [.injected(kind, text: ChildSessionFormats.wakeFooter)])])
+        #expect(result.map(\.kindName) == ["injected"])
+        #expect(result.allSatisfy { $0.wash != .agentBubble })
+        #expect(ChatBlockSpacing.kind(of: .injected(kind, text: ChildSessionFormats.wakeFooter)) == .toolCall)
+    }
+
+    @Test func aMessageBetweenAgentsTakesABubblesSpacing() {
+        let note = SideSessionEvent(kind: .message, sessionID: "6F1C", name: "fix-login", text: "Hi")
+        #expect(ChatBlockSpacing.kind(of: .injected(.sideSessionEvent(note), text: note.footer)) == .other)
+        #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.")) == .other)
+        #expect(ChatBlockSpacing.kind(of: send("t1", to: "a1", "Re-run it.", didFail: true)) == .toolCall)
+    }
+
+    private func subagent(_ id: String, name: String? = nil, description: String? = nil, modifiedAt: Date? = nil) -> SubagentTranscript {
+        SubagentTranscript(
+            id: id,
+            transcript: Transcript(),
+            modifiedAt: modifiedAt,
+            descriptor: SubagentDescriptor(description: description, name: name)
+        )
+    }
+
+    @Test func aSubagentIsFoundByIdNameOrDescription() {
+        let subagents = [
+            subagent("a1", name: "reviewer", description: "Review the diff", modifiedAt: Date(timeIntervalSince1970: 1)),
+            subagent("a2", description: "Review the diff", modifiedAt: Date(timeIntervalSince1970: 2)),
+            subagent("a3", description: "Lint", modifiedAt: Date(timeIntervalSince1970: 0)),
+        ]
+        #expect(ChatSubagentOpener.subagent(named: "a3", in: subagents)?.id == "a3")
+        #expect(ChatSubagentOpener.subagent(named: "reviewer", in: subagents)?.id == "a1")
+        #expect(ChatSubagentOpener.subagent(named: "Review the diff", in: subagents)?.id == "a2")
+        #expect(ChatSubagentOpener.subagent(named: "nope", in: subagents) == nil)
+    }
+
+    /// A workflow agent's label is the script's, so only its id finds it.
+    @Test func theOpenerFindsAWorkflowsAgentByIDOnly() {
+        let run = WorkflowRun(
+            id: "wf_1", status: .working,
+            phases: [WorkflowRun.Phase(title: nil, agents: [subagent("w1", description: "reviewer")])],
+            totalCount: 1
+        )
+        let opener = ChatSubagentOpener(
+            tabID: UUID(), subagents: { [subagent("a1", name: "reviewer")] }, open: { _ in }, workflowRuns: { ["wf_1": run] }
+        )
+        #expect(opener.subagent(named: "w1")?.id == "w1")
+        #expect(opener.subagent(named: "reviewer")?.id == "a1")
+        let alone = ChatSubagentOpener(tabID: UUID(), subagents: { [] }, open: { _ in }, workflowRuns: { ["wf_1": run] })
+        #expect(alone.subagent(named: "reviewer") == nil)
+    }
+
+    @Test func theSpawnScannerKeepsTheAgentsName() {
+        let lines = #"""
+        {"type":"assistant","uuid":"a1","message":{"role":"assistant","id":"m1","content":[{"type":"tool_use","id":"toolu_1","name":"Agent","input":{"description":"Review","name":"reviewer","prompt":"Go"}}]}}
+        {"type":"user","uuid":"u1","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":"Launched.\nagentId: a42"}]}}
+        """#
+        #expect(SubagentSpawnScanner.descriptors(in: Data(lines.utf8))["a42"]?.name == "reviewer")
+    }
+}

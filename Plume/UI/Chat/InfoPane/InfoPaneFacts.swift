@@ -73,6 +73,8 @@ struct InfoPaneFacts: Equatable {
     struct LinearIssueFacts: Equatable, Identifiable {
         let identifier: String
         let role: LinearLinkRole
+        var sources: Set<LinearLinkSource> = []
+        var createdByAgent = false
         var title: String?
         var stateName: String?
         var stateType: LinearStateType?
@@ -293,6 +295,8 @@ extension InfoPaneFacts {
             return LinearIssueFacts(
                 identifier: link.identifier,
                 role: link.role,
+                sources: link.sources,
+                createdByAgent: link.createdByAgent,
                 title: issue?.title,
                 stateName: issue?.stateName,
                 stateType: issue?.stateType,

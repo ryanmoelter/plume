@@ -59,6 +59,9 @@ nonisolated enum LinearActivityScanner {
                 if !identifiers.contains(id) { identifiers.append(id) }
             }
         }
+        // `save_issue` with no existing identifier in its input created one,
+        // rather than updating an issue the caller already named.
+        let isCreate = tool == "save_issue" && identifiers.isEmpty
         if issue, !call.didFail, let result = call.result, let id = resultIdentifier(result), !identifiers.contains(id) {
             identifiers.append(id)
         }
@@ -68,7 +71,7 @@ nonisolated enum LinearActivityScanner {
             : nil
         let outcome: LinearCallOutcome = call.result == nil ? .pending : call.didFail ? .failed : .succeeded
         return identifiers.map {
-            LinearEvidence(identifier: $0, tool: tool, requestedState: state, subagent: subagent, outcome: outcome)
+            LinearEvidence(identifier: $0, tool: tool, requestedState: state, subagent: subagent, outcome: outcome, isCreate: isCreate)
         }
     }
 

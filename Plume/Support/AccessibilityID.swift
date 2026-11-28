@@ -7,6 +7,7 @@ enum AccessibilityID {
     // MARK: Sidebar
 
     static let taskRow = "task-row"
+    static let taskStatusBadge = "task-status-badge"
     static let sidebarHomeRow = "sidebar-home-row"
     static let groupHeader = "group-header"
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
@@ -146,6 +147,8 @@ enum AccessibilityID {
     static let settingsProjectListAddButton = "settings-project-list-add-button"
     static let settingsProjectListRemoveButton = "settings-project-list-remove-button"
     static let settingsProjectListUseDefaultButton = "settings-project-list-use-default-button"
+    static let settingsSummarizeTaskTitlesToggle = "settings-summarize-task-titles-toggle"
+    static let settingsTaskTitlesCaption = "settings-task-titles-caption"
     static let settingsImportCmuxButton = "settings-import-cmux-button"
     static let settingsImportOrcaButton = "settings-import-orca-button"
     static let settingsImportClaudeDesktopButton = "settings-import-claude-desktop-button"
@@ -201,7 +204,7 @@ enum AccessibilityID {
     static let taskAgentChildMarker = "task-agent-child-marker"
     /// The starter's name above a detached child; `value` is the name shown.
     static let taskAgentStarter = "task-agent-starter"
-    /// A note from another session in the chat, which selects its tab.
+    /// A `.other` note from another session in the chat, which selects its tab.
     static let sideSessionEventRow = "side-session-event-row"
     /// A proposed session's whole card and its buttons; `label` is the
     /// proposal's task_id.
@@ -384,6 +387,7 @@ enum AccessibilityID {
     static let workspaceNewWorktreeItem = "workspace-new-worktree-item"
     static let workspaceWorktreeItem = "workspace-worktree-item"
     static let workspaceSubfolderItem = "workspace-subfolder-item"
+    static let workspaceChooseFolderItem = "workspace-choose-folder-item"
 
     // MARK: Worktree removal dialog
 
@@ -458,6 +462,11 @@ enum AccessibilityID {
     static let subagentClearOverride = "subagent-clear-override"
     static let subagentTranscriptClose = "subagent-transcript-close"
 
+    // MARK: Workflow runs
+
+    static let workflowRunToggle = "workflow-run-toggle"
+    static let workflowAgentRow = "workflow-agent-row"
+
     // MARK: Sidebar
 
     static let sidebarResizeHandle = "sidebar-resize-handle"
@@ -486,6 +495,8 @@ enum AccessibilityID {
     static let infoPaneLinkedPullRequestRow = "info-pane-linked-pull-request-row"
     static let infoPaneLinkedPullRequestsToggle = "info-pane-linked-pull-requests-toggle"
     static let infoPaneLinkedPullRequestsMentionedToggle = "info-pane-linked-pull-requests-mentioned-toggle"
+    static let infoPaneLinkedPullRequestsPinnedToggle = "info-pane-linked-pull-requests-pinned-toggle"
+    static let infoPaneLinkedPullRequestsEditedToggle = "info-pane-linked-pull-requests-edited-toggle"
     static let infoPaneLinkedPullRequestRowMenu = "info-pane-linked-pull-request-row-menu"
     static let infoPaneLinkedPullRequestPinButton = "info-pane-linked-pull-request-pin-button"
     static let infoPaneLinkedPullRequestUnpinButton = "info-pane-linked-pull-request-unpin-button"
@@ -498,6 +509,9 @@ enum AccessibilityID {
     static let infoPaneLinearToggle = "info-pane-linear-toggle"
     static let infoPaneLinearCapToggle = "info-pane-linear-cap-toggle"
     static let infoPaneLinearMentionedToggle = "info-pane-linear-mentioned-toggle"
+    static let infoPaneLinearPinnedToggle = "info-pane-linear-pinned-toggle"
+    static let infoPaneLinearStartedToggle = "info-pane-linear-started-toggle"
+    static let infoPaneLinearCreatedToggle = "info-pane-linear-created-toggle"
     static let infoPaneLinearIssueRow = "info-pane-linear-issue-row"
     static let infoPaneLinearCopyButton = "info-pane-linear-copy-button"
     static let infoPaneLinearCopyLinkButton = "info-pane-linear-copy-link-button"
@@ -533,13 +547,16 @@ enum AccessibilityID {
     static let rewindFailureToast = "rewind-failure-toast"
     static let messageForkMarker = "message-fork-marker"
     static let chatForkFailureCloseTab = "chat-fork-failure-close-tab"
-    /// The title of a collapsible agent message, labelled with the message's
-    /// key; clicking it collapses or expands the message.
-    static let agentMessageToggle = "agent-message-toggle"
     /// The disclosure under a slash command, labelled with its piece id.
     static let slashCommandPrompt = "slash-command-prompt"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
+    /// The other agent's row beside a message between agents, labelled
+    /// with its title. `value` is its status once it is found, or the
+    /// relation ("To subagent") when it can't be; invoking it opens the
+    /// subagent or selects the session.
+    static let agentMessageRecipientRow = "agent-message-recipient-row"
+    static let agentMessageSenderRow = "agent-message-sender-row"
 
     // MARK: Minimap
 
@@ -555,4 +572,8 @@ enum AccessibilityID {
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
+
+    // MARK: Composer attachments
+
+    static let composerAttachmentRemoveButton = "composer-attachment-remove-button"
 }

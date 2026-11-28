@@ -11,7 +11,9 @@ import Foundation
 /// come from.
 @MainActor
 final class HomeComposerTab {
-    static let shared = HomeComposerTab(id: UUID())
+    /// Fixed, so the draft `DraftStore` keeps for Home survives a relaunch.
+    static let tabID = UUID(uuidString: "5C1E8D7A-0B4F-4E2A-9C3D-6F1A2B3C4D5E")!
+    static let shared = HomeComposerTab(id: tabID)
 
     let task: WorkTask
     let tab: TaskTab

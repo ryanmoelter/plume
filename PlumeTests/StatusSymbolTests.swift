@@ -33,6 +33,7 @@ struct StatusSymbolTests {
     @Test func aSymbolWithNoFillVariantStandsAsItself() {
         #expect(StatusSymbol.awaitingReply.filled == StatusSymbol.awaitingReply.name)
         #expect(StatusSymbol.notStarted.filled == StatusSymbol.notStarted.name)
+        #expect(StatusSymbol.draft.filled == StatusSymbol.draft.name)
         #expect(StatusSymbol.remoteControl.filled == StatusSymbol.remoteControl.name)
         #expect(StatusSymbol.backgroundTasks.filled == StatusSymbol.backgroundTasks.name)
     }
