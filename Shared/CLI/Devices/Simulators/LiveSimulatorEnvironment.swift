@@ -59,11 +59,8 @@ nonisolated final class LiveSimulatorEnvironment: SimulatorEnvironment {
 
     func boot(udid: String, log: (String) -> Void) throws {
         log("booting simulator \(udid)…")
-        let boot = try simctl(["boot", udid], timeout: Self.bootTimeout)
-        // A device already booting or booted is waited on like any other.
-        if boot.status != 0, !boot.stderr.contains("current state: Booted") {
-            throw Self.failure(["boot", udid], boot)
-        }
+        // `-b` boots a shut-down device, then waits; a device already booting or booted is only
+        // waited on. `simctl boot` refuses one mid-boot.
         let arguments = ["bootstatus", udid, "-b"]
         let status = try simctl(arguments, timeout: Self.bootTimeout)
         guard status.status == 0 else { throw Self.failure(arguments, status) }
