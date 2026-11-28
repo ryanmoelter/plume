@@ -127,7 +127,7 @@ Threads that are not outdated and have a line show inline through `ReviewModel.t
 
 ### Diff-only drafts
 
-GitHub refuses a review comment on a line outside the diff's hunks with "Line could not be resolved". `ReviewModel.commentsStayInDiff` is on for a pull request, so a line shown only by expanding context takes no draft: it shows no `+` on hover, a click on it does nothing, and a drag stops at it.
+GitHub refuses a review comment on a line outside the diff's hunks with "Line could not be resolved". `ReviewModel.commentsStayInDiff` is on for a pull request, so a line shown only by expanding context takes no draft: it shows no `+` on hover, a click on it does nothing, and a drag stops at it. GitHub also refuses a comment whose lines span two hunks, so a drag or shift-click stops at a hunk header or an expander.
 
 ### Submitting
 

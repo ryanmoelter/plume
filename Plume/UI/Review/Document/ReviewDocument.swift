@@ -163,8 +163,9 @@ nonisolated struct ReviewDocumentSegment: Equatable, Sendable {
     var draftedRows = IndexSet()
     /// The line rows a thread ends at, with its side, as offsets into `rows`.
     var threadMarks: [Int: Set<DiffSide>] = [:]
-    /// Expanded context lines a draft may not start or end on, as offsets
-    /// into `rows`. Empty unless comments stay in the diff.
+    /// Rows a draft may not cover, as offsets into `rows`: expanded context
+    /// lines, and every hunk header and expander, since GitHub refuses a
+    /// comment that spans two hunks. Empty unless comments stay in the diff.
     var uncommentableRows = IndexSet()
 }
 
@@ -428,6 +429,7 @@ nonisolated enum ReviewDocument {
                 } else {
                     rows.append(ReviewDocumentRow(path: path, kind: .hunk(hunk.header)))
                 }
+                if diffLines != nil { uncommentable.insert(rows.count - 1) }
                 switch layout {
                 case .unified:
                     for (offset, line) in hunk.lines.enumerated() {
