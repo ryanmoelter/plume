@@ -146,7 +146,7 @@ private struct PullRequestFilesLoaded: View, ThemedView {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            ReviewFileListToggle(model: model)
+            ReviewFileListToggle()
             ReviewLayoutSwitch()
             Text(summary)
                 .font(typography.caption.font)

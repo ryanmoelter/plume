@@ -85,7 +85,7 @@ private struct ReviewTabContent: View, ThemedView {
 
     private var header: some View {
         HStack(spacing: 8) {
-            ReviewFileListToggle(model: model)
+            ReviewFileListToggle()
             ReviewBasePicker(model: model)
             Text(summary)
                 .font(typography.caption.font)
@@ -140,12 +140,15 @@ private struct ReviewTabContent: View, ThemedView {
 /// The file list beside every file's diff, as a review tab lays them out.
 struct ReviewFilesBody: View {
     let model: ReviewModel
+    private var settings: AppSettings { .shared }
+
+    static let fileListWidth: CGFloat = 220
 
     var body: some View {
         HStack(spacing: 0) {
-            if model.showsFileList {
+            if settings.reviewShowsFileList {
                 ReviewFileList(model: model)
-                    .frame(width: 280)
+                    .frame(width: Self.fileListWidth)
                 Divider()
             }
             ReviewDiffPane(model: model)
@@ -154,21 +157,23 @@ struct ReviewFilesBody: View {
     }
 }
 
+/// Shows or hides the file list in every review, through
+/// `AppSettings.reviewShowsFileList`.
 struct ReviewFileListToggle: View {
-    let model: ReviewModel
+    @Bindable private var settings = AppSettings.shared
 
     var body: some View {
         Button {
-            model.showsFileList.toggle()
+            settings.reviewShowsFileList.toggle()
         } label: {
             Image(systemName: "sidebar.left")
         }
         .buttonStyle(.borderless)
-        .help(model.showsFileList ? "Hide File List" : "Show File List")
+        .help(settings.reviewShowsFileList ? "Hide File List" : "Show File List")
         .plumeID(
             AccessibilityID.reviewFileListToggle,
-            value: model.showsFileList ? "shown" : "hidden",
-            invoke: { model.showsFileList.toggle() }
+            value: settings.reviewShowsFileList ? "shown" : "hidden",
+            invoke: { settings.reviewShowsFileList.toggle() }
         )
     }
 }

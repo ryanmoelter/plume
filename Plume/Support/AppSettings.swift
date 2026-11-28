@@ -71,6 +71,7 @@ final class AppSettings {
         static let notifiesWhenNeeded = "notifiesWhenNeeded"
         static let keepAwakeModeRaw = "keepAwakeModeRaw"
         static let reviewDiffLayoutRaw = "reviewDiffLayoutRaw"
+        static let reviewShowsFileList = "reviewShowsFileList"
         static let keepsAwakeOnBattery = "keepsAwakeOnBattery"
         static let keepAwakeBatteryCutoffPercent = "keepAwakeBatteryCutoffPercent"
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
@@ -275,6 +276,7 @@ final class AppSettings {
             .flatMap(KeepAwakeMode.init(rawValue:)) ?? .auto
         self.reviewDiffLayout = defaults.string(forKey: Key.reviewDiffLayoutRaw)
             .flatMap(ReviewDiffLayout.init(rawValue:)) ?? .unified
+        self.reviewShowsFileList = defaults.object(forKey: Key.reviewShowsFileList) == nil || defaults.bool(forKey: Key.reviewShowsFileList)
 
         // Unset reads as false: holding a Mac awake on battery drains it,
         // so it is the direction to ask for rather than inherit.
@@ -815,6 +817,13 @@ final class AppSettings {
     var reviewDiffLayout: ReviewDiffLayout {
         didSet {
             defaults.set(reviewDiffLayout.rawValue, forKey: Key.reviewDiffLayoutRaw)
+        }
+    }
+
+    /// Whether every review shows its file list beside the diff.
+    var reviewShowsFileList: Bool {
+        didSet {
+            defaults.set(reviewShowsFileList, forKey: Key.reviewShowsFileList)
         }
     }
 

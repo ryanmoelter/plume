@@ -52,8 +52,6 @@ final class ReviewModel {
     private(set) var revealRequest: RevealRequest?
     /// Folded to their headers in the diff, kept for the session.
     private(set) var collapsedPaths: Set<String> = []
-    /// Whether the review tab shows its file list, kept for the session.
-    var showsFileList = true
     /// Keeps drafts to the diff's own lines, off any expanded context, for a
     /// host whose comments the forge anchors only there.
     var commentsStayInDiff = false

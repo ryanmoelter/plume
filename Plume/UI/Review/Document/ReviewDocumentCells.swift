@@ -197,7 +197,10 @@ final class ReviewLineCell: ReviewDocumentCell, ReviewHighlightingCell {
         self.controller = controller
         self.line = line
         let appearance = controller.appearance
-        let attributed = ReviewDocumentText.attributed(line.text, spans: spans, appearance: appearance, metrics: controller.metrics)
+        let attributed = ReviewDocumentText.attributed(
+            line.text, spans: spans, appearance: appearance, metrics: controller.metrics,
+            breaks: wraps ? ReviewTokenBreaks(line.text) : nil
+        )
         if wraps {
             wrappedText = CTFramesetterCreateWithAttributedString(attributed)
             text = nil
@@ -258,6 +261,8 @@ final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
     private var split = ReviewSplitLine()
     private var leftText: CTFramesetter?
     private var rightText: CTFramesetter?
+    private var leftBreaks: ReviewTokenBreaks?
+    private var rightBreaks: ReviewTokenBreaks?
     private var leftGutterText: ReviewGutterText?
     private var rightGutterText: ReviewGutterText?
     private var drawnHighlight: ReviewLineHighlight?
@@ -277,11 +282,17 @@ final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
         self.split = split
         let appearance = controller.appearance
         let metrics = controller.metrics
+        leftBreaks = split.left.map { ReviewTokenBreaks($0.text) }
+        rightBreaks = split.right.map { ReviewTokenBreaks($0.text) }
         leftText = split.left.map {
-            CTFramesetterCreateWithAttributedString(ReviewDocumentText.attributed($0.text, spans: split.leftSpans, appearance: appearance, metrics: metrics))
+            CTFramesetterCreateWithAttributedString(ReviewDocumentText.attributed(
+                $0.text, spans: split.leftSpans, appearance: appearance, metrics: metrics, breaks: leftBreaks
+            ))
         }
         rightText = split.right.map {
-            CTFramesetterCreateWithAttributedString(ReviewDocumentText.attributed($0.text, spans: split.rightSpans, appearance: appearance, metrics: metrics))
+            CTFramesetterCreateWithAttributedString(ReviewDocumentText.attributed(
+                $0.text, spans: split.rightSpans, appearance: appearance, metrics: metrics, breaks: rightBreaks
+            ))
         }
         leftGutterText = ReviewGutterText(split.left, showsNew: false, appearance: appearance)
         rightGutterText = ReviewGutterText(split.right, showsOld: false, appearance: appearance)
@@ -308,8 +319,8 @@ final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
         drawnHighlight = highlight
         let threads = controller.threadSides(ofRow: row)
         let sides: [(DiffSide, DiffLine?, CTFramesetter?, ReviewGutterText?, Range<Int>?, CGFloat, CGFloat)] = [
-            (.old, split.left, leftText, leftGutterText, split.leftEmphasis, pinX, half),
-            (.new, split.right, rightText, rightGutterText, split.rightEmphasis, pinX + half, pinWidth - half),
+            (.old, split.left, leftText, leftGutterText, split.leftEmphasis.map { leftBreaks?.range($0) ?? $0 }, pinX, half),
+            (.new, split.right, rightText, rightGutterText, split.rightEmphasis.map { rightBreaks?.range($0) ?? $0 }, pinX + half, pinWidth - half),
         ]
         for (side, line, text, gutterText, emphasis, x, width) in sides {
             let area = CGRect(x: x, y: 0, width: width, height: bounds.height)
@@ -456,9 +467,10 @@ final class ReviewHunkCell: ReviewDocumentCell {
         appearance.hunkTint.setFill()
         rect.fill(using: .sourceOver)
         let y = (bounds.height - metrics.lineHeight) / 2
+        let x = pinX + ReviewDocumentMetrics.gutterWidth + ReviewDocumentMetrics.textInset
         ReviewDocumentText.draw(
-            text, at: CGPoint(x: pinX + ReviewDocumentMetrics.gutterWidth + ReviewDocumentMetrics.textInset, y: y),
-            baseline: metrics.baseline, in: context
+            ReviewDocumentText.fitted(text, width: pinX + pinWidth - x - 8, truncation: .end, appearance: appearance),
+            at: CGPoint(x: x, y: y), baseline: metrics.baseline, in: context
         )
     }
 }
@@ -575,9 +587,11 @@ final class ReviewExpanderCell: ReviewDocumentCell {
         appearance.hunkTint.setFill()
         CGRect(x: pinX, y: 0, width: ReviewDocumentMetrics.gutterWidth, height: bounds.height).fill(using: .sourceOver)
         let y = (bounds.height - metrics.lineHeight) / 2
+        let x = pinX + ReviewDocumentMetrics.gutterWidth + ReviewDocumentMetrics.textInset
+        // Middle, so the hidden-line count at the end stays readable.
         ReviewDocumentText.draw(
-            text, at: CGPoint(x: pinX + ReviewDocumentMetrics.gutterWidth + ReviewDocumentMetrics.textInset, y: y),
-            baseline: metrics.baseline, in: context
+            ReviewDocumentText.fitted(text, width: pinX + pinWidth - x - 8, truncation: .middle, appearance: appearance),
+            at: CGPoint(x: x, y: y), baseline: metrics.baseline, in: context
         )
     }
 }

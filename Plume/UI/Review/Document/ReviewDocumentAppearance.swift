@@ -129,27 +129,39 @@ struct ReviewDocumentMetrics: Equatable {
 /// Builds the attributed text a row draws, with the syntax colors applied.
 @MainActor
 enum ReviewDocumentText {
+    /// Wrapped text passes `breaks`, and draws its token breaks.
     static func attributed(
         _ text: String,
         spans: [CodeSyntax.Span],
         appearance: ReviewDocumentAppearance,
         metrics: ReviewDocumentMetrics,
-        color: NSColor? = nil
+        color: NSColor? = nil,
+        breaks: ReviewTokenBreaks? = nil
     ) -> NSAttributedString {
-        let string = NSMutableAttributedString(string: text, attributes: [
+        let string = NSMutableAttributedString(string: breaks?.text ?? text, attributes: [
             .font: appearance.font,
             .foregroundColor: color ?? appearance.foreground,
             .paragraphStyle: paragraphStyle(metrics),
         ])
-        let length = string.length
+        let length = (text as NSString).length
         for span in spans where span.range.upperBound <= length {
+            let range = breaks?.range(span.range) ?? span.range
             string.addAttribute(
                 .foregroundColor,
                 value: appearance.color(for: span.token),
-                range: NSRange(location: span.range.lowerBound, length: span.range.count)
+                range: NSRange(location: range.lowerBound, length: range.count)
             )
         }
         return string
+    }
+
+    /// `line` cut to `width` with an ellipsis, or `line` itself when it fits.
+    static func fitted(_ line: CTLine, width: CGFloat, truncation: CTLineTruncationType, appearance: ReviewDocumentAppearance) -> CTLine {
+        guard CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) > width else { return line }
+        let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: [
+            .font: appearance.font, .foregroundColor: appearance.subtle,
+        ]))
+        return CTLineCreateTruncatedLine(line, Double(max(width, 1)), truncation, token) ?? line
     }
 
     static func paragraphStyle(_ metrics: ReviewDocumentMetrics) -> NSParagraphStyle {
@@ -227,7 +239,7 @@ nonisolated enum ReviewWrapMeasure {
         style.lineBreakMode = .byWordWrapping
         var heights: [String: CGFloat] = [:]
         for text in texts where heights[text] == nil {
-            let string = NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: style])
+            let string = NSAttributedString(string: ReviewTokenBreaks(text).text, attributes: [.font: font, .paragraphStyle: style])
             let setter = CTFramesetterCreateWithAttributedString(string)
             let size = CTFramesetterSuggestFrameSizeWithConstraints(
                 setter, CFRange(location: 0, length: 0), nil,
@@ -236,5 +248,43 @@ nonisolated enum ReviewWrapMeasure {
             heights[text] = max(lineHeight, ceil(size.height) + 2)
         }
         return heights
+    }
+}
+
+/// Wrapped code breaks at spaces, and also after punctuation inside a long
+/// token, so `greet(name).uppercased()` wraps at `(` or `.` rather than
+/// mid-word. Each break is a zero-width space in the drawn text only, and
+/// `range(_:)` maps the line's own UTF-16 offsets into that text.
+nonisolated struct ReviewTokenBreaks: Equatable {
+    let text: String
+    /// Offsets in the original text that a break sits before, ascending.
+    private let positions: [Int]
+
+    private static let breaksAfter = Set(".,;:([{".utf16)
+    private static let whitespace = Set(" \t".utf16)
+    private static let zeroWidthSpace: UInt16 = 0x200B
+
+    init(_ original: String) {
+        let units = Array(original.utf16)
+        var output: [UInt16] = []
+        var positions: [Int] = []
+        for (index, unit) in units.enumerated() {
+            output.append(unit)
+            let next = index + 1
+            if Self.breaksAfter.contains(unit), next < units.count, !Self.whitespace.contains(units[next]) {
+                output.append(Self.zeroWidthSpace)
+                positions.append(next)
+            }
+        }
+        self.positions = positions
+        text = positions.isEmpty ? original : String(decoding: output, as: UTF16.self)
+    }
+
+    func offset(_ original: Int) -> Int {
+        original + positions.prefix { $0 <= original }.count
+    }
+
+    func range(_ original: Range<Int>) -> Range<Int> {
+        offset(original.lowerBound)..<offset(original.upperBound)
     }
 }
