@@ -244,9 +244,11 @@ final class ReviewModel {
         }
     }
 
+    /// A draft with no saved body lives only in its editor, so a restart
+    /// never brings back an empty card.
     private func persistComments() {
         guard let draftStore, draftsLoaded else { return }
-        draftStore.save(comments, key: key)
+        draftStore.save(comments.filter { !$0.body.isEmpty }, key: key)
     }
 
     // MARK: Threads

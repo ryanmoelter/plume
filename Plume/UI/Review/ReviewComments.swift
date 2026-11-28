@@ -122,7 +122,14 @@ nonisolated final class ReviewDraftStore: Sendable {
     let directory: URL
     private let writeDelay: Duration
     private let queue = DispatchQueue(label: "ReviewDraftStore", qos: .utility)
-    private let pending = OSAllocatedUnfairLock<[String: Task<Void, Never>]>(initialState: [:])
+    private let pending = OSAllocatedUnfairLock<[String: PendingWrite]>(initialState: [:])
+
+    private struct PendingWrite: Sendable {
+        let token: UUID
+        let task: Task<Void, Never>
+        let comments: [ReviewComment]
+        let url: URL
+    }
 
     init(directory: URL, writeDelay: Duration = .milliseconds(400)) {
         self.directory = directory
@@ -149,6 +156,8 @@ nonisolated final class ReviewDraftStore: Sendable {
         let directory = directory
         let delay = writeDelay
         let queue = queue
+        let pending = pending
+        let token = UUID()
         let task = Task.detached(priority: .utility) {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
@@ -158,17 +167,33 @@ nonisolated final class ReviewDraftStore: Sendable {
                     continuation.resume()
                 }
             }
+            pending.withLock { writes in
+                if writes[key]?.token == token { writes[key] = nil }
+            }
         }
-        pending.withLock { tasks in
-            tasks[key]?.cancel()
-            tasks[key] = task
+        pending.withLock { writes in
+            writes[key]?.task.cancel()
+            writes[key] = PendingWrite(token: token, task: task, comments: comments, url: url)
         }
     }
 
     /// Waits for every write scheduled so far.
     nonisolated func flush() async {
-        let tasks = pending.withLock { Array($0.values) }
+        let tasks = pending.withLock { $0.values.map(\.task) }
         for task in tasks { await task.value }
+    }
+
+    /// Writes every scheduled save now, blocking, for app termination.
+    nonisolated func flushNow() {
+        let writes = pending.withLock { writes in
+            defer { writes = [:] }
+            return Array(writes.values)
+        }
+        for write in writes { write.task.cancel() }
+        let directory = directory
+        queue.sync {
+            for write in writes { Self.write(write.comments, to: write.url, in: directory) }
+        }
     }
 
     private nonisolated static func write(_ comments: [ReviewComment], to url: URL, in directory: URL) {
@@ -356,9 +381,15 @@ struct AgentCommentAction: View, ThemedView {
 struct ReviewCommentEditor: View, ThemedView {
     @Environment(\.theme) var theme
     let model: ReviewModel
-    let comment: ReviewComment
+    let id: UUID
 
     var body: some View {
+        if let comment = model.comments.first(where: { $0.id == id }) {
+            card(comment)
+        }
+    }
+
+    private func card(_ comment: ReviewComment) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text("Pending")
@@ -367,7 +398,7 @@ struct ReviewCommentEditor: View, ThemedView {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
                     .background(colors.attention.opacity(0.15), in: .capsule)
-                Text(label)
+                Text(label(comment))
                     .font(typography.caption.font)
                     .emphasis(.subtle)
                 Spacer()
@@ -375,7 +406,7 @@ struct ReviewCommentEditor: View, ThemedView {
                     Button("Edit") { model.beginEditing(comment.id) }
                         .buttonStyle(.borderless)
                         .controlSize(.small)
-                        .plumeID(AccessibilityID.reviewCommentEditButton, label: label, invoke: { model.beginEditing(comment.id) })
+                        .plumeID(AccessibilityID.reviewCommentEditButton, label: label(comment), invoke: { model.beginEditing(comment.id) })
                 }
                 Button {
                     model.deleteComment(comment.id)
@@ -384,12 +415,12 @@ struct ReviewCommentEditor: View, ThemedView {
                 }
                 .buttonStyle(.borderless)
                 .help("Delete comment")
-                .plumeID(AccessibilityID.reviewCommentDeleteButton, label: label, invoke: {
+                .plumeID(AccessibilityID.reviewCommentDeleteButton, label: label(comment), invoke: {
                     model.deleteComment(comment.id)
                 })
             }
             if let text = model.editingTexts[comment.id] {
-                editor(text)
+                editor(text, comment: comment)
             } else {
                 Text(comment.body)
                     .font(typography.body.font)
@@ -404,8 +435,8 @@ struct ReviewCommentEditor: View, ThemedView {
         .padding(.vertical, 4)
     }
 
-    private func editor(_ text: String) -> some View {
-        let id = comment.id
+    private func editor(_ text: String, comment: ReviewComment) -> some View {
+        let label = label(comment)
         return VStack(alignment: .trailing, spacing: 6) {
             ReviewDraftTextField(
                 text: text,
@@ -446,7 +477,7 @@ struct ReviewCommentEditor: View, ThemedView {
         }
     }
 
-    private var label: String {
+    private func label(_ comment: ReviewComment) -> String {
         let range = comment.lines
         let span = range.count == 1 ? "Line \(range.lowerBound)" : "Lines \(range.lowerBound)–\(range.upperBound)"
         return comment.side == .old ? "\(span) (base)" : span

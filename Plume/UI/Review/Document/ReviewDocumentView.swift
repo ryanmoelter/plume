@@ -100,9 +100,9 @@ final class ReviewDocumentBridge {
                 model.addComment(path: path, lines: lines, side: side)
             },
             commentRoot: { [weak controller] id in
-                guard let comment = model.comments.first(where: { $0.id == id }) else { return nil }
+                guard model.comments.contains(where: { $0.id == id }) else { return nil }
                 return AnyView(ReviewMeasuredRow {
-                    ReviewCommentEditor(model: model, comment: comment)
+                    ReviewCommentEditor(model: model, id: id)
                 } onHeight: { height in
                     controller?.setCommentHeight(height, for: id)
                 })

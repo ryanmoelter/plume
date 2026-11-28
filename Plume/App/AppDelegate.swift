@@ -192,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         StatusPersistence.current?.flush()
         LastOpenTask.shared.flush()
         SlashCommandMemory.existing?.flush()
+        ReviewDraftStore.shared.flushNow()
         CodexTerminalMonitor.shared.stopAll()
         AgentSessionManager.shared.closeAll()
         DeviceLeaseCoordinator.shared.dropRemoteLeasesForTermination()
