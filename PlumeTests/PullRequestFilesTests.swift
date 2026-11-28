@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Plume
 
@@ -356,6 +357,130 @@ struct PullRequestFilesTests {
         second.deleteComment(gone)
         #expect(PullRequestFilesLogic.draftBlocker(second.comments, shownHeadOid: "bbbb") == nil)
         #expect(!session.hasNewCommits(in: detail))
+    }
+
+    private nonisolated static func fakeSource(_ request: PullRequestFilesSession.Request) -> ReviewSource {
+        ReviewSource(directory: "/tmp/plume-pr", range: .commits(base: "base", head: request.headOid))
+    }
+
+    private nonisolated static let fakeDiff = [PullRequestDraftReanchoring.File(path: "a.txt", hunks: [DiffHunk(
+        header: "@@", oldStart: 1, oldCount: 0, newStart: 1, newCount: 1,
+        lines: [DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 1)]
+    )])]
+
+    private func loadWithDraft(_ session: PullRequestFilesSession, head: String) async throws -> (PullRequestDetail, UUID) {
+        var detail = PullRequestDetail.fixture(reference: reference)
+        detail.headRefOid = head
+        session.load(detail, candidates: [])
+        try await Self.waitUntil { session.phase == .loaded }
+        let model = try #require(session.model)
+        let id = try #require(model.addComment(path: "a.txt", lines: [DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 1)]))
+        model.setEditingText("Note", for: id)
+        model.saveEditing(id)
+        return (detail, id)
+    }
+
+    @Test func aDiffThatCantBeReadMovesNoDraft() async throws {
+        let failing = OSAllocatedUnfairLock(initialState: false)
+        let session = PullRequestFilesSession(reference: reference, store: ReviewStore(), prepare: Self.fakeSource) { _, _ in
+            if failing.withLock({ $0 }) { throw PullRequestCheckout.Failure(message: "git broke") }
+            return Self.fakeDiff
+        }
+        let (loaded, id) = try await loadWithDraft(session, head: "aaaa")
+        var detail = loaded
+        let first = session.model
+        failing.withLock { $0 = true }
+        detail.headRefOid = "bbbb"
+        session.reload(detail, candidates: [])
+        try await Self.waitUntil { session.placementError != nil }
+        #expect(session.placementError?.contains("git broke") == true)
+        #expect(session.model === first)
+        #expect(session.shownHeadOid == "aaaa")
+        let draft = try #require(session.drafts.comments.first { $0.id == id })
+        #expect(draft.headOid == "aaaa")
+        #expect(!draft.isStale)
+
+        failing.withLock { $0 = false }
+        session.reload(detail, candidates: [])
+        try await Self.waitUntil { session.shownHeadOid == "bbbb" }
+        #expect(session.placementError == nil)
+        #expect(session.model?.placedComments.map(\.id) == [id])
+    }
+
+    @Test func aSupersededReloadLeavesTheDraftsToTheNewerOne() async throws {
+        let session = PullRequestFilesSession(reference: reference, store: ReviewStore(), prepare: Self.fakeSource) { source, _ in
+            if case .commits(_, "bbbb") = source.range { try await Task.sleep(for: .milliseconds(300)) }
+            return Self.fakeDiff
+        }
+        let (loaded, id) = try await loadWithDraft(session, head: "aaaa")
+        var detail = loaded
+        detail.headRefOid = "bbbb"
+        session.reload(detail, candidates: [])
+        try await Task.sleep(for: .milliseconds(50))
+        detail.headRefOid = "cccc"
+        session.reload(detail, candidates: [])
+        try await Self.waitUntil { session.shownHeadOid == "cccc" }
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(session.shownHeadOid == "cccc")
+        #expect(session.drafts.comments.first { $0.id == id }?.headOid == "cccc")
+        #expect(session.model?.placedComments.map(\.id) == [id])
+    }
+
+    @Test func draftsFollowGitBetweenRealHeads() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "plume-pr-git-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try GitRunner.run(["init", "-q", "-b", "main"], in: root)
+        try GitRunner.run(["config", "user.email", "t@example.com"], in: root)
+        try GitRunner.run(["config", "user.name", "T"], in: root)
+        try GitRunner.run(["config", "commit.gpgsign", "false"], in: root)
+        func commit(_ lines: [String], to file: String = "a.txt") throws -> String {
+            try (lines.joined(separator: "\n") + "\n").write(toFile: "\(root)/\(file)", atomically: true, encoding: .utf8)
+            try GitRunner.run(["add", "-A"], in: root)
+            try GitRunner.run(["commit", "-q", "-m", "c"], in: root)
+            return try GitRunner.run(["rev-parse", "HEAD"], in: root)
+        }
+        let original = (1...30).map { "line \($0)" }
+        let base = try commit(original)
+        var first = original
+        first[9] = "line 10 edited"
+        first[19] = "line 20 edited"
+        let headA = try commit(first)
+        var second = first
+        second.insert(contentsOf: ["new 1", "new 2"], at: 0)
+        second[21] = "line 20 edited again"
+        let headB = try commit(second)
+
+        let session = PullRequestFilesSession(reference: reference, store: ReviewStore()) { request in
+            ReviewSource(directory: root, range: .commits(base: base, head: request.headOid))
+        }
+        var detail = PullRequestDetail.fixture(reference: reference)
+        detail.headRefOid = headA
+        session.load(detail, candidates: [])
+        try await Self.waitUntil { session.phase == .loaded }
+        let model = try #require(session.model)
+        let kept = try #require(model.addComment(path: "a.txt", lines: [DiffLine(kind: .added, text: "line 10 edited", oldNumber: nil, newNumber: 10)]))
+        model.setEditingText("Kept", for: kept)
+        model.saveEditing(kept)
+        let edited = try #require(model.addComment(path: "a.txt", lines: [DiffLine(kind: .added, text: "line 20 edited", oldNumber: nil, newNumber: 20)]))
+        model.setEditingText("Edited away", for: edited)
+        model.saveEditing(edited)
+        #expect(model.comments.allSatisfy { $0.baseOid == base })
+
+        detail.headRefOid = headB
+        session.reload(detail, candidates: [])
+        try await Self.waitUntil { session.shownHeadOid == headB }
+        let drafts = session.drafts.comments
+        #expect(drafts.first { $0.id == kept }?.lines == 12...12)
+        #expect(drafts.first { $0.id == kept }?.headOid == headB)
+        let stale = try #require(drafts.first { $0.id == edited })
+        #expect(stale.isStale)
+        #expect(stale.staleReason == .codeChanged)
+        #expect(stale.headOid == headA)
+
+        let snippet = try #require(await PullRequestFilesSession.staleSnippet(for: stale, in: root))
+        #expect(snippet.map(\.number) == Array(17...23))
+        #expect(snippet.filter(\.isMarked).map(\.text) == ["line 20 edited"])
     }
 
     @Test func noCloneIsItsOwnState() async throws {

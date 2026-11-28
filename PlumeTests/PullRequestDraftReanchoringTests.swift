@@ -134,6 +134,122 @@ nonisolated struct PullRequestDraftReanchoringTests {
         #expect(moved.headOid == "new")
     }
 
+    // MARK: Mapping lines through git
+
+    /// `-U0` hunks between two heads: line 5 replaced, two lines inserted
+    /// after line 10, lines 20–21 deleted.
+    private static let headChange = [
+        DiffHunk(header: "@@", oldStart: 5, oldCount: 1, newStart: 5, newCount: 1, lines: [removed("five", 5), added("FIVE", 5)]),
+        DiffHunk(header: "@@", oldStart: 10, oldCount: 0, newStart: 11, newCount: 2, lines: [added("i1", 11), added("i2", 12)]),
+        DiffHunk(header: "@@", oldStart: 20, oldCount: 2, newStart: 21, newCount: 0, lines: [removed("t", 20), removed("u", 21)]),
+    ]
+
+    @Test(arguments: [
+        (1...4, 1...4 as ClosedRange<Int>?),
+        (6...10, 6...10),
+        (11...11, 13...13),
+        (12...19, 14...21),
+        (22...23, 22...23),
+    ])
+    func linesAroundAndBetweenHunksShiftByTheChangesAbove(_ old: ClosedRange<Int>, _ new: ClosedRange<Int>?) {
+        #expect(PullRequestDraftReanchoring.mapLines(old, through: Self.headChange) == new)
+    }
+
+    @Test(arguments: [4...5, 5...5, 10...11, 9...12, 19...20, 21...21])
+    func aRangeAChangeTouchesHasNoPlace(_ old: ClosedRange<Int>) {
+        #expect(PullRequestDraftReanchoring.mapLines(old, through: Self.headChange) == nil)
+    }
+
+    @Test func contextLinesInAHunkMapExactly() {
+        let hunk = Self.hunk([Self.context("a", 3, 3), Self.added("new", 4), Self.context("b", 4, 5), Self.removed("c", 5), Self.context("d", 6, 6)])
+        #expect(PullRequestDraftReanchoring.mapLines(3...3, through: [hunk]) == 3...3)
+        #expect(PullRequestDraftReanchoring.mapLines(4...4, through: [hunk]) == 5...5)
+        #expect(PullRequestDraftReanchoring.mapLines(6...9, through: [hunk]) == 6...9)
+        #expect(PullRequestDraftReanchoring.mapLines(3...4, through: [hunk]) == nil)
+    }
+
+    private static func gitDraft(
+        _ path: String = "a.swift", side: DiffSide = .new, lines: ClosedRange<Int>, quote: [String]
+    ) -> ReviewComment {
+        ReviewComment(path: path, side: side, lines: lines, quote: quote, body: "note", headOid: "old", baseOid: "base")
+    }
+
+    /// The new pull request diff, with a hunk on each side around lines 10–16.
+    private static let newDiff = [PullRequestDraftReanchoring.File(path: "a.swift", hunks: [hunk([
+        context("x", 12, 12), removed("gone", 13), added("eleven", 13), context("y", 14, 14),
+    ])])]
+
+    @Test func aDraftFollowsGitAndChecksItsQuote() {
+        let change = PullRequestDraftReanchoring.CommitChange(
+            from: "old", to: "new", files: ["a.swift": .changed(path: "a.swift", hunks: Self.headChange)],
+            targetLines: ["a.swift": (1...30).map { $0 == 13 ? "eleven" : "l\($0)" }]
+        )
+        let draft = Self.gitDraft(lines: 11...11, quote: ["gone", "eleven"])
+        let moved = PullRequestDraftReanchoring.reanchor([draft], in: Self.newDiff, head: "new", base: "base", changes: [change])[0]
+        #expect(moved.lines == 13...13)
+        #expect(moved.headOid == "new")
+        #expect(moved.baseOid == "base")
+        #expect(!moved.isStale)
+
+        let misquoted = Self.gitDraft(lines: 11...11, quote: ["something else"])
+        let stale = PullRequestDraftReanchoring.reanchor([misquoted], in: Self.newDiff, head: "new", base: "base", changes: [change])[0]
+        #expect(stale.isStale)
+        #expect(stale.staleReason == .codeChanged)
+    }
+
+    @Test func editedRemovedAndOutsideTheDiffAreEachStaleForTheirReason() {
+        let change = PullRequestDraftReanchoring.CommitChange(
+            from: "old", to: "new",
+            files: ["a.swift": .changed(path: "a.swift", hunks: Self.headChange), "gone.swift": .removed]
+        )
+        let drafts = [
+            Self.gitDraft(lines: 5...5, quote: ["five"]),
+            Self.gitDraft("gone.swift", lines: 1...1, quote: ["x"]),
+            Self.gitDraft(lines: 1...1, quote: ["l1"]),
+        ]
+        let placed = PullRequestDraftReanchoring.reanchor(drafts, in: Self.newDiff, head: "new", base: "base", changes: [change])
+        #expect(placed.map(\.staleReason) == [.codeChanged, .fileRemoved, .outsideDiff])
+        #expect(placed.allSatisfy { $0.isStale && $0.headOid == "old" })
+    }
+
+    @Test func aRenameMovesTheDraftsPath() {
+        let renamed = [PullRequestDraftReanchoring.File(path: "b.swift", oldPath: "a.swift", hunks: Self.newDiff[0].hunks)]
+        let change = PullRequestDraftReanchoring.CommitChange(from: "old", to: "new", files: ["a.swift": .changed(path: "b.swift", hunks: [])])
+        let moved = PullRequestDraftReanchoring.reanchor(
+            [Self.gitDraft(lines: 13...13, quote: ["eleven"])], in: renamed, head: "new", base: "base", changes: [change]
+        )[0]
+        #expect(moved.path == "b.swift")
+        #expect(moved.lines == 13...13)
+        #expect(!moved.isStale)
+    }
+
+    @Test func anOldSideDraftStaysPutOnTheSameBaseAndFollowsAMovedOne() {
+        let draft = Self.gitDraft(side: .old, lines: 13...13, quote: ["gone"])
+        let same = PullRequestDraftReanchoring.reanchor([draft], in: Self.newDiff, head: "new", base: "base")[0]
+        #expect(same.lines == 13...13)
+        #expect(!same.isStale)
+
+        let baseMoved = PullRequestDraftReanchoring.CommitChange(
+            from: "base", to: "base2",
+            files: ["a.swift": .changed(path: "a.swift", hunks: [Self.hunk([Self.added("top", 1)])])]
+        )
+        let shifted = PullRequestDraftReanchoring.reanchor(
+            [Self.gitDraft(side: .old, lines: 11...11, quote: ["x"])], in: Self.newDiff, head: "new", base: "base2", changes: [baseMoved]
+        )[0]
+        #expect(shifted.lines == 12...12)
+        #expect(shifted.baseOid == "base2")
+    }
+
+    @Test func aDraftWhoseCommitIsGoneFallsBackToItsText() {
+        let draft = Self.gitDraft(lines: 40...40, quote: ["eleven"])
+        let moved = PullRequestDraftReanchoring.reanchor([draft], in: Self.newDiff, head: "new", base: "base", changes: [])[0]
+        #expect(moved.lines == 13...13)
+        let lost = PullRequestDraftReanchoring.reanchor(
+            [Self.gitDraft(lines: 40...40, quote: ["nowhere"])], in: Self.newDiff, head: "new", base: "base"
+        )[0]
+        #expect(lost.staleReason == .notFound)
+    }
+
     // MARK: Submitting
 
     @Test func submittingWaitsForEveryDraftToBeOnTheShownHead() {

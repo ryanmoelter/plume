@@ -144,6 +144,8 @@ final class ReviewModel {
     /// The head new drafts are written against. Set for a source whose head
     /// moves under one key; then only drafts on this head show in the diff.
     var draftHeadOid: String?
+    /// The base new drafts' old-side lines count in.
+    var draftBaseOid: String?
 
     var comments: [ReviewComment] { drafts.comments }
     var editingTexts: [UUID: String] { drafts.editingTexts }
@@ -207,6 +209,7 @@ final class ReviewModel {
         guard var comment = side.flatMap({ ReviewComment(path: path, lines: lines, side: $0) })
             ?? ReviewComment(path: path, lines: lines) else { return nil }
         comment.headOid = draftHeadOid
+        comment.baseOid = draftBaseOid
         drafts.add(comment)
         return comment.id
     }

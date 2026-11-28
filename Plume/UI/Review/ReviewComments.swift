@@ -18,13 +18,38 @@ nonisolated struct ReviewComment: Identifiable, Equatable, Sendable, Codable {
     /// The commit `lines` count in, for a review of a moving head such as a
     /// pull request's. Nil where the source has no such head.
     var headOid: String?
+    /// The commit an old-side draft's `lines` count in: the merge base of
+    /// the diff it was written on.
+    var baseOid: String?
     /// The code under the draft changed in a newer head, so it has no place
-    /// to show and must never be sent.
+    /// to show and must never be sent with the review.
     var isStale = false
+    var staleReason: StaleReason?
+
+    enum StaleReason: String, Codable, Sendable {
+        case codeChanged
+        case fileRemoved
+        /// GitHub takes a comment only on a line inside one of the diff's hunks.
+        case outsideDiff
+        /// Its commit is gone from the clone, and its text is not in the new diff.
+        case notFound
+
+        var explanation: String {
+            switch self {
+            case .codeChanged: "The code changed in the new commits."
+            case .fileRemoved: "The file was removed."
+            case .outsideDiff: "The lines are no longer part of the pull request's changes."
+            case .notFound: "These lines aren't in the new diff."
+            }
+        }
+    }
+
+    /// The commit `lines` count in.
+    var anchorOid: String? { side == .new ? headOid : baseOid }
 
     init(
         id: UUID = UUID(), path: String, side: Side, lines: ClosedRange<Int>, quote: [String], body: String = "",
-        headOid: String? = nil, isStale: Bool = false
+        headOid: String? = nil, baseOid: String? = nil, isStale: Bool = false, staleReason: StaleReason? = nil
     ) {
         self.id = id
         self.path = path
@@ -33,11 +58,13 @@ nonisolated struct ReviewComment: Identifiable, Equatable, Sendable, Codable {
         self.quote = quote
         self.body = body
         self.headOid = headOid
+        self.baseOid = baseOid
         self.isStale = isStale
+        self.staleReason = staleReason
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, path, side, lines, quote, body, headOid, isStale
+        case id, path, side, lines, quote, body, headOid, baseOid, isStale, staleReason
     }
 
     init(from decoder: any Decoder) throws {
@@ -49,7 +76,9 @@ nonisolated struct ReviewComment: Identifiable, Equatable, Sendable, Codable {
         quote = try container.decode([String].self, forKey: .quote)
         body = try container.decode(String.self, forKey: .body)
         headOid = try container.decodeIfPresent(String.self, forKey: .headOid)
+        baseOid = try container.decodeIfPresent(String.self, forKey: .baseOid)
         isStale = try container.decodeIfPresent(Bool.self, forKey: .isStale) ?? false
+        staleReason = (try? container.decodeIfPresent(String.self, forKey: .staleReason)).flatMap(StaleReason.init(rawValue:))
     }
 
     /// Anchors on the new side where any line has a new number, since that

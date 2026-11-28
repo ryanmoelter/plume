@@ -38,11 +38,14 @@ final class PullRequestFilesSession {
     var hidesResolved = false
     /// Briefly set after a jump to a thread.
     private(set) var highlightedThreadID: String?
+    /// Why the last Reload kept the older head on screen.
+    private(set) var placementError: String?
 
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let store: ReviewStore
     @ObservationIgnored private let prepare: @Sendable (Request) async throws -> ReviewSource?
     @ObservationIgnored private let readDiff: @Sendable (ReviewSource, Set<String>) async throws -> [PullRequestDraftReanchoring.File]
+    @ObservationIgnored private let readChanges: @Sendable (String, [ChangeRequest]) async -> [PullRequestDraftReanchoring.CommitChange]
     @ObservationIgnored private var highlightClear: Task<Void, Never>?
     /// Where each thread sits in the diff of `shownHeadOid`.
     @ObservationIgnored private var threadSnapshot: [String: ReviewInlineThread] = [:]
@@ -66,12 +69,15 @@ final class PullRequestFilesSession {
         store: ReviewStore = .shared,
         prepare: @escaping @Sendable (Request) async throws -> ReviewSource? = PullRequestFilesSession.prepareFromClone,
         readDiff: @escaping @Sendable (ReviewSource, Set<String>) async throws -> [PullRequestDraftReanchoring.File]
-            = PullRequestFilesSession.readDiff
+            = PullRequestFilesSession.readDiff,
+        readChanges: @escaping @Sendable (String, [ChangeRequest]) async -> [PullRequestDraftReanchoring.CommitChange]
+            = { await PullRequestFilesSession.readChanges(in: $0, $1) }
     ) {
         self.reference = reference
         self.store = store
         self.prepare = prepare
         self.readDiff = readDiff
+        self.readChanges = readChanges
     }
 
     var drafts: ReviewDrafts { store.drafts(forKey: modelKey) }
@@ -110,19 +116,27 @@ final class PullRequestFilesSession {
             let result: Result<ReviewSource?, any Error>
             do { result = .success(try await prepare(request)) } catch { result = .failure(error) }
             guard generation == self.generation else { return }
-            if case .success(let source?) = result {
-                await placeDrafts(on: request.headOid, in: source)
-                guard generation == self.generation else { return }
-            }
             switch result {
             case .success(let source?):
+                let base = Self.mergeBase(of: source)
+                switch await placeDrafts(on: request.headOid, base: base, in: source, generation: generation) {
+                case .superseded:
+                    return
+                case .failed(let message):
+                    if model == nil { phase = .failed(message) } else { placementError = message }
+                    return
+                case .placed:
+                    break
+                }
                 let model = store.model(forKey: modelKey, source: source)
                 model.commentsStayInDiff = true
                 model.addCommentTitle = "Add to review"
                 model.draftHeadOid = request.headOid
+                model.draftBaseOid = base
                 self.model = model
                 shownHeadOid = request.headOid
                 threadSnapshot = anchors
+                placementError = nil
                 phase = .loaded
             case .success(nil):
                 phase = .noClone
@@ -130,6 +144,11 @@ final class PullRequestFilesSession {
                 phase = .failed(error.localizedDescription)
             }
         }
+    }
+
+    nonisolated static func mergeBase(of source: ReviewSource) -> String? {
+        if case .commits(let base, _) = source.range { return base }
+        return nil
     }
 
     /// The threads the diff on screen shows, placed for its head.
@@ -141,19 +160,121 @@ final class PullRequestFilesSession {
         )
     }
 
+    private enum Placement {
+        case placed
+        /// A newer load started; it places the drafts.
+        case superseded
+        case failed(String)
+    }
+
     /// Moves every draft written against another head onto `head`, or marks
-    /// it stale. A diff that can't be read leaves nothing to place on.
-    private func placeDrafts(on head: String, in source: ReviewSource) async {
+    /// it stale. Drafts change only once nothing newer has started, right
+    /// before the model swaps to `head`. A diff that can't be read moves no
+    /// draft, so a later Reload tries again.
+    private func placeDrafts(on head: String, base: String?, in source: ReviewSource, generation: Int) async -> Placement {
         let drafts = drafts
         await drafts.loaded()
-        let moving = drafts.comments.filter { !$0.isStale && $0.headOid != head }
-        guard !moving.isEmpty else { return }
-        let files = (try? await readDiff(source, Set(moving.map(\.path)))) ?? []
-        drafts.applyPlacement(PullRequestDraftReanchoring.reanchor(moving, in: files, head: head))
-        // A draft written on the old head while the diff was read.
-        let movedIDs = Set(moving.map(\.id))
-        let late = drafts.comments.filter { !$0.isStale && $0.headOid != head && !movedIDs.contains($0.id) }
-        drafts.applyPlacement(PullRequestDraftReanchoring.reanchor(late, in: files, head: head))
+        var files: [PullRequestDraftReanchoring.File] = []
+        var changes: [PullRequestDraftReanchoring.CommitChange] = []
+        var readPaths: Set<String> = []
+        var readRequests: Set<ChangeRequest> = []
+        // A draft written on the old head while git ran asks for another read.
+        for _ in 0 ..< 4 {
+            guard generation == self.generation else { return .superseded }
+            let moving = drafts.comments.filter { !$0.isStale && $0.headOid != head }
+            let paths = Set(moving.map(\.path))
+            let requests = Self.changeRequests(for: moving, head: head, base: base)
+            if paths.isSubset(of: readPaths), requests.isSubset(of: readRequests) {
+                drafts.applyPlacement(PullRequestDraftReanchoring.reanchor(moving, in: files, head: head, base: base, changes: changes))
+                return .placed
+            }
+            do {
+                files = try await readDiff(source, paths.union(readPaths))
+            } catch {
+                return .failed("Couldn't read the new diff to move your comments: \(error.localizedDescription)")
+            }
+            changes = await readChanges(source.directory, Array(requests))
+            readPaths.formUnion(paths)
+            readRequests = requests
+        }
+        return .failed("Comments kept changing while they were being moved. Reload to try again.")
+    }
+
+    nonisolated struct ChangeRequest: Hashable, Sendable {
+        let from: String
+        let to: String
+        let paths: Set<String>
+    }
+
+    /// One request per pair of commits the drafts' lines move between.
+    nonisolated static func changeRequests(for drafts: [ReviewComment], head: String, base: String?) -> Set<ChangeRequest> {
+        var paths: [[String]: Set<String>] = [:]
+        for draft in drafts {
+            guard let from = draft.anchorOid, let to = draft.side == .new ? head : base, from != to else { continue }
+            paths[[from, to], default: []].insert(draft.path)
+        }
+        return Set(paths.map { ChangeRequest(from: $0.key[0], to: $0.key[1], paths: $0.value) })
+    }
+
+    /// How each requested path changed between its two commits. A pair
+    /// whose commit is gone from the clone, after a force-push and a gc,
+    /// is left out, so its drafts fall back to matching their text.
+    nonisolated static func readChanges(
+        in directory: String, _ requests: [ChangeRequest]
+    ) async -> [PullRequestDraftReanchoring.CommitChange] {
+        await Task.detached(priority: .userInitiated) {
+            requests.compactMap { request in
+                guard PullRequestCheckout.hasCommit(request.from, in: directory),
+                      PullRequestCheckout.hasCommit(request.to, in: directory),
+                      let range = try? GitDiffEngine.resolve(.commits(base: request.from, head: request.to), in: directory),
+                      let summaries = try? GitDiffEngine.snapshot(in: range, listsPaths: false).files
+                else { return nil }
+                var files: [String: PullRequestDraftReanchoring.FileChange] = [:]
+                var targetLines: [String: [String]] = [:]
+                for path in request.paths {
+                    var newPath = path
+                    if let file = summaries.first(where: { ($0.oldPath ?? $0.path) == path && $0.kind != .added }) {
+                        if file.kind == .deleted {
+                            files[path] = .removed
+                            continue
+                        }
+                        let hunks: [DiffHunk]? = switch try? GitDiffEngine.content(for: file, in: range, lineCap: nil) {
+                        case .text(let hunks): hunks
+                        case .empty: []
+                        default: nil
+                        }
+                        files[path] = .changed(path: file.path, hunks: hunks)
+                        newPath = file.path
+                    }
+                    targetLines[newPath] = blobLines(request.to, newPath, in: directory)
+                }
+                return PullRequestDraftReanchoring.CommitChange(
+                    from: request.from, to: request.to, files: files, targetLines: targetLines
+                )
+            }
+        }.value
+    }
+
+    nonisolated static func blobLines(_ commit: String, _ path: String, in directory: String) -> [String]? {
+        guard let data = try? GitRunner.runData(["cat-file", "blob", "\(commit):\(path)"], in: directory),
+              !data.prefix(8000).contains(0)
+        else { return nil }
+        return GitDiffEngine.lines(of: String(decoding: data, as: UTF8.self))
+    }
+
+    /// The lines a stale draft was written on, from its own commit, with a
+    /// few lines around them. Nil when the commit or file is gone.
+    nonisolated static func staleSnippet(for draft: ReviewComment, in directory: String, context: Int = 3) async -> [DiffHunkSnippet.Line]? {
+        guard let commit = draft.anchorOid else { return nil }
+        return await Task.detached(priority: .utility) {
+            guard let lines = blobLines(commit, draft.path, in: directory), lines.indices.contains(draft.lines.lowerBound - 1)
+            else { return nil }
+            let first = max(draft.lines.lowerBound - context, 1)
+            let last = min(draft.lines.upperBound + context, lines.count)
+            return (first ... last).map { number in
+                DiffHunkSnippet.Line(number: number, text: lines[number - 1], isMarked: draft.lines.contains(number))
+            }
+        }.value
     }
 
     func highlight(threadID: String) {

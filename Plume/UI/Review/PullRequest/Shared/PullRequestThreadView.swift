@@ -103,41 +103,9 @@ struct PullRequestThreadView: View, ThemedView {
     private var hunk: some View {
         let lines = DiffHunkTail.lines(thread.diffHunk)
         if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    HStack(spacing: 6) {
-                        Text(marker(line.kind))
-                            .frame(width: 10, alignment: .center)
-                            .emphasis(.subtle)
-                        Text(line.text.isEmpty ? " " : line.text)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    .font(typography.caption.mono)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(wash(line.kind))
-                }
-            }
-            .padding(.vertical, 4)
+            DiffHunkSnippet(lines: lines.map { DiffHunkSnippet.Line(text: $0.text, kind: $0.kind) })
+                .padding(.vertical, 4)
             Divider()
-        }
-    }
-
-    private func marker(_ kind: DiffHunkTail.Kind) -> String {
-        switch kind {
-        case .added: "+"
-        case .removed: "−"
-        case .context: ""
-        }
-    }
-
-    private func wash(_ kind: DiffHunkTail.Kind) -> Color {
-        switch kind {
-        case .added: ChatRole.success(for: colorScheme).opacity(0.14)
-        case .removed: ChatRole.danger(for: colorScheme).opacity(0.14)
-        case .context: .clear
         }
     }
 

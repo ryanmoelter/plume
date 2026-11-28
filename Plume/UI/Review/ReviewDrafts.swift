@@ -93,7 +93,9 @@ final class ReviewDrafts {
             comment.path = place.path
             comment.lines = place.lines
             comment.headOid = place.headOid
+            comment.baseOid = place.baseOid
             comment.isStale = place.isStale
+            comment.staleReason = place.staleReason
             if comment != comments[index] {
                 comments[index] = comment
                 changed = true
