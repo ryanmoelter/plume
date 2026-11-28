@@ -113,6 +113,8 @@ struct AgentPeerRow: View, ThemedView {
         private static let bend: CGFloat = 5
         /// About the head of `arrow.turn.down.right` at body size.
         private static let head: CGFloat = 4.5
+        /// Clear space between the connector and the bubble.
+        private static let bubbleGap: CGFloat = 3
 
         let sitsAbove: Bool
         let pointsAtRow: Bool
@@ -122,11 +124,11 @@ struct AgentPeerRow: View, ThemedView {
             let x = rect.minX + Self.lineX
             let tip = rect.minX + Self.tipX
             let y = rect.minY + bendY
-            let bubbleEdge = sitsAbove ? rect.maxY : rect.minY
             // Toward the bubble: down from a row above it, up from one below.
             let toward: CGFloat = sitsAbove ? 1 : -1
+            let bubbleEnd = (sitsAbove ? rect.maxY : rect.minY) - toward * Self.bubbleGap
             var path = Path()
-            path.move(to: CGPoint(x: x, y: bubbleEdge))
+            path.move(to: CGPoint(x: x, y: bubbleEnd))
             path.addLine(to: CGPoint(x: x, y: y + toward * Self.bend))
             path.addQuadCurve(to: CGPoint(x: x + Self.bend, y: y), control: CGPoint(x: x, y: y))
             path.addLine(to: CGPoint(x: tip, y: y))
@@ -135,9 +137,9 @@ struct AgentPeerRow: View, ThemedView {
                 path.addLine(to: CGPoint(x: tip, y: y))
                 path.addLine(to: CGPoint(x: tip - Self.head, y: y + Self.head))
             } else {
-                let back = bubbleEdge - toward * Self.head
+                let back = bubbleEnd - toward * Self.head
                 path.move(to: CGPoint(x: x - Self.head, y: back))
-                path.addLine(to: CGPoint(x: x, y: bubbleEdge))
+                path.addLine(to: CGPoint(x: x, y: bubbleEnd))
                 path.addLine(to: CGPoint(x: x + Self.head, y: back))
             }
             return path
