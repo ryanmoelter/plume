@@ -189,6 +189,27 @@ struct PullRequestDetailStoreTests {
         #expect(review.variables["input"]?["commitOID"] == .string("shown-head"))
     }
 
+    @Test func aStaleDraftPostsAloneOnItsOwnCommitAsOutdated() async throws {
+        let data = fixture
+        let github = FakeGitHub { request, _ in isDetail(request) ? data : ok }
+        let store = PullRequestDetailStore(reference: reference, directory: nil, run: github.runner)
+        await store.refresh()
+        var draft = ReviewComment(path: "a.swift", side: .old, lines: 4...6, quote: ["a", "b", "c"], body: " Why? ", headOid: "older-head")
+        draft.isStale = true
+        let submission = try #require(PullRequestFilesLogic.originalCommitSubmission(draft))
+        #expect(submission == PullRequestReviewSubmission(
+            event: .comment, comments: [.init(path: "a.swift", side: .old, line: 6, startLine: 4, body: "Why?")], commitOID: "older-head"
+        ))
+        draft.headOid = nil
+        #expect(PullRequestFilesLogic.originalCommitSubmission(draft) == nil)
+
+        try await store.submitReview(submission)
+
+        let review = try #require(await github.requests.first { $0.query.contains("addPullRequestReview") })
+        #expect(review.variables["input"]?["commitOID"] == .string("older-head"))
+        #expect(review.variables["input"]?["event"] == .string("COMMENT"))
+    }
+
     @Test func aSecondReviewWhileTheFirstIsSendingIsRefused() async throws {
         let data = fixture
         let gate = Gate()

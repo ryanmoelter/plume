@@ -62,6 +62,14 @@ nonisolated enum PullRequestFilesLogic {
         }
     }
 
+    /// A stale draft as its own comment review on the commit it was written
+    /// on, where GitHub shows it as outdated. Nil for a draft with no
+    /// recorded commit or no text.
+    static func originalCommitSubmission(_ draft: ReviewComment) -> PullRequestReviewSubmission? {
+        guard let commit = draft.headOid, let thread = draftThreads([draft]).first else { return nil }
+        return PullRequestReviewSubmission(event: .comment, comments: [thread], commitOID: commit)
+    }
+
     /// Why the drafts can't go with a review of `shownHeadOid`, or nil when
     /// they can. A draft counts lines in the head it was written against, so
     /// one on any other head would land on the wrong code.

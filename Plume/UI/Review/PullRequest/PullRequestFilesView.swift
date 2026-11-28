@@ -120,7 +120,7 @@ private struct PullRequestFilesLoaded: View, ThemedView {
                 newCommitsStrip(detail)
             }
             if !model.staleComments.isEmpty {
-                PullRequestStaleDrafts(model: model)
+                PullRequestStaleDrafts(reviewing: reviewing, model: model)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -200,9 +200,10 @@ private struct PullRequestFilesLoaded: View, ThemedView {
         return HStack(spacing: 8) {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .foregroundStyle(colors.attention)
-            Text("New commits were pushed. This diff shows \(session.shownHeadOid.map { String($0.prefix(7)) } ?? "an older head").")
-                .lineLimit(1)
+            Text(session.placementError ?? "New commits were pushed. This diff shows \(session.shownHeadOid.map { String($0.prefix(7)) } ?? "an older head").")
+                .lineLimit(2)
                 .truncationMode(.tail)
+                .plumeID(AccessibilityID.prNewCommitsError, value: session.placementError)
             Spacer(minLength: 8)
             Button("Reload", action: reload)
                 .buttonStyle(.borderless)
@@ -343,7 +344,7 @@ private struct PullRequestReviewForm: View, ThemedView {
                 }
             }
             if !model.staleComments.isEmpty {
-                PullRequestStaleDrafts(model: model)
+                PullRequestStaleDrafts(reviewing: reviewing, model: model)
                     .frame(width: 360, alignment: .leading)
             }
             if let error {
@@ -432,14 +433,16 @@ private struct PullRequestReviewForm: View, ThemedView {
 }
 
 /// Drafts whose code changed in a newer head, so they have no line to sit
-/// on. They are never sent; the reader deletes each one or copies its text.
+/// on. They never go with the review; the reader posts each one on the
+/// commit it was written on, copies its text, or deletes it.
 private struct PullRequestStaleDrafts: View, ThemedView {
     @Environment(\.theme) var theme
+    let reviewing: any PullRequestReviewing
     let model: ReviewModel
 
     var body: some View {
         let stale = model.staleComments
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Label(
                 stale.count == 1 ? "1 comment needs a new place — the code changed" : "\(stale.count) comments need a new place — the code changed",
                 systemImage: "exclamationmark.triangle"
@@ -447,42 +450,104 @@ private struct PullRequestStaleDrafts: View, ThemedView {
             .font(typography.caption.font.weight(.semibold))
             .foregroundStyle(colors.attention)
             ForEach(stale) { comment in
-                row(comment)
+                PullRequestStaleDraftRow(reviewing: reviewing, model: model, comment: comment)
             }
         }
         .plumeID(AccessibilityID.prStaleDrafts, value: "\(stale.count)")
     }
+}
 
-    private func row(_ comment: ReviewComment) -> some View {
+private struct PullRequestStaleDraftRow: View, ThemedView {
+    @Environment(\.theme) var theme
+    @Environment(\.colorScheme) private var colorScheme
+    let reviewing: any PullRequestReviewing
+    let model: ReviewModel
+    let comment: ReviewComment
+
+    @State private var snippet: [DiffHunkSnippet.Line]?
+    @State private var isPosting = false
+    @State private var error: String?
+
+    var body: some View {
         let label = Self.location(comment)
         let delete = { model.deleteComment(comment.id) }
         let copy = { Self.copy(comment) }
-        return HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                    .font(typography.caption.font)
-                    .emphasis(.secondary)
-                if let first = comment.quote.first {
-                    Text(first.trimmingCharacters(in: .whitespaces))
-                        .font(.system(.caption, design: .monospaced))
-                        .emphasis(.subtle)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                Text(comment.body)
-                    .font(typography.body.font)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(header)
+                .font(typography.caption.font)
+                .emphasis(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let snippet {
+                DiffHunkSnippet(lines: snippet)
+                    .padding(.vertical, 2)
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+            } else if let first = comment.quote.first {
+                Text(first.trimmingCharacters(in: .whitespaces))
+                    .font(.system(.caption, design: .monospaced))
+                    .emphasis(.subtle)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            Spacer(minLength: 8)
-            Button("Copy text", action: copy)
-                .controlSize(.small)
-                .plumeID(AccessibilityID.prStaleDraftCopy, label: label, invoke: copy)
-            Button("Delete", action: delete)
-                .controlSize(.small)
-                .plumeID(AccessibilityID.prStaleDraftDelete, label: label, invoke: delete)
+            Text(comment.body)
+                .font(typography.body.font)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                if PullRequestFilesLogic.originalCommitSubmission(comment) != nil {
+                    Button(action: post) {
+                        HStack(spacing: 4) {
+                            if isPosting { ProgressView().controlSize(.mini) }
+                            Text("Post on Original Commit")
+                        }
+                    }
+                    .controlSize(.small)
+                    .help("Post this comment by itself on the commit it was written on. GitHub shows it as outdated.")
+                    .plumeID(AccessibilityID.prStaleDraftPost, label: label, value: isPosting ? "posting" : nil, invoke: post)
+                    .disabled(isPosting)
+                }
+                Button("Copy text", action: copy)
+                    .controlSize(.small)
+                    .plumeID(AccessibilityID.prStaleDraftCopy, label: label, invoke: copy)
+                Button("Delete", action: delete)
+                    .controlSize(.small)
+                    .plumeID(AccessibilityID.prStaleDraftDelete, label: label, invoke: delete)
+                    .disabled(isPosting)
+            }
+            if let error {
+                Text(error)
+                    .font(typography.caption.font)
+                    .foregroundStyle(ChatRole.danger(for: colorScheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .plumeID(AccessibilityID.prStaleDraftError, label: label, value: error)
+            }
         }
         .plumeID(AccessibilityID.prStaleDraft, label: label, value: comment.body)
+        .task(id: comment.id) {
+            snippet = await PullRequestFilesSession.staleSnippet(for: comment, in: model.directory)
+        }
+    }
+
+    private var header: String {
+        var parts = [Self.location(comment)]
+        if let commit = comment.anchorOid { parts.append("on \(commit.prefix(7))") }
+        let reason = comment.staleReason?.explanation ?? ReviewComment.StaleReason.codeChanged.explanation
+        return parts.joined(separator: " ") + ". " + reason
+    }
+
+    private func post() {
+        guard !isPosting, let submission = PullRequestFilesLogic.originalCommitSubmission(comment) else { return }
+        isPosting = true
+        error = nil
+        let id = comment.id
+        Task {
+            defer { isPosting = false }
+            do {
+                try await reviewing.submitReview(submission)
+                model.markDelivered([id])
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     static func location(_ comment: ReviewComment) -> String {

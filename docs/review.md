@@ -50,7 +50,7 @@ A review, a merge, a conversation comment and a reply to one thread each run one
 
 ### Polling
 
-Refreshes coalesce: a call during a running refresh waits for that one. The registry starts the first refresh when it makes a store. After that, the store polls every 60 seconds while some caller holds it active with `setActive(true)`. Calls to `setActive` must pair. A failed refresh sets `state` to `.failed` and keeps the last `detail`.
+Refreshes coalesce: a call during a running refresh waits for that one. The registry starts the first refresh when it makes a store. After that, the store polls every 60 seconds while some caller holds it active with `setActive(true)`, and every 10 minutes once the pull request is merged or closed. Calls to `setActive` must pair. A failed refresh sets `state` to `.failed` and keeps the last `detail`.
 
 ### Tests
 
@@ -87,6 +87,7 @@ A `ReviewSource` names a folder and a range: `.workingTree` or `.commits(base:he
 - A commit range is fixed. It never watches the folder and lists again only on `refresh()`. It reads the new side from `head`, not from disk.
 - `.commits` diffs the two commits directly. For pull request semantics, pass the merge base as `base`.
 - A second call with the same key and a different source replaces the model.
+- Every source diffs with GitHub's hunk shape: 3 lines of context, the myers algorithm, and no external diff or textconv, whatever the user's `diff.*` config says (`GitDiffEngine.hunkOptions`). A review comment counts in GitHub's hunks.
 
 ### Layouts
 
@@ -128,7 +129,15 @@ GitHub's API gives no diff Plume can expand, so the diff comes from a local clon
 
 The model's key is `pr:<owner>/<repo>#<n>`, with no commit in it. A new head replaces the model's source under the same key, so drafts carry over. When the pull request's head moves past the diff on screen, a strip offers Reload. Submit refuses until the diff is reloaded, since a review names the head commit it was written against.
 
-Each draft records the head it was written on (`ReviewComment.headOid`). On Reload, `PullRequestFilesSession` moves the drafts before it shows the new diff. `PullRequestDraftReanchoring` looks for each draft's quoted lines in the new diff, following a rename, and takes the match nearest the old line. A draft with no match, or with two equally near, is marked stale and leaves the diff. A strip lists stale drafts, and the review form lists them too, each with Copy text and Delete. Submit refuses while any stale draft remains, or while a draft is still on another head (`PullRequestFilesLogic.draftBlocker`).
+A draft's anchor is a commit, a path, a side and a line range. `ReviewComment.headOid` is the head it was written on, and `baseOid` the merge base its old-side lines count in. On Reload, `PullRequestFilesSession` moves the drafts before it shows the new diff, and `PullRequestDraftReanchoring` places each one:
+
+- Its lines follow git's diff from its commit to the new one, following renames: the head for a new-side draft, the merge base for an old-side one. An unchanged merge base leaves old-side lines where they are. A line keeps its place shifted by the changes above it. A range that a change edits, deletes or inserts into is stale.
+- The lines it lands on must still read as its quote, and must sit in one hunk of the new diff, since GitHub refuses a comment outside a hunk. Otherwise it is stale, with a reason (`ReviewComment.StaleReason`).
+- If its commit is gone from the clone, as after a force-push and a gc, it falls back to matching its quote in the new diff, nearest the old line. No match, or a tie, is stale.
+
+Drafts change only once no newer Reload has started, right before the model swaps to the new head. If the new diff can't be read, no draft moves, the older head stays on screen, and the new-commits strip shows the error, so Reload tries again.
+
+A strip lists stale drafts, and the review form lists them too. Each shows the lines it was written on, read from its own commit with three lines around them, plus the short commit and the reason. Each offers Post on Original Commit, Copy text and Delete. Post on Original Commit sends that draft alone as a `COMMENT` review whose `commitOID` is the draft's head, and GitHub shows it as outdated. If GitHub refuses the commit, as after a force-push, the error shows on the draft and the draft stays. Submit refuses while any stale draft remains, or while a draft is still on another head (`PullRequestFilesLogic.draftBlocker`).
 
 ### Threads
 
@@ -140,8 +149,8 @@ GitHub refuses a review comment on a line outside the diff's hunks with "Line co
 
 ### Submitting
 
-"Submit review…" opens a form with a summary and a choice of Comment, Approve or Request changes. The form disables the last two when the viewer can't review, as on their own pull request, and says why. Comment and Request changes need a summary or at least one draft. A draft becomes a `DraftThread` whose `line` is its last line, with `startLine` set only for a multi-line draft. Success marks the drafts delivered. The Files segment counts the unsent drafts (`Files · 2`), and the draft editor's button reads "Add to review".
+"Submit review…" opens a form with a summary and a choice of Comment, Approve or Request changes. The form disables the last two when the viewer can't review, as on their own pull request, and says why. Comment and Request changes need a summary or at least one draft. A draft becomes a `DraftThread` whose `line` is its last line, with `startLine` set only for a multi-line draft. An open editor's text goes with its draft, and Submit first saves every open editor into its draft. An editor emptied over a saved draft refuses Submit, and so does Send to agent. Success marks the drafts delivered. The Files segment counts the unsent drafts (`Files · 2`), and the draft editor's button reads "Add to review".
 
 ### Control ids
 
-`pr-files`, `pr-files-state` (`loading`, `loaded`, `no-clone` or `failed`, with the failure as its label), `pr-files-summary`, `pr-files-retry`, `pr-files-open-on-github`, `pr-hide-resolved-toggle`, `pr-new-commits-reload`, `pr-show-files` (the Overview's changed-files row), and `pr-submit-review-button`. The form registers `pr-review-form`, `pr-review-summary-field`, `pr-review-event` (labels `comment`, `approve` and `request-changes`, value `selected` on the chosen one), `pr-review-submit-confirm` (value is why submit is blocked) and `pr-review-error`. Stale drafts register `pr-stale-drafts`, and each row `pr-stale-draft`, `pr-stale-draft-copy` and `pr-stale-draft-delete`. The Overview's truncation link is `pr-timeline-truncated`. The diff's own ids (`review-diff-gutter`, `review-expand-*`, `review-comment-*`) work unchanged.
+`pr-files`, `pr-files-state` (`loading`, `loaded`, `no-clone` or `failed`, with the failure as its label), `pr-files-summary`, `pr-files-retry`, `pr-files-open-on-github`, `pr-hide-resolved-toggle`, `pr-new-commits-reload`, `pr-show-files` (the Overview's changed-files row), and `pr-submit-review-button`. The form registers `pr-review-form`, `pr-review-summary-field`, `pr-review-event` (labels `comment`, `approve` and `request-changes`, value `selected` on the chosen one), `pr-review-submit-confirm` (value is why submit is blocked) and `pr-review-error`. Stale drafts register `pr-stale-drafts`, and each row `pr-stale-draft`, `pr-stale-draft-post` (value `posting` while it sends), `pr-stale-draft-copy`, `pr-stale-draft-delete` and `pr-stale-draft-error`. A Reload that couldn't move the drafts sets `pr-new-commits-error`. The Overview's truncation link is `pr-timeline-truncated`. The diff's own ids (`review-diff-gutter`, `review-expand-*`, `review-comment-*`) work unchanged.

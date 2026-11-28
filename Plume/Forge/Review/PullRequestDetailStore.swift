@@ -125,12 +125,14 @@ final class PullRequestDetailStore: PullRequestReviewing {
         } optimistic: { detail in
             let viewer = PullRequestDetail.Actor(login: detail.viewer.login)
             var threadIDs: [String] = []
+            let isOutdated = submission.commitOID.map { $0 != detail.headRefOid } ?? false
             for draft in submission.comments {
                 let id = localID("PRRT")
                 threadIDs.append(id)
                 detail.threads.append(PullRequestDetail.ReviewThread(
-                    id: id, path: draft.path, side: draft.side, line: draft.line, startLine: draft.startLine,
-                    originalLine: draft.line, isResolved: false, isOutdated: false, isCollapsed: false,
+                    id: id, path: draft.path, side: draft.side, line: isOutdated ? nil : draft.line,
+                    startLine: isOutdated ? nil : draft.startLine,
+                    originalLine: draft.line, isResolved: false, isOutdated: isOutdated, isCollapsed: false,
                     viewerCanResolve: true, viewerCanReply: true,
                     comments: [localComment(draft.body, viewer: viewer)], diffHunk: nil,
                     originalStartLine: draft.startLine, originalCommitOid: submission.commitOID ?? detail.headRefOid
