@@ -278,4 +278,74 @@ struct GitHubGraphQLTests {
         #expect(page.variables["timelineAfter"] == .string("CURSOR"))
         #expect(!page.query.contains("reviewThreads"))
     }
+
+    @Test func eachPageQueryDeclaresOnlyTheCursorItUses() {
+        let reference = PullRequestDetailFixtures.sandbox
+        let timeline = GitHubPullRequestDetailQuery.timelinePageRequest(reference, after: "T")
+        #expect(!timeline.query.contains("$threadsAfter"))
+        #expect(timeline.variables["threadsAfter"] == nil)
+        let threads = GitHubPullRequestDetailQuery.threadsPageRequest(reference, after: "R")
+        #expect(!threads.query.contains("$timelineAfter"))
+        #expect(threads.variables["timelineAfter"] == nil)
+        #expect(threads.variables["threadsAfter"] == .string("R"))
+    }
+
+    @Test func fetchWalksASecondPageOfThreadsAndTimeline() async throws {
+        let reference = PullRequestDetailFixtures.sandbox
+        let first = try GitHubPullRequestDetailQuery.decode(PullRequestDetailFixtures.data("stack-script-test-11"), reference: reference).detail
+        let recorder = RequestRecorder()
+        let fetched = try await GitHubPullRequestDetailQuery.fetch(reference, pageSize: 2) { request in
+            await recorder.record(request)
+            return try PagedResponses.respond(to: request)
+        }
+        let requests = await recorder.requests
+        #expect(requests.count == 3)
+        #expect(requests.allSatisfy { $0.query.contains("first: 2,") })
+        #expect(requests[1].variables["timelineAfter"] == .string("TIMELINE_2"))
+        #expect(requests[2].variables["threadsAfter"] == .string("THREADS_2"))
+        #expect(fetched.detail.threads.map(\.id) == first.threads.map(\.id) + ["PRRT_page2"])
+        #expect(fetched.detail.timeline.contains { item in
+            if case .comment(let comment) = item { return comment.id == "IC_page2" }
+            return false
+        })
+    }
+}
+
+private actor RequestRecorder {
+    private(set) var requests: [GitHubGraphQLRequest] = []
+    func record(_ request: GitHubGraphQLRequest) { requests.append(request) }
+}
+
+/// The saved first page with `hasNextPage` set on both connections, then one
+/// extra node per connection on the second page.
+private enum PagedResponses {
+    static func respond(to request: GitHubGraphQLRequest) throws -> Data {
+        if request.variables["timelineAfter"].flatMap({ $0 == .null ? nil : $0 }) != nil {
+            return Data(#"""
+            {"data": {"repository": {"pullRequest": {"timelineItems": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [
+              {"__typename": "IssueComment", "id": "IC_page2", "body": "Second page", "createdAt": "2030-01-01T00:00:00Z"}
+            ]}}}}}
+            """#.utf8)
+        }
+        if request.variables["threadsAfter"].flatMap({ $0 == .null ? nil : $0 }) != nil {
+            return Data(#"""
+            {"data": {"repository": {"pullRequest": {"reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": [
+              {"id": "PRRT_page2", "path": "a.txt", "diffSide": "RIGHT", "line": 1, "comments": {"nodes": [{"id": "C_page2", "body": "x"}]}}
+            ]}}}}}
+            """#.utf8)
+        }
+        var object = try JSONSerialization.jsonObject(with: PullRequestDetailFixtures.data("stack-script-test-11")) as! [String: Any]
+        var data = object["data"] as! [String: Any]
+        var repository = data["repository"] as! [String: Any]
+        var pullRequest = repository["pullRequest"] as! [String: Any]
+        for (key, cursor) in [("timelineItems", "TIMELINE_2"), ("reviewThreads", "THREADS_2")] {
+            var connection = pullRequest[key] as! [String: Any]
+            connection["pageInfo"] = ["hasNextPage": true, "endCursor": cursor]
+            pullRequest[key] = connection
+        }
+        repository["pullRequest"] = pullRequest
+        data["repository"] = repository
+        object["data"] = data
+        return try JSONSerialization.data(withJSONObject: object)
+    }
 }

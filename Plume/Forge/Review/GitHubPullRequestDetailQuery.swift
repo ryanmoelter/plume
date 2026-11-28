@@ -17,12 +17,12 @@ nonisolated enum GitHubPullRequestDetailQuery {
         "READY_FOR_REVIEW_EVENT", "CONVERT_TO_DRAFT_EVENT",
     ]
 
-    private static var timelineConnection: String {
+    private static func timelineConnection(_ pageSize: Int) -> String {
         "timelineItems(first: \(pageSize), after: $timelineAfter, itemTypes: [\(timelineItemTypes.joined(separator: ", "))]) "
             + "{ pageInfo { hasNextPage endCursor } nodes { ...TimelineItem } }"
     }
 
-    private static var threadsConnection: String {
+    private static func threadsConnection(_ pageSize: Int) -> String {
         "reviewThreads(first: \(pageSize), after: $threadsAfter) { pageInfo { hasNextPage endCursor } nodes { ...Thread } }"
     }
 
@@ -61,11 +61,15 @@ nonisolated enum GitHubPullRequestDetailQuery {
             + "... on ConvertToDraftEvent { \(eventFields) } }"
     }
 
-    private static let header = "query($owner: String!, $name: String!, $number: Int!, $timelineAfter: String, $threadsAfter: String)"
+    /// GitHub rejects a declared variable the operation never uses, so each
+    /// query declares only the cursors it reads.
+    private static func header(_ cursors: String...) -> String {
+        "query($owner: String!, $name: String!, $number: Int!\(cursors.map { ", $\($0): String" }.joined()))"
+    }
 
-    static var detailQuery: String {
+    static func detailQuery(pageSize: Int = pageSize) -> String {
         """
-        \(header) { viewer { login } repository(owner: $owner, name: $name) { \
+        \(header("timelineAfter", "threadsAfter")) { viewer { login } repository(owner: $owner, name: $name) { \
         mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerPermission \
         pullRequest(number: $number) { id number title body url state isDraft createdAt updatedAt locked \
         author { ...Who } baseRefName headRefName baseRefOid headRefOid headRepositoryOwner { login } \
@@ -79,41 +83,44 @@ nonisolated enum GitHubPullRequestDetailQuery {
         commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename \
         ... on StatusContext { context state createdAt targetUrl } \
         ... on CheckRun { name conclusion status startedAt detailsUrl } } } } } } } \
-        \(threadsConnection) \(timelineConnection) } } } \
+        \(threadsConnection(pageSize)) \(timelineConnection(pageSize)) } } } \
         \(actorFragment) \(labelFragment) \(threadFragment) \(timelineFragment)
         """
     }
 
-    static var timelinePageQuery: String {
-        "\(header) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(timelineConnection) } } } "
+    static func timelinePageQuery(pageSize: Int = pageSize) -> String {
+        "\(header("timelineAfter")) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(timelineConnection(pageSize)) } } } "
             + "\(actorFragment) \(labelFragment) \(timelineFragment)"
     }
 
-    static var threadsPageQuery: String {
-        "\(header) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(threadsConnection) } } } "
+    static func threadsPageQuery(pageSize: Int = pageSize) -> String {
+        "\(header("threadsAfter")) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { \(threadsConnection(pageSize)) } } } "
             + "\(actorFragment) \(threadFragment)"
     }
 
-    static func variables(_ reference: PullRequestReference, timelineAfter: String? = nil, threadsAfter: String? = nil) -> [String: JSONValue] {
-        [
+    private static func variables(_ reference: PullRequestReference, cursors: [String: String?]) -> [String: JSONValue] {
+        var variables: [String: JSONValue] = [
             "owner": .string(reference.owner),
             "name": .string(reference.repo),
             "number": JSONValue(reference.number),
-            "timelineAfter": JSONValue(timelineAfter),
-            "threadsAfter": JSONValue(threadsAfter),
         ]
+        for (name, cursor) in cursors { variables[name] = JSONValue(cursor) }
+        return variables
     }
 
-    static func detailRequest(_ reference: PullRequestReference) -> GitHubGraphQLRequest {
-        GitHubGraphQLRequest(query: detailQuery, variables: variables(reference))
+    static func detailRequest(_ reference: PullRequestReference, pageSize: Int = pageSize) -> GitHubGraphQLRequest {
+        GitHubGraphQLRequest(
+            query: detailQuery(pageSize: pageSize),
+            variables: variables(reference, cursors: ["timelineAfter": nil, "threadsAfter": nil])
+        )
     }
 
-    static func timelinePageRequest(_ reference: PullRequestReference, after cursor: String) -> GitHubGraphQLRequest {
-        GitHubGraphQLRequest(query: timelinePageQuery, variables: variables(reference, timelineAfter: cursor))
+    static func timelinePageRequest(_ reference: PullRequestReference, after cursor: String, pageSize: Int = pageSize) -> GitHubGraphQLRequest {
+        GitHubGraphQLRequest(query: timelinePageQuery(pageSize: pageSize), variables: variables(reference, cursors: ["timelineAfter": cursor]))
     }
 
-    static func threadsPageRequest(_ reference: PullRequestReference, after cursor: String) -> GitHubGraphQLRequest {
-        GitHubGraphQLRequest(query: threadsPageQuery, variables: variables(reference, threadsAfter: cursor))
+    static func threadsPageRequest(_ reference: PullRequestReference, after cursor: String, pageSize: Int = pageSize) -> GitHubGraphQLRequest {
+        GitHubGraphQLRequest(query: threadsPageQuery(pageSize: pageSize), variables: variables(reference, cursors: ["threadsAfter": cursor]))
     }
 
     /// A pull request as fetched: the detail plus what writes need that the
@@ -126,8 +133,8 @@ nonisolated enum GitHubPullRequestDetailQuery {
     }
 
     @concurrent
-    static func fetch(_ reference: PullRequestReference, run: GitHubGraphQL.Runner) async throws -> Fetched {
-        let first = try await GitHubGraphQL.send(detailRequest(reference), decoding: Response.self, run: run)
+    static func fetch(_ reference: PullRequestReference, pageSize: Int = pageSize, run: GitHubGraphQL.Runner) async throws -> Fetched {
+        let first = try await GitHubGraphQL.send(detailRequest(reference, pageSize: pageSize), decoding: Response.self, run: run)
         guard var pullRequest = first.data?.repository?.pullRequest else {
             throw GitHubGraphQLError(message: "Could not resolve to a PullRequest with the number of \(reference.number).")
         }
@@ -135,7 +142,7 @@ nonisolated enum GitHubPullRequestDetailQuery {
         var timelinePage = pullRequest.timelineItems?.pageInfo
         var pages = 1
         while let cursor = timelinePage?.nextCursor, pages < maxPages {
-            let page = try await GitHubGraphQL.send(timelinePageRequest(reference, after: cursor), decoding: Response.self, run: run)
+            let page = try await GitHubGraphQL.send(timelinePageRequest(reference, after: cursor, pageSize: pageSize), decoding: Response.self, run: run)
             let connection = page.data?.repository?.pullRequest?.timelineItems
             timeline += connection?.nodes ?? []
             timelinePage = connection?.pageInfo
@@ -145,7 +152,7 @@ nonisolated enum GitHubPullRequestDetailQuery {
         var threadsPage = pullRequest.reviewThreads?.pageInfo
         pages = 1
         while let cursor = threadsPage?.nextCursor, pages < maxPages {
-            let page = try await GitHubGraphQL.send(threadsPageRequest(reference, after: cursor), decoding: Response.self, run: run)
+            let page = try await GitHubGraphQL.send(threadsPageRequest(reference, after: cursor, pageSize: pageSize), decoding: Response.self, run: run)
             let connection = page.data?.repository?.pullRequest?.reviewThreads
             threads += connection?.nodes ?? []
             threadsPage = connection?.pageInfo

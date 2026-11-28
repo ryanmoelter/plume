@@ -31,6 +31,15 @@ struct GitHubPullRequestLiveTests {
         try await saveFixture(PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 13), as: "pr-detail-plume-13")
     }
 
+    @Test func fetchesEveryPageAtASmallPageSize() async throws {
+        let run = GitHubGraphQL.ghRunner(directory: nil)
+        let paged = try await GitHubPullRequestDetailQuery.fetch(Self.sandbox, pageSize: 2, run: run)
+        let whole = try await GitHubPullRequestDetailQuery.fetch(Self.sandbox, run: run)
+        #expect(paged.detail.threads.count > 2)
+        #expect(paged.detail.threads.map(\.id) == whole.detail.threads.map(\.id))
+        #expect(paged.detail.timeline.map(\.id) == whole.detail.timeline.map(\.id))
+    }
+
     @Test func everyWriteReachesGitHub() async throws {
         let store = PullRequestDetailStore(reference: Self.sandbox, directory: nil)
         await store.refresh()

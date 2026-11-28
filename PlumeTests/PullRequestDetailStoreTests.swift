@@ -45,7 +45,7 @@ private actor Gate {
 private let ok = Data(#"{"data": {}}"#.utf8)
 
 private func isDetail(_ request: GitHubGraphQLRequest) -> Bool {
-    request.query == GitHubPullRequestDetailQuery.detailQuery
+    request.query == GitHubPullRequestDetailQuery.detailQuery()
 }
 
 @MainActor
