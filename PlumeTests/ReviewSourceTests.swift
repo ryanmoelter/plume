@@ -63,8 +63,34 @@ struct ReviewSourceTests {
 
         let gap = try #require(DiffContextExpander.gaps(of: body.hunks, newLineCount: 60).compactMap { $0 }.first)
         model.expand("a.txt", gap: gap, .all)
-        try await Self.waitUntil { model.expansions["a.txt"]?[gap.index] != nil }
-        #expect(model.contextSpans["a.txt"]?.count == gap.count)
+        #expect(model.expansions["a.txt"]?[gap.index] != nil)
+        try await Self.waitUntil { model.contextSpans["a.txt"]?.count == gap.count }
+    }
+
+    @Test func twoQuickExpandsBothCountWithTheSameStaleGap() async throws {
+        let repository = try Self.makeRepository()
+        defer { try? FileManager.default.removeItem(atPath: repository.root) }
+        let source = ReviewSource(directory: repository.root, range: .commits(base: repository.base, head: repository.head))
+        let model = ReviewModel(source: source, key: "fixed-expand", draftStore: nil)
+        model.retain()
+        defer { model.release() }
+        try await Self.waitUntil { model.phase == .loaded }
+        model.loadContent(for: "a.txt")
+        try await Self.waitUntil {
+            if case .loaded = model.contents["a.txt"] { return true }
+            return false
+        }
+        guard case .loaded(.text(let body), _) = model.contents["a.txt"] else {
+            Issue.record("expected text")
+            return
+        }
+        let gap = try #require(DiffContextExpander.gaps(of: body.hunks, newLineCount: 60).compactMap { $0 }.last)
+        #expect(gap.count > ReviewModel.expandStep)
+
+        model.expand("a.txt", gap: gap, .down)
+        model.expand("a.txt", gap: gap, .down)
+        #expect(model.expansions["a.txt"]?[gap.index]?.fromTop == min(2 * ReviewModel.expandStep, gap.count))
+        try await Self.waitUntil { model.contextSpans["a.txt"]?.count == min(2 * ReviewModel.expandStep, gap.count) }
     }
 
     @Test func theStoreHandsOutOneModelPerKeyAndReplacesItForANewSource() {

@@ -289,30 +289,36 @@ final class ReviewModel {
 
     static let expandStep = 20
 
-    /// Shows lines of `gap`, the run an expander row shows as hidden,
-    /// highlighting them off the main actor first.
+    /// Shows more of the gap at `gap.index`, counting from what is already
+    /// shown rather than from `gap`, which a quick second click can carry
+    /// stale. Highlights for the new lines arrive later, off the main actor.
     func expand(_ path: String, gap: DiffContextExpander.Gap, _ direction: ExpandDirection) {
         guard case .loaded(.text(let body), let version) = contents[path], let newLines = body.newLines,
               let original = DiffContextExpander.gaps(of: body.hunks, newLineCount: newLines.count)
               .compactMap({ $0 }).first(where: { $0.index == gap.index })
         else { return }
         var expansion = expansions[path]?[gap.index] ?? DiffContextExpander.Expansion()
-        let step = min(Self.expandStep, gap.count)
+        let firstHidden = original.new.lowerBound + expansion.fromTop
+        let endHidden = original.new.upperBound - expansion.fromBottom
+        guard firstHidden < endHidden else { return }
+        let step = min(Self.expandStep, endHidden - firstHidden)
         let revealed: Range<Int>
         switch direction {
         case .all:
             expansion.fromTop = original.count
-            revealed = gap.new
+            revealed = firstHidden ..< endHidden
         case .down:
-            expansion.fromTop = gap.new.lowerBound - original.new.lowerBound + step
-            revealed = gap.new.lowerBound ..< gap.new.lowerBound + step
+            expansion.fromTop += step
+            revealed = firstHidden ..< firstHidden + step
         case .up:
-            expansion.fromBottom = original.new.upperBound - gap.new.upperBound + step
-            revealed = gap.new.upperBound - step ..< gap.new.upperBound
+            expansion.fromBottom += step
+            revealed = endHidden - step ..< endHidden
         }
+        expansions[path, default: [:]][gap.index] = expansion
         let language = (path as NSString).pathExtension
         let known = contextSpans[path] ?? [:]
         let wanted = revealed.filter { known[$0] == nil && newLines.indices.contains($0 - 1) }
+        guard !wanted.isEmpty else { return }
         let texts = wanted.map { newLines[$0 - 1] }
         Task {
             let spans = await Task.detached(priority: .userInitiated) {
@@ -320,7 +326,6 @@ final class ReviewModel {
             }.value
             guard case .loaded(_, let current) = contents[path], current == version else { return }
             contextSpans[path, default: [:]].merge(spans) { _, new in new }
-            expansions[path, default: [:]][gap.index] = expansion
         }
     }
 
