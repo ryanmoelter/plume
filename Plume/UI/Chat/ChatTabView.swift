@@ -369,7 +369,12 @@ struct ChatTabView: View, ThemedView {
             childSessions: relations.children.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
             liveSubagents: split.live,
             completedSubagents: split.completed,
-            backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id),
+            workflows: tab.provider == .claudeCode
+                ? InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
+                : [],
+            // A run gets its own section, not a row here, though it still
+            // keeps the Mac awake through this same tracker.
+            backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id).filter { $0.kind != .workflow },
             planTitle: hasPlan ? planTitle : nil,
             folder: checkout?.projectName ?? gitDirectory.map { ($0 as NSString).lastPathComponent },
             folderRows: FolderRowsCache.shared.rows(for: tab.id),

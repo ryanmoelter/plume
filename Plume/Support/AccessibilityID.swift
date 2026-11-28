@@ -480,6 +480,7 @@ enum AccessibilityID {
     static let infoPaneResizeHandle = "info-pane-resize-handle"
     static let infoPaneSubagentsToggle = "info-pane-subagents-toggle"
     static let infoPaneCompletedToggle = "info-pane-completed-toggle"
+    static let infoPaneWorkflowsToggle = "info-pane-workflows-toggle"
     static let infoPaneBackgroundTasksToggle = "info-pane-background-tasks-toggle"
     static let infoPaneBackgroundTask = "info-pane-background-task"
     static let infoPaneSessionsToggle = "info-pane-sessions-toggle"

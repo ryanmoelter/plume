@@ -59,6 +59,7 @@ final class AppSettings {
         static let infoPaneStateRaw = "infoPaneStateRaw"
         static let infoPaneWidth = "infoPaneWidth"
         static let infoPaneSubagentsExpanded = "infoPaneSubagentsExpanded"
+        static let infoPaneWorkflowsExpanded = "infoPaneWorkflowsExpanded"
         static let infoPaneLinearExpanded = "infoPaneLinearExpanded"
         static let infoPaneBackgroundTasksExpanded = "infoPaneBackgroundTasksExpanded"
         static let infoPaneArtifactsExpanded = "infoPaneArtifactsExpanded"
@@ -245,6 +246,9 @@ final class AppSettings {
         self.infoPaneSubagentsExpanded = defaults.object(forKey: Key.infoPaneSubagentsExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneSubagentsExpanded)
+        self.infoPaneWorkflowsExpanded = defaults.object(forKey: Key.infoPaneWorkflowsExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneWorkflowsExpanded)
         self.infoPaneLinearExpanded = defaults.object(forKey: Key.infoPaneLinearExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneLinearExpanded)
@@ -759,6 +763,14 @@ final class AppSettings {
     var infoPaneSubagentsExpanded: Bool {
         didSet {
             defaults.set(infoPaneSubagentsExpanded, forKey: Key.infoPaneSubagentsExpanded)
+        }
+    }
+
+    /// Whether the info pane's Workflows section lists its runs, rather than
+    /// one status glyph per run.
+    var infoPaneWorkflowsExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneWorkflowsExpanded, forKey: Key.infoPaneWorkflowsExpanded)
         }
     }
 
