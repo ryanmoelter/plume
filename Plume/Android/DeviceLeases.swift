@@ -38,12 +38,14 @@ final class DeviceLeaseStore {
 final class DeviceLeaseCoordinator {
     static let shared = DeviceLeaseCoordinator(simulators: liveSimulatorPool())
 
-    /// Only sweeps, so the cap it carries is never read.
+    /// Only sweeps, so the cap it carries is never read. The grace is always the default: the app
+    /// shares the registry with every build, so a debug app's override would shut down simulators
+    /// another app's agents just released.
     nonisolated static func liveSimulatorPool() -> SimulatorPool {
         SimulatorPool(
             store: DeviceRegistryStore(),
             environment: LiveSimulatorEnvironment(),
-            limits: DeviceLimits(simulatorGrace: DeviceLimits.simulatorGrace(environment: ProcessInfo.processInfo.environment)),
+            limits: DeviceLimits(),
             warn: { EmulatorLog.error("simulator leases: \($0)") },
             log: { EmulatorLog.info("simulator leases: \($0)") }
         )
@@ -298,7 +300,12 @@ final class DeviceLeaseCoordinator {
     /// Also sweeps simulators, so one Plume booted shuts down on time after its grace period.
     func reapExpired() {
         mutate { registry, app, now in registry.dropExpired(app: app, now: now) }
+        // A claim mid-boot when its tab closed writes its lease after `tabForgotten` ran.
+        let forgotten = forgottenTabs.filter(isForgotten)
         onSimulators { pool, app in
+            if !forgotten.isEmpty {
+                try pool.releaseLeases { lease in lease.owner.app == app && (lease.owner.tabID.map(forgotten.contains) ?? false) }
+            }
             // The sweep runs simctl, which an idle Mac with nothing tracked never needs.
             guard pool.hasTrackedState() else { return }
             for message in try pool.sweep(onlyApp: app) { EmulatorLog.info("simulator leases: \(message)") }
@@ -335,9 +342,9 @@ final class DeviceLeaseCoordinator {
 
     /// Resumes once every operation queued so far has finished, its effects included.
     func settle() async {
-        let queue = queue
+        let (queue, simulatorQueue) = (queue, simulatorQueue)
         await withCheckedContinuation { continuation in
-            queue.async { DispatchQueue.main.async { continuation.resume() } }
+            queue.async { simulatorQueue.async { DispatchQueue.main.async { continuation.resume() } } }
         }
     }
 
