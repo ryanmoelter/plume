@@ -102,3 +102,37 @@ A gutter click drafts a comment on one line. A drag drafts on a range, and shift
 `ReviewModel.setInlineThreads(_:)` places threads from elsewhere. Each one shows after the line it ends at. A thread inside a hidden run opens enough of it to show the thread with three lines around it. The host draws a thread through `ReviewModel.threadContent`. Call `invalidateThreadHeight(_:)` when its content changes size.
 
 `ReviewCommentBar(model:sink:)` sends drafts through a `ReviewCommentSink`. A sink's `deliver` clears what it sent, with `markDelivered(_:)` or `clearComments()`.
+
+## Pull request files
+
+A pull request tab's Files mode shows the pull request's diff in the same document as a local review tab, with GitHub's threads inline and a pending review built from drafts. `PullRequestFilesView` draws it, and `PullRequestFilesSession` (one per pull request, from `PullRequestFilesRegistry`) loads it.
+
+### Finding the diff
+
+GitHub's API gives no diff Plume can expand, so the diff comes from a local clone.
+
+- `PullRequestCheckout.locateClone` tries the tab's folder first, then the task's other tabs, the task's folder, and every configured project. A folder matches when one of its remotes names the pull request's repository. The match ignores case and accepts https, `ssh://` and scp-style URLs.
+- The head is fetched into `refs/plume/pr/<n>/head` from `refs/pull/<n>/head`, with no checkout. Branches, the index and the working tree are never touched. A head or base already present skips its fetch.
+- The diff runs from the merge base of the base and head commits, as GitHub's Files tab does.
+- Every fetch has a 60-second timeout and runs with `GIT_TERMINAL_PROMPT=0` and the askpass helpers turned off, so a credential prompt fails instead of hanging. The timeout kills git but not its children, which is why the prompts must be off.
+- With no clone, the view says so and offers Open on GitHub. A failed fetch shows its message and Retry.
+
+### Drafts and a new head
+
+The model's key is `pr:<owner>/<repo>#<n>`, with no commit in it. A new head replaces the model's source under the same key, so drafts carry over. When the pull request's head moves past the diff on screen, a strip offers Reload. Submit refuses until the diff is reloaded, since a review names the head commit it was written against.
+
+### Threads
+
+Threads that are not outdated and have a line show inline through `ReviewModel.threadContent`, which draws `PullRequestThreadView` in its compact form. The row reads the thread from the live detail, so a reply or a resolution shows without rebuilding the row. Resolved threads start collapsed, and Hide resolved drops them. A thread header in the Overview opens Files at that thread: `PullRequestFilesFocus` carries the thread ID, and `ReviewModel.reveal(threadID:in:)` scrolls to it and highlights it briefly. Revealing a hidden resolved thread turns Hide resolved off first.
+
+### Diff-only drafts
+
+GitHub refuses a review comment on a line outside the diff's hunks with "Line could not be resolved". `ReviewModel.commentsStayInDiff` is on for a pull request, so a line shown only by expanding context takes no draft: it shows no `+` on hover, a click on it does nothing, and a drag stops at it.
+
+### Submitting
+
+"Submit review…" opens a form with a summary and a choice of Comment, Approve or Request changes. The form disables the last two when the viewer can't review, as on their own pull request, and says why. Comment and Request changes need a summary or at least one draft. A draft becomes a `DraftThread` whose `line` is its last line, with `startLine` set only for a multi-line draft. Success marks the drafts delivered. The Files segment counts the unsent drafts (`Files · 2`), and the draft editor's button reads "Add to review".
+
+### Control ids
+
+`pr-files`, `pr-files-state` (`loading`, `loaded`, `no-clone` or `failed`, with the failure as its label), `pr-files-summary`, `pr-files-retry`, `pr-files-open-on-github`, `pr-hide-resolved-toggle`, `pr-new-commits-reload`, `pr-show-files` (the Overview's changed-files row), and `pr-submit-review-button`. The form registers `pr-review-form`, `pr-review-summary-field`, `pr-review-event` (labels `comment`, `approve` and `request-changes`, value `selected` on the chosen one), `pr-review-submit-confirm` (value is why submit is blocked) and `pr-review-error`. The diff's own ids (`review-diff-gutter`, `review-expand-*`, `review-comment-*`) work unchanged.
