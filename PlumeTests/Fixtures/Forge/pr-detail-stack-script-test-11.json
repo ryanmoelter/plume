@@ -1,0 +1,533 @@
+{
+  "data" : {
+    "repository" : {
+      "mergeCommitAllowed" : true,
+      "pullRequest" : {
+        "additions" : 8,
+        "assignees" : {
+          "nodes" : [
+
+          ]
+        },
+        "author" : {
+          "__typename" : "User",
+          "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+          "login" : "ryanmoelter",
+          "name" : "Ryan Moelter"
+        },
+        "baseRefName" : "main",
+        "baseRefOid" : "ca4cf4a05a7aa4ded7a6ef9b99e48b7bc3ca79a2",
+        "body" : "A throwaway pull request for Plume's pull request review tab. Leave it open for UI checks.",
+        "changedFiles" : 1,
+        "commits" : {
+          "nodes" : [
+            {
+              "commit" : {
+                "statusCheckRollup" : null
+              }
+            }
+          ]
+        },
+        "createdAt" : "2026-11-28T08:46:47Z",
+        "deletions" : 0,
+        "headRefName" : "plume-review-live",
+        "headRefOid" : "0459cf0efd6104600bbad7bd5e17df791f1ff057",
+        "headRepositoryOwner" : {
+          "login" : "ryanmoelter"
+        },
+        "id" : "PR_kwDOTPs-Cc8AAAABSh3Vfw",
+        "isCrossRepository" : false,
+        "isDraft" : false,
+        "labels" : {
+          "nodes" : [
+            {
+              "color" : "d73a4a",
+              "description" : "Something isn't working",
+              "id" : "LA_kwDOTPs-Cc8AAAACqcjw4g",
+              "name" : "bug"
+            },
+            {
+              "color" : "5319e7",
+              "description" : "The review tab",
+              "id" : "LA_kwDOTPs-Cc8AAAADFkdp6w",
+              "name" : "area:review"
+            }
+          ]
+        },
+        "latestOpinionatedReviews" : {
+          "nodes" : [
+
+          ]
+        },
+        "latestReviews" : {
+          "nodes" : [
+
+          ]
+        },
+        "locked" : false,
+        "mergeable" : "MERGEABLE",
+        "mergeStateStatus" : "CLEAN",
+        "number" : 11,
+        "reviewDecision" : null,
+        "reviewRequests" : {
+          "nodes" : [
+
+          ]
+        },
+        "reviewThreads" : {
+          "nodes" : [
+            {
+              "comments" : {
+                "nodes" : [
+                  {
+                    "author" : {
+                      "__typename" : "User",
+                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                      "login" : "ryanmoelter",
+                      "name" : "Ryan Moelter"
+                    },
+                    "body" : "A single-line thread.",
+                    "createdAt" : "2026-11-28T08:48:19Z",
+                    "databaseId" : 4726263238,
+                    "diffHunk" : "@@ -0,0 +1,8 @@\n+line 1: review fixture\n+line 2: alpha\n+line 3: beta",
+                    "id" : "PRRC_kwDOTPs-Cc8AAAABGbUNxg",
+                    "isMinimized" : false,
+                    "pullRequestReview" : {
+                      "id" : "PRR_kwDOTPs-Cc8AAAABa2YqdA"
+                    },
+                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726263238",
+                    "viewerDidAuthor" : true
+                  }
+                ]
+              },
+              "diffSide" : "RIGHT",
+              "id" : "PRRT_kwDOTPs-Cc69B_0o",
+              "isCollapsed" : false,
+              "isOutdated" : false,
+              "isResolved" : false,
+              "line" : 3,
+              "originalLine" : 3,
+              "path" : "review-live.txt",
+              "startLine" : 3,
+              "viewerCanReply" : true,
+              "viewerCanResolve" : true,
+              "viewerCanUnresolve" : false
+            },
+            {
+              "comments" : {
+                "nodes" : [
+                  {
+                    "author" : {
+                      "__typename" : "User",
+                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                      "login" : "ryanmoelter",
+                      "name" : "Ryan Moelter"
+                    },
+                    "body" : "A multi-line thread over lines 5 to 7.",
+                    "createdAt" : "2026-11-28T08:48:19Z",
+                    "databaseId" : 4726263246,
+                    "diffHunk" : "@@ -0,0 +1,8 @@\n+line 1: review fixture\n+line 2: alpha\n+line 3: beta\n+line 4: gamma\n+line 5: delta\n+line 6: epsilon\n+line 7: zeta",
+                    "id" : "PRRC_kwDOTPs-Cc8AAAABGbUNzg",
+                    "isMinimized" : false,
+                    "pullRequestReview" : {
+                      "id" : "PRR_kwDOTPs-Cc8AAAABa2YqdA"
+                    },
+                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726263246",
+                    "viewerDidAuthor" : true
+                  }
+                ]
+              },
+              "diffSide" : "RIGHT",
+              "id" : "PRRT_kwDOTPs-Cc69B_0s",
+              "isCollapsed" : false,
+              "isOutdated" : false,
+              "isResolved" : false,
+              "line" : 7,
+              "originalLine" : 7,
+              "path" : "review-live.txt",
+              "startLine" : 5,
+              "viewerCanReply" : true,
+              "viewerCanResolve" : true,
+              "viewerCanUnresolve" : false
+            },
+            {
+              "comments" : {
+                "nodes" : [
+                  {
+                    "author" : {
+                      "__typename" : "User",
+                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                      "login" : "ryanmoelter",
+                      "name" : "Ryan Moelter"
+                    },
+                    "body" : "A single-line thread.",
+                    "createdAt" : "2026-11-28T08:49:11Z",
+                    "databaseId" : 4726267468,
+                    "diffHunk" : "@@ -0,0 +1,8 @@\n+line 1: review fixture\n+line 2: alpha\n+line 3: beta",
+                    "id" : "PRRC_kwDOTPs-Cc8AAAABGbUeTA",
+                    "isMinimized" : false,
+                    "pullRequestReview" : {
+                      "id" : "PRR_kwDOTPs-Cc8AAAABa2Y5XA"
+                    },
+                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726267468",
+                    "viewerDidAuthor" : true
+                  }
+                ]
+              },
+              "diffSide" : "RIGHT",
+              "id" : "PRRT_kwDOTPs-Cc69CAdX",
+              "isCollapsed" : false,
+              "isOutdated" : false,
+              "isResolved" : false,
+              "line" : 3,
+              "originalLine" : 3,
+              "path" : "review-live.txt",
+              "startLine" : 3,
+              "viewerCanReply" : true,
+              "viewerCanResolve" : true,
+              "viewerCanUnresolve" : false
+            },
+            {
+              "comments" : {
+                "nodes" : [
+                  {
+                    "author" : {
+                      "__typename" : "User",
+                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                      "login" : "ryanmoelter",
+                      "name" : "Ryan Moelter"
+                    },
+                    "body" : "A multi-line thread over lines 5 to 7.",
+                    "createdAt" : "2026-11-28T08:49:11Z",
+                    "databaseId" : 4726267472,
+                    "diffHunk" : "@@ -0,0 +1,8 @@\n+line 1: review fixture\n+line 2: alpha\n+line 3: beta\n+line 4: gamma\n+line 5: delta\n+line 6: epsilon\n+line 7: zeta",
+                    "id" : "PRRC_kwDOTPs-Cc8AAAABGbUeUA",
+                    "isMinimized" : false,
+                    "pullRequestReview" : {
+                      "id" : "PRR_kwDOTPs-Cc8AAAABa2Y5XA"
+                    },
+                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726267472",
+                    "viewerDidAuthor" : true
+                  }
+                ]
+              },
+              "diffSide" : "RIGHT",
+              "id" : "PRRT_kwDOTPs-Cc69CAdc",
+              "isCollapsed" : false,
+              "isOutdated" : false,
+              "isResolved" : false,
+              "line" : 7,
+              "originalLine" : 7,
+              "path" : "review-live.txt",
+              "startLine" : 5,
+              "viewerCanReply" : true,
+              "viewerCanResolve" : true,
+              "viewerCanUnresolve" : false
+            },
+            {
+              "comments" : {
+                "nodes" : [
+                  {
+                    "author" : {
+                      "__typename" : "User",
+                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                      "login" : "ryanmoelter",
+                      "name" : "Ryan Moelter"
+                    },
+                    "body" : "A single-line thread.",
+                    "createdAt" : "2026-11-28T08:50:18Z",
+                    "databaseId" : 4726271439,
+                    "diffHunk" : "@@ -0,0 +1,8 @@\n+line 1: review fixture\n+line 2: alpha\n+line 3: beta",
+                    "id" : "PRRC_kwDOTPs-Cc8AAAABGbUtzw",
+                    "isMinimized" : false,
+                    "pullRequestReview" : {
+                      "id" : "PRR_kwDOTPs-Cc8AAAABa2ZOgw"
+                    },
+                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726271439",
+                    "viewerDidAuthor" : true
+                  },
+                  {
+                    "author" : {
+                      "__typename" : "User",
+                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                      "login" : "ryanmoelter",
+                      "name" : "Ryan Moelter"
+                    },
+                    "body" : "A reply.",
+                    "createdAt" : "2026-11-28T08:50:21Z",
+                    "databaseId" : 4726271630,
+                    "diffHunk" : "@@ -0,0 +1,8 @@\n+line 1: review fixture\n+line 2: alpha\n+line 3: beta",
+                    "id" : "PRRC_kwDOTPs-Cc8AAAABGbUujg",
+                    "isMinimized" : false,
+                    "pullRequestReview" : {
+                      "id" : "PRR_kwDOTPs-Cc8AAAABa2ZPRw"
+                    },
+                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726271630",
+                    "viewerDidAuthor" : true
+                  }
+                ]
+              },
+              "diffSide" : "RIGHT",
+              "id" : "PRRT_kwDOTPs-Cc69CBEe",
+              "isCollapsed" : false,
+              "isOutdated" : false,
+              "isResolved" : false,
+              "line" : 3,
+              "originalLine" : 3,
+              "path" : "review-live.txt",
+              "startLine" : 3,
+              "viewerCanReply" : true,
+              "viewerCanResolve" : true,
+              "viewerCanUnresolve" : false
+            },
+            {
+              "comments" : {
+                "nodes" : [
+                  {
+                    "author" : {
+                      "__typename" : "User",
+                      "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                      "login" : "ryanmoelter",
+                      "name" : "Ryan Moelter"
+                    },
+                    "body" : "A multi-line thread over lines 5 to 7.",
+                    "createdAt" : "2026-11-28T08:50:18Z",
+                    "databaseId" : 4726271443,
+                    "diffHunk" : "@@ -0,0 +1,8 @@\n+line 1: review fixture\n+line 2: alpha\n+line 3: beta\n+line 4: gamma\n+line 5: delta\n+line 6: epsilon\n+line 7: zeta",
+                    "id" : "PRRC_kwDOTPs-Cc8AAAABGbUt0w",
+                    "isMinimized" : false,
+                    "pullRequestReview" : {
+                      "id" : "PRR_kwDOTPs-Cc8AAAABa2ZOgw"
+                    },
+                    "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#discussion_r4726271443",
+                    "viewerDidAuthor" : true
+                  }
+                ]
+              },
+              "diffSide" : "RIGHT",
+              "id" : "PRRT_kwDOTPs-Cc69CBEi",
+              "isCollapsed" : true,
+              "isOutdated" : false,
+              "isResolved" : true,
+              "line" : 7,
+              "originalLine" : 7,
+              "path" : "review-live.txt",
+              "startLine" : 5,
+              "viewerCanReply" : true,
+              "viewerCanResolve" : false,
+              "viewerCanUnresolve" : true
+            }
+          ],
+          "pageInfo" : {
+            "endCursor" : "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yOFQwODo1MDoxOFrOvQgRIg==",
+            "hasNextPage" : false
+          }
+        },
+        "state" : "OPEN",
+        "timelineItems" : {
+          "nodes" : [
+            {
+              "__typename" : "PullRequestCommit",
+              "commit" : {
+                "abbreviatedOid" : "0459cf0",
+                "author" : {
+                  "name" : "Ryan Moelter",
+                  "user" : {
+                    "__typename" : "User",
+                    "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                    "login" : "ryanmoelter",
+                    "name" : "Ryan Moelter"
+                  }
+                },
+                "committedDate" : "2026-11-28T08:46:42Z",
+                "messageHeadline" : "Add a file for review testing",
+                "oid" : "0459cf0efd6104600bbad7bd5e17df791f1ff057",
+                "statusCheckRollup" : null
+              },
+              "id" : "PURC_lADOTPs-Cc8AAAABSh3Vf9oAKDA0NTljZjBlZmQ2MTA0NjAwYmJhZDdiZDVlMTdkZjc5MWYxZmYwNTc"
+            },
+            {
+              "__typename" : "PullRequestReview",
+              "author" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "body" : "Live check: a review with two threads.",
+              "createdAt" : "2026-11-28T08:48:19Z",
+              "id" : "PRR_kwDOTPs-Cc8AAAABa2YqdA",
+              "state" : "COMMENTED",
+              "submittedAt" : "2026-11-28T08:48:18Z",
+              "viewerDidAuthor" : true
+            },
+            {
+              "__typename" : "PullRequestReview",
+              "author" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "body" : "Live check: a review with two threads.",
+              "createdAt" : "2026-11-28T08:49:11Z",
+              "id" : "PRR_kwDOTPs-Cc8AAAABa2Y5XA",
+              "state" : "COMMENTED",
+              "submittedAt" : "2026-11-28T08:49:11Z",
+              "viewerDidAuthor" : true
+            },
+            {
+              "__typename" : "PullRequestReview",
+              "author" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "body" : "Live check: a review with two threads.",
+              "createdAt" : "2026-11-28T08:50:18Z",
+              "id" : "PRR_kwDOTPs-Cc8AAAABa2ZOgw",
+              "state" : "COMMENTED",
+              "submittedAt" : "2026-11-28T08:50:18Z",
+              "viewerDidAuthor" : true
+            },
+            {
+              "__typename" : "IssueComment",
+              "author" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "body" : "Live check: a conversation comment.",
+              "createdAt" : "2026-11-28T08:50:30Z",
+              "databaseId" : 7236846087,
+              "id" : "IC_kwDOTPs-Cc8AAAABr1mCBw",
+              "isMinimized" : false,
+              "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11#issuecomment-7236846087",
+              "viewerDidAuthor" : true
+            },
+            {
+              "__typename" : "LabeledEvent",
+              "actor" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "createdAt" : "2026-11-28T08:50:33Z",
+              "id" : "LE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZYduQ",
+              "label" : {
+                "color" : "d73a4a",
+                "description" : "Something isn't working",
+                "id" : "LA_kwDOTPs-Cc8AAAACqcjw4g",
+                "name" : "bug"
+              }
+            },
+            {
+              "__typename" : "LabeledEvent",
+              "actor" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "createdAt" : "2026-11-28T08:50:33Z",
+              "id" : "LE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZYd3g",
+              "label" : {
+                "color" : "c5def5",
+                "description" : "Needs a design pass",
+                "id" : "LA_kwDOTPs-Cc8AAAADFkdprQ",
+                "name" : "needs-design"
+              }
+            },
+            {
+              "__typename" : "LabeledEvent",
+              "actor" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "createdAt" : "2026-11-28T08:50:35Z",
+              "id" : "LE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZYk7w",
+              "label" : {
+                "color" : "5319e7",
+                "description" : "The review tab",
+                "id" : "LA_kwDOTPs-Cc8AAAADFkdp6w",
+                "name" : "area:review"
+              }
+            },
+            {
+              "__typename" : "UnlabeledEvent",
+              "actor" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "createdAt" : "2026-11-28T08:50:37Z",
+              "id" : "UNLE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZYpEg",
+              "label" : {
+                "color" : "c5def5",
+                "description" : "Needs a design pass",
+                "id" : "LA_kwDOTPs-Cc8AAAADFkdprQ",
+                "name" : "needs-design"
+              }
+            },
+            {
+              "__typename" : "AssignedEvent",
+              "actor" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "assignee" : {
+                "__typename" : "User",
+                "login" : "ryanmoelter"
+              },
+              "createdAt" : "2026-11-28T08:50:41Z",
+              "id" : "AE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZY00g"
+            },
+            {
+              "__typename" : "UnassignedEvent",
+              "actor" : {
+                "__typename" : "User",
+                "avatarUrl" : "https://avatars.githubusercontent.com/u/2784211?u=b996e7880248f928d15d1f4a7bed0dec64f4a718&v=4",
+                "login" : "ryanmoelter",
+                "name" : "Ryan Moelter"
+              },
+              "assignee" : {
+                "__typename" : "User",
+                "login" : "ryanmoelter"
+              },
+              "createdAt" : "2026-11-28T08:50:44Z",
+              "id" : "UNE_lADOTPs-Cc8AAAABjRfbr88AAAAIvZY9Lw"
+            }
+          ],
+          "pageInfo" : {
+            "endCursor" : "Y3Vyc29yOnYyOpPPAAABoiFZgqABqzM3NTQwNDc4MjU1",
+            "hasNextPage" : false
+          }
+        },
+        "title" : "Review tab live check",
+        "updatedAt" : "2026-11-28T08:50:44Z",
+        "url" : "https://github.com/ryanmoelter/stack-script-test/pull/11",
+        "viewerCanAssign" : true,
+        "viewerCanClose" : true,
+        "viewerCanLabel" : true,
+        "viewerCanMergeAsAdmin" : false,
+        "viewerCanReopen" : false,
+        "viewerCanUpdate" : true,
+        "viewerDidAuthor" : true
+      },
+      "rebaseMergeAllowed" : true,
+      "squashMergeAllowed" : true,
+      "viewerPermission" : "ADMIN"
+    },
+    "viewer" : {
+      "login" : "ryanmoelter"
+    }
+  }
+}
