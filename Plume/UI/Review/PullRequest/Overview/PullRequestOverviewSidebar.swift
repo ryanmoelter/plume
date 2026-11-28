@@ -7,6 +7,7 @@ struct PullRequestOverviewSidebar: View {
     let reviewing: any PullRequestReviewing
     /// Lays the sections out in wrapping columns, for a narrow tab.
     var isCompact = false
+    var onShowFiles: () -> Void = {}
 
     var body: some View {
         if isCompact {
@@ -22,7 +23,7 @@ struct PullRequestOverviewSidebar: View {
         AssigneesSection(detail: detail, reviewing: reviewing)
         LabelsSection(detail: detail, reviewing: reviewing)
         ChecksSection(detail: detail)
-        DetailsSection(detail: detail)
+        DetailsSection(detail: detail, onShowFiles: onShowFiles)
     }
 }
 
@@ -257,6 +258,7 @@ private struct DetailsSection: View, ThemedView {
     @Environment(\.colorScheme) private var colorScheme
 
     let detail: PullRequestDetail
+    let onShowFiles: () -> Void
 
     var body: some View {
         SidebarSection(title: "Details") {
@@ -266,12 +268,18 @@ private struct DetailsSection: View, ThemedView {
                     Image(systemName: "arrow.right").emphasis(.subtle)
                     branch(detail.baseRefName)
                 }
-                HStack(spacing: 6) {
-                    Text("+\(detail.additions)").foregroundStyle(ChatRole.success(for: colorScheme))
-                    Text("−\(detail.deletions)").foregroundStyle(ChatRole.danger(for: colorScheme))
-                    Text("\(detail.changedFiles) \(detail.changedFiles == 1 ? "file" : "files")").emphasis(.secondary)
+                Button(action: onShowFiles) {
+                    HStack(spacing: 6) {
+                        Text("+\(detail.additions)").foregroundStyle(ChatRole.success(for: colorScheme))
+                        Text("−\(detail.deletions)").foregroundStyle(ChatRole.danger(for: colorScheme))
+                        Text("\(detail.changedFiles) \(detail.changedFiles == 1 ? "file" : "files")").emphasis(.secondary)
+                    }
+                    .font(typography.caption.mono)
+                    .contentShape(.rect)
                 }
-                .font(typography.caption.mono)
+                .buttonStyle(.plain)
+                .help("Show Files")
+                .plumeID(AccessibilityID.prShowFiles, invoke: onShowFiles)
                 fact("Opened", detail.createdAt)
                 fact("Updated", detail.updatedAt)
             }

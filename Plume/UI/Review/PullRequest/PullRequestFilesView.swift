@@ -1,12 +1,413 @@
+import AppKit
 import SwiftUI
 
-/// Every file a pull request changes, as one diff document.
+/// Every file a pull request changes, as one diff document read from a
+/// local clone, with the pull request's threads inline and a pending review
+/// built from drafts.
 struct PullRequestFilesView: View {
     let reviewing: any PullRequestReviewing
-    /// The task folder, which may hold a checkout of the repository.
-    let directory: String?
+    let session: PullRequestFilesSession
+    /// Folders that may hold a clone, the tab's own first.
+    let candidates: [String]
+    let tabID: UUID
+    let isFocused: Bool
 
     var body: some View {
-        ContentUnavailableView("Files", systemImage: "doc.on.doc")
+        Group {
+            switch session.phase {
+            case .loaded:
+                if let model = session.model {
+                    PullRequestFilesLoaded(
+                        reviewing: reviewing, session: session, model: model,
+                        candidates: candidates, tabID: tabID, isFocused: isFocused
+                    )
+                    .id(ObjectIdentifier(model))
+                }
+            case .idle, .loading:
+                ProgressView("Fetching \(reviewing.reference.shorthand)…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .noClone:
+                noClone
+            case .failed(let message):
+                failed(message)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            Color.clear.frame(width: 1, height: 1)
+                .plumeID(AccessibilityID.prFilesState, label: failureMessage, value: session.phase.plumeValue)
+        }
+        .plumeID(AccessibilityID.prFiles, value: session.phase.plumeValue)
+        .onAppear(perform: load)
+        .onChange(of: reviewing.detail?.headRefOid) { load() }
+    }
+
+    private var failureMessage: String? {
+        if case .failed(let message) = session.phase { return message }
+        return nil
+    }
+
+    private func load() {
+        guard let detail = reviewing.detail else { return }
+        session.load(detail, candidates: candidates)
+    }
+
+    private func retry() {
+        guard let detail = reviewing.detail else { return }
+        session.reload(detail, candidates: candidates)
+    }
+
+    private var noClone: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "externaldrive.badge.questionmark")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text("No Local Clone")
+                .font(.headline)
+            Text("This repository isn't cloned in a Plume project. Open a task in a clone of \(reviewing.reference.owner)/\(reviewing.reference.repo), or add one in Settings ▸ Projects, to read its files here.")
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            HStack {
+                Button("Open on GitHub", action: openFilesOnGitHub)
+                    .plumeID(AccessibilityID.prFilesOpenOnGitHub, invoke: openFilesOnGitHub)
+                Button("Try Again", action: retry)
+                    .plumeID(AccessibilityID.prFilesRetry, invoke: retry)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func failed(_ message: String) -> some View {
+        VStack(spacing: 10) {
+            Text("Couldn't load the files")
+                .font(.headline)
+            Text(message)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 480)
+                .textSelection(.enabled)
+            HStack {
+                Button("Retry", action: retry)
+                    .plumeID(AccessibilityID.prFilesRetry, invoke: retry)
+                Button("Open on GitHub", action: openFilesOnGitHub)
+                    .plumeID(AccessibilityID.prFilesOpenOnGitHub, invoke: openFilesOnGitHub)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func openFilesOnGitHub() {
+        if let url = URL(string: reviewing.reference.url + "/files") { NSWorkspace.shared.open(url) }
+    }
+}
+
+private struct PullRequestFilesLoaded: View, ThemedView {
+    @Environment(\.theme) var theme
+    let reviewing: any PullRequestReviewing
+    let session: PullRequestFilesSession
+    let model: ReviewModel
+    let candidates: [String]
+    let tabID: UUID
+    let isFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Divider()
+            if let detail = reviewing.detail, session.hasNewCommits(in: detail) {
+                newCommitsStrip(detail)
+            }
+            ReviewFilesBody(model: model)
+        }
+        .reviewFileNavigation(model: model, isFocused: isFocused)
+        .onAppear {
+            model.threadContent = { [reviewing, session] id in
+                AnyView(PullRequestInlineThread(id: id, reviewing: reviewing, session: session))
+            }
+            updateThreads()
+            model.retain()
+            consumePendingThread()
+        }
+        .onDisappear { model.release() }
+        .onChange(of: reviewing.detail?.threads) { updateThreads() }
+        .onChange(of: session.hidesResolved) { updateThreads() }
+        .onChange(of: PullRequestFilesFocus.shared.pendingThreadID(for: tabID)) { consumePendingThread() }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 8) {
+            ReviewFileListToggle(model: model)
+            ReviewLayoutSwitch()
+            Text(summary)
+                .font(typography.caption.font)
+                .emphasis(.secondary)
+                .lineLimit(1)
+                .plumeID(AccessibilityID.prFilesSummary, value: summary)
+            Spacer(minLength: 8)
+            hideResolvedToggle
+            ReviewCommentBar(model: model) {
+                PullRequestSubmitReviewButton(reviewing: reviewing, session: session, model: model)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private var hideResolvedToggle: some View {
+        let resolved = reviewing.detail.map { PullRequestFilesLogic.resolvedCount($0.threads) } ?? 0
+        Toggle(resolved > 0 ? "Hide resolved (\(resolved))" : "Hide resolved", isOn: Binding(
+            get: { session.hidesResolved },
+            set: { session.hidesResolved = $0 }
+        ))
+        .toggleStyle(.checkbox)
+        .controlSize(.small)
+        .font(typography.caption.font)
+        .help("Hide resolved threads in the diff")
+        .plumeID(
+            AccessibilityID.prHideResolvedToggle,
+            value: session.hidesResolved ? "on" : "off",
+            invoke: { session.hidesResolved.toggle() }
+        )
+    }
+
+    private var summary: String {
+        switch model.phase {
+        case .idle, .loading:
+            return "Loading changes…"
+        case .failed(let message):
+            return "Couldn't list changes: \(message)"
+        case .loaded:
+            let added = model.files.reduce(0) { $0 + $1.addedLines }
+            let removed = model.files.reduce(0) { $0 + $1.removedLines }
+            let files = model.files.count == 1 ? "1 file" : "\(model.files.count) files"
+            return "\(files), +\(added) −\(removed)"
+        }
+    }
+
+    private func newCommitsStrip(_ detail: PullRequestDetail) -> some View {
+        let reload = { session.reload(detail, candidates: candidates) }
+        return HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundStyle(colors.attention)
+            Text("New commits were pushed. This diff shows \(session.shownHeadOid.map { String($0.prefix(7)) } ?? "an older head").")
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Button("Reload", action: reload)
+                .buttonStyle(.borderless)
+                .plumeID(AccessibilityID.prNewCommitsReload, value: String(detail.headRefOid.prefix(7)), invoke: reload)
+        }
+        .font(.caption)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(.quaternary)
+    }
+
+    private func updateThreads() {
+        guard let detail = reviewing.detail else { return }
+        model.setInlineThreads(PullRequestFilesLogic.inlineThreads(detail.threads, hidingResolved: session.hidesResolved))
+    }
+
+    private func consumePendingThread() {
+        let focus = PullRequestFilesFocus.shared
+        guard let id = focus.pendingThreadID(for: tabID) else { return }
+        focus.setPendingThread(nil, for: tabID)
+        guard let thread = reviewing.detail?.thread(id: id) else { return }
+        guard !thread.isOutdated, thread.line != nil else {
+            model.reveal(thread.path)
+            return
+        }
+        if thread.isResolved, session.hidesResolved {
+            session.hidesResolved = false
+            updateThreads()
+        }
+        model.reveal(threadID: id, in: thread.path)
+        session.highlight(threadID: id)
+    }
+}
+
+/// A thread in the diff, read live from the detail so a reply or a
+/// resolution shows without the document rebuilding the row.
+private struct PullRequestInlineThread: View, ThemedView {
+    @Environment(\.theme) var theme
+    let id: String
+    let reviewing: any PullRequestReviewing
+    let session: PullRequestFilesSession
+
+    var body: some View {
+        if let thread = reviewing.detail?.thread(id: id) {
+            PullRequestThreadView(thread: thread, reviewing: reviewing, compact: true)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(colors.attention, lineWidth: 2)
+                        .opacity(session.highlightedThreadID == id ? 1 : 0)
+                        .animation(.easeOut(duration: 0.3), value: session.highlightedThreadID)
+                        .allowsHitTesting(false)
+                }
+                .padding(.leading, ReviewDocumentMetrics.gutterWidth)
+                .padding(.trailing, 12)
+                .padding(.vertical, 4)
+        }
+    }
+}
+
+/// Opens the form that submits every written draft as one review.
+private struct PullRequestSubmitReviewButton: View {
+    let reviewing: any PullRequestReviewing
+    let session: PullRequestFilesSession
+    let model: ReviewModel
+
+    @State private var isPresented = false
+
+    var body: some View {
+        let count = model.writtenComments.count
+        Button(count > 0 ? "Submit review (\(count))…" : "Submit review…") { isPresented = true }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+            .help(reviewing.detail?.state == .open ? "Comment, approve or request changes" : "This pull request isn't open")
+            .plumeID(AccessibilityID.prSubmitReviewButton, value: "\(count)", invoke: { isPresented = true })
+            .disabled(reviewing.detail?.state != .open)
+            .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+                PullRequestReviewForm(reviewing: reviewing, session: session, model: model, isPresented: $isPresented)
+            }
+    }
+}
+
+private struct PullRequestReviewForm: View, ThemedView {
+    @Environment(\.theme) var theme
+    @Environment(\.colorScheme) private var colorScheme
+    let reviewing: any PullRequestReviewing
+    let session: PullRequestFilesSession
+    let model: ReviewModel
+    @Binding var isPresented: Bool
+
+    @State private var summary = ""
+    @State private var event: PullRequestReviewEvent = .comment
+    @State private var isSubmitting = false
+    @State private var error: String?
+
+    private var canReview: Bool { reviewing.detail?.viewer.canReview ?? false }
+    private var isAuthor: Bool {
+        guard let detail = reviewing.detail, let author = detail.author else { return false }
+        return author.login.caseInsensitiveCompare(detail.viewer.login) == .orderedSame
+    }
+
+    private var blocker: String? {
+        if let detail = reviewing.detail, session.hasNewCommits(in: detail) {
+            return "New commits were pushed. Reload the diff before you submit."
+        }
+        return event.submitBlocker(body: summary, draftCount: model.writtenComments.count, canReview: canReview, isAuthor: isAuthor)
+    }
+
+    var body: some View {
+        let drafts = model.writtenComments.count
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Finish your review")
+                .font(.headline)
+            TextEditor(text: $summary)
+                .font(typography.body.font)
+                .frame(width: 360, height: 90)
+                .scrollContentBackground(.hidden)
+                .padding(4)
+                .background(colors.background ?? Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(colors.divider))
+                .overlay(alignment: .topLeading) {
+                    if summary.isEmpty {
+                        Text("Leave a summary (optional)")
+                            .emphasis(.subtle)
+                            .padding(.leading, 9)
+                            .padding(.top, 4)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .disabled(isSubmitting)
+                .plumeID(AccessibilityID.prReviewSummaryField, value: summary, setValue: { summary = $0 })
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(PullRequestReviewEvent.allCases, id: \.self) { choice in
+                    eventRow(choice)
+                }
+            }
+            if let error {
+                Text(error)
+                    .font(typography.caption.font)
+                    .foregroundStyle(ChatRole.danger(for: colorScheme))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 360, alignment: .leading)
+                    .plumeID(AccessibilityID.prReviewError, value: error)
+            }
+            HStack {
+                Text(drafts == 1 ? "1 comment in the diff" : "\(drafts) comments in the diff")
+                    .font(typography.caption.font)
+                    .emphasis(.secondary)
+                Spacer()
+                Button("Cancel") { isPresented = false }
+                    .disabled(isSubmitting)
+                Button(action: submit) {
+                    HStack(spacing: 4) {
+                        if isSubmitting { ProgressView().controlSize(.mini) }
+                        Text("Submit review")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help(blocker ?? "Submit as \(event.title.lowercased())")
+                .plumeID(AccessibilityID.prReviewSubmitConfirm, value: blocker ?? (isSubmitting ? "submitting" : nil), invoke: submit)
+                .disabled(blocker != nil || isSubmitting)
+            }
+        }
+        .padding(14)
+        .frame(width: 388)
+        .plumeID(AccessibilityID.prReviewForm, value: event.rawValue)
+    }
+
+    private func eventRow(_ choice: PullRequestReviewEvent) -> some View {
+        let reason = choice.unavailableReason(canReview: canReview, isAuthor: isAuthor)
+        let select = { if reason == nil { event = choice } }
+        return Button(action: select) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: event == choice ? "largecircle.fill.circle" : "circle")
+                    .foregroundStyle(event == choice ? colors.attention : .secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(choice.title)
+                        .font(typography.body.font.weight(.medium))
+                    Text(reason ?? choice.help)
+                        .font(typography.caption.font)
+                        .emphasis(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .contentShape(.rect)
+            .frame(width: 360, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .plumeID(AccessibilityID.prReviewEvent, label: choice.rawValue, value: event == choice ? "selected" : "", invoke: select)
+        .disabled(reason != nil || isSubmitting)
+    }
+
+    private func submit() {
+        guard blocker == nil, !isSubmitting else { return }
+        let written = model.writtenComments
+        let submission = PullRequestReviewSubmission(
+            event: event.submissionEvent,
+            body: summary.trimmingCharacters(in: .whitespacesAndNewlines),
+            comments: PullRequestFilesLogic.draftThreads(written)
+        )
+        isSubmitting = true
+        error = nil
+        Task {
+            defer { isSubmitting = false }
+            do {
+                try await reviewing.submitReview(submission)
+                model.markDelivered(Set(written.map(\.id)))
+                summary = ""
+                event = .comment
+                isPresented = false
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ struct PullRequestOverview: View, ThemedView {
     let reviewing: any PullRequestReviewing
     let directory: String?
     var onOpenThread: (PullRequestDetail.ReviewThread) -> Void = { _ in }
+    var onShowFiles: () -> Void = {}
 
     static let mainColumnMaxWidth: CGFloat = 760
     static let sidebarWidth: CGFloat = 240
@@ -22,11 +23,13 @@ struct PullRequestOverview: View, ThemedView {
     init(
         reviewing: any PullRequestReviewing,
         directory: String?,
-        onOpenThread: @escaping (PullRequestDetail.ReviewThread) -> Void = { _ in }
+        onOpenThread: @escaping (PullRequestDetail.ReviewThread) -> Void = { _ in },
+        onShowFiles: @escaping () -> Void = {}
     ) {
         self.reviewing = reviewing
         self.directory = directory
         self.onOpenThread = onOpenThread
+        self.onShowFiles = onShowFiles
     }
 
     var body: some View {
@@ -50,12 +53,12 @@ struct PullRequestOverview: View, ThemedView {
             HStack(alignment: .top, spacing: 24) {
                 mainColumn(detail)
                     .frame(maxWidth: Self.mainColumnMaxWidth, alignment: .leading)
-                PullRequestOverviewSidebar(detail: detail, reviewing: reviewing)
+                PullRequestOverviewSidebar(detail: detail, reviewing: reviewing, onShowFiles: onShowFiles)
                     .frame(width: Self.sidebarWidth, alignment: .leading)
             }
         } else {
             VStack(alignment: .leading, spacing: 16) {
-                PullRequestOverviewSidebar(detail: detail, reviewing: reviewing, isCompact: true)
+                PullRequestOverviewSidebar(detail: detail, reviewing: reviewing, isCompact: true, onShowFiles: onShowFiles)
                     .padding(12)
                     .pullRequestCard()
                 mainColumn(detail)

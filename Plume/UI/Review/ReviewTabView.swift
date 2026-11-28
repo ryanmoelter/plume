@@ -12,9 +12,25 @@ struct ReviewTabView: View {
         case .local:
             LocalReviewTabView(task: task, isFocused: isFocused)
         case .pullRequest(let reference):
-            PullRequestTabView(tab: tab, reference: reference, directory: task.workingDirectoryPath)
-                .id(reference)
+            PullRequestTabView(
+                tab: tab, reference: reference, directory: task.workingDirectoryPath,
+                candidates: cloneCandidates, isFocused: isFocused
+            )
+            .id(reference)
         }
+    }
+}
+
+extension ReviewTabView {
+    /// Where a pull request's clone may be: this tab's folder, the task's
+    /// other tabs', then every configured project.
+    var cloneCandidates: [String] {
+        let directories = TabDirectoryStore.shared
+        let tabs = [tab] + task.orderedTabs.filter { $0.id != tab.id }
+        let folders = tabs.compactMap { directories.directory(for: $0) } + [task.workingDirectoryPath].compactMap { $0 }
+        let projects = AppSettings.shared.projectsConfiguration.repositories.keys.sorted()
+        var seen = Set<String>()
+        return (folders + projects).filter { seen.insert($0).inserted }
     }
 }
 
@@ -56,57 +72,20 @@ private struct ReviewTabContent: View, ThemedView {
     let model: ReviewModel
     let isFocused: Bool
 
-    @FocusState private var hasKeyFocus: Bool
-
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider()
-            HStack(spacing: 0) {
-                if model.showsFileList {
-                    ReviewFileList(model: model)
-                        .frame(width: 280)
-                    Divider()
-                }
-                ReviewDiffPane(model: model)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            ReviewFilesBody(model: model)
         }
-        .focusable()
-        .focusEffectDisabled()
-        .focused($hasKeyFocus)
-        .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-            model.selectFile(offset: press.key == .upArrow ? -1 : 1)
-            return .handled
-        }
-        .onKeyPress(characters: CharacterSet(charactersIn: "jk")) { press in
-            model.selectFile(offset: press.characters == "k" ? -1 : 1)
-            return .handled
-        }
-        .onAppear {
-            model.retain()
-            if isFocused { hasKeyFocus = true }
-        }
+        .reviewFileNavigation(model: model, isFocused: isFocused)
+        .onAppear { model.retain() }
         .onDisappear { model.release() }
-        .onChange(of: isFocused) { _, focused in
-            if focused { hasKeyFocus = true }
-        }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            Button {
-                model.showsFileList.toggle()
-            } label: {
-                Image(systemName: "sidebar.left")
-            }
-            .buttonStyle(.borderless)
-            .help(model.showsFileList ? "Hide File List" : "Show File List")
-            .plumeID(
-                AccessibilityID.reviewFileListToggle,
-                value: model.showsFileList ? "shown" : "hidden",
-                invoke: { model.showsFileList.toggle() }
-            )
+            ReviewFileListToggle(model: model)
             ReviewBasePicker(model: model)
             Text(summary)
                 .font(typography.caption.font)
@@ -155,6 +134,78 @@ private struct ReviewTabContent: View, ThemedView {
     static func milliseconds(_ duration: Duration) -> String {
         let (seconds, attoseconds) = duration.components
         return "\(Int(Double(seconds) * 1000 + Double(attoseconds) / 1e15))ms"
+    }
+}
+
+/// The file list beside every file's diff, as a review tab lays them out.
+struct ReviewFilesBody: View {
+    let model: ReviewModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if model.showsFileList {
+                ReviewFileList(model: model)
+                    .frame(width: 280)
+                Divider()
+            }
+            ReviewDiffPane(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct ReviewFileListToggle: View {
+    let model: ReviewModel
+
+    var body: some View {
+        Button {
+            model.showsFileList.toggle()
+        } label: {
+            Image(systemName: "sidebar.left")
+        }
+        .buttonStyle(.borderless)
+        .help(model.showsFileList ? "Hide File List" : "Show File List")
+        .plumeID(
+            AccessibilityID.reviewFileListToggle,
+            value: model.showsFileList ? "shown" : "hidden",
+            invoke: { model.showsFileList.toggle() }
+        )
+    }
+}
+
+extension View {
+    /// Arrow keys and j/k move between files while the review has focus,
+    /// which it takes whenever its tab becomes the focused one.
+    func reviewFileNavigation(model: ReviewModel, isFocused: Bool) -> some View {
+        modifier(ReviewFileNavigation(model: model, isFocused: isFocused))
+    }
+}
+
+private struct ReviewFileNavigation: ViewModifier {
+    let model: ReviewModel
+    let isFocused: Bool
+
+    @FocusState private var hasKeyFocus: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .focused($hasKeyFocus)
+            .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                model.selectFile(offset: press.key == .upArrow ? -1 : 1)
+                return .handled
+            }
+            .onKeyPress(characters: CharacterSet(charactersIn: "jk")) { press in
+                model.selectFile(offset: press.characters == "k" ? -1 : 1)
+                return .handled
+            }
+            .onAppear {
+                if isFocused { hasKeyFocus = true }
+            }
+            .onChange(of: isFocused) { _, focused in
+                if focused { hasKeyFocus = true }
+            }
     }
 }
 

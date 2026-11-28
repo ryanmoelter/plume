@@ -7,15 +7,22 @@ struct PullRequestTabView: View {
     let tab: TaskTab
     let reference: PullRequestReference
     let directory: String?
+    /// Folders that may hold a clone for the Files view, the tab's own first.
+    let candidates: [String]
+    let isFocused: Bool
 
-    /// Fetched from the registry on appear, not in `body`, since making one
-    /// can write observable state.
+    /// Fetched from the registries on appear, not in `body`, since making
+    /// one can write observable state.
     @State private var reviewing: (any PullRequestReviewing)?
+    @State private var files: PullRequestFilesSession?
 
     var body: some View {
         Group {
-            if let reviewing {
-                PullRequestTabContent(tabID: tab.id, reviewing: reviewing, directory: directory)
+            if let reviewing, let files {
+                PullRequestTabContent(
+                    tabID: tab.id, reviewing: reviewing, files: files,
+                    directory: directory, candidates: candidates, isFocused: isFocused
+                )
             } else {
                 Color.clear
             }
@@ -26,6 +33,9 @@ struct PullRequestTabView: View {
             if reviewing == nil {
                 reviewing = PullRequestReviewRegistry.shared.reviewing(for: reference, directory: directory)
             }
+            if files == nil {
+                files = PullRequestFilesRegistry.shared.session(for: reference)
+            }
         }
     }
 }
@@ -34,7 +44,10 @@ private struct PullRequestTabContent: View {
     @Environment(\.openSettings) private var openSettings
     let tabID: UUID
     let reviewing: any PullRequestReviewing
+    let files: PullRequestFilesSession
     let directory: String?
+    let candidates: [String]
+    let isFocused: Bool
 
     private var mode: ReviewMode { ReviewModeStore.shared.mode(for: tabID) }
 
@@ -61,9 +74,9 @@ private struct PullRequestTabContent: View {
                 }
                 switch mode {
                 case .overview:
-                    PullRequestOverview(reviewing: reviewing, directory: directory, onOpenThread: openThread)
+                    PullRequestOverview(reviewing: reviewing, directory: directory, onOpenThread: openThread, onShowFiles: showFiles)
                 case .files:
-                    PullRequestFilesView(reviewing: reviewing, directory: directory)
+                    PullRequestFilesView(reviewing: reviewing, session: files, candidates: candidates, tabID: tabID, isFocused: isFocused)
                 }
             }
         } else {
@@ -89,6 +102,10 @@ private struct PullRequestTabContent: View {
         .padding(.vertical, 5)
         .background(.quaternary)
         .plumeID(AccessibilityID.prRefreshFailureStrip, value: message)
+    }
+
+    private func showFiles() {
+        ReviewModeStore.shared.setMode(.files, for: tabID)
     }
 
     private func openThread(_ thread: PullRequestDetail.ReviewThread) {
@@ -148,7 +165,7 @@ private struct PullRequestTabContent: View {
             Spacer(minLength: 8)
             Picker("Mode", selection: modeBinding) {
                 ForEach(ReviewMode.allCases, id: \.self) { mode in
-                    Text(mode.title).tag(mode)
+                    Text(title(for: mode)).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
@@ -197,6 +214,12 @@ private struct PullRequestTabContent: View {
             PullRequestGlyphImage(glyph: glyph)
                 .help(glyph.label)
         }
+    }
+
+    /// The Files segment counts the pending review's drafts.
+    private func title(for mode: ReviewMode) -> String {
+        let drafts = files.model?.writtenComments.count ?? 0
+        return mode == .files && drafts > 0 ? "\(mode.title) · \(drafts)" : mode.title
     }
 
     private var modeBinding: Binding<ReviewMode> {

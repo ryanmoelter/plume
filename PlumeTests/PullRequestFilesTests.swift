@@ -1,0 +1,268 @@
+import Foundation
+import Testing
+@testable import Plume
+
+/// Finding a pull request's clone by its remotes, and fetching its head
+/// without a checkout. Off the main actor, since every step blocks on git.
+nonisolated struct PullRequestCheckoutTests {
+    private let reference = PullRequestReference(owner: "RyanMoelter", repo: "Stack-Script-Test", number: 1)
+
+    // MARK: Remotes
+
+    @Test(arguments: [
+        "https://github.com/ryanmoelter/stack-script-test.git",
+        "https://github.com/RyanMoelter/Stack-Script-Test",
+        "https://github.com/ryanmoelter/stack-script-test/",
+        "git@github.com:ryanmoelter/stack-script-test.git",
+        "ssh://git@github.com/ryanmoelter/stack-script-test.git",
+        "https://user@github.com/ryanmoelter/stack-script-test.git",
+    ])
+    func aGitHubRemoteInAnyFormMatches(_ url: String) {
+        #expect(PullRequestCheckout.remote(url, matches: reference))
+    }
+
+    @Test(arguments: [
+        "https://github.com/ryanmoelter/stack-script-test-fork.git",
+        "https://gitlab.com/ryanmoelter/stack-script-test.git",
+        "git@github.com:someone/stack-script-test.git",
+        "/Users/me/stack-script-test",
+        "https://github.com/ryanmoelter",
+    ])
+    func anotherRepositoryDoesNotMatch(_ url: String) {
+        #expect(!PullRequestCheckout.remote(url, matches: reference))
+    }
+
+    @Test func originWinsAmongMatchingRemotes() {
+        let url = "git@github.com:ryanmoelter/stack-script-test.git"
+        #expect(PullRequestCheckout.matchingRemote(in: [("upstream", url), ("origin", url)], for: reference) == "origin")
+        #expect(PullRequestCheckout.matchingRemote(in: [("origin", "git@github.com:me/fork.git"), ("upstream", url)], for: reference) == "upstream")
+        #expect(PullRequestCheckout.matchingRemote(in: [("origin", "git@github.com:me/fork.git")], for: reference) == nil)
+    }
+
+    @Test func theFirstCandidateWithAMatchingRemoteIsTheClone() throws {
+        let plain = try Self.scratchDirectory()
+        let other = try Self.initRepository()
+        try GitRunner.run(["remote", "add", "origin", "https://github.com/someone/else.git"], in: other)
+        let clone = try Self.initRepository()
+        try GitRunner.run(["remote", "add", "origin", "https://github.com/me/fork.git"], in: clone)
+        try GitRunner.run(["remote", "add", "upstream", "git@github.com:ryanmoelter/stack-script-test.git"], in: clone)
+        defer { for path in [plain, other, clone] { try? FileManager.default.removeItem(atPath: path) } }
+
+        let found = PullRequestCheckout.locateClone(for: reference, candidates: [plain, other, clone])
+        #expect(found?.remote == "upstream")
+        #expect(found.map { RepositoryWatchScope.realPath($0.directory) } == RepositoryWatchScope.realPath(clone))
+        #expect(PullRequestCheckout.locateClone(for: reference, candidates: [plain, other]) == nil)
+    }
+
+    // MARK: Fetching
+
+    @Test func theHeadIsFetchedIntoAPlumeRefAndDiffedFromTheMergeBase() throws {
+        let fixture = try Self.makeRemoteAndClone()
+        defer { fixture.cleanUp() }
+        #expect(!PullRequestCheckout.hasCommit(fixture.head, in: fixture.clone))
+        let branchesBefore = try GitRunner.run(["for-each-ref", "--format=%(refname)", "refs/heads"], in: fixture.clone)
+
+        let source = try PullRequestCheckout.source(
+            number: 1, baseRefName: "main", baseOid: fixture.base, headOid: fixture.head,
+            in: PullRequestCheckout.Clone(directory: fixture.clone, remote: "origin")
+        )
+
+        #expect(source.range == .commits(base: fixture.mergeBase, head: fixture.head))
+        #expect(try GitRunner.run(["rev-parse", PullRequestCheckout.headRef(for: 1)], in: fixture.clone) == fixture.head)
+        #expect(try GitRunner.run(["for-each-ref", "--format=%(refname)", "refs/heads"], in: fixture.clone) == branchesBefore)
+        #expect(try GitRunner.run(["status", "--porcelain"], in: fixture.clone).isEmpty)
+    }
+
+    @Test func aHeadAlreadyPresentSkipsTheFetch() throws {
+        let fixture = try Self.makeRemoteAndClone()
+        defer { fixture.cleanUp() }
+        try GitRunner.run(["fetch", "origin", fixture.head], in: fixture.clone)
+
+        let source = try PullRequestCheckout.source(
+            number: 1, baseRefName: "main", baseOid: fixture.base, headOid: fixture.head,
+            in: PullRequestCheckout.Clone(directory: fixture.clone, remote: "origin")
+        )
+
+        #expect(source.range == .commits(base: fixture.mergeBase, head: fixture.head))
+        #expect((try? GitRunner.run(["rev-parse", "--verify", "--quiet", PullRequestCheckout.headRef(for: 1)], in: fixture.clone)) == nil)
+    }
+
+    @Test func aMissingHeadFailsReadably() throws {
+        let fixture = try Self.makeRemoteAndClone()
+        defer { fixture.cleanUp() }
+        #expect(throws: PullRequestCheckout.Failure.self) {
+            try PullRequestCheckout.source(
+                number: 2, baseRefName: "main", baseOid: fixture.base, headOid: fixture.head,
+                in: PullRequestCheckout.Clone(directory: fixture.clone, remote: "origin")
+            )
+        }
+    }
+
+    // MARK: Helpers
+
+    private static func scratchDirectory() throws -> String {
+        let path = FileManager.default.temporaryDirectory.appending(path: "plume-pr-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        return path
+    }
+
+    private static func initRepository() throws -> String {
+        let root = try scratchDirectory()
+        for arguments in [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["config", "commit.gpgsign", "false"]] {
+            try GitRunner.run(arguments, in: root)
+        }
+        return root
+    }
+
+    private static func commit(_ file: String, _ text: String, in root: String) throws -> String {
+        try text.write(toFile: "\(root)/\(file)", atomically: true, encoding: .utf8)
+        try GitRunner.run(["add", "."], in: root)
+        try GitRunner.run(["commit", "-q", "-m", file], in: root)
+        return try GitRunner.run(["rev-parse", "HEAD"], in: root)
+    }
+
+    private struct Fixture {
+        let remote: String
+        let clone: String
+        let mergeBase: String
+        let base: String
+        let head: String
+
+        func cleanUp() {
+            try? FileManager.default.removeItem(atPath: remote)
+            try? FileManager.default.removeItem(atPath: clone)
+        }
+    }
+
+    /// A remote whose `main` moved on after the pull request branched, and
+    /// whose pull request head lives only under `refs/pull/1/head`, with a
+    /// clone taken before the pull request existed.
+    private static func makeRemoteAndClone() throws -> Fixture {
+        let remote = try initRepository()
+        let mergeBase = try commit("a.txt", (1...30).map { "line \($0)" }.joined(separator: "\n") + "\n", in: remote)
+        let clone = try scratchDirectory()
+        try GitRunner.run(["clone", "-q", remote, clone])
+        try GitRunner.run(["config", "commit.gpgsign", "false"], in: clone)
+
+        try GitRunner.run(["checkout", "-q", "-b", "feature"], in: remote)
+        let head = try commit("a.txt", (1...30).map { $0 == 15 ? "line 15 changed" : "line \($0)" }.joined(separator: "\n") + "\n", in: remote)
+        try GitRunner.run(["update-ref", "refs/pull/1/head", head], in: remote)
+        try GitRunner.run(["checkout", "-q", "main"], in: remote)
+        try GitRunner.run(["branch", "-q", "-D", "feature"], in: remote)
+        let base = try commit("b.txt", "later\n", in: remote)
+        return Fixture(remote: remote, clone: clone, mergeBase: mergeBase, base: base, head: head)
+    }
+}
+
+/// The Files mode of a pull request tab: mapping threads and drafts to
+/// GitHub's shapes, the submit form's rules, and drafts that outlive a new
+/// head.
+@MainActor
+struct PullRequestFilesTests {
+    private let reference = PullRequestReference(owner: "RyanMoelter", repo: "Stack-Script-Test", number: 1)
+
+    // MARK: Threads and drafts
+
+    @Test func onlyThreadsWithALineInTheDiffShowInline() {
+        let threads = PullRequestDetail.fixture.threads
+        let inline = PullRequestFilesLogic.inlineThreads(threads, hidingResolved: false)
+        #expect(inline.map(\.id) == ["PRRT_multi", "PRRT_resolved"])
+        #expect(inline.first == ReviewInlineThread(id: "PRRT_multi", path: "Plume/UI/Review/ReviewTabView.swift", side: .new, line: 48, startLine: 44))
+        #expect(inline.last?.startLine == nil)
+        #expect(PullRequestFilesLogic.inlineThreads(threads, hidingResolved: true).map(\.id) == ["PRRT_multi"])
+    }
+
+    @Test func anOldSideThreadKeepsItsSide() {
+        var thread = PullRequestDetail.fixture.threads[0]
+        thread.side = .old
+        thread.startLine = thread.line
+        let inline = PullRequestFilesLogic.inlineThreads([thread], hidingResolved: false)
+        #expect(inline.first?.side == .old)
+        #expect(inline.first?.startLine == nil)
+    }
+
+    @Test func draftsBecomeThreadsEndingAtTheirLastLine() {
+        let single = ReviewComment(path: "a.txt", side: .new, lines: 7...7, quote: ["x"], body: "  One line  ")
+        let range = ReviewComment(path: "a.txt", side: .old, lines: 3...5, quote: ["a", "b", "c"], body: "Three")
+        let empty = ReviewComment(path: "a.txt", side: .new, lines: 9...9, quote: ["y"], body: " ")
+        #expect(PullRequestFilesLogic.draftThreads([single, range, empty]) == [
+            .init(path: "a.txt", side: .new, line: 7, startLine: nil, body: "One line"),
+            .init(path: "a.txt", side: .old, line: 5, startLine: 3, body: "Three"),
+        ])
+    }
+
+    // MARK: The submit form
+
+    @Test func aCommentNeedsASummaryOrADraft() {
+        #expect(PullRequestReviewEvent.comment.submitBlocker(body: " ", draftCount: 0, canReview: true, isAuthor: false) != nil)
+        #expect(PullRequestReviewEvent.comment.submitBlocker(body: "Looks good", draftCount: 0, canReview: false, isAuthor: true) == nil)
+        #expect(PullRequestReviewEvent.comment.submitBlocker(body: "", draftCount: 1, canReview: false, isAuthor: true) == nil)
+    }
+
+    @Test func approvingNeedsPermissionButNoBody() {
+        #expect(PullRequestReviewEvent.approve.submitBlocker(body: "", draftCount: 0, canReview: true, isAuthor: false) == nil)
+        #expect(PullRequestReviewEvent.approve.unavailableReason(canReview: false, isAuthor: true)?.contains("your own") == true)
+        #expect(PullRequestReviewEvent.approve.submitBlocker(body: "Ship it", draftCount: 0, canReview: false, isAuthor: false) != nil)
+    }
+
+    @Test func requestingChangesNeedsPermissionAndSomethingToChange() {
+        #expect(PullRequestReviewEvent.requestChanges.submitBlocker(body: "", draftCount: 0, canReview: true, isAuthor: false) != nil)
+        #expect(PullRequestReviewEvent.requestChanges.submitBlocker(body: "", draftCount: 2, canReview: true, isAuthor: false) == nil)
+        #expect(PullRequestReviewEvent.requestChanges.submitBlocker(body: "Fix it", draftCount: 0, canReview: false, isAuthor: true) != nil)
+        #expect(PullRequestReviewEvent.comment.unavailableReason(canReview: false, isAuthor: true) == nil)
+    }
+
+    // MARK: Head changes
+
+    @Test func draftsSurviveANewHead() async throws {
+        let drafts = FileManager.default.temporaryDirectory.appending(path: "plume-pr-drafts-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: drafts) }
+        let draftStore = ReviewDraftStore(directory: drafts, writeDelay: .zero)
+        let session = PullRequestFilesSession(reference: reference, store: ReviewStore(draftStore: draftStore)) { request in
+            ReviewSource(directory: "/tmp/plume-pr", range: .commits(base: "base", head: request.headOid))
+        }
+        var detail = PullRequestDetail.fixture(reference: reference)
+        detail.headRefOid = "aaaa"
+        session.load(detail, candidates: [])
+        try await Self.waitUntil { session.phase == .loaded }
+        let first = try #require(session.model)
+        #expect(first.commentsStayInDiff)
+        let id = try #require(first.addComment(path: "a.txt", lines: [DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 2)]))
+        first.setEditingText("Keep me", for: id)
+        first.saveEditing(id)
+        try await Self.waitUntil { FileManager.default.fileExists(atPath: draftStore.file(forKey: session.modelKey).path) }
+        await draftStore.flush()
+
+        detail.headRefOid = "bbbb"
+        #expect(session.hasNewCommits(in: detail))
+        session.load(detail, candidates: [])
+        #expect(session.model === first)
+
+        session.reload(detail, candidates: [])
+        try await Self.waitUntil { session.shownHeadOid == "bbbb" }
+        let second = try #require(session.model)
+        #expect(second !== first)
+        #expect(second.source.range == .commits(base: "base", head: "bbbb"))
+        try await Self.waitUntil { !second.comments.isEmpty }
+        #expect(second.comments.map(\.body) == ["Keep me"])
+        #expect(!session.hasNewCommits(in: detail))
+    }
+
+    @Test func noCloneIsItsOwnState() async throws {
+        let session = PullRequestFilesSession(reference: reference, store: ReviewStore()) { _ in nil }
+        session.load(PullRequestDetail.fixture(reference: reference), candidates: [])
+        try await Self.waitUntil { session.phase == .noClone }
+        #expect(session.phase.plumeValue == "no-clone")
+    }
+
+    // MARK: Helpers
+
+    private static func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+}

@@ -177,6 +177,25 @@ struct ReviewDocumentTests {
         ])
     }
 
+    @Test func expandedContextTakesNoDraftWhenCommentsStayInTheDiff() throws {
+        let expansions = [1: DiffContextExpander.Expansion(fromTop: 2)]
+        let segment = ReviewDocument.segment(
+            file: Self.file("a.swift"), state: Self.expandable(), collapsed: false, comments: [],
+            expansions: expansions, commentsStayInDiff: true
+        )
+        let ids = segment.rows.map(\.identity)
+        let context = try #require(ids.firstIndex(of: .line("a.swift", old: 11, new: 11, "line 11")))
+        let added = try #require(ids.firstIndex(of: .line("a.swift", old: nil, new: 10, "new 10")))
+        #expect(segment.uncommentableRows == IndexSet([context, context + 1]))
+        #expect(!segment.uncommentableRows.contains(added))
+        #expect(ReviewLineSelection.rows(from: added, to: context + 1, in: segment.rows, isBlocked: segment.uncommentableRows.contains) == added...added)
+
+        let open = ReviewDocument.segment(
+            file: Self.file("a.swift"), state: Self.expandable(), collapsed: false, comments: [], expansions: expansions
+        )
+        #expect(open.uncommentableRows.isEmpty)
+    }
+
     @Test func aFileWithoutItsNewSideKeepsPlainHunkHeaders() {
         let segment = Self.segment("a", lines: ["one"])
         #expect(!segment.rows.contains { if case .expander = $0.kind { true } else { false } })
