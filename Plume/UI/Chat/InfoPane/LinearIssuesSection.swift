@@ -22,30 +22,63 @@ struct LinearIssuesSection: View, ThemedView {
 
     let linear: InfoPaneFacts.LinearFacts?
     let actions: InfoPaneLinearActions
+    @Binding var showsPinned: Bool
+    @Binding var showsStarted: Bool
+    @Binding var showsCreated: Bool
     @Binding var showsMentioned: Bool
 
     @Environment(\.infoPaneIsOpen) private var isPaneOpen
     @State private var settings = AppSettings.shared
     @State private var showsLinkPopover = false
     @State private var isHoveringAdd = false
-    @State private var showsAllIssues = false
+    @State private var showsAllPinned = false
+    @State private var showsAllStarted = false
+    @State private var showsAllCreated = false
 
     var body: some View {
         if let linear {
             let isExpanded = settings.infoPaneLinearExpanded && !linear.isEmpty
+            let groups = InfoPaneLinearIssueGroups(main: linear.main, mentioned: linear.mentioned)
             InfoPaneBracketedSection(isExpanded: isExpanded, isDisclosable: !linear.isEmpty) {
                 header(linear, isExpanded: isExpanded)
             } rows: {
                 if isExpanded {
-                    let cap = LinearIssueCap.layout(total: linear.main.count, isExpanded: showsAllIssues)
-                    ForEach(linear.main.prefix(cap.visibleCount)) {
-                        IssueRow(issue: $0, showsBubble: $0.role == .mentioned, actions: actions)
+                    if groups.isGrouped {
+                        if !groups.pinned.isEmpty {
+                            collapsibleGroup(
+                                title: "Pinned",
+                                groups.pinned,
+                                isExpanded: $showsPinned,
+                                showsAll: $showsAllPinned,
+                                accessibilityID: AccessibilityID.infoPaneLinearPinnedToggle
+                            )
+                        }
+                        if !groups.started.isEmpty {
+                            collapsibleGroup(
+                                title: "Started",
+                                groups.started,
+                                isExpanded: $showsStarted,
+                                showsAll: $showsAllStarted,
+                                accessibilityID: AccessibilityID.infoPaneLinearStartedToggle
+                            )
+                        }
+                        if !groups.created.isEmpty {
+                            collapsibleGroup(
+                                title: "Created",
+                                groups.created,
+                                isExpanded: $showsCreated,
+                                showsAll: $showsAllCreated,
+                                accessibilityID: AccessibilityID.infoPaneLinearCreatedToggle
+                            )
+                        }
+                    } else if let only = groups.working.first {
+                        IssueRow(issue: only, showsBubble: false, actions: actions)
                     }
-                    if let title = cap.toggleTitle, let symbol = cap.toggleSymbol {
-                        capToggle(title: title, symbol: symbol)
+                    ForEach(groups.lingering) {
+                        IssueRow(issue: $0, showsBubble: true, actions: actions)
                     }
-                    if !linear.mentioned.isEmpty {
-                        mentioned(linear.mentioned)
+                    if !groups.mentioned.isEmpty {
+                        mentioned(groups.mentioned)
                     }
                 }
             }
@@ -94,9 +127,36 @@ struct LinearIssuesSection: View, ThemedView {
         }
     }
 
-    private func capToggle(title: String, symbol: String) -> some View {
+    private func collapsibleGroup(
+        title: String,
+        _ issues: [InfoPaneFacts.LinearIssueFacts],
+        isExpanded: Binding<Bool>,
+        showsAll: Binding<Bool>,
+        accessibilityID: String
+    ) -> some View {
+        let cap = LinearIssueCap.layout(total: issues.count, isExpanded: showsAll.wrappedValue)
+        return InfoPaneBracketedSection(isExpanded: isExpanded.wrappedValue, level: .nested) {
+            InfoPaneSubgroupHeader(
+                title: title,
+                count: issues.count,
+                isExpanded: isExpanded.wrappedValue,
+                accessibilityID: accessibilityID
+            ) {
+                withAnimation(InfoPaneLayout.sectionAnimation) { isExpanded.wrappedValue.toggle() }
+            }
+        } rows: {
+            if isExpanded.wrappedValue {
+                ForEach(issues.prefix(cap.visibleCount)) { IssueRow(issue: $0, showsBubble: false, actions: actions) }
+                if let toggleTitle = cap.toggleTitle, let symbol = cap.toggleSymbol {
+                    capToggle(title: toggleTitle, symbol: symbol, label: title, showsAll: showsAll)
+                }
+            }
+        }
+    }
+
+    private func capToggle(title: String, symbol: String, label: String, showsAll: Binding<Bool>) -> some View {
         Button {
-            withAnimation(InfoPaneLayout.sectionAnimation) { showsAllIssues.toggle() }
+            withAnimation(InfoPaneLayout.sectionAnimation) { showsAll.wrappedValue.toggle() }
         } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { Image(systemName: symbol) }
@@ -106,7 +166,7 @@ struct LinearIssuesSection: View, ThemedView {
             .emphasis(.subtle)
         }
         .buttonStyle(InfoPaneRowButtonStyle())
-        .plumeID(AccessibilityID.infoPaneLinearCapToggle, value: showsAllIssues ? "expanded" : "collapsed")
+        .plumeID(AccessibilityID.infoPaneLinearCapToggle, label: label, value: showsAll.wrappedValue ? "expanded" : "collapsed")
     }
 
     private func mentioned(_ issues: [InfoPaneFacts.LinearIssueFacts]) -> some View {
@@ -124,6 +184,50 @@ struct LinearIssuesSection: View, ThemedView {
                 ForEach(issues) { IssueRow(issue: $0, showsBubble: false, actions: actions) }
             }
         }
+    }
+}
+
+/// The working issues split into Pinned, Started, and Created, each its own
+/// labeled subsection; a mentioned issue still lingering among them (not yet
+/// settled) stays inline, exactly as before the split.
+struct InfoPaneLinearIssueGroups: Equatable {
+    let pinned: [InfoPaneFacts.LinearIssueFacts]
+    let started: [InfoPaneFacts.LinearIssueFacts]
+    let created: [InfoPaneFacts.LinearIssueFacts]
+    let lingering: [InfoPaneFacts.LinearIssueFacts]
+    let mentioned: [InfoPaneFacts.LinearIssueFacts]
+
+    init(main: [InfoPaneFacts.LinearIssueFacts], mentioned: [InfoPaneFacts.LinearIssueFacts]) {
+        let working = main.filter { $0.role == .working }
+        lingering = main.filter { $0.role != .working }
+        pinned = working.filter { $0.category == .pinned }
+        started = working.filter { $0.category == .started }
+        created = working.filter { $0.category == .created }
+        self.mentioned = mentioned
+    }
+
+    var working: [InfoPaneFacts.LinearIssueFacts] { pinned + started + created }
+
+    /// A lone row has no header of its own for Pinned, Started, or Created.
+    /// A lone Mentioned issue still gets a labeled section, the precedent
+    /// the pull requests section set.
+    var isGrouped: Bool {
+        let total = pinned.count + started.count + created.count + mentioned.count
+        return total > 1 || (total == 1 && mentioned.count == 1)
+    }
+}
+
+private enum LinearIssueCategory {
+    case pinned, started, created
+}
+
+private extension InfoPaneFacts.LinearIssueFacts {
+    var category: LinearIssueCategory? {
+        guard role == .working else { return nil }
+        if !sources.isDisjoint(with: [.manual, .promoted, .branch]) { return .pinned }
+        if sources.contains(.agentStarted) { return .started }
+        if createdByAgent { return .created }
+        return nil
     }
 }
 

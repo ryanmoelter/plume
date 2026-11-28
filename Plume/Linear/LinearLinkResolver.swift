@@ -14,6 +14,7 @@ nonisolated enum LinearLinkResolver {
             var subagents: [LinearSubagentRef] = []
             var touchedByMainAgent = false
             var started = false
+            var created = false
             var order = 0
         }
         var entries: [String: Entry] = [:]
@@ -41,9 +42,11 @@ nonisolated enum LinearLinkResolver {
             let identifier = item.identifier.uppercased()
             guard teamKeys.contains(LinearIdentifier.teamKey(of: identifier)) else { continue }
             let started = item.outcome != .failed && isStartRequest(item, catalogs: catalogs)
+            let created = item.outcome != .failed && item.isCreate
             update(identifier) { entry in
                 entry.sources.insert(.agent)
                 entry.started = entry.started || started
+                entry.created = entry.created || created
                 if let subagent = item.subagent {
                     if !entry.subagents.contains(subagent) { entry.subagents.append(subagent) }
                 } else {
@@ -59,13 +62,15 @@ nonisolated enum LinearLinkResolver {
 
         let linked: [LinkedLinearIssue] = entries.map { identifier, entry in
             let working = !entry.sources.contains(.unlinked)
-                && (entry.started || !entry.sources.isDisjoint(with: [.manual, .promoted, .branch, .agentStarted]))
+                && (entry.started || entry.created
+                    || !entry.sources.isDisjoint(with: [.manual, .promoted, .branch, .agentStarted]))
             return LinkedLinearIssue(
                 identifier: identifier,
                 role: working ? .working : .mentioned,
                 sources: entry.sources,
                 subagents: entry.subagents,
-                touchedByMainAgent: entry.touchedByMainAgent
+                touchedByMainAgent: entry.touchedByMainAgent,
+                createdByAgent: entry.created
             )
         }
 

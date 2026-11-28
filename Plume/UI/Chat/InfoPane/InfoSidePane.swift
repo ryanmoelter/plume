@@ -37,6 +37,9 @@ struct InfoSidePane: View, ThemedView {
     @State private var isHoverOpen = false
     @State private var isFloatingOpen = false
     @State private var showsCompletedSubagents = false
+    @State private var showsPinnedLinearIssues = true
+    @State private var showsStartedLinearIssues = true
+    @State private var showsCreatedLinearIssues = true
     @State private var showsMentionedLinearIssues = false
     @State private var showsPinnedPullRequests = true
     @State private var showsEditedPullRequests = true
@@ -166,6 +169,9 @@ struct InfoSidePane: View, ThemedView {
                 onSelectTab(id)
             },
             showsCompleted: $showsCompletedSubagents,
+            showsPinnedLinearIssues: $showsPinnedLinearIssues,
+            showsStartedLinearIssues: $showsStartedLinearIssues,
+            showsCreatedLinearIssues: $showsCreatedLinearIssues,
             showsMentionedLinearIssues: $showsMentionedLinearIssues,
             showsPinnedPullRequests: $showsPinnedPullRequests,
             showsEditedPullRequests: $showsEditedPullRequests,
