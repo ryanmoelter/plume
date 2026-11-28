@@ -98,14 +98,36 @@ nonisolated enum GitHubGraphQL {
         throw GitHubGraphQLError(message: errors.compactMap(\.message).joined(separator: "\n"))
     }
 
-    /// `gh` prints a GraphQL error as `gh: <message>` on stderr and exits 1.
+    /// GitHub's own words for a failed request. `gh` prints the response,
+    /// `errors[]` included, on stdout and a GraphQL error as `gh: <message>`
+    /// on stderr, where the login shell it runs under adds its own startup
+    /// warnings.
     static func message(for error: Error) -> String {
+        if let forge = error as? ForgeError,
+           let envelope = try? JSONDecoder().decode(ErrorEnvelope.self, from: forge.output),
+           let messages = envelope.errors?.compactMap(\.message), !messages.isEmpty {
+            return messages.joined(separator: "\n")
+        }
         let raw = (error as? ForgeError)?.message ?? (error as? GitHubGraphQLError)?.message ?? error.localizedDescription
-        return raw
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .map { line in line.hasPrefix("gh: ") ? String(line.dropFirst(4)) : String(line) }
-            .joined(separator: "\n")
+        return ghMessage(fromStandardError: raw)
     }
+
+    /// The lines `gh` wrote itself: those it prefixes, or else every line
+    /// that isn't a shell's `file:line: message` warning.
+    static func ghMessage(fromStandardError text: String) -> String {
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let prefixed = lines.compactMap { line -> String? in
+            for prefix in ["gh: ", "GraphQL: "] where line.hasPrefix(prefix) { return String(line.dropFirst(prefix.count)) }
+            return line.hasPrefix("HTTP ") ? line : nil
+        }
+        if !prefixed.isEmpty { return prefixed.joined(separator: "\n") }
+        let kept = lines.filter { $0.firstMatch(of: shellWarning) == nil }
+        return kept.isEmpty ? "gh failed with no message." : kept.joined(separator: "\n")
+    }
+
+    /// zsh's `name:line: message` and `name:command:line: message`, bash's
+    /// `name: line N: message`, and a shell naming itself.
+    nonisolated(unsafe) private static let shellWarning = /^(\S+?:(\w+:)?\d+: |\S+: line \d+: |(zsh|bash|sh): )/
 
     private struct ErrorEnvelope: Decodable {
         struct Entry: Decodable { let message: String? }

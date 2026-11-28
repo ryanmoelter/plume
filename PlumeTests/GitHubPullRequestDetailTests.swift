@@ -260,6 +260,25 @@ struct GitHubGraphQLTests {
         #expect(GitHubGraphQL.message(for: error) == "Can not approve your own pull request")
     }
 
+    private static let shellNoise = """
+    .autocomplete__key-bindings:39: terminfo[kcbt]: parameter not set
+    /Users/someone/.zshrc:bindkey:56: cannot bind to an empty key sequence
+    """
+
+    @Test func loginShellWarningsNeverReachTheMessage() {
+        let prefixed = ForgeError(message: Self.shellNoise + "\ngh: Could not resolve to a PullRequest with the number of 9999.")
+        #expect(GitHubGraphQL.message(for: prefixed) == "Could not resolve to a PullRequest with the number of 9999.")
+        let bare = ForgeError(message: Self.shellNoise + "\nerror connecting to api.github.com")
+        #expect(GitHubGraphQL.message(for: bare) == "error connecting to api.github.com")
+        #expect(GitHubGraphQL.message(for: ForgeError(message: Self.shellNoise)) == "gh failed with no message.")
+    }
+
+    @Test func theResponseOnStdoutWinsOverStderr() {
+        let output = Data(#"{"data": {"repository": {"pullRequest": null}}, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a PullRequest with the number of 9999."}]}"#.utf8)
+        let error = ForgeError(message: Self.shellNoise + "\ngh: Something else", output: output)
+        #expect(GitHubGraphQL.message(for: error) == "Could not resolve to a PullRequest with the number of 9999.")
+    }
+
     @Test func aResponseWithErrorsThrowsTheirMessages() {
         let data = Data(#"{"data": null, "errors": [{"message": "One"}, {"message": "Two"}]}"#.utf8)
         #expect(throws: GitHubGraphQLError(message: "One\nTwo")) { try GitHubGraphQL.checkErrors(in: data) }
