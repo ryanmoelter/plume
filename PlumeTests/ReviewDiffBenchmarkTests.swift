@@ -72,8 +72,9 @@ struct ReviewDiffBenchmarkTests {
         let list = try Self.time { files = try GitDiffEngine.files(in: range!) }
         let load = try Self.time { content = try GitDiffEngine.content(for: files[0], in: range!, lineCap: nil) }
         let flatten = Self.time { body = ReviewDocument.body(for: content, path: files[0].path) }
-        guard case .rows(let rows, _) = body else { throw CancellationError() }
-        Self.report("REVIEW-BENCH engine: \(files[0].changedLines) changed lines, \(rows.count) rows; resolve \(resolve)ms, list \(list)ms, load+parse \(load)ms, rows+highlight \(flatten)ms")
+        guard case .text(let text) = body else { throw CancellationError() }
+        let rows = text.hunks.reduce(0) { $0 + $1.lines.count + 1 }
+        Self.report("REVIEW-BENCH engine: \(files[0].changedLines) changed lines, \(rows) rows; resolve \(resolve)ms, list \(list)ms, load+parse \(load)ms, rows+highlight \(flatten)ms")
     }
 
     private static func settle(_ window: NSWindow) {
@@ -97,11 +98,19 @@ struct ReviewDiffBenchmarkTests {
     }
 
     @Test func nativeDocument() throws {
+        try measureDocument(layout: .unified)
+    }
+
+    @Test func nativeSplitDocument() throws {
+        try measureDocument(layout: .split)
+    }
+
+    private func measureDocument(layout: ReviewDiffLayout) throws {
         let fixture = try Self.fixture()
         defer { try? FileManager.default.removeItem(atPath: fixture.root) }
         let content = try GitDiffEngine.content(for: fixture.file, in: fixture.range, lineCap: nil)
         let state = ReviewContentState.loaded(ReviewDocument.body(for: content, path: fixture.file.path), version: 1)
-        let segment = ReviewDocument.segment(file: fixture.file, state: state, collapsed: false, comments: [])
+        let segment = ReviewDocument.segment(file: fixture.file, state: state, collapsed: false, comments: [], layout: layout)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 800),
@@ -150,9 +159,17 @@ struct ReviewDiffBenchmarkTests {
         // A save that edits one line near the middle.
         var rows = segment.rows
         let middle = rows.count / 2
-        if case .line(let line, _, let wraps) = rows[middle].kind {
-            let edited = DiffLine(kind: line.kind, text: line.text + " edited", oldNumber: line.oldNumber, newNumber: line.newNumber)
-            rows[middle] = ReviewDocumentRow(path: segment.path, kind: .line(edited, spans: [], wraps: wraps))
+        func edited(_ line: DiffLine) -> DiffLine {
+            DiffLine(kind: line.kind, text: line.text + " edited", oldNumber: line.oldNumber, newNumber: line.newNumber)
+        }
+        switch rows[middle].kind {
+        case .line(let line, _, let wraps):
+            rows[middle] = ReviewDocumentRow(path: segment.path, kind: .line(edited(line), spans: [], wraps: wraps))
+        case .splitLine(var split):
+            split.right = split.right.map(edited)
+            rows[middle] = ReviewDocumentRow(path: segment.path, kind: .splitLine(split))
+        default:
+            break
         }
         let editedSegment = ReviewDocumentSegment(path: segment.path, rows: rows, columns: segment.columns)
         clip.scroll(to: NSPoint(x: 0, y: controller.tableView.rect(ofRow: middle).minY - 200))
@@ -168,6 +185,6 @@ struct ReviewDiffBenchmarkTests {
         let sorted = steps.sorted()
         let median = sorted[sorted.count / 2]
         let p95 = sorted[Int(Double(sorted.count) * 0.95)]
-        Self.report("REVIEW-BENCH native rows=\(segment.rows.count): first paint \(mount)ms, documentHeight \(documentHeight), scroll-step median \(median)ms p95 \(p95)ms max \(sorted.last ?? 0)ms, jump-to-end \(jump)ms, one-line update \(update)ms (top moved \(clip.bounds.minY - topBefore)pt), footprint +\(memoryPainted - memoryBefore)MB after first paint, +\(memoryAfter - memoryBefore)MB after scrolling, \(controller.tableView.subviews.count) row views")
+        Self.report("REVIEW-BENCH native \(layout.rawValue) rows=\(segment.rows.count): first paint \(mount)ms, documentHeight \(documentHeight), scroll-step median \(median)ms p95 \(p95)ms max \(sorted.last ?? 0)ms, jump-to-end \(jump)ms, one-line update \(update)ms (top moved \(clip.bounds.minY - topBefore)pt), footprint +\(memoryPainted - memoryBefore)MB after first paint, +\(memoryAfter - memoryBefore)MB after scrolling, \(controller.tableView.subviews.count) row views")
     }
 }

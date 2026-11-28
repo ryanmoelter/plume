@@ -60,6 +60,8 @@ struct ReviewCommentBatchTests {
         ]))
         #expect(removed.side == .old)
         #expect(removed.endsAt(DiffLine(kind: .removed, text: "old", oldNumber: 9, newNumber: nil)))
-        #expect(!removed.endsAt(DiffLine(kind: .context, text: "x", oldNumber: 9, newNumber: 10)))
+        // A split layout's left half shows context on the old side too.
+        #expect(removed.endsAt(DiffLine(kind: .context, text: "x", oldNumber: 9, newNumber: 10)))
+        #expect(!removed.endsAt(DiffLine(kind: .added, text: "x", oldNumber: nil, newNumber: 9)))
     }
 }

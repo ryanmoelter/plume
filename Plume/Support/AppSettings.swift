@@ -70,6 +70,7 @@ final class AppSettings {
         static let notifiesOnTurnEnd = "notifiesOnTurnEnd"
         static let notifiesWhenNeeded = "notifiesWhenNeeded"
         static let keepAwakeModeRaw = "keepAwakeModeRaw"
+        static let reviewDiffLayoutRaw = "reviewDiffLayoutRaw"
         static let keepsAwakeOnBattery = "keepsAwakeOnBattery"
         static let keepAwakeBatteryCutoffPercent = "keepAwakeBatteryCutoffPercent"
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
@@ -272,6 +273,8 @@ final class AppSettings {
 
         self.keepAwakeMode = defaults.string(forKey: Key.keepAwakeModeRaw)
             .flatMap(KeepAwakeMode.init(rawValue:)) ?? .auto
+        self.reviewDiffLayout = defaults.string(forKey: Key.reviewDiffLayoutRaw)
+            .flatMap(ReviewDiffLayout.init(rawValue:)) ?? .unified
 
         // Unset reads as false: holding a Mac awake on battery drains it,
         // so it is the direction to ask for rather than inherit.
@@ -805,6 +808,13 @@ final class AppSettings {
     var keepAwakeMode: KeepAwakeMode {
         didSet {
             defaults.set(keepAwakeMode.rawValue, forKey: Key.keepAwakeModeRaw)
+        }
+    }
+
+    /// Unified or side by side, for every review's diff.
+    var reviewDiffLayout: ReviewDiffLayout {
+        didSet {
+            defaults.set(reviewDiffLayout.rawValue, forKey: Key.reviewDiffLayoutRaw)
         }
     }
 

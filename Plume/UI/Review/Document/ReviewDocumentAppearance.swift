@@ -14,6 +14,8 @@ struct ReviewDocumentAppearance: Equatable {
     var danger: NSColor
     var addedTint: NSColor
     var removedTint: NSColor
+    var addedEmphasis: NSColor
+    var removedEmphasis: NSColor
     var hunkTint: NSColor
     var selectingTint: NSColor
     var draftedTint: NSColor
@@ -37,6 +39,8 @@ struct ReviewDocumentAppearance: Equatable {
         danger = NSColor(colors.danger)
         addedTint = NSColor(colors.success.emphasized(.backgroundTint, in: colors))
         removedTint = NSColor(colors.danger.emphasized(.backgroundTint, in: colors))
+        addedEmphasis = NSColor(colors.success.opacity(0.3))
+        removedEmphasis = NSColor(colors.danger.opacity(0.3))
         hunkTint = NSColor(colors.attention.opacity(0.08))
         selectingTint = NSColor(colors.selection.opacity(0.28))
         draftedTint = NSColor(colors.selection.opacity(0.12))
@@ -84,6 +88,10 @@ struct ReviewDocumentAppearance: Equatable {
         case .removed: removedTint
         }
     }
+
+    func emphasisTint(for kind: FileDiff.LineKind) -> NSColor {
+        kind == .removed ? removedEmphasis : addedEmphasis
+    }
 }
 
 /// Sizes that follow from the font, plus the fixed gutter.
@@ -91,6 +99,7 @@ struct ReviewDocumentMetrics: Equatable {
     static let numberWidth: CGFloat = 44
     static let markerWidth: CGFloat = 16
     static let gutterWidth = (numberWidth + 4) * 2 + markerWidth
+    static let splitGutterWidth = numberWidth + 4 + markerWidth
     static let textInset: CGFloat = 8
     static let headerHeight: CGFloat = 34
     static let messageHeight: CGFloat = 44
@@ -160,16 +169,44 @@ enum ReviewDocumentText {
         context.restoreGState()
     }
 
-    /// Draws wrapped text into `rect`, in a flipped view.
-    static func draw(_ frameSetter: CTFramesetter, in rect: CGRect, context: CGContext) {
+    /// Draws wrapped text into `rect`, in a flipped view, with `emphasis`'s
+    /// UTF-16 range filled behind it.
+    static func draw(
+        _ frameSetter: CTFramesetter,
+        in rect: CGRect,
+        context: CGContext,
+        emphasis: (range: Range<Int>, color: NSColor)? = nil
+    ) {
         context.saveGState()
         context.translateBy(x: 0, y: rect.maxY)
         context.scaleBy(x: 1, y: -1)
         context.textMatrix = .identity
         let path = CGPath(rect: CGRect(x: rect.minX, y: 0, width: rect.width, height: rect.height), transform: nil)
         let frame = CTFramesetterCreateFrame(frameSetter, CFRange(location: 0, length: 0), path, nil)
+        if let emphasis, !emphasis.range.isEmpty {
+            fill(emphasis.range, color: emphasis.color, in: frame, x: rect.minX, context: context)
+        }
         CTFrameDraw(frame, context)
         context.restoreGState()
+    }
+
+    private static func fill(_ range: Range<Int>, color: NSColor, in frame: CTFrame, x: CGFloat, context: CGContext) {
+        guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else { return }
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+        context.setFillColor(color.cgColor)
+        for (line, origin) in zip(lines, origins) {
+            let lineRange = CTLineGetStringRange(line)
+            let start = max(range.lowerBound, lineRange.location)
+            let end = min(range.upperBound, lineRange.location + lineRange.length)
+            guard start < end else { continue }
+            var ascent: CGFloat = 0
+            var descent: CGFloat = 0
+            CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            let left = CTLineGetOffsetForStringIndex(line, start, nil)
+            let right = CTLineGetOffsetForStringIndex(line, end, nil)
+            context.fill(CGRect(x: x + origin.x + left, y: origin.y - descent, width: right - left, height: ascent + descent))
+        }
     }
 }
 

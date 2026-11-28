@@ -120,7 +120,8 @@ nonisolated enum GitDiffEngine {
     static func snapshot(
         in range: ResolvedDiffRange,
         countingLimit: Int = untrackedCountingLimit,
-        cache: UntrackedCountCache? = nil
+        cache: UntrackedCountCache? = nil,
+        listsPaths: Bool = true
     ) throws -> Snapshot {
         let root = range.repositoryRoot
         let diff = try GitRunner.run(
@@ -131,6 +132,10 @@ nonisolated enum GitDiffEngine {
         let parsed = GitDiffParser.rawAndNumstat(diff)
         var files = GitDiffParser.summaries(nameStatus: parsed.nameStatus, numstat: parsed.numstat)
 
+        guard listsPaths else {
+            files.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+            return Snapshot(files: files, listedPaths: [], nestedRepositories: [])
+        }
         let listing = try GitRunner.run(
             ["ls-files", "-z", "-t", "-s", "--cached", "--others", "--exclude-standard"],
             in: root,
@@ -213,6 +218,32 @@ nonisolated enum GitDiffEngine {
             )
         }
         return GitDiffParser.patch(patch)
+    }
+
+    /// The new side of `file` as lines, for context the diff left out: the
+    /// file on disk for a working-tree range, else its blob at the head
+    /// revision. Nil for a file with no new side, or a binary one.
+    static func newSideLines(for file: DiffFileSummary, in range: ResolvedDiffRange) throws -> [String]? {
+        guard file.kind != .deleted, !file.isBinary else { return nil }
+        let data: Data
+        if range.revisions.count < 2 {
+            data = try Data(contentsOf: URL(fileURLWithPath: range.repositoryRoot).appending(path: file.path), options: .mappedIfSafe)
+        } else {
+            data = try GitRunner.runData(["cat-file", "blob", "\(range.revisions[1]):\(file.path)"], in: range.repositoryRoot)
+        }
+        if data.prefix(8000).contains(0) { return nil }
+        return lines(of: String(decoding: data, as: UTF8.self))
+    }
+
+    /// Split the way the parser splits a patch, so numbers line up with it.
+    static func lines(of text: String) -> [String] {
+        var lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { raw in
+            var line = String(String.UnicodeScalarView(raw))
+            if line.hasSuffix("\r") { line.removeLast() }
+            return line
+        }
+        if lines.last == "" { lines.removeLast() }
+        return lines
     }
 
     /// The paths, relative to the root, that `.gitignore` and friends don't

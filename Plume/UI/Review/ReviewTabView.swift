@@ -113,6 +113,7 @@ private struct ReviewTabContent: View, ThemedView {
                 .emphasis(.secondary)
                 .lineLimit(1)
             Spacer()
+            ReviewLayoutSwitch()
             ReviewCommentBar(task: task, model: model)
             if let duration = model.lastListDuration {
                 Text("list \(Self.milliseconds(duration))")

@@ -580,6 +580,16 @@ enum AccessibilityID {
     static let reviewFileHeader = "review-file-header"
     static let reviewFileListToggle = "review-file-list-toggle"
     static let reviewLabOffPlaceholder = "review-lab-off-placeholder"
+    static let reviewCommentEditButton = "review-comment-edit-button"
+    static let reviewCommentDiscardButton = "review-comment-discard-button"
+    static let reviewCommentSaveButton = "review-comment-save-button"
+    static let reviewLayoutSwitch = "review-layout-switch"
+    static let reviewExpander = "review-expander"
+    static let reviewExpandUp = "review-expand-up"
+    static let reviewExpandDown = "review-expand-down"
+    static let reviewExpandAll = "review-expand-all"
+    static let reviewCopyPathButton = "review-copy-path-button"
+    static let reviewThread = "review-thread"
 
     // MARK: Pull request review
 

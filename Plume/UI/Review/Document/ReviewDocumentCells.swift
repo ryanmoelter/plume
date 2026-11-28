@@ -49,6 +49,17 @@ class ReviewDocumentCell: NSView {
 
     var appearanceValues: ReviewDocumentAppearance? { controller?.appearance }
     var metrics: ReviewDocumentMetrics? { controller?.metrics }
+
+    var row: Int? {
+        guard let table = controller?.tableView else { return nil }
+        let row = table.row(for: self)
+        return row >= 0 ? row : nil
+    }
+}
+
+@MainActor
+protocol ReviewHighlightingCell {
+    func refreshHighlight(row: Int)
 }
 
 final class ReviewCanvasView: NSView {
@@ -77,9 +88,92 @@ final class ReviewCanvasView: NSView {
     }
 }
 
+// MARK: - Gutter drawing
+
+/// One line's numbers and marker, as drawn in a gutter.
+@MainActor
+struct ReviewGutterText {
+    var old: CTLine?
+    var new: CTLine?
+    var marker: CTLine?
+
+    init(_ line: DiffLine?, showsOld: Bool = true, showsNew: Bool = true, appearance: ReviewDocumentAppearance) {
+        guard let line else { return }
+        func number(_ value: Int?) -> CTLine? {
+            value.map {
+                CTLineCreateWithAttributedString(NSAttributedString(string: String($0), attributes: [
+                    .font: appearance.font, .foregroundColor: appearance.subtle,
+                ]))
+            }
+        }
+        old = showsOld ? number(line.oldNumber) : nil
+        new = showsNew ? number(line.newNumber) : nil
+        let markerText: String? = switch line.kind {
+        case .context: nil
+        case .added: "+"
+        case .removed: "-"
+        }
+        marker = markerText.map {
+            CTLineCreateWithAttributedString(NSAttributedString(string: $0, attributes: [
+                .font: appearance.font,
+                .foregroundColor: line.kind == .added ? appearance.success : appearance.danger,
+            ]))
+        }
+    }
+
+    /// Draws the numbers in `columns` number columns from `x`, then the
+    /// marker, with the hover's `+` over the marker and a thread's bar at
+    /// the left edge.
+    func draw(
+        x: CGFloat,
+        height: CGFloat,
+        columns: [CTLine?],
+        tints: [NSColor],
+        hovered: Bool,
+        threaded: Bool,
+        appearance: ReviewDocumentAppearance,
+        metrics: ReviewDocumentMetrics,
+        in context: CGContext
+    ) {
+        let numberWidth = ReviewDocumentMetrics.numberWidth
+        let width = CGFloat(columns.count) * (numberWidth + 4) + ReviewDocumentMetrics.markerWidth
+        let gutter = CGRect(x: x, y: 0, width: width, height: height)
+        appearance.background.setFill()
+        gutter.fill()
+        for tint in tints {
+            tint.setFill()
+            gutter.fill(using: .sourceOver)
+        }
+        for (index, number) in columns.enumerated() {
+            guard let number else { continue }
+            let numberSize = CGFloat(CTLineGetTypographicBounds(number, nil, nil, nil))
+            let right = x + CGFloat(index + 1) * (numberWidth + 4) - 4
+            ReviewDocumentText.draw(number, at: CGPoint(x: right - numberSize, y: 0), baseline: metrics.baseline, in: context)
+        }
+        let markerX = x + CGFloat(columns.count) * (numberWidth + 4)
+        if hovered {
+            let side = min(metrics.lineHeight - 2, ReviewDocumentMetrics.markerWidth + 2)
+            let box = CGRect(x: markerX + (ReviewDocumentMetrics.markerWidth - side) / 2, y: (metrics.lineHeight - side) / 2, width: side, height: side)
+            appearance.attention.setFill()
+            NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3).fill()
+            ReviewDocumentSymbols.draw("plus", color: appearance.background, size: side * 0.6, in: box)
+        } else if let marker {
+            let markerSize = CGFloat(CTLineGetTypographicBounds(marker, nil, nil, nil))
+            ReviewDocumentText.draw(
+                marker, at: CGPoint(x: markerX + (ReviewDocumentMetrics.markerWidth - markerSize) / 2, y: 0),
+                baseline: metrics.baseline, in: context
+            )
+        }
+        if threaded {
+            appearance.attention.setFill()
+            CGRect(x: x, y: 0, width: 3, height: height).fill()
+        }
+    }
+}
+
 // MARK: - Lines
 
-final class ReviewLineCell: ReviewDocumentCell {
+final class ReviewLineCell: ReviewDocumentCell, ReviewHighlightingCell {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-line")
 
     let gutter = ReviewGutterView()
@@ -87,9 +181,7 @@ final class ReviewLineCell: ReviewDocumentCell {
     private var text: CTLine?
     private var textWidth: CGFloat = 0
     private var wrappedText: CTFramesetter?
-    private var oldNumber: CTLine?
-    private var newNumber: CTLine?
-    private var marker: CTLine?
+    private var gutterText: ReviewGutterText?
     private var drawnHighlight: ReviewLineHighlight?
 
     init() {
@@ -115,27 +207,8 @@ final class ReviewLineCell: ReviewDocumentCell {
             textWidth = CGFloat(CTLineGetTypographicBounds(text, nil, nil, nil))
             wrappedText = nil
         }
-        func number(_ value: Int?) -> CTLine? {
-            value.map {
-                CTLineCreateWithAttributedString(NSAttributedString(string: String($0), attributes: [
-                    .font: appearance.font, .foregroundColor: appearance.subtle,
-                ]))
-            }
-        }
-        oldNumber = number(line.oldNumber)
-        newNumber = number(line.newNumber)
-        let markerText: String? = switch line.kind {
-        case .context: nil
-        case .added: "+"
-        case .removed: "-"
-        }
-        marker = markerText.map {
-            CTLineCreateWithAttributedString(NSAttributedString(string: $0, attributes: [
-                .font: appearance.font,
-                .foregroundColor: line.kind == .added ? appearance.success : appearance.danger,
-            ]))
-        }
-        gutter.configure(path: path, line: line, controller: controller)
+        gutterText = ReviewGutterText(line, appearance: appearance)
+        gutter.configure(path: path, line: line, side: nil, controller: controller)
         redraw()
     }
 
@@ -146,7 +219,8 @@ final class ReviewLineCell: ReviewDocumentCell {
 
     override func drawContent(_ rect: CGRect, in context: CGContext) {
         guard let line, let controller, let appearance = appearanceValues, let metrics else { return }
-        let highlight = controller.highlight(ofRow: controller.tableView.row(for: self))
+        let row = row ?? -1
+        let highlight = controller.highlight(ofRow: row)
         drawnHighlight = highlight
         let tints = [appearance.tint(for: line.kind), highlight.map { appearance.tint(for: $0) }].compactMap { $0 }
         for tint in tints {
@@ -166,29 +240,126 @@ final class ReviewLineCell: ReviewDocumentCell {
                 )
             }
         }
-        drawGutter(tints: tints, appearance: appearance, metrics: metrics, in: context)
+        gutterText?.draw(
+            x: pinX, height: bounds.height, columns: [gutterText?.old, gutterText?.new], tints: tints,
+            hovered: controller.isHovered(row: row, side: nil), threaded: !controller.threadSides(ofRow: row).isEmpty,
+            appearance: appearance, metrics: metrics, in: context
+        )
+    }
+}
+
+/// Both sides of a line pair, each half with its own gutter, tint and
+/// wrapped text. An empty half is hatched.
+final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-split-line")
+
+    private let leftGutter = ReviewGutterView()
+    private let rightGutter = ReviewGutterView()
+    private var split = ReviewSplitLine()
+    private var leftText: CTFramesetter?
+    private var rightText: CTFramesetter?
+    private var leftGutterText: ReviewGutterText?
+    private var rightGutterText: ReviewGutterText?
+    private var drawnHighlight: ReviewLineHighlight?
+
+    init() {
+        super.init(identifier: Self.reuseIdentifier, draws: true)
+        addSubview(leftGutter)
+        addSubview(rightGutter)
     }
 
-    private func drawGutter(tints: [NSColor], appearance: ReviewDocumentAppearance, metrics: ReviewDocumentMetrics, in context: CGContext) {
-        let gutter = CGRect(x: pinX, y: 0, width: ReviewDocumentMetrics.gutterWidth, height: bounds.height)
-        appearance.background.setFill()
-        gutter.fill()
-        for tint in tints {
-            tint.setFill()
-            gutter.fill(using: .sourceOver)
+    func refreshHighlight(row: Int) {
+        if controller?.highlight(ofRow: row) != drawnHighlight { redraw() }
+    }
+
+    func configure(path: String, split: ReviewSplitLine, controller: ReviewDocumentController) {
+        self.controller = controller
+        self.split = split
+        let appearance = controller.appearance
+        let metrics = controller.metrics
+        leftText = split.left.map {
+            CTFramesetterCreateWithAttributedString(ReviewDocumentText.attributed($0.text, spans: split.leftSpans, appearance: appearance, metrics: metrics))
         }
-        let numberWidth = ReviewDocumentMetrics.numberWidth
-        for (index, number) in [oldNumber, newNumber].enumerated() {
-            guard let number else { continue }
-            let width = CGFloat(CTLineGetTypographicBounds(number, nil, nil, nil))
-            let right = pinX + CGFloat(index + 1) * (numberWidth + 4) - 4
-            ReviewDocumentText.draw(number, at: CGPoint(x: right - width, y: 0), baseline: metrics.baseline, in: context)
+        rightText = split.right.map {
+            CTFramesetterCreateWithAttributedString(ReviewDocumentText.attributed($0.text, spans: split.rightSpans, appearance: appearance, metrics: metrics))
         }
-        if let marker {
-            let width = CGFloat(CTLineGetTypographicBounds(marker, nil, nil, nil))
-            let x = pinX + (numberWidth + 4) * 2 + (ReviewDocumentMetrics.markerWidth - width) / 2
-            ReviewDocumentText.draw(marker, at: CGPoint(x: x, y: 0), baseline: metrics.baseline, in: context)
+        leftGutterText = ReviewGutterText(split.left, showsNew: false, appearance: appearance)
+        rightGutterText = ReviewGutterText(split.right, showsOld: false, appearance: appearance)
+        leftGutter.isHidden = split.left == nil
+        rightGutter.isHidden = split.right == nil
+        if let left = split.left { leftGutter.configure(path: path, line: left, side: .old, controller: controller) }
+        if let right = split.right { rightGutter.configure(path: path, line: right, side: .new, controller: controller) }
+        redraw()
+    }
+
+    private var half: CGFloat { floor(pinWidth / 2) }
+
+    override func layout() {
+        super.layout()
+        let width = ReviewDocumentMetrics.splitGutterWidth
+        leftGutter.frame = NSRect(x: pinX, y: 0, width: width, height: bounds.height)
+        rightGutter.frame = NSRect(x: pinX + half, y: 0, width: width, height: bounds.height)
+    }
+
+    override func drawContent(_ rect: CGRect, in context: CGContext) {
+        guard let controller, let appearance = appearanceValues, let metrics else { return }
+        let row = row ?? -1
+        let highlight = controller.highlight(ofRow: row)
+        drawnHighlight = highlight
+        let threads = controller.threadSides(ofRow: row)
+        let sides: [(DiffSide, DiffLine?, CTFramesetter?, ReviewGutterText?, Range<Int>?, CGFloat, CGFloat)] = [
+            (.old, split.left, leftText, leftGutterText, split.leftEmphasis, pinX, half),
+            (.new, split.right, rightText, rightGutterText, split.rightEmphasis, pinX + half, pinWidth - half),
+        ]
+        for (side, line, text, gutterText, emphasis, x, width) in sides {
+            let area = CGRect(x: x, y: 0, width: width, height: bounds.height)
+            guard let line else {
+                drawEmpty(area, appearance: appearance, in: context)
+                continue
+            }
+            let selecting = highlight == .selecting && controller.selectingSide == side
+            let sideHighlight: ReviewLineHighlight? = selecting ? .selecting : highlight == .drafted ? .drafted : nil
+            let tints = [appearance.tint(for: line.kind), sideHighlight.map { appearance.tint(for: $0) }].compactMap { $0 }
+            for tint in tints {
+                tint.setFill()
+                area.fill(using: .sourceOver)
+            }
+            let codeX = x + ReviewDocumentMetrics.splitGutterWidth + ReviewDocumentMetrics.textInset
+            if let text {
+                ReviewDocumentText.draw(
+                    text, in: CGRect(x: codeX, y: 1, width: max(area.maxX - codeX - 8, 1), height: bounds.height - 2),
+                    context: context,
+                    emphasis: emphasis.map { ($0, appearance.emphasisTint(for: line.kind)) }
+                )
+            }
+            let number = side == .old ? gutterText?.old : gutterText?.new
+            gutterText?.draw(
+                x: x, height: bounds.height, columns: [number], tints: tints,
+                hovered: controller.isHovered(row: row, side: side), threaded: threads.contains(side),
+                appearance: appearance, metrics: metrics, in: context
+            )
         }
+        appearance.divider.setFill()
+        CGRect(x: pinX + half, y: 0, width: 1, height: bounds.height).fill(using: .sourceOver)
+    }
+
+    private func drawEmpty(_ area: CGRect, appearance: ReviewDocumentAppearance, in context: CGContext) {
+        appearance.headerTint.setFill()
+        area.fill(using: .sourceOver)
+        context.saveGState()
+        context.clip(to: area)
+        context.setStrokeColor(appearance.divider.withAlphaComponent(0.5).cgColor)
+        context.setLineWidth(1)
+        let spacing: CGFloat = 6
+        let startOffset = area.minX - area.height - (area.minX.truncatingRemainder(dividingBy: spacing))
+        var x = startOffset
+        while x < area.maxX {
+            context.move(to: CGPoint(x: x, y: area.maxY))
+            context.addLine(to: CGPoint(x: x + area.height, y: area.minY))
+            x += spacing
+        }
+        context.strokePath()
+        context.restoreGState()
     }
 }
 
@@ -198,6 +369,7 @@ final class ReviewLineCell: ReviewDocumentCell {
 /// views, since this view's row can scroll away and be reused mid-drag.
 final class ReviewGutterView: NSView {
     private weak var controller: ReviewDocumentController?
+    private var side: DiffSide?
     private lazy var registration = AppKitControlRegistration(view: self)
 
     override var isFlipped: Bool { true }
@@ -210,12 +382,15 @@ final class ReviewGutterView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
-    func configure(path: String, line: DiffLine, controller: ReviewDocumentController) {
+    /// `side` is set in the split layout, where each half has a gutter.
+    func configure(path: String, line: DiffLine, side: DiffSide?, controller: ReviewDocumentController) {
         self.controller = controller
-        let label = "\(path):\(line.oldNumber.map(String.init) ?? "-"):\(line.newNumber.map(String.init) ?? "-")"
+        self.side = side
+        var label = "\(path):\(line.oldNumber.map(String.init) ?? "-"):\(line.newNumber.map(String.init) ?? "-")"
+        if let side { label += ":\(side.rawValue)" }
         registration.set(id: AccessibilityID.reviewDiffGutter, label: label) { [weak self] in
             guard let self, let row = self.row else { return }
-            self.controller?.gutter.click(row: row, extending: false)
+            self.controller?.gutter.click(row: row, side: self.side, extending: false)
         }
     }
 
@@ -236,7 +411,7 @@ final class ReviewGutterView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard let row else { return }
-        controller?.gutter.mouseDown(row: row, event: event)
+        controller?.gutter.mouseDown(row: row, side: side, event: event)
     }
 }
 
@@ -268,35 +443,190 @@ final class ReviewHunkCell: ReviewDocumentCell {
     }
 }
 
+/// A run of hidden lines: the hunk header below it, if any, how many lines
+/// it hides, and buttons in the gutter that show more of it.
+final class ReviewExpanderCell: ReviewDocumentCell {
+    static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-expander")
+
+    private var path = ""
+    private var gap: ReviewGapRow?
+    private var text: CTLine?
+    private let up = ReviewExpanderCell.button("arrow.up.to.line.compact", help: "Show \(ReviewModel.expandStep) more lines")
+    private let down = ReviewExpanderCell.button("arrow.down.to.line.compact", help: "Show \(ReviewModel.expandStep) more lines")
+    private let all = ReviewExpanderCell.button("arrow.up.and.down", help: "Show all hidden lines")
+    private lazy var registration = AppKitControlRegistration(view: self)
+    private lazy var upRegistration = AppKitControlRegistration(view: up)
+    private lazy var downRegistration = AppKitControlRegistration(view: down)
+    private lazy var allRegistration = AppKitControlRegistration(view: all)
+
+    init() {
+        super.init(identifier: Self.reuseIdentifier, draws: true)
+        for button in [up, down, all] {
+            button.target = self
+            addSubview(button)
+        }
+        up.action = #selector(expandUp)
+        down.action = #selector(expandDown)
+        all.action = #selector(expandAll)
+    }
+
+    private static func button(_ symbol: String, help: String) -> NSButton {
+        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: help) ?? NSImage(), target: nil, action: nil)
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.toolTip = help
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        return button
+    }
+
+    /// Which buttons a gap shows: one that shows everything when the gap is
+    /// no longer than a step, else a step toward each hunk beside it.
+    static func directions(for gap: ReviewGapRow) -> [ReviewModel.ExpandDirection] {
+        if gap.gap.count <= ReviewModel.expandStep { return [.all] }
+        if gap.isTop { return [.up, .all] }
+        if gap.isBottom { return [.down, .all] }
+        return [.down, .up, .all]
+    }
+
+    func configure(path: String, gap: ReviewGapRow, controller: ReviewDocumentController) {
+        self.controller = controller
+        self.path = path
+        self.gap = gap
+        let appearance = controller.appearance
+        let hidden = gap.gap.count == 1 ? "1 hidden line" : "\(gap.gap.count) hidden lines"
+        let string = NSMutableAttributedString()
+        if let header = gap.header {
+            string.append(NSAttributedString(string: header + "  ", attributes: [.font: appearance.font, .foregroundColor: appearance.attention]))
+        }
+        string.append(NSAttributedString(string: hidden, attributes: [.font: appearance.font, .foregroundColor: appearance.subtle]))
+        text = CTLineCreateWithAttributedString(string)
+        let directions = Self.directions(for: gap)
+        up.isHidden = !directions.contains(.up)
+        down.isHidden = !directions.contains(.down)
+        all.isHidden = !directions.contains(.all)
+        for button in [up, down, all] { button.contentTintColor = appearance.subtle }
+        let label = "\(path):\(gap.gap.new.lowerBound)-\(gap.gap.new.upperBound - 1)"
+        registration.set(id: AccessibilityID.reviewExpander, label: label, value: "\(gap.gap.count)", invoke: nil)
+        for (button, registration, direction, id) in [
+            (up, upRegistration, ReviewModel.ExpandDirection.up, AccessibilityID.reviewExpandUp),
+            (down, downRegistration, .down, AccessibilityID.reviewExpandDown),
+            (all, allRegistration, .all, AccessibilityID.reviewExpandAll),
+        ] {
+            if button.isHidden {
+                registration.clear()
+            } else {
+                registration.set(id: id, label: label) { [weak self] in self?.expand(direction) }
+            }
+        }
+        needsLayout = true
+        redraw()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        for registration in [registration, upRegistration, downRegistration, allRegistration] { registration.sync() }
+    }
+
+    override func layout() {
+        super.layout()
+        let visible = [down, up, all].filter { !$0.isHidden }
+        let size: CGFloat = 18
+        var x = pinX + 6
+        for button in visible {
+            button.frame = NSRect(x: x, y: (bounds.height - size) / 2, width: size, height: size)
+            x += size + 2
+        }
+    }
+
+    @objc private func expandUp() { expand(.up) }
+    @objc private func expandDown() { expand(.down) }
+    @objc private func expandAll() { expand(.all) }
+
+    private func expand(_ direction: ReviewModel.ExpandDirection) {
+        guard let gap else { return }
+        controller?.actions.expand(path, gap.gap, direction)
+    }
+
+    override func drawContent(_ rect: CGRect, in context: CGContext) {
+        guard let appearance = appearanceValues, let metrics, let text else { return }
+        appearance.hunkTint.setFill()
+        rect.fill(using: .sourceOver)
+        appearance.hunkTint.setFill()
+        CGRect(x: pinX, y: 0, width: ReviewDocumentMetrics.gutterWidth, height: bounds.height).fill(using: .sourceOver)
+        let y = (bounds.height - metrics.lineHeight) / 2
+        ReviewDocumentText.draw(
+            text, at: CGPoint(x: pinX + ReviewDocumentMetrics.gutterWidth + ReviewDocumentMetrics.textInset, y: y),
+            baseline: metrics.baseline, in: context
+        )
+    }
+}
+
 // MARK: - File headers
 
 /// A file's path, its change at a glance, and the fold. A click anywhere on
-/// it folds or unfolds the file.
+/// it, except its buttons, folds or unfolds the file.
 final class ReviewFileHeaderCell: ReviewDocumentCell {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-file-header")
     static let topGap: CGFloat = 8
 
     private var file: DiffFileSummary?
     private var collapsed = false
+    private var comments = 0
+    private let copyButton = NSButton(
+        image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy path") ?? NSImage(),
+        target: nil, action: nil
+    )
     private lazy var registration = AppKitControlRegistration(view: self)
+    private lazy var copyRegistration = AppKitControlRegistration(view: copyButton)
 
-    init() { super.init(identifier: Self.reuseIdentifier, draws: true) }
+    init() {
+        super.init(identifier: Self.reuseIdentifier, draws: true)
+        copyButton.isBordered = false
+        copyButton.imagePosition = .imageOnly
+        copyButton.toolTip = "Copy path"
+        copyButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .regular)
+        copyButton.target = self
+        copyButton.action = #selector(copyPath)
+        addSubview(copyButton)
+    }
 
-    func configure(file: DiffFileSummary, collapsed: Bool, controller: ReviewDocumentController) {
+    func configure(file: DiffFileSummary, collapsed: Bool, comments: Int, controller: ReviewDocumentController) {
         self.controller = controller
         self.file = file
         self.collapsed = collapsed
+        self.comments = comments
+        copyButton.contentTintColor = controller.appearance.subtle
         registration.set(
             id: AccessibilityID.reviewFileHeader, label: file.path, value: collapsed ? "collapsed" : "expanded"
         ) { [weak controller] in
             controller?.actions.toggleCollapsed(file.path)
         }
+        copyRegistration.set(id: AccessibilityID.reviewCopyPathButton, label: file.path) { [weak self] in self?.copyPath() }
+        needsLayout = true
         redraw()
+    }
+
+    @objc private func copyPath() {
+        guard let file else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(file.path, forType: .string)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         registration.sync()
+        copyRegistration.sync()
+    }
+
+    private static let copySize: CGFloat = 18
+
+    override func layout() {
+        super.layout()
+        let bandHeight = bounds.height - Self.topGap
+        copyButton.frame = NSRect(
+            x: pinX + pinWidth - 8 - Self.copySize, y: Self.topGap + (bandHeight - Self.copySize) / 2,
+            width: Self.copySize, height: Self.copySize
+        )
     }
 
     override func mouseDown(with event: NSEvent) {}
@@ -327,7 +657,7 @@ final class ReviewFileHeaderCell: ReviewDocumentCell {
         ReviewDocumentText.draw(badge, at: CGPoint(x: left, y: textTop), baseline: metrics.baseline, in: context)
         left += Self.width(of: badge) + 10
 
-        var right = band.maxX - 12
+        var right = band.maxX - 16 - Self.copySize
         let counts = counts(of: file, appearance: appearance)
         right -= Self.width(of: counts)
         ReviewDocumentText.draw(counts, at: CGPoint(x: right, y: textTop), baseline: metrics.baseline, in: context)
@@ -345,13 +675,42 @@ final class ReviewFileHeaderCell: ReviewDocumentCell {
             }
             right -= total + 10
         }
-        let title = file.oldPath.map { "\($0) → \(file.path)" } ?? file.path
-        let pathLine = line(title, color: appearance.foreground, appearance: appearance)
+        if comments > 0 {
+            let count = line("\(comments)", color: appearance.background, appearance: appearance)
+            let countWidth = Self.width(of: count)
+            let pill = CGRect(x: right - countWidth - 22, y: midY - metrics.lineHeight / 2, width: countWidth + 22, height: metrics.lineHeight)
+            appearance.attention.setFill()
+            NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
+            ReviewDocumentSymbols.draw(
+                "text.bubble.fill", color: appearance.background, size: 8,
+                in: CGRect(x: pill.minX + 4, y: pill.minY, width: 10, height: pill.height)
+            )
+            ReviewDocumentText.draw(count, at: CGPoint(x: pill.minX + 16, y: pill.minY), baseline: metrics.baseline, in: context)
+            right = pill.minX - 10
+        }
+        let pathLine = CTLineCreateWithAttributedString(title(of: file, appearance: appearance))
         let available = max(right - left, 20)
         let fitted = Self.width(of: pathLine) <= available
             ? pathLine
-            : CTLineCreateTruncatedLine(pathLine, available, .start, line("…", color: appearance.foreground, appearance: appearance)) ?? pathLine
+            : CTLineCreateTruncatedLine(pathLine, available, .start, line("…", color: appearance.subtle, appearance: appearance)) ?? pathLine
         ReviewDocumentText.draw(fitted, at: CGPoint(x: left, y: textTop), baseline: metrics.baseline, in: context)
+    }
+
+    /// The path with its directory dimmed, or both paths for a rename.
+    private func title(of file: DiffFileSummary, appearance: ReviewDocumentAppearance) -> NSAttributedString {
+        let string = NSMutableAttributedString()
+        func append(_ path: String) {
+            let name = (path as NSString).lastPathComponent
+            let directory = String(path.dropLast(name.count))
+            string.append(NSAttributedString(string: directory, attributes: [.font: appearance.font, .foregroundColor: appearance.subtle]))
+            string.append(NSAttributedString(string: name, attributes: [.font: appearance.font, .foregroundColor: appearance.foreground]))
+        }
+        if let oldPath = file.oldPath {
+            append(oldPath)
+            string.append(NSAttributedString(string: " → ", attributes: [.font: appearance.font, .foregroundColor: appearance.subtle]))
+        }
+        append(file.path)
+        return string
     }
 
     private func line(_ text: String, color: NSColor, appearance: ReviewDocumentAppearance) -> CTLine {
@@ -449,25 +808,27 @@ final class ReviewPlaceholderCell: ReviewDocumentCell {
     }
 }
 
-// MARK: - Comment drafts
+// MARK: - Drafts and threads
 
-/// A comment draft, as SwiftUI: one host per visible draft, never per line.
-final class ReviewCommentCell: ReviewDocumentCell {
-    static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-comment")
+/// A draft or a thread, as SwiftUI: one host per visible row, never per line.
+final class ReviewHostingCell: ReviewDocumentCell {
+    static let commentIdentifier = NSUserInterfaceItemIdentifier("review-comment")
+    static let threadIdentifier = NSUserInterfaceItemIdentifier("review-thread")
 
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
-    private(set) var commentID: UUID?
+    private(set) var key: String?
 
-    init() {
-        super.init(identifier: Self.reuseIdentifier, draws: false)
+    override init(identifier: NSUserInterfaceItemIdentifier, draws: Bool = false) {
+        super.init(identifier: identifier, draws: false)
         host.sizingOptions = []
         addSubview(host)
     }
 
-    func configure(id: UUID, root: AnyView, controller: ReviewDocumentController) {
+    /// `force` replaces the view even for the same key.
+    func configure(key: String, root: AnyView, controller: ReviewDocumentController, force: Bool = false) {
         self.controller = controller
-        guard id != commentID else { return }
-        commentID = id
+        guard force || key != self.key else { return }
+        self.key = key
         host.rootView = root
     }
 
