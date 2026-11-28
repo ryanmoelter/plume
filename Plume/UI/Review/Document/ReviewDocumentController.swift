@@ -345,7 +345,11 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         guard var reveal = pendingReveal, let header = segmentStarts[reveal.path] else { return }
         if let threadID = reveal.threadID {
             guard let row = index(of: .thread(threadID), in: reveal.path) else {
-                if !reveal.showedFile {
+                if !canShowThreads(in: reveal.path) {
+                    pendingReveal = nil
+                    showFileHeader(header, path: reveal.path)
+                    Task { reveal.done() }
+                } else if !reveal.showedFile {
                     reveal.showedFile = true
                     pendingReveal = reveal
                     showFileHeader(header, path: reveal.path)
@@ -364,6 +368,23 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         pendingReveal = nil
         showFileHeader(header, path: reveal.path)
         Task { reveal.done() }
+    }
+
+    /// False for a folded file or one shown as a placeholder, such as an
+    /// over-cap file, whose threads stay hidden until the reader acts.
+    private func canShowThreads(in path: String) -> Bool {
+        guard let start = segmentStarts[path] else { return false }
+        var index = start
+        while index < rows.count, rows[index].path == path {
+            switch rows[index].kind {
+            case .fileHeader(_, collapsed: true, _): return false
+            case .placeholder(.pending): return true
+            case .placeholder: return false
+            default: break
+            }
+            index += 1
+        }
+        return true
     }
 
     /// Space kept above a revealed thread, in points rather than rows,
