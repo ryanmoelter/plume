@@ -28,6 +28,8 @@ c --wait 30 hierarchy
 
 `open -j` launches the app **hidden**, so its window never appears on the user's screen at all; that is the default, because a new window lands on the user's current Space and in front of every other inactive app. Everything works hidden except `screenshot`, which needs the window server to hold an image of the window. Drop `-j` when a screenshot is the only way to answer the question, or when the user wants to watch the overlay pointer, and say so. `-g` keeps the app from activating either way. `--assert-frontmost` fails any call that changes the frontmost app; run every call with it, because never disturbing the user's focus is the point of this system. Synthetic clicks never reorder windows; the frontmost check plus a hidden launch is the whole focus story.
 
+To drive the pull request tab with no GitHub access, add `--env PLUME_PR_FIXTURE=rich --env PLUME_LABS_REVIEW=1 --env PLUME_OPEN_PR=plume/greeter#12`. That serves it from the fake GitHub backend; `docs/review.md` lists its scenarios and knobs.
+
 When done, kill the instance by the `$PID` captured above — never `pkill -f` on the app's path, which also matches a developer's own debug Plume launched from the same DerivedData build:
 
 ```

@@ -111,6 +111,8 @@ Both transports launch through `AgentLauncher` and report through `StatusEngine`
 
 **Use the `drive-plume` skill.** A debug build serves a control socket that reads the window as text, drives controls, hovers, screenshots and records video without an Accessibility grant and without activating the app; `docs/control-server.md` is the reference and `scripts/debug/plume-control.py` the client. Controls reach it through `plumeID(_:)` and hover through `plumeHover`, so a control without one is invisible to it. The whole layer is `#if DEBUG` and compiles to nothing in Release.
 
+To drive the pull request tab offline, launch with `PLUME_PR_FIXTURE=<scenario>` against the fake GitHub backend (`docs/review.md`).
+
 ## Verifying terminal behavior
 
 Verify from outside the app rather than by screenshot — the surfaces are real processes, so the process tree is better evidence than a picture:
@@ -192,6 +194,7 @@ For performance, measure first. `scripts/profile-chat-scroll.sh <seconds>` recor
 ## Conventions
 
 - **SwiftData models are the persisted skeleton only.** Live process/terminal state belongs in in-memory `@Observable` objects keyed by model UUID. Never persist anything about a running PTY.
+- **Every external service a feature depends on gets a stateful `#if DEBUG` fake behind the feature's protocol**, picked by a launch variable, so agents build, test and drive it offline. `docs/fake-backends.md` is the rule and recipe; the fake GitHub backend in `docs/review.md` is the example.
 - **Every SwiftData stored property needs a default value**, so lightweight migration keeps working as the schema grows.
 - **Each tab owns its workspace** (`TaskTab.workspace`: kind, folder, repository, branch); a new tab copies the one the user is on. **A task owns only the worktrees Plume created for it** (`WorkTask.ownedWorktrees`, see `OwnedWorktree`), and archive and delete offer to remove only those. A tab's folder never implies ownership, because it follows `cd`. Resolve a tab's folder through `TabDirectoryStore.directory(for:)`.
 - Enums persist as `...Raw` strings with a computed accessor (`workspaceKindRaw` / `workspaceKind`). Keeps migrations trivial.
