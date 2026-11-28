@@ -26,17 +26,24 @@ struct PullRequestMergeBox: View, ThemedView {
         VStack(alignment: .leading, spacing: 0) {
             if let banner = state.banner {
                 bannerView(banner)
+                if state.canReopen {
+                    Divider()
+                    actions(state)
+                }
+            } else {
+                // The sidebar already says when there are none.
+                if !detail.checks.isEmpty {
+                    checksSection
+                    Divider()
+                }
+                statusLine(state.reviewLine)
+                if let mergeLine = state.mergeLine {
+                    Divider()
+                    statusLine(mergeLine)
+                }
                 Divider()
+                actions(state)
             }
-            checksSection
-            Divider()
-            statusLine(state.reviewLine)
-            if let mergeLine = state.mergeLine {
-                Divider()
-                statusLine(mergeLine)
-            }
-            Divider()
-            actions(state)
         }
         .pullRequestCard()
         .confirmationDialog(

@@ -62,8 +62,30 @@ struct TimelineRowTests {
     private let sam = PullRequestDetail.Actor(login: "sam")
     private let start = Date(timeIntervalSince1970: 1_000_000)
 
-    private func event(_ id: String, _ actor: PullRequestDetail.Actor, at seconds: TimeInterval) -> PullRequestDetail.TimelineItem {
-        .event(PullRequestDetail.Event(id: id, actor: actor, date: start.addingTimeInterval(seconds), kind: .closed))
+    private func event(
+        _ id: String, _ actor: PullRequestDetail.Actor, at seconds: TimeInterval, _ kind: PullRequestDetail.Event.Kind = .closed
+    ) -> PullRequestDetail.TimelineItem {
+        .event(PullRequestDetail.Event(id: id, actor: actor, date: start.addingTimeInterval(seconds), kind: kind))
+    }
+
+    @Test func aCloseAfterAMergeDrops() {
+        let rows = TimelineRow.rows([event("m", ryan, at: 0, .merged(into: "main")), event("c", ryan, at: 0)])
+        #expect(rows.map(\.id) == ["events:m"])
+        if case .events(let run) = rows[0] { #expect(run.map(\.id) == ["m"]) }
+    }
+
+    @Test func anUndoneChangeDropsWithItsUndo() {
+        let bug = PullRequestDetail.Label(id: "L", name: "bug", colorHex: "d73a4a")
+        let ui = PullRequestDetail.Label(id: "U", name: "ui", colorHex: "000000")
+        let rows = TimelineRow.rows([
+            event("a", ryan, at: 0, .labeled(bug)), event("b", ryan, at: 1, .labeled(ui)),
+            event("c", ryan, at: 2, .unlabeled(bug)), event("d", ryan, at: 3, .assigned("sam")),
+            event("e", ryan, at: 4, .unassigned("sam")),
+        ])
+        if case .events(let run) = rows.first { #expect(run.map(\.id) == ["b"]) } else { Issue.record("no events") }
+
+        let undone = TimelineRow.rows([event("a", ryan, at: 0, .reviewRequested("sam")), event("b", ryan, at: 1, .reviewRequestRemoved("sam"))])
+        #expect(undone.isEmpty)
     }
 
     @Test func oneActorsEventsWithinAMinuteShareALine() {

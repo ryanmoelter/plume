@@ -127,24 +127,47 @@ nonisolated enum TimelineRow: Hashable, Identifiable {
 
     static let mergeWindow: TimeInterval = 60
 
+    /// Within a line, an event its own inverse follows drops out with it. A
+    /// close right after a merge drops too: GitHub records both for one merge.
     static func rows(_ items: [PullRequestDetail.TimelineItem]) -> [TimelineRow] {
         var rows: [TimelineRow] = []
+        var previous: PullRequestDetail.Event?
         for item in items {
             guard case .event(let event) = item else {
                 rows.append(.item(item))
+                previous = nil
                 continue
             }
+            defer { previous = event }
+            if event.kind == .closed, case .merged? = previous?.kind { continue }
             if case .events(var run)? = rows.last,
                let last = run.last,
                last.actor?.login == event.actor?.login,
                event.date.timeIntervalSince(last.date) <= mergeWindow {
-                run.append(event)
-                rows[rows.count - 1] = .events(run)
+                if let undone = run.lastIndex(where: { cancels($0.kind, event.kind) }) {
+                    run.remove(at: undone)
+                } else {
+                    run.append(event)
+                }
+                if run.isEmpty {
+                    rows.removeLast()
+                } else {
+                    rows[rows.count - 1] = .events(run)
+                }
             } else {
                 rows.append(.events([event]))
             }
         }
         return rows
+    }
+
+    private static func cancels(_ earlier: PullRequestDetail.Event.Kind, _ later: PullRequestDetail.Event.Kind) -> Bool {
+        switch (earlier, later) {
+        case (.labeled(let a), .unlabeled(let b)), (.unlabeled(let a), .labeled(let b)): a.id == b.id
+        case (.assigned(let a), .unassigned(let b)), (.unassigned(let a), .assigned(let b)),
+             (.reviewRequested(let a), .reviewRequestRemoved(let b)), (.reviewRequestRemoved(let a), .reviewRequested(let b)): a == b
+        default: false
+        }
     }
 }
 

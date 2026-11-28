@@ -180,6 +180,10 @@ private struct TimelineEventLine: View, ThemedView {
 
     var body: some View {
         let phrases = events.map(TimelineEventPhrase.phrase(for:))
+        let startsClause = phrases.indices.map { index in
+            index == 0 || phrases[index].verb != phrases[index - 1].verb || phrases[index].label == nil
+        }
+        let lastClause = startsClause.lastIndex(of: true) ?? 0
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: phrases.first?.symbol ?? "circle.fill")
                 .emphasis(.subtle)
@@ -190,10 +194,15 @@ private struct TimelineEventLine: View, ThemedView {
                     .font(typography.caption.semibold)
                     .emphasis(.primary)
                 ForEach(Array(phrases.enumerated()), id: \.offset) { index, phrase in
-                    if index > 0, phrase.verb != phrases[index - 1].verb || phrase.label == nil {
-                        Text("and").emphasis(.subtle)
+                    if index > 0, startsClause[index] {
+                        if index == lastClause {
+                            Text("and").emphasis(.subtle)
+                        } else {
+                            // Hugs the word before it, across the layout's spacing.
+                            Text(verbatim: ",").emphasis(.subtle).padding(.leading, -4)
+                        }
                     }
-                    if index == 0 || phrase.verb != phrases[index - 1].verb || phrase.label == nil {
+                    if startsClause[index] {
                         Text(phrase.verb).emphasis(.secondary)
                     }
                     if let label = phrase.label {
