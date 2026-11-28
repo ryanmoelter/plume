@@ -1,28 +1,5 @@
 import Foundation
 
-/// A GitHub pull request a conversation links to. Owner and repository are
-/// lowercased, since GitHub matches them case-insensitively.
-nonisolated struct PullRequestReference: Hashable, Sendable, Identifiable {
-    let owner: String
-    let repo: String
-    let number: Int
-
-    init(owner: String, repo: String, number: Int) {
-        self.owner = owner.lowercased()
-        self.repo = repo.lowercased()
-        self.number = number
-    }
-
-    var url: String { "https://github.com/\(owner)/\(repo)/pull/\(number)" }
-    var id: String { url }
-
-    /// Whether `url` names this pull request, in any case and with any suffix.
-    func matches(url: String?) -> Bool {
-        guard let url, let found = ConversationReferenceScanner.references(in: url).pullRequests.first else { return false }
-        return found == self
-    }
-}
-
 /// What a conversation's prose names.
 nonisolated struct ConversationReferences: Equatable, Sendable {
     /// Uppercased and unfiltered: a bare `KEY-123` only counts once a

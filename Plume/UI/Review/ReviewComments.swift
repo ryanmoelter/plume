@@ -1,15 +1,9 @@
-#if DEBUG
 import Foundation
 import SwiftUI
 
 /// A local note on some lines of a review, sent to the agent in a batch.
 nonisolated struct ReviewComment: Identifiable, Equatable, Sendable {
-    enum Side: Equatable, Sendable {
-        /// Line numbers in the file on disk.
-        case new
-        /// Line numbers at the base, for lines the change removed.
-        case old
-    }
+    typealias Side = DiffSide
 
     let id: UUID
     let path: String
@@ -268,4 +262,3 @@ struct ReviewCommentEditor: View, ThemedView {
         )
     }
 }
-#endif
