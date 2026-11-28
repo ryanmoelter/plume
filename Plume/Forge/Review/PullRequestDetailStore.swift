@@ -29,6 +29,7 @@ final class PullRequestDetailStore: PullRequestReviewing {
     @ObservationIgnored private var activeCount = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var nextLocalID = 0
+    @ObservationIgnored private var writesInFlight: Set<String> = []
 
     init(
         reference: PullRequestReference,
@@ -112,7 +113,7 @@ final class PullRequestDetailStore: PullRequestReviewing {
     // MARK: Writes
 
     func submitReview(_ submission: PullRequestReviewSubmission) async throws {
-        try await write { [run] detail in
+        try await write(once: "review") { [run] detail in
             _ = try await GitHubGraphQL.send(
                 GitHubPullRequestMutations.submitReview(pullRequestID: detail.id, headOid: submission.commitOID ?? detail.headRefOid, submission),
                 run: run
@@ -146,7 +147,7 @@ final class PullRequestDetailStore: PullRequestReviewing {
     }
 
     func reply(toThread id: String, body: String) async throws {
-        try await write { [run] _ in
+        try await write(once: "reply \(id)") { [run] _ in
             _ = try await GitHubGraphQL.send(GitHubPullRequestMutations.reply(threadID: id, body: body), run: run)
         } optimistic: { detail in
             guard let index = detail.threads.firstIndex(where: { $0.id == id }) else { return }
@@ -165,7 +166,7 @@ final class PullRequestDetailStore: PullRequestReviewing {
     }
 
     func addComment(_ body: String) async throws {
-        try await write { [run] detail in
+        try await write(once: "comment") { [run] detail in
             _ = try await GitHubGraphQL.send(GitHubPullRequestMutations.addComment(subjectID: detail.id, body: body), run: run)
         } optimistic: { detail in
             detail.timeline.append(.comment(localComment(body, viewer: PullRequestDetail.Actor(login: detail.viewer.login))))
@@ -252,7 +253,7 @@ final class PullRequestDetailStore: PullRequestReviewing {
     }
 
     func merge(method: MergeMethod) async throws {
-        try await write { [run] detail in
+        try await write(once: "merge") { [run] detail in
             _ = try await GitHubGraphQL.send(
                 GitHubPullRequestMutations.merge(pullRequestID: detail.id, method: method, expectedHeadOid: detail.headRefOid),
                 run: run
@@ -329,7 +330,11 @@ final class PullRequestDetailStore: PullRequestReviewing {
 
     // MARK: Helpers
 
+    /// A write with a `once` key is refused while another with that key
+    /// runs, since GitHub would post it twice; the refusal leaves `lastError`
+    /// alone so the running write's outcome still shows.
     private func write(
+        once key: String? = nil,
         _ perform: @Sendable (PullRequestDetail) async throws -> Void,
         optimistic: (inout PullRequestDetail) -> Void
     ) async throws {
@@ -338,6 +343,12 @@ final class PullRequestDetailStore: PullRequestReviewing {
             lastError = message
             throw GitHubGraphQLError(message: message)
         }
+        if let key {
+            guard writesInFlight.insert(key).inserted else {
+                throw GitHubGraphQLError(message: "The last one is still sending.")
+            }
+        }
+        defer { if let key { writesInFlight.remove(key) } }
         do {
             try await perform(current)
         } catch {

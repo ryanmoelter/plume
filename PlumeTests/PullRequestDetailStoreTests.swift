@@ -189,6 +189,29 @@ struct PullRequestDetailStoreTests {
         #expect(review.variables["input"]?["commitOID"] == .string("shown-head"))
     }
 
+    @Test func aSecondReviewWhileTheFirstIsSendingIsRefused() async throws {
+        let data = fixture
+        let gate = Gate()
+        let github = FakeGitHub { request, _ in
+            if isDetail(request) { return data }
+            await gate.wait()
+            return ok
+        }
+        let store = PullRequestDetailStore(reference: reference, directory: nil, run: github.runner)
+        await store.refresh()
+
+        let first = Task { try await store.submitReview(PullRequestReviewSubmission(event: .comment, body: "Hi")) }
+        await waitUntil { await github.requests.count == 2 }
+        await #expect(throws: GitHubGraphQLError.self) {
+            try await store.submitReview(PullRequestReviewSubmission(event: .comment, body: "Hi"))
+        }
+        await gate.open()
+        try await first.value
+        let reviews = await github.requests.filter { $0.query.contains("addPullRequestReview") }
+        #expect(reviews.count == 1)
+        #expect(store.lastError == nil)
+    }
+
     @Test func aWriteBeforeTheFirstLoadFails() async {
         let github = FakeGitHub { _, _ in ok }
         let store = PullRequestDetailStore(reference: reference, directory: nil, run: github.runner)
