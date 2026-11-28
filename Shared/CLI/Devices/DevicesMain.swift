@@ -1,6 +1,7 @@
 import Foundation
 
-/// `plume devices`: leases on Android devices, so concurrent agents never drive the same one.
+/// `plume devices`: leases on Android devices, iOS Simulators and VMs, so concurrent agents never
+/// drive the same one.
 /// Unlike the rest of `plume`, a usage error exits 1, keeping device-pool's codes.
 nonisolated enum Devices {
     static let programName = "plume devices"
