@@ -218,8 +218,6 @@ private struct ReviewFileList: View, ThemedView {
     @Environment(\.theme) var theme
     let model: ReviewModel
 
-    private static let selectedText = Color(nsColor: .alternateSelectedControlTextColor)
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -257,11 +255,10 @@ private struct ReviewFileList: View, ThemedView {
                     Text(name)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .foregroundStyle(isSelected ? Self.selectedText : Color.primary)
                     if !folder.isEmpty || file.oldPath != nil {
                         Text(file.oldPath.map { "from \($0)" } ?? folder)
                             .font(typography.caption.font)
-                            .foregroundStyle(isSelected ? AnyShapeStyle(Self.selectedText.opacity(0.75)) : AnyShapeStyle(.tertiary))
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.head)
                     }
@@ -269,11 +266,13 @@ private struct ReviewFileList: View, ThemedView {
                 Spacer(minLength: 4)
                 ReviewChangeMagnitudeView(file: file)
                 ReviewLineCounts(file: file)
+                    .fixedSize()
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .contentShape(.rect)
-            .background(isSelected ? Color(nsColor: .selectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 5))
+            // The unemphasized selection keeps the colored counts readable.
+            .background(isSelected ? Color(nsColor: .unemphasizedSelectedContentBackgroundColor) : .clear, in: .rect(cornerRadius: 5))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)

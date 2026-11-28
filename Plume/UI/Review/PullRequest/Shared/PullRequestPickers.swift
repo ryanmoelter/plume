@@ -1,5 +1,8 @@
 import SwiftUI
 
+// A popover draws on the system's material, not the theme's background, so
+// these pickers color text with system styles rather than the theme's emphasis.
+
 /// Picks people from the repository's assignable users, searched as the
 /// viewer types. Apply hands the chosen logins to `apply` and closes on
 /// success.
@@ -48,7 +51,7 @@ struct PullRequestPeoplePicker: View, ThemedView {
                     if rows.isEmpty {
                         Text(isSearching ? "Searching…" : "No one matches")
                             .font(typography.caption.font)
-                            .emphasis(.subtle)
+                            .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
                     }
                 }
@@ -93,9 +96,9 @@ struct PullRequestPeoplePicker: View, ThemedView {
                     .opacity(isSelected ? 1 : 0)
                     .frame(width: 12)
                 AvatarView(actor: actor, size: 18)
-                Text(actor.login).emphasis(.primary)
+                Text(actor.login).foregroundStyle(.primary)
                 if let name = actor.name {
-                    Text(name).emphasis(.subtle).lineLimit(1)
+                    Text(name).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -183,7 +186,7 @@ struct PullRequestLabelPicker: View, ThemedView {
                     if rows.isEmpty {
                         Text(isLoading ? "Loading labels…" : "No labels match")
                             .font(typography.caption.font)
-                            .emphasis(.subtle)
+                            .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
                     }
                 }
@@ -201,7 +204,7 @@ struct PullRequestLabelPicker: View, ThemedView {
             HStack {
                 Text("Changes apply when this closes.")
                     .font(typography.caption.font)
-                    .emphasis(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Apply") { isPresented = false }
                     .keyboardShortcut(.defaultAction)
@@ -227,9 +230,9 @@ struct PullRequestLabelPicker: View, ThemedView {
                 // One line each, the description's kept even when empty, so
                 // every row is the same height.
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(label.name).emphasis(.primary).lineLimit(1)
+                    Text(label.name).foregroundStyle(.primary).lineLimit(1)
                     Text(verbatim: label.description.flatMap { $0.isEmpty ? nil : $0 } ?? " ")
-                        .emphasis(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .help(label.description ?? "")
                 }

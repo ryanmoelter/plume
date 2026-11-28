@@ -230,7 +230,7 @@ private struct PullRequestTabContent: View {
 
     /// The Files segment counts the pending review's drafts.
     private func title(for mode: ReviewMode) -> String {
-        let drafts = files.model?.writtenComments.count ?? 0
+        let drafts = files.model?.savedCommentCount ?? 0
         return mode == .files && drafts > 0 ? "\(mode.title) · \(drafts)" : mode.title
     }
 

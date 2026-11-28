@@ -339,7 +339,7 @@ private struct PullRequestReviewForm: View, ThemedView {
                 .overlay(alignment: .topLeading) {
                     if summary.isEmpty {
                         Text("Leave a summary (optional)")
-                            .emphasis(.subtle)
+                            .foregroundStyle(.tertiary)
                             .padding(.leading, 9)
                             .padding(.top, 4)
                             .allowsHitTesting(false)
@@ -367,7 +367,7 @@ private struct PullRequestReviewForm: View, ThemedView {
             HStack {
                 Text(drafts == 1 ? "1 comment in the diff" : "\(drafts) comments in the diff")
                     .font(typography.caption.font)
-                    .emphasis(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel") { isPresented = false }
                     .disabled(isSubmitting)

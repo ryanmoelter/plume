@@ -79,6 +79,8 @@ final class ReviewDocumentBridge {
         let id: UUID
         let side: ReviewComment.Side
         let lines: ClosedRange<Int>
+        /// The header counts saved drafts, so saving one rebuilds the segment.
+        let isSaved: Bool
     }
 
     init(model: ReviewModel) {
@@ -162,7 +164,12 @@ final class ReviewDocumentBridge {
                 collapsed: collapsed.contains(file.path),
                 state: State(state),
                 layout: layout,
-                comments: drafts.map { Anchor(id: $0.id, side: $0.side, lines: $0.lines) },
+                comments: drafts.map {
+                    Anchor(
+                        id: $0.id, side: $0.side, lines: $0.lines,
+                        isSaved: !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                },
                 threads: fileThreads,
                 expansions: expansions[file.path] ?? [:],
                 newSideLines: newSide?.count,
