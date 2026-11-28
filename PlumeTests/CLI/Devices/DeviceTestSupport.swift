@@ -82,6 +82,11 @@ final class FakeSimulatorEnvironment: SimulatorEnvironment {
 
     func now() -> Date { clock }
     func isAvailable() -> Bool { available }
+    private(set) var developerDirectoryLookups = 0
+    func developerDirectory() -> String? {
+        developerDirectoryLookups += 1
+        return available ? "/Fake.app/Contents/Developer" : nil
+    }
 
     var processID: Int32 = 100
     var deadPIDs: Set<Int32> = []
@@ -90,13 +95,13 @@ final class FakeSimulatorEnvironment: SimulatorEnvironment {
     /// The timeout of each list, in order.
     private(set) var listTimeouts: [Duration] = []
 
-    func simulators(timeout: Duration) throws -> [Simulator] {
+    func simulators(timeout: Duration, developerDirectory: String?) throws -> [Simulator] {
         listTimeouts.append(timeout)
         if let listFailure { throw CLIFailure(listFailure) }
         return devices.sorted(by: SimctlDeviceList.preferred)
     }
 
-    func boot(udid: String, log: (String) -> Void) throws {
+    func boot(udid: String, developerDirectory: String?, log: (String) -> Void) throws {
         booted.append(udid)
         duringBoot()
         if let bootFailure {
@@ -106,7 +111,7 @@ final class FakeSimulatorEnvironment: SimulatorEnvironment {
         setState(udid, "Booted")
     }
 
-    func shutdown(udid: String) throws {
+    func shutdown(udid: String, developerDirectory: String?) throws {
         shutDown.append(udid)
         if let shutdownFailure { throw CLIFailure(shutdownFailure) }
         setState(udid, "Shutdown")

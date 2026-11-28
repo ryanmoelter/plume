@@ -73,15 +73,18 @@ nonisolated struct SimulatorFilter: Equatable, Sendable {
 /// Everything the simulator pool asks of the machine, so tests can fake simctl.
 nonisolated protocol SimulatorEnvironment: AnyObject {
     func now() -> Date
+    /// The selected Xcode's developer directory, or nil with none. Resolved once per operation and
+    /// passed to each call below, so no lookup runs while the registry lock is held.
+    func developerDirectory() -> String?
     /// Whether an Xcode with simctl is selected, checked without running simctl.
     func isAvailable() -> Bool
     /// Every available simulator. Throws when simctl can't be run.
-    func simulators(timeout: Duration) throws -> [Simulator]
+    func simulators(timeout: Duration, developerDirectory: String?) throws -> [Simulator]
     var processID: Int32 { get }
     func isProcessAlive(_ pid: Int32) -> Bool
     /// Boots the device and waits until it finishes booting.
-    func boot(udid: String, log: (String) -> Void) throws
-    func shutdown(udid: String) throws
+    func boot(udid: String, developerDirectory: String?, log: (String) -> Void) throws
+    func shutdown(udid: String, developerDirectory: String?) throws
 }
 
 nonisolated enum SimctlDeviceList {

@@ -108,10 +108,56 @@ struct SimulatorPoolTests {
         #expect(try store.loadBoots()[.simulator, udid]?.idleSince == env.clock)
     }
 
-    @Test func aClaimListsOnceUnderTheLockWithTheShortTimeout() throws {
+    @Test func aClaimWarmsSimctlThenDecidesOnTheLockedList() throws {
         env.add(1)
         _ = try claim(alice)
-        #expect(env.listTimeouts == [LiveSimulatorEnvironment.lockedListTimeout])
+        #expect(env.listTimeouts == [LiveSimulatorEnvironment.listTimeout, LiveSimulatorEnvironment.lockedListTimeout])
+        #expect(env.developerDirectoryLookups == 1)
+    }
+
+    @Test func aLeasedDeviceKeepsItsRowThroughARestart() throws {
+        let udid = env.add(1)
+        _ = try claim(alice)
+        advance(1)
+        env.setState(udid, "Shutdown")
+        _ = try pool().sweep()
+        #expect(try store.loadBoots()[.simulator, udid] != nil)
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        advance(1)
+        _ = try pool().sweep()
+        #expect(try store.loadBoots()[.simulator, udid] == nil)
+    }
+
+    @Test func theBootRowIsDatedWhenTheBootFinishes() throws {
+        let udid = env.add(1)
+        env.duringBoot = { [self] in advance(100) }
+        _ = try claim(alice)
+        #expect(try store.loadBoots()[.simulator, udid]?.bootedAt == env.clock)
+    }
+
+    @Test func aDeadClaimsBootIsReapedForEveryOwner() throws {
+        let udid = env.add(1)
+        let entry = PendingSimulator(
+            action: .boot, owner: alice.owner, startedAt: env.clock, expiresAt: env.clock.addingTimeInterval(600), pid: 999
+        )
+        try store.saveSimulators(SimulatorRegistry(leases: [:], pending: [udid: entry]))
+        #expect(throws: SimulatorPoolError.self) { try claim(bob, udid) }
+        env.deadPIDs = [999]
+        #expect(try claim(bob, udid).udid == udid)
+    }
+
+    @Test func aClaimThroughMyOwnLeaseSkipsMyLiveBoot() throws {
+        let first = env.add(1)
+        let second = env.add(2)
+        _ = try claim(alice)
+        env.setState(first, "Shutdown")
+        var again: SimulatorPool.Claim?
+        env.duringBoot = { [self] in
+            env.duringBoot = {}
+            again = try? self.claim(self.alice)
+        }
+        #expect(try claim(alice).udid == first)
+        #expect(again?.udid == second)
     }
 
     @Test func aGraceShutdownDoesntBlockAClaimAtTheCap() throws {
