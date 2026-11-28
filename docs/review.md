@@ -58,9 +58,54 @@ The store takes a `GitHubGraphQL.Runner`, a closure from request to response dat
 
 The fixtures in `PlumeTests/Fixtures/Forge/pr-detail-*.json` are real responses to `detailQuery`. `GitHubPullRequestLiveTests` saves them and exercises every write against `ryanmoelter/stack-script-test#11`. It runs only with `TEST_RUNNER_PLUME_LIVE_GITHUB=1`. Run it after a change to the query, and commit the new fixtures it writes. Point writes only at `stack-script-test`.
 
-### Offline fixture
+### Fake GitHub backend
 
-In a Debug build, launch with `PLUME_PR_FIXTURE=1` and the registry serves every pull request from `FixturePullRequestReviewing`. Nothing reaches GitHub, and writes edit the fixture in memory.
+A Debug build can serve every pull request from a stateful fake instead of GitHub. Set `PLUME_PR_FIXTURE=<scenario>` and `PullRequestReviewRegistry` asks `FakeGitHub` first. Nothing runs `gh`, nothing touches the network, and no actor has an avatar to fetch. `docs/fake-backends.md` has the general rule. The code is in `Plume/Forge/Review/Fake/`, all `#if DEBUG`, and `PlumeTests/FakeGitHubTests.swift` covers it.
+
+- `FakeGitHubServer` is GitHub's side. It holds the detail and changes it the way GitHub does: a review adds its review and threads, a reply joins its thread, a label change adds a labeled event, a merge sets the state and adds a merged event. Ids come from a counter, the viewer is the author, and the clock is injected.
+- `FakePullRequestReviewing` is the client. It keeps the store's contract: a write with the same key as one in flight is refused, a failed write sets `lastError` and throws `GitHubGraphQLError`, and every write refetches. Others' activity reaches it only on its next fetch, which the poll or the Refresh button runs.
+- `FakeGitHubRepository` builds a real git repository with `git fast-import`. It has a base commit, two head commits and a third "pushed" commit, with fixed authors, dates and config, so every build has the same oids. It lives in `<Application Support>/fake-github/<name>-<fingerprint>`, and a later launch reuses it. `PullRequestCheckout.useFakeClone` makes it the pull request's clone, so Files diffs it with no fetch. Thread anchors point at real lines in it.
+
+The server refuses what GitHub refuses. These messages are GitHub's text: "Can not approve your own pull request", "Can not request changes on your own pull request", "Line could not be resolved", "Head branch was modified. Review and try the merge again.", and "Could not resolve to a node with the global id of '…'". The rest have the same shape but are approximations: a commit not in the pull request, a start line in another hunk, an already-merged or closed pull request, a conflict, a draft, a disallowed merge method, a missing permission, and a missing login.
+
+**Scenarios.** `1` or an empty value means `rich`. An unknown name fails to load and lists the known ones.
+
+| Scenario | What it shows |
+|---|---|
+| `rich` | The viewer's own pull request: a markdown description, four reviews with multi-line, resolved, outdated and old-side threads, labels, a team and a user requested, an assignee and mixed checks. |
+| `theirs` | `rich`, but authored by someone else, so the viewer can approve. The viewer is a requested reviewer. |
+| `minimal` | Only the commits. |
+| `checks-failing` | Failing required checks, so merging is blocked. |
+| `conflicts` | `rich` with conflicts. |
+| `merged`, `closed`, `draft` | Those states. |
+| `large` | `rich` plus 60 more files and 120 more timeline items, for paging. |
+| `no-clone` | `rich` with no clone, so Files shows its no-clone state. |
+| `loading` | The first fetch never returns. |
+| `error` | Every fetch fails, as for a pull request that doesn't exist. |
+| `read-only` | Someone else's pull request; the viewer can only comment and review. |
+
+**Knobs.**
+
+- `PLUME_PR_FAKE_DELAY_MS=<ms>` delays every call.
+- `PLUME_PR_FAKE_FAIL=<operation>,…` fails those operations every time. The names are `FakePullRequestReviewing.Operation`'s cases, such as `merge` or `submitReview`. `next-write` fails the next write once.
+- `PLUME_PR_FAKE_POLL_S=<seconds>` sets the poll interval. It defaults to 10.
+- The tab's ⋯ menu has a "Fake GitHub" section: Push New Commits (`pr-fake-push`), Incoming Comment (`pr-fake-incoming-comment`), Incoming Review (`pr-fake-incoming-review`) and Fail Next Write (`pr-fake-fail-next-write`). A push moves the head to the pushed commit and relocates or outdates each thread. Incoming items arrive on the next fetch.
+
+**Launch.** Use a fresh `PLUME_APP_SUPPORT`. `PLUME_OPEN_PR` needs `PLUME_SEED_TASKS=1`, and its value can be any reference.
+
+```
+env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE open -g -n "$APP" \
+  --env PLUME_APP_SUPPORT=/tmp/plume-fake --env PLUME_CONTROL_SOCKET=/tmp/plume-fake.sock \
+  --env PLUME_SEED_TASKS=1 --env PLUME_LABS_REVIEW=1 \
+  --env PLUME_PR_FIXTURE=rich --env PLUME_OPEN_PR=plume/greeter#12
+```
+
+**Adding a scenario.**
+
+1. Add an entry to `FakeGitHubScenario.all`. Its closure edits a `Builder`, which already holds an open pull request by the viewer with the repository's commits on the timeline.
+2. Start from `conversation(&builder)` to get the rich timeline, or add only what the scenario needs with `comment`, `review`, `thread`, `label`, `request` and `checks`. `thread` takes the text of a real line, so an anchor can't drift from the repository.
+3. For different files, add a `FakeGitHubRepository.Content`. Its fingerprint changes with its text, so a changed content builds a new repository.
+4. Add the name to the table above. `FakeGitHubScenarioTests` checks every scenario's threads against the real hunks.
 
 ## Opening a pull request
 

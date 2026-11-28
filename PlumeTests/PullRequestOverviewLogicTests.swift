@@ -109,10 +109,10 @@ struct DiffHunkTailTests {
 struct ReviewThreadLocationTests {
     @Test func locationNamesTheLinesOrTheOriginalLine() throws {
         let threads = PullRequestDetail.fixture.threads
-        #expect(threads[0].locationText == "Plume/UI/Review/ReviewTabView.swift:44-48")
-        #expect(threads[1].locationText == "Plume/Models/TaskTab.swift:94")
-        #expect(threads[2].locationText == "Plume/Workspace/Diff/GitDiffEngine.swift:132")
-        #expect(threads.map(\.plumeStateValue) == ["open", "resolved", "outdated"])
+        #expect(threads[0].locationText == "Sources/Greeter/Greeter.swift:89-90")
+        #expect(threads[1].locationText == "scripts/release.py:14")
+        #expect(threads[2].locationText == "Sources/Greeter/Farewell.swift:8")
+        #expect(threads.map(\.plumeStateValue) == ["open", "outdated", "resolved", "open", "open"])
     }
 }
 
@@ -159,6 +159,7 @@ struct MergeBoxStateTests {
     @Test func anOpenMergeablePullRequestCanMerge() {
         var detail = detail
         detail.mergeStateStatus = .clean
+        detail.reviewDecision = .approved
         let state = MergeBoxState(detail)
         #expect(state.canMerge)
         #expect(state.disabledReason == nil)
@@ -213,7 +214,7 @@ struct MergeBoxStateTests {
     @Test func withNoDecisionTheReviewLineCountsWaitingReviewers() {
         var detail = detail
         detail.reviewDecision = .none
-        #expect(MergeBoxState(detail).reviewLine == MergeBoxState.StatusLine(text: "Waiting on 1 reviewer", tone: .warning))
+        #expect(MergeBoxState(detail).reviewLine == MergeBoxState.StatusLine(text: "Waiting on 2 reviewers", tone: .warning))
     }
 }
 
@@ -222,6 +223,6 @@ struct UnattachedThreadTests {
         var detail = PullRequestDetail.fixture
         #expect(detail.unattachedThreads.isEmpty)
         detail.timeline.removeAll { if case .review = $0 { return true } else { return false } }
-        #expect(detail.unattachedThreads.count == 3)
+        #expect(detail.unattachedThreads.count == 5)
     }
 }

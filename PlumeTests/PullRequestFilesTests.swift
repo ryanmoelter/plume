@@ -184,10 +184,10 @@ struct PullRequestFilesTests {
     @Test func onlyThreadsWithALineInTheDiffShowInline() {
         let threads = PullRequestDetail.fixture.threads
         let inline = PullRequestFilesLogic.inlineThreads(threads, hidingResolved: false)
-        #expect(inline.map(\.id) == ["PRRT_multi", "PRRT_resolved"])
-        #expect(inline.first == ReviewInlineThread(id: "PRRT_multi", path: "Plume/UI/Review/ReviewTabView.swift", side: .new, line: 48, startLine: 44))
+        #expect(inline.map(\.id) == ["PRRT_phrase", "PRRT_farewell", "PRRT_shout", "PRRT_legacy"])
+        #expect(inline.first == ReviewInlineThread(id: "PRRT_phrase", path: "Sources/Greeter/Greeter.swift", side: .new, line: 90, startLine: 89))
         #expect(inline.last?.startLine == nil)
-        #expect(PullRequestFilesLogic.inlineThreads(threads, hidingResolved: true).map(\.id) == ["PRRT_multi"])
+        #expect(PullRequestFilesLogic.inlineThreads(threads, hidingResolved: true).map(\.id) == ["PRRT_phrase", "PRRT_shout", "PRRT_legacy"])
     }
 
     @Test func anOldSideThreadKeepsItsSide() {
@@ -207,7 +207,7 @@ struct PullRequestFilesTests {
         // another, resolves a third, and adds threads on each head.
         threads[0].line = 60
         threads[0].startLine = 56
-        let outdated = try #require(threads.firstIndex { $0.id == "PRRT_resolved" })
+        let outdated = try #require(threads.firstIndex { $0.id == "PRRT_farewell" })
         threads[outdated].isOutdated = true
         threads[outdated].line = nil
         let onShown = PullRequestDetail.ReviewThread(
@@ -233,7 +233,7 @@ struct PullRequestFilesTests {
             threads, hidingResolved: false, detailHeadOid: "newer", shownHeadOid: "newer", snapshot: snapshot
         )
         #expect(reloaded.first?.line == 60)
-        #expect(!reloaded.contains { $0.id == "PRRT_resolved" })
+        #expect(!reloaded.contains { $0.id == "PRRT_farewell" })
     }
 
     @Test func draftsBecomeThreadsEndingAtTheirLastLine() {

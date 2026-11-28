@@ -124,7 +124,9 @@ struct PullRequestOverview: View, ThemedView {
     }
 }
 
+#if DEBUG
 #Preview {
-    PullRequestOverview(reviewing: FixturePullRequestReviewing(), directory: nil)
+    PullRequestOverview(reviewing: FakeGitHub.previewReviewing(), directory: nil)
         .frame(width: 1040, height: 800)
 }
+#endif
