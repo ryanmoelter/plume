@@ -36,7 +36,18 @@ final class DeviceLeaseStore {
 /// lock may be waiting on adb. `docs/device-leases.md` is the reference.
 @MainActor
 final class DeviceLeaseCoordinator {
-    static let shared = DeviceLeaseCoordinator()
+    static let shared = DeviceLeaseCoordinator(simulators: liveSimulatorPool())
+
+    /// Only sweeps, so the cap it carries is never read.
+    nonisolated static func liveSimulatorPool() -> SimulatorPool {
+        SimulatorPool(
+            store: DeviceRegistryStore(),
+            environment: LiveSimulatorEnvironment(),
+            limits: DeviceLimits(simulatorGrace: DeviceLimits.simulatorGrace(environment: ProcessInfo.processInfo.environment)),
+            warn: { EmulatorLog.error("simulator leases: \($0)") },
+            log: { EmulatorLog.info("simulator leases: \($0)") }
+        )
+    }
 
     static let reapInterval: Duration = .seconds(60)
     /// How long a quit waits for the registry lock.
@@ -65,10 +76,13 @@ final class DeviceLeaseCoordinator {
     let store: DeviceRegistryStore
     let leases: DeviceLeaseStore
     var effects: Effects
+    /// Nil leaves simulators alone, as tests that don't fake simctl must.
+    private let simulators: SimulatorPool?
     /// The socket this app serves. Nil until `start`, and until then every call is a no-op.
     private(set) var appSocket: String?
     private let now: @Sendable () -> Date
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.device-leases", qos: .utility)
+    private let simulatorQueue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-leases", qos: .utility)
     private var watcher: FileWatcher?
     private var reapTask: Task<Void, Never>?
     /// Claims whose device hasn't connected yet, by device tab. In memory only: a quit ends
@@ -83,11 +97,13 @@ final class DeviceLeaseCoordinator {
         leases: DeviceLeaseStore = .shared,
         effects: Effects = Effects(),
         appSocket: String? = nil,
+        simulators: SimulatorPool? = nil,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.store = store
         self.leases = leases
         self.effects = effects
+        self.simulators = simulators
         self.appSocket = appSocket
         self.now = now
     }
@@ -157,6 +173,9 @@ final class DeviceLeaseCoordinator {
             }
         }
         mutate { registry, app, _ in registry.forget(tabID: tabID, app: app) }
+        onSimulators { pool, app in
+            try pool.releaseLeases { $0.owner == .tab(id: tabID, app: app) }
+        }
     }
 
     /// Records a pending claim before its reservation starts, so the claimant has something to
@@ -271,10 +290,32 @@ final class DeviceLeaseCoordinator {
             registry.sweepAtLaunch(app: app, liveTabIDs: liveTabIDs)
             return []
         }
+        onSimulators { pool, app in
+            try pool.releaseLeases { lease in lease.owner.app == app && !(lease.owner.tabID.map(liveTabIDs.contains) ?? false) }
+        }
     }
 
+    /// Also sweeps simulators, so one Plume booted shuts down on time after its grace period.
     func reapExpired() {
         mutate { registry, app, now in registry.dropExpired(app: app, now: now) }
+        onSimulators { pool, app in
+            // The sweep runs simctl, which an idle Mac with nothing tracked never needs.
+            guard pool.hasTrackedState() else { return }
+            for message in try pool.sweep(onlyApp: app) { EmulatorLog.info("simulator leases: \(message)") }
+        }
+    }
+
+    /// Runs `work` off the main actor, on a queue of its own: it takes the lock and may wait on
+    /// simctl, which mustn't hold up the registry work.
+    private func onSimulators(_ work: @escaping @Sendable (SimulatorPool, _ app: String) throws -> Void) {
+        guard let simulators, let app = appSocket else { return }
+        simulatorQueue.async {
+            do {
+                try work(simulators, app)
+            } catch {
+                EmulatorLog.error("simulator leases: \(error)")
+            }
+        }
     }
 
     /// Blocks briefly; a lease left behind is dropped by the next launch's sweep.

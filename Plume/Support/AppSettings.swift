@@ -290,6 +290,9 @@ final class AppSettings {
         // and asks for admin approval, which has to be the user's move.
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
+        self.maxConcurrentSimulators = DeviceLimits.clampedMaxSimulators(
+            defaults.object(forKey: DeviceLimits.maxSimulatorsKey) == nil ? nil : defaults.integer(forKey: DeviceLimits.maxSimulatorsKey)
+        )
 
         // Unset reads as on: a remotely driven session that sleeps mid-turn
         // strands whoever is driving it, with no way to wake it from away.
@@ -849,6 +852,19 @@ final class AppSettings {
     var labsVMsEnabled: Bool {
         didSet {
             defaults.set(labsVMsEnabled, forKey: Key.labsVMsEnabled)
+        }
+    }
+
+    /// The most iOS Simulators booted at once, hand-booted ones included. `plume devices` reads
+    /// it from this domain, so it applies with the app closed.
+    var maxConcurrentSimulators: Int {
+        didSet {
+            let clamped = DeviceLimits.clampedMaxSimulators(maxConcurrentSimulators)
+            if clamped != maxConcurrentSimulators {
+                maxConcurrentSimulators = clamped
+                return
+            }
+            defaults.set(maxConcurrentSimulators, forKey: DeviceLimits.maxSimulatorsKey)
         }
     }
 
