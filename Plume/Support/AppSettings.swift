@@ -857,12 +857,10 @@ final class AppSettings {
     /// it from this domain, so it applies with the app closed.
     var maxConcurrentSimulators: Int {
         didSet {
+            // Assigning inside didSet doesn't run didSet again, so the write below must use the clamped value.
             let clamped = DeviceLimits.clampedMaxSimulators(maxConcurrentSimulators)
-            if clamped != maxConcurrentSimulators {
-                maxConcurrentSimulators = clamped
-                return
-            }
-            defaults.set(maxConcurrentSimulators, forKey: DeviceLimits.maxSimulatorsKey)
+            if clamped != maxConcurrentSimulators { maxConcurrentSimulators = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.maxSimulatorsKey)
         }
     }
 
