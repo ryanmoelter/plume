@@ -73,6 +73,8 @@ struct LabelPill: View, ThemedView {
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
     var lineSpacing: CGFloat = 6
+    /// Centers each item on its line; otherwise items hang from the line's top.
+    var centersLines = true
 
     private func lines(_ subviews: Subviews, maxWidth: CGFloat) -> [[(index: Int, size: CGSize)]] {
         var lines: [[(index: Int, size: CGSize)]] = [[]]
@@ -107,7 +109,7 @@ struct FlowLayout: Layout {
             var x = bounds.minX
             for (index, size) in line {
                 subviews[index].place(
-                    at: CGPoint(x: x, y: y + (height - size.height) / 2),
+                    at: CGPoint(x: x, y: centersLines ? y + (height - size.height) / 2 : y),
                     proposal: ProposedViewSize(size)
                 )
                 x += size.width + spacing

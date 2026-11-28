@@ -10,7 +10,7 @@ struct PullRequestOverviewSidebar: View {
 
     var body: some View {
         if isCompact {
-            FlowLayout(spacing: 20, lineSpacing: 14) { Group { sections }.frame(width: 210, alignment: .topLeading) }
+            FlowLayout(spacing: 20, lineSpacing: 14, centersLines: false) { Group { sections }.frame(width: 210, alignment: .topLeading) }
         } else {
             VStack(alignment: .leading, spacing: 18) { sections }
         }
@@ -75,8 +75,6 @@ private struct EmptyLine: View, ThemedView {
 
 private struct ReviewersSection: View, ThemedView {
     @Environment(\.theme) var theme
-    @Environment(\.pullRequestFailureReporter) private var reporter
-
     let detail: PullRequestDetail
     let reviewing: any PullRequestReviewing
 
@@ -115,26 +113,23 @@ private struct ReviewersSection: View, ThemedView {
                     PullRequestGlyphImage(glyph: ReviewStatePresentation.glyph(reviewer.status))
                         .font(typography.caption.font)
                 }
+                .plumeID(AccessibilityID.prReviewerRow, label: reviewer.displayName, value: ReviewStatePresentation.glyph(reviewer.status).label)
             }
         }
         .popover(isPresented: $isEditing, arrowEdge: .leading) {
             PullRequestPeoplePicker(
                 title: "Request reviews",
                 reviewing: reviewing,
-                current: requestedUsers,
-                isPresented: $isEditing
+                current: requestedUsers
             ) { logins in
                 try await reviewing.setReviewers(logins: logins)
             }
-            .environment(\.pullRequestFailureReporter, reporter)
         }
     }
 }
 
 private struct AssigneesSection: View, ThemedView {
     @Environment(\.theme) var theme
-    @Environment(\.pullRequestFailureReporter) private var reporter
-
     let detail: PullRequestDetail
     let reviewing: any PullRequestReviewing
 
@@ -158,18 +153,17 @@ private struct AssigneesSection: View, ThemedView {
                         .lineLimit(1)
                         .emphasis(.primary)
                 }
+                .plumeID(AccessibilityID.prAssigneeRow, label: actor.login)
             }
         }
         .popover(isPresented: $isEditing, arrowEdge: .leading) {
             PullRequestPeoplePicker(
                 title: "Assign people",
                 reviewing: reviewing,
-                current: detail.assignees,
-                isPresented: $isEditing
+                current: detail.assignees
             ) { logins in
                 try await reviewing.setAssignees(logins: logins)
             }
-            .environment(\.pullRequestFailureReporter, reporter)
         }
     }
 }

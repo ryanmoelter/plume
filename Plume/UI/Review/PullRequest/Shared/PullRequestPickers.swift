@@ -6,13 +6,12 @@ import SwiftUI
 struct PullRequestPeoplePicker: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.pullRequestFailureReporter) private var reporter
+    @Environment(\.dismiss) private var dismiss
 
     let title: String
     let reviewing: any PullRequestReviewing
     /// The people already chosen, shown even when a search leaves them out.
     let current: [PullRequestDetail.Actor]
-    @Binding var isPresented: Bool
     let apply: @MainActor ([String]) async throws -> Void
 
     static let debounce: Duration = .milliseconds(250)
@@ -62,11 +61,12 @@ struct PullRequestPeoplePicker: View, ThemedView {
                     .font(typography.caption.font)
                     .foregroundStyle(ChatRole.danger(for: colorScheme))
                     .fixedSize(horizontal: false, vertical: true)
+                    .plumeID(AccessibilityID.prPickerError, value: error)
             }
             HStack {
                 if isSearching { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { isPresented = false }
+                Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(action: applySelection) {
                     HStack(spacing: 4) {
@@ -139,7 +139,7 @@ struct PullRequestPeoplePicker: View, ThemedView {
         performPullRequestWrite(isWorking: $isApplying, reporter: nil, onFailure: { error = $0 }) {
             try await apply(logins)
         } onSuccess: {
-            isPresented = false
+            dismiss()
         }
     }
 }
@@ -196,6 +196,7 @@ struct PullRequestLabelPicker: View, ThemedView {
                     .font(typography.caption.font)
                     .foregroundStyle(ChatRole.danger(for: colorScheme))
                     .fixedSize(horizontal: false, vertical: true)
+                    .plumeID(AccessibilityID.prPickerError, value: error)
             }
             HStack {
                 Text("Changes apply when this closes.")
