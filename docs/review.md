@@ -71,7 +71,6 @@ Each project picks where its pull request links open (Settings ▸ Projects ▸ 
 - Holding ⌘ while clicking always opens the browser. The info pane row's menu offers "Open in Plume" and "Open on GitHub" whatever the default, plus "Always Open PRs In…", which opens Settings ▸ Projects.
 - While a pull request tab is on screen it tells its store it is active, and the store polls. The tab keeps showing the last detail when a refresh fails, with a "Couldn't refresh" strip and Retry.
 - Tab ▸ Show Overview and Show Files switch the mode of a pull request tab. Neither has a default chord.
-||||||| df808b08
 
 ## Diff document
 
