@@ -139,6 +139,7 @@ private struct PullRequestFilesLoaded: View, ThemedView {
         }
         .onDisappear { model.release() }
         .onChange(of: reviewing.detail?.threads) { updateThreads() }
+        .onChange(of: session.shownHeadOid) { updateThreads() }
         .onChange(of: session.hidesResolved) { updateThreads() }
         .onChange(of: PullRequestFilesFocus.shared.pendingThreadID(for: tabID)) { consumePendingThread() }
     }
@@ -215,21 +216,21 @@ private struct PullRequestFilesLoaded: View, ThemedView {
 
     private func updateThreads() {
         guard let detail = reviewing.detail else { return }
-        model.setInlineThreads(PullRequestFilesLogic.inlineThreads(detail.threads, hidingResolved: session.hidesResolved))
+        model.setInlineThreads(session.inlineThreads(for: detail))
     }
 
     private func consumePendingThread() {
         let focus = PullRequestFilesFocus.shared
         guard let id = focus.pendingThreadID(for: tabID) else { return }
         focus.setPendingThread(nil, for: tabID)
-        guard let thread = reviewing.detail?.thread(id: id) else { return }
-        guard !thread.isOutdated, thread.line != nil else {
-            model.reveal(thread.path)
-            return
-        }
+        guard let detail = reviewing.detail, let thread = detail.thread(id: id) else { return }
         if thread.isResolved, session.hidesResolved {
             session.hidesResolved = false
             updateThreads()
+        }
+        guard session.inlineThreads(for: detail).contains(where: { $0.id == id }) else {
+            model.reveal(thread.path)
+            return
         }
         model.reveal(threadID: id, in: thread.path)
         session.highlight(threadID: id)

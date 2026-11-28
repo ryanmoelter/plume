@@ -15,6 +15,38 @@ nonisolated enum PullRequestFilesLogic {
         }
     }
 
+    /// Where each thread sits in the diff of the head it was fetched with,
+    /// resolved or not.
+    static func threadAnchors(_ threads: [PullRequestDetail.ReviewThread]) -> [String: ReviewInlineThread] {
+        Dictionary(
+            inlineThreads(threads, hidingResolved: false).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    /// The threads the diff of `shownHeadOid` shows. While the detail is on a
+    /// newer head, its lines count in that head, so a thread keeps the place
+    /// `snapshot` recorded for the shown head. A thread started since then
+    /// shows only if it was started on the shown head, at its original line.
+    static func inlineThreads(
+        _ threads: [PullRequestDetail.ReviewThread],
+        hidingResolved: Bool,
+        detailHeadOid: String,
+        shownHeadOid: String?,
+        snapshot: [String: ReviewInlineThread]
+    ) -> [ReviewInlineThread] {
+        guard let shownHeadOid, detailHeadOid != shownHeadOid else {
+            return inlineThreads(threads, hidingResolved: hidingResolved)
+        }
+        return threads.compactMap { thread in
+            guard !(hidingResolved && thread.isResolved) else { return nil }
+            if let anchor = snapshot[thread.id] { return anchor }
+            guard thread.originalCommitOid == shownHeadOid, let line = thread.originalLine else { return nil }
+            let start = thread.originalStartLine.flatMap { $0 == line ? nil : $0 }
+            return ReviewInlineThread(id: thread.id, path: thread.path, side: thread.side, line: line, startLine: start)
+        }
+    }
+
     static func draftThreads(_ comments: [ReviewComment]) -> [PullRequestReviewSubmission.DraftThread] {
         comments.compactMap { comment in
             let body = comment.body.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -44,6 +44,8 @@ final class PullRequestFilesSession {
     @ObservationIgnored private let prepare: @Sendable (Request) async throws -> ReviewSource?
     @ObservationIgnored private let readDiff: @Sendable (ReviewSource, Set<String>) async throws -> [PullRequestDraftReanchoring.File]
     @ObservationIgnored private var highlightClear: Task<Void, Never>?
+    /// Where each thread sits in the diff of `shownHeadOid`.
+    @ObservationIgnored private var threadSnapshot: [String: ReviewInlineThread] = [:]
 
     nonisolated struct Request: Sendable {
         let reference: PullRequestReference
@@ -102,6 +104,7 @@ final class PullRequestFilesSession {
             headOid: detail.headRefOid
         )
         if model == nil { phase = .loading }
+        let anchors = PullRequestFilesLogic.threadAnchors(detail.threads)
         let prepare = prepare
         Task {
             let result: Result<ReviewSource?, any Error>
@@ -119,6 +122,7 @@ final class PullRequestFilesSession {
                 model.draftHeadOid = request.headOid
                 self.model = model
                 shownHeadOid = request.headOid
+                threadSnapshot = anchors
                 phase = .loaded
             case .success(nil):
                 phase = .noClone
@@ -126,6 +130,15 @@ final class PullRequestFilesSession {
                 phase = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// The threads the diff on screen shows, placed for its head.
+    func inlineThreads(for detail: PullRequestDetail) -> [ReviewInlineThread] {
+        if detail.headRefOid == shownHeadOid { threadSnapshot = PullRequestFilesLogic.threadAnchors(detail.threads) }
+        return PullRequestFilesLogic.inlineThreads(
+            detail.threads, hidingResolved: hidesResolved,
+            detailHeadOid: detail.headRefOid, shownHeadOid: shownHeadOid, snapshot: threadSnapshot
+        )
     }
 
     /// Moves every draft written against another head onto `head`, or marks

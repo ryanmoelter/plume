@@ -218,6 +218,10 @@ nonisolated extension PullRequestDetail {
         var comments: [Comment]
         /// The first comment's diff hunk, ending at the commented line.
         var diffHunk: String?
+        /// `startLine` in the commit the thread was started on.
+        var originalStartLine: Int? = nil
+        /// The commit the thread was started on, where `originalLine` counts.
+        var originalCommitOid: String? = nil
 
         /// The lines the thread covers, or nil once outdated.
         var lines: ClosedRange<Int>? {

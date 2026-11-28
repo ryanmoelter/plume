@@ -198,6 +198,43 @@ struct PullRequestFilesTests {
         #expect(inline.first?.startLine == nil)
     }
 
+    @Test func whileANewerHeadWaitsThreadsKeepTheShownHeadsPlaces() throws {
+        var threads = PullRequestDetail.fixture.threads
+        let snapshot = PullRequestFilesLogic.threadAnchors(threads)
+        let shown = PullRequestFilesLogic.inlineThreads(threads, hidingResolved: false)
+        // The poll after a push: GitHub moves one thread's line, outdates
+        // another, resolves a third, and adds threads on each head.
+        threads[0].line = 60
+        threads[0].startLine = 56
+        let outdated = try #require(threads.firstIndex { $0.id == "PRRT_resolved" })
+        threads[outdated].isOutdated = true
+        threads[outdated].line = nil
+        let onShown = PullRequestDetail.ReviewThread(
+            id: "PRRT_on_shown", path: threads[0].path, side: .new, line: 90, startLine: nil, originalLine: 12,
+            isResolved: false, isOutdated: false, isCollapsed: false, viewerCanResolve: true, viewerCanReply: true,
+            comments: threads[0].comments, diffHunk: nil, originalStartLine: 10, originalCommitOid: "shown"
+        )
+        let onNew = PullRequestDetail.ReviewThread(
+            id: "PRRT_on_new", path: threads[0].path, side: .new, line: 5, startLine: nil, originalLine: 5,
+            isResolved: false, isOutdated: false, isCollapsed: false, viewerCanResolve: true, viewerCanReply: true,
+            comments: threads[0].comments, diffHunk: nil, originalCommitOid: "newer"
+        )
+        threads += [onShown, onNew]
+
+        let waiting = PullRequestFilesLogic.inlineThreads(
+            threads, hidingResolved: false, detailHeadOid: "newer", shownHeadOid: "shown", snapshot: snapshot
+        )
+        #expect(waiting.map(\.id) == shown.map(\.id) + ["PRRT_on_shown"])
+        #expect(Array(waiting.prefix(shown.count)) == shown)
+        #expect(waiting.last == ReviewInlineThread(id: "PRRT_on_shown", path: onShown.path, side: .new, line: 12, startLine: 10))
+
+        let reloaded = PullRequestFilesLogic.inlineThreads(
+            threads, hidingResolved: false, detailHeadOid: "newer", shownHeadOid: "newer", snapshot: snapshot
+        )
+        #expect(reloaded.first?.line == 60)
+        #expect(!reloaded.contains { $0.id == "PRRT_resolved" })
+    }
+
     @Test func draftsBecomeThreadsEndingAtTheirLastLine() {
         let single = ReviewComment(path: "a.txt", side: .new, lines: 7...7, quote: ["x"], body: "  One line  ")
         let range = ReviewComment(path: "a.txt", side: .old, lines: 3...5, quote: ["a", "b", "c"], body: "Three")

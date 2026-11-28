@@ -127,7 +127,8 @@ final class PullRequestDetailStore: PullRequestReviewing {
                     id: id, path: draft.path, side: draft.side, line: draft.line, startLine: draft.startLine,
                     originalLine: draft.line, isResolved: false, isOutdated: false, isCollapsed: false,
                     viewerCanResolve: true, viewerCanReply: true,
-                    comments: [localComment(draft.body, viewer: viewer)], diffHunk: nil
+                    comments: [localComment(draft.body, viewer: viewer)], diffHunk: nil,
+                    originalStartLine: draft.startLine, originalCommitOid: submission.commitOID ?? detail.headRefOid
                 ))
             }
             let state: PullRequestDetail.Review.State = switch submission.event {

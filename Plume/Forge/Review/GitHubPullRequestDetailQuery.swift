@@ -30,10 +30,10 @@ nonisolated enum GitHubPullRequestDetailQuery {
     private static let labelFragment = "fragment Tag on Label { id name color description }"
 
     private static let threadFragment = """
-        fragment Thread on PullRequestReviewThread { id path diffSide line startLine originalLine \
+        fragment Thread on PullRequestReviewThread { id path diffSide line startLine originalLine originalStartLine \
         isResolved isOutdated isCollapsed viewerCanResolve viewerCanUnresolve viewerCanReply \
         comments(first: 100) { nodes { id databaseId author { ...Who } body createdAt url isMinimized \
-        viewerDidAuthor diffHunk pullRequestReview { id } } } }
+        viewerDidAuthor diffHunk pullRequestReview { id } originalCommit { oid } } } }
         """
 
     private static let eventFields = "id actor { ...Who } createdAt"
@@ -232,6 +232,8 @@ nonisolated extension GitHubPullRequestDetailQuery {
 
     struct IDNode: Decodable, Sendable { let id: String? }
 
+    struct OidNode: Decodable, Sendable { let oid: String? }
+
     struct RequestedReviewerNode: Decodable, Sendable {
         let __typename: String?
         let id: String?
@@ -260,6 +262,7 @@ nonisolated extension GitHubPullRequestDetailQuery {
         let viewerDidAuthor: Bool?
         let diffHunk: String?
         let pullRequestReview: IDNode?
+        let originalCommit: OidNode?
 
         var comment: PullRequestDetail.Comment {
             PullRequestDetail.Comment(
@@ -282,6 +285,7 @@ nonisolated extension GitHubPullRequestDetailQuery {
         let line: Int?
         let startLine: Int?
         let originalLine: Int?
+        let originalStartLine: Int?
         let isResolved: Bool?
         let isOutdated: Bool?
         let isCollapsed: Bool?
@@ -495,7 +499,9 @@ nonisolated extension GitHubPullRequestDetailQuery {
             viewerCanResolve: (isResolved ? node.viewerCanUnresolve : node.viewerCanResolve) ?? false,
             viewerCanReply: node.viewerCanReply ?? false,
             comments: comments.map(\.comment),
-            diffHunk: first.diffHunk
+            diffHunk: first.diffHunk,
+            originalStartLine: node.originalStartLine == node.originalLine ? nil : node.originalStartLine,
+            originalCommitOid: first.originalCommit?.oid
         )
         return (thread, first.pullRequestReview?.id)
     }

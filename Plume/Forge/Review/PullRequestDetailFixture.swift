@@ -283,7 +283,8 @@ final class FixturePullRequestReviewing: PullRequestReviewing {
                     id: id, path: draft.path, side: draft.side, line: draft.line, startLine: draft.startLine,
                     originalLine: draft.line, isResolved: false, isOutdated: false, isCollapsed: false,
                     viewerCanResolve: true, viewerCanReply: true,
-                    comments: [comment(draft.body, author: author)], diffHunk: nil
+                    comments: [comment(draft.body, author: author)], diffHunk: nil,
+                    originalStartLine: draft.startLine, originalCommitOid: submission.commitOID ?? detail.headRefOid
                 ))
             }
             detail.timeline.append(.review(PullRequestDetail.Review(
