@@ -55,7 +55,7 @@ private struct PullRequestTabContent: View {
         switch reviewing.state {
         case .loaded:
             switch mode {
-            case .overview: PullRequestOverview(reviewing: reviewing)
+            case .overview: PullRequestOverview(reviewing: reviewing, directory: directory)
             case .files: PullRequestFilesView(reviewing: reviewing, directory: directory)
             }
         case .loading:
