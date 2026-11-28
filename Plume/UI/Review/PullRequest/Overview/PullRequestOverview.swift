@@ -59,6 +59,7 @@ struct PullRequestOverview: View, ThemedView {
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 PullRequestOverviewSidebar(detail: detail, reviewing: reviewing, isCompact: true, onShowFiles: onShowFiles)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .pullRequestCard()
                 mainColumn(detail)
@@ -89,6 +90,7 @@ struct PullRequestOverview: View, ThemedView {
             } else {
                 MarkdownView(detail.body)
                     .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.markdownHeadingDemotion, 2)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

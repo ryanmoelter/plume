@@ -75,6 +75,7 @@ nonisolated struct FakeGitHubScenario: Sendable, Identifiable {
             builder.detail.state = .merged
             builder.detail.mergeStateStatus = .unknown
             builder.event(.merged(into: "main"), by: People.ada, at: 60)
+            builder.event(.closed, by: People.ada, at: 60)
         },
         FakeGitHubScenario(name: "closed") { builder in
             conversation(&builder)
@@ -128,6 +129,12 @@ nonisolated struct FakeGitHubScenario: Sendable, Identifiable {
         ```swift
         Greeter().greet("  Ada ")   // "Hello, Ada!"
         ```
+
+        ## Checklist
+
+        - [x] Trim names before greeting
+        - [x] Rename `Formatting`
+        - [ ] Localize the farewell
 
         Closes #7.
         """

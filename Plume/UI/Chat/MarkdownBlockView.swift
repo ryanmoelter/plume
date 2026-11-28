@@ -8,6 +8,7 @@ import SwiftUI
 /// whole reply. See `ChatPieceSplitter`.
 struct MarkdownBlockView: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.markdownHeadingDemotion) private var headingDemotion
 
     let block: MarkdownBlock
     /// Whether this is the agent speaking, which earns the serif. Anything
@@ -31,7 +32,9 @@ struct MarkdownBlockView: View, ThemedView {
     @ViewBuilder
     private var content: some View {
         switch block {
-        case let .heading(level, text):
+        case let .heading(written, text):
+            // Demotion stops above the uppercased levels, which read as labels.
+            let level = min(written + headingDemotion, max(written, 4))
             // Inline code carries its own font, which wins over the
             // heading's, so it is built at the heading's size.
             InlineMarkdownText(
@@ -327,19 +330,28 @@ struct ListSegmentView: View, ThemedView {
             ForEach(segment.items.indices, id: \.self) { index in
                 let item = segment.items[index]
                 HStack(alignment: .top, spacing: 6) {
-                    // Decoration the reveal does not count, so it would
-                    // collide with the item text's offset. Under the
-                    // transcript's selection it must not start SwiftUI's
-                    // own either, whose tracking loop hides the drag.
-                    let marker = Text(marker(for: item))
-                        .revealFade(marker(for: item))
-                        .environment(\.chatSelectionSpan, nil)
-                    if span == nil {
-                        marker
+                    // Outside the transcript only, whose reveal and selection
+                    // count the item's characters as written.
+                    if span == nil, let task = TaskListItem(item.text) {
+                        Image(systemName: task.isChecked ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(task.isChecked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                            .accessibilityLabel(task.isChecked ? "Done" : "Not done")
+                        InlineMarkdownText(source: task.text)
                     } else {
-                        marker.textSelection(.disabled)
+                        // Decoration the reveal does not count, so it would
+                        // collide with the item text's offset. Under the
+                        // transcript's selection it must not start SwiftUI's
+                        // own either, whose tracking loop hides the drag.
+                        let marker = Text(marker(for: item))
+                            .revealFade(marker(for: item))
+                            .environment(\.chatSelectionSpan, nil)
+                        if span == nil {
+                            marker
+                        } else {
+                            marker.textSelection(.disabled)
+                        }
+                        InlineMarkdownText(source: item.text)
                     }
-                    InlineMarkdownText(source: item.text)
                 }
                 .chatRevealOffset(revealOffset(of: index))
                 .font(prose.body.font)
@@ -371,6 +383,25 @@ struct ListSegmentView: View, ThemedView {
     /// Depth reads from the glyph as well as the indent, the way a rendered
     /// markdown document's nested bullets do.
     private static let bullets = ["\u{2022}", "\u{25E6}", "\u{25AA}"]
+}
+
+extension EnvironmentValues {
+    /// Levels added to every heading, so a document nested under a title of
+    /// its own keeps its headings below that title.
+    @Entry var markdownHeadingDemotion = 0
+}
+
+/// A GitHub task-list item, `[ ] text` or `[x] text`, drawn read-only.
+struct TaskListItem: Equatable {
+    let isChecked: Bool
+    let text: String
+
+    init?(_ source: String) {
+        let prefixes = [("[ ] ", false), ("[x] ", true), ("[X] ", true)]
+        guard let (prefix, checked) = prefixes.first(where: { source.hasPrefix($0.0) }) else { return nil }
+        isChecked = checked
+        text = String(source.dropFirst(prefix.count))
+    }
 }
 
 /// Which edges a code block shares with a neighbour, so the pair draws as
