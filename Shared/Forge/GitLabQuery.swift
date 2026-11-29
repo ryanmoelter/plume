@@ -6,7 +6,7 @@ nonisolated enum GitLabQuery {
     static let nodeFields = """
         iid state draft conflicts sourceBranch targetBranch webUrl title diffHeadSha \
         approved approvedBy(first: 1) { nodes { username } } \
-        reviewers(first: 5) { nodes { mergeRequestInteraction { reviewState } } } \
+        changeRequesters(first: 1) { nodes { username } } reviewers(first: 1) { nodes { username } } \
         headPipeline { status path }
         """
 
@@ -79,9 +79,8 @@ nonisolated enum GitLabQuery {
 
         let approvers = ((node["approvedBy"] as? [String: Any])?["nodes"] as? [Any]) ?? []
         let reviewers = ((node["reviewers"] as? [String: Any])?["nodes"] as? [[String: Any]]) ?? []
-        let changesRequested = reviewers.contains {
-            ($0["mergeRequestInteraction"] as? [String: Any])?["reviewState"] as? String == "REQUESTED_CHANGES"
-        }
+        let changeRequesters = ((node["changeRequesters"] as? [String: Any])?["nodes"] as? [Any]) ?? []
+        let changesRequested = !changeRequesters.isEmpty
         // GitLab also satisfies approval rules when none apply and nobody has approved.
         let approved = node["approved"] as? Bool == true && !approvers.isEmpty
         let review: ReviewDecision = changesRequested ? .changesRequested : approved ? .approved : .none
@@ -106,7 +105,7 @@ nonisolated enum GitLabQuery {
             baseRefName: node["targetBranch"] as? String,
             headRefOid: node["diffHeadSha"] as? String,
             reviewDecision: review,
-            hasReviewers: !reviewers.isEmpty || !approvers.isEmpty,
+            hasReviewers: changesRequested || !reviewers.isEmpty || !approvers.isEmpty,
             checkContexts: checks,
             hasMergeConflict: node["conflicts"] as? Bool ?? false
         )

@@ -48,6 +48,20 @@ struct PullRequestPinsTests {
         #expect(TaskIntegrations.decode(integrations.encoded()) == integrations)
     }
 
+    @Test func httpPinsPreserveTheirOpeningURLAndShareLookupIdentity() throws {
+        let address = "http://code.example:8080/group/app/-/merge_requests/19"
+        let http = try #require(PullRequestReference.parse(address))
+        let https = try #require(PullRequestReference.parse(address.replacingOccurrences(of: "http:", with: "https:")))
+        #expect(http.url == address)
+        #expect(ConversationReferenceScanner.references(in: "[!19](\(address))").pullRequests.first?.url == address)
+        #expect(http.id == https.id)
+        #expect(Set([http, https]).count == 1)
+        let integrations = TaskIntegrations(pullRequests: .init(pinned: [http]))
+        #expect(TaskIntegrations.decode(integrations.encoded()).pullRequests?.pinned.first?.url == address)
+        let old = Data(#"{"owner":"group","repo":"app","number":19,"host":"code.example:8080"}"#.utf8)
+        #expect(try JSONDecoder().decode(PullRequestReference.self, from: old).url == https.url)
+    }
+
     @Test func rejectsWhatIsNotAPullRequest() {
         for text in [
             "", "#12", "owner/repo", "owner/repo#0", "https://github.com/a/b/issues/3", "PLUME-12",

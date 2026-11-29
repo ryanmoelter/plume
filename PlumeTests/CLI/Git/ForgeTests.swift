@@ -58,7 +58,8 @@ struct ForgeTests {
             "diffHeadSha": "sha\(iid)",
             "approved": approved,
             "approvedBy": ["nodes": approved ? [["username": "rev"]] : []],
-            "reviewers": ["nodes": changesRequested ? [["mergeRequestInteraction": ["reviewState": "REQUESTED_CHANGES"]]] : []],
+            "reviewers": ["nodes": changesRequested ? [["username": "another"]] : []],
+            "changeRequesters": ["nodes": changesRequested ? [["username": "requested-changes"]] : []],
             "headPipeline": pipeline.map { ["status": $0] as Any } ?? NSNull(),
         ]
     }
@@ -130,6 +131,7 @@ struct ForgeTests {
         #expect(query.contains(#"sourceBranches: ["a\"b"]"#))
         #expect(query.contains(#"project(fullPath: "group/proj")"#))
         #expect(query.contains("diffHeadSha"))
+        #expect(query.contains("changeRequesters(first: 1)"))
     }
 
     // MARK: backends

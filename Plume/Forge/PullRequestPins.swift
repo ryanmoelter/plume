@@ -27,7 +27,7 @@ nonisolated struct PullRequestTaskLinks: Codable, Equatable {
 
 nonisolated extension PullRequestReference: Codable {
     private enum CodingKeys: String, CodingKey {
-        case owner, repo, number, host
+        case owner, repo, number, host, scheme
     }
 
     nonisolated init(from decoder: any Decoder) throws {
@@ -36,12 +36,14 @@ nonisolated extension PullRequestReference: Codable {
             owner: try container.decode(String.self, forKey: .owner),
             repo: try container.decode(String.self, forKey: .repo),
             number: try container.decode(Int.self, forKey: .number),
-            host: try container.decodeIfPresent(String.self, forKey: .host) ?? "github.com"
+            host: try container.decodeIfPresent(String.self, forKey: .host) ?? "github.com",
+            scheme: try container.decodeIfPresent(String.self, forKey: .scheme) ?? "https"
         )
     }
 
     nonisolated func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        if scheme != "https" { try container.encode(scheme, forKey: .scheme) }
         if forge == .gitlab { try container.encode(host, forKey: .host) }
         try container.encode(owner, forKey: .owner)
         try container.encode(repo, forKey: .repo)
@@ -58,7 +60,8 @@ nonisolated extension PullRequestReference: Codable {
             let host = authority == "www.gitlab.com" ? "gitlab.com" : authority
             guard host != "github.com" else { return nil }
             return PullRequestReference(owner: ns.substring(with: match.range(at: 2)),
-                                        repo: ns.substring(with: match.range(at: 3)), number: number, host: host)
+                                        repo: ns.substring(with: match.range(at: 3)), number: number, host: host,
+                                        scheme: trimmed.lowercased().hasPrefix("http://") ? "http" : "https")
         }
         for (pattern, host) in [(urlPattern, "github.com"), (shorthandPattern, "github.com"),
                                 (gitLabShorthandPattern, "gitlab.com")] {
