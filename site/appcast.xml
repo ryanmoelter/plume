@@ -3,45 +3,57 @@
   <channel>
     <title>Plume</title>
     <item>
-      <title>Plume 0.21.0-beta.1</title>
-      <pubDate>Mon, 23 Nov 2026 22:16:46 +0000</pubDate>
+      <title>Plume 0.21.0-beta.2</title>
+      <pubDate>Sat, 28 Nov 2026 22:30:25 +0000</pubDate>
       <sparkle:channel>beta</sparkle:channel>
-      <sparkle:version>44</sparkle:version>
-      <sparkle:shortVersionString>0.21.0-beta.1</sparkle:shortVersionString>
+      <sparkle:version>45</sparkle:version>
+      <sparkle:shortVersionString>0.21.0-beta.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.21.0-beta.1</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.21.0-beta.2</sparkle:fullReleaseNotesLink>
       <description sparkle:format="markdown"><![CDATA[
 
 ### New
 
-- Labs: Run macOS VMs, from a device tab
-  - Turn on in Settings > Labs
-- Better Codex support
-  - Start child sessions from Codex chats, and Codex child sessions from Claude chats
-  - Ask Codex a side question with `/btw`
-  - Answer MCP requests in Codex chats
-  - Switch between Code and Plan in the Codex composer
-  - Fill the model menu from the models the CLI offers, and honor the CLI's default model
-- Misc fixes (Codex mostly)
-  - Open files an agent generates from links in the chat
-  - Support linked folders in Codex chats
-  - Detect Linear activity in Codex tabs
-  - Keep the Mac awake for Codex background work started from a shell
-  - Protect Codex resumes when another app opens the same thread
-  - Report a child session that fails to start back to its parent
-  - Keep symlinks in `plume tab new --directory`
+- Show messages between agents as bubbles
+  - Name the other agent beside each message, with its live status, and open it from there
+  - Place a parent above the message, and a child or subagent below it
+- Show Workflow runs in the chat
+- Drafts
+  - Show an unsent draft in the sidebar
+  - Keep drafts across restarts, including images
+- Summarize a task's multiple chats into a single task title using local Apple intelligence
+  - Turn off in Settings > General
+- Sort the info pane's pull requests and Linear issues by how the agent touched them
+  - Linear issues: Pinned, Started, Created, Mentioned
+  - Pull requests: Pinned, Edited, Mentioned
+- Show a pull request's review state on its link chip
+- Turn bare Linear issue IDs like PLUME-123 into chips in the chat
+- Animate status and title changes in the sidebar and info pane
+- `plume stack undo`, `plume stack absorb` and `plume stack split --hunks`
+- Misc fixes
+  - Show an I-beam over chat text
+  - Resize the window more smoothly with a long chat open
+  - Fix a crash when clicking a prompt in the minimap of a long chat
+  - Stop showing a subagent as working forever after its session was interrupted
+  - Show a gray dot for awaiting reply in the info pane
+  - Show why an agent failed to start
+  - Show a tab's last known branch when its folder is missing
+  - Keep a tab's chosen model alias
+  - Give Haiku 5.5 its 1M context
+  - Warn about worktrees that overlap in `plume wt list`
+  - Describe the emulator toolbar buttons in tooltips
 
 ### Recently
 
+- Labs: Run macOS VMs, from a device tab
+- Better Codex support
 - Let agents start child sessions in new tabs
 - Show each agent in a task in the sidebar
 - Show Fable quota and usage credits
-- Clean up info pane
-- Revamp conversation minimap
 
 
 ]]></description>
-      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.21.0-beta.1/Plume-0.21.0-beta.1.dmg" sparkle:edSignature="1zE0PaUpgjNq5FleaOHFbmtAMH0o+vhWp/l186/ut0cGmt14ftPHjG6g0mHElLbDiqmyRL+aqvnYJxIdxSu3Dw==" length="38537694" type="application/octet-stream" />
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.21.0-beta.2/Plume-0.21.0-beta.2.dmg" sparkle:edSignature="wnsWIUfaRqBW5mHytAxA7AHkzmkybVvTjFphNwBbYnUjH65I/CKD6hAWCgu11Rc/7iTWN6R5z55R7AHu4g2jDQ==" length="38903371" type="application/octet-stream" />
     </item>
     <item>
       <title>Plume 0.20.0</title>
