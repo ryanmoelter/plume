@@ -245,7 +245,7 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         if wanted.contains(.pullRequests) {
             next[.pullRequests] = Self.narrowedPullRequests(results[.pullRequests], to: query.text, limit: limit)
         }
-        if wanted.contains(.mergeRequests) {
+        if wanted.contains(.mergeRequests), !query.text.isEmpty {
             let entries = (results[.mergeRequests] ?? []).compactMap { if case .mergeRequest(let pull) = $0.candidate { pull } else { nil } }
             next[.mergeRequests] = PullRequestMentionMatcher.matches(query.text, in: entries, limit: limit, mergeRequests: true)
         }

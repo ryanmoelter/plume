@@ -24,6 +24,7 @@ actor GitLabMentionSource {
     private var projects: [String: Cached<Project?>] = [:]
     private var viewers: [String: Cached<Int?>] = [:]
     private var viewerLoads: [String: Task<Int?, Never>] = [:]
+    private var openListLoads: [Project: Task<[Entry], Never>] = [:]
     private var lists: [Project: [String: Cached<[Entry]>]] = [:]
     private var retryAfter: [Project: Date] = [:]
 
@@ -114,7 +115,8 @@ actor GitLabMentionSource {
                 entries += await list("state=opened&\(role)=\(viewer)", in: project, fetch: includingLookups)
             }
         } else {
-            entries = await list("state=opened", in: project, fetch: true)
+            entries = await openList(in: project)
+            guard !Task.isCancelled else { return [] }
             if let number = PullRequestMentionSource.number(in: term) {
                 if !entries.contains(where: { $0.number == number }) {
                     entries += await list("iids%5B%5D=\(number)", in: project, fetch: includingLookups)
@@ -138,6 +140,17 @@ actor GitLabMentionSource {
 
     private static func encode(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    }
+
+    private func openList(in project: Project) async -> [Entry] {
+        if let cached = lists[project]?["state=opened"], cached.expires > now() { return cached.value }
+        if let load = openListLoads[project] { return await load.value }
+        guard !Task.isCancelled else { return [] }
+        let load = Task { await list("state=opened", in: project, fetch: true) }
+        openListLoads[project] = load
+        let entries = await load.value
+        openListLoads[project] = nil
+        return entries
     }
 
     private func list(_ filter: String, in project: Project, fetch: Bool) async -> [Entry] {

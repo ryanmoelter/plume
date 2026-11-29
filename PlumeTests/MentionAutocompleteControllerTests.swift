@@ -56,6 +56,23 @@ struct MentionAutocompleteControllerTests {
         #expect(sources.pullRequestQueries.isEmpty)
     }
 
+    @Test func clearingAMergeRequestSearchDropsItsRowsBeforeDefaultsArrive() async {
+        let row = MentionCandidate.mergeRequest(MentionFixtures.pull(12, "Someone else’s change"))
+        sources.mergeRequestAnswer = { $0.text.isEmpty ? [] : [MentionFixtures.ranked(row)] }
+        let controller = makeController()
+        func update(_ text: String) {
+            controller.update(text: text, caretLocation: text.utf16.count, directory: "/repo",
+                              isCommandMode: false, includesMergeRequests: true)
+        }
+        update("see !12")
+        await controller.settled()
+        #expect(controller.candidates == [row])
+        update("see !")
+        #expect(controller.isLoading)
+        #expect(controller.candidates.isEmpty)
+        await controller.settled()
+    }
+
     @Test func authenticationRefreshesOnMentionIntentAfterExpiry() async {
         let controller = makeController()
         let start = Date(timeIntervalSince1970: 1_000)

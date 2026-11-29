@@ -52,6 +52,30 @@ struct GitLabMentionSourceTests {
         #expect(await server.calls.contains { $0.contains("gitlab.internal") && $0.last?.contains("group%2Fsub%2Fproject/merge_requests") == true })
     }
 
+    @Test func cancellingAColdSearchKeepsTheOpenListForTheNextSearch() async {
+        let (started, signalStart) = AsyncStream<Void>.makeStream()
+        let (release, signalRelease) = AsyncStream<Void>.makeStream()
+        let server = Server()
+        let source = GitLabMentionSource(run: { arguments, root in
+            if arguments.last?.hasSuffix("&state=opened") == true {
+                signalStart.yield(())
+                for await _ in release { break }
+            }
+            return try await server.run(arguments, root)
+        }, resolve: { directory in
+            (directory, RepositoryFacts(originURL: "https://gitlab.com/group/app.git", defaultBranch: "main"))
+        }, override: { _ in nil })
+        let query = MentionQuery(trigger: .bang, text: "17", triggerLocation: 0, caretLocation: 3)
+        let first = Task { await source.matches(for: query, in: "/repo", includingLookups: false) }
+        for await _ in started { break }
+        first.cancel()
+        let second = Task { await source.matches(for: query, in: "/repo") }
+        signalRelease.finish()
+        #expect(await first.value.isEmpty)
+        #expect(await second.value.count == 1)
+        #expect(await server.calls.filter { $0.last?.hasSuffix("&state=opened") == true }.count == 1)
+    }
+
     @Test func unsupportedOriginsAndMissingCredentialsAreIneligible() async {
         let server = Server()
         let source = source(server)
