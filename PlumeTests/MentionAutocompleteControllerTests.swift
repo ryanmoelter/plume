@@ -56,6 +56,32 @@ struct MentionAutocompleteControllerTests {
         #expect(sources.pullRequestQueries.isEmpty)
     }
 
+    @Test func authenticationRefreshesOnMentionIntentAfterExpiry() async {
+        let controller = makeController()
+        let start = Date(timeIntervalSince1970: 1_000)
+        func update(_ text: String, after seconds: TimeInterval, configured: Bool) -> Task<Void, Never>? {
+            let now = start.addingTimeInterval(seconds)
+            return controller.updateCheckingGitLab(
+                text: text, caretLocation: text.utf16.count, directory: "/repo", isCommandMode: false, now: now
+            ) { _ in .init(configured: configured, expires: now.addingTimeInterval(10)) }
+        }
+
+        #expect(update("ordinary prose!", after: 0, configured: false) == nil)
+        await update("see !", after: 0, configured: false)?.value
+        #expect(controller.query == nil)
+        #expect(update("see !1", after: 9, configured: true) == nil)
+        await update("see !12", after: 10, configured: true)?.value
+        #expect(controller.query?.trigger == .bang)
+        let check = update("see @", after: 20, configured: false)
+        controller.dismiss()
+        await check?.value
+        #expect(controller.gitLabDirectory == nil)
+        #expect(controller.query == nil)
+        #expect(update("see @next", after: 31, configured: true) == nil)
+        await update("another mention @", after: 31, configured: true)?.value
+        #expect(controller.query?.sources.contains(.mergeRequests) == true)
+    }
+
     @Test func aSupersededQuerysResultsAreDropped() async {
         sources.holdsFiles = true
         let controller = makeController()

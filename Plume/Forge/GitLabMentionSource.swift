@@ -81,9 +81,23 @@ actor GitLabMentionSource {
         return id
     }
 
+    struct Eligibility: Sendable {
+        let configured: Bool
+        let expires: Date
+    }
+
+    func eligibility(in directory: String) async -> Eligibility {
+        guard let project = await project(in: directory) else {
+            return Eligibility(configured: false, expires: projects[directory]?.expires ?? now())
+        }
+        let configured = await viewer(for: project) != nil
+        let expires = min(projects[directory]?.expires ?? now(), viewers[project.host]?.expires ?? now())
+        return Eligibility(configured: configured, expires: expires)
+    }
+
     func isConfigured(in directory: String?) async -> Bool {
-        guard let project = await project(in: directory) else { return false }
-        return await viewer(for: project) != nil
+        guard let directory else { return false }
+        return await eligibility(in: directory).configured
     }
 
     func matches(

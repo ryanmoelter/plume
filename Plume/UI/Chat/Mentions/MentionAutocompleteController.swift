@@ -134,13 +134,52 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         self.homeDirectory = homeDirectory
     }
 
+    private(set) var gitLabDirectory: String?
+    @ObservationIgnored private var eligibilityDirectory: String?
+    @ObservationIgnored private var eligibilityExpires = Date.distantPast
+    @ObservationIgnored private var eligibilityCheck: Task<Void, Never>?
+
+    @discardableResult
+    func updateCheckingGitLab(
+        text: String, caretLocation: Int, directory: String?, isCommandMode: Bool,
+        now: Date = Date(),
+        eligibility: @escaping @Sendable (String) async -> GitLabMentionSource.Eligibility = {
+            await GitLabMentionSource.shared.eligibility(in: $0)
+        }
+    ) -> Task<Void, Never>? {
+        if eligibilityDirectory != directory {
+            eligibilityCheck?.cancel()
+            eligibilityCheck = nil
+            gitLabDirectory = nil
+            eligibilityDirectory = directory
+            eligibilityExpires = .distantPast
+        }
+        update(text: text, caretLocation: caretLocation, directory: directory, isCommandMode: isCommandMode,
+               includesMergeRequests: gitLabDirectory != nil)
+        guard let directory, !isCommandMode, now >= eligibilityExpires, eligibilityCheck == nil,
+              let intent = query(in: text, caretLocation: caretLocation, includesMergeRequests: true),
+              intent.sources.contains(.mergeRequests), dismissedTrigger != intent.triggerLocation else { return nil }
+        let check = Task { [weak self] in
+            let result = await eligibility(directory)
+            guard !Task.isCancelled, let self, let input = lastInput, input.directory == directory else { return }
+            eligibilityCheck = nil
+            eligibilityExpires = result.expires
+            gitLabDirectory = result.configured ? directory : nil
+            update(text: input.text, caretLocation: input.caretLocation, directory: directory,
+                   isCommandMode: input.isCommandMode, includesMergeRequests: result.configured)
+        }
+        eligibilityCheck = check
+        return check
+    }
+
     func update(text: String, caretLocation: Int, directory: String?, isCommandMode: Bool, includesMergeRequests: Bool = false) {
         let input = Input(text: text, caretLocation: caretLocation, directory: directory, isCommandMode: isCommandMode, includesMergeRequests: includesMergeRequests)
         guard input != lastInput else { return }
-        if directory != lastInput?.directory || includesMergeRequests != lastInput?.includesMergeRequests {
+        if directory != lastInput?.directory {
             abandoned = nil
             dismissedTrigger = nil
         }
+        if includesMergeRequests != lastInput?.includesMergeRequests { abandoned = nil }
         lastInput = input
         self.text = text
 

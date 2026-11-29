@@ -56,7 +56,6 @@ struct ChatComposer: View, ThemedView {
     @State private var tabDirectories = TabDirectoryStore.shared
     @State private var caretLocation = 0
     @State private var pendingCaretLocation: Int?
-    @State private var gitLabDirectory: String?
     @State private var autocomplete = ComposerAutocompleteRouter()
     /// The panel that just closed, kept on screen while it collapses.
     @State private var closingSuggestionPanel: SuggestionPanel?
@@ -228,12 +227,11 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func updateMentions(text: String, caretLocation: Int) {
-        autocomplete.mention.update(
+        autocomplete.mention.updateCheckingGitLab(
             text: text,
             caretLocation: caretLocation,
             directory: tabDirectories.directory(for: tab),
-            isCommandMode: isCommandMode,
-            includesMergeRequests: gitLabDirectory != nil && gitLabDirectory == tabDirectories.directory(for: tab)
+            isCommandMode: isCommandMode
         )
     }
 
@@ -547,12 +545,7 @@ struct ChatComposer: View, ThemedView {
         .onChange(of: isCommandMode) {
             updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
         }
-        .task(id: tabDirectories.directory(for: tab)) {
-            let directory = tabDirectories.directory(for: tab)
-            updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
-            let configured = await GitLabMentionSource.shared.isConfigured(in: directory)
-            guard !Task.isCancelled else { return }
-            gitLabDirectory = configured ? directory : nil
+        .onChange(of: tabDirectories.directory(for: tab)) {
             updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
         }
         .onAppear {
@@ -593,7 +586,7 @@ struct ChatComposer: View, ThemedView {
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.circle)
-        .help(gitLabDirectory == nil ? "Mention a file, issue or pull request" : "Mention a file, issue or merge request")
+        .help(autocomplete.mention.gitLabDirectory == nil ? "Mention a file, issue or pull request" : "Mention a file, issue or merge request")
         .accessibilityLabel("Mention")
         .plumeID(AccessibilityID.composerMentionButton, invoke: insertMentionTrigger)
     }
