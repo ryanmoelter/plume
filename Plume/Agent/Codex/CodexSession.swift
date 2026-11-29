@@ -570,7 +570,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     private func discoverSubagents(in item: JSONValue, historical: Bool = false) {
-        let discovered = CodexSubagentStore.shared.receiveParentItem(tabID: tabID, taskID: taskID, item: item, historical: historical)
+        guard let sessionID else { return }
+        let discovered = CodexSubagentStore.shared.receiveParentItem(
+            tabID: tabID, taskID: taskID, parentThreadID: sessionID, item: item, historical: historical
+        )
         for threadID in discovered {
             acceptChild(threadID)
             hydrateChild(threadID: threadID)
