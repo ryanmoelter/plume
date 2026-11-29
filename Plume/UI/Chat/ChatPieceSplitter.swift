@@ -147,6 +147,13 @@ enum ChatPieceSplitter {
             }
         }
 
+        /// A note from another session that rode in front of the user's
+        /// message, which draws apart from the user's bubble.
+        func isNote(_ block: ChatBlock) -> Bool {
+            guard message.role == .user, case .injected(let kind, _) = block else { return false }
+            return kind.isSideSessionEvent
+        }
+
         /// An injected line is not the user speaking, so it skips the bubble
         /// and sits full-width like the transcript's own asides. Another
         /// agent's message is an exception: it is somebody speaking, and
@@ -212,6 +219,7 @@ enum ChatPieceSplitter {
         let message = context.message
         var result: [ChatPiece] = []
         var previousBlockKind: ChatBlockSpacing.Kind?
+        var previousWasNote = false
         var lastMarkdownPieceIndex: Int?
 
         for (blockIndex, block) in message.blocks.enumerated() {
@@ -220,14 +228,25 @@ enum ChatPieceSplitter {
             // near-zero height the ceiling exists to keep away from.
             guard ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs)
             else { continue }
-            let leading = result.isEmpty
-                ? context.leadingInset
-                : ChatBlockSpacing.blockTopInset(
+            let isNote = context.isNote(block)
+            let leading = if result.isEmpty {
+                context.leadingInset
+            } else if previousWasNote, !isNote {
+                // The user's own words after the notes open their own bubble.
+                ChatBlockSpacing.rowTopInset(
+                    previous: previousBlockKind,
+                    current: ChatBlockSpacing.kind(of: block),
+                    dimensions: context.dimensions
+                )
+            } else {
+                ChatBlockSpacing.blockTopInset(
                     previous: previousBlockKind,
                     current: ChatBlockSpacing.kind(of: block),
                     role: message.role,
                     dimensions: context.dimensions
                 )
+            }
+            previousWasNote = isNote
             let blockPieces = pieces(
                 of: block,
                 at: blockIndex,
@@ -324,7 +343,9 @@ enum ChatPieceSplitter {
                 return prompt
             }
             guard let link = AgentPeerLink(receiving: kind) else {
-                return single(.injected(kind, text: text))
+                var row = single(.injected(kind, text: text))
+                if context.isNote(block) { row[0].wash = .none }
+                return row
             }
             return receivedMessagePieces(link, text: receivedText(of: kind, text), at: blockIndex, in: context, leading: leading, parse: parse)
         case .notice(let notice):

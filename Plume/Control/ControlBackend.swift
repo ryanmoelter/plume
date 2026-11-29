@@ -112,7 +112,7 @@ enum ControlDispatcher {
                 )
             case .reportChildSession(let params):
                 result = .childSession(
-                    try ControlChildSessionCommands.report(params, in: try ControlTabCommands.frontmostContext())
+                    try await ControlChildSessionCommands.report(params, in: try ControlTabCommands.frontmostContext())
                 )
             case .proposeChildSession(let params):
                 result = .childSession(

@@ -37,6 +37,31 @@ struct ControlChildSessionCommandsTests {
             return
         }
         #expect(report == ChildSessionReportParams(child: "Fix", text: "Done", wakes: false))
+
+        guard case .reportChildSession(let message) = try decode(
+            #"{"id":"3","command":"child-session.report","child":"Fix","text":"Ready","kind":"message"}"#
+        ) else {
+            Issue.record("expected child-session.report")
+            return
+        }
+        #expect(message == ChildSessionReportParams(child: "Fix", text: "Ready", kind: .message))
+    }
+
+    @Test func aReportedMessageAnswersAsSendMessageDoes() async throws {
+        let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        try context.save()
+        let parentSession = HeadlessSession(tabID: parent.id, taskID: task.id)
+        ChildSessionCoordinator.shared.attach(to: parentSession, task: task, tab: parent)
+        defer { ChildSessionCoordinator.shared.tabForgotten(parent.id) }
+
+        let result = try await ControlChildSessionCommands.report(
+            .init(child: child.id.uuidString, text: "Need a decision", kind: .message), in: context
+        )
+
+        #expect(result.message.hasPrefix("Delivered with the user's next message"))
+        #expect(parentSession.userMessagePreamble?()?.wire.plainText.contains(#""event":"message""#) == true)
     }
 
     @Test func theWireNamesClose() throws {
@@ -118,18 +143,18 @@ struct ControlChildSessionCommandsTests {
         #expect(task.tabs.count == 1)
     }
 
-    @Test func reportNeedsAnOpenParent() throws {
+    @Test func reportNeedsAnOpenParent() async throws {
         let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
         let orphan = try #require(task.tabs.first)
         try context.save()
 
-        #expect(throws: ControlError.self) {
-            try ControlChildSessionCommands.report(.init(child: orphan.id.uuidString, text: "Done"), in: context)
+        await #expect(throws: ControlError.self) {
+            try await ControlChildSessionCommands.report(.init(child: orphan.id.uuidString, text: "Done"), in: context)
         }
     }
 
     /// The parent has no conversation to resume, so the wake cannot reach it.
-    @Test func aWakeThatCannotReachTheParentLeavesTheNoteForTheUser() throws {
+    @Test func aWakeThatCannotReachTheParentLeavesTheNoteForTheUser() async throws {
         let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
         let parent = try #require(task.tabs.first)
         let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
@@ -138,7 +163,7 @@ struct ControlChildSessionCommandsTests {
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: parent)
         defer { ChildSessionCoordinator.shared.tabForgotten(parent.id) }
 
-        _ = try ControlChildSessionCommands.report(.init(child: child.id.uuidString, text: "All green"), in: context)
+        _ = try await ControlChildSessionCommands.report(.init(child: child.id.uuidString, text: "All green"), in: context)
 
         let preamble = try #require(session.userMessagePreamble?()?.wire.plainText)
         #expect(preamble.contains("All green"))
@@ -175,7 +200,7 @@ struct ControlChildSessionCommandsTests {
 
     private static let result = #"{"type":"result","subtype":"success","is_error":false,"result":"DONE"}"#
 
-    @Test func aMessageQueuedBehindAnInterruptLetsAChildWakeTheParentAgain() throws {
+    @Test func aMessageQueuedBehindAnInterruptLetsAChildWakeTheParentAgain() async throws {
         let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
         let parent = try #require(task.tabs.first)
         let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
@@ -189,14 +214,14 @@ struct ControlChildSessionCommandsTests {
         let lines = Lines()
         session.debugLineSink = { lines.all.append($0) }
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: parent)
-        _ = try ControlChildSessionCommands.report(.init(child: child.id.uuidString, text: "Earlier", wakes: false), in: context)
+        _ = try await ControlChildSessionCommands.report(.init(child: child.id.uuidString, text: "Earlier", wakes: false), in: context)
 
         session.submit(text: "first")
         session.submit(text: "second")
         session.interrupt()
         session.handle(try #require(StreamJSONDecoder.decode(line: Self.result)))
         session.handle(try #require(StreamJSONDecoder.decode(line: Self.result)))
-        _ = try ControlChildSessionCommands.report(.init(child: child.id.uuidString, text: "All green"), in: context)
+        _ = try await ControlChildSessionCommands.report(.init(child: child.id.uuidString, text: "All green"), in: context)
 
         #expect(lines.all.last?.contains("All green") == true)
         #expect(session.isWorking)
@@ -303,7 +328,7 @@ struct ControlChildSessionCommandsTests {
         #expect(parentSession.userMessagePreamble?() == nil)
     }
 
-    @Test func archivingAWorkingChildsTaskReleasesTheParentsBatch() throws {
+    @Test func archivingAWorkingChildsTaskReleasesTheParentsBatch() async throws {
         let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
         let parent = try #require(task.tabs.first)
         let reporter = TaskStore.addChildTab(to: task, parent: parent, in: context)
@@ -318,7 +343,7 @@ struct ControlChildSessionCommandsTests {
         let worker = try childHoldingParentsMessage(of: parent, in: task)
         let elsewhere = TaskStore.createTask(in: context, title: "Elsewhere", siblings: [task])
         #expect(TaskStore.moveTab(worker, to: elsewhere))
-        _ = try ControlChildSessionCommands.report(.init(child: reporter.id.uuidString, text: "All green"), in: context)
+        _ = try await ControlChildSessionCommands.report(.init(child: reporter.id.uuidString, text: "All green"), in: context)
         #expect(!lines.all.contains { $0.contains("All green") })
 
         TaskStore.archive(elsewhere)
@@ -326,7 +351,7 @@ struct ControlChildSessionCommandsTests {
         #expect(lines.all.last?.contains("All green") == true)
     }
 
-    @Test func notesRidingAWithdrawnMessageStillWakeTheParent() throws {
+    @Test func notesRidingAWithdrawnMessageStillWakeTheParent() async throws {
         let task = TaskStore.createTask(in: context, title: "Task", siblings: [])
         let parent = try #require(task.tabs.first)
         let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
@@ -339,7 +364,7 @@ struct ControlChildSessionCommandsTests {
         session.debugLineSink = { lines.all.append($0) }
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: parent)
         session.submit(text: "first")
-        _ = try ControlChildSessionCommands.report(.init(child: child.id.uuidString, text: "All green"), in: context)
+        _ = try await ControlChildSessionCommands.report(.init(child: child.id.uuidString, text: "All green"), in: context)
         session.sendNow(appending: [.text("second")])
         #expect(lines.all.last?.contains("All green") == true)
         let delivering = try #require(session.deliveringMessages.first)
