@@ -52,6 +52,9 @@ protocol AgentSession: AnyObject, Observable {
     var hasReportedModeAndModel: Bool { get }
 
     var queuedMessages: [[UserContentBlock]] { get }
+    /// Every message `removeQueuedMessage` took off the queue, oldest first,
+    /// so whoever queued one can tell it never went to the agent.
+    var withdrawnQueuedMessages: [[UserContentBlock]] { get }
 
     /// Whether the CLI can propose a plan for approval. False hides the plan
     /// dock outright — a CLI without the concept never produces one, and an

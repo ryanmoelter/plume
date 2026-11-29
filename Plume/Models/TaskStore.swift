@@ -399,6 +399,27 @@ enum TaskStore {
         return tab
     }
 
+    /// Selects the task's review tab for `target`, or adds one right after
+    /// the selected tab, in its pane, and selects that.
+    @discardableResult
+    static func openReviewTab(for target: ReviewTarget, in task: WorkTask, context: ModelContext) -> TaskTab {
+        if let existing = task.orderedLiveTabs.first(where: { $0.kind == .review && $0.reviewTarget == target }) {
+            selectTab(existing, in: task)
+            return existing
+        }
+        let previous = focusedTab(of: task)
+        let tab = addTab(to: task, kind: .review, pane: previous?.paneIndex, selecting: false, in: context)
+        tab.reviewTarget = target
+        if let previous {
+            var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
+            let index = pane.firstIndex { $0.id == previous.id }.map { $0 + 1 } ?? pane.count
+            pane.insert(tab, at: index)
+            reindex(pane)
+        }
+        selectTab(tab, in: task)
+        return tab
+    }
+
     /// Turns a device tab, or a VM tab, into a VM tab showing `slot`. The tab keeps its place, and
     /// any VM lease it owns stays its own.
     static func showVM(slot: Int, in tab: TaskTab) {

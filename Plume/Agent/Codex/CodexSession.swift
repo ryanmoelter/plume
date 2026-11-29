@@ -106,6 +106,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var hasReportedModeAndModel = false
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
     var unreadHostMessages: [HostMessage] { queue.flatMap { $0.parts.hosts } }
     var hasPendingParentBrief: Bool { !hasExited && !isReady && unreadHostMessages.contains(where: \.isFromParent) }
     private(set) var workingSince: Date?
@@ -812,6 +813,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let message = queue.remove(at: index)
+        withdrawnQueuedMessages.append(message.display)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
         if !message.parts.hosts.isEmpty { onHostMessagesReturned?(message.parts.hosts) }
         return message.parts.userBlocks

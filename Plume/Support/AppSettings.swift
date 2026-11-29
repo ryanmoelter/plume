@@ -72,10 +72,13 @@ final class AppSettings {
         static let notifiesOnTurnEnd = "notifiesOnTurnEnd"
         static let notifiesWhenNeeded = "notifiesWhenNeeded"
         static let keepAwakeModeRaw = "keepAwakeModeRaw"
+        static let reviewDiffLayoutRaw = "reviewDiffLayoutRaw"
+        static let reviewShowsFileList = "reviewShowsFileList"
         static let keepsAwakeOnBattery = "keepsAwakeOnBattery"
         static let keepAwakeBatteryCutoffPercent = "keepAwakeBatteryCutoffPercent"
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
         static let labsVMsEnabled = "labsVMsEnabled"
+        static let labsReviewEnabled = "labsReviewEnabled"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
         static let showsKeepAwakeDebugReadout = "showsKeepAwakeDebugReadout"
@@ -279,6 +282,9 @@ final class AppSettings {
 
         self.keepAwakeMode = defaults.string(forKey: Key.keepAwakeModeRaw)
             .flatMap(KeepAwakeMode.init(rawValue:)) ?? .auto
+        self.reviewDiffLayout = defaults.string(forKey: Key.reviewDiffLayoutRaw)
+            .flatMap(ReviewDiffLayout.init(rawValue:)) ?? .unified
+        self.reviewShowsFileList = defaults.object(forKey: Key.reviewShowsFileList) == nil || defaults.bool(forKey: Key.reviewShowsFileList)
 
         // Unset reads as false: holding a Mac awake on battery drains it,
         // so it is the direction to ask for rather than inherit.
@@ -294,6 +300,11 @@ final class AppSettings {
         // and asks for admin approval, which has to be the user's move.
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
+        self.labsReviewEnabled = defaults.bool(forKey: Key.labsReviewEnabled)
+        #if DEBUG
+        // Set in init, so the forced value never reaches the defaults.
+        if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
+        #endif
         self.maxConcurrentSimulators = DeviceLimits.storedMaxSimulators(in: defaults)
 
         // Unset reads as on: a remotely driven session that sleeps mid-turn
@@ -827,6 +838,20 @@ final class AppSettings {
         }
     }
 
+    /// Unified or side by side, for every review's diff.
+    var reviewDiffLayout: ReviewDiffLayout {
+        didSet {
+            defaults.set(reviewDiffLayout.rawValue, forKey: Key.reviewDiffLayoutRaw)
+        }
+    }
+
+    /// Whether every review shows its file list beside the diff.
+    var reviewShowsFileList: Bool {
+        didSet {
+            defaults.set(reviewShowsFileList, forKey: Key.reviewShowsFileList)
+        }
+    }
+
     /// Whether keep-awake also applies on battery power. Off by default: the
     /// OS may ignore a sleep assertion on battery anyway, and draining a
     /// laptop the user walked away from is the worse failure.
@@ -862,6 +887,13 @@ final class AppSettings {
     var labsVMsEnabled: Bool {
         didSet {
             defaults.set(labsVMsEnabled, forKey: Key.labsVMsEnabled)
+        }
+    }
+
+    /// Labs: review tabs, for a task's changes and GitHub pull requests.
+    var labsReviewEnabled: Bool {
+        didSet {
+            defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
         }
     }
 

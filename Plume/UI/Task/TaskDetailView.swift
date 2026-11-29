@@ -3,13 +3,47 @@ import SwiftData
 
 struct TaskDetailView: View {
     @Bindable var task: WorkTask
+    @Environment(\.modelContext) private var context
 
     /// Where the divider is while it is being dragged, written to the task
     /// once on release rather than on every pointer move. Held here so the
     /// strips follow the drag along with the content.
     @State private var draggedFraction: Double?
+    @State private var openingOwner = UUID()
 
     var body: some View {
+        HStack(spacing: 0) {
+            tabs
+            if ReviewPaneVisibility.shared.isShown && AppSettings.shared.labsReviewEnabled {
+                Divider()
+                ReviewDetailPane(task: task)
+                    .frame(width: 300)
+            }
+        }
+        .background(WindowProbe { window in PullRequestOpening.shared.setWindow(window, for: openingOwner) })
+        .onChange(of: task.id, initial: true) { registerPullRequestOpening() }
+        .onAppear { registerPullRequestOpening() }
+        .onDisappear { PullRequestOpening.shared.unregister(owner: openingOwner) }
+        .navigationTitle(TitleStore.shared.displayTitle(for: task))
+        .sheet(isPresented: openPullRequestPromptShown) {
+            OpenPullRequestSheet(task: task)
+        }
+    }
+
+    private func registerPullRequestOpening() {
+        PullRequestOpening.shared.register(owner: openingOwner) { [task, context] reference in
+            ReviewNavigation.openPullRequest(reference, in: task, context: context)
+        }
+    }
+
+    private var openPullRequestPromptShown: Binding<Bool> {
+        Binding(
+            get: { OpenPullRequestPrompt.shared.taskID == task.id },
+            set: { if !$0 { OpenPullRequestPrompt.shared.taskID = nil } }
+        )
+    }
+
+    private var tabs: some View {
         GeometryReader { proxy in
             let panes = task.panes
             let shown = task.paneTabIDs(in: panes)
@@ -45,7 +79,6 @@ struct TaskDetailView: View {
                 )
             }
         }
-        .navigationTitle(TitleStore.shared.displayTitle(for: task))
     }
 
     private func layout(panes: Int, fraction: Double, width: CGFloat) -> SplitLayout {

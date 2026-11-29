@@ -25,7 +25,7 @@ nonisolated struct ProjectSettings: Codable, Equatable, Sendable {
     var ignoredPendingChecks: [String]?
     /// Linear workspaces (`orgID`s) tasks in this project see. Default: all.
     var linearOrgIDs: [String]?
-    /// Where this project's pull request links open. Default: GitHub.
+    /// Where this project's pull request links open. Default: Plume with the Review lab on, GitHub otherwise.
     var pullRequestDestination: PullRequestDestination?
 
     init(

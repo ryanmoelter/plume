@@ -12,7 +12,7 @@ struct PinnedPullRequestLine: View {
             } else {
                 HStack(spacing: 4) {
                     PinnedPullRequestOverflowLine.symbol
-                    Text("#\(reference.number)")
+                    Text(verbatim: "#\(reference.number)")
                         .font(.caption)
                         .emphasis(.secondary)
                         .lineLimit(1)
@@ -45,7 +45,7 @@ struct PullRequestLine: View {
                         .truncationMode(.tail)
                 }
             }
-            Text("#\(summary.number)")
+            Text(verbatim: "#\(summary.number)")
                 .emphasis(.secondary)
                 .lineLimit(1)
                 .fixedSize()

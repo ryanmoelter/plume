@@ -117,9 +117,10 @@ nonisolated enum GHCommand {
         guard process.terminationStatus == 0 else {
             let stderr = String(decoding: errorData, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ForgeError(message: stderr.isEmpty
-                ? "gh exited \(process.terminationStatus)"
-                : stderr)
+            throw ForgeError(
+                message: stderr.isEmpty ? "gh exited \(process.terminationStatus)" : stderr,
+                output: outputData
+            )
         }
         return outputData
     }

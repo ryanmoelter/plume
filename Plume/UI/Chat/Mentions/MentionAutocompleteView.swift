@@ -47,7 +47,7 @@ struct MentionAutocompleteView: View, ThemedView {
                 Image(systemName: Self.symbol(for: pull))
                     .imageScale(.small)
                     .foregroundStyle(Self.tint(for: pull, colorScheme: colorScheme))
-                Text("#\(pull.number)")
+                Text(verbatim: "#\(pull.number)")
                     .font(typography.caption.monoMedium)
                 title(pull.title)
             case .file(let entry):
