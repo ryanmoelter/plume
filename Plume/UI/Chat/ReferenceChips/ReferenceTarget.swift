@@ -39,16 +39,14 @@ nonisolated enum ReferenceTarget: Hashable, Sendable {
             guard components.count >= 4, components[2] == "pull",
                   let number = PullRequestMentionSource.number(in: components[3]) else { return nil }
             return .pullRequest(owner: components[0], repo: components[1], number: number)
-        case "gitlab.com":
-            guard let reference = PullRequestReference.parse(url.absoluteString) else { return nil }
-            return .pullRequest(owner: reference.owner, repo: reference.repo, number: reference.number, host: host)
         case "claude.ai":
             let path = components.first == "code" ? components.dropFirst() : components[...]
             guard path.count == 2, path.first == "artifact", let id = path.last,
                   id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
             return .artifact(id: id)
         default:
-            return nil
+            guard let reference = PullRequestReference.parse(url.absoluteString) else { return nil }
+            return .pullRequest(owner: reference.owner, repo: reference.repo, number: reference.number, host: reference.host)
         }
     }
 

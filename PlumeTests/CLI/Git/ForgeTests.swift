@@ -56,6 +56,7 @@ struct ForgeTests {
             "webUrl": "https://gitlab.test/mr/\(iid)",
             "title": "MR \(iid)",
             "diffHeadSha": "sha\(iid)",
+            "approved": approved,
             "approvedBy": ["nodes": approved ? [["username": "rev"]] : []],
             "reviewers": ["nodes": changesRequested ? [["mergeRequestInteraction": ["reviewState": "REQUESTED_CHANGES"]]] : []],
             "headPipeline": pipeline.map { ["status": $0] as Any } ?? NSNull(),
@@ -97,6 +98,17 @@ struct ForgeTests {
         #expect(prs["a"]?.reviewDecision == .approved)
         #expect(prs["b"]?.reviewDecision == .changesRequested)
         #expect(prs["c"]?.reviewDecision == ReviewDecision.none)
+    }
+
+    @Test func approvalRequiresBothSatisfiedRulesAndAnApprover() throws {
+        var partial = Self.node(1, branch: "partial", approved: true)
+        partial["approved"] = false
+        var noRules = Self.node(2, branch: "noRules")
+        noRules["approved"] = true
+        let requests = try Self.normalize(partial, noRules, Self.node(3, branch: "changes", approved: true, changesRequested: true))
+        #expect(requests["partial"]?.reviewDecision == ReviewDecision.none)
+        #expect(requests["noRules"]?.reviewDecision == ReviewDecision.none)
+        #expect(requests["changes"]?.reviewDecision == .changesRequested)
     }
 
     @Test(arguments: [

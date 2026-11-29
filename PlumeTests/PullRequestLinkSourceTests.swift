@@ -57,6 +57,25 @@ struct PullRequestLinkSourceTests {
         #expect(gitlab.calls.first?.contains("path=ryan/plume") == true)
     }
 
+    @Test func selfManagedLinksFetchOnlyFromConfiguredAuthorities() async throws {
+        let known = PullRequestLinkSource.Key(owner: "group/team", repo: "app", number: 7, host: "code.example:8443")
+        let other = PullRequestLinkSource.Key(owner: known.owner, repo: known.repo, number: 7, host: "code.example")
+        let data = Data(#"{"data":{"project":{"m7":{"iid":"7","state":"opened","title":"Review","draft":false,"webUrl":"https://code.example:8443/group/team/app/-/merge_requests/7","headPipeline":{"status":"SUCCESS","path":"/group/team/app/-/pipelines/9"}}}}}"#.utf8)
+        let gitlab = Script([.success(data)])
+        let source = PullRequestLinkSource(run: { _ in throw ForgeError(message: "unexpected gh invocation") },
+                                           runGitLab: { try gitlab.run($0) }, allowsGitLabHost: { $0 == known.host })
+        let answers = await source.lookUp([known, other])
+        #expect(answers[known] == .found(.init(number: 7, title: "Review", state: .open, isDraft: false)))
+        #expect(answers[other] == .missing)
+        let call = try #require(gitlab.calls.first)
+        #expect(gitlab.calls.count == 1)
+        #expect(call.starts(with: ["api", "graphql", "--hostname", known.host]))
+        #expect(call.contains("path=group/team/app"))
+        #expect(call.contains { $0.contains("headPipeline { status path }") })
+        let decoded = try GitLabLinkedRequests.decode(data, numbers: [7])
+        #expect(decoded[7]?.mention.checkContexts.first?.url?.absoluteString == "https://code.example:8443/group/team/app/-/pipelines/9")
+    }
+
     @Test func anAnswerCarriesItsAuthorAndReviewDecision() async throws {
         let pull: [String: Any] = [
             "number": 12, "title": "Twelve", "url": "u", "state": "OPEN", "isDraft": false,

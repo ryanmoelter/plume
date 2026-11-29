@@ -52,13 +52,11 @@ nonisolated struct ReferenceChipMetrics {
 nonisolated enum ReferenceChipBrand: Hashable, Sendable {
     case github
     case gitlab
-    case gitlab
     case linear
 
     var imageName: String {
         switch self {
         case .github: "GitHubMark"
-        case .gitlab: "GitLabMark"
         case .gitlab: "GitLabMark"
         case .linear: "LinearLogo"
         }
@@ -79,7 +77,7 @@ extension MentionReference.Kind {
     nonisolated var brand: ReferenceChipBrand? {
         switch self {
         case .linear: .linear
-        case .pullRequest(_, _, _, let host): host == "github.com" || host == "linear.review" ? .github : .gitlab
+        case .pullRequest: .github
         case .file: nil
         }
     }

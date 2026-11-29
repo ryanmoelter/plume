@@ -42,6 +42,7 @@ actor PullRequestLinkSource {
     }
 
     private var cache: [Key: Cached] = [:]
+    private let allowsGitLabHost: @Sendable (String) async throws -> Bool
     private let runGitLab: Runner
     private let run: Runner
     private let sleep: @Sendable (Duration) async -> Void
@@ -50,9 +51,11 @@ actor PullRequestLinkSource {
     init(
         run: @escaping Runner = PullRequestLinkSource.runGH,
         runGitLab: @escaping Runner = GitLabLinkedRequests.run,
+        allowsGitLabHost: @escaping @Sendable (String) async throws -> Bool = GitLabLinkedRequests.allowsHost,
         sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.allowsGitLabHost = allowsGitLabHost
         self.runGitLab = runGitLab
         self.run = run
         self.sleep = sleep
@@ -104,8 +107,10 @@ actor PullRequestLinkSource {
             do {
                 if let first = remaining.first, first.forge == .gitlab {
                     let numbers = remaining.map(\.number)
-                    let data = try await runGitLab(GitLabLinkedRequests.arguments(owner: first.owner, repo: first.repo, numbers: numbers))
-                    let entries = try GitLabLinkedRequests.decode(data, numbers: numbers)
+                    let entries = try await GitLabLinkedRequests.fetch(
+                        host: first.host, owner: first.owner, repo: first.repo, numbers: numbers,
+                        run: runGitLab, allowsHost: allowsGitLabHost
+                    )
                     for key in remaining {
                         answers[key] = entries[key.number].map {
                             .found(Entry(number: key.number, title: $0.mention.title, state: $0.mention.state,

@@ -3,6 +3,13 @@ import Foundation
 /// Builds GitLab's merge request query and normalizes its response into
 /// `PullRequest`, so callers never branch on the forge.
 nonisolated enum GitLabQuery {
+    static let nodeFields = """
+        iid state draft conflicts sourceBranch targetBranch webUrl title diffHeadSha \
+        approved approvedBy(first: 1) { nodes { username } } \
+        reviewers(first: 5) { nodes { mergeRequestInteraction { reviewState } } } \
+        headPipeline { status path }
+        """
+
     /// One query for every branch. Branch names are inlined as string
     /// literals: glab silently drops list-typed variables passed with `-f`,
     /// which would drop the filter.
@@ -11,10 +18,7 @@ nonisolated enum GitLabQuery {
         let cursor = after.map { ", after: " + GitHubQuery.jsonString($0) } ?? ""
         return "query { project(fullPath: \(GitHubQuery.jsonString(fullPath))) { "
             + "mergeRequests(sourceBranches: [\(branchList)], first: 50, sort: CREATED_DESC\(cursor)) { pageInfo { hasNextPage endCursor } "
-            + "nodes { iid state draft sourceBranch targetBranch webUrl title diffHeadSha "
-            + "approvedBy(first: 1) { nodes { username } } "
-            + "reviewers(first: 5) { nodes { mergeRequestInteraction { reviewState } } } "
-            + "headPipeline { status } } } } }"
+            + "nodes { sourceProjectId targetProjectId \(nodeFields) } } } }"
     }
 
     struct MalformedResponse: LocalizedError {
@@ -50,6 +54,7 @@ nonisolated enum GitLabQuery {
     static func requests(in nodes: [[String: Any]]) throws -> PullRequestMap {
         var best: [String: (node: [String: Any], rank: (Int, Int))] = [:]
         for node in nodes {
+            if let target = node["targetProjectId"] as? Int, node["sourceProjectId"] as? Int != target { continue }
             guard let branch = node["sourceBranch"] as? String else { throw MalformedResponse() }
             let rank = ((node["state"] as? String) == "opened" ? 1 : 0, try iid(of: node))
             if let current = best[branch], current.rank >= rank { continue }
@@ -77,17 +82,20 @@ nonisolated enum GitLabQuery {
         let changesRequested = reviewers.contains {
             ($0["mergeRequestInteraction"] as? [String: Any])?["reviewState"] as? String == "REQUESTED_CHANGES"
         }
-        // The `approved` boolean is true whenever no approvals are required,
-        // so approval means anyone in `approvedBy`.
-        let review: ReviewDecision = !approvers.isEmpty ? .approved : changesRequested ? .changesRequested : .none
+        // GitLab also satisfies approval rules when none apply and nobody has approved.
+        let approved = node["approved"] as? Bool == true && !approvers.isEmpty
+        let review: ReviewDecision = changesRequested ? .changesRequested : approved ? .approved : .none
 
-        let pipeline = (node["headPipeline"] as? [String: Any])?["status"] as? String ?? ""
-        let checks: [CheckContext] = switch pipeline {
-        case "SUCCESS": [CheckContext(name: "pipeline", status: "SUCCESS")]
-        case "FAILED": [CheckContext(name: "pipeline", status: "FAILURE")]
-        case _ where pendingPipelines.contains(pipeline): [CheckContext(name: "pipeline", status: "PENDING")]
-        default: []
+        let pipeline = node["headPipeline"] as? [String: Any]
+        let status: String? = switch pipeline?["status"] as? String ?? "" {
+        case "SUCCESS": "SUCCESS"
+        case "FAILED": "FAILURE"
+        case let phase where pendingPipelines.contains(phase): "PENDING"
+        default: nil
         }
+        let requestURL = (node["webUrl"] as? String).flatMap(URL.init(string:))
+        let pipelineURL = (pipeline?["path"] as? String).flatMap { URL(string: $0, relativeTo: requestURL)?.absoluteURL }
+        let checks = status.map { [CheckContext(name: "pipeline", status: $0, url: pipelineURL)] } ?? []
 
         return PullRequest(
             number: try iid(of: node),
@@ -99,7 +107,8 @@ nonisolated enum GitLabQuery {
             headRefOid: node["diffHeadSha"] as? String,
             reviewDecision: review,
             hasReviewers: !reviewers.isEmpty || !approvers.isEmpty,
-            checkContexts: checks
+            checkContexts: checks,
+            hasMergeConflict: node["conflicts"] as? Bool ?? false
         )
     }
 

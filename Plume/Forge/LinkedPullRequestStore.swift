@@ -42,6 +42,7 @@ final class LinkedPullRequestStore {
     @ObservationIgnored private var pending: [(RepositoryKey, [Int])] = []
     @ObservationIgnored private var activeWorkers = 0
 
+    @ObservationIgnored private let allowsGitLabHost: @Sendable (String) async throws -> Bool
     @ObservationIgnored private let runGitLab: Runner
     @ObservationIgnored private let run: Runner
     @ObservationIgnored private let now: () -> Date
@@ -49,8 +50,10 @@ final class LinkedPullRequestStore {
     init(
         run: @escaping Runner = { try await GHCommand.run(arguments: $0, in: NSHomeDirectory(), timeout: .seconds(10)) },
         runGitLab: @escaping Runner = GitLabLinkedRequests.run,
+        allowsGitLabHost: @escaping @Sendable (String) async throws -> Bool = GitLabLinkedRequests.allowsHost,
         now: @escaping () -> Date = Date.init
     ) {
+        self.allowsGitLabHost = allowsGitLabHost
         self.runGitLab = runGitLab
         self.run = run
         self.now = now
@@ -207,10 +210,11 @@ final class LinkedPullRequestStore {
         var remaining = numbers
         var answers: [Int: Detail] = [:]
         while !remaining.isEmpty {
-            if key.host == "gitlab.com" {
-                let arguments = GitLabLinkedRequests.arguments(owner: key.owner, repo: key.repo, numbers: remaining)
-                if let data = try? await runGitLab(arguments),
-                   let entries = try? GitLabLinkedRequests.decode(data, numbers: remaining) {
+            if key.host != "github.com" {
+                if let entries = try? await GitLabLinkedRequests.fetch(
+                    host: key.host, owner: key.owner, repo: key.repo, numbers: remaining,
+                    run: runGitLab, allowsHost: allowsGitLabHost
+                ) {
                     for number in remaining { answers[number] = entries[number].map { .pullRequest($0.mention) } ?? .unavailable }
                 }
                 break

@@ -15,11 +15,11 @@ nonisolated enum GHCommand {
 
     /// `command` is the whole argument vector, so tests can run something
     /// other than `gh`.
-    static func run(command: [String], in directory: String, timeout: Duration) async throws -> Data {
+    static func run(command: [String], in directory: String, timeout: Duration, acceptingExitCodes: Set<Int32> = [0]) async throws -> Data {
         let cancellation = Cancellation()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
-                try run(command: command, in: directory, timeout: timeout, cancellation: cancellation)
+                try run(command: command, in: directory, timeout: timeout, cancellation: cancellation, acceptingExitCodes: acceptingExitCodes)
             }.value
         } onCancel: {
             cancellation.cancel()
@@ -64,7 +64,8 @@ nonisolated enum GHCommand {
         command arguments: [String],
         in directory: String,
         timeout: Duration,
-        cancellation: Cancellation?
+        cancellation: Cancellation?,
+        acceptingExitCodes: Set<Int32> = [0]
     ) throws -> Data {
         let executable = arguments.first ?? "command"
         let command = arguments.map(shellQuoted).joined(separator: " ")
@@ -115,7 +116,7 @@ nonisolated enum GHCommand {
         if timedOut.withLock({ $0 }) {
             throw ForgeError(message: "\(executable) timed out", kind: .timedOut)
         }
-        guard process.terminationStatus == 0 else {
+        guard process.terminationReason == .exit, acceptingExitCodes.contains(process.terminationStatus) else {
             let stderr = String(decoding: errorData, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             throw ForgeError(

@@ -135,7 +135,7 @@ nonisolated enum ConversationReferenceScanner {
     )
 
     private static let pullRequestPattern = try! NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9_./-])(?:https?://)?(?:www\.)?(?:github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/pull|gitlab\.com/(?:[A-Za-z0-9_.-]+/){2,}-/merge_requests)/[0-9]{1,9}(?![A-Za-z0-9_])"#,
+        pattern: #"(?<![A-Za-z0-9_./-])(?:https?://)?(?:(?:www\.)?github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/pull|\#(PullRequestReference.gitLabAuthorityPattern)/(?:[A-Za-z0-9_.-]+/){2,}-/merge_requests)/[0-9]{1,9}(?![A-Za-z0-9_])"#,
         options: .caseInsensitive
     )
 }

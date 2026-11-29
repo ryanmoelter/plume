@@ -36,6 +36,18 @@ struct PullRequestPinsTests {
         #expect(target.canonicalLabel == "!3")
     }
 
+    @Test func selfManagedLinksKeepHostAndPortInPinsChipsAndTranscripts() throws {
+        let address = "https://code.example:8443/group/team/app/-/merge_requests/19"
+        let reference = try #require(PullRequestReference.parse(address))
+        #expect(reference.url == address)
+        #expect(reference.forge == .gitlab)
+        #expect(ConversationReferenceScanner.references(in: "See [!19](\(address)/diffs)").pullRequests == [reference])
+        let url = try #require(URL(string: address))
+        #expect(ReferenceTarget.classify(url, base: nil) == .pullRequest(owner: "group/team", repo: "app", number: 19, host: "code.example:8443"))
+        let integrations = TaskIntegrations(pullRequests: .init(pinned: [reference]))
+        #expect(TaskIntegrations.decode(integrations.encoded()) == integrations)
+    }
+
     @Test func rejectsWhatIsNotAPullRequest() {
         for text in [
             "", "#12", "owner/repo", "owner/repo#0", "https://github.com/a/b/issues/3", "PLUME-12",

@@ -41,6 +41,22 @@ struct GitLabForgeClientTests {
         }
     }
 
+    @Test func onlyTheRepositoryBranchSuppliesConflictsAndPipelineLinks() throws {
+        let branch: [String: Any] = [
+            "sourceProjectId": 4, "targetProjectId": 4, "sourceBranch": "feature", "iid": "8",
+            "state": "opened", "conflicts": true, "webUrl": "https://gitlab.example/group/repo/-/merge_requests/8",
+            "headPipeline": ["status": "FAILED", "path": "/group/repo/-/pipelines/99"],
+        ]
+        var fork = branch
+        fork["sourceProjectId"] = 9
+        fork["iid"] = "12"
+        let requests = try GitLabQuery.requests(in: [fork, branch])
+        let request = try #require(requests["feature"])
+        #expect(request.number == 8)
+        #expect(request.hasMergeConflict)
+        #expect(request.checkContexts.first?.url?.absoluteString == "https://gitlab.example/group/repo/-/pipelines/99")
+    }
+
     @Test func remotePortsAndNestedGroups() {
         let ssh = "ssh://git@gitlab.example:2222/group/sub/repo.git"
         let https = "https://gitlab.example:8443/group/sub/repo.git/"
