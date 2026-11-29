@@ -42,6 +42,43 @@ struct ReviewDraftTests {
         #expect(await store.load(key: key).map(\.body) == ["saved"])
     }
 
+    private func queuedBatch(in model: ReviewModel) throws -> (batch: ReviewModel.SentBatch, sent: UUID, later: UUID) {
+        let sent = try #require(model.addComment(path: "a.txt", lines: [line]))
+        model.setEditingText("sent", for: sent)
+        model.saveEditing(sent)
+        let blocks: [UserContentBlock] = [.text(ReviewCommentBatch.message(model.writtenComments))]
+        let batch = ReviewModel.SentBatch(tabID: UUID(), blocks: blocks, commentIDs: [sent])
+        model.markQueued(batch)
+        let later = try #require(model.addComment(path: "a.txt", lines: [line]))
+        model.setEditingText("written while queued", for: later)
+        model.saveEditing(later)
+        return (batch, sent, later)
+    }
+
+    @Test func aBatchTakenOffTheQueueKeepsEveryDraft() throws {
+        let model = ReviewModel(source: .workingTree("/tmp"), key: "withdrawn-\(UUID())", draftStore: nil)
+        let (batch, sent, later) = try queuedBatch(in: model)
+        let state = ReviewCommentDelivery.state(of: batch, queued: [], withdrawn: [batch.blocks])
+        #expect(state == .notDelivered)
+
+        model.settleQueuedBatch(delivered: state == .delivered)
+        #expect(model.queuedBatch == nil)
+        #expect(model.comments.map(\.id) == [sent, later])
+    }
+
+    @Test func aDeliveredBatchRemovesOnlyItsOwnDrafts() throws {
+        let model = ReviewModel(source: .workingTree("/tmp"), key: "delivered-\(UUID())", draftStore: nil)
+        let (batch, _, later) = try queuedBatch(in: model)
+        let merged: [UserContentBlock] = [.text("first"), .text(batch.blocks.plainText)]
+        #expect(ReviewCommentDelivery.state(of: batch, queued: [merged], withdrawn: []) == .queued)
+        let state = ReviewCommentDelivery.state(of: batch, queued: [], withdrawn: [[.text("something else")]])
+        #expect(state == .delivered)
+
+        model.settleQueuedBatch(delivered: state == .delivered)
+        #expect(model.queuedBatch == nil)
+        #expect(model.comments.map(\.id) == [later])
+    }
+
     @Test func flushNowWritesAPendingSaveBeforeItsDelay() async {
         let directory = FileManager.default.temporaryDirectory.appending(path: "review-drafts-\(UUID())")
         let store = ReviewDraftStore(directory: directory, writeDelay: .seconds(60))

@@ -289,6 +289,33 @@ enum ReviewCommentDelivery {
         return .ready(tab, session)
     }
 
+    enum BatchState: Equatable {
+        case queued
+        case delivered
+        /// Taken off the queue, or its session is gone, so nothing says it
+        /// reached the agent.
+        case notDelivered
+    }
+
+    static func state(of batch: ReviewModel.SentBatch, in task: WorkTask) -> BatchState {
+        guard let session = AgentSessionManager.shared.existingSession(for: batch.tabID) else { return .notDelivered }
+        return state(of: batch, queued: session.queuedMessages, withdrawn: session.withdrawnQueuedMessages)
+    }
+
+    /// By containment, since the queue can merge the batch into one message
+    /// with others.
+    static func state(
+        of batch: ReviewModel.SentBatch,
+        queued: [[UserContentBlock]],
+        withdrawn: [[UserContentBlock]]
+    ) -> BatchState {
+        let text = batch.blocks.normalized.plainText
+        let carriesBatch = { (message: [UserContentBlock]) in message.plainText.contains(text) }
+        if queued.contains(where: carriesBatch) { return .queued }
+        if withdrawn.contains(where: carriesBatch) { return .notDelivered }
+        return .delivered
+    }
+
     /// The batch's index in the session's queue, while it waits there.
     static func queuedIndex(of batch: ReviewModel.SentBatch, in task: WorkTask) -> Int? {
         guard let session = AgentSessionManager.shared.existingSession(for: batch.tabID) else { return nil }
@@ -309,7 +336,7 @@ enum ReviewCommentDelivery {
         case .sent:
             model.markDelivered(Set(written.map(\.id)))
         case .queued:
-            model.markQueued(.init(tabID: tab.id, blocks: blocks))
+            model.markQueued(.init(tabID: tab.id, blocks: blocks, commentIDs: Set(written.map(\.id))))
         }
     }
 
@@ -324,8 +351,7 @@ enum ReviewCommentDelivery {
 }
 
 /// Where a host sends the written drafts: one button in the comment bar.
-/// `deliver` owns clearing what it sent, through `ReviewModel.markDelivered`
-/// or `clearComments`.
+/// `deliver` owns clearing what it sent, through `ReviewModel.markDelivered`.
 struct ReviewCommentSink {
     let title: String
     var help = "Send every comment"
@@ -399,7 +425,8 @@ struct AgentCommentAction: View, ThemedView {
 
     var body: some View {
         let written = model.writtenComments.count
-        let queued = model.queuedBatch.flatMap { ReviewCommentDelivery.queuedIndex(of: $0, in: task) } != nil
+        let batchState = model.queuedBatch.map { ReviewCommentDelivery.state(of: $0, in: task) }
+        let queued = batchState == .queued
         HStack(spacing: 6) {
             if queued {
                 Text("Queued")
@@ -414,10 +441,9 @@ struct AgentCommentAction: View, ThemedView {
                 sendButton(written: written)
             }
         }
-        // A queued batch that has left the queue was delivered with the
-        // next turn.
-        .onChange(of: queued, initial: true) { _, isQueued in
-            if !isQueued, model.queuedBatch != nil { model.clearComments() }
+        .onChange(of: batchState, initial: true) { _, state in
+            guard let state, state != .queued else { return }
+            model.settleQueuedBatch(delivered: state == .delivered)
         }
     }
 

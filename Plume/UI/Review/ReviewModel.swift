@@ -152,6 +152,7 @@ final class ReviewModel {
     struct SentBatch: Equatable {
         let tabID: UUID
         let blocks: [UserContentBlock]
+        let commentIDs: Set<UUID>
     }
 
     /// The drafts the diff shows: none that lost their place, and with a
@@ -256,8 +257,12 @@ final class ReviewModel {
         drafts.markQueued(batch)
     }
 
-    func clearComments() {
-        drafts.clear()
+    /// Ends the queued batch's wait. Only a delivered batch takes its drafts
+    /// with it; one taken off the queue leaves them all.
+    func settleQueuedBatch(delivered: Bool) {
+        guard let batch = queuedBatch else { return }
+        markQueued(nil)
+        if delivered { markDelivered(batch.commentIDs) }
     }
 
     /// Removes the drafts a sink delivered, keeping any written since.

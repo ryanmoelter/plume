@@ -69,13 +69,6 @@ final class ReviewDrafts {
         queuedBatch = batch
     }
 
-    func clear() {
-        comments = []
-        editingTexts = [:]
-        queuedBatch = nil
-        persist()
-    }
-
     func remove(_ ids: Set<UUID>) {
         comments.removeAll { ids.contains($0.id) }
         for id in ids { editingTexts[id] = nil }
