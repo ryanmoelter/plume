@@ -153,6 +153,8 @@ final class ReviewModel {
         let tabID: UUID
         let blocks: [UserContentBlock]
         let commentIDs: Set<UUID>
+        /// How many withdrawals the session had recorded when this batch queued.
+        var withdrawnBefore = 0
     }
 
     /// The drafts the diff shows: none that lost their place, and with a

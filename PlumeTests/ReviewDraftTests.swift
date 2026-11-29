@@ -79,6 +79,25 @@ struct ReviewDraftTests {
         #expect(model.comments.map(\.id) == [later])
     }
 
+    @Test func aRequeuedBatchIgnoresAnEarlierWithdrawal() throws {
+        let model = ReviewModel(source: .workingTree("/tmp"), key: "requeued-\(UUID())", draftStore: nil)
+        let (first, sent, _) = try queuedBatch(in: model)
+        let withdrawn = [first.blocks]
+        var again = first
+        again.withdrawnBefore = withdrawn.count
+        #expect(ReviewCommentDelivery.state(of: first, queued: [], withdrawn: withdrawn) == .notDelivered)
+        #expect(ReviewCommentDelivery.state(of: again, queued: [], withdrawn: withdrawn) == .delivered)
+        #expect(again.commentIDs == [sent])
+    }
+
+    @Test func aMergedBatchCannotBeCancelled() throws {
+        let model = ReviewModel(source: .workingTree("/tmp"), key: "merged-\(UUID())", draftStore: nil)
+        let (batch, _, _) = try queuedBatch(in: model)
+        let merged: [UserContentBlock] = [.text("first"), .text(batch.blocks.plainText)]
+        #expect(ReviewCommentDelivery.queuedIndex(of: batch, queued: [merged]) == nil)
+        #expect(ReviewCommentDelivery.queuedIndex(of: batch, queued: [[.text("x")], batch.blocks.normalized]) == 1)
+    }
+
     @Test func flushNowWritesAPendingSaveBeforeItsDelay() async {
         let directory = FileManager.default.temporaryDirectory.appending(path: "review-drafts-\(UUID())")
         let store = ReviewDraftStore(directory: directory, writeDelay: .seconds(60))

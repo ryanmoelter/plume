@@ -312,14 +312,20 @@ enum ReviewCommentDelivery {
         let text = batch.blocks.normalized.plainText
         let carriesBatch = { (message: [UserContentBlock]) in message.plainText.contains(text) }
         if queued.contains(where: carriesBatch) { return .queued }
-        if withdrawn.contains(where: carriesBatch) { return .notDelivered }
+        if withdrawn.dropFirst(batch.withdrawnBefore).contains(where: carriesBatch) { return .notDelivered }
         return .delivered
     }
 
     /// The batch's index in the session's queue, while it waits there.
     static func queuedIndex(of batch: ReviewModel.SentBatch, in task: WorkTask) -> Int? {
         guard let session = AgentSessionManager.shared.existingSession(for: batch.tabID) else { return nil }
-        return session.queuedMessages.firstIndex(of: batch.blocks.normalized)
+        return queuedIndex(of: batch, queued: session.queuedMessages)
+    }
+
+    /// Nil when the queue merged the batch into another message, which Cancel
+    /// can't take apart.
+    static func queuedIndex(of batch: ReviewModel.SentBatch, queued: [[UserContentBlock]]) -> Int? {
+        queued.firstIndex(of: batch.blocks.normalized)
     }
 
     static func send(_ model: ReviewModel, in task: WorkTask) {
@@ -336,7 +342,12 @@ enum ReviewCommentDelivery {
         case .sent:
             model.markDelivered(Set(written.map(\.id)))
         case .queued:
-            model.markQueued(.init(tabID: tab.id, blocks: blocks, commentIDs: Set(written.map(\.id))))
+            model.markQueued(.init(
+                tabID: tab.id,
+                blocks: blocks,
+                commentIDs: Set(written.map(\.id)),
+                withdrawnBefore: session.withdrawnQueuedMessages.count
+            ))
         }
     }
 
@@ -432,11 +443,13 @@ struct AgentCommentAction: View, ThemedView {
                 Text("Queued")
                     .font(typography.caption.font)
                     .foregroundStyle(colors.attention)
-                Button("Cancel") { ReviewCommentDelivery.cancel(model, in: task) }
-                    .controlSize(.small)
-                    .plumeID(AccessibilityID.reviewCommentCancelButton, invoke: {
-                        ReviewCommentDelivery.cancel(model, in: task)
-                    })
+                if let batch = model.queuedBatch, ReviewCommentDelivery.queuedIndex(of: batch, in: task) != nil {
+                    Button("Cancel") { ReviewCommentDelivery.cancel(model, in: task) }
+                        .controlSize(.small)
+                        .plumeID(AccessibilityID.reviewCommentCancelButton, invoke: {
+                            ReviewCommentDelivery.cancel(model, in: task)
+                        })
+                }
             } else if !model.comments.isEmpty {
                 sendButton(written: written)
             }
