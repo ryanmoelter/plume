@@ -118,7 +118,7 @@ Each project picks where its pull request links open (Settings ▸ Projects ▸ 
 - Holding ⌘ while clicking always opens the browser. The info pane row's menu offers "Open in Plume" and "Open on GitHub" whatever the default, plus "Always Open PRs In…", which opens Settings ▸ Projects.
 - While a pull request tab is on screen it tells its store it is active, and the store polls. The tab keeps showing the last detail when a refresh fails, with a "Couldn't refresh" strip and Retry.
 - Tab ▸ Show Overview and Show Files switch the mode of a pull request tab. Neither has a default chord.
-- With the lab off, nothing about review shows: the menu commands are disabled, links open in the browser, and a review tab left from before shows a placeholder. The placeholder mounts no store, so nothing polls GitHub or fetches from git.
+- With the lab off, nothing about review shows: the Tab menu hides its review commands, links open in the browser, and a review tab left from before shows a placeholder. The placeholder mounts no store, so nothing polls GitHub or fetches from git.
 
 ## Diff document
 

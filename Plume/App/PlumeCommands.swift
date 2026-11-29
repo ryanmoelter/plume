@@ -254,35 +254,34 @@ struct PlumeCommands: Commands {
                 .keyboardShortcut(shortcut(for: .sendNow))
                 .disabled(sendNow == nil)
 
-            Divider()
+            if task?.isReviewEnabled == true {
+                Divider()
 
-            Button("New Review Tab") {
-                guard AppSettings.shared.labsReviewEnabled else { return }
-                task?.addTab(.review)
-                ReviewPaneVisibility.shared.isShown = false
+                Button("New Review Tab") {
+                    guard AppSettings.shared.labsReviewEnabled else { return }
+                    task?.addTab(.review)
+                    ReviewPaneVisibility.shared.isShown = false
+                }
+                    .keyboardShortcut(PlumeShortcuts.newReviewTab)
+                    .plumeID(AccessibilityID.newReviewTabCommand)
+                Button("Open Pull Request…") {
+                    guard AppSettings.shared.labsReviewEnabled else { return }
+                    task?.promptOpenPullRequest()
+                }
+                    .plumeID(AccessibilityID.openPRCommand)
+                Button("Show Overview") { task?.showPullRequestMode?(.overview) }
+                    .plumeID(AccessibilityID.prShowOverviewCommand)
+                    .disabled(task?.showPullRequestMode == nil)
+                Button("Show Files") { task?.showPullRequestMode?(.files) }
+                    .plumeID(AccessibilityID.prShowFilesCommand)
+                    .disabled(task?.showPullRequestMode == nil)
+                Button("Toggle Review Pane") {
+                    guard AppSettings.shared.labsReviewEnabled else { return }
+                    ReviewPaneVisibility.shared.isShown.toggle()
+                }
+                    .keyboardShortcut(PlumeShortcuts.toggleReviewPane)
+                    .plumeID(AccessibilityID.toggleReviewPaneCommand)
             }
-                .keyboardShortcut(PlumeShortcuts.newReviewTab)
-                .plumeID(AccessibilityID.newReviewTabCommand)
-                .disabled(task?.isReviewEnabled != true)
-            Button("Open Pull Request…") {
-                guard AppSettings.shared.labsReviewEnabled else { return }
-                task?.promptOpenPullRequest()
-            }
-                .plumeID(AccessibilityID.openPRCommand)
-                .disabled(task?.isReviewEnabled != true)
-            Button("Show Overview") { task?.showPullRequestMode?(.overview) }
-                .plumeID(AccessibilityID.prShowOverviewCommand)
-                .disabled(task?.showPullRequestMode == nil)
-            Button("Show Files") { task?.showPullRequestMode?(.files) }
-                .plumeID(AccessibilityID.prShowFilesCommand)
-                .disabled(task?.showPullRequestMode == nil)
-            Button("Toggle Review Pane") {
-                guard AppSettings.shared.labsReviewEnabled else { return }
-                ReviewPaneVisibility.shared.isShown.toggle()
-            }
-                .keyboardShortcut(PlumeShortcuts.toggleReviewPane)
-                .plumeID(AccessibilityID.toggleReviewPaneCommand)
-                .disabled(task?.isReviewEnabled != true)
         }
     }
 }
