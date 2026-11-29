@@ -19,18 +19,20 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     var isBottomOfPanel = false
     /// A caption under the rows, set off by a divider.
     var footer: String?
-    /// A temporary caption above the rows.
+    /// A temporary caption on the edge away from the composer.
     var status: String?
     @ViewBuilder let row: (Int, Item) -> Row
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let status {
-                caption(status)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if !isBottomOfPanel {
+                statusCaption
             }
             if !items.isEmpty {
                 list
+            }
+            if isBottomOfPanel {
+                statusCaption
             }
             if let footer {
                 Divider()
@@ -43,6 +45,13 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
         .padding(.horizontal, -textInset)
         .padding(.top, isTopOfPanel ? -textInset : 0)
         .padding(.bottom, isBottomOfPanel ? -textInset : 0)
+    }
+
+    @ViewBuilder private var statusCaption: some View {
+        if let status {
+            caption(status)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func caption(_ text: String) -> some View {
