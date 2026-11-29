@@ -96,6 +96,7 @@ struct InfoPaneContent: View, ThemedView {
         case .pullRequests:
             PullRequestsSection(
                 items: InfoPanePullRequestItem.items(branch: facts.pullRequest, linked: facts.linkedPullRequests),
+                branchForge: facts.pullRequest?.forge,
                 actions: pullRequestActions,
                 showsPinned: $showsPinnedPullRequests,
                 showsEdited: $showsEditedPullRequests,

@@ -45,6 +45,18 @@ struct PullRequestLinkSourceTests {
     private let p12 = PullRequestLinkSource.Key(owner: "Ryan", repo: "Plume", number: 12)
     private let p13 = PullRequestLinkSource.Key(owner: "ryan", repo: "plume", number: 13)
 
+    @Test func equalNumbersOnDifferentForgesFetchSeparateDetails() async {
+        let github = Script([body([12: ("GitHub", "OPEN")])])
+        let data = Data(#"{"data":{"project":{"m12":{"iid":"12","state":"merged","title":"GitLab","draft":false,"webUrl":"https://gitlab.com/ryan/plume/-/merge_requests/12","author":{"username":"ryan"}}}}}"#.utf8)
+        let gitlab = Script([.success(data)])
+        let source = PullRequestLinkSource(run: { try github.run($0) }, runGitLab: { try gitlab.run($0) })
+        let mr = PullRequestLinkSource.Key(owner: "Ryan", repo: "Plume", number: 12, host: "gitlab.com")
+        let answers = await source.lookUp([p12, mr])
+        #expect(answers[mr] == .found(.init(number: 12, title: "GitLab", state: .merged, isDraft: false, author: "ryan")))
+        #expect(answers[p12] == .found(.init(number: 12, title: "GitHub", state: .open, isDraft: false)))
+        #expect(gitlab.calls.first?.contains("path=ryan/plume") == true)
+    }
+
     @Test func anAnswerCarriesItsAuthorAndReviewDecision() async throws {
         let pull: [String: Any] = [
             "number": 12, "title": "Twelve", "url": "u", "state": "OPEN", "isDraft": false,

@@ -66,6 +66,7 @@ nonisolated enum GHCommand {
         timeout: Duration,
         cancellation: Cancellation?
     ) throws -> Data {
+        let executable = arguments.first ?? "command"
         let command = arguments.map(shellQuoted).joined(separator: " ")
 
         let process = Process()
@@ -91,7 +92,7 @@ nonisolated enum GHCommand {
         do {
             try process.run()
         } catch {
-            throw ForgeError(message: "could not run gh: \(error.localizedDescription)")
+            throw ForgeError(message: "could not run \(executable): \(error.localizedDescription)")
         }
         cancellation?.started(process.processIdentifier)
         defer { cancellation?.finished() }
@@ -112,13 +113,13 @@ nonisolated enum GHCommand {
 
         if cancellation?.isCancelled == true { throw CancellationError() }
         if timedOut.withLock({ $0 }) {
-            throw ForgeError(message: "gh timed out", kind: .timedOut)
+            throw ForgeError(message: "\(executable) timed out", kind: .timedOut)
         }
         guard process.terminationStatus == 0 else {
             let stderr = String(decoding: errorData, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             throw ForgeError(
-                message: stderr.isEmpty ? "gh exited \(process.terminationStatus)" : stderr,
+                message: stderr.isEmpty ? "\(executable) exited \(process.terminationStatus)" : stderr,
                 output: outputData
             )
         }

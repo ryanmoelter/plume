@@ -46,6 +46,13 @@ struct PullRequestDestinationTests {
         #expect(PullRequestDestination.linearDiffs.openingURL(for: diff) == diff)
     }
 
+    @Test func preferencesKeepGitLabMergeRequestsOnGitLab() {
+        let url = URL(string: "https://gitlab.com/group/subgroup/project/-/merge_requests/4?diff_id=5#note_6")!
+        for preference in PullRequestDestination.allCases {
+            #expect(preference.openingURL(for: url) == url)
+        }
+    }
+
     @Test func linearDiffsLeavesOtherURLsAlone() {
         for raw in [
             "https://github.com/owner/repo",

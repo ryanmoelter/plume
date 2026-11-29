@@ -23,6 +23,19 @@ struct PullRequestPinsTests {
         #expect(PullRequestReference.parse("OWNER/REPO#12") == expected)
     }
 
+    @Test func nestedGitLabReferenceSurvivesPinningAndAppearsInTranscriptOrder() throws {
+        let mr = try #require(PullRequestReference.parse("group/sub/project!3"))
+        #expect(mr.url == "https://gitlab.com/group/sub/project/-/merge_requests/3")
+        #expect(PullRequestReference.parse(mr.url + "/diffs") == mr)
+        #expect(mr.numberLabel == "!3")
+        #expect(ConversationReferenceScanner.references(in: "\(ref(1).url) \(mr.url) \(mr.url)").pullRequests == [ref(1), mr])
+        let links = TaskIntegrations(pullRequests: .init(pinned: [mr, ref(1)]))
+        #expect(TaskIntegrations.decode(links.encoded()) == links)
+        let url = try #require(URL(string: mr.url))
+        let target = try #require(ReferenceTarget.classify(url, base: nil))
+        #expect(target.canonicalLabel == "!3")
+    }
+
     @Test func rejectsWhatIsNotAPullRequest() {
         for text in [
             "", "#12", "owner/repo", "owner/repo#0", "https://github.com/a/b/issues/3", "PLUME-12",

@@ -27,7 +27,7 @@ nonisolated struct PullRequestTaskLinks: Codable, Equatable {
 
 nonisolated extension PullRequestReference: Codable {
     private enum CodingKeys: String, CodingKey {
-        case owner, repo, number
+        case owner, repo, number, host
     }
 
     nonisolated init(from decoder: any Decoder) throws {
@@ -35,34 +35,41 @@ nonisolated extension PullRequestReference: Codable {
         self.init(
             owner: try container.decode(String.self, forKey: .owner),
             repo: try container.decode(String.self, forKey: .repo),
-            number: try container.decode(Int.self, forKey: .number)
+            number: try container.decode(Int.self, forKey: .number),
+            host: try container.decodeIfPresent(String.self, forKey: .host) ?? "github.com"
         )
     }
 
     nonisolated func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        if forge == .gitlab { try container.encode(host, forKey: .host) }
         try container.encode(owner, forKey: .owner)
         try container.encode(repo, forKey: .repo)
         try container.encode(number, forKey: .number)
     }
 
-    /// Reads input that is wholly a github.com pull request URL, with any
-    /// path, query or fragment after the number, or `owner/repo#123`. Plume
-    /// only asks github.com, so a GitHub Enterprise host is rejected.
     nonisolated static func parse(_ text: String) -> PullRequestReference? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let ns = trimmed as NSString
         let whole = NSRange(location: 0, length: ns.length)
-        guard let match = urlPattern.firstMatch(in: trimmed, range: whole)
-                ?? shorthandPattern.firstMatch(in: trimmed, range: whole),
-              let number = Int(ns.substring(with: match.range(at: 3))), number > 0
-        else { return nil }
-        return PullRequestReference(
-            owner: ns.substring(with: match.range(at: 1)),
-            repo: ns.substring(with: match.range(at: 2)),
-            number: number
-        )
+        for (pattern, host) in [(urlPattern, "github.com"), (shorthandPattern, "github.com"),
+                                (gitLabURLPattern, "gitlab.com"), (gitLabShorthandPattern, "gitlab.com")] {
+            guard let match = pattern.firstMatch(in: trimmed, range: whole),
+                  let number = Int(ns.substring(with: match.range(at: 3))), number > 0 else { continue }
+            return PullRequestReference(owner: ns.substring(with: match.range(at: 1)),
+                                        repo: ns.substring(with: match.range(at: 2)), number: number, host: host)
+        }
+        return nil
     }
+
+    private nonisolated static let gitLabURLPattern = try! NSRegularExpression(
+        pattern: #"^(?:https?://)?(?:www\.)?gitlab\.com/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)/([A-Za-z0-9_.-]+)/-/merge_requests/([0-9]{1,9})(?:[/?#]\S*)?$"#,
+        options: .caseInsensitive
+    )
+
+    private nonisolated static let gitLabShorthandPattern = try! NSRegularExpression(
+        pattern: #"^([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)/([A-Za-z0-9_.-]+)!([0-9]{1,9})$"#
+    )
 
     private nonisolated static let urlPattern = try! NSRegularExpression(
         pattern: #"^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]{1,9})(?:[/?#]\S*)?$"#,

@@ -1,13 +1,14 @@
 import Foundation
 
-/// A GitHub pull request a conversation links to. Owner and repository are
-/// lowercased, since GitHub matches them case-insensitively.
+/// A GitHub pull request or GitLab merge request linked in a conversation.
 nonisolated struct PullRequestReference: Hashable, Sendable, Identifiable {
+    let host: String
     let owner: String
     let repo: String
     let number: Int
 
-    init(owner: String, repo: String, number: Int) {
+    init(owner: String, repo: String, number: Int, host: String = "github.com") {
+        self.host = host.lowercased()
         self.owner = owner.lowercased()
         self.repo = repo.lowercased()
         self.number = number
@@ -28,8 +29,14 @@ nonisolated struct PullRequestReference: Hashable, Sendable, Identifiable {
         }
     }
 
-    var url: String { "https://github.com/\(owner)/\(repo)/pull/\(number)" }
+    var forge: ForgeKind { host == "github.com" ? .github : .gitlab }
+    var numberLabel: String { "\(forge == .gitlab ? "!" : "#")\(number)" }
+    var url: String {
+        let path = forge == .gitlab ? "-/merge_requests" : "pull"
+        return "https://\(host)/\(owner)/\(repo)/\(path)/\(number)"
+    }
     var id: String { url }
+
     /// `owner/repo#123`.
     var shorthand: String { "\(owner)/\(repo)#\(number)" }
 

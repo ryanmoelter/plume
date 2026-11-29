@@ -43,7 +43,8 @@ final class PullRequestStore {
     private var scheduled: Set<String> = []
     private var pollTimer: Timer?
 
-    private let client: ForgeClient
+    private let client: ForgeClient?
+    var forgeOverride: (String) -> ForgeKind? = { _ in nil }
     /// The repository root and its origin/trunk facts for a directory.
     /// Injectable so tests need no repository on disk.
     private let resolve: @Sendable (String) async -> (repository: String, facts: RepositoryFacts)?
@@ -55,7 +56,7 @@ final class PullRequestStore {
     @ObservationIgnored private var ignoredPendingChecks: [String: Set<String>] = [:]
 
     init(
-        client: ForgeClient = GitHubForgeClient.shared,
+        client: ForgeClient? = nil,
         resolve: @escaping @Sendable (String) async -> (repository: String, facts: RepositoryFacts)? = PullRequestStore.resolveWithGit
     ) {
         self.client = client
@@ -63,7 +64,7 @@ final class PullRequestStore {
     }
 
     nonisolated static let resolveWithGit: @Sendable (String) async -> (repository: String, facts: RepositoryFacts)? = { directory in
-        guard let root = await GitService.shared.repositoryRoot(containing: directory) else { return nil }
+        guard let root = await GitService.shared.projectRepository(containing: directory) else { return nil }
         return (root, await GitService.shared.repositoryFacts(in: root))
     }
 
@@ -75,9 +76,14 @@ final class PullRequestStore {
     /// Which forge the directory's origin points at, once its repository has
     /// resolved.
     func forge(for directory: String?) -> ForgeKind? {
+#if DEBUG
+        if let directory, fixtureDirectories.contains(directory), case .pullRequest(let pullRequest) = states[directory] {
+            return ForgeKind.sniffing(originURL: pullRequest.url)
+        }
+#endif
         guard let repository = directory.flatMap({ watches[$0]?.repository }),
               let facts = facts[repository] else { return nil }
-        return ForgeKind.sniffing(originURL: facts.originURL)
+        return ForgeKind.resolving(originURL: facts.originURL, override: forgeOverride(repository))
     }
 
     /// The rollup a row should draw, with this repository's ignored checks
@@ -213,7 +219,18 @@ final class PullRequestStore {
         let directories = watches.filter { $0.value.repository == repository }
         guard !directories.isEmpty else { return }
 
-        guard ForgeKind.sniffing(originURL: facts[repository]?.originURL) == .github else {
+        let origin = facts[repository]?.originURL
+        let selectedClient: ForgeClient
+        switch ForgeKind.resolving(originURL: origin, override: forgeOverride(repository)) {
+        case .github:
+            selectedClient = client ?? GitHubForgeClient.shared
+        case .gitlab:
+            guard let host = GitLabQuery.hostname(originURL: origin), let project = GitLabQuery.fullPath(originURL: origin) else {
+                for directory in directories.keys { publish(.forgeUnsupported, for: directory) }
+                return
+            }
+            selectedClient = client ?? GitLabForgeClient(host: host, project: project)
+        case .none:
             for directory in directories.keys { publish(.forgeUnsupported, for: directory) }
             return
         }
@@ -241,7 +258,7 @@ final class PullRequestStore {
         track { [self] in
             let result: Result<[String: PullRequest?], Error>
             do {
-                result = .success(try await client.fetchPullRequests(forBranches: branches, in: repository))
+                result = .success(try await selectedClient.fetchPullRequests(forBranches: branches, in: repository))
             } catch {
                 result = .failure(error)
             }

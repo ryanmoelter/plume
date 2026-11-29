@@ -800,7 +800,7 @@ struct TaskRowView: View {
                     PullRequestLine(summary: PullRequestSummary(
                         pullRequest,
                         ignoredChecks: PullRequestStore.shared.ignoredPendingChecks(for: directory)
-                    ), titleKey: wipeKey)
+                    ), titleKey: wipeKey, forge: PullRequestStore.shared.forge(for: directory))
                 } else {
                     PullRequestChip(
                         state: state,

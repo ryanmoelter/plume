@@ -60,13 +60,14 @@ extension HomeRowContext {
                 directories.removeAll { $0 == directory }
                 directories.insert(directory, at: 0)
             }
-            var seen: Set<Int> = []
+            var seen: Set<String> = []
             for directory in directories {
-                guard case .pullRequest(let pullRequest) = PullRequestStore.shared.state(for: directory),
-                      seen.insert(pullRequest.number).inserted
-                else { continue }
+                guard case .pullRequest(let pullRequest) = PullRequestStore.shared.state(for: directory) else { continue }
+                let forge = PullRequestStore.shared.forge(for: directory) ?? .github
+                let label = forge.requestNumberLabel(pullRequest.number)
+                guard seen.insert(pullRequest.url ?? label).inserted else { continue }
                 context.pullRequests.append(Reference(
-                    id: "#\(pullRequest.number)",
+                    id: label,
                     icon: .pullRequest(number: pullRequest.number, state: pullRequest.state, isDraft: pullRequest.isDraft)
                 ))
             }

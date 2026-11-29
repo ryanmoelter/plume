@@ -30,6 +30,10 @@ struct PlumeApp: App {
         guard ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else { return }
 
         GhosttyRuntime.shared.start()
+        PullRequestStore.shared.forgeOverride = { repository in
+            let root = ProjectRoot.root(forRepositoryDirectory: repository)
+            return AppSettings.shared.projectsConfiguration.settings(forRepository: root).forge
+        }
         PullRequestStore.shared.resolveIgnoredPendingChecks = { repository in
             let configuration = await MainActor.run { AppSettings.shared.projectsConfiguration }
             return await GitService.shared.ignoredPendingChecks(in: repository, configuration: configuration)

@@ -693,6 +693,16 @@ enum TaskRowDetails {
         return value.isEmpty ? nil : value
     }
 
+    private static func pinnedRequestAccessibilityText(
+        _ reference: PullRequestReference,
+        detail: LinkedPullRequestStore.Detail?
+    ) -> String {
+        let kind = reference.forge == .gitlab ? "Merge request" : "Pull request"
+        let label = "\(kind) \(reference.number)"
+        if case .pullRequest(let pull) = detail { return "\(label), \(pull.title)" }
+        return label
+    }
+
     static func accessibilityText(_ line: Line) -> String? {
         switch line {
         case .text(let text): text
@@ -716,11 +726,7 @@ enum TaskRowDetails {
             }
         case .linearOverflow(let count): "\(count) more Linear issues"
         case .pinnedPullRequest(let reference, let detail):
-            if case .pullRequest(let pull) = detail {
-                "Pull request \(reference.number), \(pull.title)"
-            } else {
-                "Pull request \(reference.number)"
-            }
+            pinnedRequestAccessibilityText(reference, detail: detail)
         case .pinnedPullRequestOverflow(let count): "\(count) more pull requests"
         // The row's label speaks for every tab's activity at once.
         case .activity: nil

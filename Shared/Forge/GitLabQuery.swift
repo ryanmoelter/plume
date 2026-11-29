@@ -6,17 +6,20 @@ nonisolated enum GitLabQuery {
     /// One query for every branch. Branch names are inlined as string
     /// literals: glab silently drops list-typed variables passed with `-f`,
     /// which would drop the filter.
-    static func build(fullPath: String, branches: [String]) -> String {
+    static func build(fullPath: String, branches: [String], after: String? = nil) -> String {
         let branchList = branches.map(GitHubQuery.jsonString).joined(separator: ", ")
+        let cursor = after.map { ", after: " + GitHubQuery.jsonString($0) } ?? ""
         return "query { project(fullPath: \(GitHubQuery.jsonString(fullPath))) { "
-            + "mergeRequests(sourceBranches: [\(branchList)], first: 50, sort: CREATED_DESC) { "
+            + "mergeRequests(sourceBranches: [\(branchList)], first: 50, sort: CREATED_DESC\(cursor)) { pageInfo { hasNextPage endCursor } "
             + "nodes { iid state draft sourceBranch targetBranch webUrl title diffHeadSha "
             + "approvedBy(first: 1) { nodes { username } } "
             + "reviewers(first: 5) { nodes { mergeRequestInteraction { reviewState } } } "
             + "headPipeline { status } } } } }"
     }
 
-    struct MalformedResponse: Error {}
+    struct MalformedResponse: LocalizedError {
+        var errorDescription: String? { "GitLab returned an incomplete merge request response." }
+    }
 
     /// Pipeline statuses that fold to pending. CANCELED, SKIPPED and MANUAL
     /// show no checks glyph rather than pretending they ran.
@@ -28,11 +31,23 @@ nonisolated enum GitLabQuery {
     /// several merge requests on one branch an opened one wins, then the
     /// highest iid, compared as a number.
     static func normalize(_ data: Data) throws -> PullRequestMap {
-        let root = try JSONSerialization.jsonObject(with: data)
-        let nodes = (((root as? [String: Any])?["data"] as? [String: Any])?["project"] as? [String: Any])
-            .flatMap { $0["mergeRequests"] as? [String: Any] }
-            .flatMap { $0["nodes"] as? [[String: Any]] } ?? []
+        try requests(in: page(data).nodes)
+    }
 
+    static func page(_ data: Data) throws -> (nodes: [[String: Any]], next: String?) {
+        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard (root?["errors"] as? [Any] ?? []).isEmpty,
+              let project = (root?["data"] as? [String: Any])?["project"] as? [String: Any],
+              let connection = project["mergeRequests"] as? [String: Any],
+              let nodes = connection["nodes"] as? [[String: Any]]
+        else { throw MalformedResponse() }
+        let info = connection["pageInfo"] as? [String: Any]
+        guard info?["hasNextPage"] as? Bool == true else { return (nodes, nil) }
+        guard let cursor = info?["endCursor"] as? String, !cursor.isEmpty else { throw MalformedResponse() }
+        return (nodes, cursor)
+    }
+
+    static func requests(in nodes: [[String: Any]]) throws -> PullRequestMap {
         var best: [String: (node: [String: Any], rank: (Int, Int))] = [:]
         for node in nodes {
             guard let branch = node["sourceBranch"] as? String else { throw MalformedResponse() }
@@ -50,7 +65,7 @@ nonisolated enum GitLabQuery {
         throw MalformedResponse()
     }
 
-    private static func pullRequest(from node: [String: Any]) throws -> PullRequest {
+    static func pullRequest(from node: [String: Any]) throws -> PullRequest {
         let state: PullRequestState = switch node["state"] as? String {
         case "merged": .merged
         case "closed": .closed
@@ -91,14 +106,27 @@ nonisolated enum GitLabQuery {
     /// The project's full path (`group/sub/repo`) from an ssh or https
     /// origin URL, for GraphQL's `project(fullPath:)`.
     static func fullPath(originURL: String?) -> String? {
-        guard var rest = originURL, !rest.isEmpty else { return nil }
-        if let range = rest.range(of: "://") { rest = String(rest[range.upperBound...]) }
-        if let range = rest.range(of: "@") { rest = String(rest[range.upperBound...]) }
-        if let separator = rest.firstIndex(where: { $0 == "/" || $0 == ":" }) {
-            rest = String(rest[rest.index(after: separator)...])
+        guard let remote = remote(originURL) else { return nil }
+        var path = remote.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if path.hasSuffix(".git") { path.removeLast(4) }
+        return path.split(separator: "/").count >= 2 ? path : nil
+    }
+
+    static func hostname(originURL: String?) -> String? {
+        guard let remote = remote(originURL), let host = remote.host else { return nil }
+        if ["http", "https"].contains(remote.scheme?.lowercased() ?? ""), let port = remote.port {
+            return "\(host):\(port)"
         }
-        if rest.hasSuffix(".git") { rest.removeLast(4) }
-        if rest.hasSuffix("/") { rest.removeLast() }
-        return rest.isEmpty ? nil : rest
+        return host
+    }
+
+    private static func remote(_ origin: String?) -> URLComponents? {
+        guard let origin else { return nil }
+        if origin.contains("://") {
+            guard let url = URLComponents(string: origin), url.host?.isEmpty == false else { return nil }
+            return url
+        }
+        guard let colon = origin.firstIndex(of: ":"), !origin[..<colon].contains("/") else { return nil }
+        return URLComponents(string: "ssh://" + origin[..<colon] + "/" + origin[origin.index(after: colon)...])
     }
 }

@@ -2,34 +2,23 @@ import SwiftUI
 
 struct IntegrationsSettingsPane: View {
     @State private var settings = AppSettings.shared
-    @State private var ghInstalled: Bool?
+    @State private var installedCommands: Set<String>?
 
     var body: some View {
         Form {
-            Section {
-                LabeledContent {
-                    HStack {
-                        if ghInstalled == false {
-                            Link(destination: URL(string: "https://cli.github.com")!) {
-                                HStack(spacing: 4) {
-                                    Text("Install")
-                                    Image(systemName: "arrow.up.right.square")
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .plumeID("settings-install-cli", label: "gh")
-                        }
-                        Toggle("Show PR status in the sidebar", isOn: $settings.showsPullRequestStatus)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                    }
-                } label: {
-                    Text("Show PR status in the sidebar")
-                    Text("Requires `gh` to be installed")
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("GitHub")
+            Section("Code Hosting") {
+                Toggle("Show pull and merge request status in the sidebar", isOn: $settings.showsPullRequestStatus)
+                    .toggleStyle(.switch)
+                setup(
+                    "GitHub",
+                    command: "gh",
+                    installURL: URL(string: "https://cli.github.com")!
+                )
+                setup(
+                    "GitLab",
+                    command: "glab",
+                    installURL: URL(string: "https://gitlab.com/gitlab-org/cli#installation")!
+                )
             }
 
             LinearSettingsSection()
@@ -53,9 +42,25 @@ struct IntegrationsSettingsPane: View {
         }
         .formStyle(.grouped)
         .task {
-            ghInstalled = await Task.detached {
-                ClaudeCLILocator.isAvailable(commandName: "gh", refresh: true)
+            installedCommands = await Task.detached {
+                Set(["gh", "glab"].filter { ClaudeCLILocator.isAvailable(commandName: $0, refresh: true) })
             }.value
+        }
+    }
+
+    private func setup(_ name: String, command: String, installURL: URL) -> some View {
+        LabeledContent {
+            if installedCommands?.contains(command) == false {
+                Link(destination: installURL) {
+                    Label("Install", systemImage: "arrow.up.right.square")
+                }
+                .buttonStyle(.bordered)
+                .plumeID("settings-install-cli", label: command)
+            }
+        } label: {
+            Text(name)
+            Text("Sign in from Terminal with \(command) auth login")
+                .foregroundStyle(.secondary)
         }
     }
 }

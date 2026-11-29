@@ -12,8 +12,6 @@ struct ForgeKindTests {
         #expect(ForgeKind.sniffing(originURL: url) == .github)
     }
 
-    /// Plume's own origin. "Shows nothing, quietly" is behavior this repo
-    /// depends on until a GitLab client exists.
     @Test(arguments: [
         "git@gitlab.com:ryanmoelter/plume.git",
         "https://gitlab.com/ryanmoelter/plume.git",

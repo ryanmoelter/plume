@@ -170,7 +170,7 @@ extension InfoPaneSectionHeader where Accessory == InfoPaneHeaderCount {
 enum InfoPaneSectionIcon: View {
     case symbol(String)
     case linear
-    case gitHub
+    case brand(String)
 
     var body: some View {
         switch self {
@@ -178,8 +178,8 @@ enum InfoPaneSectionIcon: View {
             Image(systemName: name)
         case .linear:
             LinearLogo(size: InfoPaneLayout.headerLogoSize)
-        case .gitHub:
-            Image("GitHubMark")
+        case .brand(let imageName):
+            Image(imageName)
                 .resizable()
                 .scaledToFit()
                 .frame(width: InfoPaneLayout.headerLogoSize, height: InfoPaneLayout.headerLogoSize)

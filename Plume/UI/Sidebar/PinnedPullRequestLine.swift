@@ -8,11 +8,12 @@ struct PinnedPullRequestLine: View {
     var body: some View {
         Group {
             if case .pullRequest(let pull) = detail {
-                PullRequestLine(summary: PullRequestSummary(pull), titleKey: reference)
+                PullRequestLine(summary: PullRequestSummary(pull), titleKey: reference, forge: reference.forge)
             } else {
                 HStack(spacing: 4) {
+                    ForgeMarkCell(forge: reference.forge)
                     PinnedPullRequestOverflowLine.symbol
-                    Text(verbatim: "#\(reference.number)")
+                    Text(verbatim: reference.numberLabel)
                         .font(.caption)
                         .emphasis(.secondary)
                         .lineLimit(1)
@@ -21,7 +22,7 @@ struct PinnedPullRequestLine: View {
             }
         }
         .help(reference.url)
-        .plumeID(AccessibilityID.taskPinnedPullRequestLine, label: "#\(reference.number)", value: reference.url)
+        .plumeID(AccessibilityID.taskPinnedPullRequestLine, label: reference.numberLabel, value: reference.url)
     }
 }
 
@@ -33,9 +34,11 @@ struct PullRequestLine: View {
     /// What the line belongs to, so a different pull request taking its
     /// place changes the title without a wipe.
     var titleKey: AnyHashable? = nil
+    var forge: ForgeKind? = nil
 
     var body: some View {
         HStack(spacing: 4) {
+            if let forge { ForgeMarkCell(forge: forge) }
             glyph(PullRequestRowContent.leading(summary))
             if let title = summary.title {
                 FadeWipeText(title, key: titleKey) {
@@ -45,7 +48,7 @@ struct PullRequestLine: View {
                         .truncationMode(.tail)
                 }
             }
-            Text(verbatim: "#\(summary.number)")
+            Text(verbatim: (forge ?? summary.forge).requestNumberLabel(summary.number))
                 .emphasis(.secondary)
                 .lineLimit(1)
                 .fixedSize()

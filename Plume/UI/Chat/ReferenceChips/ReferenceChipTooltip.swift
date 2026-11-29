@@ -15,10 +15,10 @@ nonisolated enum ReferenceChipTooltip {
             return linear(issue)
         case (.linear(let identifier), _):
             return lines([title, identifier])
-        case (.pullRequest(let owner, let repo, _), .pullRequest(let entry)):
-            return pullRequest(entry, owner: owner, repo: repo)
-        case (.pullRequest(let owner, let repo, let number), _):
-            return lines([title, "\(owner)/\(repo) #\(number)"])
+        case (.pullRequest(let owner, let repo, _, let host), .pullRequest(let entry)):
+            return pullRequest(entry, owner: owner, repo: repo, host: host)
+        case (.pullRequest(let owner, let repo, let number, let host), _):
+            return lines([title, "\(owner)/\(repo) \(host == "github.com" ? "#" : "!")\(number)"])
         case (.artifact, _):
             return lines([title, url?.absoluteString])
         case (.file(let path), _):
@@ -36,9 +36,9 @@ nonisolated enum ReferenceChipTooltip {
         return lines([issue.title, joined(facts)])
     }
 
-    static func pullRequest(_ entry: PullRequestLinkSource.Entry, owner: String, repo: String) -> String {
+    static func pullRequest(_ entry: PullRequestLinkSource.Entry, owner: String, repo: String, host: String = "github.com") -> String {
         let facts = [
-            "\(owner)/\(repo) #\(entry.number)",
+            "\(owner)/\(repo) \(host == "github.com" ? "#" : "!")\(entry.number)",
             stateLabel(entry.state, isDraft: entry.isDraft),
             entry.author.map { "by \($0)" },
             reviewLabel(entry.reviewDecision, state: entry.state),
