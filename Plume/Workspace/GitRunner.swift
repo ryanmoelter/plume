@@ -29,7 +29,8 @@ nonisolated enum GitRunner {
         in directory: String? = nil,
         timeout: Duration? = nil,
         trimsOutput: Bool = true,
-        environment: [String: String] = [:]
+        environment: [String: String] = [:],
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
     ) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -51,18 +52,13 @@ nonisolated enum GitRunner {
         try process.run()
 
         let timedOut = Mutex(false)
-        let deadline = DispatchWorkItem { [processIdentifier = process.processIdentifier] in
-            timedOut.withLock { $0 = true }
-            kill(processIdentifier, SIGKILL)
+        let cancelTimeout = timeout.map { timeout in
+            scheduler.schedule(after: timeout) { [processIdentifier = process.processIdentifier] in
+                timedOut.withLock { $0 = true }
+                kill(processIdentifier, SIGKILL)
+            }
         }
-        if let timeout {
-            let (seconds, attoseconds) = timeout.components
-            DispatchQueue.global().asyncAfter(
-                deadline: .now() + Double(seconds) + Double(attoseconds) / 1e18,
-                execute: deadline
-            )
-        }
-        defer { deadline.cancel() }
+        defer { cancelTimeout?() }
 
         // Read before waiting: a pipe that fills up would deadlock the child.
         let outputData = output.fileHandleForReading.readDataToEndOfFile()

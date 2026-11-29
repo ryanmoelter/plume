@@ -22,13 +22,18 @@ nonisolated private final class LocalWebSocketServer: @unchecked Sendable {
             }
         }
         guard bound == 0, Darwin.listen(fd, 1) == 0 else { throw CodexUnixWebSocket.Failure.socket }
-        DispatchQueue.global().async { [self] in
+        // Its own thread: the client's handshake read times out after five
+        // seconds, and a thread pool busy with other tests can hold a queued
+        // block longer than that.
+        Thread { [self] in
             let peer = Darwin.accept(fd, nil, nil)
             guard peer >= 0 else { return }
             defer { Darwin.close(peer); connectedSignal.finish() }
             var noSignal: Int32 = 1
             setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-            var timeout = timeval(tv_sec: 3, tv_usec: 0)
+            // Generous, since a slow client can take seconds to answer the ping,
+            // and closing early fails its pong and ends the stream.
+            var timeout = timeval(tv_sec: 60, tv_usec: 0)
             setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
             var request = Data(), byte: UInt8 = 0
             while !request.suffix(4).elementsEqual([13,10,13,10]) {
@@ -55,7 +60,7 @@ nonisolated private final class LocalWebSocketServer: @unchecked Sendable {
             // Wait for the pong / shutdown, avoiding a premature close.
             var scratch = [UInt8](repeating: 0, count: 64)
             _ = Darwin.recv(peer, &scratch, scratch.count, 0)
-        }
+        }.start()
     }
 
     deinit { Darwin.close(fd); unlink(path) }
