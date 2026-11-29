@@ -116,6 +116,18 @@ nonisolated enum PullRequestCheckout {
     // MARK: Preparing the diff
 
     static func headRef(for number: Int) -> String { "refs/plume/pr/\(number)/head" }
+    static func baseRef(for number: Int) -> String { "refs/plume/pr/\(number)/base" }
+
+    /// A full SHA-1 or SHA-256 object name. GitHub supplies the oids passed
+    /// to git, so anything else, an option among them, never reaches it.
+    static func isObjectID(_ oid: String) -> Bool {
+        (oid.count == 40 || oid.count == 64) && oid.allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
+    /// A branch name that `refs/heads/<name>` turns into one source ref.
+    static func isFetchableBranch(_ name: String) -> Bool {
+        !name.isEmpty && !name.contains { ":*^~?[\\ ".contains($0) || $0.isNewline }
+    }
 
     /// The pull request's merge base to its head, fetching only what the
     /// clone lacks.
@@ -128,6 +140,9 @@ nonisolated enum PullRequestCheckout {
         timeout: Duration = fetchTimeout
     ) throws -> ReviewSource {
         let directory = clone.directory
+        guard isObjectID(baseOid), isObjectID(headOid) else {
+            throw Failure(message: "GitHub named a commit that isn't an object id.")
+        }
         if !hasCommit(headOid, in: directory) {
             try fetch(["+refs/pull/\(number)/head:\(headRef(for: number))"], from: clone, timeout: timeout)
             guard hasCommit(headOid, in: directory) else {
@@ -137,7 +152,9 @@ nonisolated enum PullRequestCheckout {
         if !hasCommit(baseOid, in: directory) {
             // Fails once the base branch is renamed or deleted; the fetch by
             // oid still finds the commit.
-            try? fetch([baseRefName], from: clone, timeout: timeout)
+            if isFetchableBranch(baseRefName) {
+                try? fetch(["+refs/heads/\(baseRefName):\(baseRef(for: number))"], from: clone, timeout: timeout)
+            }
             if !hasCommit(baseOid, in: directory) { try fetch([baseOid], from: clone, timeout: timeout) }
             guard hasCommit(baseOid, in: directory) else {
                 throw Failure(message: "Couldn't find the base commit \(baseOid.prefix(8)) on \(clone.remote).")
@@ -153,13 +170,15 @@ nonisolated enum PullRequestCheckout {
     }
 
     static func hasCommit(_ oid: String, in directory: String) -> Bool {
-        (try? GitRunner.run(["cat-file", "-e", "\(oid)^{commit}"], in: directory, environment: environment)) != nil
+        guard isObjectID(oid) else { return false }
+        return (try? GitRunner.run(["cat-file", "-e", "\(oid)^{commit}"], in: directory, environment: environment)) != nil
     }
 
     private static func fetch(_ refspecs: [String], from clone: Clone, timeout: Duration) throws {
         do {
             try GitRunner.run(
-                ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", clone.remote] + refspecs,
+                // An empty refmap leaves the remote-tracking refs alone.
+                ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=", "--", clone.remote] + refspecs,
                 in: clone.directory,
                 timeout: timeout,
                 environment: environment

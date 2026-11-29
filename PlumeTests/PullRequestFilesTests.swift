@@ -116,6 +116,47 @@ nonisolated struct PullRequestCheckoutTests {
         #expect(PullRequestCheckout.hasCommit(fixture.base, in: fixture.clone))
     }
 
+    @Test func theBaseBranchIsFetchedIntoAPlumeRefLeavingRemoteTrackingRefs() throws {
+        let fixture = try Self.makeRemoteAndClone()
+        defer { fixture.cleanUp() }
+        let trackingBefore = try GitRunner.run(["rev-parse", "refs/remotes/origin/main"], in: fixture.clone)
+
+        _ = try PullRequestCheckout.source(
+            number: 1, baseRefName: "main", baseOid: fixture.base, headOid: fixture.head,
+            in: PullRequestCheckout.Clone(directory: fixture.clone, remote: "origin")
+        )
+
+        #expect(try GitRunner.run(["rev-parse", PullRequestCheckout.baseRef(for: 1)], in: fixture.clone) == fixture.base)
+        #expect(try GitRunner.run(["rev-parse", "refs/remotes/origin/main"], in: fixture.clone) == trackingBefore)
+    }
+
+    @Test func aBaseBranchNamedLikeAnOptionIsFetchedAsABranch() throws {
+        let fixture = try Self.makeRemoteAndClone()
+        defer { fixture.cleanUp() }
+        try GitRunner.run(["update-ref", "refs/heads/--depth=1", fixture.base], in: fixture.remote)
+
+        _ = try PullRequestCheckout.source(
+            number: 1, baseRefName: "--depth=1", baseOid: fixture.base, headOid: fixture.head,
+            in: PullRequestCheckout.Clone(directory: fixture.clone, remote: "origin")
+        )
+
+        #expect(try GitRunner.run(["rev-parse", PullRequestCheckout.baseRef(for: 1)], in: fixture.clone) == fixture.base)
+        #expect(try GitRunner.run(["rev-parse", "--is-shallow-repository"], in: fixture.clone) == "false")
+    }
+
+    @Test(arguments: ["--all", "HEAD", "abc123", String(repeating: "g", count: 40)])
+    func anOidThatIsNotAnObjectIDNeverReachesGit(_ oid: String) throws {
+        let fixture = try Self.makeRemoteAndClone()
+        defer { fixture.cleanUp() }
+        #expect(!PullRequestCheckout.hasCommit(oid, in: fixture.clone))
+        #expect(throws: PullRequestCheckout.Failure.self) {
+            try PullRequestCheckout.source(
+                number: 1, baseRefName: "main", baseOid: oid, headOid: fixture.head,
+                in: PullRequestCheckout.Clone(directory: fixture.clone, remote: "origin")
+            )
+        }
+    }
+
     // MARK: Helpers
 
     private static func scratchDirectory() throws -> String {

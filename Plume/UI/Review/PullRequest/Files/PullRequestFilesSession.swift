@@ -256,7 +256,8 @@ final class PullRequestFilesSession {
     }
 
     nonisolated static func blobLines(_ commit: String, _ path: String, in directory: String) -> [String]? {
-        guard let data = try? GitRunner.runData(["cat-file", "blob", "\(commit):\(path)"], in: directory),
+        guard PullRequestCheckout.isObjectID(commit),
+              let data = try? GitRunner.runData(["cat-file", "blob", "\(commit):\(path)"], in: directory),
               !data.prefix(8000).contains(0)
         else { return nil }
         return GitDiffEngine.lines(of: String(decoding: data, as: UTF8.self))
