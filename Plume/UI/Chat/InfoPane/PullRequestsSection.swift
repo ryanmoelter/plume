@@ -412,7 +412,8 @@ private struct PullRequestRow: View, ThemedView {
     /// The branch's own row carries no reference, only a URL.
     private var plumeReference: PullRequestReference? {
         guard item.forge != .gitlab else { return nil }
-        return item.reference ?? item.url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
+        if let reference = item.reference { return reference.forge == .github ? reference : nil }
+        return item.url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
     }
 
     private func openInBrowser() {
