@@ -770,7 +770,7 @@ struct TaskRowView: View {
                         .truncationMode(.middle)
                 }
                 if let companion {
-                    PullRequestChip(state: companion, emphasis: emphasis, symbolWeight: .bold, changeKey: wipeKey)
+                    PullRequestChip(state: companion, emphasis: emphasis, forge: ForgeKind.none, symbolWeight: .bold, changeKey: wipeKey)
                 }
             }
             .plumeID(
@@ -790,7 +790,7 @@ struct TaskRowView: View {
             }
         case .pinnedPullRequest(let reference, let detail):
             PinnedPullRequestLine(reference: reference, detail: detail)
-        case .pinnedPullRequestOverflow(let count):
+        case .pinnedPullRequestOverflow(let count, _):
             PinnedPullRequestOverflowLine(count: count)
         case .activity(let tabID):
             TaskActivityRow(tabIDs: [tabID])
@@ -813,7 +813,7 @@ struct TaskRowView: View {
             }
             .plumeID(
                 AccessibilityID.taskPRLine,
-                label: TaskRowDetails.controlLabel(line),
+                label: TaskRowDetails.controlLabel(line, forge: PullRequestStore.shared.forge(for: directory)),
                 value: TaskRowDetails.controlValue(line, owner: owner)
             )
         }
@@ -831,7 +831,7 @@ struct TaskRowView: View {
             + (starter.map { [$0.accessibilityText] } ?? [])
             + (task.taskDescription.isEmpty ? [] : [task.taskDescription])
             + (isUnread ? ["unread"] : [])
-            + lines.compactMap(TaskRowDetails.accessibilityText)
+            + lines.compactMap { TaskRowDetails.accessibilityText($0, forgeForDirectory: PullRequestStore.shared.forge(for:)) }
             + [TaskActivityRow.accessibilityText(tabIDs: agentTabIDs)].compactMap { $0 }).joined(separator: ", ")
     }
 }

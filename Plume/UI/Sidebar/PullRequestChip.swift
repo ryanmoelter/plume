@@ -54,6 +54,7 @@ nonisolated enum PullRequestChipContent {
         forge: ForgeKind? = nil,
         checkRollup: (PullRequest) -> CheckRollup = { $0.checkRollup() }
     ) -> [PullRequestGlyph] {
+        let request = forge.map { $0 == .none ? "request" : $0.requestAbbreviation } ?? "PR"
         switch state {
         case .forgeUnsupported:
             return []
@@ -62,11 +63,11 @@ nonisolated enum PullRequestChipContent {
         case .timedOut:
             return [PullRequestGlyph(symbol: "clock", tint: .neutral, label: "timed out")]
         case .failed:
-            return [PullRequestGlyph(symbol: "wifi.exclamationmark", tint: .danger, label: "\((forge ?? .github).requestAbbreviation) status unavailable")]
+            return [PullRequestGlyph(symbol: "wifi.exclamationmark", tint: .danger, label: "\(request) status unavailable")]
         case .localOnly:
             return [PullRequestGlyph(symbol: "network.slash", tint: .neutral, label: "local only")]
         case .noPR:
-            return [PullRequestGlyph(symbol: "minus", tint: .neutral, label: "no \((forge ?? .github).requestAbbreviation)")]
+            return [PullRequestGlyph(symbol: "minus", tint: .neutral, label: "no \(request)")]
         case .pullRequest(let pullRequest):
             return glyphs(for: pullRequest, forge: forge ?? .forRequestURL(pullRequest.url), checkRollup: checkRollup)
         }
@@ -136,15 +137,12 @@ nonisolated enum PullRequestChipContent {
         }
     }
 
-    static func accessibilityText(for state: PullRequestFetchState) -> String? {
-        accessibilityText(for: state) { $0.checkRollup() }
-    }
-
     static func accessibilityText(
         for state: PullRequestFetchState,
-        checkRollup: (PullRequest) -> CheckRollup
+        forge: ForgeKind? = nil,
+        checkRollup: (PullRequest) -> CheckRollup = { $0.checkRollup() }
     ) -> String? {
-        let labels = glyphs(for: state, checkRollup: checkRollup).map(\.label)
+        let labels = glyphs(for: state, forge: forge, checkRollup: checkRollup).map(\.label)
         return labels.isEmpty ? nil : labels.joined(separator: " ")
     }
 }
