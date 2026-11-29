@@ -155,6 +155,25 @@ struct TabStripGroupingTests {
         #expect(expanded.hiddenDescendantCount(of: expanded.groups[0]) == 2)
     }
 
+    /// An outer group collapsing excuses the shown tab's whole subtree from
+    /// *its* collapse, but a group inside that subtree still governs its own
+    /// descendants: `shown`'s own chip, and its already-expanded child, stay
+    /// visible, while its collapsed child still hides its grandchild.
+    @Test func anAncestorsCollapseExcusesTheShownSubtreeButNotAGroupBelowIt() {
+        let outer = UUID(), shown = UUID(), collapsedChild = UUID(), grandchild = UUID(), expandedChild = UUID()
+        let grouping = TabStripGrouping([
+            Entry(id: outer, parentID: nil, childrenCollapsed: true),
+            Entry(id: shown, parentID: outer),
+            Entry(id: collapsedChild, parentID: shown, childrenCollapsed: true),
+            Entry(id: grandchild, parentID: collapsedChild),
+            Entry(id: expandedChild, parentID: shown)
+        ], shown: shown)
+
+        #expect(grouping.hidden == [grandchild])
+        #expect(grouping.visibleIDs == [outer, shown, collapsedChild, expandedChild])
+        #expect(grouping.hiddenDescendantCount(of: grouping.group(parentID: collapsedChild)!) == 1)
+    }
+
     // MARK: - Moves
 
     @Test func aParentMovesWithItsWholeGroup() throws {

@@ -32,10 +32,10 @@ nonisolated struct TabStripGrouping: Equatable {
     /// The one tab, if any, exempt from being hidden because a pane is
     /// showing it despite its group being collapsed.
     let shown: UUID?
-    /// `shown`, its ancestors, and its own descendants: every tab no group
-    /// *other than `shown`'s own* may hide, because it either leads down to
-    /// `shown` or belongs to `shown`'s subtree, which answers only to its
-    /// own group's collapse state.
+    /// `shown`, its ancestors, and its own descendants. A group that
+    /// strictly encloses `shown` from above may not hide any of these —
+    /// they either lead down to `shown` or belong to `shown`'s own subtree,
+    /// which answers only to the collapse state of the groups within it.
     private let shownExempt: Set<UUID>
 
     init(_ entries: [Entry], shown: UUID? = nil) {
@@ -57,6 +57,7 @@ nonisolated struct TabStripGrouping: Equatable {
         }
 
         let parentByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.parentID) })
+        let shownExempt: Set<UUID>
         if let shown {
             var exempt: Set<UUID> = []
             var ancestor: UUID? = shown
@@ -77,13 +78,23 @@ nonisolated struct TabStripGrouping: Equatable {
         } else {
             shownExempt = []
         }
+        self.shownExempt = shownExempt
+
+        let shownIndex = shown.flatMap { id in entries.firstIndex { $0.id == id } }
+        // A group excuses `shownExempt` only when it strictly encloses
+        // `shown` from above: it contains `shown`'s position but isn't
+        // `shown`'s own group. `shown`'s own group, and any group inside its
+        // subtree, govern their descendants normally — being on the path to
+        // `shown`, or inside its subtree, doesn't excuse a tab from a
+        // collapse that belongs to that tab's own ancestor chain below `shown`.
+        func exempt(for group: Group) -> Set<UUID> {
+            guard let shownIndex, group.range.contains(shownIndex), group.parentID != shown else { return [] }
+            return shownExempt
+        }
 
         var hidden: Set<UUID> = []
         for group in groups where group.isCollapsed {
-            // `shown`'s own group hides its descendants normally: being
-            // shown doesn't excuse a tab from its own collapse. Every other
-            // collapsed group excuses the whole path to `shown`.
-            let exempt = group.parentID == shown ? [] : shownExempt
+            let exempt = exempt(for: group)
             hidden.formUnion(ids[group.range].dropFirst().filter { !exempt.contains($0) })
         }
         self.hidden = hidden
@@ -115,8 +126,10 @@ nonisolated struct TabStripGrouping: Equatable {
     /// `group`'s descendants the toggle hides or reveals — every descendant
     /// except whichever ones stay exempt from this particular group.
     func hiddenDescendantCount(of group: Group) -> Int {
-        let exempt = group.parentID == shown ? [] : shownExempt
-        return ids[group.range].dropFirst().count { !exempt.contains($0) }
+        guard let shown, let shownIndex = ids.firstIndex(of: shown), group.range.contains(shownIndex),
+              group.parentID != shown
+        else { return group.descendantCount }
+        return ids[group.range].dropFirst().count { !shownExempt.contains($0) }
     }
 
     /// The position in the whole pane of the gap before visible chip `gap`,
