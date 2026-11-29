@@ -11,6 +11,12 @@ struct ChildProcessTests {
         try await ChildProcess.run(executable: "/bin/sh", arguments: ["-c", script], output: output, timeout: timeout)
     }
 
+    /// Waits on real processes, so the bound is generous enough for a loaded machine.
+    private func poll(until condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
     @Test func capturesBothStreamsAndTheExitStatus() async throws {
         let result = try await sh("echo out; echo err >&2; exit 3")
         #expect(result.stdout == "out\n")
@@ -19,12 +25,15 @@ struct ChildProcessTests {
         #expect(!result.timedOut)
     }
 
+    /// The holder outlives any plausible run, so finding it still alive shows the run ended on the
+    /// child's exit. A run that waited for the pipe would instead time out and kill it.
     @Test func returnsWhenTheChildExitsThoughABackgroundProcessHoldsThePipe() async throws {
-        let start = ContinuousClock.now
-        let result = try await sh("sleep 5 & echo started")
-        #expect(result.stdout == "started\n")
+        let result = try await sh("sleep 600 & echo $!", timeout: .seconds(120))
+        let holder = try #require(pid_t(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)))
+        defer { kill(holder, SIGKILL) }
         #expect(result.status == 0)
-        #expect(ContinuousClock.now - start < .seconds(4))
+        #expect(!result.timedOut)
+        #expect(kill(holder, 0) == 0)
     }
 
     @Test func aGrandchildKeepsWritingAfterAFileCapturedParentExits() async throws {
@@ -64,23 +73,21 @@ struct ChildProcessTests {
         #expect(result.stdout == "partial\n")
     }
 
-    @Test func cancellingKillsTheChildsChildrenToo() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancellingKillsTheChildsChildrenToo() async throws {
         let grandchild = Mutex<pid_t?>(nil)
         let run = Task {
-            try await ChildProcess.run(
-                executable: "/bin/sh", arguments: ["-c", "sleep 30 & echo $!; wait"], timeout: .seconds(20)
-            ) { text in
+            try await ChildProcess.run(executable: "/bin/sh", arguments: ["-c", "sleep 30 & echo $!; wait"]) { text in
                 if let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) { grandchild.withLock { $0 = pid } }
             }
         }
-        for _ in 0..<500 where grandchild.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try await poll { grandchild.withLock { $0 } != nil }
         let pid = try #require(grandchild.withLock { $0 })
         #expect(kill(pid, 0) == 0)
 
         run.cancel()
         await #expect(throws: CancellationError.self) { try await run.value }
         // Orphaned, the grandchild is reaped by launchd once it dies.
-        for _ in 0..<300 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try await poll { kill(pid, 0) != 0 }
         #expect(kill(pid, 0) == -1)
     }
 

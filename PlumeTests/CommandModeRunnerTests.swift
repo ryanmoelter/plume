@@ -53,31 +53,58 @@ struct CommandModeRunnerTests {
         #expect(result.stderr.hasPrefix("eee"))
     }
 
-    @Test func timesOutAndKeepsWhatItPrinted() async {
-        let start = ContinuousClock.now
-        let result = await CommandModeRunner.run("echo started; sleep 60", in: nil, timeout: .seconds(1))
-        #expect(ContinuousClock.now - start < .seconds(10))
+    @Test(.timeLimit(.minutes(1))) func timesOutAndKeepsWhatItPrinted() async throws {
+        let scheduler = ManualTimeoutScheduler()
+        let (lines, onProgress) = AsyncStream<String>.makeStream()
+        let run = Task {
+            await CommandModeRunner.run("echo started; sleep 600", in: nil, scheduler: scheduler) { onProgress.yield($0) }
+        }
+        for await line in lines where line == "started" { break }
+        try await scheduler.advanceOnceScheduled(by: CommandModeRunner.timeout)
+
+        let result = await run.value
         #expect(result.ending == .timedOut)
         #expect(result.stdout == "started")
         #expect(result.stderr.contains("Timed out"))
     }
 
-    /// The pipeline's `sleep` is a grandchild of the shell, so killing only
-    /// the shell would leave it holding the pipe open.
-    @Test func timeoutKillsTheWholeProcessGroup() async {
-        let start = ContinuousClock.now
-        let result = await CommandModeRunner.run("sleep 60 | cat", in: nil, timeout: .seconds(1))
-        #expect(ContinuousClock.now - start < .seconds(10))
+    /// The background `sleep` holds the output pipe, so killing only the
+    /// shell would leave it running.
+    @Test(.timeLimit(.minutes(1))) func timeoutKillsTheWholeProcessGroup() async throws {
+        let scheduler = ManualTimeoutScheduler()
+        let (lines, onProgress) = AsyncStream<String>.makeStream()
+        let run = Task {
+            await CommandModeRunner.run("sleep 600 & echo $!; wait", in: nil, scheduler: scheduler) { onProgress.yield($0) }
+        }
+        var holder: pid_t?
+        for await line in lines {
+            holder = pid_t(line)
+            if holder != nil { break }
+        }
+        let pid = try #require(holder)
+        defer { kill(pid, SIGKILL) }
+        try await scheduler.advanceOnceScheduled(by: CommandModeRunner.timeout)
+
+        let result = await run.value
         #expect(result.ending == .timedOut)
+        // Orphaned, the `sleep` is reaped by launchd once it dies. The bound
+        // waits on a real process, so it is generous enough for a loaded machine.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while kill(pid, 0) == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(kill(pid, 0) == -1)
     }
 
-    @Test func cancellingTheTaskKillsTheCommand() async {
-        let start = ContinuousClock.now
-        let run = Task { await CommandModeRunner.run("sleep 60", in: nil) }
-        try? await Task.sleep(for: .milliseconds(300))
+    /// The timeout never fires, so only the kill can end the run.
+    @Test(.timeLimit(.minutes(1))) func cancellingTheTaskKillsTheCommand() async {
+        let scheduler = ManualTimeoutScheduler()
+        let (lines, onProgress) = AsyncStream<String>.makeStream()
+        let run = Task {
+            await CommandModeRunner.run("echo started; sleep 600", in: nil, scheduler: scheduler) { onProgress.yield($0) }
+        }
+        for await line in lines where line == "started" { break }
         run.cancel()
+
         let result = await run.value
-        #expect(ContinuousClock.now - start < .seconds(10))
         #expect(result.ending == .cancelled)
     }
 

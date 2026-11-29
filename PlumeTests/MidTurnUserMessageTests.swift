@@ -4,9 +4,10 @@ import Testing
 
 /// A message the user sends while a turn runs joins that turn, and the CLI
 /// records it as a `queued_command` attachment rather than a `user` line. It
-/// renders as the user's message, between the replies it split. Every other
-/// queued command — task notifications, agent and harness messages — stays
-/// out of the chat.
+/// renders as the user's message, between the replies it split. A message
+/// Plume delivers from a parent or child session renders as its event. Every
+/// other queued command — task notifications, agent and harness messages —
+/// stays out of the chat.
 ///
 /// Rows trimmed from `claude` 2.1.304 transcripts: a stream-json host's
 /// message (block array, no `origin`) and a TUI one (string, `human`).
@@ -60,5 +61,45 @@ struct MidTurnUserMessageTests {
         ))
 
         #expect(!transcript.messages.contains { $0.role == .user })
+    }
+
+    @Test func aParentsMessageRendersAsItsEventNotProse() throws {
+        let note = ChildSessionFormats.messageFromParentNote(
+            parent: .init(sessionID: "P1", title: "Release", name: nil),
+            text: "Carry on."
+        )
+        let prompt = try #require(String(data: JSONEncoder().encode(note), encoding: .utf8))
+        let transcript = parse(turn(around:
+            #"{"type":"attachment","uuid":"q1","parentUuid":"u1","isSidechain":false,"attachment":{"type":"queued_command","prompt":[{"type":"text","text":"# + prompt + #"}],"source_uuid":"s1","commandMode":"prompt"}}"#
+        ))
+
+        let message = try #require(transcript.messages.first { $0.role == .user })
+        guard case .injected(let kind, _) = try #require(message.blocks.first) else {
+            Issue.record("rendered as prose: \(message.blocks)")
+            return
+        }
+        #expect(kind.isSideSessionEvent)
+        #expect(message.blocks.count == 1)
+    }
+
+    @Test func anEventSplitAcrossTextBlocksRendersAsOneEvent() throws {
+        let note = ChildSessionFormats.messageFromParentNote(
+            parent: .init(sessionID: "P1", title: "Release", name: nil),
+            text: "Carry on."
+        )
+        let cut = try #require(note.range(of: "<\(SideSessionEvent.tag)"))
+        let encode = { (text: Substring) in String(data: try JSONEncoder().encode(String(text)), encoding: .utf8)! }
+        let first = try encode(note[..<cut.lowerBound]), second = try encode(note[cut.lowerBound...])
+        let transcript = parse(turn(around:
+            #"{"type":"attachment","uuid":"q1","parentUuid":"u1","isSidechain":false,"attachment":{"type":"queued_command","prompt":[{"type":"text","text":"# + first + #"},{"type":"text","text":"# + second + #"}],"commandMode":"prompt"}}"#
+        ))
+
+        let message = try #require(transcript.messages.first { $0.role == .user })
+        #expect(message.blocks.count == 1)
+        guard case .injected(let kind, _) = try #require(message.blocks.first) else {
+            Issue.record("rendered as prose: \(message.blocks)")
+            return
+        }
+        #expect(kind.isSideSessionEvent)
     }
 }

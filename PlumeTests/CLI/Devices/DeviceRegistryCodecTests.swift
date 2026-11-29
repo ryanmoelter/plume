@@ -95,6 +95,44 @@ struct DeviceRegistryCodecTests {
         #expect(leftovers == ["lock", "registry.json"])
     }
 
+    @Test func simulatorFilesRoundTrip() throws {
+        var simulators = SimulatorRegistry()
+        simulators.leases["UDID-1"] = SimulatorLease(
+            name: "iPhone 16", runtime: "iOS 18.2", form: .phone, owner: .tab(id: Self.tabID, app: "/app.sock"),
+            worktree: "/repo", branch: "main", claimedAt: Self.at, expiresAt: Self.at.addingTimeInterval(3600),
+            installed: .init(branch: "main", worktree: "/repo", at: Self.at)
+        )
+        simulators.pending["UDID-2"] = PendingSimulator(action: .shutdown, owner: nil, startedAt: Self.at, expiresAt: Self.at.addingTimeInterval(120))
+        var boots = BootRegistry()
+        boots[.simulator, "UDID-1"] = BootRecord(bootedAt: Self.at, idleSince: nil)
+        boots.devices["emulator:Pixel_8"] = BootRecord(bootedAt: Self.at, idleSince: Self.at)
+
+        #expect(try DeviceFileCodec.decode(SimulatorRegistry.self, from: DeviceFileCodec.encode(simulators)) == simulators)
+        #expect(try DeviceFileCodec.decode(BootRegistry.self, from: DeviceFileCodec.encode(boots)) == boots)
+        #expect(boots.ids(of: .simulator) == ["UDID-1"])
+
+        let store = try makeDeviceStore()
+        try store.withLock {
+            try store.saveSimulators(simulators)
+            try store.saveBoots(boots)
+        }
+        #expect(try store.loadSimulators() == simulators)
+        #expect(try store.loadBoots() == boots)
+        #expect(!FileManager.default.fileExists(atPath: store.registryFile))
+        let text = String(decoding: try DeviceFileCodec.encode(boots), as: UTF8.self)
+        #expect(text.contains(#""simulator:UDID-1""#))
+    }
+
+    @Test func simulatorFilesTolerateUnknownFormsAndRefuseNewerVersions() throws {
+        let json = #"{"version": 1, "leases": {"U": {"name": "Vision", "runtime": "xrOS 2.0", "form": "headset", "owner": {"label": "x"}, "claimedAt": 1, "expiresAt": 2}}}"#
+        let registry = try DeviceFileCodec.decode(SimulatorRegistry.self, from: Data(json.utf8))
+        #expect(registry.leases["U"]?.form == nil)
+        #expect(registry.pending.isEmpty)
+        #expect(throws: DeviceRegistryCodec.DecodeError.tooNew(2)) {
+            try DeviceFileCodec.decode(BootRegistry.self, from: Data(#"{"version": 2}"#.utf8))
+        }
+    }
+
     @Test func defaultDirectoryIsTheReleaseDataDirectory() {
         #expect(DeviceRegistryStore.defaultDirectory.hasSuffix("/Library/Application Support/Plume/devices"))
     }

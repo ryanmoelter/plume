@@ -183,18 +183,21 @@ struct FileMentionIndexTests {
         #expect(paths.contains(" lead.txt"))
     }
 
-    @Test func aGitTimeoutKillsTheCommand() throws {
+    @Test(.timeLimit(.minutes(1))) func aGitTimeoutKillsTheCommand() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let fifo = directory + "/pipe"
         #expect(mkfifo(fifo, 0o600) == 0)
-        let start = Date()
+        let scheduler = ManualTimeoutScheduler()
 
-        #expect {
+        let run = Task.detached {
             // Opening a FIFO with no writer blocks inside git itself.
-            try GitRunner.run(["hash-object", fifo], in: directory, timeout: .milliseconds(200))
-        } throws: { ($0 as? GitError)?.timedOut == true }
-        #expect(Date().timeIntervalSince(start) < 5)
+            Result { try GitRunner.run(["hash-object", fifo], in: directory, timeout: .seconds(10), scheduler: scheduler) }
+        }
+        try await scheduler.advanceOnceScheduled(by: .seconds(10))
+
+        let result = await run.value
+        #expect { try result.get() } throws: { ($0 as? GitError)?.timedOut == true }
     }
 
     @Test func aTimedOutGitListingIsRetriedOnTheNextLookup() async {

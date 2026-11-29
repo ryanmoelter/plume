@@ -32,7 +32,8 @@ nonisolated enum GitRunner {
         trimsOutput: Bool = true,
         environment: [String: String] = [:],
         successStatuses: Set<Int32> = [0],
-        input: Data? = nil
+        input: Data? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
     ) throws -> String {
         let outputData = try runData(
             arguments,
@@ -40,7 +41,8 @@ nonisolated enum GitRunner {
             timeout: timeout,
             environment: environment,
             successStatuses: successStatuses,
-            input: input
+            input: input,
+            scheduler: scheduler
         )
         let rawOutput = String(decoding: outputData, as: UTF8.self)
         return trimsOutput ? rawOutput.trimmingCharacters(in: .whitespacesAndNewlines) : rawOutput
@@ -53,7 +55,8 @@ nonisolated enum GitRunner {
         timeout: Duration? = nil,
         environment: [String: String] = [:],
         successStatuses: Set<Int32> = [0],
-        input: Data? = nil
+        input: Data? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
     ) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -91,18 +94,13 @@ nonisolated enum GitRunner {
         }
 
         let timedOut = Mutex(false)
-        let deadline = DispatchWorkItem { [processIdentifier = process.processIdentifier] in
-            timedOut.withLock { $0 = true }
-            kill(processIdentifier, SIGKILL)
+        let cancelTimeout = timeout.map { timeout in
+            scheduler.schedule(after: timeout) { [processIdentifier = process.processIdentifier] in
+                timedOut.withLock { $0 = true }
+                kill(processIdentifier, SIGKILL)
+            }
         }
-        if let timeout {
-            let (seconds, attoseconds) = timeout.components
-            DispatchQueue.global().asyncAfter(
-                deadline: .now() + Double(seconds) + Double(attoseconds) / 1e18,
-                execute: deadline
-            )
-        }
-        defer { deadline.cancel() }
+        defer { cancelTimeout?() }
 
         // Read before waiting: a pipe that fills up would deadlock the child.
         // stderr drains on its own thread, since git blocks on whichever pipe

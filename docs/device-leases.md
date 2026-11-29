@@ -1,6 +1,6 @@
 # Device leases
 
-`plume devices` keeps concurrent agents off the same Android device with leases in one registry file. The tool works without the app; this page covers the registry itself and what the app does with the leases its tabs own. `docs/cli.md` covers the commands.
+`plume devices` keeps concurrent agents off the same Android device with leases in one registry file, and off the same iOS Simulator with leases in a file beside it ("Simulator leases" below). The tool works without the app; this page covers the registry itself and what the app does with the leases its tabs own. `docs/cli.md` covers the commands.
 
 ## The registry
 
@@ -99,3 +99,31 @@ A claim from a tab asks that tab's app to show the device (`devices.show`), and 
 ## VM leases
 
 macOS VM leases (`plume devices … --kind=vm`) are not in `registry.json`. The app serves them from memory (`VMManager`), because VMs die with the app and a lease has no meaning without it. An old `plume` decodes a lease's `kind` strictly, so a new kind in the file would make every command of an old tool fail. `docs/vm-testing.md` covers the pool.
+
+## Simulator leases
+
+iOS Simulator leases (`plume devices … --kind=simulator`) live in `simulators.json` beside `registry.json`, under the same `lock`. They need no app. `registry.json` can't hold them, because an older `plume` decodes `kind` strictly and would fail on every command. `SimulatorPool` (`Shared/CLI/Devices/Simulators/`) owns the operations, and simctl is the only tool it runs. It runs simctl from the developer directory `xcode-select -p` names, resolved once per command before the lock, and never through `xcrun`, which offers to install the command line tools in a dialog.
+
+```json
+{
+  "version": 1,
+  "leases": {
+    "<udid>": {
+      "name": "iPhone 16", "runtime": "iOS 18.2", "form": "phone",
+      "owner": {"label": "/repo/.plume/worktrees/x"}, "worktree": "/repo/.plume/worktrees/x", "branch": "feature",
+      "claimedAt": 1760000000, "expiresAt": 1760003600
+    }
+  },
+  "pending": {
+    "<udid>": {"action": "boot", "owner": {"label": "/repo"}, "startedAt": 1760000000, "expiresAt": 1760000900}
+  }
+}
+```
+
+- **Boots.** `booted.json`, also under the `lock`, holds a row for each device Plume booted, keyed `<kind>:<id>` (`simulator:<udid>`): `bootedAt`, and `idleSince` while it is unleased. Only a device with a row is ever shut down by Plume, so a simulator booted by hand, which may be in use in Xcode, never is. A claim writes the row before it boots, so a claim killed mid-boot leaves a device that Plume shuts down after its grace, not one that reads as booted by hand. A boot that fails drops the row only when simctl shows the device down. The file is kind-agnostic so emulators can record their boots later without changing `registry.json`.
+- **The cap.** Settings ▸ Integrations ▸ Simulators sets the most simulators booted at once (`maxConcurrentSimulators`, default 2, 1–8). The tool reads it from the app's UserDefaults domain (`DeviceLimits`, through `UserDefaultsProjectSettingsSource`'s suite), so it applies with the app closed. Every booted simulator counts, hand-booted ones included, and so does a boot in flight. A claim never picks a simulator booted by hand; only `claim <udid>` leases one.
+- **Eviction.** A claim that would boot past the cap first shuts down the simulator Plume booted that has been idle longest. When none is idle, the claim exits 3 and lists the booted simulators: who holds each, or that it was booted by hand. `BootBudget` (`Shared/CLI/Devices/Budget/`) holds this policy as a pure function.
+- **Grace.** Releasing a lease, or its expiry, starts the device's idle time; Plume shuts it down five minutes later rather than at once, so the next claim can reuse it warm. A debug `plume` honors `PLUME_SIMULATOR_GRACE_SECONDS` in place of five minutes. The app never does: every build shares the registry, so a debug app's short grace would shut down simulators the installed app's agents just released.
+- **Pending.** A `boot` entry keeps a second claimant off a device booting outside the lock, and a `shutdown` entry keeps a claimant off one being shut down. A device with a `shutdown` entry is leaving: it doesn't count toward the cap, so a claim at the cap boots once the sweep's grace shutdown finishes. A boot entry outlasts the slowest claim (a shutdown for each eviction, then the 10-minute boot timeout). Shutdowns run one at a time, so each shutdown entry's expiry allows a minute for every shutdown queued before it, plus its own. A claim clears only its own boot entry. A boot entry records the claiming process's pid, and a claim under the same owner takes it over only once that process has died, so two shells in one worktree never get the same simulator. Any sweep drops a boot entry whose process has died, whoever owns it; an entry with no pid only expires.
+- **Sweeping.** Every simulator command reads `simctl list devices available --json`, then sweeps under the lock: expired leases and pending entries, leases on devices simctl no longer lists, and boot rows for devices no longer up and no longer leased. A holder may shut its simulator down and boot it again, and the device stays Plume's. Only `claim`, `release`, `prune` and the app's sweep also shut down idle devices past their grace, after the lock is released; `list`, `renew` and `installed` never run `simctl shutdown`. Other commands read the list before they take the lock. A claim first runs one list before the lock, with the usual timeout, only to warm a cold CoreSimulatorService; it discards the result. It then reads the list that decides once, under the lock, with a 10-second timeout, so no other claim can boot or shut down a device between the read and the decision. An empty list reaps nothing, since a device simctl stops listing for a moment would otherwise lose its lease or its boot row. When simctl fails, the sweep goes by expiry alone, so a release still works without Xcode. `release --mine` and `prune` touch simulators only when either file tracks one, so a Mac without Xcode never runs simctl, and a plain `list` adds the section only when `xcode-select -p` names a developer directory with simctl.
+- **The app.** `DeviceLeaseCoordinator` sweeps every minute on a queue of its own, so a grace shutdown happens on time while the app runs; without the app, the next `plume devices` call does it. Its sweep reaps only this app's leases. A forgotten tab's simulator leases go at once, and each minute's sweep drops any that a claim still booting for it wrote later. The launch sweep drops those whose tab isn't live. All of these start the grace period. Plume never creates or deletes a simulator.

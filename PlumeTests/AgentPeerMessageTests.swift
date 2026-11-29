@@ -170,7 +170,7 @@ struct AgentPeerMessageTests {
     @Test func aLongSendCollapsesAboveItsRow() {
         let long = (1...20).map { "Line \($0)." }.joined(separator: "\n\n")
         let collapsed = pieces([message("m", .assistant, [send("t1", to: "a1", long)])])
-        #expect(collapsed.map(\.id) == (0..<5).map { "m/0/\($0)" } + ["m/0/toggle", "m/0/recipient"])
+        #expect(collapsed.map(\.id) == (0..<3).map { "m/0/\($0)" } + ["m/0/toggle", "m/0/recipient"])
         #expect(collapsed.dropLast().allSatisfy { $0.agentMessageKey == "m/0" })
         #expect(collapsed.last?.agentMessageKey == nil)
 

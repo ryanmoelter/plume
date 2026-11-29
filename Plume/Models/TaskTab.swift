@@ -118,6 +118,10 @@ final class TaskTab {
     /// Hides the chips of the child sessions grouped after this tab in its
     /// strip. Their tabs stay open; see `TabStripGrouping`.
     var childrenCollapsed: Bool = false
+    /// Whether this tab has ever had a child session, so closing every
+    /// child and later starting a new one doesn't re-collapse a group the
+    /// user had explicitly expanded.
+    var hasHadChildSession: Bool = false
     /// JSON for the sessions this tab's agent proposed, read through
     /// `ChildSessionProposalStore`. Empty when it has proposed none.
     var childProposalsJSON: String = ""

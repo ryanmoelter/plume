@@ -157,6 +157,7 @@ final class ChatListController: NSObject {
     /// past this budget wait for the next run-loop turn instead.
     static let passBudgetPerTurn = 64
     private(set) var passesThisTurn = 0
+    private(set) var passesRun = 0
     private var followUpPassScheduled = false
     /// The offset the policy last asked for. A pass writes the offset only
     /// when its policy asks for a different one, so a reader mid-gesture —
@@ -845,6 +846,7 @@ final class ChatListController: NSObject {
             requestFollowUpPass()
             return
         }
+        passesRun += 1
         isLayingOut = true
         defer { isLayingOut = false }
 

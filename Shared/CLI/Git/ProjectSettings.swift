@@ -115,9 +115,10 @@ nonisolated struct UserDefaultsProjectSettingsSource: ProjectSettingsSource {
         self.init(suiteName: bundleID.isEmpty ? Self.releaseBundleID : bundleID)
     }
 
-    /// UserDefaults refuses a suite named for the running app's own bundle,
-    /// where the app keeps its values in its standard defaults.
-    private var defaults: UserDefaults? {
+    /// The app's domain. UserDefaults refuses a suite named for the running
+    /// app's own bundle, where the app keeps its values in its standard
+    /// defaults.
+    var defaults: UserDefaults? {
         suiteName == Bundle.main.bundleIdentifier ? .standard : UserDefaults(suiteName: suiteName)
     }
 

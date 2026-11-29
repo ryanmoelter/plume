@@ -12,6 +12,7 @@ struct ChatListLayoutBudgetTests {
         defer { close(controller, window) }
         try await Task.sleep(for: .milliseconds(50))
         #expect(controller.passesThisTurn == 0)
+        let passesBefore = controller.passesRun
 
         let extra = 10
         for _ in 0..<(ChatListController.passBudgetPerTurn + extra) {
@@ -19,13 +20,14 @@ struct ChatListLayoutBudgetTests {
             controller.documentView.layoutSubtreeIfNeeded()
         }
         #expect(controller.passesThisTurn == ChatListController.passBudgetPerTurn + extra)
+        #expect(controller.passesRun == passesBefore + ChatListController.passBudgetPerTurn)
 
         try await Task.sleep(for: .milliseconds(50))
         #expect(controller.passesThisTurn == 0)
-        #expect(controller.documentView.needsLayout)
 
+        // The window's display cycle runs the follow-up pass in some turns and not others.
         controller.documentView.layoutSubtreeIfNeeded()
-        #expect(controller.passesThisTurn == 1)
+        #expect(controller.passesRun == passesBefore + ChatListController.passBudgetPerTurn + 1)
     }
 
     /// Scrolled to the top, with enough rows below that the bottom is out of
@@ -61,7 +63,7 @@ struct ChatListLayoutBudgetTests {
         window.close()
     }
 
-    /// An offscreen window runs no layout of its own.
+    /// An offscreen window's display cycle doesn't reliably lay it out.
     private func layOut(_ controller: ChatListController) {
         for _ in 0..<2 {
             controller.documentView.needsLayout = true

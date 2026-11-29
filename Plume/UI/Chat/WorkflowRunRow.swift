@@ -12,14 +12,23 @@ struct WorkflowRunRow: View, ThemedView {
 
     let run: WorkflowRun
     let opener: ChatSubagentOpener
+    let columns: StatusRowColumns
+    /// False in the info pane, which lays out its own rows rather than
+    /// giving each one a chat column.
+    let appliesListPadding: Bool
 
     @State private var expanded: Bool
 
-    private let columns = StatusRowColumns()
-
-    init(run: WorkflowRun, opener: ChatSubagentOpener) {
+    init(
+        run: WorkflowRun,
+        opener: ChatSubagentOpener,
+        columns: StatusRowColumns = StatusRowColumns(),
+        appliesListPadding: Bool = true
+    ) {
         self.run = run
         self.opener = opener
+        self.columns = columns
+        self.appliesListPadding = appliesListPadding
         _expanded = State(
             initialValue: WorkflowRunExpansion.shared.isExpanded(tabID: opener.tabID, runID: run.id) ?? !run.isFinished
         )
@@ -34,14 +43,14 @@ struct WorkflowRunRow: View, ThemedView {
         }
         // The hover wash hangs into the gutter, so the badge lines up with
         // the glyphs of the tool rows around it.
-        .padding(.horizontal, -StatusRowColumns.washInset)
-        .listItemPadding(vertical: false)
+        .padding(.horizontal, -columns.leadingWashInset)
+        .listItemPadding(vertical: false, enabled: appliesListPadding)
     }
 
     private var header: some View {
         StatusRow(
             title: run.title,
-            caption: Text(run.description ?? ""),
+            caption: caption,
             columns: columns,
             onOpen: toggle,
             detail: Text(run.countText),
@@ -56,6 +65,17 @@ struct WorkflowRunRow: View, ThemedView {
             value: expanded ? "expanded" : "collapsed",
             invoke: toggle
         )
+    }
+
+    /// The run's current phase leads, since that is what changes as it
+    /// works; the script's own description follows it.
+    private var caption: Text {
+        switch (run.currentPhase?.title, run.description?.trimmedNonEmpty) {
+        case let (phase?, description?): Text(phase) + Text(" · \(description)")
+        case let (phase?, nil): Text(phase)
+        case let (nil, description?): Text(description)
+        case (nil, nil): Text("")
+        }
     }
 
     private var agentList: some View {
@@ -73,6 +93,7 @@ struct WorkflowRunRow: View, ThemedView {
                     SubagentRow(
                         subagent: agent,
                         tabID: opener.tabID,
+                        columns: columns,
                         controlID: AccessibilityID.workflowAgentRow
                     ) { opener.open(agent) }
                 }

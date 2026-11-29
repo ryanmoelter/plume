@@ -228,14 +228,14 @@ nonisolated enum TranscriptParser {
             }
 
             if let prompt = entry.attachment?.userPrompt {
-                let blocks: [ChatBlock] = prompt.compactMap { block in
-                    switch block {
-                    case .text(let text):
-                        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .markdown(text)
-                    case .image(let image): .image(image)
-                    default: nil
-                    }
-                }
+                // Plume delivers a parent's mid-turn message here, wrapped like
+                // any other injected note. It doesn't separate a command from
+                // its output, so it leaves `lastSlashCommand` alone.
+                let text = prompt.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+                let command = lastSlashCommand
+                var blocks = userTextBlocks(text, isMeta: false, isCompactSummary: false)
+                lastSlashCommand = command
+                blocks += prompt.compactMap { if case .image(let image) = $0 { .image(image) } else { nil } }
                 guard !blocks.isEmpty else { return }
                 flushPendingAssistant()
                 if let uuid = entry.uuid { messageIndexByUUID[uuid] = transcript.messages.count }
@@ -354,39 +354,10 @@ nonisolated enum TranscriptParser {
                 // One line's text blocks are one unit of injected content, so
                 // they classify together rather than block by block.
                 let text = texts.joined(separator: "\n")
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let kind = InjectedContent.classify(
-                        text: text,
-                        isMeta: entry.isMeta,
-                        isCompactSummary: entry.isCompactSummary,
-                        precedingCommand: lastSlashCommand
-                    )
-                    switch kind {
-                    case .slashCommand: lastSlashCommand = kind.markerLabel
-                    // The caveat sits between a command and its output.
-                    case .commandCaveat: break
-                    default: lastSlashCommand = nil
-                    }
-                    let split = (kind == .systemNote || kind.isSideSessionEvent) && !entry.isMeta
-                        ? InjectedContent.splittingLeadingSystemReminders(text)
-                        : (reminders: [], rest: "")
-                    let hasEvents = split.reminders.contains { $0.hasPrefix("<\(SideSessionEvent.tag)") }
-                    if split.rest.isEmpty && !hasEvents {
-                        otherBlocks.insert(
-                            kind.isUserProse ? .markdown(kind.bodyText(text)) : .injected(kind, text: text),
-                            at: 0
-                        )
-                    } else {
-                        let restKind = InjectedContent.classify(text: split.rest, isMeta: false)
-                        let restBlock: ChatBlock = restKind.isUserProse
-                            ? .markdown(restKind.bodyText(split.rest))
-                            : .injected(restKind, text: split.rest)
-                        let leading = hasEvents
-                            ? InjectedContent.classifyingLeading(split.reminders).map { ChatBlock.injected($0.kind, text: $0.text) }
-                            : split.reminders.map { ChatBlock.injected(.systemNote, text: $0) }
-                        otherBlocks.insert(contentsOf: leading + (split.rest.isEmpty ? [] : [restBlock]), at: 0)
-                    }
-                }
+                otherBlocks.insert(
+                    contentsOf: userTextBlocks(text, isMeta: entry.isMeta, isCompactSummary: entry.isCompactSummary),
+                    at: 0
+                )
 
                 // A user message made up only of tool_results carries no
                 // message of its own — the results attach to the tool calls.
@@ -423,6 +394,39 @@ nonisolated enum TranscriptParser {
             )
             TranscriptParser.nameSubagentMessages(in: &transcript.messages)
             return transcript
+        }
+
+        /// One user line's text, classified: prose, an injected marker, or
+        /// leading reminders and events split from the prose after them.
+        private mutating func userTextBlocks(_ text: String, isMeta: Bool, isCompactSummary: Bool) -> [ChatBlock] {
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+            let kind = InjectedContent.classify(
+                text: text,
+                isMeta: isMeta,
+                isCompactSummary: isCompactSummary,
+                precedingCommand: lastSlashCommand
+            )
+            switch kind {
+            case .slashCommand: lastSlashCommand = kind.markerLabel
+            // The caveat sits between a command and its output.
+            case .commandCaveat: break
+            default: lastSlashCommand = nil
+            }
+            let split = (kind == .systemNote || kind.isSideSessionEvent) && !isMeta
+                ? InjectedContent.splittingLeadingSystemReminders(text)
+                : (reminders: [], rest: "")
+            let hasEvents = split.reminders.contains { $0.hasPrefix("<\(SideSessionEvent.tag)") }
+            if split.rest.isEmpty && !hasEvents {
+                return [kind.isUserProse ? .markdown(kind.bodyText(text)) : .injected(kind, text: text)]
+            }
+            let restKind = InjectedContent.classify(text: split.rest, isMeta: false)
+            let restBlock: ChatBlock = restKind.isUserProse
+                ? .markdown(restKind.bodyText(split.rest))
+                : .injected(restKind, text: split.rest)
+            let leading = hasEvents
+                ? InjectedContent.classifyingLeading(split.reminders).map { ChatBlock.injected($0.kind, text: $0.text) }
+                : split.reminders.map { ChatBlock.injected(.systemNote, text: $0) }
+            return leading + (split.rest.isEmpty ? [] : [restBlock])
         }
 
         private mutating func flushPendingAssistant() {

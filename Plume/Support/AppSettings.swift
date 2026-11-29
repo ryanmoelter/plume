@@ -59,6 +59,7 @@ final class AppSettings {
         static let infoPaneStateRaw = "infoPaneStateRaw"
         static let infoPaneWidth = "infoPaneWidth"
         static let infoPaneSubagentsExpanded = "infoPaneSubagentsExpanded"
+        static let infoPaneWorkflowsExpanded = "infoPaneWorkflowsExpanded"
         static let infoPaneLinearExpanded = "infoPaneLinearExpanded"
         static let infoPaneBackgroundTasksExpanded = "infoPaneBackgroundTasksExpanded"
         static let infoPaneArtifactsExpanded = "infoPaneArtifactsExpanded"
@@ -248,6 +249,9 @@ final class AppSettings {
         self.infoPaneSubagentsExpanded = defaults.object(forKey: Key.infoPaneSubagentsExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneSubagentsExpanded)
+        self.infoPaneWorkflowsExpanded = defaults.object(forKey: Key.infoPaneWorkflowsExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneWorkflowsExpanded)
         self.infoPaneLinearExpanded = defaults.object(forKey: Key.infoPaneLinearExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneLinearExpanded)
@@ -301,6 +305,7 @@ final class AppSettings {
         // Set in init, so the forced value never reaches the defaults.
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
         #endif
+        self.maxConcurrentSimulators = DeviceLimits.storedMaxSimulators(in: defaults)
 
         // Unset reads as on: a remotely driven session that sleeps mid-turn
         // strands whoever is driving it, with no way to wake it from away.
@@ -773,6 +778,14 @@ final class AppSettings {
         }
     }
 
+    /// Whether the info pane's Workflows section lists its runs, rather than
+    /// one status glyph per run.
+    var infoPaneWorkflowsExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneWorkflowsExpanded, forKey: Key.infoPaneWorkflowsExpanded)
+        }
+    }
+
     var infoPaneLinearExpanded: Bool {
         didSet {
             defaults.set(infoPaneLinearExpanded, forKey: Key.infoPaneLinearExpanded)
@@ -881,6 +894,17 @@ final class AppSettings {
     var labsReviewEnabled: Bool {
         didSet {
             defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
+        }
+    }
+
+    /// The most iOS Simulators booted at once, hand-booted ones included. `plume devices` reads
+    /// it from this domain, so it applies with the app closed.
+    var maxConcurrentSimulators: Int {
+        didSet {
+            // Assigning inside didSet doesn't run didSet again, so the write below must use the clamped value.
+            let clamped = DeviceLimits.clampedMaxSimulators(maxConcurrentSimulators)
+            if clamped != maxConcurrentSimulators { maxConcurrentSimulators = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.maxSimulatorsKey)
         }
     }
 
