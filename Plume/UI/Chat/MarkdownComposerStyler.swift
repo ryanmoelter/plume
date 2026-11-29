@@ -24,6 +24,7 @@ enum MarkdownComposerStyler {
         text: String,
         fontSize: CGFloat,
         recognizedSlashCommandNames: Set<String> = [],
+        recognizedSkillNames: Set<String> = [],
         isCommandMode: Bool = false,
         accent: NSColor = ThemeChrome.accentNSColor(),
         references: [ComposerReferenceChip] = [],
@@ -55,13 +56,15 @@ enum MarkdownComposerStyler {
         }
         let commandRange = SlashCommandMatcher.recognizedCommandRange(text: text, commandNames: recognizedSlashCommandNames)
         let mentionRange = activeMention.flatMap { $0.length > 0 && NSMaxRange($0) <= ns.length ? $0 : nil }
+        let skillRanges = CodexSkill.references(in: text, names: recognizedSkillNames)
+            .map { NSRange($0.range, in: text) }
         var snapshot = Snapshot(
             length: ns.length,
             lines: lines,
             opensFence: opensFence,
             listEdges: lines.indices.map { listEdges(at: $0, in: lines) },
             references: references,
-            tints: [commandRange, mentionRange].compactMap { $0 },
+            tints: skillRanges + [commandRange, mentionRange].compactMap { $0 },
             configuration: Configuration(fontSize: fontSize, accent: accent)
         )
 
@@ -92,9 +95,7 @@ enum MarkdownComposerStyler {
                 in: storage,
                 text: ns,
                 metrics: metrics,
-                accent: accent,
-                commandRange: commandRange,
-                mentionRange: mentionRange
+                accent: accent
             )
         }
         storage.endEditing()
@@ -137,9 +138,7 @@ enum MarkdownComposerStyler {
         in storage: NSTextStorage,
         text ns: NSString,
         metrics: ComposerMarkdownMetrics,
-        accent: NSColor,
-        commandRange: NSRange?,
-        mentionRange: NSRange?
+        accent: NSColor
     ) {
         func clamped(_ other: NSRange) -> NSRange? {
             let intersection = NSIntersectionRange(other, range)
@@ -173,11 +172,10 @@ enum MarkdownComposerStyler {
             )
         }
 
-        if let commandRange, let part = clamped(commandRange) {
-            storage.addAttribute(.foregroundColor, value: accent, range: part)
-        }
-        if let mentionRange, let part = clamped(mentionRange) {
-            storage.addAttribute(.foregroundColor, value: accent, range: part)
+        for tint in snapshot.tints {
+            if let part = clamped(tint) {
+                storage.addAttribute(.foregroundColor, value: accent, range: part)
+            }
         }
     }
 
@@ -204,7 +202,6 @@ enum MarkdownComposerStyler {
         fileprivate let opensFence: [Bool]
         fileprivate let listEdges: [ListEdges]
         fileprivate let references: [ComposerReferenceChip]
-        /// The recognized command and the active mention.
         fileprivate let tints: [NSRange]
         fileprivate let configuration: Configuration
         /// The characters this restyle set attributes on, nil when no line
@@ -268,7 +265,7 @@ enum MarkdownComposerStyler {
             for reference in oldReferences where !newReferences.contains(reference) { insertLines(of: reference.range) }
             let oldTints = old.tints.compactMap(moved)
             if oldTints != tints {
-                for range in oldTints + tints { insertLines(of: range) }
+                for range in Set(oldTints).symmetricDifference(tints) { insertLines(of: range) }
             }
 
             return changed.rangeView.map { $0.lowerBound...($0.upperBound - 1) }

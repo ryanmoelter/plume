@@ -132,6 +132,10 @@ struct ChatComposer: View, ThemedView {
         tab.provider == .codex && tab.transport == .headless ? tabDirectories.directory(for: tab) : nil
     }
 
+    private var availableSkills: [CodexSkill] {
+        CodexSkillStore.shared.skills(in: skillDirectory)
+    }
+
     private var completionPrefix: String { completionPrefix(in: drafts.draft(forTab: tab.id)) }
 
     private func completionPrefix(in text: String) -> String {
@@ -157,7 +161,7 @@ struct ChatComposer: View, ThemedView {
                     + [SlashCommand(name: "btw", description: "Ask about completed turns in a side chat",
                                     argumentHint: "<question>", isPlumeProvided: true)]
             }
-            return CodexSkillStore.shared.skills(in: skillDirectory).map(\.command)
+            return availableSkills.map(\.command)
         }
         guard tab.provider == .claudeCode, tab.transport == .headless else { return [] }
         let remembered = commandMemory.commands(inDirectory: tabDirectories.directory(for: tab))
@@ -415,7 +419,8 @@ struct ChatComposer: View, ThemedView {
                     onPageScroll: pageScrollHandler,
                     onEscape: interruptOnEscape,
                     onTogglePlanMode: togglePlanModeHandler,
-                    recognizedSlashCommandNames: Set(availableSlashCommands.map(\.name)),
+                    recognizedSlashCommandNames: Set(availableSlashCommands(prefix: "/").map(\.name)),
+                    recognizedSkillNames: Set(availableSkills.map(\.name)),
                     onAttachImages: attachHandler,
                     isCommandMode: isCommandMode,
                     onDeleteBackwardWhenEmpty: isCommandMode

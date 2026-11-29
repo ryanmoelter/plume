@@ -81,11 +81,81 @@ struct ComposerIncrementalStylingTests {
         #expect(restyled.location == (text as NSString).range(of: "third").location)
     }
 
-    /// `apply` with the same text runs for a new mention, command list or
-    /// reference resolver, and restyles only what those touch.
+    @Test func skillTintsFollowExactTokensAndTheirOwnCatalog() {
+        let text = "/help 🛠️ $review\t$review\n$build $help /review $review, $reviewer x$review $Review $$review"
+        let storage = NSTextStorage(string: text)
+        MarkdownComposerStyler.style(
+            storage, text: text, fontSize: 13,
+            recognizedSlashCommandNames: ["help"],
+            recognizedSkillNames: ["review", "build"],
+            accent: .systemOrange
+        )
+
+        let ns = text as NSString
+        let expected = ["/help", "$review\t$review", "$build"].map { ns.range(of: $0) }
+        var tinted = IndexSet()
+        storage.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if value as? NSColor == .systemOrange {
+                tinted.insert(integersIn: range.location..<NSMaxRange(range))
+            }
+        }
+        var expectedTinted = IndexSet()
+        for range in expected {
+            expectedTinted.insert(integersIn: range.location..<NSMaxRange(range))
+        }
+        expectedTinted.remove(ns.range(of: "\t").location)
+        #expect(tinted == expectedTinted)
+    }
+
+    @Test func skillTintsUpdateAfterAnEditAndCatalogChange() throws {
+        let text = "first\n$build\nuntouched\n$reviewer"
+        let storage = NSTextStorage(string: text)
+        let first = MarkdownComposerStyler.style(
+            storage, text: text, fontSize: 13, recognizedSkillNames: ["build", "review"], accent: .systemOrange
+        )
+        let deleted = (text as NSString).range(of: "er", options: .backwards)
+        storage.replaceCharacters(in: deleted, with: "")
+        var unchanged = MarkdownComposerStyler.UnchangedEnds.all
+        unchanged.exclude(NSRange(location: deleted.location, length: 0), length: storage.length)
+        let second = try #require(MarkdownComposerStyler.style(
+            storage, text: storage.string, fontSize: 13, recognizedSkillNames: ["build", "review"], accent: .systemOrange,
+            after: first, unchanged: unchanged
+        ))
+        let ns = storage.string as NSString
+        let review = ns.range(of: "$review")
+        let build = ns.range(of: "$build")
+        #expect(second.restyled == review)
+        #expect(storage.attribute(.foregroundColor, at: review.location, effectiveRange: nil) as? NSColor == .systemOrange)
+
+        let third = try #require(MarkdownComposerStyler.style(
+            storage, text: storage.string, fontSize: 13, recognizedSkillNames: ["review"], accent: .systemOrange,
+            after: second, unchanged: .all
+        ))
+        #expect(third.restyled?.location == build.location)
+        #expect(storage.attribute(.foregroundColor, at: build.location, effectiveRange: nil) as? NSColor == .labelColor)
+        #expect(storage.attribute(.foregroundColor, at: review.location, effectiveRange: nil) as? NSColor == .systemOrange)
+
+        let shell = NSTextStorage(attributedString: storage)
+        MarkdownComposerStyler.style(
+            shell, text: shell.string, fontSize: 13, recognizedSkillNames: ["review"], isCommandMode: true,
+            accent: .systemOrange, after: third, unchanged: .all
+        )
+        #expect(shell.attribute(.foregroundColor, at: review.location, effectiveRange: nil) as? NSColor == .labelColor)
+
+        let insertion = NSRange(location: NSMaxRange(review), length: 0)
+        storage.replaceCharacters(in: insertion, with: "er")
+        unchanged = .all
+        unchanged.exclude(NSRange(location: insertion.location, length: 2), length: storage.length)
+        MarkdownComposerStyler.style(
+            storage, text: storage.string, fontSize: 13, recognizedSkillNames: ["review"], accent: .systemOrange,
+            after: third, unchanged: unchanged
+        )
+        #expect(storage.attribute(.foregroundColor, at: review.location, effectiveRange: nil) as? NSColor == .labelColor)
+    }
+
     @Test(arguments: ApplyChange.allCases)
     func applyWithTheSameTextMatchesAFullRestyle(change: ApplyChange) throws {
-        let text = "# Title\n- item **bold**\n```\ncode\n```\n/help and @fo and @PLUME-1"
+        let text = "# Title\n- item **bold**\n```\ncode\n```\n/help and @fo and @PLUME-1 and $review"
         let ns = text as NSString
         func coordinator() -> MarkdownComposerTextView.Coordinator {
             MarkdownComposerTextView.Coordinator(text: .constant(text), isFocused: .constant(false), onSend: {}, placeholder: "", onTextChange: { _ in })
@@ -93,6 +163,7 @@ struct ComposerIncrementalStylingTests {
         func applyChange(to coordinator: MarkdownComposerTextView.Coordinator) {
             switch change {
             case .mention: coordinator.activeMention = ns.range(of: "@fo")
+            case .skills: coordinator.recognizedSkillNames = ["review"]
             case .commands: coordinator.recognizedSlashCommandNames = ["help"]
             case .references: coordinator.referenceResolver = Self.referenceResolver()
             }
@@ -122,7 +193,7 @@ struct ComposerIncrementalStylingTests {
     }
 
     enum ApplyChange: CaseIterable {
-        case mention, commands, references
+        case mention, commands, skills, references
     }
 
     private static let palette = ReferenceChipPalette(
