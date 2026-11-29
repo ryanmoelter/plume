@@ -139,14 +139,14 @@ enum TaskStore {
     static func addChildTab(
         to task: WorkTask, parent: TaskTab, provider: AgentProviderKind = .claudeCode, in context: ModelContext
     ) -> TaskTab {
-        let isFirstChild = !task.tabs.contains { $0.parentTabID == parent.id }
         let tab = addTab(
             to: task, kind: .agent, provider: provider, pane: parent.paneIndex, selecting: false, in: context
         )
         tab.transport = .headless
         tab.parentTabID = parent.id
-        if isFirstChild {
+        if !parent.hasHadChildSession {
             parent.childrenCollapsed = true
+            parent.hasHadChildSession = true
         }
         ChildSessionIndex.shared.record(child: tab, parent: parent)
         var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
@@ -280,10 +280,11 @@ enum TaskStore {
     }
 
     static func visibleTabs(inPane pane: Int, of task: WorkTask) -> [TaskTab] {
-        let tabs = task.tabs(inPane: pane)
         let panes = task.panes
+        guard panes.indices.contains(pane) else { return [] }
+        let tabs = panes[pane]
         let shownIDs = task.paneTabIDs(in: panes)
-        let shown = panes.indices.contains(pane) && shownIDs.indices.contains(pane) ? shownIDs[pane] : nil
+        let shown = shownIDs.indices.contains(pane) ? shownIDs[pane] : nil
         let hidden = grouping(of: tabs, shown: shown).hidden
         return tabs.filter { !hidden.contains($0.id) }
     }
