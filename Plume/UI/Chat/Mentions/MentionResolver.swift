@@ -35,6 +35,7 @@ nonisolated enum MentionExpansion {
     static func label(for kind: MentionReference.Kind) -> String {
         switch kind {
         case .linear(let identifier): return identifier
+        case .mergeRequest(let number): return "!\(number)"
         case .pullRequest(let number): return "#\(number)"
         case .file(let path, let isDirectory):
             let name = path == "/" ? "/" : (path as NSString).lastPathComponent
@@ -63,6 +64,7 @@ final class MentionResolver {
         /// Nil when nothing is there, otherwise whether it is a folder.
         var fileIsDirectory: @Sendable (_ absolutePath: String) -> Bool?
         var homeDirectory: String
+        var mergeRequest: @Sendable (_ number: Int, _ directory: String) async -> MentionCandidate.PullRequestEntry? = { _, _ in nil }
 
         static let live = Dependencies(
             linearIssue: { LinearStore.shared.mentionIssue(identifier: $0) },
@@ -73,22 +75,33 @@ final class MentionResolver {
                 guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return nil }
                 return isDirectory.boolValue
             },
-            homeDirectory: NSHomeDirectory()
+            homeDirectory: NSHomeDirectory(),
+            mergeRequest: { await GitLabMentionSource.shared.mergeRequest(number: $0, in: $1) }
         )
     }
 
     static let maxResolvedPerTab = 500
 
-    private var remembered: [UUID: [MentionReference.Kind: ResolvedMention]] = [:]
-    private var resolved: [UUID: [MentionReference.Kind: ResolvedMention]] = [:]
+    private struct Key: Hashable {
+        let kind: MentionReference.Kind
+        let directory: String?
+
+        init(_ kind: MentionReference.Kind, directory: String?) {
+            self.kind = kind
+            if case .mergeRequest = kind { self.directory = directory } else { self.directory = nil }
+        }
+    }
+
+    private var remembered: [UUID: [Key: ResolvedMention]] = [:]
+    private var resolved: [UUID: [Key: ResolvedMention]] = [:]
     private let dependencies: Dependencies
 
     init(dependencies: Dependencies = .live) {
         self.dependencies = dependencies
     }
 
-    func remember(_ resolution: ResolvedMention, for kind: MentionReference.Kind, tabID: UUID) {
-        remembered[tabID, default: [:]][kind] = resolution
+    func remember(_ resolution: ResolvedMention, for kind: MentionReference.Kind, tabID: UUID, directory: String? = nil) {
+        remembered[tabID, default: [:]][Key(kind, directory: directory)] = resolution
     }
 
     func forgetTab(_ tabID: UUID) {
@@ -97,8 +110,9 @@ final class MentionResolver {
     }
 
     /// What is known without a request or a disk read.
-    func cachedResolution(of kind: MentionReference.Kind, tabID: UUID) -> ResolvedMention? {
-        if let resolution = remembered[tabID]?[kind] ?? resolved[tabID]?[kind] { return resolution }
+    func cachedResolution(of kind: MentionReference.Kind, tabID: UUID, directory: String? = nil) -> ResolvedMention? {
+        let key = Key(kind, directory: directory)
+        if let resolution = remembered[tabID]?[key] ?? resolved[tabID]?[key] { return resolution }
         if case .linear(let identifier) = kind, let issue = dependencies.linearIssue(identifier) {
             return ResolvedMention(issue)
         }
@@ -106,7 +120,7 @@ final class MentionResolver {
     }
 
     func resolve(_ kind: MentionReference.Kind, tabID: UUID, directory: String?) async -> ResolvedMention? {
-        if let cached = cachedResolution(of: kind, tabID: tabID) { return cached }
+        if let cached = cachedResolution(of: kind, tabID: tabID, directory: directory) { return cached }
         let resolution: ResolvedMention?
         switch kind {
         case .linear(let identifier):
@@ -115,6 +129,9 @@ final class MentionResolver {
         case .pullRequest(let number):
             guard let directory else { return nil }
             resolution = await dependencies.pullRequest(number, directory).map(ResolvedMention.init)
+        case .mergeRequest(let number):
+            guard let directory else { return nil }
+            resolution = await dependencies.mergeRequest(number, directory).map(ResolvedMention.init)
         case .file(let path, _):
             let target = MentionInsertion.expandingTilde(path, homeDirectory: dependencies.homeDirectory)
             let absolute: String
@@ -129,18 +146,18 @@ final class MentionResolver {
             let isDirectory = await Task.detached(priority: .userInitiated) { check(absolute) }.value
             resolution = isDirectory.map { ResolvedMention(target: target, title: nil, state: .file(isDirectory: $0)) }
         }
-        if let resolution { store(resolution, for: kind, tabID: tabID) }
+        if let resolution { store(resolution, for: kind, tabID: tabID, directory: directory) }
         return resolution
     }
 
     /// `text` with each reference known for the tab as a Markdown link.
-    func expandingReferences(in text: String, tabID: UUID) -> String {
-        MentionExpansion.expanding(text) { cachedResolution(of: $0, tabID: tabID) }
+    func expandingReferences(in text: String, tabID: UUID, directory: String? = nil) -> String {
+        MentionExpansion.expanding(text) { cachedResolution(of: $0, tabID: tabID, directory: directory) }
     }
 
-    private func store(_ resolution: ResolvedMention, for kind: MentionReference.Kind, tabID: UUID) {
+    private func store(_ resolution: ResolvedMention, for kind: MentionReference.Kind, tabID: UUID, directory: String? = nil) {
         if (resolved[tabID]?.count ?? 0) >= Self.maxResolvedPerTab { resolved[tabID] = [:] }
-        resolved[tabID, default: [:]][kind] = resolution
+        resolved[tabID, default: [:]][Key(kind, directory: directory)] = resolution
     }
 }
 
@@ -165,6 +182,8 @@ extension MentionCandidate {
         switch self {
         case .linear(let issue):
             return (.linear(identifier: issue.identifier.uppercased()), ResolvedMention(issue))
+        case .mergeRequest(let pull):
+            return (.mergeRequest(number: pull.number), ResolvedMention(pull))
         case .pullRequest(let pull):
             return (.pullRequest(number: pull.number), ResolvedMention(pull))
         case .file(let entry):

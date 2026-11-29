@@ -26,6 +26,7 @@ final class FakeMentionSources: MentionSources {
     var holdsPullRequests = false
     var fileAnswer: (MentionQuery) -> [RankedMention] = { _ in [] }
     var pullRequestAnswer: (MentionQuery) -> [RankedMention] = { _ in [] }
+    var mergeRequestAnswer: (MentionQuery) -> [RankedMention] = { _ in [] }
     var linearAnswer: (String) -> [RankedMention] = { _ in [] }
 
     private(set) var fileQueries: [String] = []
@@ -56,6 +57,10 @@ final class FakeMentionSources: MentionSources {
             heldPullRequests.append(Call(query: query, continuation: continuation))
             didHold?()
         }
+    }
+
+    func mergeRequests(for query: MentionQuery, in directory: String?, includingLookups: Bool) async -> [RankedMention] {
+        mergeRequestAnswer(query)
     }
 
     func cachedLinearIssues(matching text: String, limit: Int, in directory: String?) async -> [RankedMention] {

@@ -56,6 +56,7 @@ struct ChatComposer: View, ThemedView {
     @State private var tabDirectories = TabDirectoryStore.shared
     @State private var caretLocation = 0
     @State private var pendingCaretLocation: Int?
+    @State private var gitLabDirectory: String?
     @State private var autocomplete = ComposerAutocompleteRouter()
     /// The panel that just closed, kept on screen while it collapses.
     @State private var closingSuggestionPanel: SuggestionPanel?
@@ -231,7 +232,8 @@ struct ChatComposer: View, ThemedView {
             text: text,
             caretLocation: caretLocation,
             directory: tabDirectories.directory(for: tab),
-            isCommandMode: isCommandMode
+            isCommandMode: isCommandMode,
+            includesMergeRequests: gitLabDirectory != nil && gitLabDirectory == tabDirectories.directory(for: tab)
         )
     }
 
@@ -545,7 +547,12 @@ struct ChatComposer: View, ThemedView {
         .onChange(of: isCommandMode) {
             updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
         }
-        .onChange(of: tabDirectories.directory(for: tab)) {
+        .task(id: tabDirectories.directory(for: tab)) {
+            let directory = tabDirectories.directory(for: tab)
+            updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
+            let configured = await GitLabMentionSource.shared.isConfigured(in: directory)
+            guard !Task.isCancelled else { return }
+            gitLabDirectory = configured ? directory : nil
             updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
         }
         .onAppear {
@@ -553,7 +560,7 @@ struct ChatComposer: View, ThemedView {
             autocomplete.mention.onAccept = acceptMention
             let tabID = tab.id
             autocomplete.mention.onResolve = { kind, resolution in
-                MentionResolver.shared.remember(resolution, for: kind, tabID: tabID)
+                MentionResolver.shared.remember(resolution, for: kind, tabID: tabID, directory: tabDirectories.directory(for: tab))
             }
             let draft = drafts.draft(forTab: tab.id)
             hasSendableText = sendableText(draft)
@@ -586,7 +593,7 @@ struct ChatComposer: View, ThemedView {
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.circle)
-        .help("Mention a file, issue or pull request")
+        .help(gitLabDirectory == nil ? "Mention a file, issue or pull request" : "Mention a file, issue or merge request")
         .accessibilityLabel("Mention")
         .plumeID(AccessibilityID.composerMentionButton, invoke: insertMentionTrigger)
     }
@@ -818,7 +825,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func expandingMentions(in text: String) -> String {
-        MentionResolver.shared.expandingReferences(in: text, tabID: tab.id)
+        MentionResolver.shared.expandingReferences(in: text, tabID: tab.id, directory: tabDirectories.directory(for: tab))
     }
 
     /// Sends the queue, then the draft, as one message, without waiting for

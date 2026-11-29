@@ -205,7 +205,14 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         var isCommandMode = false
         var accentTint: SidebarTint?
         var isActive = true
-        var referenceResolver: ComposerReferenceResolver?
+        var referenceResolver: ComposerReferenceResolver? {
+            didSet {
+                guard oldValue != referenceResolver else { return }
+                referenceLookup?.cancel()
+                pendingReferences = []
+                attemptedReferences = []
+            }
+        }
         var referencePalette: ReferenceChipPalette?
         var activeMention: NSRange?
         var referenceLookupDelay: Duration = .milliseconds(150)

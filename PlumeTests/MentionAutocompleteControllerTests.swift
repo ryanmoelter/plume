@@ -23,6 +23,39 @@ struct MentionAutocompleteControllerTests {
         )
     }
 
+    @Test func gitLabMentionsFollowTheDirectoryAndPreserveLeadingCommands() async {
+        let entry = MentionCandidate.PullRequestEntry(
+            number: 12, title: "Fix badges", url: "https://gitlab.com/team/app/-/merge_requests/12",
+            state: .open, isDraft: false, updatedAt: nil
+        )
+        sources.mergeRequestAnswer = { _ in [MentionFixtures.ranked(.mergeRequest(entry))] }
+        let controller = makeController()
+        var accepted = ""
+        controller.onAccept = { accepted = $0.text }
+        func update(_ text: String, configured: Bool = true) async {
+            controller.update(
+                text: text, caretLocation: text.utf16.count, directory: "/repo", isCommandMode: false,
+                includesMergeRequests: configured
+            )
+            await controller.settled()
+        }
+
+        await update("see !12", configured: false)
+        #expect(!controller.isPresented)
+        await update("!12")
+        #expect(!controller.isPresented)
+        await update("see !12")
+        #expect(controller.candidates == [.mergeRequest(entry)])
+        controller.acceptSelection()
+        #expect(accepted == "see !12 ")
+        await update("@")
+        #expect(controller.candidates == [.filter(.mr), .mergeRequest(entry)])
+        controller.acceptSelection()
+        #expect(accepted == "@mr:12 ")
+        #expect(CommandModeMatcher.enteringCommandMode(accepted) == nil)
+        #expect(sources.pullRequestQueries.isEmpty)
+    }
+
     @Test func aSupersededQuerysResultsAreDropped() async {
         sources.holdsFiles = true
         let controller = makeController()
