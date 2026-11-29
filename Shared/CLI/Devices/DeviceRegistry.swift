@@ -267,7 +267,7 @@ nonisolated enum DeviceRegistryCodec {
         }
     }
 
-    private static func describe(_ error: any Error) -> String {
+    static func describe(_ error: any Error) -> String {
         switch error {
         case DecodingError.dataCorrupted(let context): context.debugDescription
         case DecodingError.keyNotFound(let key, _): "missing '\(key.stringValue)'"
@@ -317,19 +317,25 @@ nonisolated final class DeviceRegistryStore: Sendable {
     }
 
     func save(_ registry: DeviceRegistry) throws {
+        try writeAtomically(DeviceRegistryCodec.encode(registry), to: registryFile)
+    }
+
+    /// Writes `path`, a file in `directory`, through a temporary file and a rename, so a reader
+    /// never sees half of it.
+    func writeAtomically(_ data: Data, to path: String) throws {
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         var template = Array("\(directory)/.registry.XXXXXX".utf8CString)
         let descriptor = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
         guard descriptor >= 0 else {
-            throw CLIFailure("could not write \(registryFile): \(String(cString: strerror(errno)))")
+            throw CLIFailure("could not write \(path): \(String(cString: strerror(errno)))")
         }
         let temporary = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            try handle.write(contentsOf: DeviceRegistryCodec.encode(registry))
+            try handle.write(contentsOf: data)
             try handle.close()
-            guard rename(temporary, registryFile) == 0 else {
-                throw CLIFailure("could not write \(registryFile): \(String(cString: strerror(errno)))")
+            guard rename(temporary, path) == 0 else {
+                throw CLIFailure("could not write \(path): \(String(cString: strerror(errno)))")
             }
         } catch {
             unlink(temporary)

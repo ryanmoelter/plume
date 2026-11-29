@@ -1,11 +1,11 @@
 ---
 name: plume-devices
-description: Coordinate Android emulators and devices between concurrent agents with Plume's `plume devices` command — claim a free device (booting an emulator if needed), release, renew, list leases and record the installed branch. Use before any adb, maestro or other direct use of an Android device, when picking an emulator to test on, when a device seems busy, or on "claim a device", "which emulators are free", "release the emulator".
+description: Coordinate Android emulators and devices, and iOS Simulators, between concurrent agents with Plume's `plume devices` command — claim a free device (booting an emulator or simulator if needed), release, renew, list leases and record the installed branch. Use before any adb, maestro, simctl or `xcodebuild -destination` use of a device, when picking an emulator or simulator to test on, when a device seems busy, or on "claim a device", "which emulators are free", "release the emulator", "boot a simulator".
 ---
 
-# Android devices with `plume devices`
+# Devices with `plume devices`
 
-`plume devices` leases Android devices so parallel agents never install onto or drive the same one. Run `plume devices help` first; its output wins over anything here.
+`plume devices` leases Android devices and iOS Simulators so parallel agents never install onto or drive the same one. Run `plume devices help` first; its output wins over anything here.
 
 If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 
@@ -38,3 +38,13 @@ If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 ## macOS VMs
 
 `--kind=vm` leases one of the running Plume's macOS VMs, for testing a debug build with the app frontmost. `plume devices claim --kind=vm [--worktree=<path>] --json` boots a VM and prints its `key` (`vm:<n>`), `ip`, `controlSocket` and share paths. `release`, `renew`, `installed` and `reset` take the `vm:<n>` key. A full pool (2 slots, shared host-wide) exits 3. VMs stop when the app quits, so release yours when you finish. `scripts/vm/plume-vm` in the Plume repo drives them; `docs/vm-testing.md` is the reference.
+
+## iOS Simulators
+
+Claim a simulator before any `simctl` or `xcodebuild -destination` use, and target it by UDID. Never run `simctl boot` yourself: Plume caps how many simulators are booted at once, because each holds gigabytes of memory.
+
+- `plume devices claim --kind=simulator [--form=phone|tablet|watch] [--runtime=18.2]` prints only the UDID, reusing a free simulator Plume booted or booting one. Without `--form` it picks a phone. `UDID=$(plume devices claim --kind=simulator)` is safe.
+- A simulator booted by hand is never picked. `plume devices claim --kind=simulator <udid>` leases one by name, and only when the user says to use it.
+- Target it with `xcodebuild -destination "id=$UDID"` or `xcrun simctl <command> "$UDID"`.
+- `release`, `renew` and `installed` take the UDID. Release it when you finish; Plume shuts down a simulator it booted five minutes later.
+- Exit code 3 means the cap is reached and every booted simulator is in use or was booted by hand. The message names each. Tell the user who holds them, then wait or ask. Never shut down a simulator you didn't claim.

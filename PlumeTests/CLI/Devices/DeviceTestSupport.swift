@@ -61,6 +61,86 @@ final class FakeDeviceEnvironment: DeviceEnvironment {
     }
 }
 
+/// simctl as plain data. `boot` and `shutdown` flip the device's state unless a failure is set.
+final class FakeSimulatorEnvironment: SimulatorEnvironment {
+    var clock = Date(timeIntervalSince1970: 1_000_000)
+    var available = true
+    var devices: [Simulator] = []
+    var listFailure: String?
+    var bootFailure: String?
+    var shutdownFailure: String?
+    private(set) var booted: [String] = []
+    private(set) var shutDown: [String] = []
+    /// Runs inside `boot`, while the registry lock is free.
+    var duringBoot: () -> Void = {}
+    /// A failed boot that still brought the device up.
+    var bootFailureLeavesBooted = false
+
+    init(available: Bool = true) {
+        self.available = available
+    }
+
+    func now() -> Date { clock }
+    func isAvailable() -> Bool { available }
+    private(set) var developerDirectoryLookups = 0
+    func developerDirectory() -> String? {
+        developerDirectoryLookups += 1
+        return available ? "/Fake.app/Contents/Developer" : nil
+    }
+
+    var processID: Int32 = 100
+    var deadPIDs: Set<Int32> = []
+    func isProcessAlive(_ pid: Int32) -> Bool { !deadPIDs.contains(pid) }
+
+    /// The timeout of each list, in order.
+    private(set) var listTimeouts: [Duration] = []
+
+    func simulators(timeout: Duration, developerDirectory: String?) throws -> [Simulator] {
+        listTimeouts.append(timeout)
+        if let listFailure { throw CLIFailure(listFailure) }
+        return devices.sorted(by: SimctlDeviceList.preferred)
+    }
+
+    func boot(udid: String, developerDirectory: String?, log: (String) -> Void) throws {
+        booted.append(udid)
+        duringBoot()
+        if let bootFailure {
+            if bootFailureLeavesBooted { setState(udid, "Booted") }
+            throw CLIFailure(bootFailure)
+        }
+        setState(udid, "Booted")
+    }
+
+    func shutdown(udid: String, developerDirectory: String?) throws {
+        shutDown.append(udid)
+        if let shutdownFailure { throw CLIFailure(shutdownFailure) }
+        setState(udid, "Shutdown")
+    }
+
+    /// Adds a device; the UDID is `0000000N-…` for readable tests.
+    @discardableResult
+    func add(
+        _ index: Int,
+        name: String = "iPhone 16",
+        runtime: String = "iOS 18.2",
+        deviceType: String? = nil,
+        state: String = "Shutdown"
+    ) -> String {
+        let udid = Self.udid(index)
+        let type = deviceType ?? "com.apple.CoreSimulator.SimDeviceType." + name.replacingOccurrences(of: " ", with: "-")
+        devices.append(Simulator(udid: udid, name: name, runtime: runtime, deviceType: type, state: state))
+        return udid
+    }
+
+    func setState(_ udid: String, _ state: String) {
+        if let index = devices.firstIndex(where: { $0.udid == udid }) { devices[index].state = state }
+    }
+
+    func state(_ udid: String) -> String? { devices.first { $0.udid == udid }?.state }
+
+    static func udid(_ index: Int) -> String { String(format: "%08d-0000-0000-0000-000000000000", index) }
+}
+
 func makeDeviceStore() throws -> DeviceRegistryStore {
     DeviceRegistryStore(directory: try makeScratchDirectory() + "/devices")
 }

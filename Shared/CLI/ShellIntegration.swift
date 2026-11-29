@@ -138,10 +138,11 @@ nonisolated enum ShellIntegration {
           case $subcommand in
             claim)
               _arguments \\
-                '--kind=[Device kind]:kind:(emulator physical any remote vm)' \\
+                '--kind=[Device kind]:kind:(emulator physical any remote vm simulator)' \\
                 '--worktree=[Worktree to share into the VM]:worktree:_files -/' \\
-                '--form=[Form factor]:form:(phone tablet foldable)' \\
+                '--form=[Form factor]:form:(phone tablet foldable watch)' \\
                 '--model=[Remote device model]:codename/api:' \\
+                '--runtime=[Simulator runtime]:version:' \\
                 '--owner=[Lease owner]:owner:' \\
                 '--ttl=[Lease length in seconds]:seconds:' \\
                 '--json[Print JSON]' \\
@@ -158,7 +159,7 @@ nonisolated enum ShellIntegration {
               _arguments '1:serial:compadd -a serials' '2:branch:'
               ;;
             list|ls)
-              _arguments '--json[Print JSON]' '--kind=[Only VMs]:kind:(vm)'
+              _arguments '--json[Print JSON]' '--kind=[Only that kind]:kind:(vm simulator)'
               ;;
             reset)
               _arguments '1:vm:(vm:1 vm:2)'

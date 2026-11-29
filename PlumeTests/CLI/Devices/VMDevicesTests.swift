@@ -66,7 +66,10 @@ struct VMDevicesTests {
 
         func callAsFunction(_ arguments: [String], environment: [String: String] = VMDevicesTests.environment) -> (code: Int32, console: BufferConsole) {
             let console = BufferConsole()
-            let code = Devices.main(arguments, environment: environment, console: console, devices: env, store: store, app: app)
+            let code = Devices.main(
+                arguments, environment: environment, console: console, devices: env, store: store, app: app,
+                simulators: FakeSimulatorEnvironment(available: false), limits: DeviceLimits()
+            )
             return (code, console)
         }
 

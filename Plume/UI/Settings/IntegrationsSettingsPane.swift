@@ -35,6 +35,21 @@ struct IntegrationsSettingsPane: View {
             LinearSettingsSection()
 
             RemoteDevicesSettingsSection()
+
+            Section {
+                Stepper(value: $settings.maxConcurrentSimulators, in: DeviceLimits.maxSimulatorsRange) {
+                    Text("Booted at once: \(settings.maxConcurrentSimulators)")
+                    Text("Counts simulators booted by hand too. At the limit, `plume devices` shuts down the one it booted that has been idle longest.")
+                        .foregroundStyle(.secondary)
+                }
+                .plumeID(
+                    "settings.maxSimulators",
+                    value: String(settings.maxConcurrentSimulators),
+                    setValue: { value in Int(value).map { settings.maxConcurrentSimulators = $0 } }
+                )
+            } header: {
+                Text("Simulators")
+            }
         }
         .formStyle(.grouped)
         .task {

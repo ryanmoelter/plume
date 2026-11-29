@@ -448,3 +448,55 @@ struct DeviceLeaseCoordinatorTests {
         #expect(try registry().devices.count == 1)
     }
 }
+
+/// The app's side of simulator leases: a lease that appears for a tab already forgotten goes at
+/// the next reap, and the app's pool never takes a grace override.
+@MainActor
+struct DeviceLeaseCoordinatorSimulatorTests {
+    let me = "/me/cli.sock"
+    let env = FakeSimulatorEnvironment()
+
+    @Test func theReapReleasesASimulatorLeaseWrittenAfterItsTabWasForgotten() async throws {
+        let store = try makeDeviceStore()
+        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
+        let coordinator = DeviceLeaseCoordinator(
+            store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in false }), appSocket: me, simulators: pool
+        )
+        let (closed, open) = (UUID(), UUID())
+        let first = env.add(1, state: "Booted")
+        let second = env.add(2, state: "Booted")
+        coordinator.tabForgotten(closed)
+        await coordinator.settle()
+
+        _ = try pool.acquire(claimant: DeviceClaimant(owner: .tab(id: closed, app: me)), ttl: 3600, udid: first, filter: .init())
+        _ = try pool.acquire(claimant: DeviceClaimant(owner: .tab(id: open, app: me)), ttl: 3600, udid: second, filter: .init())
+        coordinator.reapExpired()
+        await coordinator.settle()
+
+        #expect(try store.loadSimulators().leases.keys.sorted() == [second])
+    }
+
+    @Test func theAppsPoolIgnoresTheGraceOverride() {
+        setenv(DeviceLimits.simulatorGraceEnvironmentKey, "5", 1)
+        defer { unsetenv(DeviceLimits.simulatorGraceEnvironmentKey) }
+        #expect(DeviceLeaseCoordinator.liveSimulatorPool().limits.simulatorGrace == DeviceLimits.defaultSimulatorGrace)
+    }
+}
+
+/// The parts of the real simctl environment that run no simctl.
+struct LiveSimulatorEnvironmentTests {
+    @Test func tellsALiveProcessFromADeadOne() throws {
+        let environment = LiveSimulatorEnvironment()
+        #expect(environment.isProcessAlive(environment.processID))
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try child.run()
+        child.waitUntilExit()
+        #expect(!environment.isProcessAlive(child.processIdentifier))
+    }
+
+    @Test func isSendable() {
+        let environment: any Sendable = LiveSimulatorEnvironment()
+        #expect(environment is LiveSimulatorEnvironment)
+    }
+}
