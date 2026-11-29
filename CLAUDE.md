@@ -190,6 +190,7 @@ For performance, measure first. `scripts/profile-chat-scroll.sh <seconds>` recor
 
 ## Conventions
 
+- **`docs/ux-guidelines.md` is the reference for UI/UX decisions**, and all new work follows it. A human owns it: never edit it without approval before and after.
 - **SwiftData models are the persisted skeleton only.** Live process/terminal state belongs in in-memory `@Observable` objects keyed by model UUID. Never persist anything about a running PTY.
 - **Every SwiftData stored property needs a default value**, so lightweight migration keeps working as the schema grows.
 - **Each tab owns its workspace** (`TaskTab.workspace`: kind, folder, repository, branch); a new tab copies the one the user is on. **A task owns only the worktrees Plume created for it** (`WorkTask.ownedWorktrees`, see `OwnedWorktree`), and archive and delete offer to remove only those. A tab's folder never implies ownership, because it follows `cd`. Resolve a tab's folder through `TabDirectoryStore.directory(for:)`.
