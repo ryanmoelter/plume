@@ -123,6 +123,9 @@ struct InfoPaneFacts: Equatable {
     var childSessions: [SessionFacts] = []
     var liveSubagents: [SubagentTranscript] = []
     var completedSubagents: [SubagentTranscript] = []
+    /// `Workflow` runs, live ones first. Their agents never appear in
+    /// `liveSubagents` or `completedSubagents`.
+    var workflows: [WorkflowRun] = []
     var backgroundTasks: [BackgroundTaskTracker.Entry] = []
     /// What the plan row reads, or nil when the conversation has no plan.
     var planTitle: String?
@@ -151,6 +154,7 @@ struct InfoPaneFacts: Equatable {
         if parentSession != nil { sections.append(.parentSession) }
         if !childSessions.isEmpty { sections.append(.childSessions) }
         if !liveSubagents.isEmpty || !completedSubagents.isEmpty { sections.append(.subagents) }
+        if !workflows.isEmpty { sections.append(.workflows) }
         if !backgroundTasks.isEmpty { sections.append(.backgroundTasks) }
         if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests {
             sections.append(.pullRequests)
@@ -171,6 +175,7 @@ struct InfoPaneFacts: Equatable {
         sections.filter { section in
             switch section {
             case .subagents: !liveSubagents.isEmpty
+            case .workflows: workflows.contains { !$0.isFinished }
             case .childSessions: true
             case .branch: branch?.isWorktree == true
             case .linearIssues: (linear?.workingCount ?? 0) > 0
@@ -203,6 +208,23 @@ extension InfoPaneFacts {
             return a == b ? $0.offset < $1.offset : a > b
         }
         return sorted.map(\.element) + undated
+    }
+
+    /// Live runs first, then finished ones; within each, the run with the
+    /// most recent agent activity leads. A run with no agents yet follows
+    /// its group's dated runs.
+    static func workflows(_ runs: [String: WorkflowRun]) -> [WorkflowRun] {
+        func lastActivity(_ run: WorkflowRun) -> Date? {
+            run.agents.compactMap(\.modifiedAt).max()
+        }
+        return runs.values.sorted { lhs, rhs in
+            if lhs.isFinished != rhs.isFinished { return !lhs.isFinished }
+            switch (lastActivity(lhs), lastActivity(rhs)) {
+            case let (left?, right?): return left > right
+            case (nil, _): return false
+            case (_?, nil): return true
+            }
+        }
     }
 
     /// A state with nothing to say about a pull request is left out, rather
@@ -376,6 +398,7 @@ enum InfoPaneSection: Equatable {
     case childSessions
     case linearIssues
     case subagents
+    case workflows
     case backgroundTasks
     case plan
     case artifacts

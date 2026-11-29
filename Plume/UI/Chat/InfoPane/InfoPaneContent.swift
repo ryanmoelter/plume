@@ -77,6 +77,7 @@ struct InfoPaneContent: View, ThemedView {
         case .parentSession: parentSession
         case .childSessions: childSessions
         case .subagents: subagents
+        case .workflows: workflows
         case .backgroundTasks: backgroundTasks
         case .plan: plan
         case .artifacts: artifacts
@@ -223,6 +224,36 @@ struct InfoPaneContent: View, ThemedView {
     private func subagentRow(_ subagent: SubagentTranscript) -> some View {
         InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID) { onOpenSubagent(subagent) }
             .id(subagent.id)
+    }
+
+    // MARK: Workflows
+
+    private var workflows: some View {
+        let isExpanded = settings.infoPaneWorkflowsExpanded
+        return InfoPaneBracketedSection(isExpanded: isExpanded) {
+            InfoPaneSectionHeader(
+                title: "Workflows",
+                icon: .symbol(StatusSymbol.workflow.name),
+                isExpanded: isExpanded,
+                accessibilityID: AccessibilityID.infoPaneWorkflowsToggle
+            ) {
+                withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneWorkflowsExpanded.toggle() }
+            } accessory: {
+                if !isExpanded {
+                    StatusGlyphs(glyphs: facts.workflows.map(StatusGlyphs.Glyph.init))
+                        .layoutPriority(1)
+                }
+            }
+        } rows: {
+            if isExpanded {
+                ForEach(facts.workflows) { workflowRow($0) }
+            }
+        }
+    }
+
+    private func workflowRow(_ run: WorkflowRun) -> some View {
+        InfoPaneWorkflowRunRow(run: run, onOpenAgent: onOpenSubagent, tabID: facts.tabID)
+            .id(run.id)
     }
 
     // MARK: Background tasks
@@ -482,6 +513,12 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                     .emphasis(.secondary)
                 StatusGlyphs(glyphs: facts.liveSubagents.map(StatusGlyphs.Glyph.init))
             }
+        case .workflows:
+            HStack(spacing: 4) {
+                Image(systemName: StatusSymbol.workflow.name)
+                    .emphasis(.secondary)
+                StatusGlyphs(glyphs: facts.workflows.filter { !$0.isFinished }.map(StatusGlyphs.Glyph.init))
+            }
         case .backgroundTasks:
             HStack(spacing: 2) {
                 Image(systemName: StatusSymbol.backgroundTasks.name)
@@ -555,6 +592,12 @@ private struct StatusGlyphs: View, ThemedView {
             showsRestingGlyph = true
             title = session.title
         }
+
+        init(_ run: WorkflowRun) {
+            id = run.id
+            status = run.status
+            title = run.title
+        }
     }
 
     let glyphs: [Glyph]
@@ -621,6 +664,25 @@ private struct InfoPaneSubagentRow: View {
     var body: some View {
         SubagentRow(subagent: subagent, tabID: tabID, columns: .infoPane(wash: wash), onOpen: onOpen)
             .padding(.horizontal, -wash.inset)
+    }
+}
+
+/// A `Workflow` run on the pane's columns, opening each of its agents the way
+/// a subagent row does.
+private struct InfoPaneWorkflowRunRow: View {
+    @Environment(\.infoPaneRowWash) private var wash
+
+    let run: WorkflowRun
+    let onOpenAgent: (SubagentTranscript) -> Void
+    let tabID: UUID
+
+    var body: some View {
+        WorkflowRunRow(
+            run: run,
+            opener: ChatSubagentOpener(tabID: tabID, subagents: { [] }, open: onOpenAgent),
+            columns: .infoPane(wash: wash),
+            appliesListPadding: false
+        )
     }
 }
 

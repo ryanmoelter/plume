@@ -363,13 +363,23 @@ struct ChatTabView: View, ThemedView {
             : nil
         let family = [tab] + [TaskStore.openParent(of: tab)].compactMap(\.self) + TaskStore.openChildren(of: tab)
         let relations = InfoPaneFacts.directRelations(of: tab.id, in: family, id: \.id, parentID: \.parentTabID)
+        let workflowRuns = tab.provider == .claudeCode
+            ? InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
+            : []
+        let workflowTaskIDs = Set(workflowRuns.compactMap(\.taskID))
         return InfoPaneFacts(
             tabID: tab.id,
             parentSession: relations.parent.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
             childSessions: relations.children.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
             liveSubagents: split.live,
             completedSubagents: split.completed,
-            backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id),
+            workflows: workflowRuns,
+            // A run with a matching entry gets its own section instead of a
+            // background-task row, though it still keeps the Mac awake
+            // through this same tracker. An entry with no matching run (not
+            // parsed yet, say) still shows as a background task.
+            backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id)
+                .filter { !($0.kind == .workflow && workflowTaskIDs.contains($0.id)) },
             planTitle: hasPlan ? planTitle : nil,
             folder: checkout?.projectName ?? gitDirectory.map { ($0 as NSString).lastPathComponent },
             folderRows: FolderRowsCache.shared.rows(for: tab.id),
