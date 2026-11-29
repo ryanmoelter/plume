@@ -3,6 +3,7 @@ import SwiftData
 
 struct TaskDetailView: View {
     @Bindable var task: WorkTask
+    let showsAgentProviders: Bool
 
     /// Where the divider is while it is being dragged, written to the task
     /// once on release rather than on every pointer move. Held here so the
@@ -28,7 +29,8 @@ struct TaskDetailView: View {
                             pane: pane,
                             paneCount: panes.count,
                             tabs: panes.indices.contains(pane) ? panes[pane] : [],
-                            shown: Set(shown)
+                            shown: Set(shown),
+                            showsAgentProviders: showsAgentProviders
                         )
                         .frame(width: live.panes[pane].width)
                     }

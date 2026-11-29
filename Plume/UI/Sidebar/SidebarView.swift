@@ -12,6 +12,7 @@ struct SidebarView: View {
     private var groups: [TaskGroup]
 
     @Binding var archiveShown: Bool
+    let showsAgentProviders: Bool
     /// Both delete and archive can touch a Plume-owned worktree, so
     /// `MainWindow` owns the shared confirmation dialog and this view only
     /// asks it to run one.
@@ -169,6 +170,7 @@ struct SidebarView: View {
             TaskRowView(
                 task: task,
                 isSelected: selection == .task(task.id),
+                showsAgentProviders: showsAgentProviders,
                 onSelect: { select(task) }
             )
                 .sidebarRow(isSelected: selection == .task(task.id), tintBar: tintBar(for: task), washTint: washTint(for: task))
