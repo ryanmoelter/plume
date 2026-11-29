@@ -88,6 +88,13 @@ nonisolated extension Devices {
         return try pool.releaseMine(owner: owner).map(\.udid)
     }
 
+    static func printCapReached(_ error: BootCapReached, console: any CLIConsole) -> Int32 {
+        console.printError("\(programName): \(error.summary), and none Plume booted is idle:")
+        for line in error.lines { console.printError(line) }
+        console.printError("(wait, release one you own, shut down one booted by hand, or raise the cap in \(error.refusal.setting))")
+        return exhaustedExitCode
+    }
+
     static func printSimulatorFailure(_ error: SimulatorPoolError, console: any CLIConsole, now: Date) -> Int32 {
         switch error {
         case .conflict(let udid, let lease):
@@ -102,13 +109,6 @@ nonisolated extension Devices {
             case .shutdown: console.printError("\(programName): \(udid) is shutting down; claim again in a moment")
             }
             return conflictExitCode
-        case .capReached(let cap, let lines):
-            console.printError("\(programName): simulator cap reached (\(lines.count) booted, cap \(cap)), and none Plume booted is idle:")
-            for line in lines { console.printError(line) }
-            console.printError(
-                "(wait, release one you own, shut down one booted by hand, or raise the cap in Settings ▸ Integrations ▸ Simulators)"
-            )
-            return exhaustedExitCode
         case .exhausted(let lines):
             console.printError("\(programName): no free simulator matches; current leases:")
             for line in lines.isEmpty ? ["  (none)"] : lines { console.printError(line) }

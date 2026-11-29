@@ -6,12 +6,27 @@ nonisolated struct BootRecord: Codable, Equatable, Sendable {
     var bootedAt: Date
     /// Nil while the device is leased.
     var idleSince: Date?
+    /// An emulator a device tab shows is in use until then. The app renews it every minute, so a
+    /// tab that closes, or an app that quits, lets it lapse.
+    var shownUntil: Date? = nil
+    /// An emulator being shut down, which registry.json has no pending entry for. Past it, the
+    /// shutdown is taken to have failed.
+    var shuttingDownUntil: Date? = nil
+    var claimID: UUID? = nil
+    var processID: Int32? = nil
+    var processInstanceID: String? = nil
+    var emulatorSerial: String? = nil
+    var emulatorInstanceID: String? = nil
+    var shutdownID: UUID? = nil
+
+    func isShown(at now: Date) -> Bool { shownUntil.map { $0 > now } ?? false }
+    func isShuttingDown(at now: Date) -> Bool { shuttingDownUntil.map { $0 > now } ?? false }
 }
 
 /// `booted.json`, keyed `<kind>:<id>` (`simulator:<udid>`). It sits beside `registry.json` under
 /// the same lock, so any kind can track its boots without changing that file's schema.
 nonisolated struct BootRegistry: VersionedDeviceFile {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     var version = currentVersion
     var devices: [String: BootRecord] = [:]

@@ -28,13 +28,12 @@ nonisolated enum Devices {
           claim --kind=simulator [<udid>] [--form=phone|tablet|watch] [--runtime=<version>]
                 [--owner=<label>] [--ttl=<sec>] [--json]
                   Claim that iOS Simulator, or a free one, booting one when none is free.
-                  At the cap (Settings ▸ Integrations ▸ Simulators), the simulator Plume
-                  booted that has been idle longest shuts down first. Prints only the UDID
-                  on stdout; --json adds the name and runtime.
+                  Prints only the UDID on stdout; --json adds the name and runtime.
           release <serial> | --mine [--kind=vm] [--owner=<label>] [--force]
                   Release a lease. Another owner's lease needs --force. Releasing a remote
                   device ends its reservation. --mine --kind=vm releases only your VMs.
-                  A simulator Plume booted shuts down 5 minutes after its release.
+                  A simulator or emulator Plume booted shuts down 5 minutes after its
+                  release.
           renew <serial> [--owner=<label>] [--ttl=<sec>]
                   Extend a lease you hold.
           installed <serial> [<branch>]
@@ -51,9 +50,11 @@ nonisolated enum Devices {
         Leases expire after 1h unless renewed. Target a device with ANDROID_SERIAL.
         release, renew and installed take a vm:<n> key or a simulator UDID too.
         Target a simulator by its UDID: xcodebuild -destination 'id=<udid>'.
+        A boot past a cap (Settings ▸ Integrations ▸ Devices: per kind, and a total)
+        first shuts down the device Plume booted that has been idle longest.
 
         exit codes: 0 ok · 1 error or usage · 2 leased by another owner
-                    3 nothing free, VM pool full or simulator cap reached
+                    3 nothing free, VM pool full, or a device cap reached
         """
 
     enum Command: Equatable {
@@ -100,18 +101,26 @@ nonisolated enum Devices {
         }
 
         let devices = devices ?? LiveDeviceEnvironment(environment: environment)
+        let simulators = simulators ?? LiveSimulatorEnvironment()
+        let limits = limits ?? DeviceLimits(environment: environment)
+        let warn: (String) -> Void = { console.printError("\(programName): \($0)") }
+        let log: (String) -> Void = { console.printError("==> \($0)") }
+        let vms = VMBootTracker(app: app, socket: CLISocket.resolvedPath(environment: environment))
         let pool = DevicePool(
             store: store,
             environment: devices,
-            warn: { console.printError("\(programName): \($0)") },
-            log: { console.printError("==> \($0)") }
+            limits: limits,
+            otherKinds: [SimulatorBootTracker(store: store, environment: simulators, log: log), vms],
+            warn: warn,
+            log: log
         )
         let simulatorPool = SimulatorPool(
             store: store,
-            environment: simulators ?? LiveSimulatorEnvironment(),
-            limits: limits ?? DeviceLimits(environment: environment),
-            warn: { console.printError("\(programName): \($0)") },
-            log: { console.printError("==> \($0)") }
+            environment: simulators,
+            limits: limits,
+            otherKinds: [EmulatorBootTracker(store: store, environment: devices, log: log), vms],
+            warn: warn,
+            log: log
         )
         do {
             switch command {
@@ -123,6 +132,8 @@ nonisolated enum Devices {
                 try run(command, pool: pool, simulators: simulatorPool, environment: environment, console: console, app: app)
             }
             return CLIExitCode.success
+        } catch let error as BootCapReached {
+            return printCapReached(error, console: console)
         } catch let error as SimulatorPoolError {
             return printSimulatorFailure(error, console: console, now: simulatorPool.environment.now())
         } catch let full as VMPoolFull {

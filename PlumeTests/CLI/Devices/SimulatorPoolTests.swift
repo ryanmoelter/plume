@@ -16,7 +16,7 @@ struct SimulatorPoolTests {
     }
 
     func pool(cap: Int = 2, grace: TimeInterval = 300) -> SimulatorPool {
-        SimulatorPool(store: store, environment: env, limits: DeviceLimits(maxSimulators: cap, simulatorGrace: grace), warn: { _ in }, log: { _ in })
+        SimulatorPool(store: store, environment: env, limits: DeviceLimits(maxSimulators: cap, maxBootedDevices: 16, simulatorGrace: grace), warn: { _ in }, log: { _ in })
     }
 
     func claim(_ claimant: DeviceClaimant, _ udid: String? = nil, filter: SimulatorFilter = .init(), cap: Int = 2) throws -> SimulatorPool.Claim {
@@ -39,6 +39,22 @@ struct SimulatorPoolTests {
         #expect(try store.loadBoots()[.simulator, booted]?.idleSince == nil)
     }
 
+    @Test func failedGraceShutdownCannotAdmitAnotherSimulatorPastTotalCap() throws {
+        let phone = env.add(1)
+        _ = try claim(bob, phone)
+        _ = try pool().release(phone, owner: bob.owner, force: false)
+        advance(300)
+        _ = env.add(2, name: "iPad Pro")
+        env.shutdownFailure = "simctl shutdown failed"
+        let capped = SimulatorPool(store: store, environment: env, limits: DeviceLimits(maxSimulators: 2, maxBootedDevices: 1), warn: { _ in }, log: { _ in })
+        #expect(throws: CLIFailure.self) {
+            _ = try capped.acquire(claimant: alice, ttl: 3600, udid: nil, filter: .init(form: .tablet))
+        }
+        #expect(env.booted == [phone])
+        #expect(try store.loadSimulators().pending.isEmpty)
+        #expect(try store.loadBoots()[.simulator, phone] != nil)
+    }
+
     @Test func neverPicksAHandBootedSimulatorUnlessNamed() throws {
         let byHand = env.add(1, state: "Booted")
         let shut = env.add(2)
@@ -53,7 +69,8 @@ struct SimulatorPoolTests {
         #expect {
             try claim(alice, cap: 1)
         } throws: { error in
-            guard case SimulatorPoolError.capReached(1, let lines) = error else { return false }
+            guard let error = error as? BootCapReached, case .kindCap(.simulator, cap: 1) = error.refusal else { return false }
+            let lines = error.lines
             return lines.count == 1 && lines[0].contains(byHand) && lines[0].contains("booted by hand")
         }
     }
@@ -166,7 +183,7 @@ struct SimulatorPoolTests {
         _ = try pool(cap: 1).release(leaving, owner: alice.owner, force: false)
         advance(300)
         let shut = env.add(2)
-        #expect(try claim(bob, cap: 1).udid == shut)
+        #expect(try claim(bob, shut, cap: 1).udid == shut)
         #expect(env.shutDown == [leaving])
         #expect(env.booted == [leaving, shut])
     }
@@ -341,7 +358,8 @@ struct SimulatorPoolTests {
         #expect {
             try claim(bob, shut)
         } throws: { error in
-            guard case SimulatorPoolError.capReached(let cap, let lines) = error else { return false }
+            guard let error = error as? BootCapReached, case .kindCap(.simulator, let cap) = error.refusal else { return false }
+            let lines = error.lines
             return cap == 2 && lines.count == 2 && lines.contains { $0.contains("booted by hand") } && lines.contains { $0.contains("held by alice") }
         }
         #expect(env.shutDown.isEmpty)
@@ -351,7 +369,7 @@ struct SimulatorPoolTests {
         env.add(1, state: "Booted")
         env.add(2, name: "iPad Air", state: "Booted")
         let shut = env.add(3)
-        #expect(throws: SimulatorPoolError.self) { try claim(alice, shut) }
+        #expect(throws: BootCapReached.self) { try claim(alice, shut) }
         #expect(try claim(alice, shut, cap: 3).udid == shut)
     }
 

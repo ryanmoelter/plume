@@ -128,9 +128,25 @@ struct DeviceRegistryCodecTests {
         let registry = try DeviceFileCodec.decode(SimulatorRegistry.self, from: Data(json.utf8))
         #expect(registry.leases["U"]?.form == nil)
         #expect(registry.pending.isEmpty)
-        #expect(throws: DeviceRegistryCodec.DecodeError.tooNew(2)) {
-            try DeviceFileCodec.decode(BootRegistry.self, from: Data(#"{"version": 2}"#.utf8))
+        #expect(throws: DeviceRegistryCodec.DecodeError.tooNew(3)) {
+            try DeviceFileCodec.decode(BootRegistry.self, from: Data(#"{"version": 3}"#.utf8))
         }
+    }
+
+    private struct LegacyBootFile: VersionedDeviceFile {
+        static let currentVersion = 1
+        var version = 1
+        init() {}
+    }
+
+    @Test func olderWritersRefuseBootMetadataTheyCannotPreserve() throws {
+        let current = try DeviceFileCodec.encode(BootRegistry())
+        #expect(throws: DeviceRegistryCodec.DecodeError.tooNew(2)) {
+            _ = try DeviceFileCodec.decode(LegacyBootFile.self, from: current)
+        }
+        let upgraded = try DeviceFileCodec.decode(BootRegistry.self, from: Data(#"{"version":1,"devices":{"simulator:one":{"bootedAt":1,"idleSince":2}}}"#.utf8))
+        #expect(upgraded.version == 2)
+        #expect(upgraded[.simulator, "one"]?.bootedAt == Date(timeIntervalSince1970: 1))
     }
 
     @Test func defaultDirectoryIsTheReleaseDataDirectory() {

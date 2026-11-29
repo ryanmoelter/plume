@@ -38,17 +38,41 @@ struct IntegrationsSettingsPane: View {
 
             Section {
                 Stepper(value: $settings.maxConcurrentSimulators, in: DeviceLimits.maxSimulatorsRange) {
-                    Text("Booted at once: \(settings.maxConcurrentSimulators)")
-                    Text("Counts simulators booted by hand too. At the limit, `plume devices` shuts down the one it booted that has been idle longest.")
-                        .foregroundStyle(.secondary)
+                    Text("Simulators: \(settings.maxConcurrentSimulators)")
                 }
                 .plumeID(
                     "settings.maxSimulators",
                     value: String(settings.maxConcurrentSimulators),
                     setValue: { value in Int(value).map { settings.maxConcurrentSimulators = $0 } }
                 )
+                Stepper(value: $settings.maxConcurrentEmulators, in: DeviceLimits.emulators.range) {
+                    Text("Emulators: \(settings.maxConcurrentEmulators)")
+                }
+                .plumeID(
+                    "settings.maxEmulators",
+                    value: String(settings.maxConcurrentEmulators),
+                    setValue: { value in Int(value).map { settings.maxConcurrentEmulators = $0 } }
+                )
+                Stepper(value: $settings.maxConcurrentVMs, in: DeviceLimits.vms.range) {
+                    Text("VMs: \(settings.maxConcurrentVMs)")
+                }
+                .plumeID(
+                    "settings.maxVMs",
+                    value: String(settings.maxConcurrentVMs),
+                    setValue: { value in Int(value).map { settings.maxConcurrentVMs = $0 } }
+                )
+                Stepper(value: $settings.maxBootedDevices, in: DeviceLimits.total.range) {
+                    Text("Total: \(settings.maxBootedDevices)")
+                }
+                .plumeID(
+                    "settings.maxBootedDevices",
+                    value: String(settings.maxBootedDevices),
+                    setValue: { value in Int(value).map { settings.maxBootedDevices = $0 } }
+                )
             } header: {
-                Text("Simulators")
+                Text("Devices")
+            } footer: {
+                Text("Limits devices booted at once, including simulators and emulators started by hand. At a limit, Plume shuts down a device it booted that has been idle longest.")
             }
         }
         .formStyle(.grouped)

@@ -16,6 +16,7 @@ nonisolated extension Devices {
     /// Every slot is in use; `slots` are the app's VM rows for the message.
     struct VMPoolFull: Error {
         var slots: [VMLeaseInfo]
+        var message: String = "VM cap reached or no VM slot is free"
     }
 
     /// The app has 4 minutes to boot a VM; this outlasts that so its own failure is what's reported.
@@ -37,7 +38,7 @@ nonisolated extension Devices {
         } catch {
             throw CLIFailure("VMs need a running Plume, and none answered at \(socket): \(describe(error))")
         }
-        if response.poolFull == true { throw VMPoolFull(slots: response.vms ?? []) }
+        if response.poolFull == true { throw VMPoolFull(slots: response.vms ?? [], message: response.error ?? "VM cap reached or no VM slot is free") }
         guard response.ok else {
             throw CLIFailure(response.error ?? "Plume refused without saying why", code: response.conflict == true ? conflictExitCode : CLIExitCode.failure)
         }
@@ -144,7 +145,7 @@ nonisolated extension Devices {
                 _ = try? app.send(.releaseVM(.init(key: key, owner: owner, force: false)), to: socket)
                 if slot.poolFull == true {
                     let slots = (try? app.send(.listVMs, to: socket))?.vms ?? []
-                    throw VMPoolFull(slots: slots)
+                    throw VMPoolFull(slots: slots, message: slot.error ?? "VM cap reached or no VM slot is free")
                 }
                 throw CLIFailure("\(key) failed to boot: \(slot.error ?? "no reason given")")
             case .idle, .stopping, .resetting:
@@ -166,7 +167,7 @@ nonisolated extension Devices {
     }
 
     static func printVMPoolFull(_ full: VMPoolFull, console: any CLIConsole, now: Date) {
-        console.printError("\(programName): VM pool full (\(VMPaths.slotCount) of \(VMPaths.slotCount) slots in use); current VM leases:")
+        console.printError("\(programName): \(full.message); current VM leases:")
         for slot in full.slots { console.printError("  " + vmListLine(slot, now: now, color: false)) }
         console.printError("(wait, or 'plume devices release vm:<n>' one you own)")
     }
