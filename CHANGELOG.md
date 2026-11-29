@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.21.0-beta.2 (45)
+
+### New
+
+- Show messages between agents as bubbles
+  - Name the other agent beside each message, with its live status, and open it from there
+  - Place a parent above the message, and a child or subagent below it
+- Show Workflow runs in the chat
+- Drafts
+  - Show an unsent draft in the sidebar
+  - Keep drafts across restarts, including images
+- Summarize a task's multiple chats into a single task title using local Apple intelligence
+  - Turn off in Settings > General
+- Sort the info pane's pull requests and Linear issues by how the agent touched them
+  - Linear issues: Pinned, Started, Created, Mentioned
+  - Pull requests: Pinned, Edited, Mentioned
+- Show a pull request's review state on its link chip
+- Turn bare Linear issue IDs like PLUME-123 into chips in the chat
+- Animate status and title changes in the sidebar and info pane
+- `plume stack undo`, `plume stack absorb` and `plume stack split --hunks`
+- Misc fixes
+  - Show an I-beam over chat text
+  - Resize the window more smoothly with a long chat open
+  - Fix a crash when clicking a prompt in the minimap of a long chat
+  - Stop showing a subagent as working forever after its session was interrupted
+  - Show a gray dot for awaiting reply in the info pane
+  - Show why an agent failed to start
+  - Show a tab's last known branch when its folder is missing
+  - Keep a tab's chosen model alias
+  - Give Haiku 5.5 its 1M context
+  - Warn about worktrees that overlap in `plume wt list`
+  - Describe the emulator toolbar buttons in tooltips
+
+### Recently
+
+- Labs: Run macOS VMs, from a device tab
+- Better Codex support
+- Let agents start child sessions in new tabs
+- Show each agent in a task in the sidebar
+- Show Fable quota and usage credits
+
 ## 0.21.0-beta.1 (44)
 
 ### New

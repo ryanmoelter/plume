@@ -46,6 +46,21 @@ struct LinearActivityScannerTests {
         )], subagent: nil)
         #expect(found.map(\.identifier) == ["PLUME-131"])
         #expect(found.first?.requestedState == "Backlog")
+        #expect(found.first?.isCreate == true)
+    }
+
+    @Test func saveIssueWithAnExistingIdIsNotACreate() {
+        let found = LinearActivityScanner.scan([message(
+            call("mcp__plume-linear__save_issue", #"{"id": "PLUME-231", "state": "In Progress"}"#)
+        )], subagent: nil)
+        #expect(found.first?.isCreate == false)
+    }
+
+    @Test func updateIssueIsNeverACreate() {
+        let found = LinearActivityScanner.scan([message(
+            call("mcp__plume-linear__update_issue", #"{"state": "In Progress"}"#, result: #"{"identifier":"PLUME-9"}"#)
+        )], subagent: nil)
+        #expect(found.first?.isCreate == false)
     }
 
     @Test func uuidInputResolvesThroughResult() {

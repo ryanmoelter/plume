@@ -322,7 +322,7 @@ struct TaskRowLinearLinesTests {
         LinkedLinearIssue(identifier: id, role: role, sources: [.manual], subagents: [], touchedByMainAgent: false)
     }
 
-    @Test func linearLinesCapAtTwoWithAnOverflowCount() {
+    @Test func linearLinesCapAtThreeWithAnOverflowCount() {
         let lines = TaskRowDetails.linearLines(
             [linked("PLUME-1"), linked("PLUME-2"), linked("PLUME-3"), linked("PLUME-4")],
             states: { _ in nil }
@@ -330,13 +330,17 @@ struct TaskRowLinearLinesTests {
         #expect(lines == [
             .linearIssue(identifier: "PLUME-1", state: nil),
             .linearIssue(identifier: "PLUME-2", state: nil),
-            .linearOverflow(2),
+            .linearIssue(identifier: "PLUME-3", state: nil),
+            .linearOverflow(1),
         ])
     }
 
-    @Test func exactlyTwoIssuesHaveNoOverflowLine() {
-        let lines = TaskRowDetails.linearLines([linked("PLUME-1"), linked("PLUME-2")], states: { _ in nil })
-        #expect(lines.count == 2)
+    @Test func exactlyThreeIssuesHaveNoOverflowLine() {
+        let lines = TaskRowDetails.linearLines(
+            [linked("PLUME-1"), linked("PLUME-2"), linked("PLUME-3")],
+            states: { _ in nil }
+        )
+        #expect(lines.count == 3)
     }
 
     @Test func mentionedIssuesTakeNoLine() {
@@ -345,6 +349,51 @@ struct TaskRowLinearLinesTests {
             states: { _ in .loading }
         )
         #expect(lines == [.linearIssue(identifier: "PLUME-2", state: .loading)])
+    }
+
+    private func issue(_ identifier: String, stateType: LinearStateType) -> LinearIssue {
+        LinearIssue(
+            identifier: identifier, title: "T", url: "https://linear.app/x/issue/\(identifier)",
+            stateName: "S", stateType: stateType, stateColor: "#000000",
+            assigneeName: nil, teamKey: "PLUME"
+        )
+    }
+
+    /// A done issue pinned first still drops behind open ones pinned later.
+    @Test func openIssuesRankAheadOfCompletedOnesRegardlessOfLinkOrder() {
+        let done = issue("PLUME-1", stateType: .completed)
+        let started = issue("PLUME-2", stateType: .started)
+        let unstarted = issue("PLUME-3", stateType: .unstarted)
+        let lines = TaskRowDetails.linearLines(
+            [linked("PLUME-1"), linked("PLUME-2"), linked("PLUME-3")],
+            states: { identifier in
+                switch identifier {
+                case "PLUME-1": .issue(done)
+                case "PLUME-2": .issue(started)
+                case "PLUME-3": .issue(unstarted)
+                default: nil
+                }
+            }
+        )
+        #expect(lines == [
+            .linearIssue(identifier: "PLUME-2", state: .issue(started)),
+            .linearIssue(identifier: "PLUME-3", state: .issue(unstarted)),
+            .linearIssue(identifier: "PLUME-1", state: .issue(done)),
+        ])
+    }
+
+    /// Two issues of the same rank keep their original link order.
+    @Test func sameRankIssuesKeepLinkOrder() {
+        let first = issue("PLUME-1", stateType: .unstarted)
+        let second = issue("PLUME-2", stateType: .unstarted)
+        let lines = TaskRowDetails.linearLines(
+            [linked("PLUME-1"), linked("PLUME-2")],
+            states: { identifier in identifier == "PLUME-1" ? .issue(first) : .issue(second) }
+        )
+        #expect(lines == [
+            .linearIssue(identifier: "PLUME-1", state: .issue(first)),
+            .linearIssue(identifier: "PLUME-2", state: .issue(second)),
+        ])
     }
 
     @Test func linearAccessibilityTextNamesStateAndTitle() {
@@ -382,16 +431,81 @@ struct TaskRowPinnedPullRequestLinesTests {
         .pullRequest(PullRequest(number: 1, state: .open, isDraft: false, url: url))
     }
 
-    @Test func pinnedPullRequestsCapAtTwoWithAnOverflowCount() {
+    private func entry(_ number: Int, _ state: PullRequestState, draft: Bool = false) -> MentionCandidate.PullRequestEntry {
+        MentionCandidate.PullRequestEntry(
+            number: number, title: "T", url: "https://github.com/a/b/pull/\(number)",
+            state: state, isDraft: draft, updatedAt: nil
+        )
+    }
+
+    @Test func pinnedPullRequestsCapAtThreeWithAnOverflowCount() {
         let lines = TaskRowDetails.pinnedPullRequestLines(
-            [ref(1), ref(2), ref(3)],
+            [ref(1), ref(2), ref(3), ref(4)],
             groups: [],
             details: { _ in nil }
         )
         #expect(lines == [
             .pinnedPullRequest(ref(1), detail: nil),
             .pinnedPullRequest(ref(2), detail: nil),
+            .pinnedPullRequest(ref(3), detail: nil),
             .pinnedPullRequestOverflow(1),
+        ])
+    }
+
+    /// A merged pull request pinned first still drops behind open ones
+    /// pinned later.
+    @Test func openPullRequestsRankAheadOfMergedOnesRegardlessOfPinOrder() {
+        let lines = TaskRowDetails.pinnedPullRequestLines(
+            [ref(1), ref(2), ref(3)],
+            groups: [],
+            details: { reference in
+                switch reference.number {
+                case 1: .pullRequest(entry(1, .merged))
+                case 2: .pullRequest(entry(2, .open))
+                case 3: .pullRequest(entry(3, .open, draft: true))
+                default: nil
+                }
+            }
+        )
+        #expect(lines == [
+            .pinnedPullRequest(ref(2), detail: .pullRequest(entry(2, .open))),
+            .pinnedPullRequest(ref(3), detail: .pullRequest(entry(3, .open, draft: true))),
+            .pinnedPullRequest(ref(1), detail: .pullRequest(entry(1, .merged))),
+        ])
+    }
+
+    /// Two pull requests of the same rank keep their original pin order.
+    @Test func sameRankPullRequestsKeepPinOrder() {
+        let lines = TaskRowDetails.pinnedPullRequestLines(
+            [ref(1), ref(2)],
+            groups: [],
+            details: { reference in .pullRequest(entry(reference.number, .open)) }
+        )
+        #expect(lines == [
+            .pinnedPullRequest(ref(1), detail: .pullRequest(entry(1, .open))),
+            .pinnedPullRequest(ref(2), detail: .pullRequest(entry(2, .open))),
+        ])
+    }
+
+    /// An unresolved detail ranks as unknown, between open and closed, so it
+    /// neither jumps ahead of open work nor hides behind it indefinitely.
+    @Test func unresolvedDetailsRankBetweenOpenAndClosed() {
+        let lines = TaskRowDetails.pinnedPullRequestLines(
+            [ref(1), ref(2), ref(3)],
+            groups: [],
+            details: { reference in
+                switch reference.number {
+                case 1: .pullRequest(entry(1, .closed))
+                case 2: nil
+                case 3: .pullRequest(entry(3, .open))
+                default: nil
+                }
+            }
+        )
+        #expect(lines == [
+            .pinnedPullRequest(ref(3), detail: .pullRequest(entry(3, .open))),
+            .pinnedPullRequest(ref(2), detail: nil),
+            .pinnedPullRequest(ref(1), detail: .pullRequest(entry(1, .closed))),
         ])
     }
 

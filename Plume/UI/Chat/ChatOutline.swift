@@ -281,7 +281,7 @@ enum ChatOutlineBuilder {
             proseWeight(of: text, block: nil)
         case .slashCommandPrompt:
             toolCallWeight
-        case .agentMessageTitle:
+        case .agentPeer:
             toolCallWeight
         case .agentMessageToggle:
             0

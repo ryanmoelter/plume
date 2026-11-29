@@ -34,6 +34,11 @@ enum ControlStatusCommands {
             let known = TaskStatus.allCases.map(\.rawValue).joined(separator: ", ")
             throw ControlError.badParams("unknown status \"\(raw)\"; expected one of \(known)")
         }
+        guard status != .drafted else {
+            throw ControlError.badParams(
+                "tab.status cannot set drafted: it follows the composer's draft; use setValue with target {\"kind\":\"composer\"}"
+            )
+        }
         let tasks = try ControlTabCommands.liveTasks(in: context)
         let tab = try ControlTabCommands.tab(id: params.tabID, label: params.label, among: tasks)
         guard let task = tab.task else { throw ControlError.notFound("the task of tab \(tab.id)") }

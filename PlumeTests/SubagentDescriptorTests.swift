@@ -112,7 +112,7 @@ struct SubagentDescriptorTests {
             """#,
         ]))
 
-        #expect(results.signal(forAgentID: "toolu_1") == nil)
+        #expect(results.signal(forAgentID: "toolu_1", toolUseID: nil) == nil)
     }
 
     /// Every line of a subagent's own transcript is marked `isSidechain`, so

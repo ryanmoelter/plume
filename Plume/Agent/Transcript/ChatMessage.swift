@@ -48,6 +48,15 @@ nonisolated struct ToolCall: Identifiable, Equatable {
     var resultImages: [ChatImage] = []
     var artifact: ArtifactToolCall?
     var sentFiles: SentUserFiles?
+    /// Set on a `Workflow` call once its result names the run it launched.
+    var workflowLaunch: WorkflowLaunch?
+    var agentMessageSend: AgentMessageSend?
+
+    /// A send that went through. Until its result arrives, or when it
+    /// failed, the call draws as a plain tool row.
+    var deliveredSend: AgentMessageSend? {
+        didFail || result == nil ? nil : agentMessageSend
+    }
 
     /// The claude.ai page an Artifact call worked on, to link from its row.
     var artifactURL: URL? {

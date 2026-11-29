@@ -121,13 +121,19 @@ final class ChildSessionCoordinator {
     /// which may not be the row's. False when no open window holds it.
     @discardableResult
     func select(sessionID: String) -> Bool {
-        guard let id = UUID(uuidString: sessionID),
-              let task = CLICommandHandler.shared.currentTask(ofTab: id)?.task,
-              let tab = task.liveTabs.first(where: { $0.id == id })
-        else { return false }
+        guard let (tab, task) = openTab(sessionID: sessionID) else { return false }
         TaskStore.selectTab(tab, in: task)
         Notifier.shared.pendingRoute = Notifier.Route(taskID: task.id, tabID: tab.id)
         return true
+    }
+
+    /// The open tab a session id names, in whichever task holds it.
+    func openTab(sessionID: String) -> (tab: TaskTab, task: WorkTask)? {
+        guard let id = UUID(uuidString: sessionID),
+              let task = CLICommandHandler.shared.currentTask(ofTab: id)?.task,
+              let tab = task.liveTabs.first(where: { $0.id == id })
+        else { return nil }
+        return (tab, task)
     }
 
     nonisolated static func sessionID(of tab: TaskTab) -> String { tab.id.uuidString }

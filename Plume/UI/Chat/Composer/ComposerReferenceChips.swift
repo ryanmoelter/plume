@@ -142,8 +142,10 @@ extension ComposerReferenceChip {
                   let target = ReferenceTarget.classify(url, base: nil),
                   case .pullRequest = target else { return nil }
             var fallback: ReferenceChipDetail?
-            if case let .pullRequest(state, isDraft) = resolved.state {
-                fallback = .pullRequest(.init(number: number, title: resolved.title ?? "", state: state, isDraft: isDraft))
+            if case let .pullRequest(state, isDraft, reviewDecision, _) = resolved.state {
+                fallback = .pullRequest(.init(
+                    number: number, title: resolved.title ?? "", state: state, isDraft: isDraft, reviewDecision: reviewDecision
+                ))
             }
             return ToolTip(target: target, fallback: fallback, title: resolved.title)
         case .file:

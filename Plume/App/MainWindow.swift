@@ -212,6 +212,7 @@ struct MainWindow: View {
             requestDelete: { requestRemoval(of: $0, verb: .delete) }
         )
         .modifier(SidebarColumnWidth(task: selectedTask, widths: columnWidths))
+        .plumeControlsHidden(columnVisibility == .detailOnly)
     }
 
     /// Its own `ViewModifier` so `body`'s modifier chain stays within a
@@ -491,6 +492,11 @@ struct MainWindow: View {
             guard tab.title != title else { return }
             tab.title = title
         }
+        TaskTitleSummarizer.shared.onSummaryMade = { taskID, summary in
+            guard let task = tasks.first(where: { $0.id == taskID }) else { return }
+            if task.summarizedChatTitles != summary.chatTitles { task.summarizedChatTitles = summary.chatTitles }
+            if task.summarizedTitle != summary.title { task.summarizedTitle = summary.title }
+        }
         TitleStore.shared.onConversationReset = { tabID in
             guard let tab = tasks.lazy.flatMap(\.tabs).first(where: { $0.id == tabID }) else { return }
             tab.title = nil
@@ -519,5 +525,6 @@ struct MainWindow: View {
             }
         }
         UnreadPersistence().restore(tasks.flatMap(\.tabs))
+        DraftStore.shared.pruneRestored(keeping: Set(tasks.flatMap(\.tabs).map(\.id) + [HomeComposerTab.tabID]))
     }
 }

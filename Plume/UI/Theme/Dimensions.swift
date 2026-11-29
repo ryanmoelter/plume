@@ -38,6 +38,10 @@ struct Dimensions: Equatable {
     /// column of its own.
     let horizontalBleedPadding: CGFloat = 12
 
+    /// The widest a chat row lays out. A row given more only centers its
+    /// bleed column in the extra, so its layout and height stop changing here.
+    var bleedRowWidth: CGFloat { bleedWidth + 2 * horizontalBleedPadding }
+
     /// Vertical breathing room around a list item.
     let verticalPadding: CGFloat = 16
 

@@ -504,6 +504,34 @@ struct SubagentLingerIsDrivenByTheStoreTests {
         #expect(store.subagents(forTab: tab).first?.status == .working)
     }
 
+    @Test func aSidecarToolUseIDJoinsTheParentsInterruptedResultToItsSubagent() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let path = dir.appending(path: "session.jsonl")
+        let subagents = dir.appending(path: "session/subagents")
+        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        let spawn = #"{"type":"assistant","uuid":"u1","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_X","name":"Agent","input":{"description":"Fix"}}]}}"#
+        let interrupted = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown.]","is_error":true,"tool_use_id":"toolu_X"}]},"toolUseResult":"[Tool call interrupted]","toolDenialKind":"interrupted","uuid":"u2","parentUuid":"u1","timestamp":"2026-11-24T02:24:32.035Z"}"#
+        try Data((spawn + "\n" + interrupted + "\n").utf8).write(to: path)
+        let midStep = #"{"type":"assistant","uuid":"a1","isSidechain":true,"message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"#
+        try Data((midStep + "\n").utf8).write(to: subagents.appending(path: "agent-aX.jsonl"))
+        let meta = #"{"agentType":"general-purpose","description":"Fix","toolUseId":"toolu_X","spawnDepth":1,"requestShape":"foreground"}"#
+        try Data(meta.utf8).write(to: subagents.appending(path: "agent-aX.meta.json"))
+
+        let engine = StatusEngine()
+        let store = TranscriptStore(
+            debounce: .milliseconds(10),
+            statusEngine: engine,
+            isTabLive: { _ in true }
+        )
+        let (task, tab) = (UUID(), UUID())
+        engine.setStatus(.working, taskID: task, tabID: tab)
+        store.watch(tabID: tab, transcriptPath: path.path)
+        await waitUntil(store) { !store.subagents(forTab: tab).isEmpty }
+
+        #expect(store.subagents(forTab: tab).first?.descriptor?.toolUseID == "toolu_X")
+        #expect(store.subagents(forTab: tab).first?.status == .interrupted)
+    }
+
     /// The reported bug's actual trigger: a tab that ran this session (never
     /// restored, so not dormant) loses its process — sleep, a quit mid-turn —
     /// leaving a subagent transcript stuck mid-step with nothing behind it.

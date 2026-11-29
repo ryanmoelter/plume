@@ -132,8 +132,10 @@ nonisolated enum ConversationReferenceScanner {
     )
 
     /// Uppercase only, as Linear writes them, so prose like `step-1` never
-    /// reads as an issue of a team keyed `STEP`.
-    private static let identifierPattern = try! NSRegularExpression(
+    /// reads as an issue of a team keyed `STEP`. Shared with
+    /// `MarkdownHighlighter.bareLinearMentionRanges`, which turns the same
+    /// shape into a reference chip.
+    static let identifierPattern = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z0-9_])[A-Z][A-Z0-9]{0,6}-[0-9]+(?![A-Za-z0-9_])"#
     )
 

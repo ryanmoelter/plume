@@ -194,6 +194,34 @@ nonisolated enum MarkdownHighlighter {
         let url: NSRange
     }
 
+    struct BareLinearMentionRange: Equatable {
+        let range: NSRange
+        let identifier: String
+    }
+
+    /// A plain-text `PLUME-123`, outside code spans, outside any existing
+    /// `[label](url)` link, and outside a bare `https://…` link. Uses the
+    /// same uppercase-only shape as `ConversationReferenceScanner`, so prose
+    /// like `step-1` is never mistaken for one.
+    static func bareLinearMentionRanges(in text: String) -> [BareLinearMentionRange] {
+        let ns = text as NSString
+        guard ns.range(of: "-").location != NSNotFound else { return [] }
+        var ignored: [Span] = []
+        let full = NSRange(location: 0, length: ns.length)
+        let codeRanges = inlineCodeSpans(in: ns, range: full, into: &ignored)
+        let linkRanges = linkPattern.matches(in: text, range: full).map(\.range)
+        let bareLinks = bareLinkRanges(in: text).map(\.range)
+        var found: [BareLinearMentionRange] = []
+        ConversationReferenceScanner.identifierPattern.enumerateMatches(in: text, range: full) { match, _, _ in
+            guard let match else { return }
+            let whole = match.range
+            let overlaps: (NSRange) -> Bool = { NSIntersectionRange($0, whole).length > 0 }
+            guard !codeRanges.contains(where: overlaps), !linkRanges.contains(where: overlaps), !bareLinks.contains(where: overlaps) else { return }
+            found.append(BareLinearMentionRange(range: whole, identifier: ns.substring(with: whole)))
+        }
+        return found
+    }
+
     private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", "*", "_", "~", "'", "\""]
 
     private static let bareLinkPattern = try! NSRegularExpression(

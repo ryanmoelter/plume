@@ -297,7 +297,8 @@ nonisolated enum TranscriptParser {
                             interactive: InteractiveToolPayload.decoding(name: name, input: input),
                             result: nil,
                             artifact: ArtifactToolCall(name: name, input: input),
-                            sentFiles: SentUserFiles(name: name, input: input)
+                            sentFiles: SentUserFiles(name: name, input: input),
+                            agentMessageSend: AgentMessageSend(name: name, input: input)
                         )
                         pendingAssistantBlocks.append(.toolCall(call))
                         pendingToolCalls[id] = .pendingAssistant(blockIndex: pendingAssistantBlocks.count - 1)
@@ -345,7 +346,8 @@ nonisolated enum TranscriptParser {
                         toolUseId: result.toolUseId,
                         content: result.content,
                         images: result.images,
-                        isError: result.isError
+                        isError: result.isError,
+                        workflowLaunch: entry.toolUseResult?.workflowLaunch
                     )
                 }
 
@@ -446,7 +448,13 @@ nonisolated enum TranscriptParser {
             pendingAssistantTimestamp = nil
         }
 
-        private mutating func applyResult(toolUseId: String, content: String?, images: [ChatImage], isError: Bool) {
+        private mutating func applyResult(
+            toolUseId: String,
+            content: String?,
+            images: [ChatImage],
+            isError: Bool,
+            workflowLaunch: WorkflowLaunch?
+        ) {
             guard let location = pendingToolCalls.removeValue(forKey: toolUseId) else { return }
             switch location {
             case .pendingAssistant(let blockIndex):
@@ -456,6 +464,7 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
+                if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
                 pendingAssistantBlocks[blockIndex] = .toolCall(call)
             case .flushedMessage(let messageIndex, let blockIndex):
                 guard transcript.messages.indices.contains(messageIndex),
@@ -465,6 +474,7 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
+                if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
                 transcript.messages[messageIndex].blocks[blockIndex] = .toolCall(call)
             }
         }

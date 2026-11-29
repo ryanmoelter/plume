@@ -96,9 +96,11 @@ struct FoldersSection: View, ThemedView {
         let name = workingDirectoryName ?? workingDirectory?.name ?? ""
         let label = HStack(spacing: InfoPaneLayout.columnSpacing) {
             InfoPaneIcon { Image(systemName: "folder") }
-            Text(name)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            FadeWipeText(name) {
+                Text($0)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
             Spacer(minLength: 4)
             if canEdit { addCue }
         }
@@ -238,9 +240,11 @@ private struct FolderRowView: View, ThemedView {
         Menu { menuItems } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { Image(systemName: "folder").hidden() }
-                Text(displayName)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                FadeWipeText(displayName) {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 if let note {
                     Text(note)
                         .lineLimit(1)

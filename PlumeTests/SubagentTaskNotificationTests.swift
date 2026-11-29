@@ -36,26 +36,26 @@ struct SubagentTaskNotificationTests {
     }
 
     @Test func aCompletedNotificationCompletesTheSubagent() {
-        #expect(results([queueLine(notification())]).signal(forAgentID: "a1") == .completed)
+        #expect(results([queueLine(notification())]).signal(forAgentID: "a1", toolUseID: nil) == .completed)
     }
 
     @Test func aFailedNotificationIsAFailure() {
-        #expect(results([queueLine(notification(status: "failed"))]).signal(forAgentID: "a1") == .failed)
+        #expect(results([queueLine(notification(status: "failed"))]).signal(forAgentID: "a1", toolUseID: nil) == .failed)
     }
 
     /// The corpus's other two statuses. Neither says what the agent did, but
     /// both say it is no longer running.
     @Test(arguments: ["killed", "stopped"])
     func anEndingWithNoReportStopsTheSubagent(status: String) {
-        #expect(results([queueLine(notification(status: status))]).signal(forAgentID: "a1") == .stopped)
+        #expect(results([queueLine(notification(status: status))]).signal(forAgentID: "a1", toolUseID: nil) == .stopped)
     }
 
     @Test func anUnrecognizedStatusIsNoSignal() {
-        #expect(results([queueLine(notification(status: "something-new"))]).signal(forAgentID: "a1") == nil)
+        #expect(results([queueLine(notification(status: "something-new"))]).signal(forAgentID: "a1", toolUseID: nil) == nil)
     }
 
     @Test func aNotificationWithNoStatusIsNoSignal() {
-        #expect(results([queueLine(notification(status: nil))]).signal(forAgentID: "a1") == nil)
+        #expect(results([queueLine(notification(status: nil))]).signal(forAgentID: "a1", toolUseID: nil) == nil)
     }
 
     /// An agent's own report can quote the tags, so only the header counts.
@@ -66,8 +66,8 @@ struct SubagentTaskNotificationTests {
         ))
         let parsed = results([line])
 
-        #expect(parsed.signal(forAgentID: "a1") == .stopped)
-        #expect(parsed.signal(forAgentID: "a2") == nil)
+        #expect(parsed.signal(forAgentID: "a1", toolUseID: nil) == .stopped)
+        #expect(parsed.signal(forAgentID: "a2", toolUseID: nil) == nil)
     }
 
     @Test func aStopOutranksTheLaunchThatPrecededIt() {
@@ -76,7 +76,7 @@ struct SubagentTaskNotificationTests {
             queueLine(notification(status: "killed")),
         ]
 
-        #expect(results(lines).signal(forAgentID: "a1") == .stopped)
+        #expect(results(lines).signal(forAgentID: "a1", toolUseID: nil) == .stopped)
     }
 
     /// An agent resumed after a stop goes on to report, and that report is
@@ -87,7 +87,7 @@ struct SubagentTaskNotificationTests {
             queueLine(notification()),
         ]
 
-        #expect(results(lines).signal(forAgentID: "a1") == .completed)
+        #expect(results(lines).signal(forAgentID: "a1", toolUseID: nil) == .completed)
     }
 
     @Test func aQueueLineThatIsNotANotificationIsIgnored() {
@@ -97,7 +97,7 @@ struct SubagentTaskNotificationTests {
             queueLine("<task-notification>\n<status>completed</status>\n</task-notification>"),
         ]
 
-        #expect(results(lines).signal(forAgentID: "a1") == nil)
+        #expect(results(lines).signal(forAgentID: "a1", toolUseID: nil) == nil)
     }
 
     /// The notification is a `queue-operation` line's payload. The same text
@@ -111,7 +111,7 @@ struct SubagentTaskNotificationTests {
         ]
         let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
 
-        #expect(SubagentSpawnResults(parentData: data).signal(forAgentID: "a1") == nil)
+        #expect(SubagentSpawnResults(parentData: data).signal(forAgentID: "a1", toolUseID: nil) == nil)
     }
 
     @Test func aNotificationOutranksTheLaunchThatPrecededIt() {
@@ -120,7 +120,7 @@ struct SubagentTaskNotificationTests {
             queueLine(notification()),
         ]
 
-        #expect(results(lines).signal(forAgentID: "a1") == .completed)
+        #expect(results(lines).signal(forAgentID: "a1", toolUseID: nil) == .completed)
     }
 
     @Test func theEntryExposesTheNotificationItCarries() {

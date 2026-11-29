@@ -17,7 +17,9 @@ struct ReferenceChipPieceTests {
         _ cache: ChatPieceCache,
         _ text: String,
         revision: Int = 0,
-        titles: [ReferenceTarget: String] = [:]
+        titles: [ReferenceTarget: String] = [:],
+        teamKeys: Set<String> = [],
+        linearIssueURLs: [String: URL] = [:]
     ) -> [ChatPiece] {
         cache.pieces(
             for: [ChatMessage(id: "a", role: .assistant, blocks: [.markdown(text)], timestamp: nil, isLive: false)],
@@ -26,7 +28,9 @@ struct ReferenceChipPieceTests {
             dimensions: dimensions,
             referenceRevision: revision,
             linkBase: URL(fileURLWithPath: "/repo"),
-            referenceTitle: { titles[$0] }
+            teamKeys: teamKeys,
+            referenceTitle: { titles[$0] },
+            linearIssueURL: { linearIssueURLs[$0] }
         )
     }
 
@@ -69,6 +73,23 @@ struct ReferenceChipPieceTests {
         )
         #expect(cache.referenceTargets == [.linear(identifier: "PLUME-1")])
         #expect(paragraphText(pieces) == "See [\(chip)Add chips](\(issueURL)) and `x`.")
+    }
+
+    @Test func aBareMentionOutsideTheConnectedTeamsStaysPlainEvenBesideAChip() {
+        let cache = ChatPieceCache()
+        // The title store never evicts a resolved title, so a stale one can
+        // sit in `titles` for a team that isn't connected any more. The gate
+        // belongs on this path too, not only on which targets get "wanted".
+        let pieces = build(
+            cache,
+            "Open [App.swift](Sources/App.swift) and fix PLUME-1 too.",
+            titles: [
+                .file(path: "/repo/Sources/App.swift"): "App.swift",
+                .linear(identifier: "PLUME-1"): "Add chips",
+            ],
+            linearIssueURLs: ["PLUME-1": URL(string: issueURL)!]
+        )
+        #expect(paragraphText(pieces) == "Open [\(chip)App.swift](Sources/App.swift) and fix PLUME-1 too.")
     }
 
     private func artifactMessages(_ text: String, published url: String, title: String) -> [ChatMessage] {

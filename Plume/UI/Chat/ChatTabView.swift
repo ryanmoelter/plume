@@ -60,7 +60,7 @@ struct ChatTabView: View, ThemedView {
     /// message starts below it.
     /// Both start from the last chat measured, so a task opens with its pane
     /// already in place rather than animating there.
-    @State private var conversationWidth = Self.lastConversationWidth
+    @State private var conversationWidth = ChatConversationWidth(Self.lastConversationWidth)
     @State private var collapsedInfoPaneHeight = Self.lastCollapsedInfoPaneHeight
     /// What `InfoPaneLayout.showsBeside` last answered. Seeded across mounts,
     /// so switching tasks inside the dead band keeps the pane as it was.
@@ -181,7 +181,38 @@ struct ChatTabView: View, ThemedView {
                 case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
                 }
             },
-            open: { openSubagentID = $0.id }
+            open: { openSubagentID = $0.id },
+            workflowRuns: {
+                switch tab.provider {
+                case .claudeCode: TranscriptStore.shared.workflowRuns(forTab: tab.id)
+                case .codex: [:]
+                }
+            }
+        )
+    }
+
+    private var sessionDirectory: ChatSessionDirectory {
+        let tab = tab
+        let task = task
+        return ChatSessionDirectory(
+            session: { [weak tab] reference in
+                guard let tab else { return nil }
+                let parent = TaskStore.openParent(of: tab)
+                if let parent, reference == AgentPeerLink.parentAlias
+                    || reference.caseInsensitiveCompare(parent.id.uuidString) == .orderedSame {
+                    return .init(facts: Self.sessionFacts(for: parent, ownBranch: nil), isParent: true)
+                }
+                guard let id = UUID(uuidString: reference) else { return nil }
+                if let child = TaskStore.openChildren(of: tab).first(where: { $0.id == id }) {
+                    return .init(facts: Self.sessionFacts(for: child, ownBranch: nil), isParent: false)
+                }
+                guard let other = ChildSessionCoordinator.shared.openTab(sessionID: reference)?.tab else { return nil }
+                return .init(facts: Self.sessionFacts(for: other, ownBranch: nil), isParent: false, isRelated: false)
+            },
+            select: { [weak task] id in
+                guard let task else { return }
+                Self.selectTab(id: id, from: task)
+            }
         )
     }
 
@@ -209,7 +240,10 @@ struct ChatTabView: View, ThemedView {
 
     private var openSubagent: SubagentTranscript? {
         guard let openSubagentID else { return nil }
-        return subagents.first { $0.id == openSubagentID }
+        if let subagent = subagents.first(where: { $0.id == openSubagentID }) { return subagent }
+        guard tab.provider == .claudeCode else { return nil }
+        return TranscriptStore.shared.workflowRuns(forTab: tab.id).values
+            .lazy.flatMap(\.agents).first { $0.id == openSubagentID }
     }
 
     /// The transcript's own `cwd` follows the agent, including through
@@ -305,7 +339,11 @@ struct ChatTabView: View, ThemedView {
         )
         let gitState = GitStateStore.shared.state(for: gitDirectory)
         let checkout = CheckoutFactsStore.shared.facts(for: gitDirectory)
-        let branch = GitState.displayedBranch(state: gitState, storedBranchName: tab.branchName).map {
+        let branch = GitState.displayedBranch(
+            state: gitState,
+            storedBranchName: tab.branchName,
+            lastKnownBranch: GitStateStore.shared.lastKnownBranch(for: gitDirectory)
+        ).map {
             InfoPaneFacts.Branch(
                 name: $0,
                 isWorktree: checkout?.isWorktree ?? false,
@@ -327,8 +365,8 @@ struct ChatTabView: View, ThemedView {
         let relations = InfoPaneFacts.directRelations(of: tab.id, in: family, id: \.id, parentID: \.parentTabID)
         return InfoPaneFacts(
             tabID: tab.id,
-            parentSession: relations.parent.map { sessionFacts(for: $0, ownBranch: branch?.name) },
-            childSessions: relations.children.map { sessionFacts(for: $0, ownBranch: branch?.name) },
+            parentSession: relations.parent.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
+            childSessions: relations.children.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
             liveSubagents: split.live,
             completedSubagents: split.completed,
             backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id),
@@ -361,7 +399,7 @@ struct ChatTabView: View, ThemedView {
         )
     }
 
-    private func sessionFacts(for related: TaskTab, ownBranch: String?) -> InfoPaneFacts.SessionFacts {
+    private static func sessionFacts(for related: TaskTab, ownBranch: String?) -> InfoPaneFacts.SessionFacts {
         let status = TaskRowView.status(of: related)
         let directory = TabDirectoryStore.shared.directory(for: related)
         let branch = GitState.displayedBranch(
@@ -381,7 +419,7 @@ struct ChatTabView: View, ThemedView {
     }
 
     /// A related session may sit in another task, which then opens.
-    private func selectTab(id: UUID) {
+    private static func selectTab(id: UUID, from task: WorkTask) {
         if let target = task.liveTabs.first(where: { $0.id == id }) {
             TaskStore.selectTab(target, in: task)
         } else {
@@ -399,7 +437,7 @@ struct ChatTabView: View, ThemedView {
     /// `working`: the conversation must not claim the main agent is still
     /// speaking.
     private var status: TaskStatus {
-        StatusEngine.shared.status(forTab: tab.id)
+        StatusEngine.shared.agentStatus(forTab: tab.id)
     }
 
     private var displayedContextUsedTokens: Int? {
@@ -1228,6 +1266,7 @@ struct ChatTabView: View, ThemedView {
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatHeight = $0 }
         .environment(\.chatSubagentOpener, subagentOpener)
+        .environment(\.chatSessionDirectory, sessionDirectory)
         .environment(\.chatProposalBoard, proposalBoard)
         .overlay(alignment: .bottom) {
             let reserve = geometry.chatTrailingReserve
@@ -1237,11 +1276,13 @@ struct ChatTabView: View, ThemedView {
                 .animation(.easeOut(duration: 0.22), value: reserve)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            conversationWidth = width
+            let redraws = !sideInfoPaneGeometry(width: width)
+                .drawsSame(as: sideInfoPaneGeometry(width: conversationWidth.value))
+            conversationWidth.update(width, redraws: redraws)
             Self.lastConversationWidth = width
         }
         .onChange(of: geometry.isPinned) { _, isPinned in
-            guard conversationWidth > 0, settings.infoPaneState == .expanded else { return }
+            guard conversationWidth.value > 0, settings.infoPaneState == .expanded else { return }
             setShowsInfoPaneBeside(isPinned)
         }
     }
@@ -1259,8 +1300,12 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var sideInfoPaneGeometry: InfoPaneLayout.SideGeometry {
+        sideInfoPaneGeometry(width: conversationWidth.observed)
+    }
+
+    private func sideInfoPaneGeometry(width: CGFloat) -> InfoPaneLayout.SideGeometry {
         InfoPaneLayout.side(
-            width: conversationWidth,
+            width: width,
             gap: dimensions.panelInset,
             chatColumnWidth: dimensions.contentWidth + chatEdgePadding,
             comfortableChatWidth: max(
@@ -1285,6 +1330,7 @@ struct ChatTabView: View, ThemedView {
             facts: infoPaneFacts(linearLinks: linearLinks),
             glass: planGlass,
             geometry: geometry,
+            maxPaneWidth: { sideInfoPaneGeometry(width: conversationWidth.value).maxPaneWidth },
             bottomInset: floatingPanelHeight,
             onCollapsedHeight: { height in
                 collapsedInfoPaneHeight = height
@@ -1298,7 +1344,7 @@ struct ChatTabView: View, ThemedView {
             linearActions: linearActions,
             pullRequestActions: pullRequestActions,
             folderActions: folderActions,
-            onSelectTab: selectTab(id:)
+            onSelectTab: { [task] in Self.selectTab(id: $0, from: task) }
         )
     }
 
@@ -1660,9 +1706,8 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func persistModel(_ model: AgentModel?) {
-        guard let model, tab.model != model else { return }
+        guard !tab.isModelUserChosen, let model, tab.model != model else { return }
         tab.model = model
-        tab.isModelUserChosen = false
     }
 
     private func persistEffort(_ effort: AgentEffort?) {

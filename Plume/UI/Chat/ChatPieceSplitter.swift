@@ -115,13 +115,7 @@ enum ChatPieceSplitter {
     /// expanding one message's agent reply leaves every other key unchanged.
     private static func agentMessageKeys(of message: ChatMessage, in expanded: Set<String>) -> Set<String> {
         guard !expanded.isEmpty else { return [] }
-        var keys: Set<String> = []
-        for (blockIndex, block) in message.blocks.enumerated() {
-            guard case .injected(.agentMessage, _) = block else { continue }
-            let key = "\(message.id)/\(blockIndex)"
-            if expanded.contains(key) { keys.insert(key) }
-        }
-        return keys
+        return Set(message.blocks.indices.lazy.map { "\(message.id)/\($0)" }.filter(expanded.contains))
     }
 
     private struct MessageContext {
@@ -306,10 +300,10 @@ enum ChatPieceSplitter {
         case .thinking(let text):
             return single(.thinking(text))
         case .toolCall(let call):
-            // The positional guess, for the TUI transport. Headless, a
-            // stalled call is named exactly and the dock draws it instead.
-            let isPending = context.needsInput && blockIndex == message.blocks.count - 1
-            return single(.toolCall(call, isPending: isPending))
+            if let send = bubbleSend(call, at: blockIndex, in: context) {
+                return sentMessagePieces(send, at: blockIndex, in: context, leading: leading, parse: parse)
+            }
+            return single(.toolCall(call, isPending: isPending(blockIndex, in: context)))
         case .injected(let kind, let text):
             if let command = kind.slashCommandLine {
                 var line = markdownPieces(
@@ -329,58 +323,179 @@ enum ChatPieceSplitter {
                 prompt[0].topInset = context.dimensions.toolCallSpacing
                 return prompt
             }
-            guard case .agentMessage(let name, let subagentID) = kind else {
+            guard let link = AgentPeerLink(receiving: kind) else {
                 return single(.injected(kind, text: text))
             }
-            var body = markdownPieces(
-                parse(kind.bodyText(text)),
-                idPrefix: base,
-                messageID: message.id,
-                role: message.role,
-                wash: .agentBubble,
-                leading: context.dimensions.messageBlockSpacing,
-                dimensions: context.dimensions
-            )
-            let width = context.dimensions.contentWidth
-            let lineCounts = body.map { AgentMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
-            let collapsible = AgentMessageCollapse.isCollapsible(lineCounts: lineCounts)
-            let isExpanded = collapsible && context.expandedAgentMessages.contains(base)
-            let title = ChatPiece(
-                id: base,
-                messageID: message.id,
-                role: message.role,
-                content: .agentMessageTitle(name: name, isSubagent: subagentID != nil, isExpanded: isExpanded),
-                wash: .agentBubble,
-                topInset: leading
-            )
-            guard collapsible else { return [title] + body }
-            if !isExpanded {
-                let cut = AgentMessageCollapse.cut(lineCounts: lineCounts)
-                body.removeSubrange(cut.count...)
-                var tailLineLimit = cut.tailLineLimit
-                if body.count > 1, body[body.count - 1].copySource?.hasPrefix("#") == true {
-                    body.removeLast()
-                    tailLineLimit = nil
-                }
-                body[body.count - 1].collapsedTail = ChatPiece.CollapsedTail(lineLimit: tailLineLimit)
-            }
-            let toggle = ChatPiece(
-                id: agentMessageToggleID(base),
-                messageID: message.id,
-                role: message.role,
-                content: .agentMessageToggle(isExpanded: isExpanded),
-                wash: .agentBubble,
-                topInset: context.dimensions.messageBlockSpacing
-            )
-            return ([title] + body + [toggle]).map { piece in
-                var piece = piece
-                piece.agentMessageKey = base
-                return piece
-            }
+            return receivedMessagePieces(link, text: receivedText(of: kind, text), at: blockIndex, in: context, leading: leading, parse: parse)
         case .notice(let notice):
             return single(.notice(notice))
         case .image(let image):
             return single(.image(image))
+        }
+    }
+
+    /// Another agent's message: its bubble with the sender's row above or
+    /// below it (`AgentPeerLink.sitsAbove`).
+    private static func receivedMessagePieces(
+        _ link: AgentPeerLink,
+        text: String,
+        at blockIndex: Int,
+        in context: MessageContext,
+        leading: CGFloat,
+        parse: (String) -> [MarkdownBlock.Parsed]
+    ) -> [ChatPiece] {
+        let key = "\(context.message.id)/\(blockIndex)"
+        let bubble = link.joinsMessage
+            ? messageBubble(text, key: key, in: context, leading: link.sitsAbove ? 0 : leading, parse: parse)
+            : []
+        let rowFirst = link.sitsAbove || bubble.isEmpty
+        var link = link
+        link.joinsMessage = !bubble.isEmpty
+        let row = ChatPiece(
+            id: key,
+            messageID: context.message.id,
+            role: context.message.role,
+            content: .agentPeer(link),
+            wash: peerRowWash(in: context),
+            topInset: rowFirst ? leading : 0
+        )
+        return rowFirst ? [row] + bubble : bubble + [row]
+    }
+
+    /// A message this agent sent: its bubble with the recipient's row above
+    /// or below it (`AgentPeerLink.sitsAbove`). A run of messages to one
+    /// recipient shares one row, before the first of them or after the last.
+    private static func sentMessagePieces(
+        _ send: AgentMessageSend,
+        at blockIndex: Int,
+        in context: MessageContext,
+        leading: CGFloat,
+        parse: (String) -> [MarkdownBlock.Parsed]
+    ) -> [ChatPiece] {
+        let message = context.message
+        let link = AgentPeerLink(sending: send)
+        var runStart = blockIndex
+        while let previous = adjacentSend(to: runStart, step: -1, in: context), previous.send.sharesRecipient(with: send) {
+            runStart = previous.index
+        }
+        let endsRun = adjacentSend(to: blockIndex, step: 1, in: context).map { !$0.send.sharesRecipient(with: send) } ?? true
+        let rowFirst = link.sitsAbove && runStart == blockIndex
+        let bubble = messageBubble(
+            send.message,
+            key: "\(message.id)/\(blockIndex)",
+            in: context,
+            leading: rowFirst ? 0 : leading,
+            parse: parse
+        )
+        guard rowFirst || (!link.sitsAbove && endsRun) else { return bubble }
+        // Named by the run's first send, so a send joining the run moves
+        // the row rather than replacing it.
+        let row = ChatPiece(
+            id: recipientID("\(message.id)/\(runStart)"),
+            messageID: message.id,
+            role: message.role,
+            content: .agentPeer(link),
+            wash: peerRowWash(in: context),
+            topInset: rowFirst ? leading : 0
+        )
+        return rowFirst ? [row] + bubble : bubble + [row]
+    }
+
+    /// The positional guess, for the TUI transport. Headless, a stalled call
+    /// is named exactly and the dock draws it instead.
+    private static func isPending(_ blockIndex: Int, in context: MessageContext) -> Bool {
+        context.needsInput && blockIndex == context.message.blocks.count - 1
+    }
+
+    /// The send a call draws as a bubble: one delivered and not pending.
+    private static func bubbleSend(_ call: ToolCall, at blockIndex: Int, in context: MessageContext) -> AgentMessageSend? {
+        isPending(blockIndex, in: context) ? nil : call.deliveredSend
+    }
+
+    /// The nearest rendered block before or after `blockIndex`, when it is a
+    /// send that draws as a bubble.
+    private static func adjacentSend(
+        to blockIndex: Int,
+        step: Int,
+        in context: MessageContext
+    ) -> (index: Int, send: AgentMessageSend)? {
+        let blocks = context.message.blocks
+        var index = blockIndex + step
+        while blocks.indices.contains(index) {
+            let block = blocks[index]
+            if ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs) {
+                guard case .toolCall(let call) = block, let send = bubbleSend(call, at: index, in: context) else { return nil }
+                return (index, send)
+            }
+            index += step
+        }
+        return nil
+    }
+
+    private static func receivedText(of kind: InjectedContent, _ text: String) -> String {
+        if case .sideSessionEvent(let event) = kind { return AgentPeerLink.messageText(of: event) }
+        return kind.bodyText(text)
+    }
+
+    /// A piece holds one wash, so a bubble can't nest inside an attention
+    /// box. In a message that needs attention, the bubble and its row take
+    /// the attention wash instead, and the box contains them rather than
+    /// breaking around them.
+    private static func bubbleWash(in context: MessageContext) -> ChatPiece.Wash {
+        context.wash == .attention ? .attention : .agentBubble
+    }
+
+    private static func peerRowWash(in context: MessageContext) -> ChatPiece.Wash {
+        context.wash == .attention ? .attention : .none
+    }
+
+    /// A message between agents as a bubble of markdown pieces. One longer
+    /// than `AgentMessageCollapse` allows collapses behind a toggle row, and
+    /// every piece then carries `key`.
+    private static func messageBubble(
+        _ markdown: String,
+        key: String,
+        in context: MessageContext,
+        leading: CGFloat,
+        parse: (String) -> [MarkdownBlock.Parsed]
+    ) -> [ChatPiece] {
+        let message = context.message
+        var body = markdownPieces(
+            parse(markdown),
+            idPrefix: key,
+            messageID: message.id,
+            role: message.role,
+            wash: bubbleWash(in: context),
+            leading: leading,
+            dimensions: context.dimensions
+        )
+        if !body.isEmpty, body[0].wash == .agentBubble { body[0].startsWashGroup = true }
+        let width = context.dimensions.contentWidth
+        let lineCounts = body.map { AgentMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
+        guard !body.isEmpty, AgentMessageCollapse.isCollapsible(lineCounts: lineCounts) else { return body }
+        let isExpanded = context.expandedAgentMessages.contains(key)
+        if !isExpanded {
+            let cut = AgentMessageCollapse.cut(lineCounts: lineCounts)
+            body.removeSubrange(cut.count...)
+            var tailLineLimit = cut.tailLineLimit
+            if body.count > 1, body[body.count - 1].copySource?.hasPrefix("#") == true {
+                body.removeLast()
+                tailLineLimit = nil
+            }
+            body[body.count - 1].collapsedTail = ChatPiece.CollapsedTail(lineLimit: tailLineLimit)
+        }
+        let toggle = ChatPiece(
+            id: agentMessageToggleID(key),
+            messageID: message.id,
+            role: message.role,
+            content: .agentMessageToggle(isExpanded: isExpanded),
+            wash: bubbleWash(in: context),
+            topInset: context.dimensions.messageBlockSpacing
+        )
+        return (body + [toggle]).map { piece in
+            var piece = piece
+            piece.agentMessageKey = key
+            return piece
         }
     }
 
@@ -515,6 +630,10 @@ enum ChatPieceSplitter {
     /// the list keeps one row and moves it rather than swapping two.
     static func agentMessageToggleID(_ key: String) -> String { "\(key)/toggle" }
 
+    /// The recipient row closing a run of messages sent to one agent, named
+    /// by the run's first message.
+    static func recipientID(_ key: String) -> String { "\(key)/recipient" }
+
     /// One id for the working indicator wherever it sits, so the row that
     /// draws it survives the reply arriving below the prompt and its
     /// ellipsis keeps pulsing instead of restarting.
@@ -546,28 +665,25 @@ enum ChatPieceSplitter {
         }
     }
 
-    /// Assigns each piece its place in the message's wash group, and the
-    /// padding a notice message pays around its own.
+    /// Assigns each piece its place in its wash group — a run of pieces in
+    /// one wash, so a bubble inside a reply joins up on its own — and the
+    /// padding a notice message pays around its pieces.
     private static func grouped(_ pieces: [ChatPiece], role: ChatMessage.Role) -> [ChatPiece] {
-        guard pieces.count > 1 else {
-            return pieces.map { piece in
-                var piece = piece
-                if role == .notice {
-                    piece.topInset += ChatBlockSpacing.noticeVerticalPadding
-                    piece.bottomInset = ChatBlockSpacing.noticeVerticalPadding
-                }
-                return piece
+        var result = pieces
+        var start = result.startIndex
+        while start < result.endIndex {
+            var end = start + 1
+            while end < result.endIndex, result[end].wash == result[start].wash, !result[end].startsWashGroup { end += 1 }
+            for index in start..<end {
+                result[index].segment = place(index - start, of: end - start)
             }
+            start = end
         }
-        return pieces.enumerated().map { index, piece in
-            var piece = piece
-            piece.segment = place(index, of: pieces.count)
-            if role == .notice {
-                if piece.segment.isFirst { piece.topInset += ChatBlockSpacing.noticeVerticalPadding }
-                if piece.segment.isLast { piece.bottomInset = ChatBlockSpacing.noticeVerticalPadding }
-            }
-            return piece
+        if role == .notice, !result.isEmpty {
+            result[0].topInset += ChatBlockSpacing.noticeVerticalPadding
+            result[result.count - 1].bottomInset = ChatBlockSpacing.noticeVerticalPadding
         }
+        return result
     }
 
     private static func place(_ index: Int, of count: Int) -> ChatPiece.Segment {

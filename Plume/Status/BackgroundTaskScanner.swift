@@ -118,7 +118,7 @@ nonisolated enum BackgroundTaskScanner {
     /// tracking it here too would answer for the same work twice.
     private static let alwaysBackground: [String: BackgroundTaskTracker.Kind] = [
         "Monitor": .monitor,
-        "Workflow": .workflow,
+        WorkflowLaunch.toolName: .workflow,
     ]
     private static let backgroundWhenAsked: [String: BackgroundTaskTracker.Kind] = [
         "Bash": .backgroundCommand,
