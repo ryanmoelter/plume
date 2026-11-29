@@ -13,6 +13,7 @@ struct ReviewDocumentActions {
     var comment: (_ path: String, _ lines: [DiffLine], _ side: DiffSide?, _ extending: Bool) -> Void = { _, _, _, _ in }
     var commentRoot: (UUID) -> AnyView? = { _ in nil }
     var threadRoot: (String) -> AnyView? = { _ in nil }
+    var leadingRoot: () -> AnyView? = { nil }
     var expand: (_ path: String, _ gap: DiffContextExpander.Gap, _ direction: ReviewModel.ExpandDirection) -> Void = { _, _, _ in }
     var moveFile: (Int) -> Void = { _ in }
 }
@@ -25,7 +26,7 @@ enum ReviewLineHighlight: Equatable {
 }
 
 /// Every changed file as one view-based table: rows recycle, line rows draw
-/// with Core Text, and only drafts and threads host SwiftUI.
+/// with Core Text, and only drafts, threads and the leading row host SwiftUI.
 ///
 /// Rows have fixed heights from the font, except wrapping lines — prose, and
 /// every split line — whose heights are measured off the main actor, drafts
@@ -60,6 +61,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
     private var splitWraps = ReviewWrapCache()
     private var commentHeights: [UUID: CGFloat] = [:]
     private var threadHeights: [String: CGFloat] = [:]
+    private var leadingHeight: CGFloat?
     private var threadsNeedingFreshView: Set<String> = []
 
     private var pendingReveal: PendingReveal?
@@ -188,6 +190,13 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         guard height > 0, threadHeights[id] != height else { return }
         threadHeights[id] = height
         noteHeight(of: .thread(id))
+    }
+
+    func setLeadingHeight(_ height: CGFloat) {
+        let height = ceil(height)
+        guard height > 0, leadingHeight != height else { return }
+        leadingHeight = height
+        noteHeight(of: .leading)
     }
 
     /// Hands the thread's row a fresh view, which measures itself again.
@@ -343,6 +352,13 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
 
     private func resolveReveal() {
         guard var reveal = pendingReveal, let header = segmentStarts[reveal.path] else { return }
+        if rows[header].isLeading {
+            pendingReveal = nil
+            revealedPath = nil
+            scroll(toY: 0)
+            Task { reveal.done() }
+            return
+        }
         if let threadID = reveal.threadID {
             guard let row = index(of: .thread(threadID), in: reveal.path) else {
                 if !canShowThreads(in: reveal.path) {
@@ -561,7 +577,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         var paths: [String] = []
         var seen = Set<String>()
         func add(_ range: some Sequence<Int>) {
-            for row in range where rows.indices.contains(row) && seen.insert(rows[row].path).inserted {
+            for row in range where rows.indices.contains(row) && !rows[row].isLeading && seen.insert(rows[row].path).inserted {
                 paths.append(rows[row].path)
             }
         }
@@ -573,7 +589,8 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             actions.want(paths)
         }
 
-        let topRow = tableView.row(at: NSPoint(x: visible.minX, y: visible.minY))
+        var topRow = tableView.row(at: NSPoint(x: visible.minX, y: visible.minY))
+        if rows.indices.contains(topRow), rows[topRow].isLeading { topRow += 1 }
         guard rows.indices.contains(topRow) else { return }
         var top = rows[topRow].path
         if let revealedPath {
@@ -712,6 +729,7 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
         case .placeholder: ReviewDocumentMetrics.messageHeight
         case .comment(let id): commentHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
         case .thread(let id): threadHeights[id] ?? ReviewDocumentMetrics.defaultCommentHeight
+        case .leading: leadingHeight ?? ReviewDocumentMetrics.defaultCommentHeight
         }
     }
 
@@ -756,6 +774,10 @@ final class ReviewDocumentController: NSObject, NSTableViewDataSource, NSTableVi
             let fresh = threadsNeedingFreshView.remove(id) != nil
             threadCell.configure(key: id, root: actions.threadRoot(id) ?? AnyView(EmptyView()), controller: self, force: fresh)
             cell = threadCell
+        case .leading:
+            let leadingCell = reuse(ReviewHostingCell.leadingIdentifier) { ReviewHostingCell(identifier: ReviewHostingCell.leadingIdentifier) }
+            leadingCell.configure(key: "leading", root: actions.leadingRoot() ?? AnyView(EmptyView()), controller: self)
+            cell = leadingCell
         }
         let clip = scrollView.contentView.bounds
         cell.pin(x: clip.minX, width: clip.width)

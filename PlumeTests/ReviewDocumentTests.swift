@@ -361,6 +361,43 @@ struct ReviewDocumentControllerTests {
         #expect(clip.bounds.minY < before)
     }
 
+    @Test func theLeadingRowScrollsWithTheFilesAndIsNeverReportedAsOne() async throws {
+        let controller = ReviewDocumentController(appearance: Self.appearance)
+        var wanted: [[String]] = []
+        var tops: [String] = []
+        controller.actions.want = { wanted.append($0) }
+        controller.actions.topFileChanged = { tops.append($0) }
+        let window = Self.makeWindow(controller)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let leading = ReviewDocumentSegment(path: ReviewDocumentRow.leading.path, rows: [.leading], columns: 0)
+        let file = ReviewDocumentTests.segment("b", lines: (1...200).map { "line \($0)" })
+        controller.setSegments([leading, file])
+        controller.setLeadingHeight(300)
+        Self.settle(window, controller)
+        await Task.yield()
+        #expect(controller.tableView.rect(ofRow: 0).height == 300)
+        #expect(controller.tableView.rect(ofRow: 1).minY == 300)
+        #expect(wanted.last == ["b"])
+        #expect(tops.allSatisfy { $0 == "b" })
+
+        let target = try #require(controller.index(of: .line("b", old: nil, new: 100, "line 100"), in: "b"))
+        let clip = controller.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: controller.tableView.rect(ofRow: target).minY))
+        controller.scrollView.reflectScrolledClipView(clip)
+        controller.setLeadingHeight(500)
+        #expect(controller.tableView.rect(ofRow: target).minY == clip.bounds.minY)
+
+        var revealed = false
+        controller.reveal(ReviewDocumentRow.leading.path) { revealed = true }
+        #expect(clip.bounds.minY == 0)
+        await Task.yield()
+        #expect(revealed)
+        #expect(!tops.contains(ReviewDocumentRow.leading.path))
+    }
+
     /// The registry lists a gutter only for a line row the table shows: not a
     /// collapsed file's lines, and not a row the table prepared beyond the
     /// visible rect while scrolling.

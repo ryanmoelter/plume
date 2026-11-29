@@ -59,6 +59,8 @@ nonisolated struct ReviewDocumentRow: Equatable, Sendable {
         case placeholder(ReviewFilePlaceholder)
         case comment(UUID)
         case thread(String)
+        /// The host's content above the first file.
+        case leading
     }
 
     /// What a row is across reloads, so a relist can tell an edited row from
@@ -72,7 +74,12 @@ nonisolated struct ReviewDocumentRow: Equatable, Sendable {
         case placeholder(String)
         case comment(UUID)
         case thread(String)
+        case leading
     }
+
+    /// No file has an empty path, so the leading row's segment never pairs
+    /// with a file's.
+    static let leading = ReviewDocumentRow(path: "", kind: .leading)
 
     let path: String
     let kind: Kind
@@ -88,8 +95,11 @@ nonisolated struct ReviewDocumentRow: Equatable, Sendable {
         case .placeholder: .placeholder(path)
         case .comment(let id): .comment(id)
         case .thread(let id): .thread(id)
+        case .leading: .leading
         }
     }
+
+    var isLeading: Bool { kind == .leading }
 
     var isFileHeader: Bool {
         if case .fileHeader = kind { return true }

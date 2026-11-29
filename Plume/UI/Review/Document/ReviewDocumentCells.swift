@@ -849,6 +849,7 @@ final class ReviewPlaceholderCell: ReviewDocumentCell {
 final class ReviewHostingCell: ReviewDocumentCell {
     static let commentIdentifier = NSUserInterfaceItemIdentifier("review-comment")
     static let threadIdentifier = NSUserInterfaceItemIdentifier("review-thread")
+    static let leadingIdentifier = NSUserInterfaceItemIdentifier("review-leading")
 
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
     private(set) var key: String?

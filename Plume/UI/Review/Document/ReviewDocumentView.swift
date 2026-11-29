@@ -118,6 +118,14 @@ final class ReviewDocumentBridge {
                     controller?.setThreadHeight(height, for: id)
                 })
             },
+            leadingRoot: { [weak controller] in
+                guard let content = model.leadingContent else { return nil }
+                return AnyView(ReviewMeasuredRow {
+                    content()
+                } onHeight: { height in
+                    controller?.setLeadingHeight(height)
+                })
+            },
             expand: { model.expand($0, gap: $1, $2) },
             moveFile: { model.selectFile(offset: $0) }
         )
@@ -148,7 +156,10 @@ final class ReviewDocumentBridge {
         let contextSpans = model.contextSpans
         let newSides = model.newSides
         var segments: [ReviewDocumentSegment] = []
-        segments.reserveCapacity(model.files.count)
+        segments.reserveCapacity(model.files.count + 1)
+        if model.leadingContent != nil {
+            segments.append(ReviewDocumentSegment(path: ReviewDocumentRow.leading.path, rows: [.leading], columns: 0))
+        }
         var next: [String: Cached] = [:]
         for file in model.files {
             let drafts = comments[file.path] ?? []

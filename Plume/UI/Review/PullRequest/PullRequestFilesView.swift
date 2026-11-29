@@ -119,13 +119,6 @@ private struct PullRequestFilesLoaded: View, ThemedView {
             if let detail = reviewing.detail, session.hasNewCommits(in: detail) {
                 newCommitsStrip(detail)
             }
-            if !model.staleComments.isEmpty {
-                PullRequestStaleDrafts(reviewing: reviewing, model: model)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary)
-            }
             ReviewFilesBody(model: model)
         }
         .reviewFileNavigation(model: model, isFocused: isFocused)
@@ -138,6 +131,17 @@ private struct PullRequestFilesLoaded: View, ThemedView {
             consumePendingThread()
         }
         .onDisappear { model.release() }
+        .onChange(of: model.staleComments.isEmpty, initial: true) { _, isEmpty in
+            model.leadingContent = isEmpty ? nil : { [reviewing, model] in
+                AnyView(
+                    PullRequestStaleDrafts(reviewing: reviewing, model: model)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary)
+                )
+            }
+        }
         .onChange(of: reviewing.detail?.threads) { updateThreads() }
         .onChange(of: session.shownHeadOid) { updateThreads() }
         .onChange(of: session.hidesResolved) { updateThreads() }
@@ -156,6 +160,7 @@ private struct PullRequestFilesLoaded: View, ThemedView {
                 .layoutPriority(-1)
                 .plumeID(AccessibilityID.prFilesSummary, value: summary)
             Spacer(minLength: 4)
+            staleDraftsButton
             hideResolvedToggle
                 .fixedSize()
             ReviewCommentBar(model: model) {
@@ -164,6 +169,23 @@ private struct PullRequestFilesLoaded: View, ThemedView {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private var staleDraftsButton: some View {
+        let count = model.staleComments.count
+        if count > 0 {
+            let reveal = { model.revealLeadingContent() }
+            Button(action: reveal) {
+                Label(count == 1 ? "1 needs a new place" : "\(count) need a new place", systemImage: "exclamationmark.triangle")
+                    .font(typography.caption.font)
+                    .foregroundStyle(colors.attention)
+            }
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .help("Show the comments that lost their place. Submit waits until each is posted, copied or deleted.")
+            .plumeID(AccessibilityID.prStaleDraftsReveal, value: "\(count)", invoke: reveal)
+        }
     }
 
     @ViewBuilder

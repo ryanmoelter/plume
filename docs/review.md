@@ -122,7 +122,7 @@ Each project picks where its pull request links open (Settings ▸ Projects ▸ 
 
 ## Diff document
 
-The diff is one view-based `NSTableView` (`ReviewDocumentController`). Line rows draw with Core Text. Only drafts and threads host SwiftUI.
+The diff is one view-based `NSTableView` (`ReviewDocumentController`). Line rows draw with Core Text. Only drafts, threads and the host's leading row above the first file host SwiftUI.
 
 ### Sources
 
@@ -184,7 +184,7 @@ A draft's anchor is a commit, a path, a side and a line range. `ReviewComment.he
 
 Drafts change only once no newer Reload has started, right before the model swaps to the new head. If the new diff can't be read, no draft moves, the older head stays on screen, and the new-commits strip shows the error, so Reload tries again.
 
-A strip lists stale drafts, and the review form lists them too. Each shows the lines it was written on, read from its own commit with three lines around them, plus the short commit and the reason. Each offers Post on Original Commit, Copy text and Delete. Post on Original Commit sends that draft alone as a `COMMENT` review whose `commitOID` is the draft's head, and GitHub shows it as outdated. If GitHub refuses the commit, as after a force-push, the error shows on the draft and the draft stays. Submit refuses while any stale draft remains, or while a draft is still on another head (`PullRequestFilesLogic.draftBlocker`).
+A panel lists stale drafts at the top of the diff, as its first row (`ReviewModel.leadingContent`), so it scrolls away with the files. The toolbar counts them, and clicking the count scrolls back to the panel. The review form lists them too. Each shows the lines it was written on, read from its own commit with three lines around them, plus the short commit and the reason. Each offers Post on Original Commit, Copy text and Delete. Post on Original Commit sends that draft alone as a `COMMENT` review whose `commitOID` is the draft's head, and GitHub shows it as outdated. If GitHub refuses the commit, as after a force-push, the error shows on the draft and the draft stays. Submit refuses while any stale draft remains, or while a draft is still on another head (`PullRequestFilesLogic.draftBlocker`).
 
 ### Threads
 
@@ -200,4 +200,4 @@ GitHub refuses a review comment on a line outside the diff's hunks with "Line co
 
 ### Control ids
 
-`pr-files`, `pr-files-state` (`loading`, `loaded`, `no-clone` or `failed`, with the failure as its label), `pr-files-summary`, `pr-files-retry`, `pr-files-open-on-github`, `pr-hide-resolved-toggle`, `pr-new-commits-reload`, `pr-show-files` (the Overview's changed-files row), and `pr-submit-review-button`. The form registers `pr-review-form`, `pr-review-summary-field`, `pr-review-event` (labels `comment`, `approve` and `request-changes`, value `selected` on the chosen one), `pr-review-submit-confirm` (value is why submit is blocked) and `pr-review-error`. Stale drafts register `pr-stale-drafts`, and each row `pr-stale-draft`, `pr-stale-draft-post` (value `posting` while it sends), `pr-stale-draft-copy`, `pr-stale-draft-delete` and `pr-stale-draft-error`. A Reload that couldn't move the drafts sets `pr-new-commits-error`. The Overview's truncation link is `pr-timeline-truncated`. The diff's own ids (`review-diff-gutter`, `review-expand-*`, `review-comment-*`) work unchanged.
+`pr-files`, `pr-files-state` (`loading`, `loaded`, `no-clone` or `failed`, with the failure as its label), `pr-files-summary`, `pr-files-retry`, `pr-files-open-on-github`, `pr-hide-resolved-toggle`, `pr-new-commits-reload`, `pr-show-files` (the Overview's changed-files row), and `pr-submit-review-button`. The form registers `pr-review-form`, `pr-review-summary-field`, `pr-review-event` (labels `comment`, `approve` and `request-changes`, value `selected` on the chosen one), `pr-review-submit-confirm` (value is why submit is blocked) and `pr-review-error`. Stale drafts register `pr-stale-drafts`, the toolbar's count `pr-stale-drafts-reveal` (value is the count), and each row `pr-stale-draft`, `pr-stale-draft-post` (value `posting` while it sends), `pr-stale-draft-copy`, `pr-stale-draft-delete` and `pr-stale-draft-error`. A Reload that couldn't move the drafts sets `pr-new-commits-error`. The Overview's truncation link is `pr-timeline-truncated`. The diff's own ids (`review-diff-gutter`, `review-expand-*`, `review-comment-*`) work unchanged.

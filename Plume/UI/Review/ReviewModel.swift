@@ -272,6 +272,9 @@ final class ReviewModel {
     private(set) var inlineThreads: [ReviewInlineThread] = []
     /// The host's view for a thread, by id. Nil shows no thread rows.
     var threadContent: ((String) -> AnyView)?
+    /// The host's view above the first file, scrolling with the diff. Nil
+    /// shows no row there.
+    var leadingContent: (() -> AnyView)?
     /// Bumped per thread whose content changed size without a new view.
     private(set) var threadHeightRevisions: [String: Int] = [:]
 
@@ -475,6 +478,12 @@ final class ReviewModel {
         selectedPath = path
         revealSerial += 1
         revealRequest = RevealRequest(path: path, threadID: threadID, serial: revealSerial)
+    }
+
+    /// Scrolls the diff to `leadingContent`, at the top.
+    func revealLeadingContent() {
+        revealSerial += 1
+        revealRequest = RevealRequest(path: ReviewDocumentRow.leading.path, serial: revealSerial)
     }
 
     func consumeReveal(_ request: RevealRequest) {

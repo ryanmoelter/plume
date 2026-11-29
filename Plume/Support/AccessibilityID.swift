@@ -661,6 +661,7 @@ enum AccessibilityID {
     static let prReviewSubmitConfirm = "pr-review-submit-confirm"
     static let prReviewError = "pr-review-error"
     static let prStaleDrafts = "pr-stale-drafts"
+    static let prStaleDraftsReveal = "pr-stale-drafts-reveal"
     static let prStaleDraft = "pr-stale-draft"
     static let prStaleDraftDelete = "pr-stale-draft-delete"
     static let prStaleDraftCopy = "pr-stale-draft-copy"
