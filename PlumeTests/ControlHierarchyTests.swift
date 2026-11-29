@@ -196,8 +196,21 @@ struct ControlHierarchyTests {
         // release it a second time and crash inside a pending window animation.
         window.isReleasedWhenClosed = false
         window.contentView = content
+        window.setFrameOrigin(Self.originAwayFromPointer(for: window.frame.size))
         window.orderFrontRegardless()
         return window
+    }
+
+    /// `plumeHover` forwards the real pointer's hover too, so a window under
+    /// the real pointer would hear hovers the test never sent.
+    private static func originAwayFromPointer(for size: CGSize) -> CGPoint {
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return .zero }
+        return CGPoint(
+            x: pointer.x < visible.midX ? visible.maxX - size.width : visible.minX,
+            y: pointer.y < visible.midY ? visible.maxY - size.height : visible.minY
+        )
     }
 
     /// Registration lands a few run-loop turns after the window shows, and
