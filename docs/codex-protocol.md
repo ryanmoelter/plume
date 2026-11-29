@@ -106,8 +106,8 @@ Plume registers `plume_presence` in `thread/start.dynamicTools`. It accepts
 an empty object and returns the same `awake`, `asleep`, or `locked` text as
 `plume presence`, using the same CoreGraphics reader.
 
-Plume also registers `plume_start_session`, `plume_dismiss_task` and
-`plume_send_message` for Codex parents. Codex children register only
+Plume also registers `plume_start_session`, `plume_dismiss_task`,
+`plume_send_message` and `plume_close_session` for Codex parents. Codex children register only
 `plume_send_message` from this set and can address their own parent. See [Child sessions](child-sessions.md)
 for launch settings, approvals, cards and reports.
 

@@ -5,6 +5,7 @@ nonisolated enum PlumeMCPTool: String, CaseIterable {
     case startSession = "start_session"
     case sendMessage = "send_message"
     case dismissTask = "dismiss_task"
+    case closeSession = "close_session"
 
     /// The name the model and `can_use_tool` know the tool by.
     var qualifiedName: String { "mcp__\(PlumeMCPServer.serverName)__\(rawValue)" }
@@ -136,7 +137,7 @@ final class PlumeMCPServer {
         case "initialize":
             return Self.result(id: id, initializeResult(params: params))
         case "tools/list":
-            return Self.result(id: id, .object(["tools": .array(tools(for: role()).map(Self.definition))]))
+            return Self.result(id: id, .object(["tools": .array(tools(for: role()).map { Self.definition($0, role: role()) })]))
         case "tools/call":
             return await callResult(id: id, params: params)
         case "ping":
@@ -193,7 +194,7 @@ final class PlumeMCPServer {
             result = await running.value
             inFlight[key] = nil
         } else {
-            result = .failure("\(tool.rawValue) is not available here: a session another session started cannot start sessions of its own.")
+            result = .failure("\(tool.rawValue) is not available here: a session another session started can only message the session that started it.")
         }
         var payload: [String: JSONValue] = [
             "content": .array([.object(["type": .string("text"), "text": .string(result.text)])])
@@ -214,11 +215,11 @@ final class PlumeMCPServer {
         ])
     }
 
-    private static func definition(_ tool: PlumeMCPTool) -> JSONValue {
+    private static func definition(_ tool: PlumeMCPTool, role: Role) -> JSONValue {
         .object([
             "name": .string(tool.rawValue),
-            "description": .string(ChildSessionFormats.description(of: tool)),
-            "inputSchema": ChildSessionFormats.inputSchema(of: tool)
+            "description": .string(ChildSessionFormats.description(of: tool, role: role)),
+            "inputSchema": ChildSessionFormats.inputSchema(of: tool, role: role)
         ])
     }
 }

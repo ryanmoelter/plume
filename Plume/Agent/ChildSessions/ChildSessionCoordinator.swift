@@ -14,18 +14,41 @@ final class ChildSessionCoordinator {
     static let shared = ChildSessionCoordinator()
 
     typealias PrepareWorktree = @MainActor (StartSessionRequest, TaskTab) async -> Result<ChildSessionWorkspace.Worktree?, ChildSessionError>
+    /// Runs the check at the date, and returns what cancels it.
+    typealias ScheduleCheck = @MainActor (Date, @escaping @MainActor () -> Void) -> @MainActor () -> Void
     private let prepareWorktree: PrepareWorktree
+    private let now: @MainActor () -> Date
+    private let scheduleCheck: ScheduleCheck
 
-    init(prepareWorktree: @escaping PrepareWorktree = ChildSessionWorkspace.worktree) {
+    init(
+        prepareWorktree: @escaping PrepareWorktree = ChildSessionWorkspace.worktree,
+        now: @escaping @MainActor () -> Date = Date.init,
+        scheduleCheck: @escaping ScheduleCheck = ChildSessionCoordinator.sleepUntil
+    ) {
         self.prepareWorktree = prepareWorktree
+        self.now = now
+        self.scheduleCheck = scheduleCheck
+    }
+
+    static func sleepUntil(_ date: Date, _ check: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+        let task = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(max(0.1, date.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            check()
+        }
+        return { task.cancel() }
     }
 
     private var policies: [UUID: ChildSessionWakePolicy] = [:]
     private var childNames: [UUID: String] = [:]
     private var silentChildren: Set<UUID> = []
-    /// Per parent, the wake check due when a working child reaches
+    /// Turns each tab has finished, so a forced close can tell its
+    /// interrupted turn ended even when a queued message starts the next one.
+    private var finishedTurns: [UUID: Int] = [:]
+    /// Per parent, what cancels the wake check due when a waking message's
+    /// debounce ends or a working child reaches
     /// `ChildSessionWakePolicy.workingLimit`.
-    private var limitChecks: [UUID: Task<Void, Never>] = [:]
+    private var wakeChecks: [UUID: @MainActor () -> Void] = [:]
 
     // MARK: - Wiring a session
 
@@ -89,7 +112,8 @@ final class ChildSessionCoordinator {
         policies.removeValue(forKey: tabID)
         childNames.removeValue(forKey: tabID)
         silentChildren.remove(tabID)
-        limitChecks.removeValue(forKey: tabID)?.cancel()
+        finishedTurns.removeValue(forKey: tabID)
+        wakeChecks.removeValue(forKey: tabID)?()
         ChildSessionProposalActivity.shared.forget(tabID)
         ChildSessionProposalStoreCache.shared.forget(tabID)
         ChildSessionOfferBoard.shared.forget(tabID)
@@ -183,7 +207,10 @@ final class ChildSessionCoordinator {
             case .failure(let error): result = .failure(error)
             }
         case .sendMessage:
-            result = sendMessage(call.arguments, from: tab)
+            switch SendMessageRequest.parse(call.arguments) {
+            case .success(let request): result = await sendMessage(request, from: tab)
+            case .failure(let error): result = .failure(error)
+            }
         case .dismissTask:
             guard let id = call.arguments["task_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
                 result = .failure(.invalid("task_id is required"))
@@ -191,6 +218,11 @@ final class ChildSessionCoordinator {
             }
             let reason = call.arguments["reason"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
             result = dismissProposal(id, reason: reason.flatMap { $0.isEmpty ? nil : $0 }, from: tab, byUser: false)
+        case .closeSession:
+            switch CloseSessionRequest.parse(call.arguments) {
+            case .success(let request): result = await closeSession(request, from: tab)
+            case .failure(let error): result = .failure(error)
+            }
         }
         switch result {
         case .success(let text): return .success(text)
@@ -646,13 +678,11 @@ final class ChildSessionCoordinator {
         return session.lastError ?? "The agent exited at launch."
     }
 
-    private func sendMessage(_ arguments: [String: JSONValue], from sender: TaskTab) -> Result<String, ChildSessionError> {
-        guard let to = arguments["to"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !to.isEmpty else {
-            return .failure(.invalid("to is required"))
-        }
-        guard let message = arguments["message"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !message.isEmpty
-        else { return .failure(.invalid("message is required")) }
+    /// `send_now` to a working child goes into its running turn as the
+    /// user's Send Now does: a Claude Code child sends its whole queue with
+    /// it, and a Codex child takes it as a steer.
+    private func sendMessage(_ request: SendMessageRequest, from sender: TaskTab) async -> Result<String, ChildSessionError> {
+        let (to, message) = (request.to, request.message)
         guard sender.task != nil else { return .failure(.failed("This session's task is gone.")) }
 
         if sender.isChildSession {
@@ -671,7 +701,7 @@ final class ChildSessionCoordinator {
             } else if policy?.waking.contains(note) != true {
                 .sent
             } else {
-                activity(of: parent).childIsWorking ? .awaitingSessions : .queued
+                activity(of: parent).parentIsWorking ? .queued : .wakingShortly
             }
             return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: parent), delivery))
         }
@@ -680,18 +710,76 @@ final class ChildSessionCoordinator {
         }
         guard target.parentTabID == sender.id else { return .failure(.notRelated(to)) }
         let note = ChildSessionFormats.messageFromParentNote(parent: participant(sender), text: message)
-        let queued = isWorking(target)
-        guard let targetTask = target.task,
-              submitFromHost(note, display: message, origin: .fromParent(text: message), to: target, in: targetTask)
-        else {
-            return .failure(.failed("Session \(to) could not be reached."))
+        let origin = HostMessageOrigin.fromParent(text: message)
+        let working = isWorking(target)
+        var sentNow = false
+        if working, request.sendNow, let codex = AgentSessionManager.shared.existingSession(for: target.id) as? CodexSession {
+            sentNow = await codex.steer(HostMessage(display: [.text(message)], wire: [.text(note)], origin: origin))
+            guard sentNow || target.isLive else { return .failure(.unknownSession(to)) }
         }
-        return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: target), queued ? .queued : .sent))
+        if !sentNow {
+            guard let targetTask = target.task,
+                  submitFromHost(note, display: message, origin: origin, to: target, in: targetTask)
+            else {
+                return .failure(.failed("Session \(to) could not be reached."))
+            }
+            if working, request.sendNow,
+               let headless = AgentSessionManager.shared.existingSession(for: target.id) as? HeadlessSession {
+                headless.sendNow(appending: [])
+                sentNow = headless.queue.isEmpty
+            }
+        }
+        let delivery = SendMessageRequest.delivery(working: working, sendNow: request.sendNow, sentNow: sentNow)
+        return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: target), delivery))
+    }
+
+    // MARK: - Closing a child
+
+    /// How long a forced close waits for the interrupted turn to end.
+    static let closeInterruptTimeout: Duration = .seconds(15)
+
+    /// Closes a child's tab through `TaskStore.closeTab`, as its close button
+    /// does. A child in the middle of a turn is refused, or with `force`
+    /// interrupted first. Its worktree and branch are left alone.
+    func closeSession(
+        _ request: CloseSessionRequest, from sender: TaskTab, timeout: Duration = closeInterruptTimeout
+    ) async -> Result<String, ChildSessionError> {
+        guard !sender.isChildSession else { return .failure(.failed("This session cannot close sessions.")) }
+        guard let id = UUID(uuidString: request.sessionID), let target = TaskStore.openTab(id, in: sender.modelContext) else {
+            return .failure(.unknownSession(request.sessionID))
+        }
+        guard target.parentTabID == sender.id else { return .failure(.notRelated(request.sessionID)) }
+        let title = TitleStore.shared.chipTitle(for: target)
+        if isWorking(target) {
+            guard request.force else { return .failure(.failed(ChildSessionFormats.closeRefusedWhileWorking(title: title))) }
+            guard await interruptTurn(of: target, timeout: timeout) else {
+                return .failure(.failed(ChildSessionFormats.closeTimedOut(title: title, after: timeout)))
+            }
+        }
+        guard target.isLive, let context = target.modelContext else { return .failure(.unknownSession(request.sessionID)) }
+        let worktree = target.workspace.kind == .worktree ? target.workspace.directory : nil
+        TaskStore.closeTab(target, in: context)
+        return .success(ChildSessionFormats.closed(title: title, worktree: worktree))
+    }
+
+    /// Interrupts `tab`'s running turn and waits for it to end. A Codex
+    /// child whose brief is still waiting has no turn to interrupt.
+    private func interruptTurn(of tab: TaskTab, timeout: Duration) async -> Bool {
+        guard let session = AgentSessionManager.shared.existingSession(for: tab.id) else { return true }
+        let finishedBefore = finishedTurns[tab.id, default: 0]
+        session.interrupt()
+        let deadline = ContinuousClock.now + timeout
+        while session.isWorking, !session.hasExited, tab.isLive, finishedTurns[tab.id, default: 0] == finishedBefore {
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return true
     }
 
     // MARK: - Notes
 
     private func turnFinished(in tab: TaskTab, outcome: AgentTurnOutcome) {
+        finishedTurns[tab.id, default: 0] += 1
         // A turn cannot end while a call waits, so the CLI has dropped any
         // offer still pending in it.
         ChildSessionOfferBoard.shared.withdrawAll(inTab: tab.id)
@@ -729,35 +817,38 @@ final class ChildSessionCoordinator {
         guard var policy = policies[parent.id] else { return }
         let due = policy.childrenChanged(activity(of: parent, excluding: childID))
         policies[parent.id] = policy
-        settle(parent, due)
+        settle(parent, due, excluding: childID)
     }
 
     /// Delivers `due`, and while notes still wait on a working child,
-    /// schedules the check for when that child reaches the limit.
-    private func settle(_ parent: TaskTab, _ due: [ChildSessionWakePolicy.Note]?) {
-        if let due { wake(parent, with: due) }
-        limitChecks.removeValue(forKey: parent.id)?.cancel()
-        let now = Date()
-        guard policies[parent.id]?.hasWakingNotes == true,
-              let deadline = workingChildren(of: parent).compactMap({ $0.workingSince })
-                .filter({ ChildSessionWakePolicy.holdsWakes(workingSince: $0, now: now) }).min()?
-                .addingTimeInterval(ChildSessionWakePolicy.workingLimit)
-        else { return }
+    /// schedules the check for when a waking message's debounce ends or that
+    /// child reaches the limit, whichever comes first.
+    private func settle(_ parent: TaskTab, _ due: [ChildSessionWakePolicy.Note]?, excluding childID: UUID? = nil) {
+        if let due { wake(parent, with: due, excluding: childID) }
+        wakeChecks.removeValue(forKey: parent.id)?()
+        let now = self.now()
+        guard let policy = policies[parent.id], policy.hasWakingNotes else { return }
+        let limit = workingChildren(of: parent).compactMap({ $0.workingSince })
+            .filter({ ChildSessionWakePolicy.holdsWakes(workingSince: $0, now: now) }).min()?
+            .addingTimeInterval(ChildSessionWakePolicy.workingLimit)
+        // A passed debounce that still could not wake waits on the parent's
+        // turn end or the user's message, which settle again themselves.
+        let debounce = policy.messageWakeDeadline.flatMap { $0 > now ? $0 : nil }
+        guard let deadline = [limit, debounce].compactMap({ $0 }).min() else { return }
         let parentID = parent.id
-        limitChecks[parentID] = Task { [weak self, weak parent] in
-            try? await Task.sleep(for: .seconds(max(1, deadline.timeIntervalSinceNow)))
-            guard !Task.isCancelled, let self, let parent, parent.isLive else { return }
-            self.limitChecks[parentID] = nil
+        wakeChecks[parentID] = scheduleCheck(deadline) { [weak self, weak parent] in
+            guard let self, let parent, parent.isLive else { return }
+            self.wakeChecks[parentID] = nil
             self.recheckWake(of: parent)
         }
     }
 
     private func activity(of parent: TaskTab, excluding childID: UUID? = nil) -> ChildSessionWakePolicy.Activity {
-        let now = Date()
+        let now = self.now()
         let working = workingChildren(of: parent).filter { session in
             session.tabID != childID && ChildSessionWakePolicy.holdsWakes(workingSince: session.workingSince, now: now)
         }
-        return .init(parentIsWorking: isWorking(parent), childIsWorking: !working.isEmpty)
+        return .init(parentIsWorking: isWorking(parent), childIsWorking: !working.isEmpty, now: now)
     }
 
     /// The running sessions of `parent`'s open children that are mid-turn.
@@ -776,11 +867,12 @@ final class ChildSessionCoordinator {
 
     /// A wake that cannot reach the parent leaves its notes held, for the
     /// user's next message to carry.
-    private func wake(_ parent: TaskTab, with notes: [ChildSessionWakePolicy.Note]) {
+    private func wake(_ parent: TaskTab, with notes: [ChildSessionWakePolicy.Note], excluding childID: UUID? = nil) {
         guard !notes.isEmpty else { return }
         let joined = Self.joined(notes)
         let display = ChildSessionFormats.summary(ofNotes: joined)
-        let wire = joined + "\n\n" + ChildSessionFormats.wakeFooter
+        let stillWorking = workingChildren(of: parent).contains { $0.tabID != childID }
+        let wire = joined + "\n\n" + ChildSessionFormats.wakeFooter(sessionsStillWorking: stillWorking)
         if let task = parent.task, submitFromHost(wire, display: display, origin: .notes(notes), to: parent, in: task) {
             return
         }
@@ -927,6 +1019,18 @@ final class ChildSessionCoordinator {
         turnFinished(in: child, outcome: AgentTurnOutcome(
             text: text, isError: false, wasInterrupted: !wakes, isHostDriven: true, isParentDriven: true
         ))
+    }
+
+    /// Sends `request` from `parent` as if its agent had called
+    /// `send_message`, for the control server. Returns the call's result.
+    func simulateMessage(_ request: SendMessageRequest, from parent: TaskTab) async -> Result<String, ChildSessionError> {
+        await sendMessage(request, from: parent)
+    }
+
+    /// Sends `text` to `child`'s parent as if the child had called
+    /// `send_message`, for the control server. Returns the call's result.
+    func simulateMessageToParent(from child: TaskTab, text: String) async -> Result<String, ChildSessionError> {
+        await sendMessage(SendMessageRequest(to: "parent", message: text, sendNow: false), from: child)
     }
     #endif
 }

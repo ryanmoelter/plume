@@ -205,6 +205,23 @@ struct ChildSessionFormatsTests {
         #expect(event.text.hasSuffix("Start nothing the user did not ask for."))
     }
 
+    @Test func theWakeFooterSaysWhetherSessionsStillWork() {
+        #expect(ChildSessionFormats.wakeFooter(sessionsStillWorking: false) == ChildSessionFormats.wakeFooter)
+        let working = ChildSessionFormats.wakeFooter(sessionsStillWorking: true)
+        guard case .sideSessionEvent(let event) = InjectedContent.classify(text: working, isMeta: false) else {
+            Issue.record("the footer is not a side-sessions event")
+            return
+        }
+        #expect(event.kind == .other)
+        #expect(event.text.hasPrefix("Some of the sessions you started are still working; the notes so far are above, and theirs follow when they arrive."))
+        #expect(event.text.hasSuffix("Start nothing the user did not ask for."))
+    }
+
+    @Test func aChildsMessageSaysItWakesTheParentShortly() {
+        #expect(ChildSessionFormats.delivered(to: "Lead", .wakingShortly)
+            == "Sent to \"Lead\"; it reads the message in a few seconds, with any other notes that arrive by then.")
+    }
+
     @Test func aNoteIsClassifiedAsAnEventNotProse() {
         let footer = SideSessionEvent(kind: .message, sessionID: "C1", title: "T", text: "hi").footer
         guard case .sideSessionEvent(let event) = InjectedContent.classify(text: footer, isMeta: false) else {

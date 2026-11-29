@@ -305,6 +305,76 @@ struct AgentPeerMessageTests {
         #expect(result.map(\.segment) == [.single, .single, .single])
     }
 
+    /// Notes that rode in front of the user's message draw as their own rows,
+    /// outside the user's bubble, which holds only what the user typed and
+    /// opens a message's gap below them.
+    @Test func notesInFrontOfTheUsersTextDrawOutsideItsBubble() {
+        let closed = SideSessionEvent(kind: .other, sessionID: "6F1C", name: "fix-login", text: "fix-login was closed")
+        let report = SideSessionEvent(kind: .turnFinished, sessionID: "6F1C", name: "fix-login", text: "Done")
+        let result = pieces([message("m", .user, [
+            .injected(.sideSessionEvent(closed), text: closed.footer),
+            .injected(.sideSessionEvent(report), text: report.footer),
+            .markdown("And my question."),
+        ])])
+        #expect(result.map(\.kindName) == ["injected", "markdown.paragraph", "agentPeer", "markdown.paragraph"])
+        #expect(result.map(\.wash) == [.none, .agentBubble, .none, .bubble])
+        #expect(result.last?.topInset == dimensions.messageSpacing)
+        #expect(result.last?.segment == .single)
+        #expect(result.last?.messageCopySource == "And my question.")
+    }
+
+    /// The preamble Plume puts in front of the user's message, as the CLI
+    /// writes it to disk and as it records a message delivered mid-turn.
+    private static func preambleText() -> String {
+        let child = ChildSessionFormats.Participant(sessionID: "6F1C", title: "Fix login", name: "fix-login")
+        let notes = ChildSessionCoordinator.joined([
+            .init(childID: UUID(), text: ChildSessionFormats.messageRemovedNote(child: child, text: "Run the tests", .closed), kind: .message),
+            .init(childID: UUID(), text: ChildSessionFormats.messageFromChildNote(child: child, text: "Ready to merge"), kind: .message),
+        ])
+        return [[UserContentBlock.text(notes)], [.text("What next?")]].mergedIntoOneTurn.plainText
+    }
+
+    private func parsed(_ line: JSONValue) throws -> [ChatMessage] {
+        TranscriptParser.parse(try JSONEncoder().encode(line)).messages
+    }
+
+    @Test(arguments: [false, true])
+    func aPreambleReadBackFromTheTranscriptSplitsFromTheUsersText(deliveredMidTurn: Bool) throws {
+        let text = JSONValue.string(Self.preambleText())
+        let line: JSONValue = deliveredMidTurn
+            ? .object([
+                "type": .string("attachment"), "uuid": .string("u1"),
+                "attachment": .object([
+                    "type": .string("queued_command"), "commandMode": .string("prompt"),
+                    "prompt": .array([.object(["type": .string("text"), "text": text])])
+                ])
+            ])
+            : .object([
+                "type": .string("user"), "uuid": .string("u1"), "isSidechain": .bool(false),
+                "message": .object(["role": .string("user"), "content": text])
+            ])
+        let messages = try parsed(line)
+        let blocks = messages.flatMap(\.blocks)
+        #expect(blocks.count == 3)
+        #expect(blocks.last == .markdown("What next?"))
+        let result = pieces(messages)
+        #expect(result.filter { $0.wash == .bubble }.map(\.copySource) == ["What next?"])
+        #expect(result.contains { $0.kindName == "agentPeer" })
+    }
+
+    @Test func aCodexPreambleSplitsFromTheUsersText() throws {
+        let store = CodexItemStore()
+        let tabID = UUID()
+        store.upsert(tabID: tabID, item: .object([
+            "id": .string("u"), "type": .string("userMessage"),
+            "content": .array([.object(["type": .string("text"), "text": .string(Self.preambleText())])])
+        ]), turnID: "one", lifecycle: .completed)
+        let messages = try #require(store.transcript(forTab: tabID)).messages
+        let result = pieces(messages)
+        #expect(result.filter { $0.wash == .bubble }.map(\.copySource) == ["What next?"])
+        #expect(result.first?.kindName == "injected")
+    }
+
     /// Plume's wake footer is a `.other` note of instructions for the model,
     /// so it draws as one line, with no row for a peer and no bubble.
     @Test func theWakeFooterIsOneLine() throws {
