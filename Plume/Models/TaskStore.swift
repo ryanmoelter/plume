@@ -139,13 +139,20 @@ enum TaskStore {
     static func addChildTab(
         to task: WorkTask, parent: TaskTab, provider: AgentProviderKind = .claudeCode, in context: ModelContext
     ) -> TaskTab {
+        // `hasHadChildSession` defaults to false for a parent that already had
+        // children before this property existed, so its first post-migration
+        // child falls back to checking for those to avoid re-collapsing an
+        // already-expanded group.
+        let hadExistingChildren = task.tabs.contains { $0.parentTabID == parent.id }
         let tab = addTab(
             to: task, kind: .agent, provider: provider, pane: parent.paneIndex, selecting: false, in: context
         )
         tab.transport = .headless
         tab.parentTabID = parent.id
         if !parent.hasHadChildSession {
-            parent.childrenCollapsed = true
+            if !hadExistingChildren {
+                parent.childrenCollapsed = true
+            }
             parent.hasHadChildSession = true
         }
         ChildSessionIndex.shared.record(child: tab, parent: parent)

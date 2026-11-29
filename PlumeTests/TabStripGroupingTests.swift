@@ -309,6 +309,22 @@ struct TabStripGroupingTests {
         #expect(TaskStore.visibleTabs(inPane: 0, of: task).map(\.id) == [parent.id])
     }
 
+    /// `hasHadChildSession` defaults to false for a tab that already had
+    /// children before the property existed, so its first new child must not
+    /// re-collapse a group the user had already expanded by hand.
+    @Test func aPreMigrationParentWithExistingChildrenKeepsItsExpandedState() throws {
+        let (context, task, parent) = try makeTask()
+        let existingChild = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        TaskStore.setChildrenCollapsed(false, of: parent)
+        parent.hasHadChildSession = false
+
+        let newChild = TaskStore.addChildTab(to: task, parent: parent, in: context)
+
+        #expect(!parent.childrenCollapsed)
+        #expect(parent.hasHadChildSession)
+        #expect(TaskStore.visibleTabs(inPane: 0, of: task).map(\.id) == [parent.id, existingChild.id, newChild.id])
+    }
+
     @Test func collapsingWhileAChildIsSelectedKeepsItShownNextToTheParent() throws {
         let (context, task, parent) = try makeTask()
         let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
