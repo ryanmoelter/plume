@@ -49,9 +49,22 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
 
     @ViewBuilder private var statusCaption: some View {
         if let status {
+            if isBottomOfPanel && !items.isEmpty {
+                statusDivider
+            }
             caption(status, showsProgress: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if !isBottomOfPanel && !items.isEmpty {
+                statusDivider
+            }
         }
+    }
+
+    private var statusDivider: some View {
+        // The list inset already supplies part of the gap on the result side.
+        Divider()
+            .padding(isBottomOfPanel ? .top : .bottom, verticalPadding - rowInset)
+            .padding(isBottomOfPanel ? .bottom : .top, verticalPadding)
     }
 
     private func caption(_ text: String, showsProgress: Bool = false) -> some View {
@@ -70,7 +83,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
                 }
             }
             .padding(.horizontal, textInset)
-            .padding(.vertical, 5)
+            .padding(.vertical, verticalPadding)
     }
 
     private var list: some View {
@@ -112,11 +125,12 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     }
 
     private var rowInset: CGFloat { ComposerPanelMetrics.suggestionRowInset }
+    private var verticalPadding: CGFloat { 5 }
 
     private func rowChrome(_ item: Item, at index: Int, isSelected: Bool) -> some View {
         row(index, item)
             .padding(.horizontal, dimensions.panelContentInset)
-            .padding(.vertical, 5)
+            .padding(.vertical, verticalPadding)
             .background(
                 isSelected ? colors.selection.emphasized(.divider, in: colors) : .clear,
                 in: .rect(
