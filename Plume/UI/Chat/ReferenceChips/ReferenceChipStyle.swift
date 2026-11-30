@@ -51,11 +51,13 @@ nonisolated struct ReferenceChipMetrics {
 /// icon, in the chip's text color.
 nonisolated enum ReferenceChipBrand: Hashable, Sendable {
     case github
+    case gitlab
     case linear
 
     var imageName: String {
         switch self {
         case .github: "GitHubMark"
+        case .gitlab: "GitLabMark"
         case .linear: "LinearLogo"
         }
     }
@@ -65,7 +67,7 @@ extension ReferenceTarget {
     nonisolated var brand: ReferenceChipBrand? {
         switch self {
         case .linear: .linear
-        case .pullRequest: .github
+        case .pullRequest(_, _, _, let host): host == "github.com" ? .github : .gitlab
         case .artifact, .file: nil
         }
     }

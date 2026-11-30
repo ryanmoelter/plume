@@ -51,8 +51,10 @@ nonisolated enum PullRequestChipContent {
     /// finished pull request are history, and a draft marker on one is noise.
     static func glyphs(
         for state: PullRequestFetchState,
+        forge: ForgeKind? = nil,
         checkRollup: (PullRequest) -> CheckRollup = { $0.checkRollup() }
     ) -> [PullRequestGlyph] {
+        let request = forge.map { $0 == .none ? "request" : $0.requestAbbreviation } ?? "PR"
         switch state {
         case .forgeUnsupported:
             return []
@@ -61,24 +63,26 @@ nonisolated enum PullRequestChipContent {
         case .timedOut:
             return [PullRequestGlyph(symbol: "clock", tint: .neutral, label: "timed out")]
         case .failed:
-            return [PullRequestGlyph(symbol: "wifi.exclamationmark", tint: .danger, label: "PR status unavailable")]
+            return [PullRequestGlyph(symbol: "wifi.exclamationmark", tint: .danger, label: "\(request) status unavailable")]
         case .localOnly:
             return [PullRequestGlyph(symbol: "network.slash", tint: .neutral, label: "local only")]
         case .noPR:
-            return [PullRequestGlyph(symbol: "minus", tint: .neutral, label: "no PR")]
+            return [PullRequestGlyph(symbol: "minus", tint: .neutral, label: "no \(request)")]
         case .pullRequest(let pullRequest):
-            return glyphs(for: pullRequest, checkRollup: checkRollup)
+            return glyphs(for: pullRequest, forge: forge ?? .forRequestURL(pullRequest.url), checkRollup: checkRollup)
         }
     }
 
     private static func glyphs(
         for pullRequest: PullRequest,
+        forge: ForgeKind,
         checkRollup: (PullRequest) -> CheckRollup
     ) -> [PullRequestGlyph] {
+        let numberLabel = forge.requestNumberLabel(pullRequest.number)
         let number = PullRequestGlyph(
-            text: "#\(pullRequest.number)",
+            text: numberLabel,
             tint: .neutral,
-            label: "PR #\(pullRequest.number)",
+            label: "\(forge.requestAbbreviation) \(numberLabel)",
             role: .number
         )
         if let finished = finishedGlyph(pullRequest.state) { return [number, finished] }
@@ -133,15 +137,12 @@ nonisolated enum PullRequestChipContent {
         }
     }
 
-    static func accessibilityText(for state: PullRequestFetchState) -> String? {
-        accessibilityText(for: state) { $0.checkRollup() }
-    }
-
     static func accessibilityText(
         for state: PullRequestFetchState,
-        checkRollup: (PullRequest) -> CheckRollup
+        forge: ForgeKind? = nil,
+        checkRollup: (PullRequest) -> CheckRollup = { $0.checkRollup() }
     ) -> String? {
-        let labels = glyphs(for: state, checkRollup: checkRollup).map(\.label)
+        let labels = glyphs(for: state, forge: forge, checkRollup: checkRollup).map(\.label)
         return labels.isEmpty ? nil : labels.joined(separator: " ")
     }
 }
@@ -170,7 +171,7 @@ struct PullRequestChip: View {
     var changeKey: AnyHashable? = nil
 
     var body: some View {
-        let glyphs = PullRequestChipContent.glyphs(for: state, checkRollup: checkRollup)
+        let glyphs = PullRequestChipContent.glyphs(for: state, forge: forge, checkRollup: checkRollup)
             .filter { showsNumber || $0.text == nil }
         HStack(spacing: 4) {
             if let forge, forge.markImageName != nil, !glyphs.isEmpty {
@@ -265,7 +266,20 @@ struct ForgeMarkCell: View {
     }
 }
 
-extension ForgeKind {
+nonisolated extension ForgeKind {
+    static func forRequestURL(_ url: String?) -> ForgeKind {
+        if let url, let path = URL(string: url)?.path, path.contains("/-/merge_requests/") { return .gitlab }
+        return .github
+    }
+
+    var requestNoun: String { self == .gitlab ? "merge request" : "pull request" }
+
+    var requestAbbreviation: String { self == .gitlab ? "MR" : "PR" }
+
+    func requestNumberLabel(_ number: Int) -> String {
+        "\(self == .gitlab ? "!" : "#")\(number)"
+    }
+
     var markImageName: String? {
         switch self {
         case .github: "GitHubMark"

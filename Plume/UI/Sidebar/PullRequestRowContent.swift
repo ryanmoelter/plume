@@ -15,6 +15,10 @@ nonisolated struct PullRequestSummary: Equatable, Sendable {
     /// Checks the repository ignores while pending.
     var ignoredChecks: Set<String> = []
 
+    var forge: ForgeKind { .forRequestURL(url) }
+
+    var numberLabel: String { forge.requestNumberLabel(number) }
+
     var checkRollup: CheckRollup {
         CheckRollup.folding(checkContexts, ignoredWhenPending: ignoredChecks)
     }
@@ -125,12 +129,13 @@ nonisolated enum PullRequestRowContent {
 
     /// `#123 · draft · awaiting review`.
     static func detail(_ pull: PullRequestSummary) -> String {
-        ["#\(pull.number)", stateWord(pull), reviewStatus(pull)].compactMap { $0 }.joined(separator: " · ")
+        [pull.numberLabel, stateWord(pull), reviewStatus(pull)].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// `PR #12 on GitHub, Make Sparkle the only updater. Draft, awaiting review`
     static func tooltip(_ pull: PullRequestSummary?, number: Int, forgeName: String) -> String {
-        let head = "PR #\(number) on \(forgeName)"
+        let forge: ForgeKind = forgeName == "GitLab" ? .gitlab : .github
+        let head = "\(forge.requestAbbreviation) \(forge.requestNumberLabel(number)) on \(forgeName)"
         guard let pull else { return head }
         var text = head
         if let title = pull.title, !title.isEmpty { text += ", \(title)." } else { text += "." }

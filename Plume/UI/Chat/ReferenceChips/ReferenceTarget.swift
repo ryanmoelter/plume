@@ -6,7 +6,7 @@ import Foundation
 nonisolated enum ReferenceTarget: Hashable, Sendable {
     /// Uppercased.
     case linear(identifier: String)
-    case pullRequest(owner: String, repo: String, number: Int)
+    case pullRequest(owner: String, repo: String, number: Int, host: String = "github.com")
     /// From `claude.ai/artifact/<id>` or `claude.ai/code/artifact/<id>`.
     case artifact(id: String)
     /// Absolute and standardized.
@@ -45,7 +45,8 @@ nonisolated enum ReferenceTarget: Hashable, Sendable {
                   id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
             return .artifact(id: id)
         default:
-            return nil
+            guard let reference = PullRequestReference.parse(url.absoluteString) else { return nil }
+            return .pullRequest(owner: reference.owner, repo: reference.repo, number: reference.number, host: reference.host)
         }
     }
 
@@ -54,7 +55,7 @@ nonisolated enum ReferenceTarget: Hashable, Sendable {
     var canonicalLabel: String? {
         switch self {
         case .linear(let identifier): identifier
-        case .pullRequest(_, _, let number): "#\(number)"
+        case .pullRequest(_, _, let number, let host): "\(host == "github.com" ? "#" : "!")\(number)"
         case .artifact: nil
         case .file(let path): (path as NSString).lastPathComponent
         }

@@ -23,6 +23,45 @@ struct PullRequestPinsTests {
         #expect(PullRequestReference.parse("OWNER/REPO#12") == expected)
     }
 
+    @Test func nestedGitLabReferenceSurvivesPinningAndAppearsInTranscriptOrder() throws {
+        let mr = try #require(PullRequestReference.parse("group/sub/project!3"))
+        #expect(mr.url == "https://gitlab.com/group/sub/project/-/merge_requests/3")
+        #expect(PullRequestReference.parse(mr.url + "/diffs") == mr)
+        #expect(mr.numberLabel == "!3")
+        #expect(ConversationReferenceScanner.references(in: "\(ref(1).url) \(mr.url) \(mr.url)").pullRequests == [ref(1), mr])
+        let links = TaskIntegrations(pullRequests: .init(pinned: [mr, ref(1)]))
+        #expect(TaskIntegrations.decode(links.encoded()) == links)
+        let url = try #require(URL(string: mr.url))
+        let target = try #require(ReferenceTarget.classify(url, base: nil))
+        #expect(target.canonicalLabel == "!3")
+    }
+
+    @Test func selfManagedLinksKeepHostAndPortInPinsChipsAndTranscripts() throws {
+        let address = "https://code.example:8443/group/team/app/-/merge_requests/19"
+        let reference = try #require(PullRequestReference.parse(address))
+        #expect(reference.url == address)
+        #expect(reference.forge == .gitlab)
+        #expect(ConversationReferenceScanner.references(in: "See [!19](\(address)/diffs)").pullRequests == [reference])
+        let url = try #require(URL(string: address))
+        #expect(ReferenceTarget.classify(url, base: nil) == .pullRequest(owner: "group/team", repo: "app", number: 19, host: "code.example:8443"))
+        let integrations = TaskIntegrations(pullRequests: .init(pinned: [reference]))
+        #expect(TaskIntegrations.decode(integrations.encoded()) == integrations)
+    }
+
+    @Test func httpPinsPreserveTheirOpeningURLAndShareLookupIdentity() throws {
+        let address = "http://code.example:8080/group/app/-/merge_requests/19"
+        let http = try #require(PullRequestReference.parse(address))
+        let https = try #require(PullRequestReference.parse(address.replacingOccurrences(of: "http:", with: "https:")))
+        #expect(http.url == address)
+        #expect(ConversationReferenceScanner.references(in: "[!19](\(address))").pullRequests.first?.url == address)
+        #expect(http.id == https.id)
+        #expect(Set([http, https]).count == 1)
+        let integrations = TaskIntegrations(pullRequests: .init(pinned: [http]))
+        #expect(TaskIntegrations.decode(integrations.encoded()).pullRequests?.pinned.first?.url == address)
+        let old = Data(#"{"owner":"group","repo":"app","number":19,"host":"code.example:8080"}"#.utf8)
+        #expect(try JSONDecoder().decode(PullRequestReference.self, from: old).url == https.url)
+    }
+
     @Test func rejectsWhatIsNotAPullRequest() {
         for text in [
             "", "#12", "owner/repo", "owner/repo#0", "https://github.com/a/b/issues/3", "PLUME-12",

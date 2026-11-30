@@ -110,12 +110,7 @@ nonisolated enum ConversationReferenceScanner {
             if !result.linearIdentifiers.contains(id) { result.linearIdentifiers.append(id) }
         }
         for match in pullRequestPattern.matches(in: text, range: whole) {
-            guard let number = PullRequestMentionSource.number(in: ns.substring(with: match.range(at: 3))) else { continue }
-            let pull = PullRequestReference(
-                owner: ns.substring(with: match.range(at: 1)),
-                repo: ns.substring(with: match.range(at: 2)),
-                number: number
-            )
+            guard let pull = PullRequestReference.parse(ns.substring(with: match.range)) else { continue }
             if !result.pullRequests.contains(pull) { result.pullRequests.append(pull) }
         }
         return result
@@ -140,7 +135,7 @@ nonisolated enum ConversationReferenceScanner {
     )
 
     private static let pullRequestPattern = try! NSRegularExpression(
-        pattern: #"github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]+)(?![0-9])"#,
+        pattern: #"(?<![A-Za-z0-9_./-])(?:https?://)?(?:(?:www\.)?github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/pull|\#(PullRequestReference.gitLabAuthorityPattern)/(?:[A-Za-z0-9_.-]+/){2,}-/merge_requests)/[0-9]{1,9}(?![A-Za-z0-9_])"#,
         options: .caseInsensitive
     )
 }

@@ -15,7 +15,7 @@ nonisolated enum PullRequestFetchState: Sendable, Equatable {
     case loading
     case timedOut
     case failed(String)
-    /// The origin is neither GitHub nor GitLab, or its client isn't built yet.
+    /// The repository has no supported forge or project path.
     case forgeUnsupported
 }
 

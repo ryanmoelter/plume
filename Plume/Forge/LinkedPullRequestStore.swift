@@ -2,13 +2,13 @@ import Foundation
 import Observation
 
 /// The pull requests each agent tab's conversation links to, from
-/// `TranscriptStore`'s scan, and what GitHub says about each one.
+/// `TranscriptStore`'s scan, and what its forge says about each one.
 ///
 /// Details are fetched by owner and name rather than through the tab's
 /// repository, since a conversation can link a pull request anywhere. An
-/// answer stands for `cacheLifetime`; a failed `gh` call keeps the last one
+/// answer stands for `cacheLifetime`; a failed fetch keeps the last one
 /// and waits longer before asking again with each consecutive failure. A
-/// repository `gh` cannot see answers `.unavailable`.
+/// repository the CLI cannot see answers `.unavailable`.
 @MainActor
 @Observable
 final class LinkedPullRequestStore {
@@ -24,7 +24,7 @@ final class LinkedPullRequestStore {
 
     nonisolated enum Detail: Equatable, Sendable {
         case pullRequest(MentionCandidate.PullRequestEntry)
-        /// GitHub answered and has no such pull request, or `gh` cannot see it.
+        /// The forge has no such request, or the user cannot access it.
         case unavailable
     }
 
@@ -42,13 +42,19 @@ final class LinkedPullRequestStore {
     @ObservationIgnored private var pending: [(RepositoryKey, [Int])] = []
     @ObservationIgnored private var activeWorkers = 0
 
+    @ObservationIgnored private let allowsGitLabHost: @Sendable (String) async throws -> Bool
+    @ObservationIgnored private let runGitLab: Runner
     @ObservationIgnored private let run: Runner
     @ObservationIgnored private let now: () -> Date
 
     init(
         run: @escaping Runner = { try await GHCommand.run(arguments: $0, in: NSHomeDirectory(), timeout: .seconds(10)) },
+        runGitLab: @escaping Runner = GitLabLinkedRequests.run,
+        allowsGitLabHost: @escaping @Sendable (String) async throws -> Bool = GitLabLinkedRequests.allowsHost,
         now: @escaping () -> Date = Date.init
     ) {
+        self.allowsGitLabHost = allowsGitLabHost
+        self.runGitLab = runGitLab
         self.run = run
         self.now = now
     }
@@ -153,9 +159,9 @@ final class LinkedPullRequestStore {
             if let asked = askedAt[reference], date.timeIntervalSince(asked) < Self.cacheLifetime { continue }
             inFlight.insert(reference)
             askedAt[reference] = date
-            due[RepositoryKey(owner: reference.owner, repo: reference.repo), default: []].append(reference.number)
+            due[RepositoryKey(host: reference.host, owner: reference.owner, repo: reference.repo), default: []].append(reference.number)
         }
-        for key in due.keys.sorted(by: { ($0.owner, $0.repo) < ($1.owner, $1.repo) }) {
+        for key in due.keys.sorted(by: { ($0.host, $0.owner, $0.repo) < ($1.host, $1.owner, $1.repo) }) {
             let numbers = due[key]!.sorted()
             for start in stride(from: 0, to: numbers.count, by: PullRequestLinkSource.batchLimit) {
                 let slice = Array(numbers[start..<min(start + PullRequestLinkSource.batchLimit, numbers.count)])
@@ -175,11 +181,12 @@ final class LinkedPullRequestStore {
     }
 
     struct RepositoryKey: Hashable, Sendable {
+        let host: String
         let owner: String
         let repo: String
     }
 
-    /// How a failed `gh` call reads.
+    /// How a failed fetch reads.
     nonisolated enum Failure: Equatable, Sendable {
         case repositoryMissing
         case missingPullRequests(Set<Int>)
@@ -203,6 +210,15 @@ final class LinkedPullRequestStore {
         var remaining = numbers
         var answers: [Int: Detail] = [:]
         while !remaining.isEmpty {
+            if key.host != "github.com" {
+                if let entries = try? await GitLabLinkedRequests.fetch(
+                    host: key.host, owner: key.owner, repo: key.repo, numbers: remaining,
+                    run: runGitLab, allowsHost: allowsGitLabHost
+                ) {
+                    for number in remaining { answers[number] = entries[number].map { .pullRequest($0.mention) } ?? .unavailable }
+                }
+                break
+            }
             let request = GitHubMentionQuery.pullRequests(numbers: remaining, owner: key.owner, name: key.repo)
             do {
                 let data = try await run(request.arguments)
@@ -223,7 +239,7 @@ final class LinkedPullRequestStore {
             }
         }
         for number in numbers {
-            let reference = PullRequestReference(owner: key.owner, repo: key.repo, number: number)
+            let reference = PullRequestReference(owner: key.owner, repo: key.repo, number: number, host: key.host)
             inFlight.remove(reference)
             if let answer = answers[number] {
                 failures[reference] = nil

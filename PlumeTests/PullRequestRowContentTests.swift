@@ -92,7 +92,7 @@ struct PullRequestRowContentTests {
         )
         var merged = pull(state: .merged, review: .approved)
         merged.title = "Done"
-        #expect(PullRequestRowContent.tooltip(merged, number: 3, forgeName: "GitLab") == "PR #3 on GitLab, Done. Merged")
+        #expect(PullRequestRowContent.tooltip(merged, number: 3, forgeName: "GitLab") == "MR !3 on GitLab, Done. Merged")
         #expect(PullRequestRowContent.tooltip(nil, number: 3, forgeName: "GitHub") == "PR #3 on GitHub")
     }
 
