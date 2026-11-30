@@ -252,7 +252,7 @@ final class ReviewLineCell: ReviewDocumentCell, ReviewHighlightingCell {
 }
 
 /// Both sides of a line pair, each half with its own gutter, tint and
-/// wrapped text. An empty half is hatched.
+/// wrapped text. An empty half is a flat wash.
 final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("review-split-line")
 
@@ -325,7 +325,7 @@ final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
         for (side, line, text, gutterText, emphasis, x, width) in sides {
             let area = CGRect(x: x, y: 0, width: width, height: bounds.height)
             guard let line else {
-                drawEmpty(area, appearance: appearance, in: context)
+                drawEmpty(area, appearance: appearance)
                 continue
             }
             let selecting = highlight == .selecting && controller.selectingSide == side
@@ -354,23 +354,9 @@ final class ReviewSplitLineCell: ReviewDocumentCell, ReviewHighlightingCell {
         CGRect(x: pinX + half, y: 0, width: 1, height: bounds.height).fill(using: .sourceOver)
     }
 
-    private func drawEmpty(_ area: CGRect, appearance: ReviewDocumentAppearance, in context: CGContext) {
-        appearance.headerTint.setFill()
+    private func drawEmpty(_ area: CGRect, appearance: ReviewDocumentAppearance) {
+        appearance.emptySideTint.setFill()
         area.fill(using: .sourceOver)
-        context.saveGState()
-        context.clip(to: area)
-        context.setStrokeColor(appearance.divider.withAlphaComponent(0.5).cgColor)
-        context.setLineWidth(1)
-        let spacing: CGFloat = 6
-        let startOffset = area.minX - area.height - (area.minX.truncatingRemainder(dividingBy: spacing))
-        var x = startOffset
-        while x < area.maxX {
-            context.move(to: CGPoint(x: x, y: area.maxY))
-            context.addLine(to: CGPoint(x: x + area.height, y: area.minY))
-            x += spacing
-        }
-        context.strokePath()
-        context.restoreGState()
     }
 }
 

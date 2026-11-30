@@ -20,6 +20,7 @@ struct ReviewDocumentAppearance: Equatable {
     var selectingTint: NSColor
     var draftedTint: NSColor
     var headerTint: NSColor
+    var emptySideTint: NSColor
     var divider: NSColor
     var keyword: NSColor
     var string: NSColor
@@ -45,6 +46,7 @@ struct ReviewDocumentAppearance: Equatable {
         selectingTint = NSColor(colors.selection.opacity(0.28))
         draftedTint = NSColor(colors.selection.opacity(0.12))
         headerTint = NSColor(colors.surfaceTint)
+        emptySideTint = NSColor(colors.foreground.opacity(0.07))
         divider = NSColor(colors.divider)
         let syntax = CodeSyntaxPalette(palette: colors)
         keyword = NSColor(syntax.keyword)
