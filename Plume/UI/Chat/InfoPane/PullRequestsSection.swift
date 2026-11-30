@@ -151,9 +151,9 @@ struct PullRequestsSection: View, ThemedView {
 
     private var sectionTitle: String {
         switch sectionForge {
-        case .github: "Pull Requests"
-        case .gitlab: "Merge Requests"
-        default: "Pull and Merge Requests"
+        case .github: "Pull requests"
+        case .gitlab: "Merge requests"
+        default: "Pull/Merge requests"
         }
     }
 

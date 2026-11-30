@@ -62,7 +62,7 @@ nonisolated enum LinearLinkResolver {
 
         let linked: [LinkedLinearIssue] = entries.map { identifier, entry in
             let working = !entry.sources.contains(.unlinked)
-                && (entry.started || entry.created
+                && (entry.started
                     || !entry.sources.isDisjoint(with: [.manual, .promoted, .branch, .agentStarted]))
             return LinkedLinearIssue(
                 identifier: identifier,
