@@ -160,6 +160,9 @@ not appear in the root chat.
 stable key and `agentPath` identifies the agent in the tree. Older and current
 CLI runs can also expose `collabAgentToolCall`; its `receiverThreadIds`,
 `prompt`, `model` and `agentsStates` provide discovery and lifecycle fallback.
+A reference can target the root thread, such as when a child messages its
+parent. The item stays in the source thread's transcript, and discovery
+excludes the root thread ID.
 Recovery scans the parent's paginated item history for both forms, reads child
 metadata with `thread/read` and `includeTurns: false`, then loads the child via
 paginated `thread/items/list`. It must never use `thread/resume`, which would
