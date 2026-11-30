@@ -120,8 +120,11 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
         )
     }
 
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: boxCornerRadius, style: .continuous)
+    private var shape: ComposerSuggestionShape {
+        ComposerSuggestionShape(
+            radius: boxCornerRadius,
+            outerEdge: isBottomOfPanel ? .bottom : isTopOfPanel ? .top : nil
+        )
     }
 
     private var rowInset: CGFloat { ComposerPanelMetrics.suggestionRowInset }
@@ -146,5 +149,45 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
 
     private var washColor: AnyShapeStyle {
         colors.background.map(AnyShapeStyle.init) ?? AnyShapeStyle(.regularMaterial)
+    }
+}
+
+nonisolated struct ComposerSuggestionShape: InsettableShape {
+    let radius: CGFloat
+    let outerEdge: VerticalEdge?
+    private var insetAmount: CGFloat = 0
+
+    init(radius: CGFloat, outerEdge: VerticalEdge?) {
+        self.radius = radius
+        self.outerEdge = outerEdge
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard let outerEdge, rect.height < 2 * radius else {
+            return RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .inset(by: insetAmount)
+                .path(in: rect)
+        }
+
+        // Keep the corners next to the glass when both radii cannot fit.
+        let outerRadius = min(radius, rect.height)
+        let innerRadius = rect.height - outerRadius
+        let topRadius = outerEdge == .top ? outerRadius : innerRadius
+        let bottomRadius = outerEdge == .bottom ? outerRadius : innerRadius
+        return UnevenRoundedRectangle(
+            topLeadingRadius: topRadius,
+            bottomLeadingRadius: bottomRadius,
+            bottomTrailingRadius: bottomRadius,
+            topTrailingRadius: topRadius,
+            style: .continuous
+        )
+        .inset(by: insetAmount)
+        .path(in: rect)
+    }
+
+    func inset(by amount: CGFloat) -> Self {
+        var shape = self
+        shape.insetAmount += amount
+        return shape
     }
 }
