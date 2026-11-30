@@ -6,6 +6,11 @@ import Foundation
 /// collapsing the row to a single joined line later is a different join of the
 /// same array.
 enum TaskRowDetails {
+    static func titleProvider(in nestedAgentTabs: [(item: TaskTab, depth: Int)]) -> AgentProviderKind? {
+        let providers = Set(nestedAgentTabs.lazy.filter { $0.depth == 0 }.map(\.item.provider))
+        return providers.count == 1 ? providers.first : nil
+    }
+
     /// One line, either words or the pull request chip's own drawing.
     enum Line: Equatable {
         case text(String)
@@ -60,6 +65,7 @@ enum TaskRowDetails {
     struct AgentHeader: Equatable {
         var tabID: UUID
         var title: String
+        var provider: AgentProviderKind?
         /// The title, numbered when another agent of the task shares it, so a
         /// driver can tell the headers apart.
         var label: String
@@ -85,6 +91,7 @@ enum TaskRowDetails {
             tabID: UUID,
             title: String,
             label: String? = nil,
+            provider: AgentProviderKind? = nil,
             status: TaskStatus,
             isUnread: Bool = false,
             depth: Int = 0,
@@ -97,6 +104,7 @@ enum TaskRowDetails {
             self.tabID = tabID
             self.title = title
             self.label = label ?? title
+            self.provider = provider
             self.status = status
             self.isUnread = isUnread
             self.depth = depth
@@ -711,7 +719,8 @@ enum TaskRowDetails {
         case .text(let text): text
         case .agentHeader(let header):
             // The row's own label names the starter of a header it stands for.
-            header.standsForTask ? nil : ([header.title] + (header.starter.map { [$0.accessibilityText] } ?? []) + [header.statusText])
+            header.standsForTask ? nil : ([header.provider?.displayName, header.title, header.starter?.accessibilityText, header.statusText])
+                .compactMap { $0 }
                 .joined(separator: ", ")
         case .project(let name): name
         case .branch(let branch, let isWorktree, let companion):

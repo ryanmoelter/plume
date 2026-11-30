@@ -30,8 +30,9 @@ struct MainWindow: View {
     private var groups: [TaskGroup]
 
     var body: some View {
+        let showsAgentProviders = AgentProviderIcon.hasMixedProviders(in: tasks)
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            sidebar
+            sidebar(showsAgentProviders: showsAgentProviders)
             // Chrome, not chat: the fixed default rather than the user's chat
             // font size, so enlarging the conversation's type leaves the
             // sidebar's own scale where it is.
@@ -41,7 +42,7 @@ struct MainWindow: View {
             )
         } detail: {
             if let task = selectedTask {
-                TaskDetailView(task: task)
+                TaskDetailView(task: task, showsAgentProviders: showsAgentProviders)
             } else if selection == .home {
                 HomeView(tasks: navigableTasks, open: open(taskID:tabID:), select: selectStartedFromHome)
             } else {
@@ -204,10 +205,11 @@ struct MainWindow: View {
 
     /// Broken out of `body` because the full `SidebarView(...)` initializer
     /// call inline there defeats the type checker's time budget.
-    private var sidebar: some View {
+    private func sidebar(showsAgentProviders: Bool) -> some View {
         SidebarView(
             selection: Binding(get: { selection }, set: { choose($0) }),
             archiveShown: $archiveShown,
+            showsAgentProviders: showsAgentProviders,
             requestArchive: { requestRemoval(of: $0, verb: .archive) },
             requestDelete: { requestRemoval(of: $0, verb: .delete) }
         )

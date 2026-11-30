@@ -21,6 +21,8 @@ enum AccessibilityID {
     static let taskDeviceLeaseBadge = "task-device-lease-badge"
     static let taskDescription = "task-description"
     static let taskAgentGroup = "task-agent-group"
+    static let taskProviderIcon = "task-provider-icon"
+    static let taskAgentProviderIcon = "task-agent-provider-icon"
     static let taskAgentCapToggle = "task-agent-cap-toggle"
     static let taskEditButton = "task-edit-button"
     static let groupEditButton = "group-edit-button"
@@ -187,6 +189,7 @@ enum AccessibilityID {
     static let tabStrip = "tab-strip"
     static let tabChip = "tab-chip"
     static let tabChipClose = "tab-chip-close"
+    static let tabChipProviderIcon = "tab-chip-provider-icon"
     /// The arrow in front of a child session's title.
     static let tabChipChildMarker = "tab-chip-child-marker"
     static let tabChildrenToggle = "tab-children-toggle"

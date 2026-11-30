@@ -4,6 +4,7 @@ import SwiftUI
 struct TaskRowView: View {
     @Bindable var task: WorkTask
     var isSelected = false
+    let showsAgentProviders: Bool
     var onSelect: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.theme) private var theme
@@ -94,6 +95,7 @@ struct TaskRowView: View {
             tabID: tab.id,
             title: title,
             label: label,
+            provider: showsAgentProviders ? tab.provider : nil,
             status: status,
             isUnread: UnreadStore.showsUnread(
                 taskStatus: status,
@@ -212,6 +214,7 @@ struct TaskRowView: View {
         let isInactive = Self.isInactive(status: status, tabKinds: task.liveTabs.map(\.kind))
         let isUnread = self.isUnread(status: status)
         let nestedAgentTabs = TaskStore.nestedAgentTabs(of: task)
+        let titleProvider = showsAgentProviders ? TaskRowDetails.titleProvider(in: nestedAgentTabs) : nil
         let agentTabIDs = nestedAgentTabs.map(\.item.id)
         let hasSeveralAgents = agentTabIDs.count > 1
         let working = workingLinearIssues
@@ -258,6 +261,7 @@ struct TaskRowView: View {
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: Self.lineSpacing) {
                     title(
+                        provider: titleProvider,
                         heldDevices: titleHeldDevices(
                             (titleIcons?.heldDevices ?? []) + (hasSeveralAgents ? taskLevelHeldDevices() : [])
                         ),
@@ -298,7 +302,13 @@ struct TaskRowView: View {
         .padding(.vertical, 2)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel(lines: allLines, agentTabIDs: agentTabIDs, starter: titleMark?.starter, isUnread: isUnread))
+        .accessibilityLabel(accessibilityLabel(
+            lines: allLines,
+            agentTabIDs: agentTabIDs,
+            provider: titleProvider,
+            starter: titleMark?.starter,
+            isUnread: isUnread
+        ))
         .plumeID(AccessibilityID.taskRow, label: TitleStore.shared.displayTitle(for: task), value: isSelected ? "selected" : nil, invoke: selectRow)
         // Adding or closing an agent tab changes how many groups the row
         // shows, so its height eases rather than snapping the rows below it.
@@ -373,7 +383,7 @@ struct TaskRowView: View {
         return selected?.kind == .agent ? selected?.id : task.lastFocusedAgentTabID
     }
 
-    private func title(heldDevices: String?, isRemoteControlled: Bool, isDetachedChild: Bool, isInactive: Bool) -> some View {
+    private func title(provider: AgentProviderKind?, heldDevices: String?, isRemoteControlled: Bool, isDetachedChild: Bool, isInactive: Bool) -> some View {
         SidebarIconTitle(
             icon: icon(isInactive: isInactive),
             iconMinWidth: SidebarMetrics.taskIconMinWidth,
@@ -382,6 +392,11 @@ struct TaskRowView: View {
             HStack(spacing: 4) {
                 if isDetachedChild {
                     detachedChildMarker(label: TitleStore.shared.displayTitle(for: task))
+                }
+                if let provider {
+                    AgentProviderIcon(provider: provider, size: 12)
+                        .emphasis(isInactive ? .secondary : .primary)
+                        .plumeID(AccessibilityID.taskProviderIcon, label: TitleStore.shared.displayTitle(for: task), value: provider.displayName)
                 }
                 titleText(isInactive: isInactive)
                 if isRemoteControlled {
@@ -671,6 +686,11 @@ struct TaskRowView: View {
             if header.isDetachedChild {
                 detachedChildMarker(label: header.label)
             }
+            if let provider = header.provider {
+                AgentProviderIcon(provider: provider, size: 12)
+                    .emphasis(titleEmphasis)
+                    .plumeID(AccessibilityID.taskAgentProviderIcon, label: header.label, value: provider.displayName)
+            }
             FadeWipeText(header.title, key: wipeKey) {
                 Text($0)
                     .bold(isBold)
@@ -826,8 +846,14 @@ struct TaskRowView: View {
         )
     }
 
-    private func accessibilityLabel(lines: [TaskRowDetails.Line], agentTabIDs: [UUID], starter: TaskRowDetails.Starter?, isUnread: Bool) -> String {
-        ([TitleStore.shared.displayTitle(for: task)]
+    private func accessibilityLabel(
+        lines: [TaskRowDetails.Line],
+        agentTabIDs: [UUID],
+        provider: AgentProviderKind?,
+        starter: TaskRowDetails.Starter?,
+        isUnread: Bool
+    ) -> String {
+        ([provider?.displayName, TitleStore.shared.displayTitle(for: task)].compactMap { $0 }
             + (starter.map { [$0.accessibilityText] } ?? [])
             + (task.taskDescription.isEmpty ? [] : [task.taskDescription])
             + (isUnread ? ["unread"] : [])

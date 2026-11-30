@@ -12,6 +12,7 @@ struct TabStripView: View {
     let tabs: [TaskTab]
     /// The tab each pane shows.
     let shown: Set<UUID>
+    let showsAgentProviders: Bool
 
     @Query(sort: \WorkTask.orderIndex) private var allTasks: [WorkTask]
 
@@ -48,6 +49,7 @@ struct TabStripView: View {
                     paneLabel: paneLabel,
                     isSelected: task.selectedTabID == tab.id,
                     isShown: shown.contains(tab.id),
+                    showsAgentProviders: showsAgentProviders,
                     themeForeground: ThemeChrome.foreground(for: colorScheme),
                     select: {
                         TaskStore.selectTab(tab, in: task)
@@ -222,6 +224,7 @@ private struct TabChip: View {
     }
     /// Showing in its pane, focused or not.
     let isShown: Bool
+    let showsAgentProviders: Bool
     /// The theme's resolved foreground, when a theme is tinting the strip.
     /// Nil means default chrome, so text/icons keep the system foreground.
     let themeForeground: Color?
@@ -266,8 +269,9 @@ private struct TabChip: View {
             }
             switch tab.kind {
             case .agent:
-                if hasConversation {
+                if showsAgentProviders {
                     AgentProviderIcon(provider: tab.provider, size: 12)
+                        .plumeID(AccessibilityID.tabChipProviderIcon, label: controlLabel, value: tab.provider.displayName)
                 } else {
                     Image(systemName: "bubble.left.and.bubble.right")
                         .font(.caption)
