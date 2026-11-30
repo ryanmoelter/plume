@@ -20,7 +20,7 @@ struct MentionAutocompleteView: View, ThemedView {
             onSelect: onSelect,
             isTopOfPanel: isTopOfPanel,
             isBottomOfPanel: isBottomOfPanel,
-            status: isLoading ? "Searching…" : nil,
+            status: isLoading ? "Searching" : nil,
             row: row
         )
         .plumeID(AccessibilityID.composerMentionMenu)
