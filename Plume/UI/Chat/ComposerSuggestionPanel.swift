@@ -19,7 +19,7 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     var isBottomOfPanel = false
     /// A caption under the rows, set off by a divider.
     var footer: String?
-    /// A temporary caption on the edge away from the composer.
+    /// An indeterminate progress caption on the edge away from the composer.
     var status: String?
     @ViewBuilder let row: (Int, Item) -> Row
 
@@ -49,15 +49,26 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
 
     @ViewBuilder private var statusCaption: some View {
         if let status {
-            caption(status)
+            caption(status, showsProgress: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func caption(_ text: String) -> some View {
-        Text(text)
+    private func caption(_ text: String, showsProgress: Bool = false) -> some View {
+        let spinnerWidth: CGFloat = 12
+        return Text(text)
             .font(typography.caption.font)
             .emphasis(.subtle)
+            .padding(.leading, showsProgress ? spinnerWidth + 6 : 0)
+            .overlay(alignment: .leading) {
+                if showsProgress {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .controlSize(.mini)
+                        .frame(width: spinnerWidth, height: spinnerWidth)
+                        .accessibilityHidden(true)
+                }
+            }
             .padding(.horizontal, textInset)
             .padding(.vertical, 5)
     }
