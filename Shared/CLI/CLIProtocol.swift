@@ -20,6 +20,7 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case claimVM(ClaimVM)
     case vmStatus(VMKey)
     case releaseVM(ReleaseVM)
+    case evictIdleVM(VMKey)
     case renewVM(RenewVM)
     case listVMs
     case resetVM(VMKey)
@@ -162,6 +163,7 @@ nonisolated extension CLIRequest: Codable {
         case claimVM = "vms.claim"
         case vmStatus = "vms.status"
         case releaseVM = "vms.release"
+        case evictIdleVM = "vms.evictIdle"
         case renewVM = "vms.renew"
         case listVMs = "vms.list"
         case resetVM = "vms.reset"
@@ -191,6 +193,7 @@ nonisolated extension CLIRequest: Codable {
         case .claimVM: self = .claimVM(try container.decode(ClaimVM.self, forKey: .params))
         case .vmStatus: self = .vmStatus(try container.decode(VMKey.self, forKey: .params))
         case .releaseVM: self = .releaseVM(try container.decode(ReleaseVM.self, forKey: .params))
+        case .evictIdleVM: self = .evictIdleVM(try container.decode(VMKey.self, forKey: .params))
         case .renewVM: self = .renewVM(try container.decode(RenewVM.self, forKey: .params))
         case .listVMs: self = .listVMs
         case .resetVM: self = .resetVM(try container.decode(VMKey.self, forKey: .params))
@@ -241,6 +244,9 @@ nonisolated extension CLIRequest: Codable {
             try container.encode(params, forKey: .params)
         case .releaseVM(let params):
             try container.encode(Command.releaseVM, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .evictIdleVM(let params):
+            try container.encode(Command.evictIdleVM, forKey: .command)
             try container.encode(params, forKey: .params)
         case .renewVM(let params):
             try container.encode(Command.renewVM, forKey: .command)

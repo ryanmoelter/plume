@@ -50,6 +50,7 @@ final class VMManager {
         var stillRunning = false
         /// Bumped by every boot, stop and reset, so a completion from an earlier one is ignored.
         var generation: UInt64 = 0
+        var bootClaimID: UUID?
 
         var id: Int { number }
         var key: String { VMPaths.key(number) }
@@ -57,6 +58,7 @@ final class VMManager {
 
     enum Failure: LocalizedError, Equatable {
         case poolFull
+        case capReached(String)
         case missingBase(String)
         case worktreeMismatch(key: String, held: String?, wanted: String?)
         case unknownKey(String)
@@ -74,7 +76,9 @@ final class VMManager {
         var errorDescription: String? {
             switch self {
             case .poolFull:
-                "VM pool full (\(VMPaths.slotCount) of \(VMPaths.slotCount) slots in use)"
+                "VM cap reached or no VM slot is free; release a VM or raise the cap in Settings ▸ Integrations ▸ Devices"
+            case .capReached(let message):
+                message
             case .missingBase(let base):
                 "no base image \(base); build it with scripts/vm/make-base-image.sh"
             case .worktreeMismatch(let key, let held, let wanted):
@@ -118,6 +122,11 @@ final class VMManager {
     @ObservationIgnored var isLiveVMTab: (UUID) -> Bool = { _ in false }
     /// The Labs toggle. Off, nothing new is claimed, but VMs already running keep their leases.
     @ObservationIgnored var isEnabled: () -> Bool = { true }
+    @ObservationIgnored var maxVMs: () -> Int = { DeviceLimits.vms.defaultValue }
+    @ObservationIgnored var admitAcrossKinds: (String, UUID, [VMLeaseInfo]) async throws -> Void = { _, _, _ in }
+    @ObservationIgnored var releaseBoot: (String, UUID) async -> Void = { _, _ in }
+    @ObservationIgnored private var admittingClaim = false
+    @ObservationIgnored private var admissionWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var bootTasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var deadlineTasks: [Int: Task<Void, Never>] = [:]
     /// The slot's last stop, until it finishes.
@@ -189,6 +198,8 @@ final class VMManager {
         ttl: TimeInterval? = nil,
         preferred: Int? = nil
     ) async throws -> (slot: Int, reused: Bool) {
+        await beginAdmission()
+        defer { endAdmission() }
         guard isEnabled() else { throw Failure.labsDisabled }
         guard Self.isSupported else { throw Failure.unsupported }
         start()
@@ -210,7 +221,14 @@ final class VMManager {
                 $0.lease?.ttl = ttl
                 $0.lease?.expiresAt = now().addingTimeInterval(ttl)
             }
-            if held.state == .failed { boot(held.number) }
+            if held.state == .failed {
+                try await admitBoot(held.number, retrying: true)
+                guard slot(held.number)?.lease?.token == lease.token else {
+                    await releaseAdmission(held.number)
+                    throw Failure.ownerClosed
+                }
+                boot(held.number)
+            }
             return (held.number, true)
         }
         guard baseExists else { throw Failure.missingBase(VMPaths.baseName(os: backend.hostOSMajor)) }
@@ -226,6 +244,19 @@ final class VMManager {
             guard let first = slots.first(where: isFree) else { throw Failure.poolFull }
             free = first
         }
+        try await admitBoot(free.number, retrying: true)
+        guard isFree(slot(free.number)!) else {
+            await releaseAdmission(free.number)
+            throw Failure.slotTaken(free.key)
+        }
+        if let tabID = owner.tabID, forgottenTabs.contains(tabID) {
+            await releaseAdmission(free.number)
+            throw Failure.ownerClosed
+        }
+        guard isEnabled() else {
+            await releaseAdmission(free.number)
+            throw Failure.labsDisabled
+        }
         let claimedAt = now()
         let ttl = ttl ?? Self.defaultTTL
         update(free.number) {
@@ -236,6 +267,70 @@ final class VMManager {
         }
         boot(free.number)
         return (free.number, false)
+    }
+
+    private func beginAdmission() async {
+        if admittingClaim {
+            await withCheckedContinuation { admissionWaiters.append($0) }
+        } else {
+            admittingClaim = true
+        }
+    }
+
+    private func endAdmission() {
+        if admissionWaiters.isEmpty {
+            admittingClaim = false
+        } else {
+            admissionWaiters.removeFirst().resume()
+        }
+    }
+
+    private func admitBoot(_ number: Int, retrying: Bool = false) async throws {
+        if retrying, let pending = stopTasks[number] { await pending.value }
+        if retrying, slot(number)?.stillRunning == true {
+            stopBackend(number, ip: nil, finalState: nil)
+            await stopTasks[number]?.value
+            guard slot(number)?.stillRunning != true else { throw Failure.stillRunning(VMPaths.key(number)) }
+        }
+        let cap = DeviceLimits.vms.clamped(maxVMs())
+        for slot in slots where slot.lease == nil && (slot.stillRunning || slot.state == .stopping) {
+            if let pending = stopTasks[slot.number] {
+                await pending.value
+            } else {
+                stopSlot(slot.number)
+                await stopTasks[slot.number]?.value
+            }
+        }
+        guard runningCount < cap else { throw Failure.poolFull }
+        let claimID = UUID()
+        do {
+            try await admitAcrossKinds(VMPaths.key(number), claimID, allInfo)
+        } catch let error as BootCapReached {
+            throw Failure.capReached(error.localizedDescription)
+        }
+        update(number) { $0.bootClaimID = claimID }
+        guard runningCount < DeviceLimits.vms.clamped(maxVMs()) else {
+            await releaseAdmission(number)
+            throw Failure.poolFull
+        }
+    }
+
+    private func releaseAdmission(_ number: Int) async {
+        guard let claimID = slot(number)?.bootClaimID else { return }
+        update(number) { $0.bootClaimID = nil }
+        await releaseBoot(VMPaths.key(number), claimID)
+    }
+
+    func evictIdle(_ key: String) async throws {
+        guard let number = VMPaths.slot(fromKey: key), let current = slot(number) else { throw Failure.unknownKey(key) }
+        guard current.lease == nil else { throw Failure.slotTaken(key) }
+        if let pending = stopTasks[number] {
+            await pending.value
+        } else if current.stillRunning || current.state != .idle {
+            stopSlot(number)
+            await stopTasks[number]?.value
+        }
+        guard slot(number)?.stillRunning != true else { throw Failure.stillRunning(key) }
     }
 
     func renew(_ key: String, owner: DeviceLeaseOwner, ttl: TimeInterval) throws -> Lease {
@@ -383,8 +478,8 @@ final class VMManager {
 
     private func fail(_ number: Int, generation: UInt64, error: any Error) {
         if Self.isPoolLimit(error) {
-            fail(number, generation: generation, message: Failure.poolFull.localizedDescription
-                + ": the host already runs as many macOS VMs as Virtualization allows, another app's included", poolFull: true)
+            fail(number, generation: generation, message:
+                "VM pool full: the host already runs as many macOS VMs as Virtualization allows, another app's included", poolFull: true)
         } else {
             fail(number, generation: generation, message: error.localizedDescription)
         }
@@ -446,6 +541,7 @@ final class VMManager {
     /// stop that has to undo it.
     private func stopBackend(_ number: Int, ip: String?, finalState: VMSlotState?) {
         let generation = slot(number)!.generation
+        let bootClaimID = slot(number)!.bootClaimID
         let previous = stopTasks[number]
         let boot = bootTasks[number]
         let backend = backend
@@ -455,6 +551,10 @@ final class VMManager {
             await previous?.value
             let stopped = await backend.stop(slot: number, ip: ip)
             guard let self else { return }
+            if stopped, let bootClaimID {
+                await releaseBoot(VMPaths.key(number), bootClaimID)
+                if slot(number)?.bootClaimID == bootClaimID { update(number) { $0.bootClaimID = nil } }
+            }
             if stopIDs[number] == id {
                 stopTasks[number] = nil
                 stopIDs[number] = nil
@@ -511,7 +611,8 @@ final class VMManager {
             installed: lease?.installed,
             error: slot.error,
             poolFull: slot.poolFull ? true : nil,
-            heldElsewhere: slot.state == .idle && lease == nil && heldElsewhere.contains(number) ? true : nil
+            heldElsewhere: slot.state == .idle && lease == nil && heldElsewhere.contains(number) ? true : nil,
+            stillRunning: slot.stillRunning ? true : nil
         )
     }
 

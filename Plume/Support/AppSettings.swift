@@ -306,6 +306,9 @@ final class AppSettings {
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
         #endif
         self.maxConcurrentSimulators = DeviceLimits.storedMaxSimulators(in: defaults)
+        self.maxConcurrentEmulators = DeviceLimits.storedMaxEmulators(in: defaults)
+        self.maxConcurrentVMs = DeviceLimits.storedMaxVMs(in: defaults)
+        self.maxBootedDevices = DeviceLimits.storedMaxBootedDevices(in: defaults)
 
         // Unset reads as on: a remotely driven session that sleeps mid-turn
         // strands whoever is driving it, with no way to wake it from away.
@@ -905,6 +908,30 @@ final class AppSettings {
             let clamped = DeviceLimits.clampedMaxSimulators(maxConcurrentSimulators)
             if clamped != maxConcurrentSimulators { maxConcurrentSimulators = clamped }
             defaults.set(clamped, forKey: DeviceLimits.maxSimulatorsKey)
+        }
+    }
+
+    var maxConcurrentEmulators: Int {
+        didSet {
+            let clamped = DeviceLimits.emulators.clamped(maxConcurrentEmulators)
+            if clamped != maxConcurrentEmulators { maxConcurrentEmulators = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.emulators.key)
+        }
+    }
+
+    var maxConcurrentVMs: Int {
+        didSet {
+            let clamped = DeviceLimits.vms.clamped(maxConcurrentVMs)
+            if clamped != maxConcurrentVMs { maxConcurrentVMs = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.vms.key)
+        }
+    }
+
+    var maxBootedDevices: Int {
+        didSet {
+            let clamped = DeviceLimits.total.clamped(maxBootedDevices)
+            if clamped != maxBootedDevices { maxBootedDevices = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.total.key)
         }
     }
 

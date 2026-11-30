@@ -59,6 +59,17 @@ struct BootBudgetTests {
         #expect(budget(cap: 1, total: 2).admit(.simulator, booted: booted) == .evictThenBoot([idle("s", since: 30)]))
     }
 
+    @Test func totalCapCountsVMsAndChoosesOldestAcrossKinds() {
+        let booted = [idle("s", since: 10), idle("e", .emulator, since: 20), leased("v", .vm)]
+        #expect(budget(cap: 4, total: 3).admit(.simulator, booted: booted) == .evictThenBoot([idle("e", .emulator, since: 20)]))
+        #expect(budget(cap: 4, total: 2).admit(.emulator, booted: [leased("v", .vm), byHand("s")]) == .refuse(.totalCap(2)))
+    }
+
+    @Test func kindAndTotalCapsCanRequireSeparateEvictions() {
+        let booted = [idle("s", since: 10), idle("e", .emulator, since: 20), leased("v", .vm)]
+        #expect(budget(cap: 1, total: 2).admit(.simulator, booted: booted) == .evictThenBoot([idle("s", since: 10), idle("e", .emulator, since: 20)]))
+    }
+
     @Test func graceExpiresAtItsBoundary() {
         let booted = [idle("due", since: 300), idle("early", since: 299), leased("held"), byHand("hand")]
         #expect(budget(cap: 2).expired(booted, now: now) == [idle("due", since: 300)])

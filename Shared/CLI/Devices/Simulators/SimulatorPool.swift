@@ -5,9 +5,6 @@ nonisolated enum SimulatorPoolError: Error, Equatable {
     case conflict(udid: String, lease: SimulatorLease)
     /// `udid` is booting for another claimant, or shutting down.
     case busy(udid: String, pending: PendingSimulator)
-    /// Booting one more would pass the cap, and no simulator Plume booted is idle. `lines`
-    /// describes the booted ones.
-    case capReached(cap: Int, lines: [String])
     /// Nothing free matches. `lines` describes what holds the simulators.
     case exhausted(lines: [String])
 }
@@ -58,6 +55,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     let store: DeviceRegistryStore
     let environment: any SimulatorEnvironment
     let limits: DeviceLimits
+    /// The other kinds a boot counts against the total cap, and may evict to stay under it.
+    let otherKinds: [any BootTracker]
     let warn: (String) -> Void
     let log: (String) -> Void
 
@@ -65,12 +64,14 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         store: DeviceRegistryStore,
         environment: any SimulatorEnvironment,
         limits: DeviceLimits,
+        otherKinds: [any BootTracker] = [],
         warn: @escaping (String) -> Void,
         log: @escaping (String) -> Void
     ) {
         self.store = store
         self.environment = environment
         self.limits = limits
+        self.otherKinds = otherKinds
         self.warn = warn
         self.log = log
     }
@@ -112,11 +113,11 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     }
 
     /// Marks `udids` for shutdown, queued behind every shutdown already pending.
-    private static func markShuttingDown(_ udids: [String], in state: inout State, now: Date) {
-        var queued = state.registry.pending.values.filter { $0.action == .shutdown && $0.expiresAt >= now }.count
+    static func markShuttingDown(_ udids: [String], in registry: inout SimulatorRegistry, now: Date) {
+        var queued = registry.pending.values.filter { $0.action == .shutdown && $0.expiresAt >= now }.count
         for udid in udids {
             queued += 1
-            state.registry.pending[udid] = PendingSimulator(
+            registry.pending[udid] = PendingSimulator(
                 action: .shutdown, owner: nil, startedAt: now, expiresAt: now.addingTimeInterval(pendingShutdownTTL(position: queued))
             )
         }
@@ -244,7 +245,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
 
         guard let live, shutsDown else { return (messages, []) }
         let expired = budget.expired(bootedDevices(state, live: live), now: now)
-        markShuttingDown(expired.map(\.id), in: &state, now: now)
+        markShuttingDown(expired.map(\.id), in: &state.registry, now: now)
         for device in expired {
             let idle = device.idleSince.map { DevicePool.relativeTime(now.timeIntervalSince($0)) } ?? "?"
             messages.append("shutting down simulator \(device.id), idle for \(idle)")
@@ -269,6 +270,12 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
             )
         }
     }
+
+    /// For a claim of another kind that evicted `udids`, already marked for shutdown.
+    func shutDownEvicted(_ udids: [String]) -> [String] { finishShutdowns(udids, simctl: simctl()) }
+
+    /// For a claim of another kind, which counts these against the total cap. Nil when simctl fails.
+    func listForCensus() -> [Simulator]? { try? simctl().list(timeout: LiveSimulatorEnvironment.listTimeout) }
 
     /// Shuts each down, then clears its pending entry and, once down, its boot row. Returns the
     /// UDIDs that failed; their rows stay, so the next sweep tries again.
@@ -314,7 +321,9 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
 
     private enum Plan {
         case leased(Claim)
-        case boot(Simulator, evict: [String], pending: PendingSimulator, startsBoot: Bool)
+        /// A boot must first count the other kinds, which is read outside the lock.
+        case needsCensus
+        case boot(Simulator, evict: [String], others: OtherKindEvictions, pending: PendingSimulator, startsBoot: Bool)
     }
 
     private func newLease(_ simulator: Simulator, held: SimulatorLease?, claimant: DeviceClaimant, ttl: TimeInterval, now: Date) -> SimulatorLease {
@@ -341,10 +350,66 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     func acquire(claimant: DeviceClaimant, ttl: TimeInterval, udid: String?, filter requested: SimulatorFilter) throws -> Claim {
         let filter = udid == nil && requested.form == nil ? SimulatorFilter(form: .phone, runtime: requested.runtime) : requested
         let simctl = simctl()
-        // Warms a cold CoreSimulatorService, which can outlast the short timeout of the list read
-        // under the lock. Only that list decides.
-        _ = try? simctl.list(timeout: LiveSimulatorEnvironment.listTimeout)
-        let plan: Plan = try withSwept(simctl: simctl, listsUnderLock: true) { state, live in
+        // Finish grace shutdowns before admission, then decide from a fresh list under the lock.
+        _ = try withSwept(simctl: simctl) { _, _ in }
+        var plan = try self.plan(claimant: claimant, ttl: ttl, udid: udid, filter: filter, simctl: simctl, countsOtherKinds: otherKinds.isEmpty)
+        if case .needsCensus = plan {
+            otherKinds.readLive()
+            plan = try self.plan(claimant: claimant, ttl: ttl, udid: udid, filter: filter, simctl: simctl, countsOtherKinds: true)
+        }
+
+        switch plan {
+        case .leased(let claim):
+            return claim
+        case .needsCensus:
+            preconditionFailure("a counted plan never needs a census")
+        case .boot(let target, let evict, let others, let pending, let startsBoot):
+            if !evict.isEmpty || !others.isEmpty {
+                log("at a device cap; shutting down the device Plume booted that has been idle longest")
+                let failed = finishShutdowns(evict, simctl: simctl) + others.shutDown()
+                guard failed.isEmpty else {
+                    abandonBoot(target.udid, pending: pending, recordedBoot: startsBoot, simctl: simctl)
+                    throw CLIFailure("couldn't shut down \(failed.joined(separator: ", ")) to stay under the device caps")
+                }
+            }
+            do {
+                try environment.boot(udid: target.udid, developerDirectory: simctl.developerDirectory, log: log)
+            } catch {
+                abandonBoot(target.udid, pending: pending, recordedBoot: startsBoot, simctl: simctl)
+                throw error
+            }
+            return try store.withLock {
+                let loaded = try load()
+                var state = loaded
+                let now = environment.now()
+                if state.registry.pending[target.udid]?.isSameClaim(as: pending) == true { state.registry.pending[target.udid] = nil }
+                // Dated at the finish, so a sweep that read simctl mid-boot sees a row newer than its list.
+                if startsBoot { state.boots[.simulator, target.udid] = BootRecord(bootedAt: now, idleSince: nil) }
+                let held = state.registry.leases[target.udid]
+                if let held, held.owner != claimant.owner {
+                    try save(state, over: loaded)
+                    throw SimulatorPoolError.conflict(udid: target.udid, lease: held)
+                }
+                let lease = newLease(target, held: held, claimant: claimant, ttl: ttl, now: now)
+                state.registry.leases[target.udid] = lease
+                state.boots[.simulator, target.udid]?.idleSince = nil
+                try save(state, over: loaded)
+                return Claim(udid: target.udid, lease: lease, reused: held != nil)
+            }
+        }
+    }
+
+    /// Decides the claim under the lock. A boot that must count the other kinds first, and
+    /// hasn't, returns `needsCensus` having changed nothing it can't redo.
+    private func plan(
+        claimant: DeviceClaimant,
+        ttl: TimeInterval,
+        udid: String?,
+        filter: SimulatorFilter,
+        simctl: Simctl,
+        countsOtherKinds: Bool
+    ) throws -> Plan {
+        try withSwept(simctl: simctl, listsUnderLock: true, shutsDown: false) { state, live in
             let now = environment.now()
             let simulators = try live.simulators.get()
             let registry = state.registry
@@ -400,18 +465,24 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
 
             let startsBoot = !target.isUp
             var evict: [String] = []
+            var others = OtherKindEvictions()
             if startsBoot {
-                switch limits.budget.admit(.simulator, booted: Self.bootedDevices(state, live: simulators)) {
+                guard countsOtherKinds else { return .needsCensus }
+                let own = Self.bootedDevices(state, live: simulators)
+                let booted = own + (try otherKinds.booted(boots: state.boots, now: now))
+                switch limits.budget.admit(.simulator, booted: booted) {
                 case .boot:
                     break
                 case .evictThenBoot(let devices):
-                    evict = devices.map(\.id)
-                case .refuse:
-                    let booted = Self.rows(state, live: simulators).filter(\.isUp)
-                    throw SimulatorPoolError.capReached(cap: limits.maxSimulators, lines: Self.lines(booted, grace: limits.simulatorGrace, now: now))
+                    evict = devices.filter { $0.kind == .simulator }.map(\.id)
+                    others = try otherKinds.markEvictions(devices.filter { $0.kind != .simulator }, boots: &state.boots, now: now)
+                case .refuse(let refusal):
+                    var lines = Self.lines(Self.rows(state, live: simulators).filter(\.isUp), grace: limits.simulatorGrace, now: now)
+                    if case .totalCap = refusal { lines += booted.filter { $0.kind != .simulator }.map(\.line) }
+                    throw BootCapReached(refusal, booted: booted, lines: lines)
                 }
             }
-            Self.markShuttingDown(evict, in: &state, now: now)
+            Self.markShuttingDown(evict, in: &state.registry, now: now)
             let pending = PendingSimulator(
                 action: .boot,
                 owner: claimant.owner,
@@ -424,46 +495,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
             // Recorded before the boot, so a claim killed mid-boot leaves a device Plume shuts down
             // after its grace, not one that reads as booted by hand.
             if startsBoot { state.boots[.simulator, target.udid] = BootRecord(bootedAt: now, idleSince: nil) }
-            return .boot(target, evict: evict, pending: pending, startsBoot: startsBoot)
+            return .boot(target, evict: evict, others: others, pending: pending, startsBoot: startsBoot)
         }.value
-
-        switch plan {
-        case .leased(let claim):
-            return claim
-        case .boot(let target, let evict, let pending, let startsBoot):
-            if !evict.isEmpty {
-                log("at the cap of \(limits.maxSimulators) booted simulators; shutting down the longest idle")
-                let failed = finishShutdowns(evict, simctl: simctl)
-                guard failed.isEmpty else {
-                    abandonBoot(target.udid, pending: pending, recordedBoot: startsBoot, simctl: simctl)
-                    throw CLIFailure("couldn't shut down \(failed.joined(separator: ", ")) to stay under the cap of \(limits.maxSimulators)")
-                }
-            }
-            do {
-                try environment.boot(udid: target.udid, developerDirectory: simctl.developerDirectory, log: log)
-            } catch {
-                abandonBoot(target.udid, pending: pending, recordedBoot: startsBoot, simctl: simctl)
-                throw error
-            }
-            return try store.withLock {
-                let loaded = try load()
-                var state = loaded
-                let now = environment.now()
-                if state.registry.pending[target.udid]?.isSameClaim(as: pending) == true { state.registry.pending[target.udid] = nil }
-                // Dated at the finish, so a sweep that read simctl mid-boot sees a row newer than its list.
-                if startsBoot { state.boots[.simulator, target.udid] = BootRecord(bootedAt: now, idleSince: nil) }
-                let held = state.registry.leases[target.udid]
-                if let held, held.owner != claimant.owner {
-                    try save(state, over: loaded)
-                    throw SimulatorPoolError.conflict(udid: target.udid, lease: held)
-                }
-                let lease = newLease(target, held: held, claimant: claimant, ttl: ttl, now: now)
-                state.registry.leases[target.udid] = lease
-                state.boots[.simulator, target.udid]?.idleSince = nil
-                try save(state, over: loaded)
-                return Claim(udid: target.udid, lease: lease, reused: held != nil)
-            }
-        }
     }
 
     /// Ends a lease; a simulator Plume booted starts its grace period rather than shutting down.

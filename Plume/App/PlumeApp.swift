@@ -47,6 +47,7 @@ struct PlumeApp: App {
             // Before any view exists: a tab's environment names this socket
             // when it is built, and keeps that environment for life.
             CLIServer.shared.startIfEnabled()
+            CLICommandHandler.shared.modelContext = modelContainer.mainContext
             GitConfigSettingsImport.runOnce(modelContext: modelContainer.mainContext)
             RemoteReservationLedger.sweepAtLaunch()
             if let socket = CLIServer.shared.socketPath {
@@ -55,6 +56,13 @@ struct PlumeApp: App {
             let context = modelContainer.mainContext
             VMManager.shared.isLiveVMTab = { TaskStore.isLiveVMTab($0, in: context) }
             VMManager.shared.isEnabled = { AppSettings.shared.labsVMsEnabled }
+            VMManager.shared.maxVMs = { AppSettings.shared.maxConcurrentVMs }
+            VMManager.shared.admitAcrossKinds = { key, claimID, slots in
+                try await DeviceLeaseCoordinator.shared.admitVMBoot(key: key, claimID: claimID, slots: slots)
+            }
+            VMManager.shared.releaseBoot = { key, claimID in
+                await DeviceLeaseCoordinator.shared.finishVMBoot(key: key, claimID: claimID)
+            }
         }
     }
 

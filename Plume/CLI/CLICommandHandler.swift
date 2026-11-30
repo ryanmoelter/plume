@@ -33,6 +33,7 @@ final class CLICommandHandler {
     private var registrations: [(id: UUID, registration: WindowRegistration)] = []
 
     var orderedWindows: () -> [NSWindow] = { NSApp.orderedWindows }
+    var modelContext: ModelContext?
     var directories: TabDirectoryStore = .shared
     var deviceSessions: DeviceSessionManager = .shared
     var deviceLeases: DeviceLeaseCoordinator = .shared
@@ -127,7 +128,7 @@ final class CLICommandHandler {
             return linkIssue(params, action: .link)
         case .unlinkIssue(let params):
             return linkIssue(params, action: .unlink)
-        case .claimVM, .vmStatus, .releaseVM, .renewVM, .listVMs, .resetVM, .vmInstalled:
+        case .claimVM, .vmStatus, .releaseVM, .evictIdleVM, .renewVM, .listVMs, .resetVM, .vmInstalled:
             return await handleVM(request)
         }
     }
@@ -148,6 +149,9 @@ final class CLICommandHandler {
                 response.vm = try vms.info(forKey: params.key)
             case .releaseVM(let params):
                 try vms.release(params.key, owner: params.owner, force: params.force)
+                response.vm = try vms.info(forKey: params.key)
+            case .evictIdleVM(let params):
+                try await vms.evictIdle(params.key)
                 response.vm = try vms.info(forKey: params.key)
             case .renewVM(let params):
                 _ = try vms.renew(params.key, owner: params.owner, ttl: params.ttl)
@@ -173,6 +177,10 @@ final class CLICommandHandler {
         } catch let failure as VMManager.Failure {
             var response = CLIResponse.failure(failure.localizedDescription)
             if case .notOwner = failure { response.conflict = true }
+            if case .capReached = failure {
+                response.poolFull = true
+                response.vms = vms.allInfo
+            }
             return response
         } catch {
             return .failure(error.localizedDescription)
@@ -469,6 +477,19 @@ final class CLICommandHandler {
     func hasLiveTab(_ id: UUID) -> Bool {
         guard let (task, _) = currentTask(ofTab: id) else { return false }
         return !task.isArchived
+    }
+
+    func shownEmulatorAVDs() -> Set<String> {
+        let contexts = modelContext.map { [$0] } ?? frontmostFirst.map(\.context)
+        return Set(contexts.flatMap { context in
+            let tasks = (try? context.fetch(FetchDescriptor<WorkTask>())) ?? []
+            return tasks.filter { !$0.isArchived }.flatMap { task in
+                task.liveTabs.compactMap { tab -> String? in
+                    guard tab.kind == .device, case .emulator(let avd) = tab.deviceTarget else { return nil }
+                    return avd
+                }
+            }
+        })
     }
 
     private func openSettings(_ params: CLIRequest.OpenSettings) -> CLIResponse {

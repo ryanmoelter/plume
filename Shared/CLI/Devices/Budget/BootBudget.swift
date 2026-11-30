@@ -10,8 +10,19 @@ nonisolated struct DeviceBootKind: RawRepresentable, Hashable, Codable, Sendable
     }
 
     static let simulator = DeviceBootKind(rawValue: "simulator")
+    static let emulator = DeviceBootKind(rawValue: "emulator")
+    static let vm = DeviceBootKind(rawValue: "vm")
 
     var description: String { rawValue }
+
+    var settingName: String {
+        switch self {
+        case .simulator: "Simulators"
+        case .emulator: "Emulators"
+        case .vm: "VMs"
+        default: rawValue
+        }
+    }
 }
 
 /// A booted device, as the budget sees it.
@@ -33,6 +44,12 @@ nonisolated struct BootedDevice: Equatable, Sendable {
     }
 
     var isEvictable: Bool { bootedByPlume && !inUse && idleSince != nil }
+
+    /// `  emulator Pixel_8: idle`, for a refusal that lists devices of every kind.
+    var line: String {
+        let state = inUse ? "in use" : bootedByPlume ? "idle" : "booted by hand"
+        return "  \(kind) \(id): \(state)"
+    }
 }
 
 /// How many devices may be booted at once, and which to shut down to make room. Pure policy:
@@ -47,6 +64,26 @@ nonisolated struct BootBudget: Equatable, Sendable {
     enum Refusal: Equatable, Sendable {
         case kindCap(DeviceBootKind, cap: Int)
         case totalCap(Int)
+
+        /// `emulator cap reached (2 booted, cap 2)`, or the total's, naming each kind's count.
+        func summary(booted: [BootedDevice]) -> String {
+            switch self {
+            case .kindCap(let kind, let cap):
+                return "\(kind) cap reached (\(booted.filter { $0.kind == kind }.count) booted, cap \(cap))"
+            case .totalCap(let cap):
+                let counts = Dictionary(grouping: booted, by: \.kind).sorted { $0.key.rawValue < $1.key.rawValue }
+                    .map { "\($0.value.count) \($0.key)\($0.value.count == 1 ? "" : "s")" }
+                return "total device cap reached (\(booted.count) booted, cap \(cap): \(counts.joined(separator: ", ")))"
+            }
+        }
+
+        /// Where the user raises the cap that was hit.
+        var setting: String {
+            switch self {
+            case .kindCap(let kind, _): "Settings ▸ Integrations ▸ Devices ▸ \(kind.settingName)"
+            case .totalCap: "Settings ▸ Integrations ▸ Devices ▸ Total"
+            }
+        }
     }
 
     enum Decision: Equatable, Sendable {

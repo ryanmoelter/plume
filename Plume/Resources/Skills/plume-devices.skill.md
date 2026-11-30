@@ -15,7 +15,7 @@ If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 2. Target the device with `ANDROID_SERIAL`, as in `ANDROID_SERIAL=<serial> adb shell ...`. `claim` prints only the serial on stdout, so `ANDROID_SERIAL=$(plume devices claim)` is safe.
 3. `claim` picks emulators only by default. `--kind=any` also allows physical devices, and `--kind=physical` requires one. `--form=phone|tablet|foldable` picks a form factor.
 4. Parse `--json` (`plume devices ls --json`, `plume devices claim --json`) rather than the human output. Its keys are camelCase, such as `expiresAt`.
-5. Exit code 2 means another owner holds the lease: tell the user who. Never `release --force` someone else's lease unless the user says so. Exit code 3 means nothing free matches: list the leases, then wait or ask.
+5. Exit code 2 means another owner holds the lease: tell the user who. Never `release --force` someone else's lease unless the user says so. Exit code 3 means nothing free matches or a boot cap is reached. The refusal names the cap. List the leases, then wait or ask; never bypass the cap by booting a device yourself.
 6. Leases expire after an hour. Run `plume devices renew <serial>` in a long session, and `plume devices release <serial>` (or `--mine`) when you are done.
 7. Inside a Plume tab, the tab owns the lease. Plume releases it when the tab closes, and `claim` shows the device in a device tab of your task. Elsewhere the git worktree owns it, or the `--owner` label.
 8. Remote devices are billed. `claim --kind=remote [--model=<codename/api> | --form=phone|tablet|foldable]` reserves a Device Streaming device, and works only from a Plume tab. Use it only when the user asks for a remote device, and release it afterwards; releasing ends the reservation.
@@ -35,9 +35,15 @@ If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 | Release everything you hold | `plume devices release --mine` |
 | Record which branch's build is installed | `plume devices installed <serial> [<branch>]` |
 
+## Boot caps
+
+Settings ▸ Integrations ▸ Devices sets the simulator, emulator, VM and total caps (defaults 2, 2, 2 and 3). Every running emulator and simulator counts, including those started by hand. A claim at a cap may shut down the device Plume booted that has been idle longest; the total cap can reclaim another kind. Plume never stops a device started by hand. Android claims still reuse any free running emulator.
+
+Release your emulator when done. Plume shuts down an emulator it booted after five idle minutes, once no lease, pending boot or device tab holds it. A device tab keeps its emulator in use. Claim, release, prune and the app’s minute reap perform these shutdowns; list, renew and installed only reap metadata.
+
 ## macOS VMs
 
-`--kind=vm` leases one of the running Plume's macOS VMs, for testing a debug build with the app frontmost. `plume devices claim --kind=vm [--worktree=<path>] --json` boots a VM and prints its `key` (`vm:<n>`), `ip`, `controlSocket` and share paths. `release`, `renew`, `installed` and `reset` take the `vm:<n>` key. A full pool (2 slots, shared host-wide) exits 3. VMs stop when the app quits, so release yours when you finish. `scripts/vm/plume-vm` in the Plume repo drives them; `docs/vm-testing.md` is the reference.
+`--kind=vm` leases one of the running Plume's macOS VMs, for testing a debug build with the app frontmost. `plume devices claim --kind=vm [--worktree=<path>] --json` boots a VM and prints its `key` (`vm:<n>`), `ip`, `controlSocket` and share paths. `release`, `renew`, `installed` and `reset` take the `vm:<n>` key. VMs default to a cap of 2 and also count toward the total cap. A full pool or total cap exits 3. Releasing a VM stops it immediately; quitting the app stops all its VMs. `scripts/vm/plume-vm` in the Plume repo drives them; `docs/vm-testing.md` is the reference.
 
 ## iOS Simulators
 
@@ -47,4 +53,4 @@ Claim a simulator before any `simctl` or `xcodebuild -destination` use, and targ
 - A simulator booted by hand is never picked. `plume devices claim --kind=simulator <udid>` leases one by name, and only when the user says to use it.
 - Target it with `xcodebuild -destination "id=$UDID"` or `xcrun simctl <command> "$UDID"`.
 - `release`, `renew` and `installed` take the UDID. Release it when you finish; Plume shuts down a simulator it booted five minutes later.
-- Exit code 3 means the cap is reached and every booted simulator is in use or was booted by hand. The message names each. Tell the user who holds them, then wait or ask. Never shut down a simulator you didn't claim.
+- Exit code 3 can mean the simulator or total cap is reached and no eligible device Plume booted is idle. The message names each. Tell the user who holds them, then wait or ask. Never shut down a simulator you didn't claim.

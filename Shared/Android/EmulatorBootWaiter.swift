@@ -43,12 +43,15 @@ nonisolated struct EmulatorBootWaiter {
     }
 
     /// Returns the booted emulator's serial.
-    func wait(avdID: String, launch: some EmulatorBootProcess) throws -> String {
+    func wait(avdID: String, launch: some EmulatorBootProcess, onDiscovered: (RunningEmulator) -> Void = { _ in }) throws -> String {
         let deadline = now().addingTimeInterval(timeout)
         var serial: String?
         while true {
             if serial == nil {
-                serial = scan().first { isBoot(of: launch, avdID: avdID, $0) }?.adbSerial
+                if let emulator = scan().first(where: { isBoot(of: launch, avdID: avdID, $0) }) {
+                    serial = emulator.adbSerial
+                    onDiscovered(emulator)
+                }
             }
             if let serial, bootCompletedProperty(serial)?.trimmingCharacters(in: .whitespacesAndNewlines) == "1" {
                 return serial

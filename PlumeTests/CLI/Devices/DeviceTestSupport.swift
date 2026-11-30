@@ -4,9 +4,13 @@ import Foundation
 /// adb, the emulator and git as plain data. `boot` brings the AVD up on the next free emulator
 /// serial unless `bootFailure` is set.
 final class FakeDeviceEnvironment: DeviceEnvironment {
+    var hasADB = true
+    var deadPIDs: Set<Int32> = []
+    func isProcessAlive(_ pid: Int32) -> Bool { !deadPIDs.contains(pid) }
     var clock = Date(timeIntervalSince1970: 1_000_000)
     var devices: [PhysicalDevice] = []
     var runningAVDs: [String: String] = [:]
+    var instanceIDs: [String: String] = [:]
     var forms: [String: DeviceForm] = [:]
     var avdList: [String] = []
     var avdForms: [String: DeviceForm] = [:]
@@ -15,6 +19,7 @@ final class FakeDeviceEnvironment: DeviceEnvironment {
     private(set) var booted: [String] = []
     /// Runs inside `boot`, while the registry lock is free.
     var duringBoot: () -> Void = {}
+    var afterDiscovery: () -> Void = {}
 
     /// Plays adb missing or timing out.
     var adbFailure: String?
@@ -25,6 +30,7 @@ final class FakeDeviceEnvironment: DeviceEnvironment {
         return devices
     }
     func emulatorAVDs() -> [String: String] { runningAVDs }
+    func emulatorInstanceIDs() -> [String: String] { instanceIDs }
     /// Runs inside every `form(of:)`, which reads the live device.
     var duringForm: () -> Void = {}
     func form(of device: PhysicalDevice, avd: String?) -> DeviceForm? {
@@ -44,20 +50,40 @@ final class FakeDeviceEnvironment: DeviceEnvironment {
         duringSleep()
     }
 
-    func boot(avd: String, log: (String) -> Void) throws -> String {
+    func boot(avd: String, log: (String) -> Void, onDiscovered: (String, String) -> Void) throws -> String {
         booted.append(avd)
         duringBoot()
         if let bootFailure { throw CLIFailure(bootFailure) }
-        let port = 5554 + 2 * runningAVDs.count
-        let serial = "emulator-\(port)"
+        let taken = Set(devices.map(\.serial))
+        let serial = stride(from: 5554, to: 5700, by: 2).map { "emulator-\($0)" }.first { !taken.contains($0) }!
         runningAVDs[serial] = avd
+        instanceIDs[serial] = UUID().uuidString
+        onDiscovered(serial, instanceIDs[serial]!)
+        afterDiscovery()
         devices.append(PhysicalDevice(serial: serial, state: .ready, model: nil))
         return serial
     }
 
+    /// Plays `adb emu kill` failing.
+    var shutdownFailure: String?
+    var afterShutdown: () -> Void = {}
+    private(set) var shutDown: [String] = []
+
+    func shutDownEmulator(serial: String) throws {
+        if let shutdownFailure { throw CLIFailure(shutdownFailure) }
+        shutDown.append(runningAVDs[serial] ?? serial)
+        devices.removeAll { $0.serial == serial }
+        runningAVDs[serial] = nil
+        instanceIDs[serial] = nil
+        afterShutdown()
+    }
+
     func connect(_ serial: String, avd: String? = nil, state: PhysicalDevice.State = .ready, model: String? = nil) {
         devices.append(PhysicalDevice(serial: serial, state: state, model: model))
-        if let avd { runningAVDs[serial] = avd }
+        if let avd {
+            runningAVDs[serial] = avd
+            instanceIDs[serial] = UUID().uuidString
+        }
     }
 }
 

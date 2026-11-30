@@ -21,9 +21,12 @@ struct DevicePoolTests {
         store = try makeDeviceStore()
     }
 
-    var pool: DevicePool {
+    /// Caps high enough that only the cap tests meet them.
+    var pool: DevicePool { pool(limits: DeviceLimits(maxEmulators: 8, maxBootedDevices: 16)) }
+
+    func pool(limits: DeviceLimits, otherKinds: [any BootTracker] = []) -> DevicePool {
         let box = warningsBox
-        return DevicePool(store: store, environment: env, warn: { box.lines.append($0) }, log: { _ in })
+        return DevicePool(store: store, environment: env, limits: limits, otherKinds: otherKinds, warn: { box.lines.append($0) }, log: { _ in })
     }
 
     func registry() throws -> DeviceRegistry { try store.load() }
