@@ -232,8 +232,10 @@ static options.
 
 The composer discovers enabled skills with `skills/list` for its working
 directory, including before a conversation starts. `$` completion inserts
-native `$name` references. Sending a discovered reference
-includes both the text and an explicit `{type: "skill", name, path}` input;
+native `$name` references. Exact, whitespace-delimited references from the
+working directory’s catalog use the composer accent anywhere in the draft.
+Sending a discovered reference includes both the text and an explicit
+`{type: "skill", name, path}` input;
 paths come from discovery, never from arbitrary draft text. `skills/changed`
 refreshes the catalog. Claude's slash commands retain their existing behavior.
 
