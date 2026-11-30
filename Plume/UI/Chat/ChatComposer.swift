@@ -231,7 +231,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func updateMentions(text: String, caretLocation: Int) {
-        autocomplete.mention.update(
+        autocomplete.mention.updateCheckingGitLab(
             text: text,
             caretLocation: caretLocation,
             directory: tabDirectories.directory(for: tab),
@@ -558,7 +558,7 @@ struct ChatComposer: View, ThemedView {
             autocomplete.mention.onAccept = acceptMention
             let tabID = tab.id
             autocomplete.mention.onResolve = { kind, resolution in
-                MentionResolver.shared.remember(resolution, for: kind, tabID: tabID)
+                MentionResolver.shared.remember(resolution, for: kind, tabID: tabID, directory: tabDirectories.directory(for: tab))
             }
             let draft = drafts.draft(forTab: tab.id)
             hasSendableText = sendableText(draft)
@@ -591,7 +591,7 @@ struct ChatComposer: View, ThemedView {
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.circle)
-        .help("Mention a file, issue or pull request")
+        .help(autocomplete.mention.gitLabDirectory == nil ? "Mention a file, issue or pull request" : "Mention a file, issue or merge request")
         .accessibilityLabel("Mention")
         .plumeID(AccessibilityID.composerMentionButton, invoke: insertMentionTrigger)
     }
@@ -823,7 +823,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func expandingMentions(in text: String) -> String {
-        MentionResolver.shared.expandingReferences(in: text, tabID: tab.id)
+        MentionResolver.shared.expandingReferences(in: text, tabID: tab.id, directory: tabDirectories.directory(for: tab))
     }
 
     /// Sends the queue, then the draft, as one message, without waiting for

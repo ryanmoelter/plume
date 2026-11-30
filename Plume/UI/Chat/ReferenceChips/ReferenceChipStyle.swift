@@ -78,6 +78,7 @@ extension MentionReference.Kind {
         switch self {
         case .linear: .linear
         case .pullRequest: .github
+        case .mergeRequest: .gitlab
         case .file: nil
         }
     }

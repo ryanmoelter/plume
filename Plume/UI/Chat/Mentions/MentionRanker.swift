@@ -19,7 +19,7 @@ nonisolated struct RankedMention: Hashable, Sendable {
 /// Linear issues, then pull requests, then files, each capped and, when the
 /// query spans more than one source, led by its filter row.
 nonisolated enum MentionRanker {
-    static let sourceOrder: [MentionCandidate.Source] = [.linear, .pullRequests, .files]
+    static let sourceOrder: [MentionCandidate.Source] = [.linear, .pullRequests, .mergeRequests, .files]
     static let perSourceLimit = 5
     static let fileLimit = 10
     /// A bare `@` lists the viewer's own issues and pull requests, with only
@@ -34,7 +34,7 @@ nonisolated enum MentionRanker {
         if isFiltered { return filteredLimit }
         return switch source {
         case .files: isBare ? bareFileLimit : fileLimit
-        case .linear, .pullRequests: perSourceLimit
+        case .linear, .pullRequests, .mergeRequests: perSourceLimit
         }
     }
 
@@ -60,7 +60,7 @@ nonisolated enum MentionRanker {
     static func suggestedFilters(for query: MentionQuery) -> [MentionQuery.Filter] {
         guard query.trigger == .at, query.filter == nil, !query.isQuoted, !query.text.isEmpty else { return [] }
         let typed = query.text.lowercased()
-        return sourceOrder.map(MentionQuery.Filter.init(source:)).filter { $0.rawValue.hasPrefix(typed) }
+        return sourceOrder.filter { query.sources.contains($0) }.map(MentionQuery.Filter.init(source:)).filter { $0.rawValue.hasPrefix(typed) }
     }
 
     /// `merged` with each source's rows led by the filter row that narrows

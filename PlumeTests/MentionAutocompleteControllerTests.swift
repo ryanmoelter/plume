@@ -23,6 +23,82 @@ struct MentionAutocompleteControllerTests {
         )
     }
 
+    @Test func gitLabMentionsFollowTheDirectoryAndPreserveLeadingCommands() async {
+        let entry = MentionCandidate.PullRequestEntry(
+            number: 12, title: "Fix badges", url: "https://gitlab.com/team/app/-/merge_requests/12",
+            state: .open, isDraft: false, updatedAt: nil
+        )
+        sources.mergeRequestAnswer = { _ in [MentionFixtures.ranked(.mergeRequest(entry))] }
+        let controller = makeController()
+        var accepted = ""
+        controller.onAccept = { accepted = $0.text }
+        func update(_ text: String, configured: Bool = true) async {
+            controller.update(
+                text: text, caretLocation: text.utf16.count, directory: "/repo", isCommandMode: false,
+                includesMergeRequests: configured
+            )
+            await controller.settled()
+        }
+
+        await update("see !12", configured: false)
+        #expect(!controller.isPresented)
+        await update("!12")
+        #expect(!controller.isPresented)
+        await update("see !12")
+        #expect(controller.candidates == [.mergeRequest(entry)])
+        controller.acceptSelection()
+        #expect(accepted == "see !12 ")
+        await update("@")
+        #expect(controller.candidates == [.filter(.mr), .mergeRequest(entry)])
+        controller.acceptSelection()
+        #expect(accepted == "@mr:12 ")
+        #expect(CommandModeMatcher.enteringCommandMode(accepted) == nil)
+        #expect(sources.pullRequestQueries.isEmpty)
+    }
+
+    @Test func clearingAMergeRequestSearchDropsItsRowsBeforeDefaultsArrive() async {
+        let row = MentionCandidate.mergeRequest(MentionFixtures.pull(12, "Someone else’s change"))
+        sources.mergeRequestAnswer = { $0.text.isEmpty ? [] : [MentionFixtures.ranked(row)] }
+        let controller = makeController()
+        func update(_ text: String) {
+            controller.update(text: text, caretLocation: text.utf16.count, directory: "/repo",
+                              isCommandMode: false, includesMergeRequests: true)
+        }
+        update("see !12")
+        await controller.settled()
+        #expect(controller.candidates == [row])
+        update("see !")
+        #expect(controller.isLoading)
+        #expect(controller.candidates.isEmpty)
+        await controller.settled()
+    }
+
+    @Test func authenticationRefreshesOnMentionIntentAfterExpiry() async {
+        let controller = makeController()
+        let start = Date(timeIntervalSince1970: 1_000)
+        func update(_ text: String, after seconds: TimeInterval, configured: Bool) -> Task<Void, Never>? {
+            let now = start.addingTimeInterval(seconds)
+            return controller.updateCheckingGitLab(
+                text: text, caretLocation: text.utf16.count, directory: "/repo", isCommandMode: false, now: now
+            ) { _ in .init(configured: configured, expires: now.addingTimeInterval(10)) }
+        }
+
+        #expect(update("ordinary prose!", after: 0, configured: false) == nil)
+        await update("see !", after: 0, configured: false)?.value
+        #expect(controller.query == nil)
+        #expect(update("see !1", after: 9, configured: true) == nil)
+        await update("see !12", after: 10, configured: true)?.value
+        #expect(controller.query?.trigger == .bang)
+        let check = update("see @", after: 20, configured: false)
+        controller.dismiss()
+        await check?.value
+        #expect(controller.gitLabDirectory == nil)
+        #expect(controller.query == nil)
+        #expect(update("see @next", after: 31, configured: true) == nil)
+        await update("another mention @", after: 31, configured: true)?.value
+        #expect(controller.query?.sources.contains(.mergeRequests) == true)
+    }
+
     @Test func aSupersededQuerysResultsAreDropped() async {
         sources.holdsFiles = true
         let controller = makeController()
