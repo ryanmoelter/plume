@@ -105,8 +105,8 @@ struct StatusRowColumns {
 /// opens another conversation, a subagent's or a child session's. Without
 /// `onOpen` it only names the conversation, and draws no chevron.
 ///
-/// A row that discloses rather than opens sets `isExpanded`, which turns the
-/// chevron down while it is open.
+/// A row that discloses rather than opens sets `isExpanded`: the chevron
+/// points left, toward more detail, while collapsed, and down while open.
 struct StatusRow<Badge: View>: View, ThemedView {
     @Environment(\.theme) var theme
 
@@ -157,10 +157,15 @@ struct StatusRow<Badge: View>: View, ThemedView {
                     .emphasis(.subtle)
             }
             if onOpen != nil {
-                Image(systemName: "chevron.right")
-                    .font(typography.caption.font)
-                    .foregroundStyle(colors.selection)
-                    .rotationEffect(.degrees(isExpanded == true ? 90 : 0))
+                if let isExpanded {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.left")
+                        .font(typography.caption.font)
+                        .foregroundStyle(colors.selection)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(typography.caption.font)
+                        .foregroundStyle(colors.selection)
+                }
             }
         }
         .padding(.leading, columns.leadingWashInset)
