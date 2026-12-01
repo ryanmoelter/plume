@@ -235,6 +235,25 @@ struct MainWindow: View {
             return TaskStore.canSplitRight(in: task) ? { TaskStore.splitRight(in: task) } : nil
         }
 
+        private func newTask() {
+            HomeComposerTab.shared.compose(from: window.selectedTask)
+            window.choose(.home)
+        }
+
+        private func newTerminalTask() {
+            let group = window.selectedTask?.group
+            let siblings = window.tasks.filter { $0.group?.id == group?.id }
+            let task = TaskStore.createTask(
+                in: window.context,
+                group: group,
+                siblings: siblings,
+                defaultsToRecentFolder: true,
+                inheritingFrom: window.selectedTask,
+                firstTab: .terminal
+            )
+            window.choose(.task(task.id))
+        }
+
         func body(content: Content) -> some View {
             let _ = activations
             content
@@ -263,23 +282,10 @@ struct MainWindow: View {
                     )
                     if let destination { window.choose(destination) }
                 }
-                .focusedSceneValue(\.newTaskAction) {
-                    HomeComposerTab.shared.compose(from: window.selectedTask)
-                    window.choose(.home)
-                }
-                .focusedSceneValue(\.newTerminalTaskAction) {
-                    let group = window.selectedTask?.group
-                    let siblings = window.tasks.filter { $0.group?.id == group?.id }
-                    let task = TaskStore.createTask(
-                        in: window.context,
-                        group: group,
-                        siblings: siblings,
-                        defaultsToRecentFolder: true,
-                        inheritingFrom: window.selectedTask,
-                        firstTab: .terminal
-                    )
-                    window.choose(.task(task.id))
-                }
+                .focusedSceneValue(\.newTaskAction, newTask)
+                .plumeMenuItem(AccessibilityID.newTaskInvoke, label: "new task", invoke: newTask)
+                .focusedSceneValue(\.newTerminalTaskAction, newTerminalTask)
+                .plumeMenuItem(AccessibilityID.newTerminalTaskInvoke, label: "new terminal task", invoke: newTerminalTask)
                 .focusedSceneValue(\.taskCommands, window.selectedTask.map { task in
                     TaskCommands(
                         addTab: { kind in TaskStore.addTab(to: task, kind: kind, in: window.context) },
