@@ -25,6 +25,8 @@ nonisolated enum StatusSymbol: CaseIterable {
     case subagents
     /// Work that keeps running after the turn that started it.
     case backgroundTasks
+    /// A `Workflow` run and the agents it spawned.
+    case workflow
 
     var name: String {
         switch self {
@@ -43,6 +45,7 @@ nonisolated enum StatusSymbol: CaseIterable {
         case .remoteControl: "antenna.radiowaves.left.and.right"
         case .subagents: "gearshape.2"
         case .backgroundTasks: "clock.arrow.circlepath"
+        case .workflow: "point.3.connected.trianglepath.dotted"
         }
     }
 
@@ -56,7 +59,7 @@ nonisolated enum StatusSymbol: CaseIterable {
     /// `StatusSymbolTests` is what keeps this list honest.
     var filled: String {
         switch self {
-        case .awaitingReply, .notStarted, .draft, .remoteControl, .backgroundTasks: name
+        case .awaitingReply, .notStarted, .draft, .remoteControl, .backgroundTasks, .workflow: name
         default: "\(name).fill"
         }
     }

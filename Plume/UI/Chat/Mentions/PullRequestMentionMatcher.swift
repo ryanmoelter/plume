@@ -7,10 +7,11 @@ nonisolated enum PullRequestMentionMatcher {
     static func matches(
         _ query: String,
         in pulls: [MentionCandidate.PullRequestEntry],
-        limit: Int = defaultLimit
+        limit: Int = defaultLimit,
+        mergeRequests: Bool = false
     ) -> [RankedMention] {
         var needle = query.trimmingCharacters(in: .whitespaces).lowercased()
-        if needle.hasPrefix("#") { needle.removeFirst() }
+        if needle.hasPrefix(mergeRequests ? "!" : "#") { needle.removeFirst() }
         let words = needle.split(separator: " ").map(String.init)
 
         let scored: [(rule: Int, pull: MentionCandidate.PullRequestEntry)] = pulls.compactMap { pull in
@@ -30,7 +31,7 @@ nonisolated enum PullRequestMentionMatcher {
                 return lhs.pull.number > rhs.pull.number
             }
             .prefix(limit)
-            .map { RankedMention(candidate: .pullRequest($0.pull), quality: quality(forRule: $0.rule)) }
+            .map { RankedMention(candidate: mergeRequests ? .mergeRequest($0.pull) : .pullRequest($0.pull), quality: quality(forRule: $0.rule)) }
     }
 
     private static func match(

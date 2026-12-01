@@ -64,6 +64,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
     /// Names of the session's known slash commands, so a recognized leading
     /// `/name` token can be tinted as the user types it.
     var recognizedSlashCommandNames: Set<String> = []
+    var recognizedSkillNames: Set<String> = []
     /// Called with images dropped on or pasted into the composer. Nil leaves
     /// both gestures to `NSTextView`.
     var onAttachImages: (([ChatImage]) -> Void)?
@@ -100,6 +101,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         textView.composerCoordinator = context.coordinator
         context.coordinator.textView = textView
         context.coordinator.recognizedSlashCommandNames = recognizedSlashCommandNames
+        context.coordinator.recognizedSkillNames = recognizedSkillNames
         context.coordinator.isCommandMode = isCommandMode
         context.coordinator.accentTint = accentTint
         context.coordinator.isActive = context.environment.appearsActive
@@ -132,7 +134,9 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         textView.setAccessibilityIdentifier(accessibilityIdentifier)
 
         let commandsChanged = context.coordinator.recognizedSlashCommandNames != recognizedSlashCommandNames
+            || context.coordinator.recognizedSkillNames != recognizedSkillNames
         context.coordinator.recognizedSlashCommandNames = recognizedSlashCommandNames
+        context.coordinator.recognizedSkillNames = recognizedSkillNames
         let modeChanged = context.coordinator.isCommandMode != isCommandMode
         context.coordinator.isCommandMode = isCommandMode
         let accentChanged = context.coordinator.accentTint != accentTint
@@ -202,10 +206,18 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         weak var textView: ComposerNSTextView?
         private(set) var fontSize: CGFloat = 0
         var recognizedSlashCommandNames: Set<String> = []
+        var recognizedSkillNames: Set<String> = []
         var isCommandMode = false
         var accentTint: SidebarTint?
         var isActive = true
-        var referenceResolver: ComposerReferenceResolver?
+        var referenceResolver: ComposerReferenceResolver? {
+            didSet {
+                guard oldValue != referenceResolver else { return }
+                referenceLookup?.cancel()
+                pendingReferences = []
+                attemptedReferences = []
+            }
+        }
         var referencePalette: ReferenceChipPalette?
         var activeMention: NSRange?
         var referenceLookupDelay: Duration = .milliseconds(150)
@@ -313,6 +325,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                 text: text,
                 fontSize: fontSize,
                 recognizedSlashCommandNames: recognizedSlashCommandNames,
+                recognizedSkillNames: recognizedSkillNames,
                 isCommandMode: isCommandMode,
                 accent: accent,
                 references: chips,

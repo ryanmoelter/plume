@@ -26,6 +26,19 @@ import Testing
         #expect(CodexSkill.input(text: "review $reviewer", skills: [skill]).count == 1)
     }
 
+    @Test func skillInputsKeepCatalogOrderWithRepeatedReferences() {
+        let review = CodexSkill(name: "review", path: "/review/SKILL.md", description: "")
+        let build = CodexSkill(name: "build", path: "/build/SKILL.md", description: "")
+        let text = "Start $build\u{00A0}$review\n$build $review, $reviewer x$review $Review $$build"
+        let inputs = CodexSkill.input(text: text, skills: [review, build])
+
+        #expect(inputs == [
+            .object(["type": .string("text"), "text": .string(text)]),
+            .object(["type": .string("skill"), "name": .string(review.name), "path": .string(review.path)]),
+            .object(["type": .string("skill"), "name": .string(build.name), "path": .string(build.path)]),
+        ])
+    }
+
     @Test func dollarCompletionPreservesArgumentsAndClaudeSlashBehavior() {
         let command = SlashCommand(name: "review", description: "", argumentHint: "")
         #expect(SlashCommandMatcher.query(text: "$rev", caretLocation: 4, prefix: "$") == "rev")

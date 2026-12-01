@@ -199,8 +199,16 @@ struct LinearLinkResolverTests {
         #expect(issues.first?.createdByAgent == true)
     }
 
-    @Test func aCreatedIssueIsWorkingEvenWithoutStarting() {
+    @Test func aCreatedIssueIsOnlyMentionedWithoutStarting() {
         let issues = resolve([evidence("PLUME-1", tool: "save_issue", isCreate: true)])
+        #expect(issues.first?.role == .mentioned)
+    }
+
+    @Test func aCreatedIssueBecomesWorkingOnceStarted() {
+        let issues = resolve([
+            evidence("PLUME-1", tool: "save_issue", isCreate: true),
+            evidence("PLUME-1", tool: "save_issue", state: "In Progress"),
+        ])
         #expect(issues.first?.role == .working)
     }
 

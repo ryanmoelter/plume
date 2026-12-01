@@ -7,8 +7,9 @@ import Testing
 /// after it of tabs whose own parent is already in the run. A move lands
 /// where it is dropped unless it would split a run it does not join, and then
 /// goes past that run. Collapsing a group hides its attached children's chips,
-/// moves a pane off a tab it hides, and selecting a hidden tab expands the
-/// groups hiding it.
+/// a child session's parent starts collapsed, and selecting or showing a
+/// hidden tab keeps its group collapsed but exempts just that tab from being
+/// hidden.
 @MainActor
 struct TabStripGroupingTests {
     private typealias Entry = TabStripGrouping.Entry
@@ -105,8 +106,6 @@ struct TabStripGroupingTests {
         #expect(grouping.visibleIDs == [parent, other])
         #expect(grouping.visibleGroups.map(\.parentID) == [parent])
         #expect(grouping.lastVisibleID(in: grouping.groups[0]) == parent)
-        #expect(grouping.collapsedParentsHiding(grandchild) == [parent])
-        #expect(grouping.collapsedParentsHiding(other).isEmpty)
     }
 
     @Test func aCollapsedInnerGroupShortensTheOuterBar() {
@@ -119,7 +118,6 @@ struct TabStripGroupingTests {
 
         #expect(grouping.hidden == [grandchild])
         #expect(grouping.lastVisibleID(in: grouping.groups[0]) == child)
-        #expect(grouping.collapsedParentsHiding(grandchild) == [child])
     }
 
     @Test func aDropGapCountsShownChipsAndSkipsHiddenOnes() {
@@ -135,18 +133,45 @@ struct TabStripGroupingTests {
         #expect(grouping.paneIndex(forVisibleGap: 2) == 3)
     }
 
-    @Test func collapsingMovesOnlyAHiddenShownTabToTheParent() {
-        let parent = UUID(), child = UUID(), other = UUID()
-        let grouping = TabStripGrouping([
-            Entry(id: parent, parentID: nil),
-            Entry(id: child, parentID: parent),
-            Entry(id: other, parentID: nil)
-        ])
+    @Test func hiddenDescendantCountExcludesTheShownOne() {
+        let parent = UUID(), a = UUID(), b = UUID(), c = UUID()
+        let collapsed = TabStripGrouping([
+            Entry(id: parent, parentID: nil, childrenCollapsed: true),
+            Entry(id: a, parentID: parent),
+            Entry(id: b, parentID: parent),
+            Entry(id: c, parentID: parent)
+        ], shown: b)
 
-        #expect(grouping.shownAfterCollapsing(parent, shown: child) == parent)
-        #expect(grouping.shownAfterCollapsing(parent, shown: parent) == nil)
-        #expect(grouping.shownAfterCollapsing(parent, shown: other) == nil)
-        #expect(grouping.shownAfterCollapsing(parent, shown: nil) == nil)
+        #expect(collapsed.hidden == [a, c])
+        #expect(collapsed.visibleIDs == [parent, b])
+        #expect(collapsed.hiddenDescendantCount(of: collapsed.groups[0]) == 2)
+
+        let expanded = TabStripGrouping([
+            Entry(id: parent, parentID: nil),
+            Entry(id: a, parentID: parent),
+            Entry(id: b, parentID: parent),
+            Entry(id: c, parentID: parent)
+        ], shown: b)
+        #expect(expanded.hiddenDescendantCount(of: expanded.groups[0]) == 2)
+    }
+
+    /// An outer group collapsing excuses the shown tab's whole subtree from
+    /// *its* collapse, but a group inside that subtree still governs its own
+    /// descendants: `shown`'s own chip, and its already-expanded child, stay
+    /// visible, while its collapsed child still hides its grandchild.
+    @Test func anAncestorsCollapseExcusesTheShownSubtreeButNotAGroupBelowIt() {
+        let outer = UUID(), shown = UUID(), collapsedChild = UUID(), grandchild = UUID(), expandedChild = UUID()
+        let grouping = TabStripGrouping([
+            Entry(id: outer, parentID: nil, childrenCollapsed: true),
+            Entry(id: shown, parentID: outer),
+            Entry(id: collapsedChild, parentID: shown, childrenCollapsed: true),
+            Entry(id: grandchild, parentID: collapsedChild),
+            Entry(id: expandedChild, parentID: shown)
+        ], shown: shown)
+
+        #expect(grouping.hidden == [grandchild])
+        #expect(grouping.visibleIDs == [outer, shown, collapsedChild, expandedChild])
+        #expect(grouping.hiddenDescendantCount(of: grouping.group(parentID: collapsedChild)!) == 1)
     }
 
     // MARK: - Moves
@@ -274,48 +299,80 @@ struct TabStripGroupingTests {
         return (context, task, try #require(task.tabs.first))
     }
 
-    @Test func collapsingWhileAChildIsSelectedSelectsTheParent() throws {
+    @Test func addingAChildSessionDefaultsItsParentToCollapsed() throws {
         let (context, task, parent) = try makeTask()
-        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
-        TaskStore.selectTab(child, in: task)
+        #expect(!parent.childrenCollapsed)
 
-        TaskStore.setChildrenCollapsed(true, of: parent, in: task)
+        _ = TaskStore.addChildTab(to: task, parent: parent, in: context)
 
         #expect(parent.childrenCollapsed)
-        #expect(task.selectedTabID == parent.id)
-        #expect(task.liveTabs.contains { $0.id == child.id })
+        #expect(TaskStore.visibleTabs(inPane: 0, of: task).map(\.id) == [parent.id])
+    }
+
+    /// `hasHadChildSession` defaults to false for a tab that already had
+    /// children before the property existed, so its first new child must not
+    /// re-collapse a group the user had already expanded by hand.
+    @Test func aPreMigrationParentWithExistingChildrenKeepsItsExpandedState() throws {
+        let (context, task, parent) = try makeTask()
+        let existingChild = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        TaskStore.setChildrenCollapsed(false, of: parent)
+        parent.hasHadChildSession = false
+
+        let newChild = TaskStore.addChildTab(to: task, parent: parent, in: context)
+
+        #expect(!parent.childrenCollapsed)
+        #expect(parent.hasHadChildSession)
+        #expect(TaskStore.visibleTabs(inPane: 0, of: task).map(\.id) == [parent.id, existingChild.id, newChild.id])
+    }
+
+    @Test func collapsingWhileAChildIsSelectedKeepsItShownNextToTheParent() throws {
+        let (context, task, parent) = try makeTask()
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        TaskStore.setChildrenCollapsed(false, of: parent)
+        TaskStore.selectTab(child, in: task)
+
+        TaskStore.setChildrenCollapsed(true, of: parent)
+
+        #expect(parent.childrenCollapsed)
+        #expect(task.selectedTabID == child.id)
+        #expect(TaskStore.visibleTabs(inPane: 0, of: task).map(\.id) == [parent.id, child.id])
     }
 
     @Test func collapsingInAnUnfocusedPaneKeepsFocus() throws {
         let (context, task, parent) = try makeTask()
         let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        TaskStore.setChildrenCollapsed(false, of: parent)
         let elsewhere = TaskStore.addTab(to: task, kind: .terminal, in: context)
         TaskStore.openInSplit(elsewhere, side: .right, in: task)
         TaskStore.selectTab(child, in: task)
         TaskStore.selectTab(elsewhere, in: task)
 
-        TaskStore.setChildrenCollapsed(true, of: parent, in: task)
+        TaskStore.setChildrenCollapsed(true, of: parent)
 
         #expect(task.selectedTabID == elsewhere.id)
-        #expect(task.paneTabIDs == [parent.id, elsewhere.id])
+        #expect(task.paneTabIDs == [child.id, elsewhere.id])
     }
 
-    @Test func selectingAHiddenChildExpandsItsParent() throws {
+    @Test func selectingAHiddenChildShowsItNextToItsParent() throws {
         let (context, task, parent) = try makeTask()
         let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
-        TaskStore.setChildrenCollapsed(true, of: parent, in: task)
+        let other = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        #expect(parent.childrenCollapsed)
 
         TaskStore.selectTab(child, in: task)
 
-        #expect(!parent.childrenCollapsed)
+        #expect(parent.childrenCollapsed)
         #expect(task.selectedTabID == child.id)
+        let visible = TaskStore.visibleTabs(inPane: 0, of: task)
+        #expect(visible.map(\.id) == [parent.id, child.id])
+        #expect(!visible.contains { $0.id == other.id })
     }
 
     @Test func tabShortcutsCountOnlyShownChips() throws {
         let (context, task, parent) = try makeTask()
         _ = TaskStore.addChildTab(to: task, parent: parent, in: context)
         let other = TaskStore.addTab(to: task, kind: .terminal, in: context)
-        TaskStore.setChildrenCollapsed(true, of: parent, in: task)
+        TaskStore.setChildrenCollapsed(true, of: parent)
         TaskStore.selectTab(parent, in: task)
 
         TaskStore.selectTab(atIndex: 1, in: task)
@@ -330,7 +387,7 @@ struct TabStripGroupingTests {
         let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
         let grandchild = TaskStore.addChildTab(to: task, parent: child, in: context)
         let other = TaskStore.addTab(to: task, kind: .terminal, in: context)
-        TaskStore.setChildrenCollapsed(true, of: parent, in: task)
+        TaskStore.setChildrenCollapsed(true, of: parent)
 
         TaskStore.moveTab(parent, toPane: 0, at: 4, in: task)
 

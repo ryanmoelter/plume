@@ -249,10 +249,12 @@ private struct ProjectSettingsFields: View {
         }
         .plumeID(AccessibilityID.settingsProjectForgePicker, value: settings.forge?.rawValue ?? "auto")
 
-        Picker("Open pull requests in", selection: Binding(get: { settings.pullRequestDestination }, set: { value in update { $0.pullRequestDestination = value } })) {
-            Text(isDefaults ? "Automatic (\(PullRequestDestination.fallback.displayName))" : "Automatic (\((inherited.pullRequestDestination ?? .fallback).displayName))")
+        Picker("Open GitHub pull requests in", selection: Binding(get: { settings.pullRequestDestination }, set: { value in update { $0.pullRequestDestination = value } })) {
+            let labEnabled = AppSettings.shared.labsReviewEnabled
+            let automatic = PullRequestRouting.effectiveDestination(isDefaults ? nil : inherited.pullRequestDestination, labEnabled: labEnabled)
+            Text("Automatic (\(automatic.displayName))")
                 .tag(PullRequestDestination?.none)
-            ForEach(PullRequestDestination.allCases) { Text($0.displayName).tag(PullRequestDestination?.some($0)) }
+            ForEach(PullRequestDestination.allCases.filter { $0 != .plume || labEnabled || settings.pullRequestDestination == .plume }) { Text($0.displayName).tag(PullRequestDestination?.some($0)) }
         }
         .plumeID(
             AccessibilityID.pullRequestDestinationPicker,

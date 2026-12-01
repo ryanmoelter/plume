@@ -90,6 +90,9 @@ final class TaskTab {
     /// The `VMManager` slot a `.vm` tab shows, or 0 for none chosen yet.
     var vmSlot: Int = 0
 
+    /// What a `.review` tab shows, read through `reviewTarget`.
+    var reviewTargetRaw: String? = nil
+
     /// A chat tab's unread mark: the ID of the conversation's latest message
     /// when the mark was set. Nil reads as read. `UnreadPersistence` owns it.
     var unreadMessageID: String? = nil
@@ -115,6 +118,10 @@ final class TaskTab {
     /// Hides the chips of the child sessions grouped after this tab in its
     /// strip. Their tabs stay open; see `TabStripGrouping`.
     var childrenCollapsed: Bool = false
+    /// Whether this tab has ever had a child session, so closing every
+    /// child and later starting a new one doesn't re-collapse a group the
+    /// user had explicitly expanded.
+    var hasHadChildSession: Bool = false
     /// JSON for the sessions this tab's agent proposed, read through
     /// `ChildSessionProposalStore`. Empty when it has proposed none.
     var childProposalsJSON: String = ""
@@ -244,6 +251,11 @@ final class TaskTab {
         set { modelRaw = newValue?.id }
     }
 
+    var reviewTarget: ReviewTarget {
+        get { ReviewTarget(rawValue: reviewTargetRaw) }
+        set { reviewTargetRaw = newValue.rawValue }
+    }
+
     var parentTabID: UUID? {
         get { UUID(uuidString: parentTabIDRaw) }
         set { parentTabIDRaw = newValue?.uuidString ?? "" }
@@ -294,6 +306,8 @@ final class TaskTab {
         case .terminal: return "Terminal"
         case .device: return "Device"
         case .vm: return vmSlot == 0 ? "VM" : VMPaths.key(vmSlot)
+        case .review:
+            return reviewTarget.pullRequest.map { "#\($0.number)" } ?? "Review"
         }
     }
 }

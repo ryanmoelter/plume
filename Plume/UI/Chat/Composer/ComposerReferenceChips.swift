@@ -55,7 +55,7 @@ struct ComposerReferenceResolver: Equatable {
     var resolver: MentionResolver = .shared
 
     func cached(_ kind: MentionReference.Kind) -> ResolvedMention? {
-        resolver.cachedResolution(of: kind, tabID: tabID)
+        resolver.cachedResolution(of: kind, tabID: tabID, directory: directory)
     }
 
     func resolve(_ kind: MentionReference.Kind) async -> ResolvedMention? {
@@ -109,7 +109,10 @@ extension ComposerReferenceChip {
                 misses.append(reference.kind)
                 continue
             }
-            let number: Int? = if case .pullRequest(let number) = reference.kind { number } else { nil }
+            let number: Int? = switch reference.kind {
+            case .pullRequest(let number), .mergeRequest(let number): number
+            default: nil
+            }
             let icon = resolved.state.chipIcon(number: number)
             chips.append(ComposerReferenceChip(
                 range: range,
@@ -137,7 +140,7 @@ extension ComposerReferenceChip {
         switch kind {
         case .linear(let identifier):
             return ToolTip(target: .linear(identifier: identifier.uppercased()), title: resolved.title)
-        case .pullRequest(let number):
+        case .pullRequest(let number), .mergeRequest(let number):
             guard let url = URL(string: resolved.target),
                   let target = ReferenceTarget.classify(url, base: nil),
                   case .pullRequest = target else { return nil }

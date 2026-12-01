@@ -31,6 +31,7 @@ nonisolated struct VMLeaseInfo: Codable, Equatable, Sendable {
     var poolFull: Bool?
     /// Another Plume holds this slot's clone, so this app can't boot it.
     var heldElsewhere: Bool?
+    var stillRunning: Bool?
 }
 
 /// Where VM state lives. Every build uses the installed app's data directory, so the clone locks

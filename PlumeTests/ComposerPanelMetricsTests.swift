@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -25,5 +26,25 @@ struct ComposerPanelMetricsTests {
                 )
         )
         #expect(dimensions.composerFieldCornerRadius > 0)
+    }
+
+    @Test(arguments: [VerticalEdge.top, .bottom])
+    func shortSuggestionPanelKeepsTheRadiusNextToTheGlass(edge: VerticalEdge) {
+        let radius: CGFloat = 16
+        let shortBounds = CGRect(x: 0, y: 0, width: 400, height: 24)
+        let tallBounds = CGRect(x: 0, y: 0, width: 400, height: 60)
+        let shape = ComposerSuggestionShape(radius: radius, outerEdge: edge)
+        let shortPath = shape.path(in: shortBounds)
+        let tallPath = shape.path(in: tallBounds)
+        let normalPath = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: tallBounds)
+
+        // A point close to the left corner distinguishes the full radius from a clamped one.
+        let topY: CGFloat = 0.1
+        let shortY = edge == .top ? topY : shortBounds.maxY - topY
+        let tallY = edge == .top ? topY : tallBounds.maxY - topY
+        #expect(!shortPath.contains(CGPoint(x: radius, y: shortY)))
+        #expect(!tallPath.contains(CGPoint(x: radius, y: tallY)))
+        #expect(shortPath.contains(CGPoint(x: radius, y: shortBounds.maxY - shortY)))
+        #expect(tallPath == normalPath)
     }
 }

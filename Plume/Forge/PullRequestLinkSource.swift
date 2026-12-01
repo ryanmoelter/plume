@@ -1,7 +1,7 @@
 import Foundation
 
 /// The pull requests chat links name, looked up by repository and number
-/// with one `gh api graphql` call per repository.
+/// with one GraphQL call per repository through its forge CLI.
 ///
 /// Answers are cached: an open pull request for `openLifetime`, a merged or
 /// closed one for `settledLifetime`, and a definitive miss for
@@ -16,18 +16,7 @@ actor PullRequestLinkSource {
     static let retryDelays: [Duration] = [.milliseconds(500), .seconds(2)]
     static let batchLimit = 50
 
-    struct Key: Hashable, Sendable {
-        let owner: String
-        let repo: String
-        let number: Int
-
-        /// GitHub reads owner and repository names case-insensitively.
-        init(owner: String, repo: String, number: Int) {
-            self.owner = owner.lowercased()
-            self.repo = repo.lowercased()
-            self.number = number
-        }
-    }
+    typealias Key = PullRequestReference
 
     struct Entry: Equatable, Sendable {
         let number: Int
@@ -53,15 +42,21 @@ actor PullRequestLinkSource {
     }
 
     private var cache: [Key: Cached] = [:]
+    private let allowsGitLabHost: @Sendable (String) async throws -> Bool
+    private let runGitLab: Runner
     private let run: Runner
     private let sleep: @Sendable (Duration) async -> Void
     private let now: @Sendable () -> Date
 
     init(
         run: @escaping Runner = PullRequestLinkSource.runGH,
+        runGitLab: @escaping Runner = GitLabLinkedRequests.run,
+        allowsGitLabHost: @escaping @Sendable (String) async throws -> Bool = GitLabLinkedRequests.allowsHost,
         sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.allowsGitLabHost = allowsGitLabHost
+        self.runGitLab = runGitLab
         self.run = run
         self.sleep = sleep
         self.now = now
@@ -80,7 +75,7 @@ actor PullRequestLinkSource {
             if let cached = cache[key], now().timeIntervalSince(cached.at) < Self.lifetime(of: cached.lookup) {
                 answers[key] = cached.lookup
             } else {
-                wanted["\(key.owner)/\(key.repo)", default: []].append(key)
+                wanted["\(key.host)/\(key.owner)/\(key.repo)", default: []].append(key)
             }
         }
         for repository in wanted.keys.sorted() {
@@ -110,6 +105,20 @@ actor PullRequestLinkSource {
         var retries = Self.retryDelays[...]
         while !remaining.isEmpty, !Task.isCancelled {
             do {
+                if let first = remaining.first, first.forge == .gitlab {
+                    let numbers = remaining.map(\.number)
+                    let entries = try await GitLabLinkedRequests.fetch(
+                        host: first.host, owner: first.owner, repo: first.repo, numbers: numbers,
+                        run: runGitLab, allowsHost: allowsGitLabHost
+                    )
+                    for key in remaining {
+                        answers[key] = entries[key.number].map {
+                            .found(Entry(number: key.number, title: $0.mention.title, state: $0.mention.state,
+                                         isDraft: $0.mention.isDraft, author: $0.author, reviewDecision: $0.mention.reviewDecision))
+                        } ?? .missing
+                    }
+                    return answers
+                }
                 let data = try await run(Self.arguments(for: remaining))
                 guard let decoded = Self.decode(data, numbers: remaining.map(\.number)) else { return answers }
                 for key in remaining { answers[key] = decoded[key.number] ?? .missing }

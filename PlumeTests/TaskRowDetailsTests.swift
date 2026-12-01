@@ -141,6 +141,16 @@ struct TaskRowDetailsTests {
         #expect(PullRequestChipContent.accessibilityText(for: .noPR) == "no PR")
     }
 
+    @Test func mergeRequestStatusUsesTheDirectoryForge() {
+        let missing = TaskRowDetails.Line.pullRequest(directory: "/gitlab", state: .noPR)
+        let unavailable = TaskRowDetails.Line.pullRequest(directory: "/gitlab", state: .failed("offline"))
+        let forge: (String?) -> ForgeKind? = { $0 == "/gitlab" ? .gitlab : nil }
+        #expect(TaskRowDetails.accessibilityText(missing, forgeForDirectory: forge) == "no MR")
+        #expect(TaskRowDetails.accessibilityText(unavailable, forgeForDirectory: forge) == "MR status unavailable")
+        #expect(TaskRowDetails.controlLabel(unavailable, forge: .gitlab) == "MR status unavailable")
+        #expect(TaskRowDetails.accessibilityText(unavailable) == "PR status unavailable")
+    }
+
     @Test func aPullRequestLineReachesTheAccessibilityLabel() {
         let line = TaskRowDetails.Line.pullRequest(
             directory: "/Users/me/Plume",
@@ -527,6 +537,24 @@ struct TaskRowPinnedPullRequestLinesTests {
             )
             #expect(lines.isEmpty)
         }
+    }
+
+    @Test func pinnedRequestsUseTheHostInTheirWipeKeys() {
+        let github = ref(1)
+        let gitlab = PullRequestReference(owner: github.owner, repo: github.repo, number: 1, host: "gitlab.com")
+        let keys = TaskRowDetails.wipeKeys([.pinnedPullRequest(github, detail: nil), .pinnedPullRequest(gitlab, detail: nil)])
+        #expect(Set(keys).count == 2)
+        #expect(keys[1].contains(gitlab.id))
+    }
+
+    @Test func pinOverflowNamesTheOmittedRequests() throws {
+        let gitlab = PullRequestReference(owner: "a", repo: "b", number: 1, host: "gitlab.com")
+        let gitlabOverflow = TaskRowDetails.pinnedPullRequestLines([gitlab], groups: [], details: { _ in nil }, cap: 0)
+        let mixedOverflow = TaskRowDetails.pinnedPullRequestLines([gitlab, ref(1)], groups: [], details: { _ in nil }, cap: 0)
+        let gitlabLine = try #require(gitlabOverflow.last)
+        let mixedLine = try #require(mixedOverflow.last)
+        #expect(TaskRowDetails.accessibilityText(gitlabLine) == "1 more merge request")
+        #expect(TaskRowDetails.accessibilityText(mixedLine) == "2 more requests")
     }
 
     @Test func pinnedPullRequestAccessibilityText() {

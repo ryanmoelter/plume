@@ -523,6 +523,44 @@ struct CodexSessionTests {
         #expect(session.lastError != nil)
     }
 
+    @Test func aSteeredParentMessageMakesTheTurnParentDriven() async throws {
+        let (session, client, sent) = makeSession()
+        defer { session.stop() }
+        var outcomes: [AgentTurnOutcome] = []
+        session.onTurnFinished = { outcomes.append($0) }
+        session.start(
+            workingDirectory: "/tmp/project",
+            resumeThreadID: nil,
+            model: nil,
+            collaborationMode: .default,
+            environment: [:]
+        )
+        var cursor = 0
+        try await answer("initialize", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        try await answer("account/rateLimits/read", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        try await answer("model/list", result: .object(["data": .array([])]), client: client, sent: sent, cursor: &cursor)
+        try await answer("permissionProfile/list", result: .object(["data": .array([])]), client: client, sent: sent, cursor: &cursor)
+        try await answer("thread/start", result: .object([
+            "thread": .object(["id": .string("thread-1")])
+        ]), client: client, sent: sent, cursor: &cursor)
+        try await answer("thread/items/list", result: .object([
+            "data": .array([]), "nextCursor": .null
+        ]), client: client, sent: sent, cursor: &cursor)
+        session.submit(text: "start")
+        try await answer("turn/start", result: .object([
+            "turn": .object(["id": .string("turn-1")])
+        ]), client: client, sent: sent, cursor: &cursor)
+        client.receive(#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#)
+
+        let note = HostMessage(display: [.text("shown")], wire: [.text("wire")], origin: .fromParent(text: "shown"))
+        let steered = Task { await session.steer(note) }
+        try await answer("turn/steer", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        #expect(await steered.value)
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
+
+        #expect(outcomes.map(\.isParentDriven) == [true])
+    }
+
     @Test func aSteerWithoutAnAddressableTurnIsRetainedByTheCaller() async {
         let (session, _, _) = makeSession()
         #expect(!session.canSteer)

@@ -1,6 +1,7 @@
 import Foundation
 
-/// `plume devices`: leases on Android devices, so concurrent agents never drive the same one.
+/// `plume devices`: leases on Android devices, iOS Simulators and VMs, so concurrent agents never
+/// drive the same one.
 /// Unlike the rest of `plume`, a usage error exits 1, keeping device-pool's codes.
 nonisolated enum Devices {
     static let programName = "plume devices"
@@ -24,16 +25,22 @@ nonisolated enum Devices {
                   Lease a macOS VM from the running Plume and wait until it's ready. The
                   worktree (default: the current one) is shared read-only into the guest.
                   Prints only vm:<n> on stdout; --json adds the address, ssh key and shares.
+          claim --kind=simulator [<udid>] [--form=phone|tablet|watch] [--runtime=<version>]
+                [--owner=<label>] [--ttl=<sec>] [--json]
+                  Claim that iOS Simulator, or a free one, booting one when none is free.
+                  Prints only the UDID on stdout; --json adds the name and runtime.
           release <serial> | --mine [--kind=vm] [--owner=<label>] [--force]
                   Release a lease. Another owner's lease needs --force. Releasing a remote
                   device ends its reservation. --mine --kind=vm releases only your VMs.
+                  A simulator or emulator Plume booted shuts down 5 minutes after its
+                  release.
           renew <serial> [--owner=<label>] [--ttl=<sec>]
                   Extend a lease you hold.
           installed <serial> [<branch>]
                   Record which branch's build is on the device.
-          list|ls [--kind=vm] [--json]
-                  Connected devices with their leases, then the running Plume's VMs.
-                  --kind=vm lists only the VMs, and never runs adb.
+          list|ls [--kind=vm|simulator] [--json]
+                  Connected devices with their leases, the running Plume's VMs, then the
+                  booted simulators. --kind lists only that kind, and never runs adb.
           reset vm:<n>
                   Delete a free VM's clone, so its next claim starts from the base image.
           prune   Drop stale leases now (every command also does).
@@ -41,9 +48,13 @@ nonisolated enum Devices {
 
         Inside a Plume tab the tab owns the lease; elsewhere the git worktree does, or --owner.
         Leases expire after 1h unless renewed. Target a device with ANDROID_SERIAL.
-        release, renew and installed take a vm:<n> key too.
+        release, renew and installed take a vm:<n> key or a simulator UDID too.
+        Target a simulator by its UDID: xcodebuild -destination 'id=<udid>'.
+        A boot past a cap (Settings ▸ Integrations ▸ Devices: per kind, and a total)
+        first shuts down the device Plume booted that has been idle longest.
 
-        exit codes: 0 ok · 1 error or usage · 2 leased by another owner · 3 nothing free (or VM pool full)
+        exit codes: 0 ok · 1 error or usage · 2 leased by another owner
+                    3 nothing free, VM pool full, or a device cap reached
         """
 
     enum Command: Equatable {
@@ -56,6 +67,7 @@ nonisolated enum Devices {
         case prune
         case help
         case vm(VMCommand)
+        case simulator(SimulatorCommand)
     }
 
     struct UsageError: Error, Equatable {
@@ -68,7 +80,9 @@ nonisolated enum Devices {
         console: any CLIConsole,
         devices: (any DeviceEnvironment)? = nil,
         store: DeviceRegistryStore = DeviceRegistryStore(),
-        app: any DeviceAppClient = SocketDeviceAppClient()
+        app: any DeviceAppClient = SocketDeviceAppClient(),
+        simulators: (any SimulatorEnvironment)? = nil,
+        limits: DeviceLimits? = nil
     ) -> Int32 {
         let command: Command
         do {
@@ -87,19 +101,41 @@ nonisolated enum Devices {
         }
 
         let devices = devices ?? LiveDeviceEnvironment(environment: environment)
+        let simulators = simulators ?? LiveSimulatorEnvironment()
+        let limits = limits ?? DeviceLimits(environment: environment)
+        let warn: (String) -> Void = { console.printError("\(programName): \($0)") }
+        let log: (String) -> Void = { console.printError("==> \($0)") }
+        let vms = VMBootTracker(app: app, socket: CLISocket.resolvedPath(environment: environment))
         let pool = DevicePool(
             store: store,
             environment: devices,
-            warn: { console.printError("\(programName): \($0)") },
-            log: { console.printError("==> \($0)") }
+            limits: limits,
+            otherKinds: [SimulatorBootTracker(store: store, environment: simulators, log: log), vms],
+            warn: warn,
+            log: log
+        )
+        let simulatorPool = SimulatorPool(
+            store: store,
+            environment: simulators,
+            limits: limits,
+            otherKinds: [EmulatorBootTracker(store: store, environment: devices, log: log), vms],
+            warn: warn,
+            log: log
         )
         do {
-            if case .vm(let vmCommand) = command {
+            switch command {
+            case .vm(let vmCommand):
                 try runVM(vmCommand, environment: environment, console: console, devices: devices, app: app)
-            } else {
-                try run(command, pool: pool, environment: environment, console: console, app: app)
+            case .simulator(let simulatorCommand):
+                try runSimulator(simulatorCommand, pool: simulatorPool, environment: environment, console: console, devices: devices)
+            default:
+                try run(command, pool: pool, simulators: simulatorPool, environment: environment, console: console, app: app)
             }
             return CLIExitCode.success
+        } catch let error as BootCapReached {
+            return printCapReached(error, console: console)
+        } catch let error as SimulatorPoolError {
+            return printSimulatorFailure(error, console: console, now: simulatorPool.environment.now())
         } catch let full as VMPoolFull {
             printVMPoolFull(full, console: console, now: devices.now())
             return exhaustedExitCode
@@ -139,12 +175,14 @@ nonisolated enum Devices {
             var kind = DeviceKindFilter.emulator
             var remote = false
             var model: String?
-            var form: DeviceForm?
+            var formRaw: String?
+            var runtime: String?
             var owner: String?
             var ttl = DevicePool.defaultTTL
             var json = false
             var serial: String?
             var vm = false
+            var simulator = false
             var worktree: String?
             while let argument = try flags.next() {
                 switch argument {
@@ -152,24 +190,50 @@ nonisolated enum Devices {
                     let raw = try flags.require(value, for: "--kind")
                     remote = raw == DeviceKind.remote.rawValue
                     vm = raw == vmKind
-                    guard remote || vm || DeviceKindFilter(rawValue: raw) != nil else {
-                        throw UsageError(message: "--kind must be one of emulator|physical|any|remote|vm, got: \(raw)")
+                    simulator = raw == simulatorKind
+                    guard remote || vm || simulator || DeviceKindFilter(rawValue: raw) != nil else {
+                        throw UsageError(message: "--kind must be one of emulator|physical|any|remote|vm|simulator, got: \(raw)")
                     }
                     kind = DeviceKindFilter(rawValue: raw) ?? kind
                 case .flag("--worktree", let value): worktree = try flags.require(value, for: "--worktree")
                 case .flag("--model", let value): model = try flags.require(value, for: "--model")
-                case .flag("--form", let value):
-                    let raw = try flags.require(value, for: "--form")
-                    guard let parsed = DeviceForm(rawValue: raw) else {
-                        throw UsageError(message: "--form must be one of phone|tablet|foldable, got: \(raw)")
-                    }
-                    form = parsed
+                case .flag("--form", let value): formRaw = try flags.require(value, for: "--form")
+                case .flag("--runtime", let value): runtime = try flags.require(value, for: "--runtime")
                 case .flag("--owner", let value): owner = try ownerLabel(flags.require(value, for: "--owner"))
                 case .flag("--ttl", let value): ttl = try parseTTL(flags.require(value, for: "--ttl"))
                 case .flag("--json", nil): json = true
                 case .positional(let value): try flags.setOnce(&serial, value)
                 case .flag(let flag, _): throw UsageError(message: "unknown flag for claim: \(flag)")
                 }
+            }
+            if simulator {
+                guard model == nil, worktree == nil else {
+                    throw UsageError(message: "--kind=simulator takes no --model or --worktree")
+                }
+                var udid: String?
+                if let serial {
+                    guard let normalized = normalizedUDID(serial) else {
+                        throw UsageError(message: "a simulator is named by its UDID, got: \(serial)")
+                    }
+                    udid = normalized
+                }
+                var simulatorForm: SimulatorForm?
+                if let formRaw {
+                    guard let parsed = SimulatorForm(rawValue: formRaw) else {
+                        throw UsageError(message: "--form for a simulator must be one of phone|tablet|watch, got: \(formRaw)")
+                    }
+                    simulatorForm = parsed
+                }
+                if let runtime, runtime.isEmpty { throw UsageError(message: "--runtime needs a value") }
+                return .simulator(.claim(udid: udid, form: simulatorForm, runtime: runtime, owner: owner, ttl: ttl, json: json))
+            }
+            guard runtime == nil else { throw UsageError(message: "--runtime needs --kind=simulator") }
+            var form: DeviceForm?
+            if let formRaw {
+                guard let parsed = DeviceForm(rawValue: formRaw) else {
+                    throw UsageError(message: "--form must be one of phone|tablet|foldable, got: \(formRaw)")
+                }
+                form = parsed
             }
             if vm {
                 guard serial == nil, model == nil, form == nil else {
@@ -214,6 +278,7 @@ nonisolated enum Devices {
                 return .vm(.releaseMine(owner: owner))
             }
             if let serial, VMPaths.isKey(serial) { return .vm(.release(key: serial, owner: owner, force: force)) }
+            if let udid = serial.flatMap(normalizedUDID) { return .simulator(.release(udid: udid, owner: owner, force: force)) }
             return .release(serial: serial, mine: mine, owner: owner, force: force)
         case "renew":
             var serial: String?
@@ -229,6 +294,7 @@ nonisolated enum Devices {
             }
             guard let serial else { throw UsageError(message: "renew takes a <serial>") }
             if VMPaths.isKey(serial) { return .vm(.renew(key: serial, owner: owner, ttl: ttl)) }
+            if let udid = normalizedUDID(serial) { return .simulator(.renew(udid: udid, owner: owner, ttl: ttl)) }
             return .renew(serial: serial, owner: owner, ttl: ttl)
         case "installed":
             var positionals: [String] = []
@@ -243,21 +309,28 @@ nonisolated enum Devices {
             }
             let branch = positionals.count > 1 ? positionals[1] : nil
             if VMPaths.isKey(positionals[0]) { return .vm(.installed(key: positionals[0], branch: branch)) }
+            if let udid = normalizedUDID(positionals[0]) { return .simulator(.installed(udid: udid, branch: branch)) }
             return .installed(serial: positionals[0], branch: branch)
         case "list", "ls":
             var json = false
-            var vmOnly = false
+            var only: String?
             while let argument = try flags.next() {
                 switch argument {
                 case .flag("--json", nil): json = true
                 case .flag("--kind", let value):
                     let raw = try flags.require(value, for: "--kind")
-                    guard raw == vmKind else { throw UsageError(message: "list takes only --kind=vm, got: \(raw)") }
-                    vmOnly = true
+                    guard raw == vmKind || raw == simulatorKind else {
+                        throw UsageError(message: "list takes only --kind=vm or --kind=simulator, got: \(raw)")
+                    }
+                    only = raw
                 case .positional(let value), .flag(let value, _): throw UsageError(message: "unknown argument for list: \(value)")
                 }
             }
-            return vmOnly ? .vm(.list(json: json)) : .list(json: json)
+            switch only {
+            case vmKind: return .vm(.list(json: json))
+            case simulatorKind: return .simulator(.list(json: json))
+            default: return .list(json: json)
+            }
         case "reset":
             var positionals: [String] = []
             while let argument = try flags.next() {
@@ -288,7 +361,7 @@ nonisolated enum Devices {
             case positional(String)
         }
 
-        static let valued: Set<String> = ["--kind", "--form", "--owner", "--ttl", "--model", "--worktree"]
+        static let valued: Set<String> = ["--kind", "--form", "--owner", "--ttl", "--model", "--worktree", "--runtime"]
 
         private var rest: ArraySlice<String>
         private var onlyPositionals = false
@@ -362,6 +435,7 @@ nonisolated enum Devices {
     static func run(
         _ command: Command,
         pool: DevicePool,
+        simulators: SimulatorPool,
         environment: [String: String],
         console: any CLIConsole,
         app: any DeviceAppClient
@@ -398,12 +472,19 @@ nonisolated enum Devices {
                 let remote = try pool.remoteLeases(ownedBy: claimant.owner)
                 for (key, lease) in remote { try releaseRemote(key: key, lease: lease, pool: pool, app: app, console: console) }
                 let vms = releaseVMs(ownedBy: claimant.owner, environment: environment, app: app)
-                let all = released + remote.map(\.key) + vms.released
-                if !all.isEmpty || vms.failures.isEmpty {
+                var failures = vms.failures
+                var releasedSimulators: [String] = []
+                do {
+                    releasedSimulators = try releaseSimulators(ownedBy: claimant.owner, pool: simulators)
+                } catch {
+                    failures.append("simulators: \(describe(error))")
+                }
+                let all = released + remote.map(\.key) + vms.released + releasedSimulators
+                if !all.isEmpty || failures.isEmpty {
                     console.print(all.isEmpty ? "no leases held" : "released " + all.joined(separator: ", "))
                 }
-                if !vms.failures.isEmpty {
-                    throw CLIFailure("couldn't release " + vms.failures.joined(separator: "; "))
+                if !failures.isEmpty {
+                    throw CLIFailure("couldn't release " + failures.joined(separator: "; "))
                 }
             } else if let serial {
                 let key = try pool.leaseKey(for: serial)
@@ -437,21 +518,27 @@ nonisolated enum Devices {
         case .list(let json):
             let rows = try pool.listing()
             let vms = vmRowsIfAnswering(environment: environment, app: app)
+            let simulatorListing = simulatorListingIfAvailable(simulators)
             if json {
-                try console.print(jsonLine(ListResult(devices: rows, vms: vms.isEmpty ? nil : vms), pretty: true))
+                try console.print(jsonLine(ListResult(devices: rows, vms: vms.isEmpty ? nil : vms, simulators: simulatorListing), pretty: true))
             } else {
                 let color = console.stdoutIsTerminal && environment["NO_COLOR"] == nil
                 if rows.isEmpty { console.print("no devices connected") }
                 for row in rows { console.print(listLine(row, now: devices.now(), color: color)) }
                 for vm in vms { console.print(vmListLine(vm, now: devices.now(), color: color)) }
+                if let simulatorListing {
+                    let section = simulatorSection(simulatorListing, grace: simulators.limits.simulatorGrace, now: simulators.environment.now(), color: color)
+                    for line in section { console.print(line) }
+                }
             }
         case .prune:
-            let messages = try pool.prune()
+            var messages = try pool.prune()
+            if simulators.hasTrackedState() { messages += try simulators.sweep() }
             console.print(messages.isEmpty ? "nothing to reap" : messages.joined(separator: "\n"))
         case .help:
             console.print(usage)
-        case .vm:
-            assertionFailure("Devices.main runs VM commands")
+        case .vm, .simulator:
+            assertionFailure("Devices.main runs VM and simulator commands")
         }
     }
 
@@ -646,6 +733,7 @@ nonisolated enum Devices {
     private struct ListResult: Encodable {
         var devices: [DeviceListingRow]
         var vms: [VMLeaseInfo]?
+        var simulators: SimulatorListing?
     }
 
     static func jsonLine(_ value: some Encodable, pretty: Bool = false) throws -> String {

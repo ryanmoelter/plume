@@ -42,6 +42,12 @@ struct TaskCommands {
     let toggleSplit: (() -> Void)?
     /// Nil when not split.
     let focusOtherPane: (() -> Void)?
+    /// The Review lab, carried here because a `Commands` body re-evaluates
+    /// for a changed focused value and never for a changed `@Observable`.
+    let isReviewEnabled: Bool
+    let promptOpenPullRequest: () -> Void
+    /// Nil unless the selected tab shows a pull request.
+    let showPullRequestMode: ((ReviewMode) -> Void)?
 }
 
 struct TaskCommandsKey: FocusedValueKey {
@@ -110,9 +116,12 @@ enum PlumeShortcuts {
     /// ⌘1 through ⌘9, selecting a tab by position.
     static let selectTab: [MenuShortcut] = (1...9).map { MenuShortcut(Character("\($0)")) }
 
+    static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
+    static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
+
     private static let fixed: [MenuShortcut] = [
         newTask, newTerminalTab, newAgentTab, showArchive, closeTab, archiveTask,
-        toggleSplit, focusOtherPane,
+        toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -244,6 +253,35 @@ struct PlumeCommands: Commands {
             Button("Send Now") { sendNow?() }
                 .keyboardShortcut(shortcut(for: .sendNow))
                 .disabled(sendNow == nil)
+
+            if task?.isReviewEnabled == true {
+                Divider()
+
+                Button("New Review Tab") {
+                    guard AppSettings.shared.labsReviewEnabled else { return }
+                    task?.addTab(.review)
+                    ReviewPaneVisibility.shared.isShown = false
+                }
+                    .keyboardShortcut(PlumeShortcuts.newReviewTab)
+                    .plumeID(AccessibilityID.newReviewTabCommand)
+                Button("Open Pull Request…") {
+                    guard AppSettings.shared.labsReviewEnabled else { return }
+                    task?.promptOpenPullRequest()
+                }
+                    .plumeID(AccessibilityID.openPRCommand)
+                Button("Show Overview") { task?.showPullRequestMode?(.overview) }
+                    .plumeID(AccessibilityID.prShowOverviewCommand)
+                    .disabled(task?.showPullRequestMode == nil)
+                Button("Show Files") { task?.showPullRequestMode?(.files) }
+                    .plumeID(AccessibilityID.prShowFilesCommand)
+                    .disabled(task?.showPullRequestMode == nil)
+                Button("Toggle Review Pane") {
+                    guard AppSettings.shared.labsReviewEnabled else { return }
+                    ReviewPaneVisibility.shared.isShown.toggle()
+                }
+                    .keyboardShortcut(PlumeShortcuts.toggleReviewPane)
+                    .plumeID(AccessibilityID.toggleReviewPaneCommand)
+            }
         }
     }
 }

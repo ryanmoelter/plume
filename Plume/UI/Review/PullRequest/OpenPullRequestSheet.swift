@@ -1,0 +1,52 @@
+import Observation
+import SwiftData
+import SwiftUI
+
+/// Which task the Open Pull Request sheet is showing for, if any.
+@MainActor
+@Observable
+final class OpenPullRequestPrompt {
+    static let shared = OpenPullRequestPrompt()
+    var taskID: UUID?
+}
+
+/// Asks for `owner/repo#123` or a pull request URL, and opens its review tab.
+struct OpenPullRequestSheet: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    let task: WorkTask
+
+    @State private var text = ""
+
+    private var reference: PullRequestReference? {
+        PullRequestReference(parsing: text)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Open Pull Request")
+                .font(.headline)
+            TextField("owner/repo#123 or a pull request URL", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 360)
+                .onSubmit(open)
+                .plumeID(AccessibilityID.openPRField, value: text, setValue: { text = $0 })
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Open", action: open)
+                    .keyboardShortcut(.defaultAction)
+                    .plumeID(AccessibilityID.openPRConfirm, invoke: open)
+                    .disabled(reference == nil)
+            }
+        }
+        .padding(20)
+    }
+
+    private func open() {
+        guard let reference else { return }
+        ReviewNavigation.openPullRequest(reference, in: task, context: context)
+        dismiss()
+    }
+}

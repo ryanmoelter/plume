@@ -12,6 +12,7 @@ struct TabStripView: View {
     let tabs: [TaskTab]
     /// The tab each pane shows.
     let shown: Set<UUID>
+    let showsAgentProviders: Bool
 
     @Query(sort: \WorkTask.orderIndex) private var allTasks: [WorkTask]
 
@@ -30,7 +31,9 @@ struct TabStripView: View {
         TaskStore.addTab(to: task, kind: kind, pane: pane, in: context)
     }
 
-    private var grouping: TabStripGrouping { TaskStore.grouping(of: tabs) }
+    private var grouping: TabStripGrouping {
+        TaskStore.grouping(of: tabs, shown: tabs.first { shown.contains($0.id) }?.id)
+    }
 
     var body: some View {
         let paneLabel = paneCount > 1 ? "pane \(pane + 1)" : nil
@@ -46,6 +49,7 @@ struct TabStripView: View {
                     paneLabel: paneLabel,
                     isSelected: task.selectedTabID == tab.id,
                     isShown: shown.contains(tab.id),
+                    showsAgentProviders: showsAgentProviders,
                     themeForeground: ThemeChrome.foreground(for: colorScheme),
                     select: {
                         TaskStore.selectTab(tab, in: task)
@@ -65,9 +69,9 @@ struct TabStripView: View {
                 if let group = grouping.group(parentID: tab.id) {
                     TabChildrenToggle(
                         title: paneLabel.map { "\(chipTitle(of: tab)) (\($0))" } ?? chipTitle(of: tab),
-                        childCount: group.descendantCount,
+                        childCount: grouping.hiddenDescendantCount(of: group),
                         isCollapsed: group.isCollapsed,
-                        toggle: { TaskStore.setChildrenCollapsed(!group.isCollapsed, of: tab, in: task) }
+                        toggle: { TaskStore.setChildrenCollapsed(!group.isCollapsed, of: tab) }
                     )
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .named(Self.coordinateSpace))
@@ -220,6 +224,7 @@ private struct TabChip: View {
     }
     /// Showing in its pane, focused or not.
     let isShown: Bool
+    let showsAgentProviders: Bool
     /// The theme's resolved foreground, when a theme is tinting the strip.
     /// Nil means default chrome, so text/icons keep the system foreground.
     let themeForeground: Color?
@@ -264,8 +269,9 @@ private struct TabChip: View {
             }
             switch tab.kind {
             case .agent:
-                if hasConversation {
+                if showsAgentProviders {
                     AgentProviderIcon(provider: tab.provider, size: 12)
+                        .plumeID(AccessibilityID.tabChipProviderIcon, label: controlLabel, value: tab.provider.displayName)
                 } else {
                     Image(systemName: "bubble.left.and.bubble.right")
                         .font(.caption)
@@ -281,6 +287,10 @@ private struct TabChip: View {
                     .accessibilityHidden(true)
             case .vm:
                 Image(systemName: "desktopcomputer")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            case .review:
+                Image(systemName: tab.reviewTarget == .local ? "plus.forwardslash.minus" : "arrow.triangle.pull")
                     .font(.caption)
                     .accessibilityHidden(true)
             }
@@ -551,6 +561,7 @@ private struct TabChildrenToggle: View {
     private var accent: Color { ChatRole.selection(for: colorScheme) }
 
     private var help: String {
+        guard childCount > 0 else { return "No other child sessions" }
         let sessions = childCount == 1 ? "session" : "sessions"
         return isCollapsed ? "Show \(childCount) child \(sessions)" : "Hide \(childCount) child \(sessions)"
     }
@@ -560,7 +571,7 @@ private struct TabChildrenToggle: View {
             HStack(spacing: 2) {
                 Image(systemName: isCollapsed ? "chevron.right" : "chevron.left")
                     .font(.system(size: 10, weight: .bold))
-                if isCollapsed {
+                if isCollapsed, childCount > 0 {
                     Text("\(childCount)")
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()

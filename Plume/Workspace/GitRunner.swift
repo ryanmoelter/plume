@@ -18,8 +18,9 @@ nonisolated struct GitError: LocalizedError {
 /// Every call blocks its thread until `git` exits. Reach it through
 /// `GitService`, never directly — the actor is what keeps that wait off the
 /// main thread. Tests call it synchronously, which is fine; they have no
-/// window to freeze. `FileMentionIndex` calls it from a detached task, so a
-/// file listing never queues behind the serial `GitService`.
+/// window to freeze. `FileMentionIndex` and the review (`GitDiffEngine`)
+/// call it from detached tasks, so their listings never queue behind the
+/// serial `GitService`.
 nonisolated enum GitRunner {
     @discardableResult
     /// A `timeout` SIGKILLs `git` itself, so it bounds only commands that
@@ -29,8 +30,34 @@ nonisolated enum GitRunner {
         in directory: String? = nil,
         timeout: Duration? = nil,
         trimsOutput: Bool = true,
-        environment: [String: String] = [:]
+        environment: [String: String] = [:],
+        successStatuses: Set<Int32> = [0],
+        input: Data? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
     ) throws -> String {
+        let outputData = try runData(
+            arguments,
+            in: directory,
+            timeout: timeout,
+            environment: environment,
+            successStatuses: successStatuses,
+            input: input,
+            scheduler: scheduler
+        )
+        let rawOutput = String(decoding: outputData, as: UTF8.self)
+        return trimsOutput ? rawOutput.trimmingCharacters(in: .whitespacesAndNewlines) : rawOutput
+    }
+
+    /// `run`, returning stdout's bytes undecoded.
+    static func runData(
+        _ arguments: [String],
+        in directory: String? = nil,
+        timeout: Duration? = nil,
+        environment: [String: String] = [:],
+        successStatuses: Set<Int32> = [0],
+        input: Data? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+    ) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git"] + arguments
@@ -47,26 +74,40 @@ nonisolated enum GitRunner {
         let error = Pipe.closeOnExec()
         process.standardOutput = output
         process.standardError = error
+        let inputPipe = input.map { _ in Pipe.closeOnExec() }
+        if let inputPipe {
+            process.standardInput = inputPipe
+            // A git that exits without reading would otherwise kill this
+            // process with SIGPIPE.
+            _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        }
 
         try process.run()
 
+        if let input, let inputPipe {
+            // Written from its own thread: git may fill stdout before it has
+            // read all of stdin.
+            Thread {
+                try? inputPipe.fileHandleForWriting.write(contentsOf: input)
+                try? inputPipe.fileHandleForWriting.close()
+            }.start()
+        }
+
         let timedOut = Mutex(false)
-        let deadline = DispatchWorkItem { [processIdentifier = process.processIdentifier] in
-            timedOut.withLock { $0 = true }
-            kill(processIdentifier, SIGKILL)
+        let cancelTimeout = timeout.map { timeout in
+            scheduler.schedule(after: timeout) { [processIdentifier = process.processIdentifier] in
+                timedOut.withLock { $0 = true }
+                kill(processIdentifier, SIGKILL)
+            }
         }
-        if let timeout {
-            let (seconds, attoseconds) = timeout.components
-            DispatchQueue.global().asyncAfter(
-                deadline: .now() + Double(seconds) + Double(attoseconds) / 1e18,
-                execute: deadline
-            )
-        }
-        defer { deadline.cancel() }
+        defer { cancelTimeout?() }
 
         // Read before waiting: a pipe that fills up would deadlock the child.
+        // stderr drains on its own thread, since git blocks on whichever pipe
+        // fills first while this one waits for the other's EOF.
+        let errorReader = PipeDrain(error.fileHandleForReading)
         let outputData = output.fileHandleForReading.readDataToEndOfFile()
-        let errorData = error.fileHandleForReading.readDataToEndOfFile()
+        let errorData = errorReader.wait()
         process.waitUntilExit()
 
         if timedOut.withLock({ $0 }) {
@@ -78,10 +119,7 @@ nonisolated enum GitRunner {
             )
         }
 
-        let rawOutput = String(decoding: outputData, as: UTF8.self)
-        let stdout = trimsOutput ? rawOutput.trimmingCharacters(in: .whitespacesAndNewlines) : rawOutput
-
-        guard process.terminationStatus == 0 else {
+        guard successStatuses.contains(process.terminationStatus) else {
             throw GitError(
                 command: "git " + arguments.joined(separator: " "),
                 status: process.terminationStatus,
@@ -89,7 +127,7 @@ nonisolated enum GitRunner {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             )
         }
-        return stdout
+        return outputData
     }
 
     /// Absolute path of the repository containing `path`, or nil if untracked.
@@ -106,6 +144,26 @@ nonisolated enum GitRunner {
     /// worktree's own `.git`, which is a pointer file nothing ever rewrites.
     static func gitDirectory(containing path: String) -> String? {
         try? run(["rev-parse", "--absolute-git-dir"], in: path)
+    }
+}
+
+/// Reads a pipe to EOF on a thread of its own. Not a dispatch queue: callers
+/// already block pool threads, and enough of them would starve the reader.
+private nonisolated final class PipeDrain: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    // Written once before `done` signals, read only after `wait()`.
+    private var data = Data()
+
+    init(_ handle: FileHandle) {
+        Thread { [self] in
+            data = handle.readDataToEndOfFile()
+            done.signal()
+        }.start()
+    }
+
+    func wait() -> Data {
+        done.wait()
+        return data
     }
 }
 

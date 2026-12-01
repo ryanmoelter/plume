@@ -5,6 +5,9 @@ import Foundation
 /// - A note that wakes reaches the parent once the parent is idle and none of
 ///   its children is working, as a turn of its own. Until then such notes
 ///   batch.
+/// - A message that wakes does not wait for working children: it reaches an
+///   idle parent `messageDebounce` after it arrived, so a burst of messages
+///   makes one turn. Every other waking note waiting then goes with it.
 /// - A note that does not wake (an interrupted child turn, or a child started
 ///   with `wake_when_done: false`) is held and rides in front of the parent's
 ///   next turn. A turn report replaces the same child's held report; a
@@ -28,7 +31,12 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     struct Activity: Equatable {
         var parentIsWorking = false
         var childIsWorking = false
+        var now = Date()
     }
+
+    /// How long a waking message waits for others to join its turn while a
+    /// child is working.
+    static let messageDebounce: TimeInterval = 2
 
     /// A child working longer than this stops holding its parent's wakes, so
     /// one that never finishes cannot hold them forever.
@@ -44,9 +52,16 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     private(set) var held: [Note] = []
     private(set) var waking: [Note] = []
     private(set) var isInterrupted = false
+    /// When the oldest waking message still waiting arrived.
+    private var messageWaitingSince: Date?
 
     var isEmpty: Bool { held.isEmpty && waking.isEmpty }
     var hasWakingNotes: Bool { !waking.isEmpty }
+
+    /// When a waking message stops waiting for working children.
+    var messageWakeDeadline: Date? {
+        messageWaitingSince?.addingTimeInterval(Self.messageDebounce)
+    }
 
     /// The notes to deliver now as a turn of their own, or nil. A note that
     /// does not wake can still release a batch: it may be the last working
@@ -58,6 +73,7 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         }
         if wakes {
             waking.append(note)
+            if note.kind == .message, messageWaitingSince == nil { messageWaitingSince = activity.now }
         } else {
             held.append(note)
         }
@@ -89,6 +105,9 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     mutating func userMessageWithdrawn(_ taken: Taken, _ activity: Activity) -> [Note]? {
         held = taken.held.filter(isNotSuperseded) + held
         waking = taken.waking.filter(isNotSuperseded) + waking
+        if messageWaitingSince == nil, waking.contains(where: { $0.kind == .message }) {
+            messageWaitingSince = activity.now
+        }
         return dueWake(activity)
     }
 
@@ -117,7 +136,10 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
     }
 
     private mutating func dueWake(_ activity: Activity) -> [Note]? {
-        guard !isInterrupted, !activity.parentIsWorking, !activity.childIsWorking, !waking.isEmpty else { return nil }
+        guard !isInterrupted, !activity.parentIsWorking, !waking.isEmpty else { return nil }
+        if activity.childIsWorking {
+            guard let messageWakeDeadline, activity.now >= messageWakeDeadline else { return nil }
+        }
         return takeAll().all
     }
 
@@ -125,6 +147,7 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         defer {
             held = []
             waking = []
+            messageWaitingSince = nil
         }
         return Taken(held: held, waking: waking)
     }

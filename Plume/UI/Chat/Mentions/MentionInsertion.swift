@@ -25,7 +25,13 @@ nonisolated enum MentionInsertion {
             while end > query.caretLocation, ns.character(at: end - 1) == period { end -= 1 }
         }
 
-        let inserted = insertedText(for: candidate)
+        let inserted: String
+        if query.triggerLocation == 0, case .mergeRequest(let pull) = candidate {
+            // A leading ! would turn the next edit into a shell command.
+            inserted = MentionQuery.Filter.mr.token + String(pull.number)
+        } else {
+            inserted = insertedText(for: candidate)
+        }
         let replaced = NSRange(location: query.triggerLocation, length: end - query.triggerLocation)
         let caretAfterInsertion = query.triggerLocation + (inserted as NSString).length
         if candidate.drillsIn {
@@ -44,6 +50,7 @@ nonisolated enum MentionInsertion {
     static func insertedText(for candidate: MentionCandidate) -> String {
         switch candidate {
         case .linear(let issue): return MentionReference.token(for: .linear(identifier: issue.identifier))
+        case .mergeRequest(let pull): return MentionReference.token(for: .mergeRequest(number: pull.number))
         case .pullRequest(let pull): return MentionReference.token(for: .pullRequest(number: pull.number))
         case .filter(let filter): return filter.token
         case .file(let entry):

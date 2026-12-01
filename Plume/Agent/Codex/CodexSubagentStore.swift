@@ -63,7 +63,7 @@ final class CodexSubagentStore {
         let saved = await cache.load(tabID: tabID, parentThreadID: parentThreadID)
         guard !Task.isCancelled, bindings[tabID] == binding else { return }
         restoredTabs.insert(tabID)
-        for savedChild in saved ?? [] {
+        for savedChild in saved ?? [] where savedChild.threadID != parentThreadID {
             // If the authoritative parent was read first, only children it
             // still references are eligible; removed children stay removed.
             if parentHydratedTabs.contains(tabID), verifiedChildren[tabID]?.contains(savedChild.threadID) != true { continue }
@@ -164,24 +164,25 @@ final class CodexSubagentStore {
     /// is deduplicated by the session rather than by this shared store: after
     /// reconnect, cached children still need a fresh read for offline work.
     @discardableResult
-    func receiveParentItem(tabID: UUID, taskID: UUID, item: JSONValue, historical: Bool = false) -> [String] {
-        taskIDs[tabID] = taskID
-        switch item["type"]?.stringValue {
-        case "subAgentActivity": receiveActivity(tabID: tabID, item: item, historical: historical)
-        case "collabAgentToolCall": receiveLegacyCall(tabID: tabID, item: item, historical: historical)
-        default: break
-        }
-        publish(tabID: tabID)
+    func receiveParentItem(tabID: UUID, taskID: UUID, parentThreadID: String, item: JSONValue, historical: Bool = false) -> [String] {
+        let discovered: [String]
         switch item["type"]?.stringValue {
         case "subAgentActivity":
-            return item["agentThreadId"]?.stringValue.map { [$0] } ?? []
+            guard let threadID = item["agentThreadId"]?.stringValue, threadID != parentThreadID else { return [] }
+            receiveActivity(tabID: tabID, threadID: threadID, item: item, historical: historical)
+            discovered = [threadID]
         case "collabAgentToolCall":
             let receivers = item["receiverThreadIds"]?.arrayValue?.compactMap(\.stringValue) ?? []
             let stateIDs = item["agentsStates"]?.objectValue?.keys.map { $0 } ?? []
-            return Array(Set(receivers + stateIDs))
+            discovered = Array(Set(receivers + stateIDs).subtracting([parentThreadID]))
+            guard !discovered.isEmpty else { return [] }
+            receiveLegacyCall(tabID: tabID, threadIDs: discovered, item: item, historical: historical)
         default:
             return []
         }
+        taskIDs[tabID] = taskID
+        publish(tabID: tabID)
+        return discovered
     }
 
     func receiveChildItem(tabID: UUID, threadID: String, item: JSONValue, turnID: String?, lifecycle: CodexItemStore.ItemLifecycle) {
@@ -286,8 +287,7 @@ final class CodexSubagentStore {
         linearActivity?.replaceChildren(tabID: tabID, evidence: [])
     }
 
-    private func receiveActivity(tabID: UUID, item: JSONValue, historical: Bool) {
-        guard let threadID = item["agentThreadId"]?.stringValue else { return }
+    private func receiveActivity(tabID: UUID, threadID: String, item: JSONValue, historical: Bool) {
         update(tabID: tabID, threadID: threadID) { child in
             child.path = item["agentPath"]?.stringValue ?? child.path
             if child.descriptor == nil, let path = child.path {
@@ -306,10 +306,8 @@ final class CodexSubagentStore {
         }
     }
 
-    private func receiveLegacyCall(tabID: UUID, item: JSONValue, historical: Bool) {
-        let receivers = item["receiverThreadIds"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        let stateIDs = item["agentsStates"]?.objectValue?.keys.map { $0 } ?? []
-        for threadID in Set(receivers + stateIDs) {
+    private func receiveLegacyCall(tabID: UUID, threadIDs: [String], item: JSONValue, historical: Bool) {
+        for threadID in threadIDs {
             update(tabID: tabID, threadID: threadID) { child in
                 var descriptor = child.descriptor ?? SubagentDescriptor()
                 descriptor.description = descriptor.description ?? item["prompt"]?.stringValue

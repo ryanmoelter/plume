@@ -528,7 +528,10 @@ final class DeviceSession {
                 return
             }
             let launch: EmulatorLaunch
+            var claimID: UUID?
             do {
+                claimID = try await DeviceLeaseCoordinator.shared.admitEmulatorBoot(avd: avdID, tabID: tabID)
+                try Task.checkCancellation()
                 launch = try EmulatorLauncher.boot(
                     avdID: avdID,
                     sdk: sdk,
@@ -537,34 +540,44 @@ final class DeviceSession {
                 )
                 EmulatorLog.info("\(logPrefix) booting, launcher pid \(launch.pid), log \(launch.logURL.path)")
             } catch {
+                await DeviceLeaseCoordinator.shared.finishEmulatorBoot(avd: avdID, claimID: claimID, instance: nil)
+                guard !Task.isCancelled else { return }
                 EmulatorLog.error("\(logPrefix) boot failed: \(error.localizedDescription)")
                 state = .failed(error.localizedDescription)
                 return
             }
-            await waitForBoot(avdID: avdID, launch: launch)
+            let tabWork = workTask
+            let tracking = DeviceLeaseCoordinator.shared.trackEmulatorBoot(avd: avdID, claimID: claimID) { [self] in
+                await waitForBoot(avdID: avdID, launch: launch, tabIsActive: { tabWork?.isCancelled == false })
+            }
+            await tracking.value
         }
     }
 
     /// Polls rather than retaining the discovery watcher: a boot is the only
     /// thing waiting, and it gives up on its own.
-    private func waitForBoot(avdID: String, launch: EmulatorLaunch) async {
+    private func waitForBoot(
+        avdID: String, launch: EmulatorLaunch, tabIsActive: () -> Bool
+    ) async -> (serial: String, id: String)? {
         let deadline = ContinuousClock.now + .seconds(180)
         while ContinuousClock.now < deadline, !Task.isCancelled {
             await discovery.refresh()
-            if let running = discovery.running.first(where: { isBoot(of: launch, avdID: avdID, $0) }) {
-                connect(to: .emulator(running))
-                return
+            if let running = discovery.running.first(where: { isBoot(of: launch, avdID: avdID, $0) }),
+               let serial = running.adbSerial, let id = EmulatorScanner.instanceID(of: running) {
+                if tabIsActive() { connect(to: .emulator(running)) }
+                return (serial, id)
             }
             if launch.hasExited {
                 let tail = launch.logTail(lines: 6)
-                state = .failed(tail.isEmpty ? "The emulator exited during boot." : tail)
-                return
+                if tabIsActive() { state = .failed(tail.isEmpty ? "The emulator exited during boot." : tail) }
+                return nil
             }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        if !Task.isCancelled {
+        if !Task.isCancelled, tabIsActive() {
             state = .failed("The emulator did not start within three minutes. Its log is at \(launch.logURL.path).")
         }
+        return nil
     }
 
     private func isBoot(of launch: EmulatorLaunch, avdID: String, _ emulator: RunningEmulator) -> Bool {
@@ -739,6 +752,10 @@ final class DeviceSession {
         }
         runWork { [weak self] in
             do {
+                if case .emulator(let emulator) = device {
+                    await DeviceLeaseCoordinator.shared.showEmulator(emulator.avdID)
+                    try Task.checkCancellation()
+                }
                 let info = try await connection.connect()
                 guard let self, self.connection === connection else { return }
                 deviceSize = info.deviceSize

@@ -159,6 +159,8 @@ nonisolated enum TabKind: String, CaseIterable, Sendable {
     case device
     /// Views a slot of `VMManager`'s pool; the slot is `TaskTab.vmSlot`.
     case vm
+    /// A diff review of the task folder or of one pull request, per `TaskTab.reviewTarget`. Only the Review lab creates one.
+    case review
 }
 
 /// What a `.device` tab mirrors. Persisted on `TaskTab.devicePlatformRaw`.

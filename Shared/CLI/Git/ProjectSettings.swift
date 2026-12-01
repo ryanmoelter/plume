@@ -25,7 +25,7 @@ nonisolated struct ProjectSettings: Codable, Equatable, Sendable {
     var ignoredPendingChecks: [String]?
     /// Linear workspaces (`orgID`s) tasks in this project see. Default: all.
     var linearOrgIDs: [String]?
-    /// Where this project's pull request links open. Default: GitHub.
+    /// Where this project's pull request links open. Default: Plume with the Review lab on, GitHub otherwise.
     var pullRequestDestination: PullRequestDestination?
 
     init(
@@ -115,9 +115,10 @@ nonisolated struct UserDefaultsProjectSettingsSource: ProjectSettingsSource {
         self.init(suiteName: bundleID.isEmpty ? Self.releaseBundleID : bundleID)
     }
 
-    /// UserDefaults refuses a suite named for the running app's own bundle,
-    /// where the app keeps its values in its standard defaults.
-    private var defaults: UserDefaults? {
+    /// The app's domain. UserDefaults refuses a suite named for the running
+    /// app's own bundle, where the app keeps its values in its standard
+    /// defaults.
+    var defaults: UserDefaults? {
         suiteName == Bundle.main.bundleIdentifier ? .standard : UserDefaults(suiteName: suiteName)
     }
 

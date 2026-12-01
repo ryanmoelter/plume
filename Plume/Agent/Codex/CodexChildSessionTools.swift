@@ -7,7 +7,7 @@ struct CodexChildSessionTools {
 
     var definitions: [JSONValue] {
         tools.map { tool in
-            var description = ChildSessionFormats.description(of: tool)
+            var description = ChildSessionFormats.description(of: tool, role: role)
             if case .child(let parentID) = role {
                 description = """
                 Send a note to the Plume session that started this one. Set `to` to "parent" or its session ID, \(parentID), and put the note in `message`. Use this in any turn, including one the user started here. The final reply from a turn your parent started already reaches it automatically. Finish your turn after sending so Plume can deliver queued notes.
@@ -19,7 +19,7 @@ struct CodexChildSessionTools {
                 "type": .string("function"),
                 "name": .string(tool.codexName),
                 "description": .string(description),
-                "inputSchema": ChildSessionFormats.inputSchema(of: tool, parentProvider: .codex)
+                "inputSchema": ChildSessionFormats.inputSchema(of: tool, role: role, parentProvider: .codex)
             ])
         }
     }

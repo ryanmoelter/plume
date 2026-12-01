@@ -20,7 +20,7 @@ struct MentionAutocompleteView: View, ThemedView {
             onSelect: onSelect,
             isTopOfPanel: isTopOfPanel,
             isBottomOfPanel: isBottomOfPanel,
-            status: isLoading ? "Searching…" : nil,
+            status: isLoading ? "Searching" : nil,
             row: row
         )
         .plumeID(AccessibilityID.composerMentionMenu)
@@ -43,11 +43,11 @@ struct MentionAutocompleteView: View, ThemedView {
                 Text(issue.identifier)
                     .font(typography.caption.monoMedium)
                 title(issue.title)
-            case .pullRequest(let pull):
+            case .pullRequest(let pull), .mergeRequest(let pull):
                 Image(systemName: Self.symbol(for: pull))
                     .imageScale(.small)
                     .foregroundStyle(Self.tint(for: pull, colorScheme: colorScheme))
-                Text("#\(pull.number)")
+                Text(verbatim: Self.label(for: candidate))
                     .font(typography.caption.monoMedium)
                 title(pull.title)
             case .file(let entry):
@@ -85,6 +85,7 @@ struct MentionAutocompleteView: View, ThemedView {
     static func label(for candidate: MentionCandidate) -> String {
         switch candidate {
         case .linear(let issue): issue.identifier
+        case .mergeRequest(let pull): "!\(pull.number)"
         case .pullRequest(let pull): "#\(pull.number)"
         case .file(let entry): entry.path
         case .filter(let filter): filter.rawValue + ":"

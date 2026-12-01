@@ -106,6 +106,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var hasReportedModeAndModel = false
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
     var unreadHostMessages: [HostMessage] { queue.flatMap { $0.parts.hosts } }
     var hasPendingParentBrief: Bool { !hasExited && !isReady && unreadHostMessages.contains(where: \.isFromParent) }
     private(set) var workingSince: Date?
@@ -570,7 +571,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     private func discoverSubagents(in item: JSONValue, historical: Bool = false) {
-        let discovered = CodexSubagentStore.shared.receiveParentItem(tabID: tabID, taskID: taskID, item: item, historical: historical)
+        guard let sessionID else { return }
+        let discovered = CodexSubagentStore.shared.receiveParentItem(
+            tabID: tabID, taskID: taskID, parentThreadID: sessionID, item: item, historical: historical
+        )
         for threadID in discovered {
             acceptChild(threadID)
             hydrateChild(threadID: threadID)
@@ -686,10 +690,23 @@ final class CodexSession: AgentSession, SideQuestionSession {
 
     func steer(blocks: [UserContentBlock]) async -> Bool {
         let normalized = blocks.normalized
-        guard normalized.hasContent, canSteer,
-              let threadID = sessionID, let turnID = currentTurnID
-        else { return false }
+        guard normalized.hasContent, canSteer else { return false }
         hasUserSubmitted = true
+        return await steerTurn(with: normalized)
+    }
+
+    /// Steers with a message Plume writes on another session's behalf, which
+    /// then counts toward the running turn's outcome like one it started with.
+    func steer(_ message: HostMessage) async -> Bool {
+        let wire = message.wire.normalized
+        // A failure here falls back to the queue, so it is no error to show.
+        guard wire.hasContent, canSteer, await steerTurn(with: wire, reportsFailure: false) else { return false }
+        activeHosts.append(message)
+        return true
+    }
+
+    private func steerTurn(with normalized: [UserContentBlock], reportsFailure: Bool = true) async -> Bool {
+        guard let threadID = sessionID, let turnID = currentTurnID else { return false }
         isSteering = true
         defer { isSteering = false }
         do {
@@ -701,8 +718,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
             planProposal = nil
             return true
         } catch {
-            lastError = (error as? CodexAppServerClient.Failure).map(String.init(describing:))
-                ?? error.localizedDescription
+            if reportsFailure {
+                lastError = (error as? CodexAppServerClient.Failure).map(String.init(describing:))
+                    ?? error.localizedDescription
+            }
             return false
         }
     }
@@ -812,6 +831,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let message = queue.remove(at: index)
+        withdrawnQueuedMessages.append(message.display)
         if !isWorking, !hasPendingParentBrief { workingSince = nil }
         if !message.parts.hosts.isEmpty { onHostMessagesReturned?(message.parts.hosts) }
         return message.parts.userBlocks

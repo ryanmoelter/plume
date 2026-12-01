@@ -16,10 +16,19 @@ nonisolated final class SocketDeviceAppClient: DeviceAppClient {
     /// A reset answers once `tart delete` has, which the app allows `VMPaths.tartTimeout`.
     static let resetVMReplyTimeout: TimeInterval = VMPaths.tartTimeout + replyTimeout
 
+    static let evictVMReplyTimeout: TimeInterval = 300
+    /// Admission can sweep idle devices before evicting for the cap, and another VM claim may
+    /// already be doing that work. The socket must outlast both queues of shutdowns.
+    static let claimVMReplyTimeout: TimeInterval =
+        2 * Double(DeviceLimits.simulators.range.upperBound + DeviceLimits.emulators.range.upperBound) * 60
+            + evictVMReplyTimeout + replyTimeout
+
     func send(_ request: CLIRequest, to socket: String) throws -> CLIResponse {
         let timeout = switch request {
         case .extendDevice: Self.extendReplyTimeout
         case .resetVM: Self.resetVMReplyTimeout
+        case .claimVM: Self.claimVMReplyTimeout
+        case .evictIdleVM: Self.evictVMReplyTimeout
         default: Self.replyTimeout
         }
         return try CLISocket.send(request, to: socket, replyTimeout: timeout)

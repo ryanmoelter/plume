@@ -87,7 +87,7 @@ struct CodexLinearActivityTests {
         let children = CodexSubagentStore(linearActivity: activity)
         let tab = UUID(), other = UUID()
         parent.upsert(tabID: tab, item: try item())
-        children.receiveParentItem(tabID: tab, taskID: UUID(), item: .object([
+        children.receiveParentItem(tabID: tab, taskID: UUID(), parentThreadID: "parent", item: .object([
             "type": .string("subAgentActivity"), "agentThreadId": .string("child"),
             "agentPath": .string("reviewer"), "kind": .string("started")
         ]))

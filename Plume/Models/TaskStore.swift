@@ -139,11 +139,22 @@ enum TaskStore {
     static func addChildTab(
         to task: WorkTask, parent: TaskTab, provider: AgentProviderKind = .claudeCode, in context: ModelContext
     ) -> TaskTab {
+        // `hasHadChildSession` defaults to false for a parent that already had
+        // children before this property existed, so its first post-migration
+        // child falls back to checking for those to avoid re-collapsing an
+        // already-expanded group.
+        let hadExistingChildren = task.tabs.contains { $0.parentTabID == parent.id }
         let tab = addTab(
             to: task, kind: .agent, provider: provider, pane: parent.paneIndex, selecting: false, in: context
         )
         tab.transport = .headless
         tab.parentTabID = parent.id
+        if !parent.hasHadChildSession {
+            if !hadExistingChildren {
+                parent.childrenCollapsed = true
+            }
+            parent.hasHadChildSession = true
+        }
         ChildSessionIndex.shared.record(child: tab, parent: parent)
         var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
         let index = childInsertionIndex(parentID: parent.id, in: pane.map { ($0.id, $0.parentTabID) })
@@ -234,7 +245,6 @@ enum TaskStore {
     /// pane's selected tab cannot drift out of step with it. Selecting a tab
     /// focuses its pane.
     static func selectTab(_ tab: TaskTab, in task: WorkTask) {
-        revealInStrip(tab, in: task)
         task.selectedTabID = tab.id
         if tab.kind == .agent {
             task.lastFocusedAgentTabID = tab.id
@@ -262,8 +272,8 @@ enum TaskStore {
 
     // MARK: - Child session groups
 
-    static func grouping(of tabs: [TaskTab]) -> TabStripGrouping {
-        TabStripGrouping(stripEntries(tabs))
+    static func grouping(of tabs: [TaskTab], shown: UUID? = nil) -> TabStripGrouping {
+        TabStripGrouping(stripEntries(tabs), shown: shown)
     }
 
     private static func stripEntries(_ tabs: [TaskTab]) -> [TabStripGrouping.Entry] {
@@ -277,40 +287,18 @@ enum TaskStore {
     }
 
     static func visibleTabs(inPane pane: Int, of task: WorkTask) -> [TaskTab] {
-        let tabs = task.tabs(inPane: pane)
-        let hidden = grouping(of: tabs).hidden
+        let panes = task.panes
+        guard panes.indices.contains(pane) else { return [] }
+        let tabs = panes[pane]
+        let shownIDs = task.paneTabIDs(in: panes)
+        let shown = shownIDs.indices.contains(pane) ? shownIDs[pane] : nil
+        let hidden = grouping(of: tabs, shown: shown).hidden
         return tabs.filter { !hidden.contains($0.id) }
     }
 
-    /// Collapsing never leaves a pane showing a tab whose chip it hides: the
-    /// pane shows the parent instead.
-    static func setChildrenCollapsed(_ collapsed: Bool, of tab: TaskTab, in task: WorkTask) {
+    static func setChildrenCollapsed(_ collapsed: Bool, of tab: TaskTab) {
         guard tab.childrenCollapsed != collapsed else { return }
         tab.childrenCollapsed = collapsed
-        guard collapsed else { return }
-        let panes = task.panes
-        let pane = tab.paneIndex
-        let shownIDs = task.paneTabIDs(in: panes)
-        guard panes.indices.contains(pane), shownIDs.indices.contains(pane) else { return }
-        let shown = shownIDs[pane]
-        guard grouping(of: panes[pane]).shownAfterCollapsing(tab.id, shown: shown) != nil else { return }
-        if shown == task.selectedTabID {
-            selectTab(tab, in: task)
-        } else {
-            var remembered = shownIDs.map(Optional.some)
-            remembered[pane] = tab.id
-            task.paneSelectedTabIDs = remembered
-        }
-    }
-
-    /// Expands every collapsed group hiding `tab`'s chip.
-    private static func revealInStrip(_ tab: TaskTab, in task: WorkTask) {
-        guard tab.isChildSession else { return }
-        let tabs = task.tabs(inPane: tab.paneIndex)
-        let parents = Set(grouping(of: tabs).collapsedParentsHiding(tab.id))
-        for parent in tabs where parents.contains(parent.id) {
-            parent.childrenCollapsed = false
-        }
     }
 
     // MARK: - Split
@@ -408,6 +396,27 @@ enum TaskStore {
             tab = addTab(to: task, kind: kind, pane: pane, in: context)
         }
         if let previous { selectTab(previous, in: task) }
+        return tab
+    }
+
+    /// Selects the task's review tab for `target`, or adds one right after
+    /// the selected tab, in its pane, and selects that.
+    @discardableResult
+    static func openReviewTab(for target: ReviewTarget, in task: WorkTask, context: ModelContext) -> TaskTab {
+        if let existing = task.orderedLiveTabs.first(where: { $0.kind == .review && $0.reviewTarget == target }) {
+            selectTab(existing, in: task)
+            return existing
+        }
+        let previous = focusedTab(of: task)
+        let tab = addTab(to: task, kind: .review, pane: previous?.paneIndex, selecting: false, in: context)
+        tab.reviewTarget = target
+        if let previous {
+            var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
+            let index = pane.firstIndex { $0.id == previous.id }.map { $0 + 1 } ?? pane.count
+            pane.insert(tab, at: index)
+            reindex(pane)
+        }
+        selectTab(tab, in: task)
         return tab
     }
 

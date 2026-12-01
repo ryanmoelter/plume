@@ -6,6 +6,11 @@ import Foundation
 /// collapsing the row to a single joined line later is a different join of the
 /// same array.
 enum TaskRowDetails {
+    static func titleProvider(in nestedAgentTabs: [(item: TaskTab, depth: Int)]) -> AgentProviderKind? {
+        let providers = Set(nestedAgentTabs.lazy.filter { $0.depth == 0 }.map(\.item.provider))
+        return providers.count == 1 ? providers.first : nil
+    }
+
     /// One line, either words or the pull request chip's own drawing.
     enum Line: Equatable {
         case text(String)
@@ -28,7 +33,7 @@ enum TaskRowDetails {
         /// not answered yet.
         case pinnedPullRequest(PullRequestReference, detail: LinkedPullRequestStore.Detail?)
         /// How many pinned pull requests the cap left out.
-        case pinnedPullRequestOverflow(Int)
+        case pinnedPullRequestOverflow(Int, forge: ForgeKind? = .github)
         /// An agent tab's subagents and background tasks, inside its group.
         case activity(tabID: UUID)
     }
@@ -60,6 +65,7 @@ enum TaskRowDetails {
     struct AgentHeader: Equatable {
         var tabID: UUID
         var title: String
+        var provider: AgentProviderKind?
         /// The title, numbered when another agent of the task shares it, so a
         /// driver can tell the headers apart.
         var label: String
@@ -85,6 +91,7 @@ enum TaskRowDetails {
             tabID: UUID,
             title: String,
             label: String? = nil,
+            provider: AgentProviderKind? = nil,
             status: TaskStatus,
             isUnread: Bool = false,
             depth: Int = 0,
@@ -97,6 +104,7 @@ enum TaskRowDetails {
             self.tabID = tabID
             self.title = title
             self.label = label ?? title
+            self.provider = provider
             self.status = status
             self.isUnread = isUnread
             self.depth = depth
@@ -479,7 +487,10 @@ enum TaskRowDetails {
             ranked,
             cap: cap,
             line: { .pinnedPullRequest($0, detail: details($0)) },
-            overflow: Line.pinnedPullRequestOverflow
+            overflow: { count in
+                let forges = Set(ranked.suffix(count).map(\.forge))
+                return .pinnedPullRequestOverflow(count, forge: forges.count == 1 ? forges.first : nil)
+            }
         )
     }
 
@@ -602,7 +613,7 @@ enum TaskRowDetails {
             case .linearIssue(let identifier, _):
                 return "linear \(identifier)"
             case .pinnedPullRequest(let reference, _):
-                return "pinned \(reference.owner)/\(reference.repo)#\(reference.number)"
+                return "pinned \(reference.id)"
             case .pullRequest(_, .pullRequest(let pullRequest)):
                 return "pullRequest \(pullRequest.url ?? "#\(pullRequest.number)")"
             case .text: kind = "text"
@@ -667,11 +678,11 @@ enum TaskRowDetails {
     }
 
     /// The control-server label for a directory line: the text it shows.
-    static func controlLabel(_ line: Line) -> String? {
+    static func controlLabel(_ line: Line, forge: ForgeKind? = nil) -> String? {
         switch line {
         case .project(let name): name
         case .branch(let branch, _, _): branch
-        case .pullRequest(_, let state): PullRequestChipContent.accessibilityText(for: state)
+        case .pullRequest(_, let state): PullRequestChipContent.accessibilityText(for: state, forge: forge)
         default: nil
         }
     }
@@ -683,7 +694,7 @@ enum TaskRowDetails {
         switch line {
         case .branch(_, let isWorktree, let companion):
             parts.append(isWorktree ? "worktree" : nil)
-            parts.append(companion.flatMap(PullRequestChipContent.accessibilityText(for:)))
+            parts.append(companion.flatMap { PullRequestChipContent.accessibilityText(for: $0, forge: ForgeKind.none) })
         case .pullRequest(let directory, _):
             parts.append(directory.map { "directory: \($0)" })
         default:
@@ -693,19 +704,31 @@ enum TaskRowDetails {
         return value.isEmpty ? nil : value
     }
 
-    static func accessibilityText(_ line: Line) -> String? {
+    private static func pinnedRequestAccessibilityText(
+        _ reference: PullRequestReference,
+        detail: LinkedPullRequestStore.Detail?
+    ) -> String {
+        let kind = reference.forge == .gitlab ? "Merge request" : "Pull request"
+        let label = "\(kind) \(reference.number)"
+        if case .pullRequest(let pull) = detail { return "\(label), \(pull.title)" }
+        return label
+    }
+
+    static func accessibilityText(_ line: Line, forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> String? {
         switch line {
         case .text(let text): text
         case .agentHeader(let header):
             // The row's own label names the starter of a header it stands for.
-            header.standsForTask ? nil : ([header.title] + (header.starter.map { [$0.accessibilityText] } ?? []) + [header.statusText])
+            header.standsForTask ? nil : ([header.provider?.displayName, header.title, header.starter?.accessibilityText, header.statusText])
+                .compactMap { $0 }
                 .joined(separator: ", ")
         case .project(let name): name
         case .branch(let branch, let isWorktree, let companion):
             [isWorktree ? "worktree" : nil, branch,
-             companion.flatMap(PullRequestChipContent.accessibilityText(for:))]
+             companion.flatMap { PullRequestChipContent.accessibilityText(for: $0, forge: ForgeKind.none) }]
                 .compactMap { $0 }.joined(separator: " ")
-        case .pullRequest(_, let state): PullRequestChipContent.accessibilityText(for: state)
+        case .pullRequest(let directory, let state):
+            PullRequestChipContent.accessibilityText(for: state, forge: forgeForDirectory(directory))
         case .linearIssue(let identifier, let state):
             if let issue = state?.issue {
                 "Linear \(identifier), \(issue.stateName), \(issue.title)"
@@ -716,12 +739,9 @@ enum TaskRowDetails {
             }
         case .linearOverflow(let count): "\(count) more Linear issues"
         case .pinnedPullRequest(let reference, let detail):
-            if case .pullRequest(let pull) = detail {
-                "Pull request \(reference.number), \(pull.title)"
-            } else {
-                "Pull request \(reference.number)"
-            }
-        case .pinnedPullRequestOverflow(let count): "\(count) more pull requests"
+            pinnedRequestAccessibilityText(reference, detail: detail)
+        case .pinnedPullRequestOverflow(let count, let forge):
+            "\(count) more \(forge?.requestNoun ?? "request")\(count == 1 ? "" : "s")"
         // The row's label speaks for every tab's activity at once.
         case .activity: nil
         }

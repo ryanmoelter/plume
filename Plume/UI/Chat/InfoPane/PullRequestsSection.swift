@@ -6,7 +6,6 @@ import SwiftUI
 struct InfoPanePullRequestActions {
     let pin: (PullRequestReference) -> Void
     let unpin: (PullRequestReference) -> Void
-    /// False when the text is not a pull request URL or `owner/repo#123`.
     let pinInput: (String) -> Bool
 
     static let none = InfoPanePullRequestActions(pin: { _ in }, unpin: { _ in }, pinInput: { _ in false })
@@ -35,6 +34,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     let placeholderTitle: String
 
     var title: String { summary?.title ?? placeholderTitle }
+    var numberLabel: String { (forge ?? .github).requestNumberLabel(number) }
 
     /// The branch's own first, then pinned, then mentioned.
     static func items(
@@ -51,7 +51,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                 url: branch.url,
                 reference: nil,
                 forge: branch.forge,
-                placeholderTitle: "#\(summary.number)"
+                placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number)
             ))
         }
         for role in [Role.pinned, .mentioned] {
@@ -66,7 +66,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                     summary: summary,
                     url: URL(string: reference.url),
                     reference: reference,
-                    forge: .github,
+                    forge: reference.forge,
                     placeholderTitle: "\(reference.owner)/\(reference.repo)"
                 ))
             }
@@ -131,6 +131,7 @@ struct PullRequestsSection: View, ThemedView {
     @Environment(\.theme) var theme
 
     let items: [InfoPanePullRequestItem]
+    var branchForge: ForgeKind? = nil
     let actions: InfoPanePullRequestActions
     @Binding var showsPinned: Bool
     @Binding var showsEdited: Bool
@@ -143,7 +144,18 @@ struct PullRequestsSection: View, ThemedView {
     /// The item whose check list popover is showing.
     @State private var checksPopoverItemID: String?
 
-    private static let title = "Pull Requests"
+    private var sectionForge: ForgeKind? {
+        let forges = Set(items.compactMap(\.forge))
+        return forges.isEmpty ? branchForge : forges.count == 1 ? forges.first : nil
+    }
+
+    private var sectionTitle: String {
+        switch sectionForge {
+        case .github: "Pull requests"
+        case .gitlab: "Merge requests"
+        default: "Pull/Merge requests"
+        }
+    }
 
     private var linkedReferences: [PullRequestReference] { items.compactMap(\.reference) }
 
@@ -259,8 +271,8 @@ struct PullRequestsSection: View, ThemedView {
 
     private func header(count: Int?, isExpanded: Bool, action: @escaping () -> Void) -> some View {
         InfoPaneSectionHeader(
-            title: Self.title,
-            icon: .gitHub,
+            title: sectionTitle,
+            icon: sectionForge.flatMap(\.markImageName).map(InfoPaneSectionIcon.brand) ?? .symbol("arrow.triangle.pull"),
             count: count,
             isExpanded: isExpanded,
             accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsToggle,
@@ -279,7 +291,7 @@ struct PullRequestsSection: View, ThemedView {
         .buttonStyle(.plain)
         .foregroundStyle(colors.selection)
         .plumeHover { isHoveringAdd = $0 }
-        .help("Pin a pull request to this conversation")
+        .help("Pin a pull or merge request")
         .plumeID(AccessibilityID.infoPaneLinkedPullRequestAddButton)
         .padding(-OverlaidControlWash.inset)
     }
@@ -293,6 +305,7 @@ struct PullRequestsSection: View, ThemedView {
 private struct PullRequestRow: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.chatLinkDirectory) private var linkDirectory
+    @Environment(\.openSettings) private var openSettings
 
     let item: InfoPanePullRequestItem
     /// A row with no header above it, which names its forge in the icon
@@ -305,7 +318,7 @@ private struct PullRequestRow: View, ThemedView {
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
 
-    private var label: String { "#\(item.number)" }
+    private var label: String { item.numberLabel }
 
     private var menuIsPrimary: Bool { item.role == .mentioned }
 
@@ -396,6 +409,22 @@ private struct PullRequestRow: View, ThemedView {
         if let url = item.url { ChatLinkOpener.open(.web(url), directory: linkDirectory) }
     }
 
+    /// The branch's own row carries no reference, only a URL.
+    private var plumeReference: PullRequestReference? {
+        guard item.forge != .gitlab else { return nil }
+        if let reference = item.reference { return reference.forge == .github ? reference : nil }
+        return item.url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
+    }
+
+    private func openInBrowser() {
+        if let url = item.url { ChatLinkOpener.open(.web(url), directory: linkDirectory, allowsPlume: false) }
+    }
+
+    private func openProjectsSettings() {
+        UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
+        openSettings()
+    }
+
     private var actionsMenu: some View {
         Menu { menuItems } label: {
             // On the title's line when it stands in for the open mark.
@@ -409,7 +438,7 @@ private struct PullRequestRow: View, ThemedView {
         .plumeHover { isHoveringMenu = $0 }
         .padding(-OverlaidControlWash.inset)
         .padding(menuIsPrimary ? .top : .bottom, InfoPaneLayout.rowVerticalPadding)
-        .help("Pull request actions")
+        .help("\((item.forge ?? .github).requestNoun.capitalized) Actions")
         .plumeID(AccessibilityID.infoPaneLinkedPullRequestRowMenu, label: label)
         .background { RowMenuItemRegistrations(entries: menuEntries, label: label) }
     }
@@ -434,8 +463,16 @@ private struct PullRequestRow: View, ThemedView {
             })
             entries.append(.divider)
         }
-        entries.append(.action("Open on \(forgeName)", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: hasURL, perform: open))
+        if let reference = plumeReference, AppSettings.shared.labsReviewEnabled {
+            entries.append(.action("Open in Plume", AccessibilityID.infoPaneLinkedPullRequestOpenInPlumeButton, isEnabled: PullRequestOpening.shared.isAvailable) {
+                PullRequestOpening.shared.open(reference)
+            })
+        }
+        entries.append(.action("Open on \(forgeName)", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: hasURL, perform: openInBrowser))
         entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: hasURL, perform: copyURL))
+        if plumeReference != nil, AppSettings.shared.labsReviewEnabled {
+            entries.append(.action("Always Open PRs In…", AccessibilityID.infoPaneLinkedPullRequestAlwaysOpenInButton, isEnabled: true, perform: openProjectsSettings))
+        }
         if item.role != .mentioned {
             entries.append(.divider)
             entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {
@@ -444,7 +481,7 @@ private struct PullRequestRow: View, ThemedView {
         }
         if let pinAnother {
             entries.append(.divider)
-            entries.append(.action("Pin Another Pull Request…", AccessibilityID.infoPaneLinkedPullRequestPinAnotherButton, isEnabled: true) {
+            entries.append(.action("Pin Another Request…", AccessibilityID.infoPaneLinkedPullRequestPinAnotherButton, isEnabled: true) {
                 // After the menu closes, so the popover has an anchor to present from.
                 Task { @MainActor in pinAnother() }
             })
@@ -462,7 +499,7 @@ private struct PullRequestChecksRow: View, ThemedView {
     let summary: PullRequestSummary
     @Binding var showsPopover: Bool
 
-    private var label: String { "#\(item.number)" }
+    private var label: String { item.numberLabel }
 
     var body: some View {
         let entries = CheckListContent.entries(summary.checkContexts, ignored: summary.ignoredChecks)
@@ -580,7 +617,7 @@ private struct PinPullRequestPopover: View, ThemedView {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                TextField("Pull request URL or owner/repo#123", text: $text)
+                TextField("Pull or merge request URL", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldFocused)
                     .onSubmit(pin)
@@ -592,7 +629,7 @@ private struct PinPullRequestPopover: View, ThemedView {
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             if showsError {
-                Text("Not a GitHub pull request")
+                Text("Enter a request URL, owner/repo#123, or group/project!123.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

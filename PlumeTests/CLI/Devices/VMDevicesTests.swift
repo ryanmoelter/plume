@@ -66,7 +66,10 @@ struct VMDevicesTests {
 
         func callAsFunction(_ arguments: [String], environment: [String: String] = VMDevicesTests.environment) -> (code: Int32, console: BufferConsole) {
             let console = BufferConsole()
-            let code = Devices.main(arguments, environment: environment, console: console, devices: env, store: store, app: app)
+            let code = Devices.main(
+                arguments, environment: environment, console: console, devices: env, store: store, app: app,
+                simulators: FakeSimulatorEnvironment(available: false), limits: DeviceLimits()
+            )
             return (code, console)
         }
 
@@ -192,7 +195,7 @@ struct VMDevicesTests {
         }
         let (code, console) = run(["claim", "--kind=vm"])
         #expect(code == 3)
-        #expect(console.stderr.contains("\nplume devices: VM pool full (2 of 2 slots in use); current VM leases:\n"))
+        #expect(console.stderr.contains("\nplume devices: VM cap reached or no VM slot is free; current VM leases:\n"))
     }
 
     @Test func anAppThatStopsAnsweringFailsTheClaim() throws {

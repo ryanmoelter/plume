@@ -262,6 +262,12 @@ struct WorkflowRun: Identifiable, Equatable {
 
     nonisolated var isFinished: Bool { status != .working }
 
+    /// The phase still running, or the run's last phase once every agent has
+    /// finished. Nil for a run with no phases yet.
+    nonisolated var currentPhase: Phase? {
+        phases.first { phase in phase.agents.contains { !Self.isSettled($0.status) } } ?? phases.last
+    }
+
     /// Phases in `order` first, then any others in the order their first agent
     /// appears. Phases with no agents are left out, and a title given twice
     /// counts once.

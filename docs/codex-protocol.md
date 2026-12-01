@@ -106,8 +106,8 @@ Plume registers `plume_presence` in `thread/start.dynamicTools`. It accepts
 an empty object and returns the same `awake`, `asleep`, or `locked` text as
 `plume presence`, using the same CoreGraphics reader.
 
-Plume also registers `plume_start_session`, `plume_dismiss_task` and
-`plume_send_message` for Codex parents. Codex children register only
+Plume also registers `plume_start_session`, `plume_dismiss_task`,
+`plume_send_message` and `plume_close_session` for Codex parents. Codex children register only
 `plume_send_message` from this set and can address their own parent. See [Child sessions](child-sessions.md)
 for launch settings, approvals, cards and reports.
 
@@ -160,6 +160,9 @@ not appear in the root chat.
 stable key and `agentPath` identifies the agent in the tree. Older and current
 CLI runs can also expose `collabAgentToolCall`; its `receiverThreadIds`,
 `prompt`, `model` and `agentsStates` provide discovery and lifecycle fallback.
+A reference can target the root thread, such as when a child messages its
+parent. The item stays in the source thread's transcript, and discovery
+excludes the root thread ID.
 Recovery scans the parent's paginated item history for both forms, reads child
 metadata with `thread/read` and `includeTurns: false`, then loads the child via
 paginated `thread/items/list`. It must never use `thread/resume`, which would
@@ -232,8 +235,10 @@ static options.
 
 The composer discovers enabled skills with `skills/list` for its working
 directory, including before a conversation starts. `$` completion inserts
-native `$name` references. Sending a discovered reference
-includes both the text and an explicit `{type: "skill", name, path}` input;
+native `$name` references. Exact, whitespace-delimited references from the
+working directory’s catalog use the composer accent anywhere in the draft.
+Sending a discovered reference includes both the text and an explicit
+`{type: "skill", name, path}` input;
 paths come from discovery, never from arbitrary draft text. `skills/changed`
 refreshes the catalog. Claude's slash commands retain their existing behavior.
 

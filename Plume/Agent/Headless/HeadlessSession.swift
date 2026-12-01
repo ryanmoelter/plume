@@ -278,6 +278,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private(set) var queue: [QueuedMessage] = []
 
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
 
     /// Messages written into the running turn that the CLI has not put in
     /// front of the model yet. It does that at the turn's next API request,
@@ -685,6 +686,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
+        withdrawnQueuedMessages.append(removed.display)
         returnToHost(removed.parts.hosts)
         return removed.parts.userBlocks
     }

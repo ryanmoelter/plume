@@ -161,6 +161,120 @@ struct VMManagerTests {
         await #expect(throws: VMManager.Failure.poolFull) { try await manager.claim(owner: .label("c"), worktree: nil, branch: nil) }
     }
 
+    @Test func vmCapRefusesEvenWithAnUnusedSlot() async throws {
+        manager.maxVMs = { 1 }
+        _ = try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
+        await #expect(throws: VMManager.Failure.poolFull) {
+            try await manager.claim(owner: .label("b"), worktree: nil, branch: nil)
+        }
+        #expect(manager.slot(2)?.lease == nil)
+        #expect(!backend.calls.contains { $0.hasPrefix("start 2") })
+    }
+
+    @Test func vmCapStopsAnUnleasedRunningVMBeforeClaiming() async throws {
+        manager.maxVMs = { 1 }
+        try await stopFailsAfterRelease()
+        backend.stopFails = []
+        _ = try await manager.claim(owner: .label("b"), worktree: nil, branch: nil, preferred: 2)
+        await settle { state(2) == .ready }
+        #expect(state(1) == .idle)
+        #expect(manager.runningCount == 1)
+        let stop = try #require(backend.calls.lastIndex(of: "stop 1"))
+        let start = try #require(backend.calls.firstIndex(of: "start 2 -"))
+        #expect(stop < start)
+    }
+
+    @Test func aVMThatCannotBeReclaimedStillBlocksTheCap() async throws {
+        manager.maxVMs = { 1 }
+        try await stopFailsAfterRelease()
+        await #expect(throws: VMManager.Failure.poolFull) {
+            try await manager.claim(owner: .label("b"), worktree: nil, branch: nil, preferred: 2)
+        }
+        #expect(manager.info(1).stillRunning == true)
+        #expect(manager.slot(2)?.lease == nil)
+    }
+
+    @Test func totalAdmissionRunsAfterReclaimingAFreeVM() async throws {
+        try await stopFailsAfterRelease()
+        backend.stopFails = []
+        var counted: [VMLeaseInfo] = []
+        manager.admitAcrossKinds = { _, _, slots in counted = slots }
+        _ = try await manager.claim(owner: .label("b"), worktree: nil, branch: nil, preferred: 2)
+        #expect(counted.first { $0.key == "vm:1" }?.state == .idle)
+        #expect(counted.first { $0.key == "vm:1" }?.stillRunning != true)
+        #expect(backend.stopped == [1])
+    }
+
+    @Test func totalCapRefusalNamesTheTotalAndStartsNothing() async throws {
+        let refusal = BootCapReached(.totalCap(1), booted: [BootedDevice(kind: .emulator, id: "Phone", inUse: true, bootedByPlume: false)])
+        manager.admitAcrossKinds = { _, _, _ in throw refusal }
+        await #expect(throws: VMManager.Failure.capReached(refusal.localizedDescription)) {
+            try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
+        }
+        #expect(manager.slots.allSatisfy { $0.lease == nil })
+        #expect(backend.calls.isEmpty)
+    }
+
+    @Test func evictionNeverStopsALeasedVM() async throws {
+        _ = try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
+        await #expect(throws: VMManager.Failure.slotTaken("vm:1")) { try await manager.evictIdle("vm:1") }
+        #expect(backend.stopped.isEmpty)
+    }
+
+    @Test func bootTrackingLivesUntilTheVMStops() async throws {
+        var admitted: [(String, UUID)] = []
+        var released: [(String, UUID)] = []
+        manager.admitAcrossKinds = { key, claim, _ in admitted.append((key, claim)) }
+        manager.releaseBoot = { key, claim in released.append((key, claim)) }
+        _ = try await manager.claim(owner: .label("a"), worktree: nil, branch: nil)
+        await settle { state(1) == .ready }
+        #expect(admitted.count == 1)
+        #expect(released.isEmpty)
+        backend.holdStop = true
+        try manager.release("vm:1", owner: .label("a"), force: false)
+        await settle { backend.isStopHeld(1) }
+        #expect(released.isEmpty)
+        backend.finishStop(1)
+        await settle { state(1) == .idle }
+        #expect(released.count == 1)
+        #expect(released.first?.0 == admitted.first?.0)
+        #expect(released.first?.1 == admitted.first?.1)
+    }
+
+    @Test func concurrentClaimsCannotPassTheSameVMCap() async throws {
+        manager.maxVMs = { 1 }
+        var pending: CheckedContinuation<Void, Never>?
+        manager.admitAcrossKinds = { _, _, _ in
+            await withCheckedContinuation { pending = $0 }
+        }
+        let first = Task { try await manager.claim(owner: .label("a"), worktree: nil, branch: nil) }
+        await settle { pending != nil }
+        let second = Task { try await manager.claim(owner: .label("b"), worktree: nil, branch: nil) }
+        pending?.resume()
+        _ = try await first.value
+        await #expect(throws: VMManager.Failure.poolFull) { try await second.value }
+        #expect(manager.slots.filter { $0.lease != nil }.count == 1)
+    }
+
+    @Test func closingTheOwnerDuringAdmissionReleasesTheBootRecord() async throws {
+        let tabID = UUID()
+        var pending: CheckedContinuation<Void, Never>?
+        var released: [String] = []
+        manager.admitAcrossKinds = { _, _, _ in
+            await withCheckedContinuation { pending = $0 }
+        }
+        manager.releaseBoot = { key, _ in released.append(key) }
+        let claim = Task {
+            try await manager.claim(owner: .tab(id: tabID, app: "/app/cli.sock"), worktree: nil, branch: nil)
+        }
+        await settle { pending != nil }
+        manager.tabForgotten(tabID)
+        pending?.resume()
+        await #expect(throws: VMManager.Failure.ownerClosed) { try await claim.value }
+        #expect(released == ["vm:1"])
+        #expect(backend.calls.isEmpty)
+    }
+
     @Test func labsOffRefusesAClaimWithoutTouchingTheHost() async {
         manager.isEnabled = { false }
         await #expect(throws: VMManager.Failure.labsDisabled) {
@@ -520,7 +634,9 @@ struct VMManagerTests {
 
     @Test func aRetryStopsTheVMAgainBeforeBooting() async throws {
         try await stopFailsAfterRelease()
-        _ = try await manager.claim(owner: .label("b"), worktree: nil, branch: nil, preferred: 1)
+        await #expect(throws: VMManager.Failure.stillRunning("vm:1")) {
+            try await manager.claim(owner: .label("b"), worktree: nil, branch: nil, preferred: 1)
+        }
         await settle { state(1) == .failed && backend.calls.filter { $0 == "stop 1" }.count == 2 }
         #expect(state(1) == .failed)
         #expect(manager.slot(1)?.error?.contains("didn't stop") == true)

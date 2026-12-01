@@ -83,6 +83,18 @@ struct MentionResolverTests {
         #expect(resolver.expandingReferences(in: "see #12", tabID: tab) == "see #12")
     }
 
+    @Test func aMergeRequestResolvesOnlyInItsDirectory() {
+        let resolver = resolver()
+        let url = "https://gitlab.com/team/app/-/merge_requests/12"
+        let resolution = ResolvedMention(target: url, title: "Fix badges", state: .pullRequest(.open, isDraft: false))
+        resolver.remember(resolution, for: .mergeRequest(number: 12), tabID: tab, directory: "/app")
+
+        let text = "@mr:12 and !12, #12, `!12`, [!12](elsewhere)"
+        #expect(resolver.expandingReferences(in: text, tabID: tab, directory: "/other") == text)
+        #expect(resolver.expandingReferences(in: text, tabID: tab, directory: "/app")
+            == "[!12](\(url)) and [!12](\(url)), #12, `!12`, [!12](elsewhere)")
+    }
+
     @Test func aCachedLinearIssueExpandsWithoutBeingAccepted() {
         let issue = MentionFixtures.issue("DROID-7", "Cached")
         let resolver = resolver(linear: ["DROID-7": issue])

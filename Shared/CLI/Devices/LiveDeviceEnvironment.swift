@@ -18,6 +18,7 @@ nonisolated final class LiveDeviceEnvironment: DeviceEnvironment {
     func sleep(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
 
     func now() -> Date { Date() }
+    var hasADB: Bool { sdk?.adbURL != nil }
 
     private func adbURL() throws -> URL {
         guard let adb = sdk?.adbURL else {
@@ -33,14 +34,23 @@ nonisolated final class LiveDeviceEnvironment: DeviceEnvironment {
 
     func adbDevices() throws -> [PhysicalDevice] {
         let adb = try adbURL()
-        guard let output = ChildProcess.capturedOutput(executable: adb.path, arguments: ["devices", "-l"], timeout: Self.adbTimeout) else {
+        let result = try ChildProcess.run(executable: adb.path, arguments: ["devices", "-l"], timeout: .seconds(Self.adbTimeout))
+        guard !result.timedOut, result.status == 0 else {
             throw CLIFailure("`adb devices` failed or timed out")
         }
-        return ADBDeviceList.parseIncludingEmulators(output)
+        return ADBDeviceList.parseIncludingEmulators(result.stdout)
     }
 
     func emulatorAVDs() -> [String: String] {
         let pairs = EmulatorScanner.scanAll().compactMap { emulator in emulator.adbSerial.map { ($0, emulator.avdID) } }
+        return Dictionary(pairs, uniquingKeysWith: { first, _ in first })
+    }
+
+    func emulatorInstanceIDs() -> [String: String] {
+        let pairs = EmulatorScanner.scanAll().compactMap { emulator -> (String, String)? in
+            guard let serial = emulator.adbSerial, let id = EmulatorScanner.instanceID(of: emulator) else { return nil }
+            return (serial, id)
+        }
         return Dictionary(pairs, uniquingKeysWith: { first, _ in first })
     }
 
@@ -74,18 +84,35 @@ nonisolated final class LiveDeviceEnvironment: DeviceEnvironment {
         return DeviceForm.avdForm(configINI: config)
     }
 
-    func boot(avd: String, log: (String) -> Void) throws -> String {
+    func boot(avd: String, log: (String) -> Void, onDiscovered: (String, String) -> Void) throws -> String {
         guard let sdk, let adb = sdk.adbURL else { throw CLIFailure("adb not found; install the Android SDK platform-tools or set ANDROID_HOME") }
         log("booting emulator \(avd)…")
         let logDirectory = URL(fileURLWithPath: CLISocket.releaseApplicationSupport, isDirectory: true).appending(path: "Emulators")
         let launch = try EmulatorLauncher.boot(avdID: avd, sdk: sdk, logDirectory: logDirectory)
         do {
-            let serial = try EmulatorBootWaiter.live(adbURL: adb).wait(avdID: avd, launch: launch)
+            let serial = try EmulatorBootWaiter.live(adbURL: adb).wait(avdID: avd, launch: launch) { emulator in
+                guard let serial = emulator.adbSerial, let started = EmulatorScanner.modificationDate(of: emulator) else { return }
+                onDiscovered(serial, "\(emulator.pid):\(started.timeIntervalSince1970)")
+            }
             log("\(avd) booted on \(serial)")
             return serial
         } catch let failure as EmulatorBootWaiter.Failure {
             throw CLIFailure(failure.message)
         }
+    }
+
+    func shutDownEmulator(serial: String) throws {
+        let adb = try adbURL()
+        let result = try ChildProcess.run(executable: adb.path, arguments: ["-s", serial, "emu", "kill"], timeout: .seconds(Self.adbTimeout))
+        guard !result.timedOut, result.status == 0 else {
+            throw CLIFailure("`adb -s \(serial) emu kill` failed or timed out")
+        }
+        let deadline = now().addingTimeInterval(DevicePool.shutdownTimeout)
+        while now() < deadline {
+            if let devices = try? adbDevices(), !devices.contains(where: { $0.serial == serial }) { return }
+            sleep(1)
+        }
+        throw CLIFailure("\(serial) was still in `adb devices` \(Int(DevicePool.shutdownTimeout))s after `emu kill`")
     }
 
     func ownerInfo() -> DeviceOwnerInfo? {
