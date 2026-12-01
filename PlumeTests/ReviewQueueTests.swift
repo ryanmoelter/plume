@@ -105,6 +105,7 @@ struct ReviewQueueTests {
 
     @Test func aCycleOfBasesStillShowsEveryPullRequest() {
         let rows = ReviewQueue.stacked([pull(1, head: "a", base: "b"), pull(2, head: "b", base: "a")])
+        #expect(rows.count == 1)
         #expect(rows.flatMap { [$0.pullRequest] + $0.stacked }.count == 2)
     }
 
@@ -194,6 +195,18 @@ struct ReviewQueueTests {
         #expect(numbers(queue.requested) == [[1]])
         #expect(numbers(queue.team) == [[9]])
         #expect(pulls[kept]?.map(\.reference.number) == [9])
+    }
+
+    @Test func aFailedRequestedSearchWithNothingToFallBackOnHidesItsTeamResults() {
+        let requested = ReviewQueueSearch(group: .requested, repository: "o/r")
+        let team = ReviewQueueSearch(group: .team, repository: "o/r")
+        let otherTeam = ReviewQueueSearch(group: .team, repository: "o/q")
+        let answer = ReviewQueueAnswer(pulls: [team: [pull(1), pull(2)], otherTeam: [pull(3, repo: "q")]], failed: [requested])
+        let searches = [requested, team, otherTeam]
+        #expect(numbers(answer.queue(searches: searches, previous: [:]).queue.team) == [[3]])
+        let fallback = answer.queue(searches: searches, previous: [requested: [pull(1)]]).queue
+        #expect(numbers(fallback.requested) == [[1]])
+        #expect(Set(numbers(fallback.team)) == [[2], [3]])
     }
 
     @Test func onlyGitHubDotComOriginsAreQueued() {
@@ -315,6 +328,7 @@ struct ReviewQueueStoreTests {
         await fetching(store) { store.refreshIfDue() }
         #expect(store.failureMessage == "boom")
         #expect(store.queue?.requested.count == 1)
+        #expect(store.isStale)
         clock.advance(LinkedPullRequestStore.failureBackoff - 1)
         store.refreshIfDue()
         #expect(!store.isFetching)
@@ -341,6 +355,7 @@ struct ReviewQueueStoreTests {
         await fetching(store) { store.refreshIfDue() }
         #expect(store.queue?.requested.map(\.pullRequest.reference.number) == [1])
         #expect(store.isPartial)
+        #expect(!store.isStale)
         #expect(store.failureMessage == "refused")
     }
 

@@ -39,6 +39,8 @@ final class ReviewQueueStore {
     /// Whether the last answer is missing some searches, whose rows are the
     /// previous answer's.
     private(set) var isPartial = false
+    /// Whether the last fetch failed outright, so `queue` is an older answer.
+    private(set) var isStale = false
     private(set) var isFetching = false
 
     /// Called after each fetch settles, for tests.
@@ -72,8 +74,9 @@ final class ReviewQueueStore {
         repositories.first { $0.nameWithOwner == "\(reference.owner)/\(reference.repo)" }?.root
     }
 
-    /// Resolves `repoPaths` (every task's repositories) and the configured
-    /// projects to GitHub repositories, then fetches if due.
+    /// Resolves `repoPaths` (the repositories of every task that isn't
+    /// archived) and the configured projects to GitHub repositories, then
+    /// fetches if due. An archived task's repositories are left out.
     func track(repoPaths: [String], configuration: ProjectsConfiguration) async {
         let resolved = await resolve(repoPaths, configuration)
         guard !Task.isCancelled else { return }
@@ -93,6 +96,7 @@ final class ReviewQueueStore {
         if askedFor != repositories {
             queue = nil
             isPartial = false
+            isStale = false
             failureMessage = nil
         }
         askedFor = repositories
@@ -113,6 +117,7 @@ final class ReviewQueueStore {
         switch result {
         case .success(let answer):
             failures = 0
+            isStale = false
             let searches = ReviewQueueQuery.searches(repositories: names)
             let (queue, pulls) = answer.queue(searches: searches, previous: lastPulls)
             lastPulls = pulls
@@ -128,6 +133,7 @@ final class ReviewQueueStore {
 
     private func recordFailure(_ message: String) {
         failures += 1
+        isStale = queue != nil
         failureMessage = message
     }
 

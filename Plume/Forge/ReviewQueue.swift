@@ -129,7 +129,8 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
             return Row(pullRequest: pulls[order[0]], stacked: order.dropFirst().map { pulls[$0] })
         }
         for root in roots { rows.append(row(from: root)) }
-        // A cycle of bases has no root; each member left over stands alone.
+        // A cycle of bases has no root, so each cycle folds into one row,
+        // led by its first member.
         for index in pulls.indices where !placed.contains(index) { rows.append(row(from: index)) }
         return rows.enumerated()
             .sorted { ($0.element.updatedAt, -$0.offset) > ($1.element.updatedAt, -$1.offset) }
@@ -165,7 +166,10 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
     }
 
     /// The queue from this answer, with each failed search's pull requests
-    /// taken from `previous` instead.
+    /// taken from `previous` instead. When a repository's `requested` search
+    /// failed with nothing to fall back on, its team results are left out,
+    /// since they hold its direct requests too, which would read as the
+    /// team's.
     func queue(
         searches: [ReviewQueueSearch],
         previous: [ReviewQueueSearch: [ReviewQueue.PullRequest]]
@@ -174,8 +178,14 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
         for search in searches {
             merged[search] = failed.contains(search) ? previous[search] ?? [] : pulls[search] ?? []
         }
+        func hidesTeam(_ repository: String) -> Bool {
+            let requested = ReviewQueueSearch(group: .requested, repository: repository)
+            return failed.contains(requested) && previous[requested] == nil
+        }
         func group(_ group: ReviewQueue.Group) -> [ReviewQueue.PullRequest] {
-            searches.filter { $0.group == group }.flatMap { merged[$0] ?? [] }
+            searches
+                .filter { $0.group == group && !(group == .team && hidesTeam($0.repository)) }
+                .flatMap { merged[$0] ?? [] }
         }
         let queue = ReviewQueue.sectioned(
             requested: group(.requested),
