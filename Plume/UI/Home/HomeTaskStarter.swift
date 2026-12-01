@@ -3,8 +3,8 @@ import SwiftData
 
 /// Turns a `HomeTaskPlan` into a task with a running agent: a
 /// `TaskStore.createTask` task, given its workspace and the Home composer's
-/// launch choices, then launched with the plan's message the way a never-started tab
-/// sends its first one.
+/// launch choices, then launched with the plan's message the way a
+/// never-started tab sends its first one.
 @MainActor
 enum HomeTaskStarter {
     static func start(

@@ -136,6 +136,7 @@ final class HomeComposerModel {
 
     func chooseSubfolder(_ subfolder: String?) {
         guard offersSubfolders else { return }
+        pendingCheckoutDirectory = nil
         destination.subfolder = subfolder.flatMap { $0.isEmpty ? nil : $0 }
     }
 

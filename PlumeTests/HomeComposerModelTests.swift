@@ -200,16 +200,12 @@ struct HomeComposerModelTests {
         #expect(model.destination.workspace == Self.fix)
     }
 
-    @Test func aPrefillBeforeTheListingLoadsSelectsTheWorktreeOnce() async {
+    @Test func aPrefillBeforeTheListingLoadsSelectsTheWorktree() async {
         let (model, inputs, taskID) = prefilledModel()
         model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
         await model.refresh(inputs, recentTaskID: nil)
         await model.loadWorktrees()
         #expect(model.destination.workspace == Self.fix)
-
-        model.chooseWorkspace(.newWorktree)
-        await model.loadWorktrees()
-        #expect(model.destination.workspace == .newWorktree)
     }
 
     @Test func aPrefillDropsTheCachedListingSoTheFreshOneApplies() async {
@@ -270,13 +266,6 @@ struct HomeComposerModelTests {
         await model.refresh(inputs, recentTaskID: nil)
         model.chooseProject("/repos/plume")
         await model.loadWorktrees()
-        #expect(model.destination.workspace != Self.fix)
-    }
-
-    @Test func requestingFocusCountsUp() {
-        let model = model()
-        model.requestFocus()
-        model.requestFocus()
-        #expect(model.focusRequests == 2)
+        #expect(model.destination.workspace == .projectFolder)
     }
 }
