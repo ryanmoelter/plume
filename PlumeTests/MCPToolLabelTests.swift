@@ -63,6 +63,11 @@ struct MCPToolLabelTests {
         #expect(label.title == "Linear · List teams")
     }
 
+    @Test func connectorNameCollapsesUnderscoreRuns() throws {
+        let label = try #require(MCPToolLabel(toolName: "mcp__claude_ai_Foo_beta__some__tool", serverName: "claude.ai Foo (beta)"))
+        #expect(label.title == "Foo (beta) · Some tool")
+    }
+
     @Test func mismatchedServerNameTakesTheLastSegment() throws {
         let label = try #require(MCPToolLabel(toolName: "mcp__a__b__tool_x", serverName: "other"))
         #expect(label.tool == "Tool x")

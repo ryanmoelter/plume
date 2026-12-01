@@ -33,9 +33,20 @@ nonisolated struct MCPToolLabel: Equatable {
         tool = Self.toolName(rawTool)
     }
 
-    /// The CLI replaces every character outside `[a-zA-Z0-9_-]` with `_`.
+    /// The CLI replaces every character outside `[a-zA-Z0-9_-]` with `_`. For
+    /// a `claude.ai ` connector it also collapses runs of `_` and trims a
+    /// leading or trailing `_`.
     private static func normalized(_ serverName: String) -> String {
-        String(serverName.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") ? $0 : "_" })
+        var result = String(serverName.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") ? $0 : "_" })
+        guard serverName.hasPrefix("claude.ai ") else { return result }
+        var collapsed = ""
+        for character in result where !(character == "_" && collapsed.last == "_") {
+            collapsed.append(character)
+        }
+        result = collapsed
+        if result.hasPrefix("_") { result.removeFirst() }
+        if result.hasSuffix("_") { result.removeLast() }
+        return result
     }
 
     private static func stripConnectorPrefix(_ serverName: String) -> String {
