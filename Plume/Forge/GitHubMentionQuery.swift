@@ -5,9 +5,9 @@ nonisolated enum GitHubMentionQuery {
     static let listSize = 50
     static let searchSize = 10
 
-    private static let fields = "number title url state isDraft updatedAt"
+    static let fields = "number title url state isDraft updatedAt"
     /// What a linked pull request's row draws beyond a mention's fields.
-    private static let statusFields = "reviewDecision "
+    static let statusFields = "reviewDecision "
         + "reviewRequests(first: 1) { totalCount } latestReviews(first: 1) { totalCount } "
         + "commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) "
         + "{ nodes { __typename ... on StatusContext { context state createdAt targetUrl } "
@@ -105,7 +105,7 @@ nonisolated enum GitHubMentionQuery {
 
     /// A search's non-PR results decode as empty objects, so every field is
     /// optional.
-    private struct Node: Decodable {
+    struct Node: Decodable {
         let number: Int?
         let title: String?
         let url: String?
