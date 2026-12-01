@@ -1383,7 +1383,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         pendingPermissions.append(PendingPermission(
             id: request.requestID,
             toolName: name,
-            displayName: request.displayName ?? name,
+            displayName: MCPToolLabel(toolName: name)?.title ?? request.displayName ?? name,
             input: request.input,
             description: request.description,
             decisionReason: request.decisionReason,
