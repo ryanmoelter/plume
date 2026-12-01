@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.21.0-beta.3 (46)
+
+### New
+
+- Support GitLab merge requests, through `glab` (like GitHub pull requests)
+  - See a merge request's status in the sidebar, Home, pins and chat links
+  - Mention your merge requests with `!` (alongside the usual `@`) in the composer
+  - Set up `glab` in Settings > Integrations > Code Hosting
+- Labs: Review GitHub pull requests in a Plume tab
+  - Be warned, this is a little rough right now
+  - Turn on in Settings > Labs
+  - Read the description, reviews, and checks in Overview
+  - Comment on lines, reply to and resolve threads, and submit a review
+  - Show a diff side by side, and expand the hidden lines around a change
+  - Edit labels, reviewers and assignees, and merge, close or reopen the PR
+- Better child sessions
+  - Collapse a parent's child tabs behind a chevron
+  - Hear from a child when it sends a note, instead of waiting for all children to finish
+  - Let a parent message a child mid-turn
+  - Let a parent close a child it started
+- Show Workflow runs in their own info pane section
+- Let agents lease iOS Simulators with `plume devices claim --kind=simulator`
+- Cap number of device instances for agents
+  - Cap how many simulators, emulators, and VMs run at once, and how many in total, in Settings > Integrations > Devices
+  - Shut down an idle device Plume booted at the number cap or after 5 idle minutes
+    - Devices you started yourself are never stopped
+- Show each chat's Claude or Codex icon when a task mixes the two
+- Misc fixes
+  - Stop listing a Codex chat's own thread as a working subagent
+  - Collapse long messages between agents even more (~3 lines showing)
+  - Don't show "Searching..." over autocomplete suggestions with `@`, `#`, `!`, etc.
+  - Show a message Plume sends an agent mid-turn as an event, not as your text
+  - Highlight every `$skill` in the Codex composer
+
+### Recently
+
+- Show messages between agents as bubbles
+- Show Workflow runs in the chat
+- Drafts
+- Labs: Run macOS VMs, from a device tab
+- Better Codex support
+
 ## 0.21.0-beta.2 (45)
 
 ### New
