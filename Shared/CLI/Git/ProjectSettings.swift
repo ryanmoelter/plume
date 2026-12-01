@@ -69,10 +69,17 @@ nonisolated struct ProjectSettings: Codable, Equatable, Sendable {
 nonisolated struct ProjectsConfiguration: Codable, Equatable, Sendable {
     var defaults: ProjectSettings
     var repositories: [String: ProjectSettings]
+    /// Nil means `.auto`.
+    var reviewQueueOwnerPrefix: OwnerPrefixMode?
 
-    init(defaults: ProjectSettings = ProjectSettings(), repositories: [String: ProjectSettings] = [:]) {
+    init(
+        defaults: ProjectSettings = ProjectSettings(),
+        repositories: [String: ProjectSettings] = [:],
+        reviewQueueOwnerPrefix: OwnerPrefixMode? = nil
+    ) {
         self.defaults = defaults
         self.repositories = repositories
+        self.reviewQueueOwnerPrefix = reviewQueueOwnerPrefix
     }
 
     /// The UserDefaults key, in the app's domain, holding this as JSON.
@@ -136,5 +143,31 @@ nonisolated struct UserDefaultsProjectSettingsSource: ProjectSettingsSource {
             stored: defaults?.string(forKey: NerdFontMode.userDefaultsKey),
             legacyDefault: load().defaults.nerdFont
         )
+    }
+}
+
+/// Whether a repository's name shows its owner, as in `owner/repo`.
+nonisolated enum OwnerPrefixMode: String, Codable, CaseIterable, Sendable {
+    /// Only while two of the names share a repository name under different
+    /// owners.
+    case auto
+    case always
+    case never
+
+    /// GitHub names are case-insensitive, so `a/App` and `b/app` clash, and
+    /// `A/app` and `a/app` are one repository.
+    func showsOwner(amongNamesWithOwner names: [String]) -> Bool {
+        switch self {
+        case .always: return true
+        case .never: return false
+        case .auto:
+            var owners: [String: Set<String>] = [:]
+            for name in names {
+                let parts = name.lowercased().split(separator: "/", maxSplits: 1)
+                guard parts.count == 2 else { continue }
+                owners[String(parts[1]), default: []].insert(String(parts[0]))
+            }
+            return owners.values.contains { $0.count > 1 }
+        }
     }
 }

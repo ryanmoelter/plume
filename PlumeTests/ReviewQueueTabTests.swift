@@ -47,3 +47,30 @@ struct ReviewQueueTabTests {
         #expect(fetched.displayTitle == "Reviews")
     }
 }
+
+struct OwnerPrefixModeTests {
+    @Test func autoHidesOwnersWhileEveryNameIsUnique() {
+        #expect(!OwnerPrefixMode.auto.showsOwner(amongNamesWithOwner: ["a/app", "b/web", "a/cli"]))
+    }
+
+    @Test func autoShowsOwnersWhenTwoOwnersShareAName() {
+        #expect(OwnerPrefixMode.auto.showsOwner(amongNamesWithOwner: ["a/app", "b/app", "a/web"]))
+    }
+
+    @Test func autoComparesNamesIgnoringCase() {
+        #expect(OwnerPrefixMode.auto.showsOwner(amongNamesWithOwner: ["a/App", "b/app"]))
+        #expect(!OwnerPrefixMode.auto.showsOwner(amongNamesWithOwner: ["Org/app", "org/app"]))
+    }
+
+    @Test func alwaysAndNeverIgnoreTheNames() {
+        #expect(OwnerPrefixMode.always.showsOwner(amongNamesWithOwner: ["a/app"]))
+        #expect(!OwnerPrefixMode.never.showsOwner(amongNamesWithOwner: ["a/app", "b/app"]))
+    }
+
+    @Test func aConfigurationWithoutTheSettingDecodesAsAuto() throws {
+        let configuration = try JSONDecoder().decode(
+            ProjectsConfiguration.self, from: Data(#"{"defaults":{},"repositories":{}}"#.utf8)
+        )
+        #expect(configuration.reviewQueueOwnerPrefix == nil)
+    }
+}

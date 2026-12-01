@@ -82,6 +82,7 @@ enum AccessibilityID {
     static let homeReviewsHeader = "home-reviews-header"
     static let homeReviewsGroupHeader = "home-reviews-group-header"
     static let homeReviewRow = "home-review-row"
+    static let settingsReviewQueueOwnerPrefixPicker = "settings-review-queue-owner-prefix-picker"
     static let homeReviewsEmptyState = "home-reviews-empty-state"
     static let homeReviewsError = "home-reviews-error"
     static let homeReviewsLoading = "home-reviews-loading"
