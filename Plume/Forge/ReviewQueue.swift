@@ -25,8 +25,21 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
         let author: String?
         let headRefName: String?
         let baseRefName: String?
+        /// Whether the head branch lives in a fork.
+        var isCrossRepository = false
+        /// The base repository's default branch.
+        var defaultBranch: String?
 
         var id: String { reference.id }
+
+        /// Whether another pull request based on this one's head branch is
+        /// stacked on it. A fork's head, or the default branch (a fork PR
+        /// from its `main`, or gitflow's `develop` → `main`), is the base of
+        /// unrelated work, not a stack.
+        var canParentStack: Bool {
+            guard let headRefName, !isCrossRepository else { return false }
+            return headRefName != defaultBranch
+        }
     }
 
     /// One row: a lone pull request, or a stack of them shown as its bottom
@@ -90,7 +103,7 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
             guard let base = pull.baseRefName,
                   let candidates = byHead["\(repository(pull)):\(base)"]
             else { return nil }
-            return candidates.first { $0 != index }
+            return candidates.first { $0 != index && pulls[$0].canParentStack }
         }
         var children: [Int: [Int]] = [:]
         var roots: [Int] = []
@@ -124,67 +137,94 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
     }
 }
 
+/// One search of the review queue's request: one group in one repository,
+/// so a repository GitHub refuses costs only its own searches.
+nonisolated struct ReviewQueueSearch: Hashable, Sendable {
+    let group: ReviewQueue.Group
+    /// `owner/name`.
+    let repository: String
+}
+
+/// What one request answered: each search's pull requests, and the searches
+/// GitHub refused, which came back null.
+nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
+    var pulls: [ReviewQueueSearch: [ReviewQueue.PullRequest]] = [:]
+    var failed: Set<ReviewQueueSearch> = []
+    /// GitHub's first error message, if it sent any.
+    var errorMessage: String?
+
+    /// The queue from this answer, with each failed search's pull requests
+    /// taken from `previous` instead.
+    func queue(
+        searches: [ReviewQueueSearch],
+        previous: [ReviewQueueSearch: [ReviewQueue.PullRequest]]
+    ) -> (queue: ReviewQueue, pulls: [ReviewQueueSearch: [ReviewQueue.PullRequest]]) {
+        var merged: [ReviewQueueSearch: [ReviewQueue.PullRequest]] = [:]
+        for search in searches {
+            merged[search] = failed.contains(search) ? previous[search] ?? [] : pulls[search] ?? []
+        }
+        func group(_ group: ReviewQueue.Group) -> [ReviewQueue.PullRequest] {
+            searches.filter { $0.group == group }.flatMap { merged[$0] ?? [] }
+        }
+        let queue = ReviewQueue.sectioned(
+            requested: group(.requested),
+            authored: group(.authored),
+            teamOrDirect: group(.team)
+        )
+        return (queue, merged)
+    }
+}
+
 /// The one GraphQL request behind the review queue, and its decoder.
 nonisolated enum ReviewQueueQuery {
     static let searchSize = 50
-    /// GitHub refuses a search query longer than this.
-    static let maxSearchLength = 256
 
-    private static let qualifiers: [(alias: String, qualifier: String)] = [
-        ("requested", "user-review-requested:@me"),
-        ("authored", "author:@me"),
-        ("team", "review-requested:@me"),
+    private static let qualifiers: [(group: ReviewQueue.Group, qualifier: String)] = [
+        (.requested, "user-review-requested:@me"),
+        (.authored, "author:@me"),
+        (.team, "review-requested:@me"),
     ]
 
     private static let nodeFields = GitHubMentionQuery.fields + " " + GitHubMentionQuery.statusFields
-        + " repository { nameWithOwner } author { login } headRefName baseRefName"
+        + " repository { nameWithOwner defaultBranchRef { name } } author { login }"
+        + " headRefName baseRefName isCrossRepository"
 
-    /// Every search for `repositories` (`owner/name`), each split into as
-    /// many searches as keep it under `maxSearchLength`, aliased
-    /// `<group><n>`. Nil with no repositories, since an unscoped search would
-    /// read all of GitHub.
+    /// Every search for `repositories` (`owner/name`), in the order the
+    /// request's aliases name them.
+    static func searches(repositories: [String]) -> [ReviewQueueSearch] {
+        qualifiers.flatMap { entry in repositories.map { ReviewQueueSearch(group: entry.group, repository: $0) } }
+    }
+
+    /// `<group><n>`, for the `n`th repository: `requested0`, `team2`.
+    static func alias(_ search: ReviewQueueSearch, in repositories: [String]) -> String {
+        "\(search.group.rawValue)\(repositories.firstIndex(of: search.repository) ?? 0)"
+    }
+
+    /// Nil with no repositories, since an unscoped search would read all of
+    /// GitHub.
     static func request(repositories: [String]) -> GitHubMentionQuery.Request? {
         guard !repositories.isEmpty else { return nil }
-        var aliases: [String] = []
-        var searches: [String] = []
-        for (alias, qualifier) in qualifiers {
-            let prefix = "is:pr is:open archived:false \(qualifier)"
-            for (index, chunk) in chunks(repositories, prefix: prefix).enumerated() {
-                aliases.append("\(alias)\(index)")
-                searches.append(([prefix] + chunk.map { "repo:\($0)" }).joined(separator: " "))
-            }
-        }
+        let searches = searches(repositories: repositories)
+        let qualifier = Dictionary(uniqueKeysWithValues: qualifiers.map { ($0.group, $0.qualifier) })
         let declarations = searches.indices.map { "$search\($0): String!" }.joined(separator: ", ")
-        let fields = aliases.enumerated().map { index, alias in
-            "\(alias): search(query: $search\(index), type: ISSUE, first: \(searchSize)) "
+        let fields = searches.enumerated().map { index, search in
+            "\(alias(search, in: repositories)): search(query: $search\(index), type: ISSUE, first: \(searchSize)) "
                 + "{ nodes { ... on PullRequest { \(nodeFields) } } }"
         }
         return GitHubMentionQuery.Request(
             query: "query(\(declarations)) { \(fields.joined(separator: " ")) }",
-            variables: .searches(searches)
+            variables: .searches(searches.map {
+                "is:pr is:open archived:false \(qualifier[$0.group]!) repo:\($0.repository)"
+            })
         )
     }
 
-    private static func chunks(_ repositories: [String], prefix: String) -> [[String]] {
-        var chunks: [[String]] = []
-        var current: [String] = []
-        var length = prefix.count
-        for repository in repositories {
-            let added = " repo:\(repository)".count
-            if !current.isEmpty, length + added > maxSearchLength {
-                chunks.append(current)
-                current = []
-                length = prefix.count
-            }
-            current.append(repository)
-            length += added
-        }
-        if !current.isEmpty { chunks.append(current) }
-        return chunks
-    }
-
     private struct Node: Decodable {
-        struct Repository: Decodable { let nameWithOwner: String? }
+        struct Repository: Decodable {
+            struct Branch: Decodable { let name: String? }
+            let nameWithOwner: String?
+            let defaultBranchRef: Branch?
+        }
         struct Author: Decodable { let login: String? }
 
         let base: GitHubMentionQuery.Node
@@ -192,9 +232,10 @@ nonisolated enum ReviewQueueQuery {
         let author: Author?
         let headRefName: String?
         let baseRefName: String?
+        let isCrossRepository: Bool?
 
         private enum CodingKeys: String, CodingKey {
-            case repository, author, headRefName, baseRefName
+            case repository, author, headRefName, baseRefName, isCrossRepository
         }
 
         init(from decoder: Decoder) throws {
@@ -204,6 +245,7 @@ nonisolated enum ReviewQueueQuery {
             author = try container.decodeIfPresent(Author.self, forKey: .author)
             headRefName = try container.decodeIfPresent(String.self, forKey: .headRefName)
             baseRefName = try container.decodeIfPresent(String.self, forKey: .baseRefName)
+            isCrossRepository = try container.decodeIfPresent(Bool.self, forKey: .isCrossRepository)
         }
 
         var pullRequest: ReviewQueue.PullRequest? {
@@ -215,31 +257,35 @@ nonisolated enum ReviewQueueQuery {
                 entry: entry,
                 author: author?.login,
                 headRefName: headRefName,
-                baseRefName: baseRefName
+                baseRefName: baseRefName,
+                isCrossRepository: isCrossRepository ?? false,
+                defaultBranch: repository?.defaultBranchRef?.name
             )
         }
     }
 
     private struct Nodes: Decodable { let nodes: [Node?]? }
-    private struct Envelope: Decodable { let data: [String: Nodes?]? }
+    private struct Message: Decodable { let message: String? }
+    private struct Envelope: Decodable {
+        let data: [String: Nodes?]?
+        let errors: [Message]?
+    }
 
-    /// Nil when the payload carries no data at all. A search GitHub refused
-    /// comes back null beside the others, and reads as empty.
-    static func decode(_ data: Data) throws -> ReviewQueue? {
+    /// Nil when the payload carries no data at all. A search that is null,
+    /// or missing, is one GitHub refused.
+    static func decode(_ data: Data, repositories: [String]) throws -> ReviewQueueAnswer? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let searches = try decoder.decode(Envelope.self, from: data).data else { return nil }
-        func pulls(_ alias: String) -> [ReviewQueue.PullRequest] {
-            searches.keys
-                .filter { $0.hasPrefix(alias) && Int($0.dropFirst(alias.count)) != nil }
-                .sorted { $0.count != $1.count ? $0.count < $1.count : $0 < $1 }
-                .flatMap { (searches[$0] ?? nil)?.nodes ?? [] }
-                .compactMap { $0?.pullRequest }
+        let envelope = try decoder.decode(Envelope.self, from: data)
+        guard let results = envelope.data else { return nil }
+        var answer = ReviewQueueAnswer(errorMessage: envelope.errors?.compactMap(\.message).first)
+        for search in searches(repositories: repositories) {
+            if let nodes = results[alias(search, in: repositories)] ?? nil {
+                answer.pulls[search] = (nodes.nodes ?? []).compactMap { $0?.pullRequest }
+            } else {
+                answer.failed.insert(search)
+            }
         }
-        return ReviewQueue.sectioned(
-            requested: pulls("requested"),
-            authored: pulls("authored"),
-            teamOrDirect: pulls("team")
-        )
+        return answer
     }
 }

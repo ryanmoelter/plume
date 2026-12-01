@@ -6,7 +6,8 @@ import Observation
 ///
 /// One `gh api graphql` request answers every group. An answer stands for
 /// `cacheLifetime`; a failed fetch keeps the last answer and waits longer
-/// before asking again with each consecutive failure.
+/// before asking again with each consecutive failure. A search GitHub
+/// refuses keeps that search's last pull requests.
 @MainActor
 @Observable
 final class ReviewQueueStore {
@@ -17,7 +18,7 @@ final class ReviewQueueStore {
     /// lifetime.
     static let pollInterval: TimeInterval = 60
 
-    /// A project whose origin is on GitHub.
+    /// A project whose origin is on github.com.
     nonisolated struct Repository: Equatable, Hashable, Sendable {
         /// Nil for a fixture repository, which has no folder.
         let root: String?
@@ -31,14 +32,21 @@ final class ReviewQueueStore {
     private(set) var repositories: [Repository] = []
     /// Nil until the first answer arrives.
     private(set) var queue: ReviewQueue?
-    /// The last fetch's failure, cleared by the next success.
+    /// Why the last fetch failed, or why some of its searches did. Cleared
+    /// by a fetch whose every search succeeds.
     private(set) var failureMessage: String?
+    /// Whether the last answer is missing some searches, whose rows are the
+    /// previous answer's.
+    private(set) var isPartial = false
     private(set) var isFetching = false
+
+    /// Called after each fetch settles, for tests.
+    @ObservationIgnored var didFetch: (() -> Void)?
 
     @ObservationIgnored private var askedAt: Date?
     @ObservationIgnored private var askedFor: [Repository] = []
+    @ObservationIgnored private var lastPulls: [ReviewQueueSearch: [ReviewQueue.PullRequest]] = [:]
     @ObservationIgnored private var failures = 0
-    @ObservationIgnored private var generation = 0
 
     @ObservationIgnored private let run: Runner
     @ObservationIgnored private let resolve: Resolver
@@ -80,46 +88,54 @@ final class ReviewQueueStore {
             let wait = failures > 0 ? LinkedPullRequestStore.backoff(afterFailures: failures) : Self.cacheLifetime
             guard now().timeIntervalSince(askedAt) >= wait else { return }
         }
-        guard let request = ReviewQueueQuery.request(repositories: repositories.map(\.nameWithOwner)) else { return }
-        if askedFor != repositories { queue = nil }
+        let names = repositories.map(\.nameWithOwner)
+        guard let request = ReviewQueueQuery.request(repositories: names) else { return }
+        if askedFor != repositories {
+            queue = nil
+            isPartial = false
+            failureMessage = nil
+        }
         askedFor = repositories
         askedAt = now()
         isFetching = true
-        generation += 1
-        let generation = generation
         let run = run
         Task {
-            let result: Result<ReviewQueue?, any Error>
+            let result: Result<ReviewQueueAnswer?, any Error>
             do {
-                result = .success(try ReviewQueueQuery.decode(try await run(request.arguments)))
+                result = .success(try ReviewQueueQuery.decode(try await run(request.arguments), repositories: names))
             } catch {
                 // gh exits non-zero when any search errors, with the rest
-                // of the answer still on stdout. An empty partial answer
-                // could hide every pull request, so it counts as a failure.
+                // of the answer still on stdout.
                 if let output = (error as? ForgeError)?.output,
-                   let partial = (try? ReviewQueueQuery.decode(output)) ?? nil, !partial.isEmpty {
+                   let partial = (try? ReviewQueueQuery.decode(output, repositories: names)) ?? nil {
                     result = .success(partial)
                 } else {
                     result = .failure(error)
                 }
             }
-            finish(generation, result)
+            finish(result, names: names)
         }
     }
 
-    private func finish(_ generation: Int, _ result: Result<ReviewQueue?, any Error>) {
-        guard generation == self.generation else { return }
+    private func finish(_ result: Result<ReviewQueueAnswer?, any Error>, names: [String]) {
         isFetching = false
+        defer { didFetch?() }
         switch result {
         case .success(let answer?):
             failures = 0
-            failureMessage = nil
-            if queue != answer { queue = answer }
+            let searches = ReviewQueueQuery.searches(repositories: names)
+            let (queue, pulls) = answer.queue(searches: searches, previous: lastPulls)
+            lastPulls = pulls
+            if self.queue != queue { self.queue = queue }
+            isPartial = !answer.failed.isEmpty
+            failureMessage = isPartial ? answer.errorMessage ?? "GitHub refused some searches" : nil
         case .success(nil):
             recordFailure("GitHub returned no results")
         case .failure(let error):
             recordFailure((error as? ForgeError)?.message ?? error.localizedDescription)
         }
+        // The projects changed while this fetch ran.
+        if askedFor != repositories { refreshIfDue() }
     }
 
     private func recordFailure(_ message: String) {
@@ -127,9 +143,17 @@ final class ReviewQueueStore {
         failureMessage = message
     }
 
+    /// Whether `originURL` is on github.com itself, which is where `gh api
+    /// graphql` sends the query. An enterprise host also sniffs as GitHub.
+    nonisolated static func isGitHubDotCom(originURL: String?) -> Bool {
+        guard let host = GitLabQuery.hostname(originURL: originURL)?.lowercased() else { return false }
+        return host == "github.com" || host == "www.github.com" || host == "ssh.github.com"
+            || host.hasPrefix("ssh.github.com:")
+    }
+
     /// Every project root among `repoPaths` and the configured projects,
-    /// kept when its forge resolves to GitHub and its origin names a GitHub
-    /// repository. Runs git, so it hops off the main actor.
+    /// kept when its forge resolves to GitHub and its origin names a
+    /// repository on github.com. Runs git, so it hops off the main actor.
     nonisolated static func resolveGitHubRepositories(
         repoPaths: [String],
         configuration: ProjectsConfiguration
@@ -141,6 +165,7 @@ final class ReviewQueueStore {
                 let origin = GitRunner.originURL(in: ProjectRoot.repositoryDirectory(forRoot: root))
                 let override = configuration.settings(forRepository: root).forge
                 guard ForgeKind.resolving(originURL: origin, override: override) == .github,
+                      isGitHubDotCom(originURL: origin),
                       let slug = origin.flatMap(PullRequestCheckout.repositorySlug(fromRemoteURL:)),
                       seen.insert(slug).inserted
                 else { return nil }

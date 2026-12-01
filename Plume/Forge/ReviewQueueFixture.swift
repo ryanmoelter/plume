@@ -8,6 +8,10 @@ import Foundation
 /// `empty` for one with nothing in it, `failure` for a request that always
 /// fails, or a path to a JSON file holding a `gh api graphql` response in
 /// the shape `ReviewQueueQuery.request` asks for.
+///
+/// A fixture row opens into the fake GitHub backend (`FakeGitHub`), so its
+/// review tab has data too: each sample pull request names the scenario it
+/// shows, and `PLUME_PR_FIXTURE`, when set, overrides that for every one.
 nonisolated enum ReviewQueueFixture: Equatable, Sendable {
     case sample
     case empty
@@ -30,6 +34,20 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
     static func fromEnvironment() -> ReviewQueueFixture? {
         ProcessInfo.processInfo.environment[environmentKey].flatMap(ReviewQueueFixture.init)
     }
+
+    /// The fake GitHub scenario a fixture pull request opens into, or nil
+    /// for any other pull request or with no fixture selected.
+    static func scenarioName(for reference: PullRequestReference, environment: [String: String]) -> String? {
+        guard environment[environmentKey].flatMap(ReviewQueueFixture.init) != nil,
+              "\(reference.owner)/\(reference.repo)" == repository.nameWithOwner
+        else { return nil }
+        return scenarios[reference.number] ?? FakeGitHubScenario.defaultName
+    }
+
+    private static let scenarios = [
+        101: "theirs", 111: "read-only", 112: "checks-failing", 113: "minimal",
+        121: "rich", 122: "draft", 131: "conflicts",
+    ]
 
     func response() throws -> Data {
         switch self {
@@ -67,14 +85,15 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
             {"number":\(number),"title":"\(title)","url":"https://github.com/plume-fixtures/app/pull/\(number)",\
             "state":"OPEN","isDraft":\(isDraft),"updatedAt":"2026-11-30T1\(number % 10):00:00Z",\
             "reviewDecision":\(decisionJSON),"reviewRequests":{"totalCount":1},"latestReviews":{"totalCount":0},\
-            "commits":\(rollup),"repository":{"nameWithOwner":"plume-fixtures/app"},\
+            "commits":\(rollup),"isCrossRepository":false,\
+            "repository":{"nameWithOwner":"plume-fixtures/app","defaultBranchRef":{"name":"main"}},\
             "author":{"login":"\(author)"},"headRefName":"\(head)","baseRefName":"\(base)"}
             """
     }
 
     /// Two direct requests, one a stack of three; two of the viewer's own;
     /// one requested of a team, beside a direct request the team search
-    /// also returns.
+    /// also returns. Each opens into the scenario `scenarios` names.
     static let sampleResponse: String = {
         let requested = [
             node(101, "Add the review queue to Home", author: "alice", head: "alice/review-queue"),

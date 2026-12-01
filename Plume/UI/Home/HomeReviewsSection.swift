@@ -107,8 +107,11 @@ private struct HomeReviewsSection: View, ThemedView {
                         HomeReviewGroup(group: group, rows: rows, open: openRow)
                     }
                 }
+                if store.isPartial, let failure = store.failureMessage {
+                    message("Some reviews couldn't load: \(failure)", id: AccessibilityID.homeReviewsError)
+                }
             }
-        } else if store.queue != nil {
+        } else if store.queue != nil, !store.isPartial {
             message("Nothing to review.", id: AccessibilityID.homeReviewsEmptyState)
         } else if let failure = store.failureMessage {
             message("Couldn't load reviews: \(failure)", id: AccessibilityID.homeReviewsError)
@@ -119,7 +122,8 @@ private struct HomeReviewsSection: View, ThemedView {
 
     private var stateValue: String {
         if let queue = store.queue {
-            return ReviewQueue.Group.allCases.map { "\($0.rawValue): \(queue.rows(in: $0).count)" }.joined(separator: ", ")
+            let counts = ReviewQueue.Group.allCases.map { "\($0.rawValue): \(queue.rows(in: $0).count)" }.joined(separator: ", ")
+            return store.isPartial ? counts + ", partial" : counts
         }
         return store.failureMessage == nil ? "loading" : "failed"
     }

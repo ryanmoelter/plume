@@ -60,7 +60,7 @@ The fixtures in `PlumeTests/Fixtures/Forge/pr-detail-*.json` are real responses 
 
 ### Fake GitHub backend
 
-A Debug build can serve every pull request from a stateful fake instead of GitHub. Set `PLUME_PR_FIXTURE=<scenario>` and `PullRequestReviewRegistry` asks `FakeGitHub` first. Nothing runs `gh`, nothing touches the network, and no actor has an avatar to fetch. `docs/fake-backends.md` has the general rule. The code is in `Plume/Forge/Review/Fake/`, all `#if DEBUG`, and `PlumeTests/FakeGitHubTests.swift` covers it.
+A Debug build can serve every pull request from a stateful fake instead of GitHub. Set `PLUME_PR_FIXTURE=<scenario>` and `PullRequestReviewRegistry` asks `FakeGitHub` first. `PLUME_REVIEW_QUEUE_FIXTURE` also routes Home's fixture review rows here, each to its own scenario, with no `PLUME_PR_FIXTURE` needed (`docs/control-server.md`). Nothing runs `gh`, nothing touches the network, and no actor has an avatar to fetch. `docs/fake-backends.md` has the general rule. The code is in `Plume/Forge/Review/Fake/`, all `#if DEBUG`, and `PlumeTests/FakeGitHubTests.swift` covers it.
 
 - `FakeGitHubServer` is GitHub's side. It holds the detail and changes it the way GitHub does: a review adds its review and threads, a reply joins its thread, a label change adds a labeled event, a merge sets the state and adds a merged event. Ids come from a counter, the viewer is the author, and the clock is injected.
 - `FakePullRequestReviewing` is the client. It keeps the store's contract: a write with the same key as one in flight is refused, a failed write sets `lastError` and throws `GitHubGraphQLError`, and every write refetches. Others' activity reaches it only on its next fetch, which the poll or the Refresh button runs.

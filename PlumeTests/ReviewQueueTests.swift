@@ -9,6 +9,8 @@ struct ReviewQueueTests {
         repo: String = "r",
         head: String? = nil,
         base: String? = "main",
+        isCrossRepository: Bool = false,
+        defaultBranch: String? = "main",
         updated: TimeInterval = 0
     ) -> ReviewQueue.PullRequest {
         ReviewQueue.PullRequest(
@@ -19,7 +21,9 @@ struct ReviewQueueTests {
             ),
             author: "someone",
             headRefName: head ?? "branch-\(number)",
-            baseRefName: base
+            baseRefName: base,
+            isCrossRepository: isCrossRepository,
+            defaultBranch: defaultBranch
         )
     }
 
@@ -53,6 +57,34 @@ struct ReviewQueueTests {
         ])
         #expect(numbers(rows) == [[1, 2, 3]])
         #expect(rows[0].stackSize == 3)
+    }
+
+    @Test func aForkPullRequestFromItsMainStacksNothing() {
+        let rows = ReviewQueue.stacked([
+            pull(1, head: "main", base: "main", isCrossRepository: true),
+            pull(2, head: "feature", base: "main"),
+            pull(3, head: "fix", base: "main"),
+        ])
+        #expect(rows.count == 3)
+        #expect(rows.allSatisfy { $0.stacked.isEmpty })
+    }
+
+    @Test func aForkHeadNamedLikeALocalBranchStacksNothing() {
+        let rows = ReviewQueue.stacked([
+            pull(1, head: "feature", base: "main", isCrossRepository: true),
+            pull(2, head: "child", base: "feature"),
+        ])
+        #expect(rows.count == 2)
+    }
+
+    @Test func aPullRequestFromTheDefaultBranchStacksNothing() {
+        let rows = ReviewQueue.stacked([
+            pull(1, head: "develop", base: "main", defaultBranch: "develop"),
+            pull(2, head: "feature", base: "develop", defaultBranch: "develop"),
+            pull(3, head: "fix", base: "develop", defaultBranch: "develop"),
+        ])
+        #expect(rows.count == 3)
+        #expect(rows.allSatisfy { $0.stacked.isEmpty })
     }
 
     @Test func branchesOfTheSameNameInOtherRepositoriesDoNotStack() {
@@ -89,60 +121,92 @@ struct ReviewQueueTests {
         #expect(ReviewQueueQuery.request(repositories: []) == nil)
     }
 
-    @Test func theRequestScopesEachSearchToTheRepositories() throws {
+    @Test func eachRepositoryGetsItsOwnSearchPerGroup() throws {
         let request = try #require(ReviewQueueQuery.request(repositories: ["o/a", "o/b"]))
         guard case .searches(let searches) = request.variables else {
             Issue.record("expected searches")
             return
         }
         #expect(searches == [
-            "is:pr is:open archived:false user-review-requested:@me repo:o/a repo:o/b",
-            "is:pr is:open archived:false author:@me repo:o/a repo:o/b",
-            "is:pr is:open archived:false review-requested:@me repo:o/a repo:o/b",
+            "is:pr is:open archived:false user-review-requested:@me repo:o/a",
+            "is:pr is:open archived:false user-review-requested:@me repo:o/b",
+            "is:pr is:open archived:false author:@me repo:o/a",
+            "is:pr is:open archived:false author:@me repo:o/b",
+            "is:pr is:open archived:false review-requested:@me repo:o/a",
+            "is:pr is:open archived:false review-requested:@me repo:o/b",
         ])
         #expect(request.query.contains("requested0: search(query: $search0, type: ISSUE, first: 50)"))
-        #expect(request.query.contains("team0: search(query: $search2"))
+        #expect(request.query.contains("requested1: search(query: $search1,"))
+        #expect(request.query.contains("team1: search(query: $search5,"))
         #expect(request.query.contains("reviewDecision"))
-        #expect(request.query.contains("headRefName baseRefName"))
+        #expect(request.query.contains("headRefName baseRefName isCrossRepository"))
+        #expect(request.query.contains("defaultBranchRef { name }"))
     }
 
-    @Test func manyRepositoriesSplitIntoSearchesUnderTheLengthLimit() throws {
-        let repositories = (0..<30).map { "some-owner/repository-\($0)" }
-        let request = try #require(ReviewQueueQuery.request(repositories: repositories))
-        guard case .searches(let searches) = request.variables else {
-            Issue.record("expected searches")
-            return
-        }
-        #expect(searches.count > 3)
-        #expect(searches.allSatisfy { $0.count <= ReviewQueueQuery.maxSearchLength })
-        let requested = searches.filter { $0.contains("user-review-requested") }
-        #expect(requested.flatMap { $0.split(separator: " ").filter { $0.hasPrefix("repo:") } }.count == 30)
-        #expect(request.query.contains("requested1: search("))
+    @Test func aRefusedRepositoryFailsOnlyItsOwnSearches() throws {
+        let node = #"{"number":7,"title":"T","url":"https://github.com/o/a/pull/7","state":"OPEN","isDraft":false,"updatedAt":null,"repository":{"nameWithOwner":"o/a"},"headRefName":"h","baseRefName":"main"}"#
+        let json = """
+            {"data":{"requested0":{"nodes":[\(node)]},"requested1":null,"authored0":{"nodes":[]},"authored1":null,\
+            "team0":{"nodes":[]},"team1":null},\
+            "errors":[{"message":"The listed users and repositories cannot be searched"}]}
+            """
+        let answer = try #require(try ReviewQueueQuery.decode(Data(json.utf8), repositories: ["o/a", "o/gone"]))
+        #expect(answer.failed == Set(ReviewQueue.Group.allCases.map { ReviewQueueSearch(group: $0, repository: "o/gone") }))
+        #expect(answer.errorMessage == "The listed users and repositories cannot be searched")
+        let searches = ReviewQueueQuery.searches(repositories: ["o/a", "o/gone"])
+        #expect(numbers(answer.queue(searches: searches, previous: [:]).queue.requested) == [[7]])
+    }
+
+    @Test func aFailedSearchKeepsItsPreviousPullRequests() {
+        let kept = ReviewQueueSearch(group: .team, repository: "o/r")
+        let fresh = ReviewQueueSearch(group: .requested, repository: "o/r")
+        let answer = ReviewQueueAnswer(pulls: [fresh: [pull(1)]], failed: [kept])
+        let (queue, pulls) = answer.queue(searches: [fresh, kept], previous: [kept: [pull(9)], fresh: [pull(2)]])
+        #expect(numbers(queue.requested) == [[1]])
+        #expect(numbers(queue.team) == [[9]])
+        #expect(pulls[kept]?.map(\.reference.number) == [9])
+    }
+
+    @Test func onlyGitHubDotComOriginsAreQueued() {
+        #expect(ReviewQueueStore.isGitHubDotCom(originURL: "git@github.com:o/r.git"))
+        #expect(ReviewQueueStore.isGitHubDotCom(originURL: "https://github.com/o/r"))
+        #expect(ReviewQueueStore.isGitHubDotCom(originURL: "ssh://git@ssh.github.com:443/o/r.git"))
+        #expect(!ReviewQueueStore.isGitHubDotCom(originURL: "git@github.example.com:o/r.git"))
+        #expect(!ReviewQueueStore.isGitHubDotCom(originURL: "https://github.corp.net/o/r"))
+        #expect(!ReviewQueueStore.isGitHubDotCom(originURL: nil))
     }
 
     #if DEBUG
     @Test func decodesTheSampleFixture() throws {
-        let queue = try #require(try ReviewQueueQuery.decode(ReviewQueueFixture.sample.response()))
+        let answer = try #require(try ReviewQueueQuery.decode(
+            ReviewQueueFixture.sample.response(), repositories: [ReviewQueueFixture.repository.nameWithOwner]
+        ))
+        #expect(answer.failed.isEmpty)
+        let queue = answer.queue(searches: Array(answer.pulls.keys), previous: [:]).queue
         #expect(Set(numbers(queue.requested)) == [[101], [111, 112, 113]])
         #expect(Set(numbers(queue.authored)) == [[121], [122]])
         #expect(numbers(queue.team) == [[131]])
         let stack = try #require(queue.requested.first { $0.pullRequest.reference.number == 111 })
         #expect(stack.pullRequest.reference == PullRequestReference(owner: "plume-fixtures", repo: "app", number: 111))
         #expect(stack.pullRequest.author == "bob")
+        #expect(stack.pullRequest.defaultBranch == "main")
         #expect(stack.stacked.map(\.entry.checkContexts.isEmpty) == [false, true])
         let approved = try #require(queue.authored.first { $0.pullRequest.reference.number == 121 })
         #expect(approved.pullRequest.entry.reviewDecision == .approved)
     }
+
+    @Test func fixturePullRequestsOpenIntoAFakeScenario() {
+        let environment = [ReviewQueueFixture.environmentKey: "sample"]
+        let fixture = PullRequestReference(owner: "plume-fixtures", repo: "app", number: 122)
+        #expect(ReviewQueueFixture.scenarioName(for: fixture, environment: environment) == "draft")
+        #expect(FakeGitHubScenario.named(ReviewQueueFixture.scenarioName(for: fixture, environment: environment)!) != nil)
+        #expect(ReviewQueueFixture.scenarioName(for: PullRequestReference(owner: "o", repo: "r", number: 122), environment: environment) == nil)
+        #expect(ReviewQueueFixture.scenarioName(for: fixture, environment: [:]) == nil)
+    }
     #endif
 
-    @Test func aNullSearchReadsAsEmpty() throws {
-        let json = #"{"data":{"requested0":null,"authored0":{"nodes":[{}]},"team0":{"nodes":[]}},"errors":[{"message":"x"}]}"#
-        let queue = try #require(try ReviewQueueQuery.decode(Data(json.utf8)))
-        #expect(queue.isEmpty)
-    }
-
     @Test func noDataDecodesAsNil() throws {
-        #expect(try ReviewQueueQuery.decode(Data(#"{"errors":[{"message":"bad"}]}"#.utf8)) == nil)
+        #expect(try ReviewQueueQuery.decode(Data(#"{"errors":[{"message":"bad"}]}"#.utf8), repositories: ["o/r"]) == nil)
     }
 }
 
@@ -155,30 +219,51 @@ struct ReviewQueueStoreTests {
     }
 
     nonisolated private static let repository = ReviewQueueStore.Repository(root: "/p", nameWithOwner: "o/r")
-    nonisolated private static let empty = Data(#"{"data":{"requested0":{"nodes":[]},"authored0":{"nodes":[]},"team0":{"nodes":[]}}}"#.utf8)
 
-    private func waitUntilIdle(_ store: ReviewQueueStore) async {
-        for _ in 0..<200 where store.isFetching { try? await Task.sleep(for: .milliseconds(10)) }
+    nonisolated private static func response(requested: [Int] = [], repositories: [String] = ["o/r"]) -> Data {
+        func node(_ number: Int) -> String {
+            #"{"number":\#(number),"title":"T","url":"https://github.com/o/r/pull/\#(number)","state":"OPEN","isDraft":false,"updatedAt":null,"repository":{"nameWithOwner":"o/r"}}"#
+        }
+        var searches: [String] = []
+        for (index, _) in repositories.enumerated() {
+            let nodes = index == 0 ? requested.map(node).joined(separator: ",") : ""
+            searches += [#""requested\#(index)":{"nodes":[\#(nodes)]}"#, #""authored\#(index)":{"nodes":[]}"#, #""team\#(index)":{"nodes":[]}"#]
+        }
+        return Data(#"{"data":{\#(searches.joined(separator: ","))}}"#.utf8)
+    }
+
+    /// Runs `action`, then waits for `count` fetches to settle.
+    private func fetching(_ store: ReviewQueueStore, count: Int = 1, _ action: @escaping () async -> Void) async {
+        await withCheckedContinuation { continuation in
+            var remaining = count
+            store.didFetch = {
+                remaining -= 1
+                guard remaining == 0 else { return }
+                store.didFetch = nil
+                continuation.resume()
+            }
+            Task { @MainActor in await action() }
+        }
     }
 
     @Test func anAnswerStandsForItsLifetime() async {
         let calls = Mutex(0)
         let clock = Clock()
         let store = ReviewQueueStore(
-            run: { _ in calls.withLock { $0 += 1 }; return Self.empty },
+            run: { _ in calls.withLock { $0 += 1 }; return Self.response() },
             resolve: { _, _ in [Self.repository] },
             now: { clock.now }
         )
-        await store.track(repoPaths: [], configuration: ProjectsConfiguration())
-        await waitUntilIdle(store)
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
         #expect(store.queue?.isEmpty == true)
+        #expect(!store.isPartial)
         store.refreshIfDue()
         clock.advance(ReviewQueueStore.cacheLifetime - 1)
         store.refreshIfDue()
+        #expect(!store.isFetching)
         #expect(calls.withLock { $0 } == 1)
         clock.advance(2)
-        store.refreshIfDue()
-        await waitUntilIdle(store)
+        await fetching(store) { store.refreshIfDue() }
         #expect(calls.withLock { $0 } == 2)
     }
 
@@ -190,52 +275,124 @@ struct ReviewQueueStoreTests {
             run: { _ in
                 calls.withLock { $0 += 1 }
                 if fails.withLock({ $0 }) { throw ForgeError(message: "boom") }
-                return Self.empty
+                return Self.response(requested: [1])
             },
             resolve: { _, _ in [Self.repository] },
             now: { clock.now }
         )
-        await store.track(repoPaths: [], configuration: ProjectsConfiguration())
-        await waitUntilIdle(store)
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
         fails.withLock { $0 = true }
         clock.advance(ReviewQueueStore.cacheLifetime)
-        store.refreshIfDue()
-        await waitUntilIdle(store)
+        await fetching(store) { store.refreshIfDue() }
         #expect(store.failureMessage == "boom")
-        #expect(store.queue?.isEmpty == true)
+        #expect(store.queue?.requested.count == 1)
         clock.advance(LinkedPullRequestStore.failureBackoff - 1)
         store.refreshIfDue()
-        #expect(calls.withLock { $0 } == 2)
+        #expect(!store.isFetching)
         clock.advance(1)
-        store.refreshIfDue()
-        await waitUntilIdle(store)
+        await fetching(store) { store.refreshIfDue() }
         #expect(calls.withLock { $0 } == 3)
+    }
+
+    @Test func aRefusedSearchKeepsItsRowsAndReadsAsPartial() async {
+        let refuses = Mutex(false)
+        let clock = Clock()
+        let store = ReviewQueueStore(
+            run: { _ in
+                guard refuses.withLock({ $0 }) else { return Self.response(requested: [1]) }
+                let json = #"{"data":{"requested0":null,"authored0":{"nodes":[]},"team0":{"nodes":[]}},"errors":[{"message":"refused"}]}"#
+                throw ForgeError(message: "gh: refused", output: Data(json.utf8))
+            },
+            resolve: { _, _ in [Self.repository] },
+            now: { clock.now }
+        )
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        refuses.withLock { $0 = true }
+        clock.advance(ReviewQueueStore.cacheLifetime)
+        await fetching(store) { store.refreshIfDue() }
+        #expect(store.queue?.requested.map(\.pullRequest.reference.number) == [1])
+        #expect(store.isPartial)
+        #expect(store.failureMessage == "refused")
+    }
+
+    @Test func aRefusedSearchWithNoPreviousRowsIsNotEmpty() async {
+        let store = ReviewQueueStore(
+            run: { _ in
+                let json = #"{"data":{"requested0":null,"authored0":{"nodes":[]},"team0":{"nodes":[]}}}"#
+                throw ForgeError(message: "gh: refused", output: Data(json.utf8))
+            },
+            resolve: { _, _ in [Self.repository] }
+        )
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        #expect(store.queue?.isEmpty == true)
+        #expect(store.isPartial)
+        #expect(store.failureMessage != nil)
     }
 
     @Test func noGitHubProjectsMeansNoRequest() async {
         let calls = Mutex(0)
         let store = ReviewQueueStore(
-            run: { _ in calls.withLock { $0 += 1 }; return Self.empty },
+            run: { _ in calls.withLock { $0 += 1 }; return Self.response() },
             resolve: { _, _ in [] }
         )
         await store.track(repoPaths: [], configuration: ProjectsConfiguration())
         #expect(!store.hasRepositories)
+        #expect(!store.isFetching)
         #expect(calls.withLock { $0 } == 0)
     }
 
     @Test func changedRepositoriesFetchAtOnce() async {
-        let calls = Mutex(0)
+        let asked = Mutex<[[String]]>([])
         let repositories = Mutex([Self.repository])
         let store = ReviewQueueStore(
-            run: { _ in calls.withLock { $0 += 1 }; return Self.empty },
+            run: { arguments in
+                asked.withLock { $0.append(arguments.filter { $0.hasPrefix("search") }) }
+                return Self.response(repositories: repositories.withLock { $0.map(\.nameWithOwner) })
+            },
+            resolve: { _, _ in repositories.withLock { $0 } }
+        )
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        repositories.withLock { $0.append(.init(root: "/q", nameWithOwner: "o/q")) }
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        #expect(asked.withLock { $0.map(\.count) } == [3, 6])
+        #expect(store.root(for: PullRequestReference(owner: "O", repo: "Q", number: 1)) == "/q")
+    }
+
+    @Test func repositoriesChangedMidFetchAreFetchedWhenItSettles() async {
+        let asked = Mutex<[Int]>([])
+        let gate = AsyncGate()
+        let repositories = Mutex([Self.repository])
+        let store = ReviewQueueStore(
+            run: { arguments in
+                let count = arguments.filter { $0.hasPrefix("search") }.count
+                asked.withLock { $0.append(count) }
+                if count == 3 { await gate.wait() }
+                return Self.response(repositories: count == 3 ? ["o/r"] : ["o/r", "o/q"])
+            },
             resolve: { _, _ in repositories.withLock { $0 } }
         )
         await store.track(repoPaths: [], configuration: ProjectsConfiguration())
-        await waitUntilIdle(store)
+        #expect(store.isFetching)
         repositories.withLock { $0.append(.init(root: "/q", nameWithOwner: "o/q")) }
         await store.track(repoPaths: [], configuration: ProjectsConfiguration())
-        await waitUntilIdle(store)
-        #expect(calls.withLock { $0 } == 2)
-        #expect(store.root(for: PullRequestReference(owner: "O", repo: "Q", number: 1)) == "/q")
+        await fetching(store, count: 2) { await gate.open() }
+        #expect(asked.withLock { $0 } == [3, 6])
+    }
+}
+
+/// Holds a fake `gh` call open until the test lets it finish.
+private actor AsyncGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
     }
 }
