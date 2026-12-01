@@ -163,6 +163,8 @@ Whenever a tool needs approval the CLI sends:
 
 Optional fields seen in the schema: `agent_id` (set when the call came from a subagent), `matched_ask_rule`, `classifier_approvable`, `blocked_path`, `suppress_always_allow_rule`, `default_to_no`.
 
+For an MCP tool, `display_name` is only the last `__` segment in title case (`List Teams` for `mcp__claude_ai_Linear__list_teams`), with no server. The request also carries `"mcp_server":{"name":…,"source":…}`, where `name` is the raw configured name (`claude.ai CircleCI`, `plume-linear`). Plume builds its "Server · Tool name" label from that name.
+
 Answer it:
 
 ```json
