@@ -158,7 +158,7 @@ struct SidebarView: View {
         .contextMenu {
             Button("Edit…") { appearanceEditingID = group.id }
                 .plumeID(AccessibilityID.groupEditButton, label: group.name)
-            Button("New Task in Group") { createTask(in: group) }
+            Button("New Agent Task in Group") { createTask(in: group) }
             Divider()
             Button("Delete Group", role: .destructive) {
                 TaskStore.deleteGroup(group, in: context)

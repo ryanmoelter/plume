@@ -27,7 +27,7 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
 
     var label: String {
         switch self {
-        case .newTask: "New Task"
+        case .newTask: "New Agent Task"
         case .newTerminalTask: "New Terminal Task"
         case .newAgentTab: "New Chat Tab"
         case .newTerminalTab: "New Terminal Tab"

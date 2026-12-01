@@ -53,7 +53,7 @@ struct ShortcutBindingsTests {
         #expect(ShortcutAction.newAgentTab.defaultShortcut == MenuShortcut("t"))
         #expect(ShortcutAction.newTerminalTab.defaultShortcut == MenuShortcut("t", modifiers: [.command, .option]))
         #expect(Array(ShortcutAction.menuActions.prefix(4)) == [.newTask, .newTerminalTask, .newAgentTab, .newTerminalTab])
-        #expect(ShortcutAction.menuActions.prefix(4).map(\.label) == ["New Task", "New Terminal Task", "New Chat Tab", "New Terminal Tab"])
+        #expect(ShortcutAction.menuActions.prefix(4).map(\.label) == ["New Agent Task", "New Terminal Task", "New Chat Tab", "New Terminal Tab"])
     }
 
     @Test func aBlobStoredBeforeTheNewItemActionsDecodesOntoTheirDefaults() throws {
