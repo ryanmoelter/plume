@@ -68,6 +68,9 @@ final class ReviewQueueStore {
     /// Whether Home shows the section at all: only once some project is on
     /// GitHub.
     var hasRepositories: Bool { !repositories.isEmpty }
+    /// False until `track` first resolves, so an empty `repositories` can
+    /// still mean "not looked yet".
+    private(set) var hasResolved = false
 
     /// The project a pull request's repository is cloned in, if any.
     func root(for reference: PullRequestReference) -> String? {
@@ -81,6 +84,7 @@ final class ReviewQueueStore {
         let resolved = await resolve(repoPaths, configuration)
         guard !Task.isCancelled else { return }
         if repositories != resolved { repositories = resolved }
+        if !hasResolved { hasResolved = true }
         refreshIfDue()
     }
 

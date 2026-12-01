@@ -229,19 +229,31 @@ struct InfoPaneSubgroupHeader: View {
     let count: Int
     let isExpanded: Bool
     let accessibilityID: String
-    let action: () -> Void
+    var accessibilityLabel: String?
+    /// Nil for a group that never collapses, whose header is a plain label.
+    let action: (() -> Void)?
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneHeaderIcon()
-                InfoPaneHeaderTitle(title: title, count: count)
-                Spacer(minLength: 0)
-            }
-            .emphasis(.subtle)
+        if let action {
+            Button(action: action) { content }
+                .buttonStyle(InfoPaneRowButtonStyle())
+                .plumeID(accessibilityID, label: accessibilityLabel, value: isExpanded ? "expanded" : "collapsed")
+        } else {
+            content
+                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                .plumeID(accessibilityID, label: accessibilityLabel)
         }
-        .buttonStyle(InfoPaneRowButtonStyle())
-        .plumeID(accessibilityID, value: isExpanded ? "expanded" : "collapsed")
+    }
+
+    private var content: some View {
+        HStack(spacing: InfoPaneLayout.columnSpacing) {
+            InfoPaneHeaderIcon()
+            InfoPaneHeaderTitle(title: title, count: count)
+            Spacer(minLength: 0)
+        }
+        .emphasis(.subtle)
     }
 }
 

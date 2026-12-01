@@ -394,8 +394,10 @@ struct ReviewQueueStoreTests {
             run: { _ in calls.withLock { $0 += 1 }; return Self.response() },
             resolve: { _, _ in [] }
         )
+        #expect(!store.hasResolved)
         await store.track(repoPaths: [], configuration: ProjectsConfiguration())
         #expect(!store.hasRepositories)
+        #expect(store.hasResolved)
         #expect(!store.isFetching)
         #expect(calls.withLock { $0 } == 0)
     }

@@ -87,7 +87,7 @@ private struct HomeContent: View, ThemedView {
                     status: skills,
                     isWanted: (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
                 )
-                HomeNeedsAttentionAndReviews(isBeside: fitsReviewsBeside, open: open, select: select) {
+                HomeNeedsAttentionAndReviews(isBeside: fitsReviewsBeside, sectionStyle: sectionStyle, open: open, select: select) {
                     needsYouSection
                 }
                 if !feed.running.isEmpty {
@@ -237,7 +237,7 @@ private struct HomeContent: View, ThemedView {
     }
 }
 
-private struct HomeSectionCollapse {
+struct HomeSectionCollapse {
     let id: String
     let isExpanded: Binding<Bool>
     let emphasis: Emphasis
@@ -246,12 +246,12 @@ private struct HomeSectionCollapse {
     var marksUnread = false
 }
 
-private enum HomeSectionHeader {
+enum HomeSectionHeader {
     case plain(emphasis: Emphasis)
     case collapsible(HomeSectionCollapse)
 }
 
-private struct HomeSectionStyle {
+struct HomeSectionStyle {
     let bleed: CGFloat
     /// Scrolls just far enough to show a section that has opened, given its
     /// frame in `HomeScrollGeometry.contentSpace`, on the animation its height
@@ -277,7 +277,7 @@ private final class HomeScrollGeometry {
 /// A header over rows that, when the header collapses, open and close as
 /// `HomeSectionReveal` describes. `rows` gives each row the transition for
 /// its index.
-private struct HomeSection<Rows: View>: View, ThemedView {
+struct HomeSection<Rows: View>: View, ThemedView {
     let title: String
     let header: HomeSectionHeader
     let style: HomeSectionStyle

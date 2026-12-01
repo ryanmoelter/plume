@@ -79,6 +79,7 @@ enum AccessibilityID {
     static let homeFromLastTimeHeader = "home-from-last-time-header"
     static let homeNotStartedHeader = "home-not-started-header"
     static let homeReviewsSection = "home-reviews-section"
+    static let homeReviewsHeader = "home-reviews-header"
     static let homeReviewsGroupHeader = "home-reviews-group-header"
     static let homeReviewRow = "home-review-row"
     static let homeReviewsEmptyState = "home-reviews-empty-state"
@@ -250,6 +251,9 @@ enum AccessibilityID {
     static let newChatTabMenuItem = "new-chat-tab-menu-item"
     static let newTerminalTabMenuItem = "new-terminal-tab-menu-item"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
+    static let newReviewQueueTabMenuItem = "new-review-queue-tab-menu-item"
+    /// A review queue tab's content; `value` reads like `homeReviewsSection`'s.
+    static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"
