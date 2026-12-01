@@ -308,6 +308,7 @@ final class TaskTab {
         case .vm: return vmSlot == 0 ? "VM" : VMPaths.key(vmSlot)
         case .review:
             return reviewTarget.pullRequest.map { "#\($0.number)" } ?? "Review"
+        case .reviewQueue: return "Reviews"
         }
     }
 }

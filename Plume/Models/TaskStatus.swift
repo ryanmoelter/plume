@@ -161,6 +161,8 @@ nonisolated enum TabKind: String, CaseIterable, Sendable {
     case vm
     /// A diff review of the task folder or of one pull request, per `TaskTab.reviewTarget`. Only the Review lab creates one.
     case review
+    /// The open pull requests waiting on the user, as Home's Reviews section lists them.
+    case reviewQueue
 }
 
 /// What a `.device` tab mirrors. Persisted on `TaskTab.devicePlatformRaw`.

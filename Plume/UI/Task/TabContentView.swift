@@ -167,6 +167,13 @@ struct TabContentView: View {
             } else {
                 ReviewLabOffPlaceholder()
             }
+        case .reviewQueue:
+            // Unmounted while hidden, which also stops it polling.
+            if isVisible {
+                ReviewQueueTabView(task: task)
+            } else {
+                Color.clear
+            }
         }
     }
 }
