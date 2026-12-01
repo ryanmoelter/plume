@@ -4,10 +4,11 @@ import Observation
 /// The open GitHub pull requests waiting on the viewer, across the projects
 /// in Settings ▸ Projects, for Home's Reviews section.
 ///
-/// One `gh api graphql` request answers every group. An answer stands for
-/// `cacheLifetime`; a failed fetch keeps the last answer and waits longer
-/// before asking again with each consecutive failure. A search GitHub
-/// refuses keeps that search's last pull requests.
+/// One `gh api graphql` request per `ReviewQueueQuery.chunkSize` projects
+/// answers every group, run and decoded off the main actor. An answer
+/// stands for `cacheLifetime`; a failed fetch keeps the last answer and
+/// waits longer before asking again with each consecutive failure. A search
+/// GitHub refuses keeps that search's last pull requests.
 @MainActor
 @Observable
 final class ReviewQueueStore {
@@ -89,7 +90,6 @@ final class ReviewQueueStore {
             guard now().timeIntervalSince(askedAt) >= wait else { return }
         }
         let names = repositories.map(\.nameWithOwner)
-        guard let request = ReviewQueueQuery.request(repositories: names) else { return }
         if askedFor != repositories {
             queue = nil
             isPartial = false
@@ -100,28 +100,18 @@ final class ReviewQueueStore {
         isFetching = true
         let run = run
         Task {
-            let result: Result<ReviewQueueAnswer?, any Error>
-            do {
-                result = .success(try ReviewQueueQuery.decode(try await run(request.arguments), repositories: names))
-            } catch {
-                // gh exits non-zero when any search errors, with the rest
-                // of the answer still on stdout.
-                if let output = (error as? ForgeError)?.output,
-                   let partial = (try? ReviewQueueQuery.decode(output, repositories: names)) ?? nil {
-                    result = .success(partial)
-                } else {
-                    result = .failure(error)
-                }
-            }
+            let result = await Task.detached(priority: .utility) {
+                await ReviewQueueQuery.fetch(repositories: names, run: run)
+            }.value
             finish(result, names: names)
         }
     }
 
-    private func finish(_ result: Result<ReviewQueueAnswer?, any Error>, names: [String]) {
+    private func finish(_ result: Result<ReviewQueueAnswer, ReviewQueueFetchError>, names: [String]) {
         isFetching = false
         defer { didFetch?() }
         switch result {
-        case .success(let answer?):
+        case .success(let answer):
             failures = 0
             let searches = ReviewQueueQuery.searches(repositories: names)
             let (queue, pulls) = answer.queue(searches: searches, previous: lastPulls)
@@ -129,10 +119,8 @@ final class ReviewQueueStore {
             if self.queue != queue { self.queue = queue }
             isPartial = !answer.failed.isEmpty
             failureMessage = isPartial ? answer.errorMessage ?? "GitHub refused some searches" : nil
-        case .success(nil):
-            recordFailure("GitHub returned no results")
         case .failure(let error):
-            recordFailure((error as? ForgeError)?.message ?? error.localizedDescription)
+            recordFailure(error.message)
         }
         // The projects changed while this fetch ran.
         if askedFor != repositories { refreshIfDue() }

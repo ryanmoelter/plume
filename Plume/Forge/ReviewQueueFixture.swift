@@ -78,7 +78,7 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
         checks: String? = "SUCCESS"
     ) -> String {
         let rollup = checks.map {
-            #"{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"build","conclusion":"\#($0)","status":"COMPLETED","startedAt":"2026-11-30T10:00:00Z","detailsUrl":null}]}}}}]}"#
+            #"{"nodes":[{"commit":{"statusCheckRollup":{"state":"\#($0)"}}}]}"#
         } ?? #"{"nodes":[]}"#
         let decisionJSON = decision.map { "\"\($0)\"" } ?? "null"
         return """

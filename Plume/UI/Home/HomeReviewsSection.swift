@@ -21,9 +21,7 @@ enum HomeReviewsLayout {
     static let besideShift = (columnSpacing + columnWidth) / 2
 }
 
-/// "Needs attention" with the Reviews section beside or below it. Also
-/// keeps `ReviewQueueStore` tracking the projects, and polling, while Home
-/// is on screen.
+/// "Needs attention" with the Reviews section beside or below it.
 struct HomeNeedsAttentionAndReviews<NeedsAttention: View>: View, ThemedView {
     let isBeside: Bool
     let open: (_ taskID: UUID, _ tabID: UUID) -> Void
@@ -31,37 +29,44 @@ struct HomeNeedsAttentionAndReviews<NeedsAttention: View>: View, ThemedView {
     @ViewBuilder let needsAttention: () -> NeedsAttention
     @Environment(\.theme) var theme
     @State private var store = ReviewQueueStore.shared
-    @State private var settings = AppSettings.shared
-    @Query private var tasks: [WorkTask]
 
-    private var inputs: Inputs {
-        Inputs(
+    var body: some View {
+        let beside = store.hasRepositories && isBeside
+        // One layout for both arrangements keeps "Needs attention"'s
+        // identity, and its state, across the width threshold.
+        let layout = beside
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: HomeReviewsLayout.columnSpacing))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 32))
+        layout {
+            needsAttention()
+                .frame(width: beside ? dimensions.contentWidth : nil, alignment: .leading)
+            if store.hasRepositories {
+                HomeReviewsSection(store: store, open: open, select: select)
+                    .frame(width: beside ? HomeReviewsLayout.columnWidth : nil, alignment: .leading)
+            }
+        }
+        .fixedSize(horizontal: beside, vertical: false)
+    }
+}
+
+/// Keeps `ReviewQueueStore` tracking the projects of `tasks` and the
+/// configured ones, and polling, while the view is on screen.
+private struct HomeReviewsTracking: ViewModifier {
+    let tasks: [WorkTask]
+    @State private var store = ReviewQueueStore.shared
+    @State private var settings = AppSettings.shared
+
+    private struct Inputs: Equatable {
+        let repoPaths: [String]
+        let configuration: ProjectsConfiguration
+    }
+
+    func body(content: Content) -> some View {
+        let inputs = Inputs(
             repoPaths: Array(Set(tasks.flatMap(\.tabRepositories))).sorted(),
             configuration: settings.projectsConfiguration
         )
-    }
-
-    var body: some View {
-        Group {
-            if store.hasRepositories && isBeside {
-                HStack(alignment: .top, spacing: HomeReviewsLayout.columnSpacing) {
-                    needsAttention()
-                        .frame(width: dimensions.contentWidth, alignment: .leading)
-                    HomeReviewsSection(store: store, open: open, select: select)
-                        .frame(width: HomeReviewsLayout.columnWidth, alignment: .leading)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            } else {
-                VStack(alignment: .leading, spacing: 32) {
-                    needsAttention()
-                    if store.hasRepositories {
-                        HomeReviewsSection(store: store, open: open, select: select)
-                    }
-                }
-            }
-        }
-        .task(id: inputs) {
-            let inputs = inputs
+        content.task(id: inputs) {
             await store.track(repoPaths: inputs.repoPaths, configuration: inputs.configuration)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(ReviewQueueStore.pollInterval))
@@ -70,10 +75,11 @@ struct HomeNeedsAttentionAndReviews<NeedsAttention: View>: View, ThemedView {
             }
         }
     }
+}
 
-    private struct Inputs: Equatable {
-        let repoPaths: [String]
-        let configuration: ProjectsConfiguration
+extension View {
+    func homeReviewsTracking(tasks: [WorkTask]) -> some View {
+        modifier(HomeReviewsTracking(tasks: tasks))
     }
 }
 

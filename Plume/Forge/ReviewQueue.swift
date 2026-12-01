@@ -153,6 +153,17 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
     /// GitHub's first error message, if it sent any.
     var errorMessage: String?
 
+    /// Every search of `repositories` failed, with `message`.
+    static func failing(_ repositories: [String], message: String) -> ReviewQueueAnswer {
+        ReviewQueueAnswer(failed: Set(ReviewQueueQuery.searches(repositories: repositories)), errorMessage: message)
+    }
+
+    mutating func merge(_ other: ReviewQueueAnswer) {
+        pulls.merge(other.pulls) { _, new in new }
+        failed.formUnion(other.failed)
+        errorMessage = errorMessage ?? other.errorMessage
+    }
+
     /// The queue from this answer, with each failed search's pull requests
     /// taken from `previous` instead.
     func queue(
@@ -175,9 +186,13 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
     }
 }
 
-/// The one GraphQL request behind the review queue, and its decoder.
+/// The GraphQL requests behind the review queue, and their decoder.
 nonisolated enum ReviewQueueQuery {
     static let searchSize = 50
+    /// Repositories per request. Each has three searches of `searchSize`, so
+    /// this keeps a request far below GitHub's node limit, which fails the
+    /// whole request rather than trimming it.
+    static let chunkSize = 10
 
     private static let qualifiers: [(group: ReviewQueue.Group, qualifier: String)] = [
         (.requested, "user-review-requested:@me"),
@@ -185,7 +200,11 @@ nonisolated enum ReviewQueueQuery {
         (.team, "review-requested:@me"),
     ]
 
-    private static let nodeFields = GitHubMentionQuery.fields + " " + GitHubMentionQuery.statusFields
+    /// A row draws only the checks' aggregate, so this asks for the rollup's
+    /// state rather than every check, as `GitHubMentionQuery.statusFields` does.
+    private static let nodeFields = GitHubMentionQuery.fields
+        + " reviewDecision reviewRequests(first: 1) { totalCount } latestReviews(first: 1) { totalCount }"
+        + " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
         + " repository { nameWithOwner defaultBranchRef { name } } author { login }"
         + " headRefName baseRefName isCrossRepository"
 
@@ -198,6 +217,50 @@ nonisolated enum ReviewQueueQuery {
     /// `<group><n>`, for the `n`th repository: `requested0`, `team2`.
     static func alias(_ search: ReviewQueueSearch, in repositories: [String]) -> String {
         "\(search.group.rawValue)\(repositories.firstIndex(of: search.repository) ?? 0)"
+    }
+
+    /// `repositories` split into `chunkSize` runs, one request each.
+    static func chunks(_ repositories: [String]) -> [[String]] {
+        stride(from: 0, to: repositories.count, by: chunkSize).map {
+            Array(repositories[$0..<min($0 + chunkSize, repositories.count)])
+        }
+    }
+
+    /// Runs one request per chunk of `repositories`, one after another, since
+    /// GitHub throttles concurrent requests. A chunk that fails outright
+    /// fails each of its searches; the fetch fails only when no chunk
+    /// answered.
+    static func fetch(
+        repositories: [String],
+        run: ReviewQueueStore.Runner
+    ) async -> Result<ReviewQueueAnswer, ReviewQueueFetchError> {
+        var merged = ReviewQueueAnswer()
+        var answered = false
+        var firstFailure: String?
+        for chunk in chunks(repositories) {
+            guard let request = request(repositories: chunk) else { continue }
+            let answer: ReviewQueueAnswer?
+            do {
+                answer = try decode(try await run(request.arguments), repositories: chunk)
+                if answer == nil { firstFailure = firstFailure ?? "GitHub returned no results" }
+            } catch {
+                // gh exits non-zero when any search errors, with the rest of
+                // the answer still on stdout.
+                let output = (error as? ForgeError)?.output
+                answer = output.flatMap { (try? decode($0, repositories: chunk)) ?? nil }
+                if answer == nil {
+                    firstFailure = firstFailure ?? (error as? ForgeError)?.message ?? error.localizedDescription
+                }
+            }
+            if let answer {
+                answered = true
+                merged.merge(answer)
+            } else {
+                merged.merge(.failing(chunk, message: firstFailure ?? "GitHub returned no results"))
+            }
+        }
+        guard answered else { return .failure(ReviewQueueFetchError(message: firstFailure ?? "GitHub returned no results")) }
+        return .success(merged)
     }
 
     /// Nil with no repositories, since an unscoped search would read all of
@@ -220,6 +283,10 @@ nonisolated enum ReviewQueueQuery {
     }
 
     private struct Node: Decodable {
+        struct Rollup: Decodable { let state: String? }
+        struct Commit: Decodable { let statusCheckRollup: Rollup? }
+        struct CommitNode: Decodable { let commit: Commit? }
+        struct Commits: Decodable { let nodes: [CommitNode]? }
         struct Repository: Decodable {
             struct Branch: Decodable { let name: String? }
             let nameWithOwner: String?
@@ -233,9 +300,10 @@ nonisolated enum ReviewQueueQuery {
         let headRefName: String?
         let baseRefName: String?
         let isCrossRepository: Bool?
+        let rollupState: String?
 
         private enum CodingKeys: String, CodingKey {
-            case repository, author, headRefName, baseRefName, isCrossRepository
+            case repository, author, headRefName, baseRefName, isCrossRepository, commits
         }
 
         init(from decoder: Decoder) throws {
@@ -246,12 +314,18 @@ nonisolated enum ReviewQueueQuery {
             headRefName = try container.decodeIfPresent(String.self, forKey: .headRefName)
             baseRefName = try container.decodeIfPresent(String.self, forKey: .baseRefName)
             isCrossRepository = try container.decodeIfPresent(Bool.self, forKey: .isCrossRepository)
+            rollupState = try container.decodeIfPresent(Commits.self, forKey: .commits)?
+                .nodes?.first?.commit?.statusCheckRollup?.state
         }
 
         var pullRequest: ReviewQueue.PullRequest? {
-            guard let entry = base.entry,
+            guard var entry = base.entry,
                   let parts = repository?.nameWithOwner?.split(separator: "/"), parts.count == 2
             else { return nil }
+            // `CheckRollup.folding` reads GitHub's rollup states as it reads
+            // one check's: SUCCESS passes, FAILURE and ERROR fail, PENDING
+            // and EXPECTED wait.
+            if let rollupState { entry.checkContexts = [CheckContext(name: "statusCheckRollup", status: rollupState)] }
             return ReviewQueue.PullRequest(
                 reference: PullRequestReference(owner: String(parts[0]), repo: String(parts[1]), number: entry.number),
                 entry: entry,
@@ -288,4 +362,8 @@ nonisolated enum ReviewQueueQuery {
         }
         return answer
     }
+}
+
+nonisolated struct ReviewQueueFetchError: Error, Equatable {
+    let message: String
 }

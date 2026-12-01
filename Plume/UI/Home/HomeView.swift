@@ -32,6 +32,7 @@ struct HomeView: View {
                     picksDefaults: picksDefaults
                 )
             }
+            .homeReviewsTracking(tasks: tasks)
             .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
             .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
             .foregroundStyle(ThemeChrome.foreground(for: colorScheme) ?? .primary)

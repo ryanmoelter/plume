@@ -141,6 +141,35 @@ struct ReviewQueueTests {
         #expect(request.query.contains("reviewDecision"))
         #expect(request.query.contains("headRefName baseRefName isCrossRepository"))
         #expect(request.query.contains("defaultBranchRef { name }"))
+        #expect(request.query.contains("statusCheckRollup { state }"))
+        #expect(!request.query.contains("contexts("))
+    }
+
+    @Test func repositoriesSplitIntoChunksOfTen() {
+        let repositories = (0..<25).map { "o/r\($0)" }
+        let chunks = ReviewQueueQuery.chunks(repositories)
+        #expect(chunks.map(\.count) == [10, 10, 5])
+        #expect(chunks.flatMap { $0 } == repositories)
+    }
+
+    @Test func theRollupStateDecidesTheChecksGlyph() throws {
+        func rollup(_ state: String?) throws -> CheckRollup {
+            let commits = state.map { #"{"nodes":[{"commit":{"statusCheckRollup":{"state":"\#($0)"}}}]}"# } ?? #"{"nodes":[]}"#
+            let json = """
+                {"data":{"requested0":{"nodes":[{"number":1,"title":"T","url":"https://github.com/o/r/pull/1",\
+                "state":"OPEN","isDraft":false,"updatedAt":null,"repository":{"nameWithOwner":"o/r"},"commits":\(commits)}]},\
+                "authored0":{"nodes":[]},"team0":{"nodes":[]}}}
+                """
+            let answer = try #require(try ReviewQueueQuery.decode(Data(json.utf8), repositories: ["o/r"]))
+            let pull = try #require(answer.pulls[ReviewQueueSearch(group: .requested, repository: "o/r")]?.first)
+            return PullRequestSummary(pull.entry).checkRollup
+        }
+        #expect(try rollup("SUCCESS") == .success)
+        #expect(try rollup("FAILURE") == .failure)
+        #expect(try rollup("ERROR") == .failure)
+        #expect(try rollup("PENDING") == .pending)
+        #expect(try rollup("EXPECTED") == .pending)
+        #expect(try rollup(nil) == CheckRollup.none)
     }
 
     @Test func aRefusedRepositoryFailsOnlyItsOwnSearches() throws {
@@ -190,7 +219,7 @@ struct ReviewQueueTests {
         #expect(stack.pullRequest.reference == PullRequestReference(owner: "plume-fixtures", repo: "app", number: 111))
         #expect(stack.pullRequest.author == "bob")
         #expect(stack.pullRequest.defaultBranch == "main")
-        #expect(stack.stacked.map(\.entry.checkContexts.isEmpty) == [false, true])
+        #expect(stack.stacked.map { PullRequestSummary($0.entry).checkRollup } == [.failure, CheckRollup.none])
         let approved = try #require(queue.authored.first { $0.pullRequest.reference.number == 121 })
         #expect(approved.pullRequest.entry.reviewDecision == .approved)
     }
@@ -327,6 +356,21 @@ struct ReviewQueueStoreTests {
         #expect(store.queue?.isEmpty == true)
         #expect(store.isPartial)
         #expect(store.failureMessage != nil)
+    }
+
+    @Test func aFailedChunkFailsOnlyItsOwnRepositories() async {
+        let repositories = (0..<12).map { ReviewQueueStore.Repository(root: "/\($0)", nameWithOwner: "o/r\($0)") }
+        let store = ReviewQueueStore(
+            run: { arguments in
+                guard arguments.contains(where: { $0.hasPrefix("search9=") }) else { throw ForgeError(message: "boom") }
+                return Self.response(requested: [1], repositories: (0..<10).map { "o/r\($0)" })
+            },
+            resolve: { _, _ in repositories }
+        )
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        #expect(store.queue?.requested.map(\.pullRequest.reference.number) == [1])
+        #expect(store.isPartial)
+        #expect(store.failureMessage == "boom")
     }
 
     @Test func noGitHubProjectsMeansNoRequest() async {
