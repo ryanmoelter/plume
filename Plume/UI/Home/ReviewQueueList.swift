@@ -6,8 +6,9 @@ enum ReviewQueueRouting {
     nonisolated enum Choice: Equatable {
         case plume
         case browser(URL)
-        /// A fixture row with the Review lab off: its URL names no real pull
-        /// request, so there is nowhere to open it.
+        /// A fixture row with the Review lab off, whose URL names no real pull
+        /// request, or a row whose URL doesn't parse: there is nowhere to
+        /// open either.
         case nowhere
     }
 
@@ -35,13 +36,13 @@ enum ReviewQueueRouting {
         )
     }
 
-    static var rowsAreFixtures: Bool {
+    static let rowsAreFixtures: Bool = {
         #if DEBUG
         ReviewQueueFixture.isActive
         #else
         false
         #endif
-    }
+    }()
 }
 
 /// What a review queue row's click and menu do, beyond opening a browser.
@@ -231,10 +232,9 @@ struct ReviewQueueRow: View, ThemedView {
     private var url: URL? { URL(string: pull.entry.url) }
 
     private var detail: String {
-        let reference = pull.reference
-        let repository = showsOwner ? "\(reference.owner)/\(reference.repo)" : reference.repo
+        let repository = showsOwner ? pull.nameWithOwner : String(pull.nameWithOwner.split(separator: "/").last ?? "")
         return [
-            "\(repository) \(reference.numberLabel)",
+            "\(repository) \(pull.reference.numberLabel)",
             group == .authored ? nil : pull.author,
             row.stacked.isEmpty ? nil : "+\(row.stacked.count) stacked",
         ].compactMap { $0 }.joined(separator: " · ")

@@ -15,6 +15,7 @@ struct ReviewQueueTests {
     ) -> ReviewQueue.PullRequest {
         ReviewQueue.PullRequest(
             reference: PullRequestReference(owner: "o", repo: repo, number: number),
+            nameWithOwner: "o/\(repo)",
             entry: .init(
                 number: number, title: "PR \(number)", url: "https://github.com/o/\(repo)/pull/\(number)",
                 state: .open, isDraft: false, updatedAt: Date(timeIntervalSince1970: updated)
@@ -171,6 +172,18 @@ struct ReviewQueueTests {
         #expect(try rollup("PENDING") == .pending)
         #expect(try rollup("EXPECTED") == .pending)
         #expect(try rollup(nil) == CheckRollup.none)
+    }
+
+    @Test func aPullRequestKeepsItsRepositorysCasing() throws {
+        let json = """
+            {"data":{"requested0":{"nodes":[{"number":1,"title":"T","url":"https://github.com/Org/MyApp/pull/1",\
+            "state":"OPEN","isDraft":false,"updatedAt":null,"repository":{"nameWithOwner":"Org/MyApp"}}]},\
+            "authored0":{"nodes":[]},"team0":{"nodes":[]}}}
+            """
+        let answer = try #require(try ReviewQueueQuery.decode(Data(json.utf8), repositories: ["org/myapp"]))
+        let pull = try #require(answer.pulls[ReviewQueueSearch(group: .requested, repository: "org/myapp")]?.first)
+        #expect(pull.nameWithOwner == "Org/MyApp")
+        #expect(pull.reference.repo == "myapp")
     }
 
     @Test func aRefusedRepositoryFailsOnlyItsOwnSearches() throws {
@@ -357,6 +370,56 @@ struct ReviewQueueStoreTests {
         #expect(store.isPartial)
         #expect(!store.isStale)
         #expect(store.failureMessage == "refused")
+    }
+
+    @Test func refusingEverySearchBacksOffNoFasterThanTheCacheLifetime() async {
+        let calls = Mutex(0)
+        let clock = Clock()
+        let store = ReviewQueueStore(
+            run: { _ in
+                calls.withLock { $0 += 1 }
+                let json = #"{"data":{"requested0":null,"authored0":null,"team0":null},"errors":[{"message":"refused"}]}"#
+                throw ForgeError(message: "gh: refused", output: Data(json.utf8))
+            },
+            resolve: { _, _ in [Self.repository] },
+            now: { clock.now }
+        )
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        #expect(store.isPartial)
+        #expect(!store.isStale)
+        #expect(store.failureMessage == "refused")
+        for _ in 0..<3 {
+            clock.advance(ReviewQueueStore.cacheLifetime)
+            await fetching(store) { store.refreshIfDue() }
+        }
+        // The fourth refusal's backoff, 30 s doubled three times, outlasts
+        // the cache lifetime.
+        clock.advance(ReviewQueueStore.cacheLifetime)
+        store.refreshIfDue()
+        #expect(!store.isFetching)
+        #expect(calls.withLock { $0 } == 4)
+    }
+
+    @Test func changedRepositoriesStartTheBackoffOver() async {
+        let calls = Mutex(0)
+        let clock = Clock()
+        let repositories = Mutex([Self.repository])
+        let store = ReviewQueueStore(
+            run: { _ in
+                calls.withLock { $0 += 1 }
+                throw ForgeError(message: "boom")
+            },
+            resolve: { _, _ in repositories.withLock { $0 } },
+            now: { clock.now }
+        )
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        repositories.withLock { $0.append(.init(root: "/q", nameWithOwner: "o/q")) }
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        clock.advance(LinkedPullRequestStore.failureBackoff)
+        store.refreshIfDue()
+        #expect(store.isFetching)
+        if store.isFetching { await fetching(store) {} }
+        #expect(calls.withLock { $0 } == 3)
     }
 
     @Test func aRefusedSearchWithNoPreviousRowsIsNotEmpty() async {

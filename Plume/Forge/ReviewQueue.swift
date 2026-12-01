@@ -21,6 +21,8 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
 
     struct PullRequest: Equatable, Sendable, Identifiable {
         let reference: PullRequestReference
+        /// `owner/name` as GitHub spells it, which `reference` lowercases.
+        let nameWithOwner: String
         let entry: MentionCandidate.PullRequestEntry
         let author: String?
         let headRefName: String?
@@ -212,6 +214,8 @@ nonisolated enum ReviewQueueQuery {
 
     /// A row draws only the checks' aggregate, so this asks for the rollup's
     /// state rather than every check, as `GitHubMentionQuery.statusFields` does.
+    /// The aggregate counts every check, so a project's ignored pending checks
+    /// still read as pending here.
     private static let nodeFields = GitHubMentionQuery.fields
         + " reviewDecision reviewRequests(first: 1) { totalCount } latestReviews(first: 1) { totalCount }"
         + " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
@@ -330,14 +334,17 @@ nonisolated enum ReviewQueueQuery {
 
         var pullRequest: ReviewQueue.PullRequest? {
             guard var entry = base.entry,
-                  let parts = repository?.nameWithOwner?.split(separator: "/"), parts.count == 2
+                  let nameWithOwner = repository?.nameWithOwner
             else { return nil }
+            let parts = nameWithOwner.split(separator: "/")
+            guard parts.count == 2 else { return nil }
             // `CheckRollup.folding` reads GitHub's rollup states as it reads
             // one check's: SUCCESS passes, FAILURE and ERROR fail, PENDING
             // and EXPECTED wait.
             if let rollupState { entry.checkContexts = [CheckContext(name: "statusCheckRollup", status: rollupState)] }
             return ReviewQueue.PullRequest(
                 reference: PullRequestReference(owner: String(parts[0]), repo: String(parts[1]), number: entry.number),
+                nameWithOwner: nameWithOwner,
                 entry: entry,
                 author: author?.login,
                 headRefName: headRefName,

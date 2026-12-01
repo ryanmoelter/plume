@@ -50,6 +50,10 @@ final class ReviewQueueStore {
     @ObservationIgnored private var askedFor: [Repository] = []
     @ObservationIgnored private var lastPulls: [ReviewQueueSearch: [ReviewQueue.PullRequest]] = [:]
     @ObservationIgnored private var failures = 0
+    /// Whether GitHub refused every search of the last answer, which no
+    /// quick retry will change, so its backoff never undercuts
+    /// `cacheLifetime`.
+    @ObservationIgnored private var refusedEverySearch = false
 
     @ObservationIgnored private let run: Runner
     @ObservationIgnored private let resolve: Resolver
@@ -93,7 +97,8 @@ final class ReviewQueueStore {
     func refreshIfDue() {
         guard !repositories.isEmpty, !isFetching else { return }
         if askedFor == repositories, let askedAt {
-            let wait = failures > 0 ? LinkedPullRequestStore.backoff(afterFailures: failures) : Self.cacheLifetime
+            let backoff = LinkedPullRequestStore.backoff(afterFailures: failures)
+            let wait = failures == 0 ? Self.cacheLifetime : refusedEverySearch ? max(backoff, Self.cacheLifetime) : backoff
             guard now().timeIntervalSince(askedAt) >= wait else { return }
         }
         let names = repositories.map(\.nameWithOwner)
@@ -102,6 +107,8 @@ final class ReviewQueueStore {
             isPartial = false
             isStale = false
             failureMessage = nil
+            failures = 0
+            refusedEverySearch = false
         }
         askedFor = repositories
         askedAt = now()
@@ -120,15 +127,17 @@ final class ReviewQueueStore {
         defer { didFetch?() }
         switch result {
         case .success(let answer):
-            failures = 0
-            isStale = false
             let searches = ReviewQueueQuery.searches(repositories: names)
+            refusedEverySearch = Set(searches).isSubset(of: answer.failed)
+            failures = refusedEverySearch ? failures + 1 : 0
+            isStale = false
             let (queue, pulls) = answer.queue(searches: searches, previous: lastPulls)
             lastPulls = pulls
             if self.queue != queue { self.queue = queue }
             isPartial = !answer.failed.isEmpty
             failureMessage = isPartial ? answer.errorMessage ?? "GitHub refused some searches" : nil
         case .failure(let error):
+            refusedEverySearch = false
             recordFailure(error.message)
         }
         // The projects changed while this fetch ran.
