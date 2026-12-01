@@ -160,9 +160,16 @@ final class HomeComposerModel {
     }
 
     /// The next refresh starts from this task's group and project, and
-    /// selects the worktree containing `directory`.
+    /// selects the worktree containing `directory`. Drops the cached listing
+    /// so the mount's `loadWorktrees` applies the directory to a fresh one.
     func prefill(fromTaskID taskID: UUID, directory: String?) {
         pendingPrefill = PrefillRequest(taskID: taskID, directory: directory)
+        worktreeListing = nil
+    }
+
+    func discardPrefill() {
+        pendingPrefill = nil
+        pendingCheckoutDirectory = nil
     }
 
     /// Lists the chosen project's worktrees, and drops a chosen one that has
@@ -176,20 +183,19 @@ final class HomeComposerModel {
         guard !Task.isCancelled, destination.projectPath == project.path else { return }
         let loaded = HomeWorktreeListing(projectPath: project.path, worktrees: listing.worktrees, branch: listing.branch)
         worktreeListing = loaded
-        if applyPendingCheckoutDirectory() { return }
+        if applyPendingCheckoutDirectory() != nil { return }
         destination.workspace = loaded.validated(
             destination.workspace, fallback: catalog.defaultWorkspace(forProject: project.path)
         )
     }
 
-    /// Consumes the pending directory once the listing for the destination's
-    /// project is loaded; true when it chose a worktree.
-    private func applyPendingCheckoutDirectory() -> Bool {
-        guard let directory = pendingCheckoutDirectory, let listing = currentListing else { return false }
+    @discardableResult
+    private func applyPendingCheckoutDirectory() -> HomeWorkspaceChoice? {
+        guard let directory = pendingCheckoutDirectory, let listing = currentListing else { return nil }
         pendingCheckoutDirectory = nil
-        guard let choice = listing.choice(containing: directory) else { return false }
+        guard let choice = listing.choice(containing: directory) else { return nil }
         destination.workspace = choice
-        return true
+        return choice
     }
 
     func chooseGroup(_ id: UUID?) {
@@ -206,6 +212,7 @@ final class HomeComposerModel {
 
     func chooseWorkspace(_ choice: HomeWorkspaceChoice) {
         guard workspaceChoices.contains(choice) else { return }
+        pendingCheckoutDirectory = nil
         destination.workspace = choice
     }
 
@@ -219,23 +226,20 @@ final class HomeComposerModel {
         lastInputs = inputs
         refreshCount += 1
         let thisRefresh = refreshCount
-        let prefill = pendingPrefill
-        pendingPrefill = nil
         let paths = Set(inputs.tasks.compactMap(\.path) + configuredFolders() + addedFolders)
         let resolve = resolve
         let resolved = await Task.detached { resolve(Array(paths)) }.value
         guard !Task.isCancelled else { return }
-        guard thisRefresh == refreshCount else {
-            if pendingPrefill == nil { pendingPrefill = prefill }
-            return
-        }
+        guard thisRefresh == refreshCount else { return }
+        let prefill = pendingPrefill
+        pendingPrefill = nil
         resolvedProjects = resolved
         catalog = catalog(inputs: inputs)
         if let request = prefill {
             pendingCheckoutDirectory = request.directory
             destination = catalog.defaultDestination(recentTaskID: request.taskID)
             hasDefaulted = true
-            _ = applyPendingCheckoutDirectory()
+            applyPendingCheckoutDirectory()
         } else if hasDefaulted {
             destination = catalog.validated(destination)
         } else {

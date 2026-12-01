@@ -1,9 +1,9 @@
 import Foundation
 import SwiftData
 
-/// Turns a `HomeTaskPlan` into a task with a running agent: the same task New
-/// Terminal Task creates, given its workspace and the Home composer's launch
-/// choices, then launched with the plan's message the way a never-started tab
+/// Turns a `HomeTaskPlan` into a task with a running agent: a
+/// `TaskStore.createTask` task, given its workspace and the Home composer's
+/// launch choices, then launched with the plan's message the way a never-started tab
 /// sends its first one.
 @MainActor
 enum HomeTaskStarter {

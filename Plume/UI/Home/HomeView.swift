@@ -33,6 +33,7 @@ struct HomeView: View {
                 )
             }
             .homeReviewsTracking(tasks: tasks)
+            .onDisappear { composer.discardPrefill() }
             .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
             .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
             .foregroundStyle(ThemeChrome.foreground(for: colorScheme) ?? .primary)

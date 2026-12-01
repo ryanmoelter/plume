@@ -196,6 +196,7 @@ struct HomeComposerModelTests {
         await model.loadWorktrees()
         model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
         await model.refresh(inputs, recentTaskID: nil)
+        await model.loadWorktrees()
         #expect(model.destination.workspace == Self.fix)
     }
 
@@ -209,6 +210,58 @@ struct HomeComposerModelTests {
         model.chooseWorkspace(.newWorktree)
         await model.loadWorktrees()
         #expect(model.destination.workspace == .newWorktree)
+    }
+
+    @Test func aPrefillDropsTheCachedListingSoTheFreshOneApplies() async {
+        let (model, inputs, taskID) = prefilledModel()
+        let allWorktrees = disk.worktrees
+        disk.worktrees = [allWorktrees[0]]
+        await model.refresh(inputs, recentTaskID: nil)
+        await model.loadWorktrees()
+
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        await model.refresh(inputs, recentTaskID: nil)
+        disk.worktrees = allWorktrees
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == Self.fix)
+    }
+
+    @Test func choosingAWorkspaceBeforeTheListingLoadsBeatsThePrefill() async {
+        let (model, inputs, taskID) = prefilledModel()
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        await model.refresh(inputs, recentTaskID: nil)
+        model.chooseWorkspace(.newWorktree)
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == .newWorktree)
+    }
+
+    /// A superseded refresh can't be simulated through the `resolve` seam, so
+    /// this checks the prefill waits for a publishing refresh.
+    @Test func aPrefillWaitsForARefreshThatPublishes() async {
+        let (model, inputs, taskID) = prefilledModel()
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        let refresh = Task { await model.refresh(inputs, recentTaskID: nil) }
+        refresh.cancel()
+        await refresh.value
+        await model.refresh(inputs, recentTaskID: nil)
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == Self.fix)
+    }
+
+    @Test func discardingAPrefillRestoresTheRecentTaskDefaults() async {
+        disk.projects["/repos/plume"] = HomeProject(path: "/repos/plume", isRepository: true)
+        disk.projects["/docs/notes"] = HomeProject(path: "/docs/notes", isRepository: false)
+        let plume = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: nil, path: "/repos/plume", workspaceKindRaw: "", createdAt: Date()
+        )
+        let notes = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: nil, path: "/docs/notes", workspaceKindRaw: "", createdAt: Date()
+        )
+        let model = model()
+        model.prefill(fromTaskID: plume.id, directory: nil)
+        model.discardPrefill()
+        await model.refresh(HomeComposerInputs(groups: [], tasks: [plume, notes]), recentTaskID: notes.id)
+        #expect(model.destination.projectPath == "/docs/notes")
     }
 
     @Test func choosingAProjectDropsThePrefilledDirectory() async {
