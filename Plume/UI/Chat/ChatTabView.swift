@@ -1278,6 +1278,10 @@ struct ChatTabView: View, ThemedView {
         .environment(\.chatSubagentOpener, subagentOpener)
         .environment(\.chatSessionDirectory, sessionDirectory)
         .environment(\.chatProposalBoard, proposalBoard)
+        .environment(
+            \.chatRepliesSentToParent,
+            RepliesSentToParent(raw: tab.repliesSentToParentRaw).messageIDs(aliases: transcript.messageIDByReplyID)
+        )
         .overlay(alignment: .bottom) {
             let reserve = geometry.chatTrailingReserve
             // Moves with the chat's own horizontal shift.

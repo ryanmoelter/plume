@@ -35,6 +35,14 @@ nonisolated struct ChildSessionReportParams: Decodable, Equatable {
     var text: String?
     var wakes: Bool?
     var kind: Kind?
+    /// The child's chat message the turn report quotes, or `latest` for its
+    /// transcript's last reply.
+    var replyID: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case child, text, wakes, kind
+        case replyID = "reply_id"
+    }
 }
 
 /// `child-session.propose` and `child-session.offer`: the `start_session`
@@ -200,7 +208,10 @@ enum ControlChildSessionCommands {
         guard let text = params.text else { throw ControlError.badParams("child-session.report needs text") }
         switch params.kind ?? .turn {
         case .turn:
-            ChildSessionCoordinator.shared.simulateTurnFinished(in: child, text: text, wakes: params.wakes ?? true)
+            let replyID = try params.replyID.map { try resolvedReplyID($0, of: child) }
+            ChildSessionCoordinator.shared.simulateTurnFinished(
+                in: child, text: text, wakes: params.wakes ?? true, replyID: replyID
+            )
             return ChildSessionResult(parentTabID: parent.id, childTabID: child.id, message: "reported")
         case .message:
             switch await ChildSessionCoordinator.shared.simulateMessageToParent(from: child, text: text) {
@@ -208,6 +219,23 @@ enum ControlChildSessionCommands {
             case .failure(let error): throw ControlError.badParams(error.message)
             }
         }
+    }
+
+    private static func resolvedReplyID(_ reference: String, of child: TaskTab) throws -> String {
+        guard reference == "latest" else { return reference }
+        let messages = TranscriptStore.shared.transcript(forTab: child.id)?.messages ?? []
+        guard let reply = messages.last(where: { $0.role == .assistant }) else {
+            throw ControlError.notFound("a reply in tab \(child.id)'s transcript")
+        }
+        return reply.id
+    }
+
+    /// Stands in for the user sending a message in `parent`: the held notes
+    /// that message would carry in front are taken, and go nowhere.
+    static func takeHeld(_ params: ChildSessionProposalsParams, in context: ModelContext) throws -> ChildSessionResult {
+        let parent = try tab(params.parent, in: context)
+        let taken = ChildSessionCoordinator.shared.simulateUserMessage(in: parent)
+        return ChildSessionResult(parentTabID: parent.id, childTabID: nil, message: taken ?? "")
     }
 
     static func propose(_ params: ChildSessionProposeParams, in context: ModelContext) throws -> ChildSessionResult {

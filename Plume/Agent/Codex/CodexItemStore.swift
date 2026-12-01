@@ -434,6 +434,11 @@ final class CodexItemStore {
     }
 
     private func stableID(_ itemID: String, turnID: String?) -> String {
+        Self.messageID(itemID: itemID, turnID: turnID)
+    }
+
+    /// The id of the chat message an item renders as.
+    nonisolated static func messageID(itemID: String, turnID: String?) -> String {
         guard let turnID, !turnID.isEmpty else { return itemID }
         return "\(turnID)#\(itemID)"
     }

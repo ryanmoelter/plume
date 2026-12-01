@@ -575,6 +575,8 @@ enum AccessibilityID {
     static let messageForkButton = "message-fork-button"
     static let rewindFailureToast = "rewind-failure-toast"
     static let messageForkMarker = "message-fork-marker"
+    /// A child session's reply that reached its parent, labelled with the message id.
+    static let messageSentToParentTag = "message-sent-to-parent-tag"
     static let chatForkFailureCloseTab = "chat-fork-failure-close-tab"
     /// The disclosure under a slash command, labelled with its piece id.
     static let slashCommandPrompt = "slash-command-prompt"

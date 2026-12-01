@@ -45,6 +45,22 @@ struct ControlChildSessionCommandsTests {
             return
         }
         #expect(message == ChildSessionReportParams(child: "Fix", text: "Ready", kind: .message))
+
+        guard case .reportChildSession(let reply) = try decode(
+            #"{"id":"4","command":"child-session.report","child":"Fix","text":"Done","reply_id":"latest"}"#
+        ) else {
+            Issue.record("expected child-session.report")
+            return
+        }
+        #expect(reply == ChildSessionReportParams(child: "Fix", text: "Done", replyID: "latest"))
+
+        guard case .takeHeldChildSessionNotes(let take) = try decode(
+            #"{"id":"5","command":"child-session.take-held","parent":"Lead"}"#
+        ) else {
+            Issue.record("expected child-session.take-held")
+            return
+        }
+        #expect(take == ChildSessionProposalsParams(parent: "Lead"))
     }
 
     @Test func aReportedMessageAnswersAsSendMessageDoes() async throws {

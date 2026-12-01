@@ -1718,7 +1718,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             isError: result.isError && !wasInterrupted,
             wasInterrupted: wasInterrupted,
             isHostDriven: turnHostMessages.all > 0,
-            isParentDriven: turnHostMessages.fromParent > 0
+            isParentDriven: turnHostMessages.fromParent > 0,
+            replyID: result.isError || wasInterrupted || (result.text ?? "").isEmpty ? nil : lastAssistantMessageID
         )
         turnHostMessages = HostMessageTally()
         // Last, so a message the observer sends finds the queue already moved on.
@@ -2063,4 +2064,6 @@ struct AgentTurnOutcome: Equatable {
     /// A queued message the user wrote began the next turn before this
     /// outcome was reported.
     var userTurnFollows = false
+    /// The chat message that holds `text`, when `text` is the turn's reply.
+    var replyID: String?
 }

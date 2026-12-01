@@ -48,6 +48,9 @@ nonisolated struct Transcript: Equatable {
     /// ones no rendered message came from. A fork cuts at the target's parent
     /// rather than the target, so the redo action reads it from here.
     var parentByMessageID: [String: String] = [:]
+    /// The rendered message each API message id names, for the replies
+    /// folded into a message that renders under another reply's id.
+    var messageIDByReplyID: [String: String] = [:]
 
     /// Whether `messageID` is a row where the conversation forked.
     func isForkPoint(messageID: String) -> Bool {
@@ -120,6 +123,7 @@ nonisolated enum TranscriptParser {
         private var pendingAssistantBlocks: [ChatBlock] = []
         private var pendingAssistantID: String?
         private var pendingAssistantTimestamp: Date?
+        private var pendingFoldedReplyIDs: [String] = []
 
         private var pendingToolCalls: [String: ToolCallLocation] = [:]
         private var assistantIDs: Set<String> = []
@@ -318,6 +322,10 @@ nonisolated enum TranscriptParser {
                         pendingAssistantID = entry.uuid
                     }
                 }
+                if let apiID = message.id, apiID != pendingAssistantID, !assistantIDs.contains(apiID),
+                   !pendingFoldedReplyIDs.contains(apiID) {
+                    pendingFoldedReplyIDs.append(apiID)
+                }
                 if pendingAssistantTimestamp == nil { pendingAssistantTimestamp = entry.timestamp }
 
             case ("user", "user"):
@@ -438,7 +446,10 @@ nonisolated enum TranscriptParser {
                 blocks: pendingAssistantBlocks,
                 timestamp: pendingAssistantTimestamp
             ))
-            if let id = pendingAssistantID { messageIndexByUUID[id] = messageIndex }
+            if let id = pendingAssistantID {
+                messageIndexByUUID[id] = messageIndex
+                for replyID in pendingFoldedReplyIDs { transcript.messageIDByReplyID[replyID] = id }
+            }
             for uuid in pendingAssistantRowUUIDs { messageIndexByUUID[uuid] = messageIndex }
             for (id, location) in pendingToolCalls {
                 if case .pendingAssistant(let blockIndex) = location {
@@ -447,6 +458,7 @@ nonisolated enum TranscriptParser {
             }
             pendingAssistantBlocks = []
             pendingAssistantRowUUIDs = []
+            pendingFoldedReplyIDs = []
             rowUUIDsInPendingRun = []
             pendingAssistantID = nil
             pendingAssistantTimestamp = nil
