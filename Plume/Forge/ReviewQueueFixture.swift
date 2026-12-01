@@ -95,7 +95,8 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
 
     /// Two direct requests, one a stack of three; two of the viewer's own;
     /// one requested of a team, beside a direct request the team search
-    /// also returns. Each opens into the scenario `scenarios` names.
+    /// also returns. Each opens into the scenario `scenarios` names. #131's
+    /// title truncates at any row width, ahead of its two trailing glyphs.
     static let sampleResponse: String = {
         let requested = [
             node(101, "Add the review queue to Home", author: "alice", head: "alice/review-queue"),
@@ -108,7 +109,11 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
             node(122, "Draft: tidy settings panes", author: "me", head: "me/settings", isDraft: true),
         ]
         let team = [
-            node(131, "Bump the Ghostty pin", author: "carol", head: "carol/ghostty", decision: "CHANGES_REQUESTED"),
+            node(
+                131,
+                "Bump the Ghostty pin to 1.5.2, regenerate the config loader's theme fixtures, and move every surface option onto the new wrapper API",
+                author: "carol", head: "carol/ghostty", isDraft: true, decision: "CHANGES_REQUESTED", checks: "FAILURE"
+            ),
             requested[0],
         ]
         func search(_ nodes: [String]) -> String { #"{"nodes":["# + nodes.joined(separator: ",") + "]}" }
