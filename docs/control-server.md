@@ -52,6 +52,15 @@ To tear the instance down, capture its pid at launch — `open` reports none its
 
 Every seeded tab has a distinct title and a headless transport. Some children carry a live attention status or an unread mark, so their headers read bold while Settings ▸ Visuals ▸ Sidebar ▸ "Bold agents that need attention" (`settings-sidebar-bold-agent-attention-toggle`, value `on` or `off`, off by default) is on. No tab has a session ID, so nothing launches `claude` until a message is sent. The folders sit under `/tmp/plume-fixtures/child-sessions` and never exist: their git, checkout, pull request and Linear states are stubbed in the stores, so nothing touches a repository or the network. `ChildSessionFixtures` builds them.
 
+**`PLUME_REVIEW_QUEUE_FIXTURE=<fixture>` fills Home's Reviews section with no GitHub call.** `ReviewQueueFixture` stands in for `gh` behind `ReviewQueueStore`, so the decoder, the grouping and the view all run unchanged, and the section shows one fixture project, `plume-fixtures/app`, whatever Settings ▸ Projects holds. The fixture is one of:
+
+- `sample`: two requests from you, one of them a stack of three (#111 to #113, one row); two of yours, one approved and one a draft; one requested of your team (#131). The team search also returns #101, which shows only under "Requested from you".
+- `empty`: every group empty, so the section reads "Nothing to review."
+- `failure`: every request fails, so the section reads "Couldn't load reviews: …".
+- Any other value: a path to a JSON file holding a `gh api graphql` response in the shape `ReviewQueueQuery.request` asks for, with searches aliased `requested<n>`, `authored<n>` and `team<n>`. `ReviewQueueFixture.sampleResponse` is a worked example.
+
+The section is `home-reviews-section`, whose value counts the rows per group (`requested: 2, authored: 2, team: 1`), or reads `loading` or `failed`. Each group's header is `home-reviews-group-header`, labelled `requested`, `authored` or `team`, with value `expanded` or `collapsed`; `invoke` toggles it. Each row is `home-review-row`, labelled `owner/repo#number`, with its group as the value, plus `stack of <n>` for a stack. Invoking a row opens the pull request: with the Review lab on (`PLUME_LABS_REVIEW=1`) in a review tab, reusing a task that already has one for it and otherwise creating a task; with the lab off, in the browser. The column sits right of "Needs attention" once the window is wide enough (`HomeReviewsLayout.fitsBeside`), and below it otherwise.
+
 ## Wire format
 
 One JSON object per line in each direction. A request is `{"id": "<any string>", "command": "<name>", ...params}`; the response repeats `id` and carries `"ok": true, "result": {...}` or `"ok": false, "error": "..."`. Requests on one connection are answered in order, so a driver can queue a click and a read and trust the read sees the click. A malformed line gets an error response with `"id": null`.

@@ -20,6 +20,7 @@ struct HomeView: View {
         HomeContent(
             feed: HomeFeed(tasks: tasks, source: .live),
             open: open,
+            select: select,
             composer: HomeComposer(model: composer, onSend: start)
         )
             .task(id: HomeComposerInputs(tasks: tasks, groups: groups)) {
@@ -52,6 +53,7 @@ struct HomeView: View {
 private struct HomeContent: View, ThemedView {
     let feed: HomeFeed
     let open: (UUID, UUID) -> Void
+    let select: (UUID) -> Void
     let composer: HomeComposer
     @Environment(\.theme) var theme
     @State private var hangsMarkers = false
@@ -59,6 +61,8 @@ private struct HomeContent: View, ThemedView {
     @State private var scrollGeometry = HomeScrollGeometry()
     @State private var scrollReserve: CGFloat = 0
     @State private var skills = BundledSkillsStatus.shared
+    @State private var fitsReviewsBeside = false
+    @State private var reviews = ReviewQueueStore.shared
 
     private var claudeCodeInstalled: Bool {
         AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? []).contains(.claudeCode)
@@ -82,7 +86,9 @@ private struct HomeContent: View, ThemedView {
                     status: skills,
                     isWanted: (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
                 )
-                needsYouSection
+                HomeNeedsAttentionAndReviews(isBeside: fitsReviewsBeside, open: open, select: select) {
+                    needsYouSection
+                }
                 if !feed.running.isEmpty {
                     quietSection("Running", items: feed.running, plainEmphasis: .primary)
                 }
@@ -118,6 +124,7 @@ private struct HomeContent: View, ThemedView {
             .padding(.horizontal, dimensions.horizontalEdgePadding)
             .padding(.vertical, 40)
             .padding(.bottom, scrollReserve)
+            .offset(x: fitsReviewsBeside && reviews.hasRepositories ? -HomeReviewsLayout.besideShift : 0)
             .frame(maxWidth: .infinity)
             .coordinateSpace(.named(HomeScrollGeometry.contentSpace))
         }
@@ -136,6 +143,12 @@ private struct HomeContent: View, ThemedView {
             (proxy.size.width - dimensions.contentWidth) / 2
                 >= HomeRow.gutterWidth + dimensions.horizontalEdgePadding
         } action: { hangsMarkers = $0 }
+        .onGeometryChange(for: Bool.self) { [dimensions] proxy in
+            HomeReviewsLayout.fitsBeside(
+                width: proxy.size.width, contentWidth: dimensions.contentWidth,
+                margin: HomeRow.gutterWidth + dimensions.horizontalEdgePadding
+            )
+        } action: { fitsReviewsBeside = $0 }
         .plumeID(AccessibilityID.homeView)
     }
 
