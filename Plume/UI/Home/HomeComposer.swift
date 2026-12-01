@@ -40,6 +40,7 @@ struct HomeComposer: View, ThemedView {
         ChatComposer(
             task: home.task,
             tab: home.tab,
+            focusRequests: model.focusRequests,
             suggestionDirection: .down,
             handOff: ComposerHandOff(
                 placeholder: "Start a new task…",

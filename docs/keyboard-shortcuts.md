@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Plume binds two kinds of chord. The fixed ones (⌘N, ⌘T, ⌘W, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. The four cycling commands — next/previous tab, next/previous task — plus Send Now, Home and the composer's four formatting keys are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob.
+Plume binds two kinds of chord. The fixed ones (⌘N, ⌥⌘N, ⌘T, ⌘W, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. ⌘N selects Home and focuses its composer, filling the destination from the selected task; ⌥⌘N (New Terminal Task) creates a task at once with a terminal as its first tab. ⇧⌘N stays unbound. The four cycling commands — next/previous tab, next/previous task — plus Send Now, Home and the composer's four formatting keys are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob.
 
 ## Home
 

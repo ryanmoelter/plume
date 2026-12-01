@@ -29,7 +29,15 @@ final class HomeComposerModel {
     var destination = HomeDestination(groupID: nil, projectPath: nil, workspace: .projectFolder)
     private(set) var isStarting = false
     var errorMessage: String?
+    private(set) var focusRequests = 0
 
+    private struct PrefillRequest {
+        let taskID: UUID
+        let directory: String?
+    }
+
+    @ObservationIgnored private var pendingPrefill: PrefillRequest?
+    @ObservationIgnored private var pendingCheckoutDirectory: String?
     @ObservationIgnored private var hasDefaulted = false
     @ObservationIgnored private var lastInputs: HomeComposerInputs?
     /// Only the latest refresh publishes; an older one finishing late would
@@ -143,6 +151,16 @@ final class HomeComposerModel {
         return currentListing?.choices ?? [.projectFolder, .newWorktree]
     }
 
+    func requestFocus() {
+        focusRequests += 1
+    }
+
+    /// The next refresh starts from this task's group and project, and
+    /// selects the worktree containing `directory`.
+    func prefill(fromTaskID taskID: UUID, directory: String?) {
+        pendingPrefill = PrefillRequest(taskID: taskID, directory: directory)
+    }
+
     /// Lists the chosen project's worktrees, and drops a chosen one that has
     /// since gone.
     func loadWorktrees() async {
@@ -153,6 +171,13 @@ final class HomeComposerModel {
         guard !Task.isCancelled, destination.projectPath == project.path else { return }
         let loaded = HomeWorktreeListing(projectPath: project.path, worktrees: listing.worktrees, branch: listing.branch)
         worktreeListing = loaded
+        if let directory = pendingCheckoutDirectory {
+            pendingCheckoutDirectory = nil
+            if let choice = loaded.choice(containing: directory) {
+                destination.workspace = choice
+                return
+            }
+        }
         destination.workspace = loaded.validated(
             destination.workspace, fallback: catalog.defaultWorkspace(forProject: project.path)
         )
@@ -190,7 +215,12 @@ final class HomeComposerModel {
         guard !Task.isCancelled, thisRefresh == refreshCount else { return }
         resolvedProjects = resolved
         catalog = catalog(inputs: inputs)
-        if hasDefaulted {
+        if let request = pendingPrefill {
+            pendingPrefill = nil
+            pendingCheckoutDirectory = request.directory
+            destination = catalog.defaultDestination(recentTaskID: request.taskID)
+            hasDefaulted = true
+        } else if hasDefaulted {
             destination = catalog.validated(destination)
         } else {
             destination = catalog.defaultDestination(recentTaskID: recentTaskID)

@@ -149,4 +149,31 @@ struct HomeComposerModelTests {
         await model.refresh(inputs, recentTaskID: nil)
         #expect(model.catalog.projects.map(\.path) == ["/repos/plume"])
     }
+
+    @Test func aPrefillPicksTheTasksProjectOverTheRecentOne() async {
+        disk.projects["/repos/plume"] = HomeProject(path: "/repos/plume", isRepository: true)
+        disk.projects["/docs/notes"] = HomeProject(path: "/docs/notes", isRepository: false)
+        let groupA = HomeDestinationCatalog.GroupOption(id: UUID(), name: "A", tintRaw: nil, iconName: nil)
+        let groupB = HomeDestinationCatalog.GroupOption(id: UUID(), name: "B", tintRaw: nil, iconName: nil)
+        let plume = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: groupA.id, path: "/repos/plume", workspaceKindRaw: "", createdAt: Date()
+        )
+        let notes = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: groupB.id, path: "/docs/notes", workspaceKindRaw: "", createdAt: Date()
+        )
+        let model = model()
+        model.prefill(fromTaskID: plume.id, directory: nil)
+        await model.refresh(
+            HomeComposerInputs(groups: [groupA, groupB], tasks: [plume, notes]), recentTaskID: notes.id
+        )
+        #expect(model.destination.groupID == groupA.id)
+        #expect(model.destination.projectPath == "/repos/plume")
+    }
+
+    @Test func requestingFocusCountsUp() {
+        let model = model()
+        model.requestFocus()
+        model.requestFocus()
+        #expect(model.focusRequests == 2)
+    }
 }

@@ -264,6 +264,10 @@ struct MainWindow: View {
                     if let destination { window.choose(destination) }
                 }
                 .focusedSceneValue(\.newTaskAction) {
+                    HomeComposerTab.shared.compose(from: window.selectedTask)
+                    window.choose(.home)
+                }
+                .focusedSceneValue(\.newTerminalTaskAction) {
                     let group = window.selectedTask?.group
                     let siblings = window.tasks.filter { $0.group?.id == group?.id }
                     let task = TaskStore.createTask(
@@ -271,7 +275,8 @@ struct MainWindow: View {
                         group: group,
                         siblings: siblings,
                         defaultsToRecentFolder: true,
-                        inheritingFrom: window.selectedTask
+                        inheritingFrom: window.selectedTask,
+                        firstTab: .terminal
                     )
                     window.choose(.task(task.id))
                 }

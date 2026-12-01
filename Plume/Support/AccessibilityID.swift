@@ -259,6 +259,8 @@ enum AccessibilityID {
     static let splitToggle = "split-toggle"
     static let newChatTabMenuItem = "new-chat-tab-menu-item"
     static let newTerminalTabMenuItem = "new-terminal-tab-menu-item"
+    static let newTaskCommand = "new-task-command"
+    static let newTerminalTaskCommand = "new-terminal-task-command"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
     static let newReviewQueueTabMenuItem = "new-review-queue-tab-menu-item"
     /// A review queue tab's content; `value` reads like `homeReviewsSection`'s.

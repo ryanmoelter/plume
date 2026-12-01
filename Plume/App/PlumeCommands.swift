@@ -5,6 +5,10 @@ struct NewTaskActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+struct NewTerminalTaskActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 struct ShowArchiveActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -66,6 +70,11 @@ extension FocusedValues {
         set { self[NewTaskActionKey.self] = newValue }
     }
 
+    var newTerminalTaskAction: (() -> Void)? {
+        get { self[NewTerminalTaskActionKey.self] }
+        set { self[NewTerminalTaskActionKey.self] = newValue }
+    }
+
     var showArchiveAction: (() -> Void)? {
         get { self[ShowArchiveActionKey.self] }
         set { self[ShowArchiveActionKey.self] = newValue }
@@ -105,6 +114,7 @@ extension FocusedValues {
 /// the button — there is no second list to update.
 enum PlumeShortcuts {
     static let newTask = MenuShortcut("n")
+    static let newTerminalTask = MenuShortcut("n", modifiers: [.command, .option])
     static let newTerminalTab = MenuShortcut("t")
     static let newAgentTab = MenuShortcut("t", modifiers: [.command, .option])
     static let showArchive = MenuShortcut("a", modifiers: [.command, .shift])
@@ -120,7 +130,7 @@ enum PlumeShortcuts {
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
 
     private static let fixed: [MenuShortcut] = [
-        newTask, newTerminalTab, newAgentTab, showArchive, closeTab, archiveTask,
+        newTask, newTerminalTask, newTerminalTab, newAgentTab, showArchive, closeTab, archiveTask,
         toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
     ] + selectTab
 
@@ -135,6 +145,7 @@ enum PlumeShortcuts {
 
 struct PlumeCommands: Commands {
     @FocusedValue(\.newTaskAction) private var newTask
+    @FocusedValue(\.newTerminalTaskAction) private var newTerminalTask
     @FocusedValue(\.showArchiveAction) private var showArchive
     @FocusedValue(\.showHomeAction) private var showHome
     @FocusedValue(\.showImportAction) private var showImport
@@ -153,7 +164,13 @@ struct PlumeCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Task") { newTask?() }
                 .keyboardShortcut(PlumeShortcuts.newTask)
+                .plumeID(AccessibilityID.newTaskCommand)
                 .disabled(newTask == nil)
+
+            Button("New Terminal Task") { newTerminalTask?() }
+                .keyboardShortcut(PlumeShortcuts.newTerminalTask)
+                .plumeID(AccessibilityID.newTerminalTaskCommand)
+                .disabled(newTerminalTask == nil)
 
             Button("New Terminal Tab") { task?.addTab(.terminal) }
                 .keyboardShortcut(PlumeShortcuts.newTerminalTab)
