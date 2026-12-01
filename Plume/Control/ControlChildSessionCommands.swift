@@ -223,7 +223,11 @@ enum ControlChildSessionCommands {
 
     private static func resolvedReplyID(_ reference: String, of child: TaskTab) throws -> String {
         guard reference == "latest" else { return reference }
-        let messages = TranscriptStore.shared.transcript(forTab: child.id)?.messages ?? []
+        let transcript = switch child.provider {
+        case .claudeCode: TranscriptStore.shared.transcript(forTab: child.id)
+        case .codex: CodexItemStore.shared.transcript(forTab: child.id)
+        }
+        let messages = transcript?.messages ?? []
         guard let reply = messages.last(where: { $0.role == .assistant }) else {
             throw ControlError.notFound("a reply in tab \(child.id)'s transcript")
         }
@@ -231,7 +235,8 @@ enum ControlChildSessionCommands {
     }
 
     /// Stands in for the user sending a message in `parent`: the held notes
-    /// that message would carry in front are taken, and go nowhere.
+    /// that message would carry in front are taken and count as sent, but
+    /// reach no CLI.
     static func takeHeld(_ params: ChildSessionProposalsParams, in context: ModelContext) throws -> ChildSessionResult {
         let parent = try tab(params.parent, in: context)
         let taken = ChildSessionCoordinator.shared.simulateUserMessage(in: parent)

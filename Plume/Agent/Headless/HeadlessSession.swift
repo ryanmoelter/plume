@@ -339,6 +339,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Handed host messages the user took off the queue or withdrew, which
     /// never reach the composer.
     @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    /// Told when host messages, preambles included, are written to the CLI.
+    @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
+    /// Told when host messages go back to wait for a later write, whether or
+    /// not an earlier one reached the CLI.
+    @ObservationIgnored var onHostMessagesParked: (([HostMessage]) -> Void)?
     /// Host messages the running turn carries.
     @ObservationIgnored private var turnHostMessages = HostMessageTally()
     /// Host messages still on their way in when a held turn end stopped
@@ -609,6 +614,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             queue.append(message)
         }
         restorePreamble(of: turn)
+        onHostMessagesParked?(turn.preamble + turn.hosts)
     }
 
     private func restorePreamble(of turn: OutgoingTurn) {
@@ -643,6 +649,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             forkCutPoint.promptSent(uuid)
         }
         turnHostMessages += HostMessageTally(turn.hosts)
+        onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
     }
 
@@ -731,6 +738,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
         turnHostMessages += HostMessageTally(turn.hosts)
         deliveringMessages.append(message)
+        onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
     }
 
@@ -1574,6 +1582,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// turn's reply before the transcript has caught up with it.
     private func beginUnpromptedTurn() {
         endDeliveryHold()
+        lastAssistantMessageID = nil
         turnHostMessages += hostMessagesAwaitingTurn
         hostMessagesAwaitingTurn = HostMessageTally()
         isWorking = true
@@ -1719,7 +1728,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             wasInterrupted: wasInterrupted,
             isHostDriven: turnHostMessages.all > 0,
             isParentDriven: turnHostMessages.fromParent > 0,
-            replyID: result.isError || wasInterrupted || (result.text ?? "").isEmpty ? nil : lastAssistantMessageID
+            replyID: result.isError || (result.text ?? "").isEmpty ? nil : lastAssistantMessageID
         )
         turnHostMessages = HostMessageTally()
         // Last, so a message the observer sends finds the queue already moved on.
@@ -2064,6 +2073,7 @@ struct AgentTurnOutcome: Equatable {
     /// A queued message the user wrote began the next turn before this
     /// outcome was reported.
     var userTurnFollows = false
-    /// The chat message that holds `text`, when `text` is the turn's reply.
+    /// The chat message that holds `text`, whenever `text` is a reply rather
+    /// than an error, interrupted turns included, since the report quotes it.
     var replyID: String?
 }

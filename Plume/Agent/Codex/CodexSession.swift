@@ -112,6 +112,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var workingSince: Date?
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
     @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    /// Told when host messages, preambles included, reach app-server.
+    @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
     @ObservationIgnored var onThreadAdopted: ((String) -> Void)?
     private var activeHosts: [HostMessage] = []
     private var finalReply: String?
@@ -703,6 +705,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         // A failure here falls back to the queue, so it is no error to show.
         guard wire.hasContent, canSteer, await steerTurn(with: wire, reportsFailure: false) else { return false }
         activeHosts.append(message)
+        onHostMessagesWritten?([message])
         return true
     }
 
@@ -772,6 +775,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         Task {
             do {
                 let result = try await client.send("turn/start", .object(params))
+                onHostMessagesWritten?(turn.preamble + turn.hosts)
                 if requestedRoots { appliedAdditionalDirectories = requestedDirectories }
                 if TitleStore.shared.title(forTab: tabID) == nil, let title = CodexThreadTitle.preview(blocks.plainText) {
                     TitleStore.shared.setTitle(title, forTab: tabID, source: .fallback)

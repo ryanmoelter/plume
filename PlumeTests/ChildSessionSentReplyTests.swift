@@ -4,9 +4,10 @@ import Testing
 @testable import Plume
 
 /// A child's turn reply is tagged as sent to its parent only once its
-/// report reaches the parent's session: a wake, or the user's next message
+/// report is written to the parent's CLI: a wake, or the user's next message
 /// carrying held notes. A held report that a newer one replaces never gets
-/// there, and notes the parent's session hands back lose their tag.
+/// there, and notes the parent's session hands back or cannot write lose
+/// their tag.
 @MainActor
 struct ChildSessionSentReplyTests {
     private let context: ModelContext
@@ -39,6 +40,7 @@ struct ChildSessionSentReplyTests {
             ? try #require(AgentSessionManager.shared.session(for: parentTab.id, taskID: task.id) as? HeadlessSession)
             : HeadlessSession(tabID: parentTab.id, taskID: task.id)
         parent.debugLineSink = { _ in }
+        parent.queuedMessageDelivery = { .endOfTurn }
         let child = HeadlessSession(tabID: childTab.id, taskID: task.id)
         child.queuedMessageDelivery = { .endOfTurn }
         child.debugLineSink = { _ in }
@@ -87,7 +89,7 @@ struct ChildSessionSentReplyTests {
         childTurn(family, replyID: "msg_A")
         #expect(sent(family).isEmpty)
 
-        _ = family.parent.userMessagePreamble?()
+        family.parent.submit(text: "next")
 
         #expect(sent(family) == ["msg_A"])
     }
@@ -98,21 +100,46 @@ struct ChildSessionSentReplyTests {
 
         childTurn(family, replyID: "msg_A")
         childTurn(family, replyID: "msg_B")
-        _ = family.parent.userMessagePreamble?()
+        family.parent.submit(text: "next")
 
         #expect(sent(family) == ["msg_B"])
+    }
+
+    @Test func aHeldReplyWhoseMessageTheCLICannotTakeWaitsForItsWrite() throws {
+        let family = try family()
+        defer { forget(family) }
+
+        childTurn(family, replyID: "msg_A")
+        family.parent.debugLineSink = nil
+        family.parent.submit(text: "next")
+        #expect(sent(family).isEmpty)
+
+        family.parent.debugLineSink = { _ in }
+        family.parent.submit(text: "again")
+
+        #expect(sent(family) == ["msg_A"])
     }
 
     @Test func aReplyHandedBackLosesItsTagUntilItIsDeliveredAgain() throws {
         let family = try family()
         defer { forget(family) }
+        var written: [HostMessage] = []
+        let record = family.parent.onHostMessagesWritten
+        family.parent.onHostMessagesWritten = { messages in
+            written += messages
+            record?(messages)
+        }
 
         childTurn(family, replyID: "msg_A")
-        let preamble = try #require(family.parent.userMessagePreamble?())
-        family.parent.onHostMessagesReturned?([preamble])
+        family.parent.submit(text: "next")
+        #expect(sent(family) == ["msg_A"])
+        family.parent.onHostMessagesReturned?(written)
         #expect(sent(family).isEmpty)
 
-        _ = family.parent.userMessagePreamble?()
+        family.parent.handle(StreamJSONDecoder.decode(
+            line: #"{"type":"result","subtype":"success","is_error":false,"result":"Done"}"#
+        )!)
+        family.parent.submit(text: "again")
 
         #expect(sent(family) == ["msg_A"])
     }
@@ -122,7 +149,7 @@ struct ChildSessionSentReplyTests {
         defer { forget(family) }
 
         childTurn(family, replyID: "msg_A", fromParent: false)
-        _ = family.parent.userMessagePreamble?()
+        family.parent.submit(text: "next")
 
         #expect(sent(family).isEmpty)
     }

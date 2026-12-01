@@ -58,4 +58,33 @@ struct RepliesSentToParentTests {
         #expect(transcript.messages.last?.id == "msg_2")
         #expect(transcript.messageIDByReplyID.isEmpty)
     }
+
+    @Test func aReplySplitFromItsThinkingResolvesToTheMessageHoldingItsText() {
+        let lines = [
+            #"{"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":"go"}}"#,
+            #"{"type":"assistant","uuid":"a1","parentUuid":"u1","isSidechain":false,"message":{"id":"msg_2","role":"assistant","content":[{"type":"thinking","thinking":"done?","signature":"s"}]}}"#,
+            #"{"type":"system","subtype":"informational","uuid":"s1","parentUuid":"a1","isSidechain":false,"content":"Hook ran"}"#,
+            #"{"type":"assistant","uuid":"a2","parentUuid":"s1","isSidechain":false,"message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"All green"}]}}"#,
+        ]
+        let transcript = TranscriptParser.parse(Data(lines.joined(separator: "\n").utf8))
+
+        #expect(transcript.messages.map(\.id) == ["u1", "msg_2", "s1", "a2"])
+        let replies = RepliesSentToParent(raw: "msg_2")
+        #expect(replies.messageIDs(aliases: transcript.messageIDByReplyID) == ["a2"])
+    }
+
+    @Test func aReplyWhoseTextReappearsResolvesToTheNewestMessage() {
+        let lines = [
+            #"{"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":"go"}}"#,
+            #"{"type":"assistant","uuid":"a1","parentUuid":"u1","isSidechain":false,"message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"First"}]}}"#,
+            #"{"type":"assistant","uuid":"a2","parentUuid":"a1","isSidechain":false,"message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"Second"}]}}"#,
+            #"{"type":"system","subtype":"informational","uuid":"s1","parentUuid":"a2","isSidechain":false,"content":"Hook ran"}"#,
+            #"{"type":"assistant","uuid":"a3","parentUuid":"s1","isSidechain":false,"message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"More"}]}}"#,
+        ]
+        let transcript = TranscriptParser.parse(Data(lines.joined(separator: "\n").utf8))
+
+        #expect(transcript.messages.map(\.id) == ["u1", "msg_1", "s1", "msg_2"])
+        let replies = RepliesSentToParent(raw: "msg_2")
+        #expect(replies.messageIDs(aliases: transcript.messageIDByReplyID) == ["msg_2"])
+    }
 }
