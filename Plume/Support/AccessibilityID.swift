@@ -82,6 +82,14 @@ enum AccessibilityID {
     static let homeReviewsHeader = "home-reviews-header"
     static let homeReviewsGroupHeader = "home-reviews-group-header"
     static let homeReviewRow = "home-review-row"
+    /// A row's open mark, labelled like `homeReviewRow`.
+    static let homeReviewRowOpen = "home-review-row-open"
+    /// A row's `…` menu, labelled like `homeReviewRow`; its items are below.
+    static let homeReviewRowMenu = "home-review-row-menu"
+    static let homeReviewRowOpenInPlume = "home-review-row-open-in-plume-menu-item"
+    static let homeReviewRowOpenOnGitHub = "home-review-row-open-on-github-menu-item"
+    static let homeReviewRowCopyURL = "home-review-row-copy-url-menu-item"
+    static let homeReviewRowAlwaysOpenIn = "home-review-row-always-open-in-menu-item"
     static let settingsReviewQueueOwnerPrefixPicker = "settings-review-queue-owner-prefix-picker"
     static let homeReviewsEmptyState = "home-reviews-empty-state"
     static let homeReviewsError = "home-reviews-error"

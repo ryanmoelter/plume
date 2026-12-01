@@ -38,7 +38,10 @@ private struct ReviewQueueTabContent: View, ThemedView {
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 4)
                 if store.hasRepositories {
-                    ReviewQueueList(store: store, isCollapsible: false, open: openRow)
+                    ReviewQueueList(
+                        store: store, isCollapsible: false,
+                        actions: ReviewQueueRowActions(open: openRow, openInPlume: { openInPlume($0.pullRequest) })
+                    )
                 } else if !store.hasResolved {
                     ReviewQueueMessage(text: "Loading reviews…", id: AccessibilityID.homeReviewsLoading)
                 } else {
@@ -67,7 +70,11 @@ private struct ReviewQueueTabContent: View, ThemedView {
         case .browser(let url):
             NSWorkspace.shared.open(url)
         case .plume:
-            ReviewNavigation.openPullRequest(pull.reference, in: task, context: context)
+            openInPlume(pull)
         }
+    }
+
+    private func openInPlume(_ pull: ReviewQueue.PullRequest) {
+        ReviewNavigation.openPullRequest(pull.reference, in: task, context: context)
     }
 }

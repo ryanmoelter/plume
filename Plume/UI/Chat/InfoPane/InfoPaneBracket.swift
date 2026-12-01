@@ -230,6 +230,7 @@ struct InfoPaneSubgroupHeader: View {
     let isExpanded: Bool
     let accessibilityID: String
     var accessibilityLabel: String?
+    var emphasis: Emphasis = .subtle
     /// Nil for a group that never collapses, whose header is a plain label.
     let action: (() -> Void)?
 
@@ -253,7 +254,7 @@ struct InfoPaneSubgroupHeader: View {
             InfoPaneHeaderTitle(title: title, count: count)
             Spacer(minLength: 0)
         }
-        .emphasis(.subtle)
+        .emphasis(emphasis)
     }
 }
 

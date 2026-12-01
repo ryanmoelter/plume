@@ -35,13 +35,20 @@ enum ReviewQueueRouting {
         )
     }
 
-    private static var rowsAreFixtures: Bool {
+    static var rowsAreFixtures: Bool {
         #if DEBUG
         ReviewQueueFixture.isActive
         #else
         false
         #endif
     }
+}
+
+/// What a review queue row's click and menu do, beyond opening a browser.
+struct ReviewQueueRowActions {
+    /// Wherever `ReviewQueueRouting` sends the pull request.
+    let open: (ReviewQueue.Row) -> Void
+    let openInPlume: (ReviewQueue.Row) -> Void
 }
 
 /// The review queue's groups, or the message standing in for them. The body
@@ -51,8 +58,9 @@ struct ReviewQueueList: View, ThemedView {
     let store: ReviewQueueStore
     let isCollapsible: Bool
     var transition: (Int) -> AnyTransition = { _ in .identity }
-    let open: (ReviewQueue.Row) -> Void
+    let actions: ReviewQueueRowActions
     @Environment(\.theme) var theme
+    @State private var settings = AppSettings.shared
 
     private struct GroupRows: Identifiable {
         let group: ReviewQueue.Group
@@ -88,8 +96,13 @@ struct ReviewQueueList: View, ThemedView {
     var body: some View {
         if let queue = store.queue, !queue.isEmpty {
             let groups = Self.groups(of: queue)
+            let showsOwner = (settings.projectsConfiguration.reviewQueueOwnerPrefix ?? .auto)
+                .showsOwner(amongNamesWithOwner: store.repositories.map(\.nameWithOwner))
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, entry in
-                ReviewQueueGroupView(group: entry.group, rows: entry.rows, isCollapsible: isCollapsible, open: open)
+                ReviewQueueGroupView(
+                    group: entry.group, rows: entry.rows, isCollapsible: isCollapsible,
+                    showsOwner: showsOwner, actions: actions
+                )
                     .transition(transition(index))
             }
             if let failure = store.failureMessage {
@@ -138,18 +151,20 @@ private struct ReviewQueueGroupView: View, ThemedView {
     let group: ReviewQueue.Group
     let rows: [ReviewQueue.Row]
     let isCollapsible: Bool
-    let open: (ReviewQueue.Row) -> Void
+    let showsOwner: Bool
+    let actions: ReviewQueueRowActions
     @Environment(\.theme) var theme
     @AppStorage private var storedExpansion: Bool
     /// What the bracket and rows animate, rather than the stored setting:
     /// `@AppStorage` delivers its new value in a transaction of its own.
     @State private var isShown: Bool
 
-    init(group: ReviewQueue.Group, rows: [ReviewQueue.Row], isCollapsible: Bool, open: @escaping (ReviewQueue.Row) -> Void) {
+    init(group: ReviewQueue.Group, rows: [ReviewQueue.Row], isCollapsible: Bool, showsOwner: Bool, actions: ReviewQueueRowActions) {
         self.group = group
         self.rows = rows
         self.isCollapsible = isCollapsible
-        self.open = open
+        self.showsOwner = showsOwner
+        self.actions = actions
         let storage = AppStorage(wrappedValue: true, "homeReviews.\(group.rawValue).expanded")
         _storedExpansion = storage
         _isShown = State(initialValue: storage.wrappedValue)
@@ -165,13 +180,14 @@ private struct ReviewQueueGroupView: View, ThemedView {
                 isExpanded: isExpanded,
                 accessibilityID: AccessibilityID.homeReviewsGroupHeader,
                 accessibilityLabel: group.rawValue,
+                emphasis: .secondary,
                 action: toggleAction
             )
             .font(typography.caption.font)
         } rows: {
             if isExpanded {
                 ForEach(rows) { row in
-                    ReviewQueueRow(row: row, group: group) { open(row) }
+                    ReviewQueueRow(row: row, group: group, showsOwner: showsOwner, actions: actions)
                 }
             }
         }
@@ -196,61 +212,130 @@ private struct ReviewQueueGroupView: View, ThemedView {
 }
 
 /// A pull request on the info pane's columns: its state glyph in the icon
-/// column, under its group's bracket stub.
+/// column, its status right after the title, and the info pane's open mark
+/// and actions menu at the trailing edge.
 struct ReviewQueueRow: View, ThemedView {
     static let horizontalPadding: CGFloat = 10
 
     let row: ReviewQueue.Row
     let group: ReviewQueue.Group
-    let action: () -> Void
+    let showsOwner: Bool
+    let actions: ReviewQueueRowActions
     @Environment(\.theme) var theme
+    @Environment(\.openSettings) private var openSettings
+    @State private var isHoveringMenu = false
 
-    private var summary: PullRequestSummary { PullRequestSummary(row.pullRequest.entry) }
+    private var pull: ReviewQueue.PullRequest { row.pullRequest }
+    private var summary: PullRequestSummary { PullRequestSummary(pull.entry) }
+    private var label: String { pull.reference.shorthand }
+    private var url: URL? { URL(string: pull.entry.url) }
 
     private var detail: String {
-        let reference = row.pullRequest.reference
+        let reference = pull.reference
+        let repository = showsOwner ? "\(reference.owner)/\(reference.repo)" : reference.repo
         return [
-            "\(reference.owner)/\(reference.repo) \(reference.numberLabel)",
-            group == .authored ? nil : row.pullRequest.author,
+            "\(repository) \(reference.numberLabel)",
+            group == .authored ? nil : pull.author,
             row.stacked.isEmpty ? nil : "+\(row.stacked.count) stacked",
         ].compactMap { $0 }.joined(separator: " · ")
     }
 
     var body: some View {
-        Button(action: action) {
+        Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon {
                     PullRequestGlyphImage(glyph: PullRequestRowContent.leading(summary))
                 }
                 .font(typography.caption.font)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.pullRequest.entry.title)
-                        .font(typography.body.font)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(pull.entry.title)
+                            .font(typography.body.font)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        HStack(spacing: 4) {
+                            ForEach(PullRequestRowContent.trailing(summary), id: \.self) { glyph in
+                                PullRequestGlyphImage(glyph: glyph)
+                            }
+                        }
+                        .font(typography.caption.font)
+                        .fixedSize()
+                    }
                     Text(detail)
                         .font(typography.caption.font)
                         .emphasis(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                Spacer(minLength: 8)
-                HStack(spacing: 4) {
-                    ForEach(PullRequestRowContent.trailing(summary), id: \.self) { glyph in
-                        PullRequestGlyphImage(glyph: glyph)
-                    }
-                }
-                .font(typography.caption.font)
+                Spacer(minLength: 4)
+                LinkOpenIcon()
+                    .font(typography.caption.font)
+                    .frame(width: InfoPaneLayout.iconColumnWidth)
+                    .plumeID(AccessibilityID.homeReviewRowOpen, label: label, invoke: open)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(InfoPaneRowButtonStyle())
-        .help(row.pullRequest.entry.url)
+        .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
+        .contextMenu { RowMenuItems(entries: menuEntries) }
+        .help(pull.entry.url)
         .plumeID(
             AccessibilityID.homeReviewRow,
-            label: row.pullRequest.reference.shorthand,
+            label: label,
             value: row.stacked.isEmpty ? group.rawValue : "\(group.rawValue), stack of \(row.stackSize)",
-            invoke: action
+            invoke: open
         )
+        .overlay(alignment: .bottomTrailing) { actionsMenu }
+    }
+
+    private func open() { actions.open(row) }
+
+    private var actionsMenu: some View {
+        Menu { RowMenuItems(entries: menuEntries) } label: {
+            RowMenuLabel(isHovering: isHoveringMenu)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundStyle(Emphasis.subtle.textHierarchy)
+        .plumeHover { isHoveringMenu = $0 }
+        .padding(-OverlaidControlWash.inset)
+        .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
+        .help("Pull Request Actions")
+        .plumeID(AccessibilityID.homeReviewRowMenu, label: label)
+        .background { RowMenuItemRegistrations(entries: menuEntries, label: label) }
+    }
+
+    /// A fixture's URL names no real pull request, so it has no browser item.
+    private var menuEntries: [RowMenu.Entry] {
+        let labEnabled = AppSettings.shared.labsReviewEnabled
+        let opensInBrowser = url != nil && !ReviewQueueRouting.rowsAreFixtures
+        var entries: [RowMenu.Entry] = []
+        if labEnabled {
+            entries.append(.action("Open in Plume", AccessibilityID.homeReviewRowOpenInPlume, isEnabled: true) {
+                actions.openInPlume(row)
+            })
+        }
+        entries.append(.action("Open on GitHub", AccessibilityID.homeReviewRowOpenOnGitHub, isEnabled: opensInBrowser, perform: openOnGitHub))
+        entries.append(.action("Copy URL", AccessibilityID.homeReviewRowCopyURL, isEnabled: url != nil, perform: copyURL))
+        if labEnabled {
+            entries.append(.action("Always Open PRs In…", AccessibilityID.homeReviewRowAlwaysOpenIn, isEnabled: true, perform: openProjectsSettings))
+        }
+        return entries
+    }
+
+    private func openOnGitHub() {
+        guard let url, !ReviewQueueRouting.rowsAreFixtures else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func copyURL() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(pull.entry.url, forType: .string)
+    }
+
+    private func openProjectsSettings() {
+        UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
+        openSettings()
     }
 }

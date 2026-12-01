@@ -112,7 +112,10 @@ private struct HomeReviewsSection: View {
             style: style,
             count: ReviewQueueList.elementCount(of: store)
         ) { transition in
-            ReviewQueueList(store: store, isCollapsible: true, transition: transition, open: openRow)
+            ReviewQueueList(
+                store: store, isCollapsible: true, transition: transition,
+                actions: ReviewQueueRowActions(open: openRow, openInPlume: { openInPlume($0.pullRequest) })
+            )
         }
         .plumeID(AccessibilityID.homeReviewsSection, value: ReviewQueueList.stateValue(of: store))
     }
@@ -126,12 +129,16 @@ private struct HomeReviewsSection: View {
         case .browser(let url):
             NSWorkspace.shared.open(url)
         case .plume:
-            let opened = HomeReviewOpening.reviewTab(for: pull, root: root, in: context)
-            if opened.isNewTask {
-                select(opened.task.id)
-            } else {
-                open(opened.task.id, opened.tab.id)
-            }
+            openInPlume(pull)
+        }
+    }
+
+    private func openInPlume(_ pull: ReviewQueue.PullRequest) {
+        let opened = HomeReviewOpening.reviewTab(for: pull, root: store.root(for: pull.reference), in: context)
+        if opened.isNewTask {
+            select(opened.task.id)
+        } else {
+            open(opened.task.id, opened.tab.id)
         }
     }
 }
