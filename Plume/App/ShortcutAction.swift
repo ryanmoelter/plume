@@ -3,11 +3,15 @@ import SwiftUI
 
 /// A menu command whose chord the user can reassign.
 ///
-/// The four cycling commands, Send Now, Home and the composer's formatting
-/// keys are rebindable. Every other chord
+/// The four new-item commands, the four cycling commands, Send Now, Home and
+/// the composer's formatting keys are rebindable. Every other chord
 /// `PlumeCommands` binds stays fixed, because it either matches a macOS-wide
-/// convention (⌘N, ⌘T, ⌘W) or is positional (⌘1…⌘9).
+/// convention (⌘W) or is positional (⌘1…⌘9).
 nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
+    case newTask
+    case newTerminalTask
+    case newAgentTab
+    case newTerminalTab
     case nextTab
     case previousTab
     case nextTask
@@ -23,6 +27,10 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
 
     var label: String {
         switch self {
+        case .newTask: "New Task"
+        case .newTerminalTask: "New Terminal Task"
+        case .newAgentTab: "New Chat Tab"
+        case .newTerminalTab: "New Terminal Tab"
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
         case .nextTask: "Next Task"
@@ -57,6 +65,10 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     /// user records one.
     var defaultShortcut: MenuShortcut? {
         switch self {
+        case .newTask: MenuShortcut("n")
+        case .newTerminalTask: MenuShortcut("n", modifiers: [.command, .option])
+        case .newAgentTab: MenuShortcut("t")
+        case .newTerminalTab: MenuShortcut("t", modifiers: [.command, .option])
         case .nextTab: MenuShortcut("]", modifiers: [.command, .shift])
         case .previousTab: MenuShortcut("[", modifiers: [.command, .shift])
         case .nextTask: MenuShortcut("]")

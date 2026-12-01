@@ -113,10 +113,6 @@ extension FocusedValues {
 /// surface holds focus. Adding a shortcut means adding it here and using it in
 /// the button — there is no second list to update.
 enum PlumeShortcuts {
-    static let newTask = MenuShortcut("n")
-    static let newTerminalTask = MenuShortcut("n", modifiers: [.command, .option])
-    static let newTerminalTab = MenuShortcut("t")
-    static let newAgentTab = MenuShortcut("t", modifiers: [.command, .option])
     static let showArchive = MenuShortcut("a", modifiers: [.command, .shift])
     static let closeTab = MenuShortcut("w")
     static let archiveTask = MenuShortcut("a", modifiers: [.command, .control])
@@ -130,8 +126,7 @@ enum PlumeShortcuts {
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
 
     private static let fixed: [MenuShortcut] = [
-        newTask, newTerminalTask, newTerminalTab, newAgentTab, showArchive, closeTab, archiveTask,
-        toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
+        showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -162,22 +157,22 @@ struct PlumeCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Task") { newTask?() }
-                .keyboardShortcut(PlumeShortcuts.newTask)
+            Button(ShortcutAction.newTask.label) { newTask?() }
+                .keyboardShortcut(shortcut(for: .newTask))
                 .plumeID(AccessibilityID.newTaskCommand)
                 .disabled(newTask == nil)
 
-            Button("New Terminal Task") { newTerminalTask?() }
-                .keyboardShortcut(PlumeShortcuts.newTerminalTask)
+            Button(ShortcutAction.newTerminalTask.label) { newTerminalTask?() }
+                .keyboardShortcut(shortcut(for: .newTerminalTask))
                 .plumeID(AccessibilityID.newTerminalTaskCommand)
                 .disabled(newTerminalTask == nil)
 
-            Button("New Terminal Tab") { task?.addTab(.terminal) }
-                .keyboardShortcut(PlumeShortcuts.newTerminalTab)
+            Button(ShortcutAction.newAgentTab.label) { task?.addTab(.agent) }
+                .keyboardShortcut(shortcut(for: .newAgentTab))
                 .disabled(task == nil)
 
-            Button("New Chat Tab") { task?.addTab(.agent) }
-                .keyboardShortcut(PlumeShortcuts.newAgentTab)
+            Button(ShortcutAction.newTerminalTab.label) { task?.addTab(.terminal) }
+                .keyboardShortcut(shortcut(for: .newTerminalTab))
                 .disabled(task == nil)
 
             Button("New Android Device Tab") { task?.addTab(.device) }
