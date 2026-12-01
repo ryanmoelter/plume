@@ -24,6 +24,7 @@ final class HomeComposerModel {
     /// Maps each folder to its project, or to nil for a folder that no longer
     /// exists. Blocks on `git`, so it runs off the main actor.
     typealias Resolver = @Sendable ([String]) -> [String: HomeProject?]
+    typealias WorktreeLister = @Sendable (String) async -> (worktrees: [GitWorktree], branch: String?)
 
     private(set) var catalog = HomeDestinationCatalog()
     var destination = HomeDestination(groupID: nil, projectPath: nil, workspace: .projectFolder)
@@ -47,15 +48,18 @@ final class HomeComposerModel {
     @ObservationIgnored private var addedFolders: [String] = []
     @ObservationIgnored private let resolve: Resolver
     @ObservationIgnored private let configuredFolders: @MainActor () -> [String]
+    @ObservationIgnored private let listWorktrees: WorktreeLister
 
     init(
         resolve: @escaping Resolver = HomeComposerModel.resolveWithGit,
         configuredFolders: @escaping @MainActor () -> [String] = {
             Array(AppSettings.shared.projectsConfiguration.repositories.keys) + RecentFolders.load()
-        }
+        },
+        listWorktrees: @escaping WorktreeLister = { await GitService.shared.worktreeListing(in: $0) }
     ) {
         self.resolve = resolve
         self.configuredFolders = configuredFolders
+        self.listWorktrees = listWorktrees
     }
 
     var canStart: Bool {
@@ -164,23 +168,28 @@ final class HomeComposerModel {
     /// Lists the chosen project's worktrees, and drops a chosen one that has
     /// since gone.
     func loadWorktrees() async {
-        guard let project = catalog.project(at: destination.projectPath), project.isRepository else { return }
-        let listing = await GitService.shared.worktreeListing(
-            in: ProjectRoot.repositoryDirectory(forRoot: project.path)
-        )
+        guard let project = catalog.project(at: destination.projectPath), project.isRepository else {
+            pendingCheckoutDirectory = nil
+            return
+        }
+        let listing = await listWorktrees(ProjectRoot.repositoryDirectory(forRoot: project.path))
         guard !Task.isCancelled, destination.projectPath == project.path else { return }
         let loaded = HomeWorktreeListing(projectPath: project.path, worktrees: listing.worktrees, branch: listing.branch)
         worktreeListing = loaded
-        if let directory = pendingCheckoutDirectory {
-            pendingCheckoutDirectory = nil
-            if let choice = loaded.choice(containing: directory) {
-                destination.workspace = choice
-                return
-            }
-        }
+        if applyPendingCheckoutDirectory() { return }
         destination.workspace = loaded.validated(
             destination.workspace, fallback: catalog.defaultWorkspace(forProject: project.path)
         )
+    }
+
+    /// Consumes the pending directory once the listing for the destination's
+    /// project is loaded; true when it chose a worktree.
+    private func applyPendingCheckoutDirectory() -> Bool {
+        guard let directory = pendingCheckoutDirectory, let listing = currentListing else { return false }
+        pendingCheckoutDirectory = nil
+        guard let choice = listing.choice(containing: directory) else { return false }
+        destination.workspace = choice
+        return true
     }
 
     func chooseGroup(_ id: UUID?) {
@@ -191,6 +200,7 @@ final class HomeComposerModel {
     }
 
     func chooseProject(_ path: String) {
+        pendingCheckoutDirectory = nil
         destination = catalog.choosingProject(path, in: destination)
     }
 
@@ -209,20 +219,27 @@ final class HomeComposerModel {
         lastInputs = inputs
         refreshCount += 1
         let thisRefresh = refreshCount
+        let prefill = pendingPrefill
+        pendingPrefill = nil
         let paths = Set(inputs.tasks.compactMap(\.path) + configuredFolders() + addedFolders)
         let resolve = resolve
         let resolved = await Task.detached { resolve(Array(paths)) }.value
-        guard !Task.isCancelled, thisRefresh == refreshCount else { return }
+        guard !Task.isCancelled else { return }
+        guard thisRefresh == refreshCount else {
+            if pendingPrefill == nil { pendingPrefill = prefill }
+            return
+        }
         resolvedProjects = resolved
         catalog = catalog(inputs: inputs)
-        if let request = pendingPrefill {
-            pendingPrefill = nil
+        if let request = prefill {
             pendingCheckoutDirectory = request.directory
             destination = catalog.defaultDestination(recentTaskID: request.taskID)
             hasDefaulted = true
+            _ = applyPendingCheckoutDirectory()
         } else if hasDefaulted {
             destination = catalog.validated(destination)
         } else {
+            pendingCheckoutDirectory = nil
             destination = catalog.defaultDestination(recentTaskID: recentTaskID)
             hasDefaulted = true
         }

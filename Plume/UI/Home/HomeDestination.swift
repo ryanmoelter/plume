@@ -83,7 +83,8 @@ nonisolated struct HomeWorktreeListing: Equatable, Sendable {
     }
 
     private static func components(of path: String) -> [String] {
-        path.split(separator: "/").map(String.init)
+        let normalized = ((path as NSString).resolvingSymlinksInPath as NSString).standardizingPath
+        return normalized.split(separator: "/").map(String.init)
     }
 
     private static func choice(for worktree: GitWorktree) -> HomeWorkspaceChoice {

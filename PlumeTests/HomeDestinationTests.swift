@@ -226,6 +226,12 @@ struct HomeDestinationTests {
         #expect(listing.choice(containing: "/repos/plume/Plume/UI") == .projectFolder)
     }
 
+    @Test func aDirectoryMatchesDespiteATrailingSlashOrDotDotComponent() {
+        let fix = HomeWorkspaceChoice.worktree(path: "/repos/plume/.plume/worktrees/fix", branch: "ryanm/fix")
+        #expect(listing.choice(containing: "/repos/plume/.plume/worktrees/fix/") == fix)
+        #expect(listing.choice(containing: "/repos/plume/Plume/../.plume/worktrees/fix") == fix)
+    }
+
     @Test func aDirectoryOutsideEveryWorktreeChoosesNone() {
         #expect(listing.choice(containing: "/elsewhere") == nil)
         #expect(listing.choice(containing: "/repos/plume-other") == nil)

@@ -49,7 +49,7 @@ struct MainWindow: View {
                 ContentUnavailableView(
                     "No Task Selected",
                     systemImage: "sidebar.left",
-                    description: Text("Select a task, or press ⌘N to create one.")
+                    description: Text("Select a task, or press ⌘N to start one.")
                 )
                 .themeTint(colorScheme: colorScheme)
             }
