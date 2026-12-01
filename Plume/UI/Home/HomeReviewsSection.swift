@@ -6,7 +6,10 @@ import SwiftUI
 /// when the page is wide enough, else below it.
 enum HomeReviewsLayout {
     static let columnWidth: CGFloat = 340
-    static let columnSpacing: CGFloat = 32
+    /// The gap between the columns' frames: 32 pt clear, plus the gutter
+    /// that "Needs attention"'s headers and rows hang past their trailing
+    /// edge on a page this wide.
+    static let columnSpacing: CGFloat = 32 + HomeRow.gutterWidth
 
     /// Whether a page `width` wide seats the Reviews column beside a main
     /// column `contentWidth` wide, keeping `margin` clear on both outer
@@ -146,16 +149,30 @@ private struct HomeReviewsSection: View, ThemedView {
             .plumeID(id)
     }
 
+    private static var rowsAreFixtures: Bool {
+        #if DEBUG
+        ReviewQueueFixture.isActive
+        #else
+        false
+        #endif
+    }
+
     private func openRow(_ row: ReviewQueue.Row) {
         let pull = row.pullRequest
         let root = store.root(for: pull.reference)
         let settings = AppSettings.shared
         let labEnabled = settings.labsReviewEnabled
-        let destination = settings.projectsConfiguration.resolvedPullRequestDestination(forRoot: root, labEnabled: labEnabled)
         guard let url = URL(string: pull.entry.url) else { return }
-        guard PullRequestRouting.shouldOpenInPlume(url: url, labEnabled: labEnabled, destination: destination) else {
-            NSWorkspace.shared.open(destination.openingURL(for: url))
-            return
+        if Self.rowsAreFixtures {
+            // A fixture's URL names no real pull request, so it opens only
+            // in Plume, against the fake GitHub backend.
+            guard labEnabled else { return }
+        } else {
+            let destination = settings.projectsConfiguration.resolvedPullRequestDestination(forRoot: root, labEnabled: labEnabled)
+            guard PullRequestRouting.shouldOpenInPlume(url: url, labEnabled: labEnabled, destination: destination) else {
+                NSWorkspace.shared.open(destination.openingURL(for: url))
+                return
+            }
         }
         let opened = HomeReviewOpening.reviewTab(for: pull, root: root, in: context)
         if opened.isNewTask {

@@ -169,6 +169,13 @@ final class ReviewQueueStore {
     }
 
     private static func makeShared() -> ReviewQueueStore {
+        // The test host opens Home at launch, and must never run `gh`.
+        if NSClassFromString("XCTestCase") != nil {
+            return ReviewQueueStore(
+                run: { _ in throw ForgeError(message: "GitHub is unavailable in tests") },
+                resolve: { _, _ in [] }
+            )
+        }
         #if DEBUG
         if let fixture = ReviewQueueFixture.fromEnvironment() { return fixture.store() }
         #endif

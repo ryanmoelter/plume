@@ -35,6 +35,8 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
         ProcessInfo.processInfo.environment[environmentKey].flatMap(ReviewQueueFixture.init)
     }
 
+    static var isActive: Bool { fromEnvironment() != nil }
+
     /// The fake GitHub scenario a fixture pull request opens into, or nil
     /// for any other pull request or with no fixture selected.
     static func scenarioName(for reference: PullRequestReference, environment: [String: String]) -> String? {

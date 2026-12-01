@@ -497,7 +497,7 @@ private struct HomeGreetingHeader: View, ThemedView {
     }
 }
 
-private struct HomeRow: View, ThemedView {
+struct HomeRow: View, ThemedView {
     static let horizontalPadding: CGFloat = 10
     private nonisolated static let markerWidth: CGFloat = 18
     private nonisolated static let markerSpacing: CGFloat = 8
