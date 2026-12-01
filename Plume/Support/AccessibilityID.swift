@@ -13,6 +13,8 @@ enum AccessibilityID {
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
     static let groupHeaderDisclosureButton = "group-header-disclosure-button"
     static let newTaskButton = "new-task-button"
+    static let newAgentTaskButton = "new-agent-task-button"
+    static let newTerminalTaskButton = "new-terminal-task-button"
     static let newGroupButton = "new-group-button"
     static let sidebarArchiveButton = "sidebar-archive-button"
     static let taskArchiveButton = "task-archive-button"

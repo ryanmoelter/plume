@@ -65,11 +65,11 @@ struct HomeDestinationPath: View, ThemedView {
     }
 
     /// A chosen group shows its sidebar icon and color; "No group", and a
-    /// group with neither, keep the stack icon and the path's own color.
+    /// group with neither, keep the group icon and the path's own color.
     private func groupSegment(_ menus: HomeDestinationMenus) -> some View {
         let group = model.group
         return HomeDestinationSegment(
-            glyph: .symbol(group?.iconName ?? "square.stack"),
+            glyph: .symbol(group?.iconName ?? "rectangle.3.group"),
             title: model.groupTitle,
             tint: group?.tintRaw.flatMap(SidebarTint.init(rawValue:)).flatMap(colors.color(for:)),
             isSidebarIcon: group?.iconName != nil

@@ -203,6 +203,25 @@ struct MainWindow: View {
         )
     }
 
+    fileprivate func newAgentTask() {
+        HomeComposerTab.shared.compose(from: selectedTask)
+        choose(.home)
+    }
+
+    fileprivate func newTerminalTask() {
+        let group = selectedTask?.group
+        let siblings = tasks.filter { $0.group?.id == group?.id }
+        let task = TaskStore.createTask(
+            in: context,
+            group: group,
+            siblings: siblings,
+            defaultsToRecentFolder: true,
+            inheritingFrom: selectedTask,
+            firstTab: .terminal
+        )
+        choose(.task(task.id))
+    }
+
     /// Broken out of `body` because the full `SidebarView(...)` initializer
     /// call inline there defeats the type checker's time budget.
     private func sidebar(showsAgentProviders: Bool) -> some View {
@@ -211,7 +230,9 @@ struct MainWindow: View {
             archiveShown: $archiveShown,
             showsAgentProviders: showsAgentProviders,
             requestArchive: { requestRemoval(of: $0, verb: .archive) },
-            requestDelete: { requestRemoval(of: $0, verb: .delete) }
+            requestDelete: { requestRemoval(of: $0, verb: .delete) },
+            newAgentTask: newAgentTask,
+            newTerminalTask: newTerminalTask
         )
         .modifier(SidebarColumnWidth(task: selectedTask, widths: columnWidths))
         .plumeControlsHidden(columnVisibility == .detailOnly)
@@ -233,25 +254,6 @@ struct MainWindow: View {
             guard let task = window.selectedTask else { return nil }
             if task.isSplit { return { TaskStore.closeSplit(in: task) } }
             return TaskStore.canSplitRight(in: task) ? { TaskStore.splitRight(in: task) } : nil
-        }
-
-        private func newTask() {
-            HomeComposerTab.shared.compose(from: window.selectedTask)
-            window.choose(.home)
-        }
-
-        private func newTerminalTask() {
-            let group = window.selectedTask?.group
-            let siblings = window.tasks.filter { $0.group?.id == group?.id }
-            let task = TaskStore.createTask(
-                in: window.context,
-                group: group,
-                siblings: siblings,
-                defaultsToRecentFolder: true,
-                inheritingFrom: window.selectedTask,
-                firstTab: .terminal
-            )
-            window.choose(.task(task.id))
         }
 
         func body(content: Content) -> some View {
@@ -282,10 +284,10 @@ struct MainWindow: View {
                     )
                     if let destination { window.choose(destination) }
                 }
-                .focusedSceneValue(\.newTaskAction, newTask)
-                .plumeMenuItem(AccessibilityID.newTaskInvoke, label: "new task", invoke: newTask)
-                .focusedSceneValue(\.newTerminalTaskAction, newTerminalTask)
-                .plumeMenuItem(AccessibilityID.newTerminalTaskInvoke, label: "new terminal task", invoke: newTerminalTask)
+                .focusedSceneValue(\.newTaskAction, window.newAgentTask)
+                .plumeMenuItem(AccessibilityID.newTaskInvoke, label: "new task", invoke: window.newAgentTask)
+                .focusedSceneValue(\.newTerminalTaskAction, window.newTerminalTask)
+                .plumeMenuItem(AccessibilityID.newTerminalTaskInvoke, label: "new terminal task", invoke: window.newTerminalTask)
                 .focusedSceneValue(\.taskCommands, window.selectedTask.map { task in
                     TaskCommands(
                         addTab: { kind in TaskStore.addTab(to: task, kind: kind, in: window.context) },

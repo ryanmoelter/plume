@@ -18,6 +18,8 @@ struct SidebarView: View {
     /// asks it to run one.
     let requestArchive: (WorkTask) -> Void
     let requestDelete: (WorkTask) -> Void
+    let newAgentTask: () -> Void
+    let newTerminalTask: () -> Void
 
     /// The group just created, whose popover opens with its name selected.
     @State private var newGroupID: UUID?
@@ -91,9 +93,14 @@ struct SidebarView: View {
             .toolbar {
                 ToolbarItem {
                     Menu {
-                        Button("New Task") { createTask(in: nil) }
-                            .plumeID(AccessibilityID.newTaskButton)
-                        Button("New Group") {
+                        Button("New Agent Task", systemImage: "bubble.left.and.bubble.right", action: newAgentTask)
+                            .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTask])
+                            .plumeID(AccessibilityID.newAgentTaskButton)
+                        Button("New Terminal Task", systemImage: "apple.terminal", action: newTerminalTask)
+                            .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTerminalTask])
+                            .plumeID(AccessibilityID.newTerminalTaskButton)
+                        Divider()
+                        Button("New Group", systemImage: "rectangle.3.group") {
                             let group = TaskStore.createGroup(in: context, existing: groups)
                             newGroupID = group.id
                             appearanceEditingID = group.id
@@ -103,7 +110,7 @@ struct SidebarView: View {
                         Label("Add", systemImage: "plus")
                             .labelStyle(.iconOnly)
                     } primaryAction: {
-                        createTask(in: nil)
+                        newAgentTask()
                     }
                     .menuStyle(.borderlessButton)
                     .plumeID(AccessibilityID.newTaskButton)
