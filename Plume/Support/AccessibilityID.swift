@@ -271,8 +271,7 @@ enum AccessibilityID {
     /// disabled in a scratch instance, so drivers invoke these.
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
-    /// Runs View ▸ Home, which opens Home in read mode. The menu item reads
-    /// disabled in a scratch instance, so drivers invoke this.
+    /// Runs View ▸ Home, which opens Home in read mode.
     static let showHomeInvoke = "show-home-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
     static let newReviewQueueTabMenuItem = "new-review-queue-tab-menu-item"

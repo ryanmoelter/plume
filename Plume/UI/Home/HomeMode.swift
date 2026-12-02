@@ -25,9 +25,28 @@ final class HomeModeModel {
 /// Which key presses on Home start writing a task, so the key lands in the
 /// composer rather than in whatever has focus.
 nonisolated enum HomeTypeToWrite {
-    /// Text a person types, never a command chord, a navigation key or a
-    /// bare space. Option is allowed, since it types characters on a Mac.
-    static func startsWriting(characters: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
+    /// Text a person types, never a command chord, a navigation key, a bare
+    /// space or a chord the menu bar binds. Option is allowed, since it types
+    /// characters on a Mac, and so is an Option dead key, which reports no
+    /// characters until the next key composes with it.
+    @MainActor
+    static func startsWriting(
+        characters: String?,
+        charactersIgnoringModifiers: String?,
+        modifiers: NSEvent.ModifierFlags,
+        shortcuts: [MenuShortcut] = PlumeShortcuts.all
+    ) -> Bool {
+        guard !TerminalShortcutMonitor.isClaimed(
+            shortcuts: shortcuts, characters: charactersIgnoringModifiers, flags: modifiers
+        ) else { return false }
+        if characters == "", modifiers.contains(.option), modifiers.isDisjoint(with: [.command, .control]) {
+            return true
+        }
+        return isPrintable(characters, modifiers: modifiers)
+    }
+
+    /// Printable characters other than whitespace.
+    static func isPrintable(_ characters: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard modifiers.isDisjoint(with: [.command, .control, .function]),
               let characters, !characters.isEmpty
         else { return false }
@@ -36,6 +55,14 @@ nonisolated enum HomeTypeToWrite {
                 && !CharacterSet.controlCharacters.contains(scalar)
                 && !isFunctionKey(scalar)
         }
+    }
+
+    /// What a buffered key adds to the draft when it cannot be replayed into
+    /// the composer: printable text and spaces, never a control key.
+    static func draftText(characters: String?, modifiers: NSEvent.ModifierFlags) -> String? {
+        guard let characters else { return nil }
+        if characters == " ", modifiers.isDisjoint(with: [.command, .control]) { return characters }
+        return isPrintable(characters, modifiers: modifiers) ? characters : nil
     }
 
     /// AppKit reports the arrows, Home, End and the F-keys as characters in
@@ -48,8 +75,9 @@ nonisolated enum HomeTypeToWrite {
 /// The keys that leave Home's composer for the read view. An open
 /// autocomplete menu takes Esc before this is asked.
 nonisolated enum ComposerExitKeys {
-    static func escapeExits(modifiers: NSEvent.ModifierFlags) -> Bool {
-        modifiers.isDisjoint(with: [.command, .option, .control, .shift])
+    /// Esc while text is being composed cancels the composition instead.
+    static func escapeExits(modifiers: NSEvent.ModifierFlags, hasMarkedText: Bool) -> Bool {
+        !hasMarkedText && modifiers.isDisjoint(with: [.command, .option, .control, .shift])
     }
 
     /// Delete with the caret at the very start, where it has nothing to

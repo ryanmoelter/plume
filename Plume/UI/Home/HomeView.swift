@@ -87,7 +87,7 @@ private struct HomeContent: View, ThemedView {
                 HomeGreetingHeader()
                 switch homeMode.mode {
                 case .write:
-                    HomeWriteMode(composer: composer)
+                    composer
                 case .read:
                     HomeComposePill()
                     HomeSkillsOfferSlot(

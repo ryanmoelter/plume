@@ -74,8 +74,9 @@ struct MarkdownComposerTextView: NSViewRepresentable {
     /// Called on Delete in an empty composer, so command mode can be left the
     /// way it was entered.
     var onDeleteBackwardWhenEmpty: (() -> Void)?
-    /// Called on Delete with the caret at the start and nothing selected.
-    var onDeleteBackwardAtStart: (() -> Void)?
+    /// Called on Esc, or Delete at the start of the field, when no list
+    /// claims the key. Takes Esc ahead of `onEscape`.
+    var onExit: (() -> Void)?
     var verticalInset: CGFloat = MarkdownComposerTextView.defaultVerticalInset
     /// Read in the caller's body so a change in settings re-runs
     /// `updateNSView`, which an `NSTextStorage` attribute would not.
@@ -133,7 +134,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         textView.onOptionReturn = onOptionReturn
         textView.onAttachImages = onAttachImages
         textView.onDeleteBackwardWhenEmpty = onDeleteBackwardWhenEmpty
-        textView.onDeleteBackwardAtStart = onDeleteBackwardAtStart
+        textView.onExit = onExit
         textView.setAccessibilityIdentifier(accessibilityIdentifier)
 
         let commandsChanged = context.coordinator.recognizedSlashCommandNames != recognizedSlashCommandNames
@@ -646,7 +647,7 @@ final class ComposerNSTextView: NSTextView {
     /// backspaced out of the way the `!` that started it was typed.
     var onDeleteBackwardWhenEmpty: (() -> Void)?
 
-    var onDeleteBackwardAtStart: (() -> Void)?
+    var onExit: (() -> Void)?
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -993,6 +994,12 @@ final class ComposerNSTextView: NSTextView {
             return
         }
 
+        if event.keyCode == 53 /* Escape */, let onExit,
+           ComposerExitKeys.escapeExits(modifiers: event.modifierFlags, hasMarkedText: hasMarkedText()) {
+            onExit()
+            return
+        }
+
         if event.keyCode == 53 /* Escape */, let onEscape, onEscape(event.modifierFlags) {
             return
         }
@@ -1002,9 +1009,9 @@ final class ComposerNSTextView: NSTextView {
             return
         }
 
-        if event.keyCode == 51 /* Delete */, let onDeleteBackwardAtStart, autocompleteHandler?.isShowing != true,
+        if event.keyCode == 51 /* Delete */, let onExit, autocompleteHandler?.isShowing != true,
            ComposerExitKeys.deleteExits(selection: selectedRange(), hasMarkedText: hasMarkedText(), modifiers: event.modifierFlags) {
-            onDeleteBackwardAtStart()
+            onExit()
             return
         }
 

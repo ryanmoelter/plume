@@ -1,12 +1,13 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
 /// Home starts in read mode, composing switches it to write, and the mode
 /// lives on Home's composer tab so it survives Home leaving the screen.
 /// Printable text typed on Home starts writing; command chords, navigation
-/// keys and spaces do not. Esc and a Delete at the field's start leave the
+/// keys, spaces and chords the menu binds do not. Esc and a Delete at the field's start leave the
 /// composer, but not with a modifier held or text being composed.
 @MainActor
 struct HomeModeTests {
@@ -35,38 +36,73 @@ struct HomeModeTests {
 
     // MARK: Type to write
 
+    private func starts(
+        _ characters: String?, ignoring: String? = nil,
+        _ modifiers: NSEvent.ModifierFlags = [], shortcuts: [MenuShortcut] = []
+    ) -> Bool {
+        HomeTypeToWrite.startsWriting(
+            characters: characters, charactersIgnoringModifiers: ignoring ?? characters,
+            modifiers: modifiers, shortcuts: shortcuts
+        )
+    }
+
     @Test(arguments: ["a", "Z", "1", "/", "@", "é", "™"])
     func printableTextStartsWriting(_ characters: String) {
-        #expect(HomeTypeToWrite.startsWriting(characters: characters, modifiers: []))
-        #expect(HomeTypeToWrite.startsWriting(characters: characters, modifiers: .shift))
+        #expect(starts(characters))
+        #expect(starts(characters, .shift))
     }
 
     @Test func optionTypedTextStartsWriting() {
-        #expect(HomeTypeToWrite.startsWriting(characters: "™", modifiers: .option))
+        #expect(starts("™", ignoring: "2", .option))
+    }
+
+    /// ⌥E reports no characters until the next key composes the accent.
+    @Test func anOptionDeadKeyStartsWriting() {
+        #expect(starts("", ignoring: "e", .option))
+        #expect(!starts("", ignoring: "e", []))
+    }
+
+    @Test func aChordTheMenuBindsDoesNot() {
+        let newTerminalTask = MenuShortcut("t", modifiers: .option)
+        #expect(!starts("†", ignoring: "t", .option, shortcuts: [newTerminalTask]))
+        #expect(starts("†", ignoring: "t", .option))
     }
 
     @Test func commandAndControlChordsDoNot() {
-        #expect(!HomeTypeToWrite.startsWriting(characters: "n", modifiers: .command))
-        #expect(!HomeTypeToWrite.startsWriting(characters: "a", modifiers: .control))
+        #expect(!starts("n", .command))
+        #expect(!starts("a", .control))
     }
 
     @Test(arguments: [" ", "\r", "\t", "\u{1B}", "\u{7F}", "\u{F700}", "\u{F72C}", ""])
     func whitespaceControlAndNavigationKeysDoNot(_ characters: String) {
-        #expect(!HomeTypeToWrite.startsWriting(characters: characters, modifiers: []))
+        #expect(!starts(characters))
     }
 
     @Test func functionFlaggedKeysDoNot() {
-        #expect(!HomeTypeToWrite.startsWriting(characters: "a", modifiers: .function))
-        #expect(!HomeTypeToWrite.startsWriting(characters: nil, modifiers: []))
+        #expect(!starts("a", .function))
+        #expect(!starts(nil))
+    }
+
+    @Test func onlyTextAndSpacesFallBackIntoTheDraft() {
+        #expect(HomeTypeToWrite.draftText(characters: "a", modifiers: []) == "a")
+        #expect(HomeTypeToWrite.draftText(characters: " ", modifiers: []) == " ")
+        for key in ["\u{1B}", "\r", "\t", "\u{7F}", "\u{F700}", ""] {
+            #expect(HomeTypeToWrite.draftText(characters: key, modifiers: []) == nil)
+        }
+        #expect(HomeTypeToWrite.draftText(characters: nil, modifiers: []) == nil)
     }
 
     // MARK: Leaving the composer
 
     @Test func plainEscapeExits() {
-        #expect(ComposerExitKeys.escapeExits(modifiers: []))
+        #expect(ComposerExitKeys.escapeExits(modifiers: [], hasMarkedText: false))
         for modifier: NSEvent.ModifierFlags in [.command, .option, .control, .shift] {
-            #expect(!ComposerExitKeys.escapeExits(modifiers: modifier))
+            #expect(!ComposerExitKeys.escapeExits(modifiers: modifier, hasMarkedText: false))
         }
+    }
+
+    @Test func escapeWhileComposingTextStays() {
+        #expect(!ComposerExitKeys.escapeExits(modifiers: [], hasMarkedText: true))
     }
 
     @Test func deleteExitsOnlyFromAnEmptySelectionAtTheStart() {
@@ -85,5 +121,11 @@ struct HomeModeTests {
         #expect(HomeComposePill.preview(of: "  \n\n") == nil)
         #expect(HomeComposePill.preview(of: "Fix the build\nthen ship") == "Fix the build")
         #expect(HomeComposePill.preview(of: "\n  Second line  \n") == "Second line")
+    }
+
+    @Test func pillCountsTheImagesOfADraftWithNoText() {
+        #expect(HomeComposePill.preview(of: "", imageCount: 1) == "1 image")
+        #expect(HomeComposePill.preview(of: " ", imageCount: 3) == "3 images")
+        #expect(HomeComposePill.preview(of: "Look", imageCount: 2) == "Look")
     }
 }

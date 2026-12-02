@@ -6,7 +6,7 @@ The new-item commands pair agent with terminal by modifier. ⌘N (New Agent Task
 
 ## Home
 
-View ▸ Home selects Home, the overview. It ships on ⇧⌘H, since ⌘H is macOS's Hide and the system menu claims it (`TerminalShortcutMonitor.systemMenuShortcuts`). It works with no task selected, through the `showHomeAction` focused scene value `MainWindow` publishes.
+View ▸ Home selects Home, the overview. It ships on ⇧⌘H, since ⌘H is macOS's Hide and the system menu claims it (`TerminalShortcutMonitor.systemMenuShortcuts`). It works with no task selected, through the `showHomeAction` focused scene value `MainWindow` publishes. ⇧⌘H opens Home in read mode, with the agent sections. ⌘N (New Agent Task) opens it in write mode, with the composer focused.
 
 ## An action can ship with no chord
 

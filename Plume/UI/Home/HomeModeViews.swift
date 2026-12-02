@@ -1,17 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Home's write mode. Whatever helps start a task stacks under the composer.
-struct HomeWriteMode: View {
-    let composer: HomeComposer
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 32) {
-            composer
-        }
-    }
-}
-
 /// Read mode's stand-in for the composer: one line that opens it.
 struct HomeComposePill: View, ThemedView {
     @Environment(\.theme) var theme
@@ -21,16 +10,23 @@ struct HomeComposePill: View, ThemedView {
 
     static let placeholder = "Start a new task…"
 
-    /// The draft's first line with text on it, or nil for an empty draft.
-    nonisolated static func preview(of draft: String) -> String? {
-        draft.split(whereSeparator: \.isNewline)
+    /// The draft's first line with text on it, else a count of its images,
+    /// or nil for an empty draft.
+    nonisolated static func preview(of draft: String, imageCount: Int = 0) -> String? {
+        let line = draft.split(whereSeparator: \.isNewline)
             .lazy
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty }
+        if let line { return line }
+        guard imageCount > 0 else { return nil }
+        return imageCount == 1 ? "1 image" : "\(imageCount) images"
     }
 
     var body: some View {
-        let preview = Self.preview(of: drafts.draft(forTab: HomeComposerTab.tabID))
+        let preview = Self.preview(
+            of: drafts.draft(forTab: HomeComposerTab.tabID),
+            imageCount: drafts.attachments(forTab: HomeComposerTab.tabID).count
+        )
         Button(action: write) {
             Text(preview ?? Self.placeholder)
                 .font(typography.body.font)
@@ -127,18 +123,25 @@ private struct HomeTypeToWriteMonitor: NSViewRepresentable {
         }
 
         private func stop() {
+            if !pending.isEmpty { appendToDraft() }
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }
 
         private func handle(_ event: NSEvent) -> NSEvent? {
-            guard let window, event.window === window, window.attachedSheet == nil else { return event }
+            guard let window, event.window === window, window.attachedSheet == nil,
+                  !TerminalShortcutMonitor.isClaimed(characters: event.charactersIgnoringModifiers, flags: event.modifierFlags)
+            else { return event }
             if !pending.isEmpty, event.modifierFlags.isDisjoint(with: [.command, .control]) {
                 pending.append(event)
                 return nil
             }
             guard !(window.firstResponder is NSText),
-                  HomeTypeToWrite.startsWriting(characters: event.characters, modifiers: event.modifierFlags)
+                  HomeTypeToWrite.startsWriting(
+                      characters: event.characters,
+                      charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                      modifiers: event.modifierFlags
+                  )
             else { return event }
             pending = [event]
             HomeComposerTab.shared.compose(from: nil)
@@ -164,7 +167,9 @@ private struct HomeTypeToWriteMonitor: NSViewRepresentable {
         }
 
         private func appendToDraft() {
-            let typed = pending.compactMap(\.characters).joined()
+            let typed = pending.compactMap {
+                HomeTypeToWrite.draftText(characters: $0.characters, modifiers: $0.modifierFlags)
+            }.joined()
             pending = []
             let drafts = DraftStore.shared
             drafts.setDraft(drafts.draft(forTab: HomeComposerTab.tabID) + typed, forTab: HomeComposerTab.tabID)

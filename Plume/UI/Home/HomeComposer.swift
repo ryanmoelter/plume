@@ -45,11 +45,18 @@ struct HomeComposer: View, ThemedView {
             handOff: ComposerHandOff(
                 placeholder: "Start a new task…",
                 isReady: model.canStart,
-                send: onSend,
+                send: send,
                 onExit: { home.mode.show(.read) }
             ),
             aboveField: AnyView(HomeDestinationPath(model: model))
         )
+    }
+
+    /// A failure shows only in write mode, so it switches there.
+    private func send(_ message: ComposerHandOff.Message) async -> Bool {
+        let started = await onSend(message)
+        if !started { home.mode.show(.write) }
+        return started
     }
 
     private var launchDefaultsKey: [String] {
