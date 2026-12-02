@@ -624,9 +624,10 @@ struct HomeRow: View, ThemedView {
                 Text(tabTitle)
                     .font(isProminent ? typography.body.semibold : typography.caption.font)
                     .emphasis(titleEmphasis)
+                    .layoutPriority(1)
                 Text(item.taskTitle)
                     .font(typography.caption.font)
-                    .emphasis(.secondary)
+                    .emphasis(item.isInactive ? .subtle : .secondary)
             } else {
                 Text(item.taskTitle)
                     .font(isProminent ? typography.body.semibold : typography.caption.font)
