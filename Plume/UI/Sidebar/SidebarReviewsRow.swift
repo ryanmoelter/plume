@@ -9,7 +9,7 @@ struct SidebarReviewsRow: View {
     var body: some View {
         HStack(spacing: 6) {
             SidebarIconTitle(
-                icon: Image(systemName: ReviewQueueTabView.symbol).imageScale(.large),
+                icon: Image(systemName: PullRequestChipContent.awaitingReviewSymbol).imageScale(.large),
                 iconMinWidth: SidebarMetrics.taskIconMinWidth,
                 spacing: 5
             ) {
