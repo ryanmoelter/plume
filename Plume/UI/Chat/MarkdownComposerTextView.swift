@@ -74,6 +74,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
     /// Called on Delete in an empty composer, so command mode can be left the
     /// way it was entered.
     var onDeleteBackwardWhenEmpty: (() -> Void)?
+    /// Called on Delete with the caret at the start and nothing selected.
+    var onDeleteBackwardAtStart: (() -> Void)?
     var verticalInset: CGFloat = MarkdownComposerTextView.defaultVerticalInset
     /// Read in the caller's body so a change in settings re-runs
     /// `updateNSView`, which an `NSTextStorage` attribute would not.
@@ -131,6 +133,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         textView.onOptionReturn = onOptionReturn
         textView.onAttachImages = onAttachImages
         textView.onDeleteBackwardWhenEmpty = onDeleteBackwardWhenEmpty
+        textView.onDeleteBackwardAtStart = onDeleteBackwardAtStart
         textView.setAccessibilityIdentifier(accessibilityIdentifier)
 
         let commandsChanged = context.coordinator.recognizedSlashCommandNames != recognizedSlashCommandNames
@@ -643,6 +646,8 @@ final class ComposerNSTextView: NSTextView {
     /// backspaced out of the way the `!` that started it was typed.
     var onDeleteBackwardWhenEmpty: (() -> Void)?
 
+    var onDeleteBackwardAtStart: (() -> Void)?
+
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted { composerCoordinator?.focusDidChange(true) }
@@ -994,6 +999,12 @@ final class ComposerNSTextView: NSTextView {
 
         if event.keyCode == 51 /* Delete */, string.isEmpty, let onDeleteBackwardWhenEmpty {
             onDeleteBackwardWhenEmpty()
+            return
+        }
+
+        if event.keyCode == 51 /* Delete */, let onDeleteBackwardAtStart, autocompleteHandler?.isShowing != true,
+           ComposerExitKeys.deleteExits(selection: selectedRange(), hasMarkedText: hasMarkedText(), modifiers: event.modifierFlags) {
+            onDeleteBackwardAtStart()
             return
         }
 

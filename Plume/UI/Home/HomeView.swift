@@ -58,6 +58,8 @@ private struct HomeContent: View, ThemedView {
     let select: (UUID) -> Void
     let composer: HomeComposer
     @Environment(\.theme) var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var homeMode = HomeComposerTab.shared.mode
     @State private var hangsMarkers = false
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollGeometry = HomeScrollGeometry()
@@ -83,43 +85,48 @@ private struct HomeContent: View, ThemedView {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
                 HomeGreetingHeader()
-                composer
-                HomeSkillsOfferSlot(
-                    status: skills,
-                    isWanted: (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
-                )
-                HomeNeedsAttentionAndReviews(isBeside: fitsReviewsBeside, sectionStyle: sectionStyle, open: open, select: select) {
-                    needsYouSection
-                }
-                if !feed.running.isEmpty {
-                    quietSection("Running", items: feed.running, plainEmphasis: .primary)
-                }
-                if !feed.idle.isEmpty {
-                    quietSection(
-                        "Idle", items: feed.idle,
-                        collapse: .init(
-                            id: AccessibilityID.homeIdleHeader, isExpanded: $idleExpanded,
-                            emphasis: .primary, itemCount: feed.idle.count
-                        )
+                switch homeMode.mode {
+                case .write:
+                    HomeWriteMode(composer: composer)
+                case .read:
+                    HomeComposePill()
+                    HomeSkillsOfferSlot(
+                        status: skills,
+                        isWanted: (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
                     )
-                }
-                if !feed.fromLastTime.isEmpty {
-                    quietSection(
-                        "From last time", items: feed.fromLastTime,
-                        collapse: .init(
-                            id: AccessibilityID.homeFromLastTimeHeader, isExpanded: $fromLastTimeExpanded,
-                            emphasis: .secondary, itemCount: feed.fromLastTime.count
+                    HomeNeedsAttentionAndReviews(isBeside: fitsReviewsBeside, sectionStyle: sectionStyle, open: open, select: select) {
+                        needsYouSection
+                    }
+                    if !feed.running.isEmpty {
+                        quietSection("Running", items: feed.running, plainEmphasis: .primary)
+                    }
+                    if !feed.idle.isEmpty {
+                        quietSection(
+                            "Idle", items: feed.idle,
+                            collapse: .init(
+                                id: AccessibilityID.homeIdleHeader, isExpanded: $idleExpanded,
+                                emphasis: .primary, itemCount: feed.idle.count
+                            )
                         )
-                    )
-                }
-                if !feed.notStarted.isEmpty {
-                    quietSection(
-                        "Not started", items: feed.notStarted,
-                        collapse: .init(
-                            id: AccessibilityID.homeNotStartedHeader, isExpanded: $notStartedExpanded,
-                            emphasis: .secondary, itemCount: feed.notStarted.count
+                    }
+                    if !feed.fromLastTime.isEmpty {
+                        quietSection(
+                            "From last time", items: feed.fromLastTime,
+                            collapse: .init(
+                                id: AccessibilityID.homeFromLastTimeHeader, isExpanded: $fromLastTimeExpanded,
+                                emphasis: .secondary, itemCount: feed.fromLastTime.count
+                            )
                         )
-                    )
+                    }
+                    if !feed.notStarted.isEmpty {
+                        quietSection(
+                            "Not started", items: feed.notStarted,
+                            collapse: .init(
+                                id: AccessibilityID.homeNotStartedHeader, isExpanded: $notStartedExpanded,
+                                emphasis: .secondary, itemCount: feed.notStarted.count
+                            )
+                        )
+                    }
                 }
             }
             .frame(maxWidth: dimensions.contentWidth, alignment: .leading)
@@ -129,6 +136,7 @@ private struct HomeContent: View, ThemedView {
             .offset(x: fitsReviewsBeside && reviews.hasRepositories ? -HomeReviewsLayout.besideShift : 0)
             .frame(maxWidth: .infinity)
             .coordinateSpace(.named(HomeScrollGeometry.contentSpace))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: homeMode.mode)
         }
         .scrollPosition($scrollPosition)
         // `scrollTo(y:)` takes an offset measured from the resting position,
@@ -151,7 +159,7 @@ private struct HomeContent: View, ThemedView {
                 margin: HomeRow.gutterWidth + dimensions.horizontalEdgePadding
             )
         } action: { fitsReviewsBeside = $0 }
-        .plumeID(AccessibilityID.homeView)
+        .plumeID(AccessibilityID.homeView, value: homeMode.mode.rawValue)
     }
 
     private var sectionStyle: HomeSectionStyle {

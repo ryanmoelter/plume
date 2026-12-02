@@ -1,0 +1,62 @@
+import AppKit
+import Observation
+
+/// Home either reads the agents or writes a new task.
+nonisolated enum HomeMode: String {
+    /// The agent sections, with a slim field that opens the composer.
+    case read
+    /// The full composer, with the agent sections hidden.
+    case write
+
+    var toggled: HomeMode { self == .read ? .write : .read }
+}
+
+/// Outlives `HomeView`, so Home returns in the mode it was left in.
+@Observable @MainActor
+final class HomeModeModel {
+    private(set) var mode: HomeMode = .read
+
+    func show(_ mode: HomeMode) {
+        guard self.mode != mode else { return }
+        self.mode = mode
+    }
+}
+
+/// Which key presses on Home start writing a task, so the key lands in the
+/// composer rather than in whatever has focus.
+nonisolated enum HomeTypeToWrite {
+    /// Text a person types, never a command chord, a navigation key or a
+    /// bare space. Option is allowed, since it types characters on a Mac.
+    static func startsWriting(characters: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard modifiers.isDisjoint(with: [.command, .control, .function]),
+              let characters, !characters.isEmpty
+        else { return false }
+        return characters.unicodeScalars.allSatisfy { scalar in
+            !scalar.properties.isWhitespace
+                && !CharacterSet.controlCharacters.contains(scalar)
+                && !isFunctionKey(scalar)
+        }
+    }
+
+    /// AppKit reports the arrows, Home, End and the F-keys as characters in
+    /// this private-use range.
+    private static func isFunctionKey(_ scalar: Unicode.Scalar) -> Bool {
+        (0xF700...0xF8FF).contains(scalar.value)
+    }
+}
+
+/// The keys that leave Home's composer for the read view. An open
+/// autocomplete menu takes Esc before this is asked.
+nonisolated enum ComposerExitKeys {
+    static func escapeExits(modifiers: NSEvent.ModifierFlags) -> Bool {
+        modifiers.isDisjoint(with: [.command, .option, .control, .shift])
+    }
+
+    /// Delete with the caret at the very start, where it has nothing to
+    /// delete.
+    static func deleteExits(selection: NSRange, hasMarkedText: Bool, modifiers: NSEvent.ModifierFlags) -> Bool {
+        !hasMarkedText
+            && selection.location == 0 && selection.length == 0
+            && modifiers.isDisjoint(with: [.command, .option, .control])
+    }
+}

@@ -422,7 +422,7 @@ struct ChatComposer: View, ThemedView {
                     autocompleteHandler: autocomplete,
                     onEditQueuedMessage: editQueuedHandler,
                     onPageScroll: pageScrollHandler,
-                    onEscape: interruptOnEscape,
+                    onEscape: handleEscape,
                     onTogglePlanMode: togglePlanModeHandler,
                     recognizedSlashCommandNames: Set(availableSlashCommands(prefix: "/").map(\.name)),
                     recognizedSkillNames: Set(availableSkills.map(\.name)),
@@ -431,6 +431,7 @@ struct ChatComposer: View, ThemedView {
                     onDeleteBackwardWhenEmpty: isCommandMode
                         ? { drafts.setCommandMode(false, forTab: tab.id) }
                         : nil,
+                    onDeleteBackwardAtStart: handOff?.onExit,
                     referenceResolver: ComposerReferenceResolver(tabID: tab.id, directory: tabDirectories.directory(for: tab)),
                     referencePalette: ReferenceChipPalette(colors: colors, colorScheme: colorScheme),
                     activeMention: autocomplete.mention.isPresented ? autocomplete.mention.query?.range : nil,
@@ -638,6 +639,14 @@ struct ChatComposer: View, ThemedView {
         .help(stopsSubagents ? "Stop the subagents" : "Stop the current turn")
         .accessibilityLabel("Stop")
         .plumeID(AccessibilityID.composerStopButton)
+    }
+
+    private func handleEscape(_ modifiers: NSEvent.ModifierFlags) -> Bool {
+        if let onExit = handOff?.onExit, ComposerExitKeys.escapeExits(modifiers: modifiers) {
+            onExit()
+            return true
+        }
+        return interruptOnEscape(modifiers)
     }
 
     /// Unlike the stop button, never stops subagents outside a turn: Esc is

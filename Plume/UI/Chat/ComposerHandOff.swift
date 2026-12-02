@@ -26,4 +26,7 @@ struct ComposerHandOff {
     var isReady: Bool
     /// False when the message was not taken, so the composer puts it back.
     let send: (Message) async -> Bool
+    /// Called on Esc, or Delete at the start of the field, to leave the
+    /// composer. Nil leaves both keys their usual meaning.
+    var onExit: (() -> Void)?
 }

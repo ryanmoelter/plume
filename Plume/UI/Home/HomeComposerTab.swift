@@ -20,6 +20,7 @@ final class HomeComposerTab {
     /// Lives as long as the tab, so a start still in flight when Home
     /// unmounts reports its failure to the composer Home shows next.
     let model = HomeComposerModel()
+    let mode = HomeModeModel()
 
     /// The settings' defaults the tab last took, which tell a choice the user
     /// made in the composer apart from one the settings made.
@@ -45,8 +46,9 @@ final class HomeComposerTab {
     }
 
     /// Fills Home's destination from `task`, when there is one, and focuses
-    /// the composer.
+    /// the composer in write mode.
     func compose(from task: WorkTask?) {
+        mode.show(.write)
         if let task {
             let directories = TabDirectoryStore.shared
             let folder = directories.workspaceSource(in: task)

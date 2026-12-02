@@ -45,7 +45,8 @@ struct HomeComposer: View, ThemedView {
             handOff: ComposerHandOff(
                 placeholder: "Start a new task…",
                 isReady: model.canStart,
-                send: onSend
+                send: onSend,
+                onExit: { home.mode.show(.read) }
             ),
             aboveField: AnyView(HomeDestinationPath(model: model))
         )

@@ -45,6 +45,7 @@ struct MainWindow: View {
                 TaskDetailView(task: task, showsAgentProviders: showsAgentProviders)
             } else if selection == .home {
                 HomeView(tasks: navigableTasks, open: open(taskID:tabID:), select: selectStartedFromHome)
+                    .homeModeChrome()
             } else {
                 ContentUnavailableView(
                     "No Task Selected",
@@ -209,6 +210,11 @@ struct MainWindow: View {
         choose(.home)
     }
 
+    fileprivate func showHome() {
+        HomeComposerTab.shared.mode.show(.read)
+        choose(.home)
+    }
+
     fileprivate func newTerminalTask() {
         let group = selectedTask?.group
         let siblings = tasks.filter { $0.group?.id == group?.id }
@@ -276,7 +282,8 @@ struct MainWindow: View {
                     isPresent: window.selectedTask != nil,
                     isEnabled: splitToggle != nil
                 ) { splitToggle?() }
-                .focusedSceneValue(\.showHomeAction) { window.choose(.home) }
+                .focusedSceneValue(\.showHomeAction, window.showHome)
+                .plumeMenuItem(AccessibilityID.showHomeInvoke, label: "show home", invoke: window.showHome)
                 .focusedSceneValue(\.selectAdjacentTask) { offset in
                     let destination = SidebarKeyboardNavigation.destination(
                         from: window.selection,

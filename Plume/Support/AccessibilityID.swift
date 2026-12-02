@@ -69,7 +69,13 @@ enum AccessibilityID {
 
     // MARK: Home
 
+    /// Home's whole page; `value` is its mode, `read` or `write`.
     static let homeView = "home-view"
+    /// Toggles Home between read and write; `value` is the current mode.
+    static let homeModeToggle = "home-mode-toggle"
+    /// Read mode's one-line field that opens the composer; `value` is the
+    /// draft's first line, if any.
+    static let homeComposePill = "home-compose-pill"
     static let homeGreeting = "home-greeting"
     static let homeRow = "home-row"
     static let homeSideWorkChip = "home-side-work-chip"
@@ -265,6 +271,9 @@ enum AccessibilityID {
     /// disabled in a scratch instance, so drivers invoke these.
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
+    /// Runs View ▸ Home, which opens Home in read mode. The menu item reads
+    /// disabled in a scratch instance, so drivers invoke this.
+    static let showHomeInvoke = "show-home-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
     static let newReviewQueueTabMenuItem = "new-review-queue-tab-menu-item"
     /// A review queue tab's content; `value` reads like `homeReviewsSection`'s.
