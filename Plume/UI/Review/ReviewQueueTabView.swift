@@ -41,7 +41,7 @@ private struct ReviewQueueTabContent: View, ThemedView {
                     .padding(.bottom, 4)
                 if store.hasRepositories {
                     ReviewQueueList(
-                        store: store, isCollapsible: false,
+                        store: store, isCollapsible: true,
                         actions: ReviewQueueRowActions(open: openRow, openInPlume: { openInPlume($0.pullRequest) })
                     )
                 } else if !store.hasResolved {

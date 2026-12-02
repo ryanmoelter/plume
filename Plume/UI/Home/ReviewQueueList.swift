@@ -57,6 +57,8 @@ struct ReviewQueueRowActions {
 /// whatever stack holds it.
 struct ReviewQueueList: View, ThemedView {
     let store: ReviewQueueStore
+    /// Whether each group's header folds its rows. The list has no header of
+    /// its own; whoever shows one decides whether that collapses.
     let isCollapsible: Bool
     var transition: (Int) -> AnyTransition = { _ in .identity }
     let actions: ReviewQueueRowActions
