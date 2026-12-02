@@ -17,7 +17,7 @@ struct SidebarReviewsRow: View {
             }
             Spacer(minLength: 4)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, SidebarMetrics.pinnedRowContentPadding)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Reviews")
         .plumeID(AccessibilityID.sidebarReviewsRow, value: isSelected ? "selected" : nil, invoke: onSelect)

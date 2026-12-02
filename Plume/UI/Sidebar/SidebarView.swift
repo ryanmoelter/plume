@@ -285,6 +285,7 @@ struct SidebarView: View {
             }
         }
         .padding(.horizontal, SidebarMetrics.listHorizontalInset)
+        .padding(.bottom, SidebarMetrics.pinnedBarBottomPadding)
     }
 
     private var showsReviews: Bool {
