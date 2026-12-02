@@ -47,6 +47,46 @@ struct ShortcutBindingsTests {
         }
     }
 
+    @Test func newItemCommandsShipWithAgentOnCommandAndTerminalOnOption() {
+        #expect(ShortcutAction.newTask.defaultShortcut == MenuShortcut("n"))
+        #expect(ShortcutAction.newTerminalTask.defaultShortcut == MenuShortcut("n", modifiers: [.command, .option]))
+        #expect(ShortcutAction.newAgentTab.defaultShortcut == MenuShortcut("t"))
+        #expect(ShortcutAction.newTerminalTab.defaultShortcut == MenuShortcut("t", modifiers: [.command, .option]))
+        #expect(Array(ShortcutAction.menuActions.prefix(4)) == [.newTask, .newTerminalTask, .newAgentTab, .newTerminalTab])
+        #expect(ShortcutAction.menuActions.prefix(4).map(\.label) == ["New Agent Task", "New Terminal Task", "New Chat Tab", "New Terminal Tab"])
+    }
+
+    @Test func aBlobStoredBeforeTheNewItemActionsDecodesOntoTheirDefaults() throws {
+        let json = Data(#"{"nextTab":{"key":"j","modifiers":["option"]},"nextTask":null}"#.utf8)
+        let decoded = try JSONDecoder().decode(ShortcutBindings.self, from: json)
+
+        #expect(decoded[.nextTab] == MenuShortcut("j", modifiers: [.option]))
+        #expect(decoded[.nextTask] == nil)
+        for action in [ShortcutAction.newTask, .newTerminalTask, .newAgentTab, .newTerminalTab] {
+            #expect(decoded[action] == action.defaultShortcut)
+            #expect(!decoded.isCustomized(action))
+        }
+    }
+
+    @Test func aStoredBindingOnANewDefaultChordKeepsItAndUnbindsTheNewAction() throws {
+        let json = Data(#"{"showHome":{"key":"n","modifiers":["command","option"]}}"#.utf8)
+        let decoded = try JSONDecoder().decode(ShortcutBindings.self, from: json)
+
+        #expect(decoded[.showHome] == MenuShortcut("n", modifiers: [.command, .option]))
+        #expect(decoded[.newTerminalTask] == nil)
+        for action in [ShortcutAction.newTask, .newAgentTab, .newTerminalTab] {
+            #expect(decoded[action] == action.defaultShortcut)
+        }
+    }
+
+    @Test func noTwoDefaultOrFixedChordsCollide() {
+        let composer = ShortcutAction.composerFormattingActions.compactMap(\.defaultShortcut)
+        let chords = PlumeShortcuts.all(with: ShortcutBindings()) + composer
+        for (index, chord) in chords.enumerated() {
+            #expect(!chords[(index + 1)...].contains(chord), "\(chord.displayName) is bound twice")
+        }
+    }
+
     @Test func homeShipsWithCommandShiftH() {
         #expect(ShortcutAction.showHome.defaultShortcut == MenuShortcut("h", modifiers: [.command, .shift]))
         #expect(ShortcutBindings().conflict(for: ShortcutAction.showHome.defaultShortcut!, excluding: .showHome) == nil)

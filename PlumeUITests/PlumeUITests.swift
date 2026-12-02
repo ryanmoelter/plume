@@ -48,7 +48,7 @@ final class PlumeUITests: XCTestCase {
         static let composerField = "composer-field"
     }
 
-    /// The sidebar's "New Task" affordance should be findable by identifier
+    /// The sidebar's "New Agent Task" affordance should be findable by identifier
     /// with no seeded state at all.
     @MainActor
     func testNewTaskButtonIsAccessible() throws {

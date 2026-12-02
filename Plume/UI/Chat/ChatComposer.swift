@@ -15,6 +15,7 @@ struct ChatComposer: View, ThemedView {
     @Bindable var task: WorkTask
     let tab: TaskTab
     var isVisible = true
+    var focusRequests = 0
     /// Whether this composer's tab takes first responder: false for the
     /// other pane of a split.
     var isFocused = true
@@ -253,8 +254,12 @@ struct ChatComposer: View, ThemedView {
         pendingCaretLocation = caret
         caretLocation = caret
         updateMentions(text: newText, caretLocation: caret)
-        // Only a change to true claims focus, so a stale true has to drop
-        // for one update first.
+        claimInputFocus()
+    }
+
+    /// Only a change to true claims focus, so a stale true has to drop for
+    /// one update first.
+    private func claimInputFocus() {
         if inputFocused {
             inputFocused = false
             DispatchQueue.main.async { inputFocused = true }
@@ -518,6 +523,7 @@ struct ChatComposer: View, ThemedView {
         .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
             inputFocused = true
         }
+        .onChange(of: focusRequests) { claimInputFocus() }
         .onChange(of: editQueuedMessageIndex.wrappedValue) { _, index in
             guard let index else { return }
             editQueuedMessage(at: index)

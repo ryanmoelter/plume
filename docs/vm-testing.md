@@ -200,7 +200,7 @@ Measured on 2026-11-22: host macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Tart 2.4
 - A terminal tab spawns `login` → `-zsh` on `ttys000` under the app's PID, so libghostty renders in the guest.
 - `ssh -f -N -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -L "<app support>/Plume/vms/vm1/control.sock:/tmp/plume-control.sock"` forwards the control socket, and `plume-control.py --socket <that path>` drives the guest app. The host path is 73 bytes, under the 104-byte limit.
 - `screenshot path="/Volumes/My Shared Files/share/shot.png"` writes a real 1180×760 PNG that appears on the host at once.
-- **Right after launch, every `focusedSceneValue` is nil**, so the Tab menu and most of the File menu read disabled even though the app is active and its window is key. Selecting a task row doesn't change that. Opening a tab or invoking a `tab-chip` does, and from then on `key key=t modifiers='["command"]'` reports `handledBy: "File > New Terminal Tab"`, `handledByEnabled: true` and adds a tab chip. Menu items without a focused value (`⌘,` opens Settings) work from the start. Invoke the selected tab chip once after launch.
+- **Right after launch, every `focusedSceneValue` is nil**, so the Tab menu and most of the File menu read disabled even though the app is active and its window is key. Selecting a task row doesn't change that. Opening a tab or invoking a `tab-chip` does, and from then on `key key=t modifiers='["command","option"]'` reports `handledBy: "File > New Terminal Tab"`, `handledByEnabled: true` and adds a tab chip. Menu items without a focused value (`⌘,` opens Settings) work from the start. Invoke the selected tab chip once after launch.
 
 ### Tests in the guest
 

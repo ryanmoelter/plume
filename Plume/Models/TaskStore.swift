@@ -17,7 +17,7 @@ enum TaskStore {
     /// callers that just want a bare task shouldn't pay for.
     ///
     /// `inheritingFrom` seeds it instead from the workspace of another task's
-    /// `TabDirectoryStore.workspaceSource(in:)` — ⌘N's selected-task case —
+    /// `TabDirectoryStore.workspaceSource(in:)` — ⌥⌘N's selected-task case —
     /// and wins over `defaultsToRecentFolder` when both are given. A worktree
     /// is inherited as a plain directory: the new task gets the same folder,
     /// not a worktree of its own.

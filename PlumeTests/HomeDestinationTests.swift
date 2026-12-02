@@ -218,6 +218,25 @@ struct HomeDestinationTests {
         #expect(bare.title(for: .projectFolder) == "Project folder")
     }
 
+    @Test func aDirectoryChoosesTheWorktreeHoldingIt() {
+        let fix = HomeWorkspaceChoice.worktree(path: "/repos/plume/.plume/worktrees/fix", branch: "ryanm/fix")
+        #expect(listing.choice(containing: "/repos/plume/.plume/worktrees/fix") == fix)
+        #expect(listing.choice(containing: "/repos/plume/.plume/worktrees/fix/Plume/UI") == fix)
+        #expect(listing.choice(containing: "/repos/plume") == .projectFolder)
+        #expect(listing.choice(containing: "/repos/plume/Plume/UI") == .projectFolder)
+    }
+
+    @Test func aDirectoryMatchesDespiteATrailingSlashOrDotDotComponent() {
+        let fix = HomeWorkspaceChoice.worktree(path: "/repos/plume/.plume/worktrees/fix", branch: "ryanm/fix")
+        #expect(listing.choice(containing: "/repos/plume/.plume/worktrees/fix/") == fix)
+        #expect(listing.choice(containing: "/repos/plume/Plume/../.plume/worktrees/fix") == fix)
+    }
+
+    @Test func aDirectoryOutsideEveryWorktreeChoosesNone() {
+        #expect(listing.choice(containing: "/elsewhere") == nil)
+        #expect(listing.choice(containing: "/repos/plume-other") == nil)
+    }
+
     @Test func aRemovedWorktreeFallsBack() {
         let gone = HomeWorkspaceChoice.worktree(path: "/repos/plume/.plume/worktrees/gone", branch: nil)
         #expect(listing.validated(gone, fallback: .newWorktree) == .newWorktree)

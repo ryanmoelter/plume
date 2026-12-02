@@ -44,6 +44,18 @@ final class HomeComposerTab {
         followedDefaults = defaults
     }
 
+    /// Fills Home's destination from `task`, when there is one, and focuses
+    /// the composer.
+    func compose(from task: WorkTask?) {
+        if let task {
+            let directories = TabDirectoryStore.shared
+            let folder = directories.workspaceSource(in: task)
+                .flatMap { directories.currentWorkspace(of: $0).directory }
+            model.prefill(fromTaskID: task.id, directory: folder)
+        }
+        model.requestFocus()
+    }
+
     func setDirectory(_ path: String?) {
         guard tab.workingDirectoryPath != path else { return }
         tab.workingDirectoryPath = path

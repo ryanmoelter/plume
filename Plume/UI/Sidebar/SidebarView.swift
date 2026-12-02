@@ -18,6 +18,8 @@ struct SidebarView: View {
     /// asks it to run one.
     let requestArchive: (WorkTask) -> Void
     let requestDelete: (WorkTask) -> Void
+    let newAgentTask: () -> Void
+    let newTerminalTask: () -> Void
 
     /// The group just created, whose popover opens with its name selected.
     @State private var newGroupID: UUID?
@@ -91,9 +93,12 @@ struct SidebarView: View {
             .toolbar {
                 ToolbarItem {
                     Menu {
-                        Button("New Task") { createTask(in: nil) }
-                            .plumeID(AccessibilityID.newTaskButton)
-                        Button("New Group") {
+                        Button("New Agent Task", systemImage: "bubble.left.and.bubble.right", action: newAgentTask)
+                            .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTask])
+                        Button("New Terminal Task", systemImage: "apple.terminal", action: newTerminalTask)
+                            .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTerminalTask])
+                        Divider()
+                        Button("New Group", systemImage: "rectangle.3.group") {
                             let group = TaskStore.createGroup(in: context, existing: groups)
                             newGroupID = group.id
                             appearanceEditingID = group.id
@@ -103,7 +108,7 @@ struct SidebarView: View {
                         Label("Add", systemImage: "plus")
                             .labelStyle(.iconOnly)
                     } primaryAction: {
-                        createTask(in: nil)
+                        newAgentTask()
                     }
                     .menuStyle(.borderlessButton)
                     .plumeID(AccessibilityID.newTaskButton)
@@ -114,7 +119,8 @@ struct SidebarView: View {
                     ContentUnavailableView {
                         Label("No Tasks", systemImage: "square.stack.3d.up")
                     } description: {
-                        Text("Press ⌘N to start a task.")
+                        Text(AppSettings.shared.shortcutBindings[.newTask].map { "Press \($0.displayName) to start a task." }
+                            ?? "Click + to start a task.")
                     } actions: {
                         Menu {
                             ImportSourceMenuItems { source in
@@ -151,7 +157,7 @@ struct SidebarView: View {
         .contextMenu {
             Button("Edit…") { appearanceEditingID = group.id }
                 .plumeID(AccessibilityID.groupEditButton, label: group.name)
-            Button("New Task in Group") { createTask(in: group) }
+            Button("New Agent Task in Group") { createTask(in: group) }
             Divider()
             Button("Delete Group", role: .destructive) {
                 TaskStore.deleteGroup(group, in: context)

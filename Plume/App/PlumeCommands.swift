@@ -5,6 +5,10 @@ struct NewTaskActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+struct NewTerminalTaskActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 struct ShowArchiveActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -66,6 +70,11 @@ extension FocusedValues {
         set { self[NewTaskActionKey.self] = newValue }
     }
 
+    var newTerminalTaskAction: (() -> Void)? {
+        get { self[NewTerminalTaskActionKey.self] }
+        set { self[NewTerminalTaskActionKey.self] = newValue }
+    }
+
     var showArchiveAction: (() -> Void)? {
         get { self[ShowArchiveActionKey.self] }
         set { self[ShowArchiveActionKey.self] = newValue }
@@ -104,9 +113,6 @@ extension FocusedValues {
 /// surface holds focus. Adding a shortcut means adding it here and using it in
 /// the button — there is no second list to update.
 enum PlumeShortcuts {
-    static let newTask = MenuShortcut("n")
-    static let newTerminalTab = MenuShortcut("t")
-    static let newAgentTab = MenuShortcut("t", modifiers: [.command, .option])
     static let showArchive = MenuShortcut("a", modifiers: [.command, .shift])
     static let closeTab = MenuShortcut("w")
     static let archiveTask = MenuShortcut("a", modifiers: [.command, .control])
@@ -120,8 +126,7 @@ enum PlumeShortcuts {
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
 
     private static let fixed: [MenuShortcut] = [
-        newTask, newTerminalTab, newAgentTab, showArchive, closeTab, archiveTask,
-        toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
+        showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -135,6 +140,7 @@ enum PlumeShortcuts {
 
 struct PlumeCommands: Commands {
     @FocusedValue(\.newTaskAction) private var newTask
+    @FocusedValue(\.newTerminalTaskAction) private var newTerminalTask
     @FocusedValue(\.showArchiveAction) private var showArchive
     @FocusedValue(\.showHomeAction) private var showHome
     @FocusedValue(\.showImportAction) private var showImport
@@ -151,16 +157,22 @@ struct PlumeCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Task") { newTask?() }
-                .keyboardShortcut(PlumeShortcuts.newTask)
+            Button(ShortcutAction.newTask.label) { newTask?() }
+                .keyboardShortcut(shortcut(for: .newTask))
+                .plumeID(AccessibilityID.newTaskCommand)
                 .disabled(newTask == nil)
 
-            Button("New Terminal Tab") { task?.addTab(.terminal) }
-                .keyboardShortcut(PlumeShortcuts.newTerminalTab)
+            Button(ShortcutAction.newTerminalTask.label) { newTerminalTask?() }
+                .keyboardShortcut(shortcut(for: .newTerminalTask))
+                .plumeID(AccessibilityID.newTerminalTaskCommand)
+                .disabled(newTerminalTask == nil)
+
+            Button(ShortcutAction.newAgentTab.label) { task?.addTab(.agent) }
+                .keyboardShortcut(shortcut(for: .newAgentTab))
                 .disabled(task == nil)
 
-            Button("New Chat Tab") { task?.addTab(.agent) }
-                .keyboardShortcut(PlumeShortcuts.newAgentTab)
+            Button(ShortcutAction.newTerminalTab.label) { task?.addTab(.terminal) }
+                .keyboardShortcut(shortcut(for: .newTerminalTab))
                 .disabled(task == nil)
 
             Button("New Android Device Tab") { task?.addTab(.device) }
