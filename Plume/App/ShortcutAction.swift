@@ -157,6 +157,12 @@ nonisolated extension ShortcutBindings {
             guard container.contains(key) else { continue }
             overrides[action] = try container.decodeIfPresent(MenuShortcut.self, forKey: key)
         }
+        let held = overrides.values.compactMap { $0 }
+        for action in ShortcutAction.allCases where overrides[action] == nil {
+            if let shortcut = action.defaultShortcut, held.contains(shortcut) {
+                overrides[action] = .some(nil)
+            }
+        }
         self.init(overrides: overrides)
     }
 

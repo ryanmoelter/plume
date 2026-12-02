@@ -49,7 +49,8 @@ struct MainWindow: View {
                 ContentUnavailableView(
                     "No Task Selected",
                     systemImage: "sidebar.left",
-                    description: Text("Select a task, or press ⌘N to start one.")
+                    description: Text(AppSettings.shared.shortcutBindings[.newTask].map { "Select a task, or press \($0.displayName) to start one." }
+                        ?? "Select a task, or click + to start one.")
                 )
                 .themeTint(colorScheme: colorScheme)
             }

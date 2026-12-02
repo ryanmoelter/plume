@@ -95,10 +95,8 @@ struct SidebarView: View {
                     Menu {
                         Button("New Agent Task", systemImage: "bubble.left.and.bubble.right", action: newAgentTask)
                             .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTask])
-                            .plumeID(AccessibilityID.newAgentTaskButton)
                         Button("New Terminal Task", systemImage: "apple.terminal", action: newTerminalTask)
                             .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTerminalTask])
-                            .plumeID(AccessibilityID.newTerminalTaskButton)
                         Divider()
                         Button("New Group", systemImage: "rectangle.3.group") {
                             let group = TaskStore.createGroup(in: context, existing: groups)
@@ -121,7 +119,8 @@ struct SidebarView: View {
                     ContentUnavailableView {
                         Label("No Tasks", systemImage: "square.stack.3d.up")
                     } description: {
-                        Text("Press ⌘N to start a task.")
+                        Text(AppSettings.shared.shortcutBindings[.newTask].map { "Press \($0.displayName) to start a task." }
+                            ?? "Click + to start a task.")
                     } actions: {
                         Menu {
                             ImportSourceMenuItems { source in

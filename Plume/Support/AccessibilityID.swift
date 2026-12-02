@@ -13,8 +13,6 @@ enum AccessibilityID {
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
     static let groupHeaderDisclosureButton = "group-header-disclosure-button"
     static let newTaskButton = "new-task-button"
-    static let newAgentTaskButton = "new-agent-task-button"
-    static let newTerminalTaskButton = "new-terminal-task-button"
     static let newGroupButton = "new-group-button"
     static let sidebarArchiveButton = "sidebar-archive-button"
     static let taskArchiveButton = "task-archive-button"
@@ -263,7 +261,7 @@ enum AccessibilityID {
     static let newTerminalTabMenuItem = "new-terminal-tab-menu-item"
     static let newTaskCommand = "new-task-command"
     static let newTerminalTaskCommand = "new-terminal-task-command"
-    /// Run File > New Task and New Terminal Task; the menu items read
+    /// Run File > New Agent Task and New Terminal Task; the menu items read
     /// disabled in a scratch instance, so drivers invoke these.
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"

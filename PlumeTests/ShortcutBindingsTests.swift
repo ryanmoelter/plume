@@ -68,6 +68,17 @@ struct ShortcutBindingsTests {
         }
     }
 
+    @Test func aStoredBindingOnANewDefaultChordKeepsItAndUnbindsTheNewAction() throws {
+        let json = Data(#"{"showHome":{"key":"n","modifiers":["command","option"]}}"#.utf8)
+        let decoded = try JSONDecoder().decode(ShortcutBindings.self, from: json)
+
+        #expect(decoded[.showHome] == MenuShortcut("n", modifiers: [.command, .option]))
+        #expect(decoded[.newTerminalTask] == nil)
+        for action in [ShortcutAction.newTask, .newAgentTab, .newTerminalTab] {
+            #expect(decoded[action] == action.defaultShortcut)
+        }
+    }
+
     @Test func noTwoDefaultOrFixedChordsCollide() {
         let composer = ShortcutAction.composerFormattingActions.compactMap(\.defaultShortcut)
         let chords = PlumeShortcuts.all(with: ShortcutBindings()) + composer
