@@ -21,6 +21,8 @@ struct PendingPermission: Identifiable, Equatable {
     /// Claude's "always allow" offers, each accepted on its own with an allow.
     var suggestions: [PermissionSuggestion] = []
     var codexElicitation: CodexElicitationRequest? = nil
+    /// The raw configured name of the MCP server `toolName` belongs to.
+    var mcpServerName: String? = nil
 
     static func == (lhs: PendingPermission, rhs: PendingPermission) -> Bool { lhs.id == rhs.id }
 }
@@ -1402,14 +1404,15 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         pendingPermissions.append(PendingPermission(
             id: request.requestID,
             toolName: name,
-            displayName: request.displayName ?? name,
+            displayName: MCPToolLabel(toolName: name, serverName: request.mcpServerName)?.title ?? request.displayName ?? name,
             input: request.input,
             description: request.description,
             decisionReason: request.decisionReason,
             toolUseID: request.toolUseID,
             agentID: request.agentID,
             interactive: InteractiveToolPayload.decoding(name: name, input: request.input),
-            suggestions: request.permissionSuggestions
+            suggestions: request.permissionSuggestions,
+            mcpServerName: request.mcpServerName
         ))
         reportPendingPermissions()
     }

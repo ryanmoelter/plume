@@ -189,6 +189,8 @@ nonisolated struct ControlRequest {
     var permissionSuggestions: [PermissionSuggestion] = []
     /// The SDK MCP server an `mcp_message` is for.
     var serverName: String?
+    /// The raw configured name of the MCP server a `can_use_tool` is for.
+    var mcpServerName: String?
     /// An `mcp_message`'s JSON-RPC message.
     var message: JSONValue?
 }
