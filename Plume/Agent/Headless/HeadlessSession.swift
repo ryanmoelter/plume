@@ -145,6 +145,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The API id of the turn's last main-thread message, which the
     /// transcript keys that message by.
     @ObservationIgnored private var lastAssistantMessageID: String?
+    /// The running turn's last assistant message with text: what its reply
+    /// quotes, which a later tool call or thinking-only message is not.
+    @ObservationIgnored private var lastReplyMessageID: String?
 
     /// `total_cost_usd` is a running total for the whole conversation, so
     /// each `result` replaces the prior value rather than adding to it —
@@ -1343,7 +1346,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             guard envelope.parentToolUseID == nil else { break }
             forkCutPoint.assistant(envelope)
             if !isWorking, !hasExited { beginUnpromptedTurn() }
-            if let id = envelope.raw["id"]?.stringValue { lastAssistantMessageID = id }
+            if let id = envelope.raw["id"]?.stringValue {
+                lastAssistantMessageID = id
+                if envelope.raw["content"]?.arrayValue?.contains(where: { $0["type"]?.stringValue == "text" }) == true {
+                    lastReplyMessageID = id
+                }
+            }
             if permissionMode == .plan, let runs = model,
                let observation = PlanModeModel.observation(replyModel: envelope.raw["model"]?.stringValue, runs: runs) {
                 observedPlanModel = observation
@@ -1585,7 +1593,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// turn's reply before the transcript has caught up with it.
     private func beginUnpromptedTurn() {
         endDeliveryHold()
-        lastAssistantMessageID = nil
+        lastReplyMessageID = nil
         turnHostMessages += hostMessagesAwaitingTurn
         hostMessagesAwaitingTurn = HostMessageTally()
         isWorking = true
@@ -1731,7 +1739,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             wasInterrupted: wasInterrupted,
             isHostDriven: turnHostMessages.all > 0,
             isParentDriven: turnHostMessages.fromParent > 0,
-            replyID: (result.isError && !wasInterrupted) || (result.text ?? "").isEmpty ? nil : lastAssistantMessageID
+            replyID: (result.isError && !wasInterrupted) || (result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil : lastReplyMessageID
         )
         turnHostMessages = HostMessageTally()
         // Last, so a message the observer sends finds the queue already moved on.

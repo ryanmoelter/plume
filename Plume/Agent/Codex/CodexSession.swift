@@ -1456,7 +1456,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
         let outcome = AgentTurnOutcome(
             text: text, isError: isError, wasInterrupted: interrupted,
             isHostDriven: !activeHosts.isEmpty, isParentDriven: activeHosts.contains(where: \.isFromParent),
-            exitedMidTurn: exited, replyID: text == nil ? nil : replyID
+            exitedMidTurn: exited,
+            replyID: (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : replyID
         )
         activeHosts = []
         finalReply = nil

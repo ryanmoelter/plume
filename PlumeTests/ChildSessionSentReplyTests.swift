@@ -156,6 +156,26 @@ struct ChildSessionSentReplyTests {
         #expect(sent(family) == ["msg_A"])
     }
 
+    @Test func anInterruptedReplyFollowedByAToolCallTagsTheMessageWithItsText() throws {
+        let family = try family()
+        defer { forget(family) }
+
+        family.child.submitFromHost(blocks: [.text("brief")], origin: .fromParent(text: "brief"))
+        family.child.handle(StreamJSONDecoder.decode(
+            line: #"{"type":"assistant","message":{"id":"msg_A","role":"assistant","content":[{"type":"text","text":"Reply"}]}}"#
+        )!)
+        family.child.handle(StreamJSONDecoder.decode(
+            line: #"{"type":"assistant","message":{"id":"msg_B","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"#
+        )!)
+        family.child.interrupt()
+        family.child.handle(StreamJSONDecoder.decode(
+            line: #"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Reply"}"#
+        )!)
+        family.parent.submit(text: "next")
+
+        #expect(sent(family) == ["msg_A"])
+    }
+
     @Test func aTurnTheUserDroveIsNeverTagged() throws {
         let family = try family()
         defer { forget(family) }

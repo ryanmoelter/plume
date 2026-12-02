@@ -5,10 +5,11 @@ import SwiftData
 /// Runs child sessions: the sessions an agent in a headless tab starts
 /// in tabs beside its own, and the notes that pass between them.
 ///
-/// A session's id, to the model, is its tab's UUID. Only `TaskTab.parentTabIDRaw`, a parent's proposals and
-/// a child's replies sent to its parent are persisted; everything else here lives in memory, so after a
-/// relaunch a child still reports to its parent but the held notes are gone. `docs/child-sessions.md` is the
-/// reference.
+/// A session's id, to the model, is its tab's UUID. Only
+/// `TaskTab.parentTabIDRaw`, a parent's proposals and a child's replies
+/// sent to its parent are persisted; everything else here lives in memory,
+/// so after a relaunch a child still reports to its parent but the held
+/// notes are gone. `docs/child-sessions.md` is the reference.
 @MainActor
 final class ChildSessionCoordinator {
     static let shared = ChildSessionCoordinator()
@@ -78,7 +79,9 @@ final class ChildSessionCoordinator {
             guard let self, let tab, tab.isLive else { return }
             self.turnFinished(in: tab, outcome: outcome)
         }
-        session.userMessagePreamble = { [weak self] in self?.takePreamble(forParent: tabID) }
+        session.userMessagePreamble = { [weak self] in
+            self?.takePreamble(forParent: tabID)
+        }
         session.onHostMessagesReturned = { [weak self, weak tab] messages in
             guard let self, let tab, tab.isLive else { return }
             self.hostMessagesReturned(messages, by: tab)
@@ -944,8 +947,13 @@ final class ChildSessionCoordinator {
         }
         var changed = false
         for note in notes {
+            // The child's tab may be closed or its task archived by the time
+            // the report is written, and it still keeps the tag.
+            let childID = note.childID
             guard let replyID = note.replyID,
-                  let child = TaskStore.openTab(note.childID, in: parent.modelContext)
+                  let child = try? parent.modelContext?.fetch(
+                      FetchDescriptor<TaskTab>(predicate: #Predicate { $0.id == childID })
+                  ).first
             else { continue }
             var replies = RepliesSentToParent(raw: child.repliesSentToParentRaw)
             if sent { replies.insert(replyID) } else { replies.remove(replyID) }
