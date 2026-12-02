@@ -261,7 +261,9 @@ enum TaskStore {
             let strip = task.tabs(inPane: 0).filter { $0.id != queue.id }
             task.tabs.append(queue)
             reindex([queue] + strip)
-            if task.selectedTabID == nil { selectTab(queue, in: task) }
+            if !task.liveTabs.contains(where: { $0.id == task.selectedTabID && $0.id != queue.id }) {
+                selectTab(queue, in: task)
+            }
         }
         return task
     }
@@ -270,6 +272,11 @@ enum TaskStore {
         let raw = TaskSurfaceKind.reviews.rawValue
         let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.surfaceKindRaw == raw })
         return ((try? context.fetch(descriptor)) ?? []).first { $0.isLive }
+    }
+
+    /// The Reviews surface holds its queue and the reviews opened from it.
+    static func canAddTab(_ kind: TabKind, to task: WorkTask) -> Bool {
+        !task.isSurface || kind == .review
     }
 
     /// The tasks a list of work shows: every one but a surface.

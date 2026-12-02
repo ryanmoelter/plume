@@ -16,4 +16,10 @@ nonisolated enum SidebarSelection: Hashable {
     func available(reviewsEnabled: Bool) -> SidebarSelection {
         self == .reviews && !reviewsEnabled ? .home : self
     }
+
+    /// The Reviews surface is a task underneath, but only `.reviews` shows it
+    /// as one, with its row highlighted.
+    func normalized(reviewsSurfaceID: UUID?) -> SidebarSelection {
+        if let reviewsSurfaceID, taskID == reviewsSurfaceID { .reviews } else { self }
+    }
 }

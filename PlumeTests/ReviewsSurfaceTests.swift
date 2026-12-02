@@ -65,6 +65,52 @@ struct ReviewsSurfaceTests {
         #expect(strip.last?.id == review.id)
     }
 
+    @Test func aRepairedQueueTakesASelectionLeftOnADeadTab() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let queue = try #require(surface.tabs.first)
+        surface.tabs.removeAll { $0.id == queue.id }
+        context.delete(queue)
+        #expect(surface.selectedTabID == queue.id)
+
+        TaskStore.reviewsSurface(in: context)
+        let repaired = try #require(surface.liveTabs.first)
+        #expect(repaired.id != queue.id)
+        #expect(surface.selectedTabID == repaired.id)
+    }
+
+    @Test func aRepairedQueueLeavesALiveSelectionAlone() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let queue = try #require(surface.tabs.first)
+        let review = TaskStore.openReviewTab(for: .pullRequest(pull().reference), in: surface, context: context)
+        surface.tabs.removeAll { $0.id == queue.id }
+        context.delete(queue)
+
+        TaskStore.reviewsSurface(in: context)
+        #expect(surface.selectedTabID == review.id)
+    }
+
+    @Test func theSurfaceTakesOnlyReviewTabs() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        for kind in [TabKind.agent, .terminal, .device, .reviewQueue] {
+            #expect(!TaskStore.canAddTab(kind, to: surface))
+            #expect(TaskStore.canAddTab(kind, to: task))
+        }
+        #expect(TaskStore.canAddTab(.review, to: surface))
+    }
+
+    @Test func selectingTheSurfaceAsATaskSelectsReviews() {
+        let surfaceID = UUID()
+        let other = UUID()
+        #expect(SidebarSelection.task(surfaceID).normalized(reviewsSurfaceID: surfaceID) == .reviews)
+        #expect(SidebarSelection.task(other).normalized(reviewsSurfaceID: surfaceID) == .task(other))
+        #expect(SidebarSelection.task(other).normalized(reviewsSurfaceID: nil) == .task(other))
+        #expect(SidebarSelection.task(surfaceID).normalized(reviewsSurfaceID: surfaceID).available(reviewsEnabled: false) == .home)
+    }
+
     @Test func aQueueTabInAnOrdinaryTaskIsNotPinned() throws {
         let context = try makeContext()
         let task = TaskStore.createTask(in: context, siblings: [])
