@@ -87,6 +87,11 @@ struct TabStripView: View {
                 } label: {
                     Label("Android Device Tab", systemImage: "ipad.landscape.and.iphone")
                 }
+                Button {
+                    addTab(.reviewQueue)
+                } label: {
+                    Label("Review Tab", systemImage: ReviewQueueTabView.symbol)
+                }
             } label: {
                 Image(systemName: "plus")
                     .frame(width: 22, height: 22)
@@ -100,6 +105,7 @@ struct TabStripView: View {
             .plumeMenuItem(AccessibilityID.newChatTabMenuItem, label: paneLabel) { addTab(.agent) }
             .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
             .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
+            .plumeMenuItem(AccessibilityID.newReviewQueueTabMenuItem, label: paneLabel) { addTab(.reviewQueue) }
 
             Spacer()
         }
@@ -291,6 +297,10 @@ private struct TabChip: View {
                     .accessibilityHidden(true)
             case .review:
                 Image(systemName: tab.reviewTarget == .local ? "plus.forwardslash.minus" : "arrow.triangle.pull")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            case .reviewQueue:
+                Image(systemName: ReviewQueueTabView.symbol)
                     .font(.caption)
                     .accessibilityHidden(true)
             }

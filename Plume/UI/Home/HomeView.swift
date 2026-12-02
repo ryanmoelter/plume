@@ -20,6 +20,7 @@ struct HomeView: View {
         HomeContent(
             feed: HomeFeed(tasks: tasks, source: .live),
             open: open,
+            select: select,
             composer: HomeComposer(model: composer, onSend: start)
         )
             .task(id: HomeComposerInputs(tasks: tasks, groups: groups)) {
@@ -31,6 +32,7 @@ struct HomeView: View {
                     picksDefaults: picksDefaults
                 )
             }
+            .homeReviewsTracking(tasks: tasks)
             .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
             .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
             .foregroundStyle(ThemeChrome.foreground(for: colorScheme) ?? .primary)
@@ -52,6 +54,7 @@ struct HomeView: View {
 private struct HomeContent: View, ThemedView {
     let feed: HomeFeed
     let open: (UUID, UUID) -> Void
+    let select: (UUID) -> Void
     let composer: HomeComposer
     @Environment(\.theme) var theme
     @State private var hangsMarkers = false
@@ -59,6 +62,8 @@ private struct HomeContent: View, ThemedView {
     @State private var scrollGeometry = HomeScrollGeometry()
     @State private var scrollReserve: CGFloat = 0
     @State private var skills = BundledSkillsStatus.shared
+    @State private var fitsReviewsBeside = false
+    @State private var reviews = ReviewQueueStore.shared
 
     private var claudeCodeInstalled: Bool {
         AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? []).contains(.claudeCode)
@@ -82,7 +87,9 @@ private struct HomeContent: View, ThemedView {
                     status: skills,
                     isWanted: (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
                 )
-                needsYouSection
+                HomeNeedsAttentionAndReviews(isBeside: fitsReviewsBeside, sectionStyle: sectionStyle, open: open, select: select) {
+                    needsYouSection
+                }
                 if !feed.running.isEmpty {
                     quietSection("Running", items: feed.running, plainEmphasis: .primary)
                 }
@@ -118,6 +125,7 @@ private struct HomeContent: View, ThemedView {
             .padding(.horizontal, dimensions.horizontalEdgePadding)
             .padding(.vertical, 40)
             .padding(.bottom, scrollReserve)
+            .offset(x: fitsReviewsBeside && reviews.hasRepositories ? -HomeReviewsLayout.besideShift : 0)
             .frame(maxWidth: .infinity)
             .coordinateSpace(.named(HomeScrollGeometry.contentSpace))
         }
@@ -136,6 +144,12 @@ private struct HomeContent: View, ThemedView {
             (proxy.size.width - dimensions.contentWidth) / 2
                 >= HomeRow.gutterWidth + dimensions.horizontalEdgePadding
         } action: { hangsMarkers = $0 }
+        .onGeometryChange(for: Bool.self) { [dimensions] proxy in
+            HomeReviewsLayout.fitsBeside(
+                width: proxy.size.width, contentWidth: dimensions.contentWidth,
+                margin: HomeRow.gutterWidth + dimensions.horizontalEdgePadding
+            )
+        } action: { fitsReviewsBeside = $0 }
         .plumeID(AccessibilityID.homeView)
     }
 
@@ -223,7 +237,7 @@ private struct HomeContent: View, ThemedView {
     }
 }
 
-private struct HomeSectionCollapse {
+struct HomeSectionCollapse {
     let id: String
     let isExpanded: Binding<Bool>
     let emphasis: Emphasis
@@ -232,12 +246,12 @@ private struct HomeSectionCollapse {
     var marksUnread = false
 }
 
-private enum HomeSectionHeader {
+enum HomeSectionHeader {
     case plain(emphasis: Emphasis)
     case collapsible(HomeSectionCollapse)
 }
 
-private struct HomeSectionStyle {
+struct HomeSectionStyle {
     let bleed: CGFloat
     /// Scrolls just far enough to show a section that has opened, given its
     /// frame in `HomeScrollGeometry.contentSpace`, on the animation its height
@@ -263,7 +277,7 @@ private final class HomeScrollGeometry {
 /// A header over rows that, when the header collapses, open and close as
 /// `HomeSectionReveal` describes. `rows` gives each row the transition for
 /// its index.
-private struct HomeSection<Rows: View>: View, ThemedView {
+struct HomeSection<Rows: View>: View, ThemedView {
     let title: String
     let header: HomeSectionHeader
     let style: HomeSectionStyle
@@ -483,7 +497,7 @@ private struct HomeGreetingHeader: View, ThemedView {
     }
 }
 
-private struct HomeRow: View, ThemedView {
+struct HomeRow: View, ThemedView {
     static let horizontalPadding: CGFloat = 10
     private nonisolated static let markerWidth: CGFloat = 18
     private nonisolated static let markerSpacing: CGFloat = 8

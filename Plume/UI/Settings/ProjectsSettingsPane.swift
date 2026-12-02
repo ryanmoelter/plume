@@ -55,6 +55,13 @@ struct ProjectsSettingsPane: View {
         return scope.root == nil ? derived : configuration.defaults.overriding(derived)
     }
 
+    private var ownerPrefix: Binding<OwnerPrefixMode> {
+        Binding(
+            get: { configuration.reviewQueueOwnerPrefix ?? .auto },
+            set: { settings.projectsConfiguration.reviewQueueOwnerPrefix = $0 == .auto ? nil : $0 }
+        )
+    }
+
     private func update(_ change: (inout ProjectSettings) -> Void) {
         var configuration = settings.projectsConfiguration
         if let root = scope.root {
@@ -79,6 +86,25 @@ struct ProjectsSettingsPane: View {
                 ProjectSettingsFields(settings: current, inherited: inherited, isDefaults: scope == .defaults, update: update)
             } header: {
                 Text(scope.root.map { ($0 as NSString).lastPathComponent } ?? "Defaults")
+            }
+
+            Section {
+                Picker("Owner in repository names", selection: ownerPrefix) {
+                    Text("Auto").tag(OwnerPrefixMode.auto)
+                    Text("Always").tag(OwnerPrefixMode.always)
+                    Text("Never").tag(OwnerPrefixMode.never)
+                }
+                .plumeID(
+                    AccessibilityID.settingsReviewQueueOwnerPrefixPicker,
+                    value: ownerPrefix.wrappedValue.rawValue,
+                    setValue: { value in
+                        if let mode = OwnerPrefixMode(rawValue: value) { ownerPrefix.wrappedValue = mode }
+                    }
+                )
+            } header: {
+                Text("Review queue")
+            } footer: {
+                Text("Auto shows the owner, as in owner/repo, only when two repositories share a name.")
             }
         }
         .formStyle(.grouped)
