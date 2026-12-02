@@ -24,14 +24,12 @@ struct HomeModeTests {
         #expect(home.model.focusRequests == 1)
     }
 
-    @Test func showSetsTheModeAndToggledFlipsIt() {
+    @Test func showSetsTheMode() {
         let model = HomeModeModel()
         model.show(.write)
         #expect(model.mode == .write)
         model.show(.read)
         #expect(model.mode == .read)
-        #expect(HomeMode.read.toggled == .write)
-        #expect(HomeMode.write.toggled == .read)
     }
 
     // MARK: Type to write
@@ -112,6 +110,11 @@ struct HomeModeTests {
         #expect(!ComposerExitKeys.deleteExits(selection: NSRange(location: 0, length: 3), hasMarkedText: false, modifiers: []))
         #expect(!ComposerExitKeys.deleteExits(selection: start, hasMarkedText: true, modifiers: []))
         #expect(!ComposerExitKeys.deleteExits(selection: start, hasMarkedText: false, modifiers: .option))
+    }
+
+    @Test func aHeldDeleteThatEmptiesTheFieldStays() {
+        let start = NSRange(location: 0, length: 0)
+        #expect(!ComposerExitKeys.deleteExits(selection: start, hasMarkedText: false, modifiers: [], isRepeat: true))
     }
 
     // MARK: Pill

@@ -1010,7 +1010,8 @@ final class ComposerNSTextView: NSTextView {
         }
 
         if event.keyCode == 51 /* Delete */, let onExit, autocompleteHandler?.isShowing != true,
-           ComposerExitKeys.deleteExits(selection: selectedRange(), hasMarkedText: hasMarkedText(), modifiers: event.modifierFlags) {
+           ComposerExitKeys.deleteExits(selection: selectedRange(), hasMarkedText: hasMarkedText(),
+                                            modifiers: event.modifierFlags, isRepeat: event.isARepeat) {
             onExit()
             return
         }

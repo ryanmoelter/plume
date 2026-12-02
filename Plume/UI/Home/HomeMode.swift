@@ -7,8 +7,6 @@ nonisolated enum HomeMode: String {
     case read
     /// The full composer, with the agent sections hidden.
     case write
-
-    var toggled: HomeMode { self == .read ? .write : .read }
 }
 
 /// Outlives `HomeView`, so Home returns in the mode it was left in.
@@ -80,10 +78,12 @@ nonisolated enum ComposerExitKeys {
         !hasMarkedText && modifiers.isDisjoint(with: [.command, .option, .control, .shift])
     }
 
-    /// Delete with the caret at the very start, where it has nothing to
-    /// delete.
-    static func deleteExits(selection: NSRange, hasMarkedText: Bool, modifiers: NSEvent.ModifierFlags) -> Bool {
-        !hasMarkedText
+    /// A fresh Delete with the caret at the very start, where it has nothing
+    /// to delete. A held Delete that has just emptied the field stays.
+    static func deleteExits(
+        selection: NSRange, hasMarkedText: Bool, modifiers: NSEvent.ModifierFlags, isRepeat: Bool = false
+    ) -> Bool {
+        !isRepeat && !hasMarkedText
             && selection.location == 0 && selection.length == 0
             && modifiers.isDisjoint(with: [.command, .option, .control])
     }
