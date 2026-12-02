@@ -606,7 +606,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Puts a turn the CLI never took back in the queue, as one message.
     /// Its host messages keep their wire form and marker, and the preamble
     /// waits for the next message the user sends.
-    private func requeue(_ turn: OutgoingTurn, atFront: Bool) {
+    private func requeue(_ turn: OutgoingTurn, atFront: Bool, wasAbsorbed: Bool = false) {
         let message = QueuedMessage(parts: turn.parts)
         if atFront {
             queue.insert(message, at: 0)
@@ -614,7 +614,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             queue.append(message)
         }
         restorePreamble(of: turn)
-        onHostMessagesParked?(turn.preamble + turn.hosts)
+        // An absorbed message already reached the model.
+        if !wasAbsorbed { onHostMessagesParked?(turn.preamble + turn.hosts) }
     }
 
     private func restorePreamble(of turn: OutgoingTurn) {
@@ -743,7 +744,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func requeue(delivering messages: [DeliveringMessage]) {
-        for message in messages.reversed() { requeue(message.turn, atFront: true) }
+        for message in messages.reversed() {
+            requeue(message.turn, atFront: true, wasAbsorbed: message.state == .absorbed)
+        }
         deliveringMessages = []
     }
 
@@ -1728,7 +1731,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             wasInterrupted: wasInterrupted,
             isHostDriven: turnHostMessages.all > 0,
             isParentDriven: turnHostMessages.fromParent > 0,
-            replyID: result.isError || (result.text ?? "").isEmpty ? nil : lastAssistantMessageID
+            replyID: (result.isError && !wasInterrupted) || (result.text ?? "").isEmpty ? nil : lastAssistantMessageID
         )
         turnHostMessages = HostMessageTally()
         // Last, so a message the observer sends finds the queue already moved on.

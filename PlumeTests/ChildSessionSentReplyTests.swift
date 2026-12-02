@@ -55,7 +55,7 @@ struct ChildSessionSentReplyTests {
     }
 
     /// One turn in the child that ends with a reply in message `replyID`.
-    private func childTurn(_ family: Family, replyID: String, fromParent: Bool = true) {
+    private func childTurn(_ family: Family, replyID: String, fromParent: Bool = true, interrupted: Bool = false) {
         if fromParent {
             family.child.submitFromHost(blocks: [.text("brief")], origin: .fromParent(text: "brief"))
         } else {
@@ -64,8 +64,10 @@ struct ChildSessionSentReplyTests {
         family.child.handle(StreamJSONDecoder.decode(
             line: #"{"type":"assistant","message":{"id":"\#(replyID)","role":"assistant","content":[{"type":"text","text":"Reply"}]}}"#
         )!)
-        family.child.handle(StreamJSONDecoder.decode(
-            line: #"{"type":"result","subtype":"success","is_error":false,"result":"Reply"}"#
+        if interrupted { family.child.interrupt() }
+        family.child.handle(StreamJSONDecoder.decode(line: interrupted
+            ? #"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Reply"}"#
+            : #"{"type":"result","subtype":"success","is_error":false,"result":"Reply"}"#
         )!)
     }
 
@@ -140,6 +142,16 @@ struct ChildSessionSentReplyTests {
             line: #"{"type":"result","subtype":"success","is_error":false,"result":"Done"}"#
         )!)
         family.parent.submit(text: "again")
+
+        #expect(sent(family) == ["msg_A"])
+    }
+
+    @Test func anInterruptedReplyItsReportQuotesIsTagged() throws {
+        let family = try family()
+        defer { forget(family) }
+
+        childTurn(family, replyID: "msg_A", interrupted: true)
+        family.parent.submit(text: "next")
 
         #expect(sent(family) == ["msg_A"])
     }

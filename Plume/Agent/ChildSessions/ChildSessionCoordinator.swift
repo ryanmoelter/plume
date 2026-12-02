@@ -942,6 +942,7 @@ final class ChildSessionCoordinator {
             case .fromParent, nil: []
             }
         }
+        var changed = false
         for note in notes {
             guard let replyID = note.replyID,
                   let child = TaskStore.openTab(note.childID, in: parent.modelContext)
@@ -950,11 +951,13 @@ final class ChildSessionCoordinator {
             if sent { replies.insert(replyID) } else { replies.remove(replyID) }
             guard child.repliesSentToParentRaw != replies.raw else { continue }
             child.repliesSentToParentRaw = replies.raw
-            do {
-                try child.modelContext?.save()
-            } catch {
-                Log.agent.error("Could not save a child's replies sent to its parent: \(error.localizedDescription, privacy: .public)")
-            }
+            changed = true
+        }
+        guard changed else { return }
+        do {
+            try parent.modelContext?.save()
+        } catch {
+            Log.agent.error("Could not save a child's replies sent to its parent: \(error.localizedDescription, privacy: .public)")
         }
     }
 

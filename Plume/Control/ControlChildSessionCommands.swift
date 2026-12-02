@@ -228,7 +228,10 @@ enum ControlChildSessionCommands {
         case .codex: CodexItemStore.shared.transcript(forTab: child.id)
         }
         let messages = transcript?.messages ?? []
-        guard let reply = messages.last(where: { $0.role == .assistant }) else {
+        let reply = messages.last { message in
+            message.role == .assistant && message.blocks.contains { if case .markdown = $0 { true } else { false } }
+        }
+        guard let reply else {
             throw ControlError.notFound("a reply in tab \(child.id)'s transcript")
         }
         return reply.id
