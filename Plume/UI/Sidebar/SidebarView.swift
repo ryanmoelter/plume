@@ -54,9 +54,10 @@ struct SidebarView: View {
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
-                // A bar rather than an inset, so the tasks scrolling under it
-                // get the toolbar's scroll edge effect too.
+                // Bars rather than insets, so the tasks scrolling under them
+                // get the scroll edge effect.
                 .safeAreaBar(edge: .top) { pinnedRows }
+                .safeAreaBar(edge: .bottom) { SidebarFooter(archiveShown: $archiveShown) }
                 .onChange(of: selection) { _, selection in
                     guard let task = tasks.first(where: { $0.id == selection?.taskID }) else { return }
                     withAnimation { proxy.scrollTo(task.sidebarRowID) }
@@ -129,8 +130,6 @@ struct SidebarView: View {
                     }
                 }
             }
-
-            SidebarFooter(archiveShown: $archiveShown)
         }
         .sheet(item: $linkingLinearTask) { task in
             LinkLinearIssueSheet(task: task)
