@@ -16,7 +16,7 @@ nonisolated struct TabStripGrouping: Equatable {
         let parentID: UUID
         /// Indices into the pane's tabs: the parent, then its attached descendants.
         let range: ClosedRange<Int>
-        /// How many levels of groups sit inside this one: 0 with none.
+        /// Levels of drawn groups inside this one: 0 with none.
         let height: Int
         let isCollapsed: Bool
 

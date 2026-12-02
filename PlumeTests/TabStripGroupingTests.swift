@@ -52,6 +52,16 @@ struct TabStripGroupingTests {
         #expect(grouping.group(parentID: p)?.height == 0)
     }
 
+    @Test func aShownChildOfACollapsedGroupKeepsItsBarAboveTheParents() {
+        let p = UUID(), c = UUID(), g = UUID()
+        let grouping = TabStripGrouping([
+            Entry(id: p, parentID: nil, childrenCollapsed: true), Entry(id: c, parentID: p), Entry(id: g, parentID: c)
+        ], shown: c)
+
+        #expect(grouping.group(parentID: p)?.height == 1)
+        #expect(grouping.group(parentID: c)?.height == 0)
+    }
+
     @Test func aTabBelongsToEveryGroupEnclosingIt() {
         let parent = UUID(), child = UUID(), grandchild = UUID(), other = UUID()
         let grouping = TabStripGrouping([

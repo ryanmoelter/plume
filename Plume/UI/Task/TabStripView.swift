@@ -161,8 +161,8 @@ struct TabStripView: View {
     }
 
     /// One bar per shown group, under its parent through its last shown
-    /// chip, a group holding another a step lower than it. Every group holding the
-    /// pane's selected tab is highlighted.
+    /// chip, one step below the lowest bar inside it. Every group holding
+    /// the pane's selected tab is highlighted.
     private func groupBars(_ grouping: TabStripGrouping) -> [TabStripGroupBars.Bar] {
         let highlighted = tabs.first { shown.contains($0.id) }.map { grouping.groupParents(containing: $0.id) } ?? []
         return grouping.visibleGroups.compactMap { group in
