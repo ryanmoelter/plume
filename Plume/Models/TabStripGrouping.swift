@@ -51,15 +51,8 @@ nonisolated struct TabStripGrouping: Equatable {
             }
             if end > index { ranges.append((entry.id, index...end, entry.childrenCollapsed)) }
         }
-        // Ranges nest or are disjoint, so a group's inner groups start after it.
-        var heights = [Int](repeating: 0, count: ranges.count)
-        for outer in ranges.indices.reversed() {
-            for inner in ranges.indices where inner > outer && ranges[outer].range.contains(ranges[inner].range.lowerBound) {
-                heights[outer] = max(heights[outer], heights[inner] + 1)
-            }
-        }
-        groups = zip(ranges, heights).map { group, height in
-            Group(parentID: group.parentID, range: group.range, height: height, isCollapsed: group.isCollapsed)
+        let rawGroups = ranges.map {
+            Group(parentID: $0.parentID, range: $0.range, height: 0, isCollapsed: $0.isCollapsed)
         }
 
         let parentByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.parentID) })
@@ -99,11 +92,24 @@ nonisolated struct TabStripGrouping: Equatable {
         }
 
         var hidden: Set<UUID> = []
-        for group in groups where group.isCollapsed {
+        for group in rawGroups where group.isCollapsed {
             let exempt = exempt(for: group)
             hidden.formUnion(ids[group.range].dropFirst().filter { !exempt.contains($0) })
         }
         self.hidden = hidden
+
+        // Only groups whose parent's chip shows draw a bar. Ranges nest or are
+        // disjoint, so a group's inner groups start after it.
+        let drawn = rawGroups.indices.filter { !hidden.contains(rawGroups[$0].parentID) }
+        var heights: [Int: Int] = [:]
+        for outer in drawn.reversed() {
+            for inner in drawn where inner > outer && rawGroups[outer].range.contains(rawGroups[inner].range.lowerBound) {
+                heights[outer] = max(heights[outer] ?? 0, (heights[inner] ?? 0) + 1)
+            }
+        }
+        groups = rawGroups.enumerated().map { index, group in
+            Group(parentID: group.parentID, range: group.range, height: heights[index] ?? 0, isCollapsed: group.isCollapsed)
+        }
     }
 
     var visibleIDs: [UUID] { ids.filter { !hidden.contains($0) } }

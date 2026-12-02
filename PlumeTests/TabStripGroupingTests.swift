@@ -31,6 +31,27 @@ struct TabStripGroupingTests {
         #expect(grouping.hidden.isEmpty)
     }
 
+    @Test func aGroupSitsBelowEveryLevelOfGroupsInsideIt() {
+        let p = UUID(), a = UUID(), a1 = UUID(), a2 = UUID(), b = UUID(), b1 = UUID()
+        let grouping = TabStripGrouping([
+            Entry(id: p, parentID: nil), Entry(id: a, parentID: p), Entry(id: a1, parentID: a),
+            Entry(id: a2, parentID: a1), Entry(id: b, parentID: p), Entry(id: b1, parentID: b)
+        ])
+
+        let heights = Dictionary(uniqueKeysWithValues: grouping.groups.map { ($0.parentID, $0.height) })
+        #expect(heights == [p: 2, a: 1, a1: 0, b: 0])
+    }
+
+    @Test func aGroupHiddenByACollapseDoesNotRaiseItsParents() {
+        let p = UUID(), c = UUID(), g = UUID()
+        let grouping = TabStripGrouping([
+            Entry(id: p, parentID: nil, childrenCollapsed: true), Entry(id: c, parentID: p), Entry(id: g, parentID: c)
+        ])
+
+        #expect(grouping.visibleGroups.map(\.parentID) == [p])
+        #expect(grouping.group(parentID: p)?.height == 0)
+    }
+
     @Test func aTabBelongsToEveryGroupEnclosingIt() {
         let parent = UUID(), child = UUID(), grandchild = UUID(), other = UUID()
         let grouping = TabStripGrouping([
