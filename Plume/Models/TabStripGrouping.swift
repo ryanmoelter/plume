@@ -16,8 +16,8 @@ nonisolated struct TabStripGrouping: Equatable {
         let parentID: UUID
         /// Indices into the pane's tabs: the parent, then its attached descendants.
         let range: ClosedRange<Int>
-        /// How many groups enclose this one.
-        let depth: Int
+        /// How many levels of groups sit inside this one: 0 with none.
+        let height: Int
         let isCollapsed: Bool
 
         var descendantCount: Int { range.count - 1 }
@@ -51,9 +51,15 @@ nonisolated struct TabStripGrouping: Equatable {
             }
             if end > index { ranges.append((entry.id, index...end, entry.childrenCollapsed)) }
         }
-        groups = ranges.map { group in
-            let depth = ranges.count { $0.range.lowerBound < group.range.lowerBound && $0.range.contains(group.range.lowerBound) }
-            return Group(parentID: group.parentID, range: group.range, depth: depth, isCollapsed: group.isCollapsed)
+        // Ranges nest or are disjoint, so a group's inner groups start after it.
+        var heights = [Int](repeating: 0, count: ranges.count)
+        for outer in ranges.indices.reversed() {
+            for inner in ranges.indices where inner > outer && ranges[outer].range.contains(ranges[inner].range.lowerBound) {
+                heights[outer] = max(heights[outer], heights[inner] + 1)
+            }
+        }
+        groups = zip(ranges, heights).map { group, height in
+            Group(parentID: group.parentID, range: group.range, height: height, isCollapsed: group.isCollapsed)
         }
 
         let parentByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.parentID) })

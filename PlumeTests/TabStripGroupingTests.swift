@@ -25,8 +25,8 @@ struct TabStripGroupingTests {
         ])
 
         #expect(grouping.groups == [
-            .init(parentID: parent, range: 0...3, depth: 0, isCollapsed: false),
-            .init(parentID: child, range: 1...2, depth: 1, isCollapsed: false)
+            .init(parentID: parent, range: 0...3, height: 1, isCollapsed: false),
+            .init(parentID: child, range: 1...2, height: 0, isCollapsed: false)
         ])
         #expect(grouping.hidden.isEmpty)
     }
@@ -67,7 +67,7 @@ struct TabStripGroupingTests {
             Entry(id: child, parentID: parent),
             Entry(id: grandchild, parentID: child)
         ])
-        #expect(detached.groups == [.init(parentID: child, range: 2...3, depth: 0, isCollapsed: false)])
+        #expect(detached.groups == [.init(parentID: child, range: 2...3, height: 0, isCollapsed: false)])
         #expect(!detached.isAttached(child, to: parent))
         #expect(detached.isAttached(grandchild, to: child))
 
@@ -77,7 +77,7 @@ struct TabStripGroupingTests {
             Entry(id: sibling, parentID: parent),
             Entry(id: grandchild, parentID: child)
         ])
-        #expect(orphaned.groups == [.init(parentID: parent, range: 0...1, depth: 0, isCollapsed: false)])
+        #expect(orphaned.groups == [.init(parentID: parent, range: 0...1, height: 0, isCollapsed: false)])
         #expect(orphaned.endOfRun(of: parent) == 2)
     }
 

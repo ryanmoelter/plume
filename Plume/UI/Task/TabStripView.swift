@@ -161,7 +161,7 @@ struct TabStripView: View {
     }
 
     /// One bar per shown group, under its parent through its last shown
-    /// chip, each level of nesting a step lower. Every group holding the
+    /// chip, a group holding another a step lower than it. Every group holding the
     /// pane's selected tab is highlighted.
     private func groupBars(_ grouping: TabStripGrouping) -> [TabStripGroupBars.Bar] {
         let highlighted = tabs.first { shown.contains($0.id) }.map { grouping.groupParents(containing: $0.id) } ?? []
@@ -175,7 +175,7 @@ struct TabStripView: View {
                     + (paneCount > 1 ? " (pane \(pane + 1))" : ""),
                 minX: parent.minX,
                 maxX: end,
-                y: parent.maxY + 2 + CGFloat(group.depth) * 3,
+                y: parent.maxY + 2 + CGFloat(group.height) * 3,
                 isHighlighted: highlighted.contains(group.parentID)
             )
         }
