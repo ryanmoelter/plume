@@ -131,6 +131,21 @@ enum SmokeHarness {
             }
         }
 
+        // PLUME_SEED_CHILD_TRANSCRIPT_PATH adds a child session titled
+        // "Child" to the first task's agent tab, showing that transcript, so
+        // its replies can be reported to the parent with no `claude` process.
+        if let path = environment["PLUME_SEED_CHILD_TRANSCRIPT_PATH"], let first = tasks.first,
+           let parent = first.orderedTabs.first(where: { $0.kind == .agent }) {
+            let expanded = NSString(string: path).expandingTildeInPath
+            let child = TaskStore.addChildTab(to: first, parent: parent, in: context)
+            child.title = "Child"
+            child.titleSource = .custom
+            TitleStore.shared.setTitle("Child", forTab: child.id, source: .custom)
+            child.transport = .headless
+            child.sessionJSONLPath = expanded
+            TranscriptStore.shared.watch(tabID: child.id, transcriptPath: expanded)
+        }
+
         // PLUME_SEED_PROVIDER puts newly seeded agent tabs on one CLI, so a seeded
         // run can exercise Codex instead of Claude Code.
         if let raw = environment["PLUME_SEED_PROVIDER"],

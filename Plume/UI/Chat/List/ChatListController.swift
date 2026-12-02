@@ -102,6 +102,12 @@ final class ChatListController: NSObject {
             documentView.needsLayout = true
         }
     }
+    var repliesSentToParent: Set<String> = [] {
+        didSet {
+            guard oldValue != repliesSentToParent else { return }
+            refreshRoots(Set(hosts.keys))
+        }
+    }
     var onVisiblePieceIDs: (Set<String>) -> Void = { _ in }
     var onDetachedChange: (Bool) -> Void = { _ in }
     var revealModel: ChatRevealModel?
@@ -1195,6 +1201,7 @@ final class ChatListController: NSObject {
             subagentOpener: subagentOpener,
             sessionDirectory: sessionDirectory,
             proposalBoard: proposalBoard,
+            repliesSentToParent: repliesSentToParent,
             selectionSpan: selection.isSelectable(id)
                 ? ChatSelectionSpan(store: selection, pieceID: id, piece: selection.box(for: id))
                 : nil
@@ -1723,6 +1730,7 @@ struct ChatListItemEnvironment {
     var subagentOpener: ChatSubagentOpener?
     var sessionDirectory: ChatSessionDirectory?
     var proposalBoard: ChatProposalBoard?
+    var repliesSentToParent: Set<String> = []
     /// Set only on a piece whose text joins the transcript's selection.
     var selectionSpan: ChatSelectionSpan?
 }
@@ -1745,6 +1753,7 @@ struct ChatListItemRoot<Content: View>: View {
             .environment(\.chatSubagentOpener, environment.subagentOpener)
             .environment(\.chatSessionDirectory, environment.sessionDirectory)
             .environment(\.chatProposalBoard, environment.proposalBoard)
+            .environment(\.chatRepliesSentToParent, environment.repliesSentToParent)
             .environment(\.chatSelectionSpan, environment.selectionSpan)
             .chatLinkHandling(directory: environment.linkDirectory)
             .plumeTheme(bodySize: environment.chatFontSize)

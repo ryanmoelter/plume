@@ -33,6 +33,7 @@ struct ChatListView: NSViewRepresentable {
         controller.subagentOpener = context.environment.chatSubagentOpener
         controller.sessionDirectory = context.environment.chatSessionDirectory
         controller.proposalBoard = context.environment.chatProposalBoard
+        controller.repliesSentToParent = context.environment.chatRepliesSentToParent
         return controller.scrollView
     }
 
@@ -41,6 +42,7 @@ struct ChatListView: NSViewRepresentable {
         context.coordinator.subagentOpener = context.environment.chatSubagentOpener
         context.coordinator.sessionDirectory = context.environment.chatSessionDirectory
         context.coordinator.proposalBoard = context.environment.chatProposalBoard
+        context.coordinator.repliesSentToParent = context.environment.chatRepliesSentToParent
     }
 
     static func dismantleNSView(_ nsView: NSScrollView, coordinator: ChatListController) {

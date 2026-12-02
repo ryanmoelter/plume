@@ -112,9 +112,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var workingSince: Date?
     @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
     @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    /// Told when host messages, preambles included, reach app-server.
+    @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
     @ObservationIgnored var onThreadAdopted: ((String) -> Void)?
     private var activeHosts: [HostMessage] = []
     private var finalReply: String?
+    private var finalReplyID: String?
 
     let supportsPlanApproval = true
     let supportsSteering = true
@@ -702,6 +705,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         // A failure here falls back to the queue, so it is no error to show.
         guard wire.hasContent, canSteer, await steerTurn(with: wire, reportsFailure: false) else { return false }
         activeHosts.append(message)
+        onHostMessagesWritten?([message])
         return true
     }
 
@@ -743,6 +747,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         activeHosts = turn.hosts
         if turn.userBlocks != nil { hasUserSubmitted = true }
         finalReply = nil
+        finalReplyID = nil
         planProposal = nil
         lastError = nil
         streamingText = ""
@@ -770,6 +775,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         Task {
             do {
                 let result = try await client.send("turn/start", .object(params))
+                onHostMessagesWritten?(turn.preamble + turn.hosts)
                 if requestedRoots { appliedAdditionalDirectories = requestedDirectories }
                 if TitleStore.shared.title(forTab: tabID) == nil, let title = CodexThreadTitle.preview(blocks.plainText) {
                     TitleStore.shared.setTitle(title, forTab: tabID, source: .fallback)
@@ -923,7 +929,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     /// already performed work, so the parent decides whether to send it again.
     func reportInterruptedParentTurn() {
         guard hasExited, activeHosts.contains(where: \.isFromParent) else { return }
-        let outcome = takeChildOutcome(text: finalReply, isError: false, interrupted: true)
+        let outcome = takeChildOutcome(text: finalReply, isError: false, interrupted: true, replyID: finalReplyID)
         onTurnFinished?(outcome)
     }
 
@@ -1365,6 +1371,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
                    item["phase"]?.stringValue != "commentary",
                    params["turnId"]?.stringValue == currentTurnID {
                     finalReply = item["text"]?.stringValue
+                    finalReplyID = item["id"]?.stringValue.map { CodexItemStore.messageID(itemID: $0, turnID: params["turnId"]?.stringValue) }
                 }
             }
         case "item/commandExecution/outputDelta":
@@ -1410,7 +1417,10 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
         let status = turn["status"]?.stringValue
         let reply = status == "failed" ? turn["error"]?["message"]?.stringValue : finalReply
-        var outcome = takeChildOutcome(text: reply, isError: status == "failed", interrupted: status == "interrupted")
+        var outcome = takeChildOutcome(
+            text: reply, isError: status == "failed", interrupted: status == "interrupted",
+            replyID: status == "failed" ? nil : finalReplyID
+        )
         outcome.userTurnFollows = queue.contains { $0.parts.userBlocks != nil } && sendsQueueAsOneTurn
         switch status {
         case "failed":
@@ -1441,15 +1451,17 @@ final class CodexSession: AgentSession, SideQuestionSession {
     }
 
     private func takeChildOutcome(
-        text: String?, isError: Bool, interrupted: Bool = false, exited: Bool = false
+        text: String?, isError: Bool, interrupted: Bool = false, exited: Bool = false, replyID: String? = nil
     ) -> AgentTurnOutcome {
         let outcome = AgentTurnOutcome(
             text: text, isError: isError, wasInterrupted: interrupted,
             isHostDriven: !activeHosts.isEmpty, isParentDriven: activeHosts.contains(where: \.isFromParent),
-            exitedMidTurn: exited
+            exitedMidTurn: exited,
+            replyID: (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : replyID
         )
         activeHosts = []
         finalReply = nil
+        finalReplyID = nil
         return outcome
     }
 

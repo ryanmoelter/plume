@@ -145,6 +145,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The API id of the turn's last main-thread message, which the
     /// transcript keys that message by.
     @ObservationIgnored private var lastAssistantMessageID: String?
+    /// The running turn's last assistant message with text: what its reply
+    /// quotes, which a later tool call or thinking-only message is not.
+    @ObservationIgnored private var lastReplyMessageID: String?
 
     /// `total_cost_usd` is a running total for the whole conversation, so
     /// each `result` replaces the prior value rather than adding to it —
@@ -339,6 +342,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Handed host messages the user took off the queue or withdrew, which
     /// never reach the composer.
     @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    /// Told when host messages, preambles included, are written to the CLI.
+    @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
+    /// Told when host messages go back to wait for a later write, whether or
+    /// not an earlier one reached the CLI.
+    @ObservationIgnored var onHostMessagesParked: (([HostMessage]) -> Void)?
     /// Host messages the running turn carries.
     @ObservationIgnored private var turnHostMessages = HostMessageTally()
     /// Host messages still on their way in when a held turn end stopped
@@ -601,7 +609,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Puts a turn the CLI never took back in the queue, as one message.
     /// Its host messages keep their wire form and marker, and the preamble
     /// waits for the next message the user sends.
-    private func requeue(_ turn: OutgoingTurn, atFront: Bool) {
+    private func requeue(_ turn: OutgoingTurn, atFront: Bool, wasAbsorbed: Bool = false) {
         let message = QueuedMessage(parts: turn.parts)
         if atFront {
             queue.insert(message, at: 0)
@@ -609,6 +617,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             queue.append(message)
         }
         restorePreamble(of: turn)
+        // An absorbed message already reached the model.
+        if !wasAbsorbed { onHostMessagesParked?(turn.preamble + turn.hosts) }
     }
 
     private func restorePreamble(of turn: OutgoingTurn) {
@@ -643,6 +653,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             forkCutPoint.promptSent(uuid)
         }
         turnHostMessages += HostMessageTally(turn.hosts)
+        onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
     }
 
@@ -731,11 +742,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
         turnHostMessages += HostMessageTally(turn.hosts)
         deliveringMessages.append(message)
+        onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
     }
 
     private func requeue(delivering messages: [DeliveringMessage]) {
-        for message in messages.reversed() { requeue(message.turn, atFront: true) }
+        for message in messages.reversed() {
+            requeue(message.turn, atFront: true, wasAbsorbed: message.state == .absorbed)
+        }
         deliveringMessages = []
     }
 
@@ -1332,7 +1346,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             guard envelope.parentToolUseID == nil else { break }
             forkCutPoint.assistant(envelope)
             if !isWorking, !hasExited { beginUnpromptedTurn() }
-            if let id = envelope.raw["id"]?.stringValue { lastAssistantMessageID = id }
+            if let id = envelope.raw["id"]?.stringValue {
+                lastAssistantMessageID = id
+                if envelope.raw["content"]?.arrayValue?.contains(where: { $0["type"]?.stringValue == "text" }) == true {
+                    lastReplyMessageID = id
+                }
+            }
             if permissionMode == .plan, let runs = model,
                let observation = PlanModeModel.observation(replyModel: envelope.raw["model"]?.stringValue, runs: runs) {
                 observedPlanModel = observation
@@ -1574,6 +1593,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// turn's reply before the transcript has caught up with it.
     private func beginUnpromptedTurn() {
         endDeliveryHold()
+        lastReplyMessageID = nil
         turnHostMessages += hostMessagesAwaitingTurn
         hostMessagesAwaitingTurn = HostMessageTally()
         isWorking = true
@@ -1718,7 +1738,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             isError: result.isError && !wasInterrupted,
             wasInterrupted: wasInterrupted,
             isHostDriven: turnHostMessages.all > 0,
-            isParentDriven: turnHostMessages.fromParent > 0
+            isParentDriven: turnHostMessages.fromParent > 0,
+            replyID: (result.isError && !wasInterrupted) || (result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil : lastReplyMessageID
         )
         turnHostMessages = HostMessageTally()
         // Last, so a message the observer sends finds the queue already moved on.
@@ -2063,4 +2085,7 @@ struct AgentTurnOutcome: Equatable {
     /// A queued message the user wrote began the next turn before this
     /// outcome was reported.
     var userTurnFollows = false
+    /// The chat message that holds `text`, whenever `text` is a reply rather
+    /// than an error, interrupted turns included, since the report quotes it.
+    var replyID: String?
 }

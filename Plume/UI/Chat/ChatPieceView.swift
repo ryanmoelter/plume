@@ -29,6 +29,7 @@ struct ChatPieceView: View, ThemedView {
 
     @State private var isHovered = false
     @Environment(\.chatRevealModel) private var revealModel
+    @Environment(\.chatRepliesSentToParent) private var repliesSentToParent
 
     // One modifier chain for every wash, so a message gaining the
     // needs-input treatment changes values rather than structure. A `switch`
@@ -124,6 +125,9 @@ struct ChatPieceView: View, ThemedView {
                         // piece's height (`docs/chat-list.md`).
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
+                }
+                if repliesSentToParent.contains(piece.messageID) {
+                    SentToParentTag(messageID: piece.messageID)
                 }
             }
             // The glyph sits centred in a circle wider than itself, so the

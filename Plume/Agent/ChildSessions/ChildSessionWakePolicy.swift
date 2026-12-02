@@ -25,6 +25,8 @@ nonisolated struct ChildSessionWakePolicy: Equatable {
         let childID: UUID
         let text: String
         var kind: Kind = .turnReport
+        /// The child's chat message this turn report quotes, if any.
+        var replyID: String?
     }
 
     /// What decides whether a batch may wake the parent now.

@@ -6,9 +6,10 @@ import SwiftData
 /// in tabs beside its own, and the notes that pass between them.
 ///
 /// A session's id, to the model, is its tab's UUID. Only
-/// `TaskTab.parentTabIDRaw` and a parent's proposals are persisted;
-/// everything else here lives in memory, so after a relaunch a child still
-/// reports to its parent but the held notes are gone. `docs/child-sessions.md` is the reference.
+/// `TaskTab.parentTabIDRaw`, a parent's proposals and a child's replies
+/// sent to its parent are persisted; everything else here lives in memory,
+/// so after a relaunch a child still reports to its parent but the held
+/// notes are gone. `docs/child-sessions.md` is the reference.
 @MainActor
 final class ChildSessionCoordinator {
     static let shared = ChildSessionCoordinator()
@@ -85,6 +86,14 @@ final class ChildSessionCoordinator {
             guard let self, let tab, tab.isLive else { return }
             self.hostMessagesReturned(messages, by: tab)
         }
+        session.onHostMessagesWritten = { [weak self, weak tab] messages in
+            guard let self, let tab else { return }
+            self.recordReplies(in: messages, sent: true, toParent: tab)
+        }
+        session.onHostMessagesParked = { [weak self, weak tab] messages in
+            guard let self, let tab else { return }
+            self.recordReplies(in: messages, sent: false, toParent: tab)
+        }
     }
 
     func attach(to session: CodexSession, tab: TaskTab) {
@@ -95,6 +104,10 @@ final class ChildSessionCoordinator {
             return await self.handle(call, from: tab, forkCut: nil, approvedByUser: approvedByUser)
         }
         session.userMessagePreamble = { [weak self] in self?.takePreamble(forParent: tabID) }
+        session.onHostMessagesWritten = { [weak self, weak tab] messages in
+            guard let self, let tab else { return }
+            self.recordReplies(in: messages, sent: true, toParent: tab)
+        }
         session.onTurnFinished = { [weak self, weak tab] outcome in
             guard let self, let tab, tab.isLive else { return }
             self.turnFinished(in: tab, outcome: outcome)
@@ -792,7 +805,7 @@ final class ChildSessionCoordinator {
                     child: participant(tab), text: ChildSessionFormats.reportText(of: outcome)
                 )
                 let wakes = !outcome.wasInterrupted && !silentChildren.contains(tab.id)
-                deliver(.init(childID: tab.id, text: note), toParent: parent, wakes: wakes)
+                deliver(.init(childID: tab.id, text: note, replyID: outcome.replyID), toParent: parent, wakes: wakes)
             } else {
                 recheckWake(of: parent)
             }
@@ -892,6 +905,7 @@ final class ChildSessionCoordinator {
     /// parent's message taken off a child's queue goes back to the parent as
     /// a held note saying so.
     private func hostMessagesReturned(_ messages: [HostMessage], by tab: TaskTab) {
+        recordReplies(in: messages, sent: false, toParent: tab)
         for message in messages {
             switch message.origin {
             case .notes(let notes):
@@ -918,6 +932,41 @@ final class ChildSessionCoordinator {
         guard !taken.all.isEmpty else { return nil }
         let text = Self.joined(taken.all)
         return HostMessage(display: [.text(text)], wire: [.text(text)], origin: .preamble(taken))
+    }
+
+    /// Tags the replies `messages` quote as sent once they are written to the parent's CLI, and untags them
+    /// when they go back to waiting. A held report that a newer one replaces is never written, so it stays
+    /// untagged.
+    private func recordReplies(in messages: [HostMessage], sent: Bool, toParent parent: TaskTab) {
+        let notes = messages.flatMap { message -> [ChildSessionWakePolicy.Note] in
+            switch message.origin {
+            case .notes(let notes): notes
+            case .preamble(let taken): taken.all
+            case .fromParent, nil: []
+            }
+        }
+        var changed = false
+        for note in notes {
+            // The child's tab may be closed or its task archived by the time
+            // the report is written, and it still keeps the tag.
+            let childID = note.childID
+            guard let replyID = note.replyID,
+                  let child = try? parent.modelContext?.fetch(
+                      FetchDescriptor<TaskTab>(predicate: #Predicate { $0.id == childID })
+                  ).first
+            else { continue }
+            var replies = RepliesSentToParent(raw: child.repliesSentToParentRaw)
+            if sent { replies.insert(replyID) } else { replies.remove(replyID) }
+            guard child.repliesSentToParentRaw != replies.raw else { continue }
+            child.repliesSentToParentRaw = replies.raw
+            changed = true
+        }
+        guard changed else { return }
+        do {
+            try parent.modelContext?.save()
+        } catch {
+            Log.agent.error("Could not save a child's replies sent to its parent: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     nonisolated static func joined(_ notes: [ChildSessionWakePolicy.Note]) -> String {
@@ -1015,10 +1064,19 @@ final class ChildSessionCoordinator {
     #if DEBUG
     /// Reports a turn as if `child` had just finished one, for the control
     /// server.
-    func simulateTurnFinished(in child: TaskTab, text: String, wakes: Bool) {
+    func simulateTurnFinished(in child: TaskTab, text: String, wakes: Bool, replyID: String? = nil) {
         turnFinished(in: child, outcome: AgentTurnOutcome(
-            text: text, isError: false, wasInterrupted: !wakes, isHostDriven: true, isParentDriven: true
+            text: text, isError: false, wasInterrupted: !wakes, isHostDriven: true, isParentDriven: true, replyID: replyID
         ))
+    }
+
+    /// Takes the notes the user's next message in `parent` would carry in
+    /// front, as if that message reached its CLI, for the control server.
+    /// Returns their text, or nil.
+    func simulateUserMessage(in parent: TaskTab) -> String? {
+        guard let preamble = takePreamble(forParent: parent.id) else { return nil }
+        recordReplies(in: [preamble], sent: true, toParent: parent)
+        return preamble.wire.plainText
     }
 
     /// Sends `request` from `parent` as if its agent had called
