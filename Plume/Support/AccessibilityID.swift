@@ -9,6 +9,7 @@ enum AccessibilityID {
     static let taskRow = "task-row"
     static let taskStatusBadge = "task-status-badge"
     static let sidebarHomeRow = "sidebar-home-row"
+    static let sidebarReviewsRow = "sidebar-reviews-row"
     static let groupHeader = "group-header"
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
     static let groupHeaderDisclosureButton = "group-header-disclosure-button"
@@ -266,7 +267,6 @@ enum AccessibilityID {
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
-    static let newReviewQueueTabMenuItem = "new-review-queue-tab-menu-item"
     /// A review queue tab's content; `value` reads like `homeReviewsSection`'s.
     static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"

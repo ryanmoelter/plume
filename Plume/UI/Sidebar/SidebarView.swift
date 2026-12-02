@@ -6,7 +6,7 @@ struct SidebarView: View {
     @Environment(\.modelContext) private var context
     @Binding var selection: SidebarSelection?
 
-    @Query(filter: #Predicate<WorkTask> { !$0.isArchived }, sort: \WorkTask.orderIndex)
+    @Query(filter: WorkTask.listedPredicate, sort: \WorkTask.orderIndex)
     private var tasks: [WorkTask]
     @Query(sort: \TaskGroup.orderIndex)
     private var groups: [TaskGroup]
@@ -43,6 +43,13 @@ struct SidebarView: View {
                             .onTapGesture(perform: selectHome)
                             .id(SidebarSelection.home)
 
+                        if showsReviews {
+                            SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
+                                .sidebarRow(isSelected: selection == .reviews)
+                                .onTapGesture(perform: selectReviews)
+                                .id(SidebarSelection.reviews)
+                        }
+
                         ForEach(groups) { group in
                             groupHeader(group)
                                 .padding(.top, SidebarMetrics.headerTopSpacing)
@@ -60,8 +67,8 @@ struct SidebarView: View {
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
                 .onChange(of: selection) { _, selection in
-                    if selection == .home {
-                        withAnimation { proxy.scrollTo(SidebarSelection.home) }
+                    if let selection, selection == .home || selection == .reviews {
+                        withAnimation { proxy.scrollTo(selection) }
                         return
                     }
                     guard let task = tasks.first(where: { $0.id == selection?.taskID }) else { return }
@@ -243,7 +250,8 @@ struct SidebarView: View {
     /// relationship and ordering change — never the surface registry keyed by
     /// the tab's id.
     private func dropTab(_ tabID: UUID, onto task: WorkTask) {
-        guard let tab = tasks.flatMap(\.liveTabs).first(where: { $0.id == tabID }),
+        // The Reviews surface's tabs are in no row, so the store finds them.
+        guard let tab = tasks.flatMap(\.liveTabs).first(where: { $0.id == tabID }) ?? TaskStore.openTab(tabID, in: context),
               tab.task?.id != task.id
         else { return }
         TaskStore.moveTab(tab, to: task)
@@ -270,6 +278,15 @@ struct SidebarView: View {
     private func selectHome() {
         selection = .home
         isListFocused = true
+    }
+
+    private func selectReviews() {
+        selection = .reviews
+        isListFocused = true
+    }
+
+    private var showsReviews: Bool {
+        AppSettings.shared.labsReviewEnabled
     }
 
     private func tintBar(for task: WorkTask) -> Color? {
@@ -349,7 +366,7 @@ struct SidebarView: View {
     private func moveSelection(by offset: Int) {
         let destination = SidebarKeyboardNavigation.destination(
             from: selection,
-            in: SidebarKeyboardNavigation.entries(taskIDs: navigableTasks.map(\.id)),
+            in: SidebarKeyboardNavigation.entries(taskIDs: navigableTasks.map(\.id), showsReviews: showsReviews),
             offset: offset
         )
         if let destination { selection = destination }

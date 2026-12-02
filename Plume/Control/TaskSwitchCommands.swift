@@ -71,7 +71,7 @@ extension InProcessControlBackend {
 
     private func windowTasks() throws -> [WorkTask] {
         guard let window = CLICommandHandler.shared.frontmostWindow else { throw ControlError.noWindow }
-        let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { !$0.isArchived })
+        let descriptor = FetchDescriptor<WorkTask>(predicate: WorkTask.listedPredicate)
         // The sidebar's order: groups by `orderIndex`, then ungrouped, each
         // section's tasks by `orderIndex`.
         return try window.context.fetch(descriptor).sorted { lhs, rhs in

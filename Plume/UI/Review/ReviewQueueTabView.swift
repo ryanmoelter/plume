@@ -2,8 +2,9 @@ import AppKit
 import SwiftData
 import SwiftUI
 
-/// Home's review queue as a tab, at Home's content width. A row opens its pull
-/// request in a review tab of this task.
+/// Home's review queue as a tab, at Home's content width. In the Reviews
+/// surface a row opens its pull request through `ReviewQueueOpening`; in any
+/// other task, in a review tab of that task.
 struct ReviewQueueTabView: View {
     static let symbol = "person.checkmark.and.xmark"
 
@@ -14,7 +15,7 @@ struct ReviewQueueTabView: View {
 
     var body: some View {
         ReviewQueueTabContent(task: task)
-            .homeReviewsTracking(tasks: tasks.filter { !$0.isArchived })
+            .homeReviewsTracking(tasks: TaskStore.listed(tasks.filter { !$0.isArchived }))
             .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
             .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
             .foregroundStyle(ThemeChrome.foreground(for: colorScheme) ?? .primary)
@@ -75,6 +76,14 @@ private struct ReviewQueueTabContent: View, ThemedView {
     }
 
     private func openInPlume(_ pull: ReviewQueue.PullRequest) {
-        ReviewNavigation.openPullRequest(pull.reference, in: task, context: context)
+        guard task.isReviewsSurface else {
+            PullRequestTabTitles.shared.seed(pull.entry.title, for: pull.reference)
+            ReviewNavigation.openPullRequest(pull.reference, in: task, context: context)
+            return
+        }
+        let opened = ReviewQueueOpening.open(pull, root: store.root(for: pull.reference), in: context)
+        if opened.task.id != task.id {
+            Notifier.shared.pendingRoute = Notifier.Route(taskID: opened.task.id, tabID: opened.tab.id)
+        }
     }
 }

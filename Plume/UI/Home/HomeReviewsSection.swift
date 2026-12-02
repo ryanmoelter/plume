@@ -29,13 +29,13 @@ struct HomeNeedsAttentionAndReviews<NeedsAttention: View>: View, ThemedView {
     let isBeside: Bool
     let sectionStyle: HomeSectionStyle
     let open: (_ taskID: UUID, _ tabID: UUID) -> Void
-    let select: (_ taskID: UUID) -> Void
     @ViewBuilder let needsAttention: () -> NeedsAttention
     @Environment(\.theme) var theme
     @State private var store = ReviewQueueStore.shared
 
     var body: some View {
-        let beside = store.hasRepositories && isBeside
+        let showsReviews = store.showsQueue
+        let beside = showsReviews && isBeside
         // One layout for both arrangements keeps "Needs attention"'s
         // identity, and its state, across the width threshold.
         let layout = beside
@@ -44,14 +44,13 @@ struct HomeNeedsAttentionAndReviews<NeedsAttention: View>: View, ThemedView {
         layout {
             needsAttention()
                 .frame(width: beside ? dimensions.contentWidth : nil, alignment: .leading)
-            if store.hasRepositories {
+            if showsReviews {
                 // Beside, the column's own edge is the gap "Needs attention"
                 // hangs into, so its header can't bleed past it.
                 HomeReviewsSection(
                     store: store,
                     style: beside ? HomeSectionStyle(bleed: 0, reveal: sectionStyle.reveal, endReveal: sectionStyle.endReveal) : sectionStyle,
-                    open: open,
-                    select: select
+                    open: open
                 )
                     .frame(width: beside ? HomeReviewsLayout.columnWidth : nil, alignment: .leading)
             }
@@ -68,16 +67,21 @@ private struct HomeReviewsTracking: ViewModifier {
     @State private var settings = AppSettings.shared
 
     private struct Inputs: Equatable {
+        let isEnabled: Bool
         let repoPaths: [String]
         let configuration: ProjectsConfiguration
     }
 
     func body(content: Content) -> some View {
         let inputs = Inputs(
+            isEnabled: store.isLabEnabled,
             repoPaths: Array(Set(tasks.flatMap(\.tabRepositories))).sorted(),
             configuration: settings.projectsConfiguration
         )
+        // A changed input cancels the running loop, so turning the lab off
+        // stops the polling.
         content.task(id: inputs) {
+            guard inputs.isEnabled else { return }
             await store.track(repoPaths: inputs.repoPaths, configuration: inputs.configuration)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(ReviewQueueStore.pollInterval))
@@ -98,7 +102,6 @@ private struct HomeReviewsSection: View {
     let store: ReviewQueueStore
     let style: HomeSectionStyle
     let open: (_ taskID: UUID, _ tabID: UUID) -> Void
-    let select: (_ taskID: UUID) -> Void
     @Environment(\.modelContext) private var context
     @AppStorage("homeReviewsExpanded") private var isExpanded = true
 
@@ -134,42 +137,7 @@ private struct HomeReviewsSection: View {
     }
 
     private func openInPlume(_ pull: ReviewQueue.PullRequest) {
-        let opened = HomeReviewOpening.reviewTab(for: pull, root: store.root(for: pull.reference), in: context)
-        if opened.isNewTask {
-            select(opened.task.id)
-        } else {
-            open(opened.task.id, opened.tab.id)
-        }
-    }
-}
-
-/// Opens a pull request from Home in a review tab: the one some task
-/// already has for it, else a new task holding only that tab.
-enum HomeReviewOpening {
-    static func reviewTab(
-        for pull: ReviewQueue.PullRequest,
-        root: String?,
-        in context: ModelContext
-    ) -> (task: WorkTask, tab: TaskTab, isNewTask: Bool) {
-        let target = ReviewTarget.pullRequest(pull.reference)
-        let tasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived }
-        for task in tasks {
-            if let tab = task.orderedLiveTabs.first(where: { $0.kind == .review && $0.reviewTarget == target }) {
-                TaskStore.selectTab(tab, in: task)
-                return (task, tab, false)
-            }
-        }
-        let task = TaskStore.createTask(
-            in: context,
-            title: pull.entry.title,
-            siblings: tasks.filter { $0.group == nil },
-            firstTab: .review
-        )
-        let tab = task.tabs[0]
-        tab.reviewTarget = target
-        if let root {
-            tab.workspace = .directory(root, repoPath: ProjectRoot.repositoryDirectory(forRoot: root))
-        }
-        return (task, tab, true)
+        let opened = ReviewQueueOpening.open(pull, root: store.root(for: pull.reference), in: context)
+        open(opened.task.id, opened.tab.id)
     }
 }

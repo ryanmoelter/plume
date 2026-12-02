@@ -457,6 +457,7 @@ final class CLICommandHandler {
         for registration in frontmostFirst {
             let tasks = (try? registration.context.fetch(FetchDescriptor<WorkTask>())) ?? []
             guard let task = tasks.first(where: { $0.id == id }) else { continue }
+            guard !task.isSurface else { return }
             TaskStore.delete(task, in: registration.context)
             return
         }

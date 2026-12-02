@@ -88,7 +88,7 @@ private struct HomeContent: View, ThemedView {
                     status: skills,
                     isWanted: (skills.needsInstallPrompt || skills.error(for: .home) != nil) && claudeCodeInstalled
                 )
-                HomeNeedsAttentionAndReviews(isBeside: fitsReviewsBeside, sectionStyle: sectionStyle, open: open, select: select) {
+                HomeNeedsAttentionAndReviews(isBeside: fitsReviewsBeside, sectionStyle: sectionStyle, open: open) {
                     needsYouSection
                 }
                 if !feed.running.isEmpty {
@@ -126,7 +126,7 @@ private struct HomeContent: View, ThemedView {
             .padding(.horizontal, dimensions.horizontalEdgePadding)
             .padding(.vertical, 40)
             .padding(.bottom, scrollReserve)
-            .offset(x: fitsReviewsBeside && reviews.hasRepositories ? -HomeReviewsLayout.besideShift : 0)
+            .offset(x: fitsReviewsBeside && reviews.showsQueue ? -HomeReviewsLayout.besideShift : 0)
             .frame(maxWidth: .infinity)
             .coordinateSpace(.named(HomeScrollGeometry.contentSpace))
         }
