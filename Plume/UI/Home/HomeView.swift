@@ -620,13 +620,17 @@ struct HomeRow: View, ThemedView {
             if let iconName = item.iconName {
                 taskIcon(iconName)
             }
-            Text(item.taskTitle)
-                .font(isProminent ? typography.body.semibold : typography.caption.font)
-                .emphasis(titleEmphasis)
             if let tabTitle = item.tabTitle {
                 Text(tabTitle)
+                    .font(isProminent ? typography.body.semibold : typography.caption.font)
+                    .emphasis(titleEmphasis)
+                Text(item.taskTitle)
                     .font(typography.caption.font)
-                    .emphasis(.subtle)
+                    .emphasis(.secondary)
+            } else {
+                Text(item.taskTitle)
+                    .font(isProminent ? typography.body.semibold : typography.caption.font)
+                    .emphasis(titleEmphasis)
             }
         }
         .lineLimit(1)
