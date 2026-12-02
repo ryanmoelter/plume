@@ -38,18 +38,6 @@ struct SidebarView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
-                            .sidebarRow(isSelected: selection == .home)
-                            .onTapGesture(perform: selectHome)
-                            .id(SidebarSelection.home)
-
-                        if showsReviews {
-                            SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
-                                .sidebarRow(isSelected: selection == .reviews)
-                                .onTapGesture(perform: selectReviews)
-                                .id(SidebarSelection.reviews)
-                        }
-
                         ForEach(groups) { group in
                             groupHeader(group)
                                 .padding(.top, SidebarMetrics.headerTopSpacing)
@@ -66,11 +54,10 @@ struct SidebarView: View {
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
+                // A bar rather than an inset, so the tasks scrolling under it
+                // get the toolbar's scroll edge effect too.
+                .safeAreaBar(edge: .top) { pinnedRows }
                 .onChange(of: selection) { _, selection in
-                    if let selection, selection == .home || selection == .reviews {
-                        withAnimation { proxy.scrollTo(selection) }
-                        return
-                    }
                     guard let task = tasks.first(where: { $0.id == selection?.taskID }) else { return }
                     withAnimation { proxy.scrollTo(task.sidebarRowID) }
                 }
@@ -283,6 +270,21 @@ struct SidebarView: View {
     private func selectReviews() {
         selection = .reviews
         isListFocused = true
+    }
+
+    private var pinnedRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
+                .sidebarRow(isSelected: selection == .home)
+                .onTapGesture(perform: selectHome)
+
+            if showsReviews {
+                SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
+                    .sidebarRow(isSelected: selection == .reviews)
+                    .onTapGesture(perform: selectReviews)
+            }
+        }
+        .padding(.horizontal, SidebarMetrics.listHorizontalInset)
     }
 
     private var showsReviews: Bool {
