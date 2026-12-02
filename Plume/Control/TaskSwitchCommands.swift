@@ -4,17 +4,27 @@ import SwiftData
 
 extension InProcessControlBackend {
     func tasks() throws -> TaskListResult {
-        let selected = CLICommandHandler.shared.frontmostWindow?.selectedTaskID()
-        return TaskListResult(tasks: try windowTasks().map { task in
-            let tab = focusedTab(of: task)
+        guard let window = CLICommandHandler.shared.frontmostWindow else { throw ControlError.noWindow }
+        let selected = window.selectedTaskID()
+        let describe = { (task: WorkTask) -> TaskDescription in
+            let tab = self.focusedTab(of: task)
             return TaskDescription(
                 id: task.id.uuidString,
                 title: TitleStore.shared.displayTitle(for: task),
                 isSelected: task.id == selected,
                 tabKind: tab?.kind.rawValue,
-                expectsRows: tab.map(expectsRows) ?? false
+                expectsRows: tab.map(self.expectsRows) ?? false,
+                tabs: task.orderedLiveTabs.map { tab in
+                    TabDescription(
+                        id: tab.id.uuidString, title: tab.displayTitle, kind: tab.kind.rawValue, paneIndex: tab.paneIndex
+                    )
+                }
             )
-        })
+        }
+        return TaskListResult(
+            tasks: try windowTasks().map(describe),
+            reviewsSurface: TaskStore.existingReviewsSurface(in: window.context).map(describe)
+        )
     }
 
     func selectTask(_ params: SelectTaskParams) async throws -> SwitchLatencyReport {
