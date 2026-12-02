@@ -61,11 +61,12 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
     }
 
     @MainActor
-    func store() -> ReviewQueueStore {
+    func store(isEnabled: @escaping @MainActor () -> Bool = { true }) -> ReviewQueueStore {
         let fixture = self
         return ReviewQueueStore(
             run: { _ in try fixture.response() },
-            resolve: { _, _ in [Self.repository] }
+            resolve: { _, _ in [Self.repository] },
+            isEnabled: isEnabled
         )
     }
 

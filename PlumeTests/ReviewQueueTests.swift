@@ -322,6 +322,42 @@ struct ReviewQueueStoreTests {
         #expect(calls.withLock { $0 } == 2)
     }
 
+    @Test func withTheReviewLabOffItAsksGitHubNothing() async {
+        let calls = Mutex(0)
+        let resolves = Mutex(0)
+        let store = ReviewQueueStore(
+            run: { _ in calls.withLock { $0 += 1 }; return Self.response() },
+            resolve: { _, _ in resolves.withLock { $0 += 1 }; return [Self.repository] },
+            isEnabled: { false }
+        )
+        await store.track(repoPaths: ["/p"], configuration: ProjectsConfiguration())
+        store.refreshIfDue()
+        #expect(!store.isFetching)
+        #expect(!store.showsQueue)
+        #expect(calls.withLock { $0 } == 0)
+        #expect(resolves.withLock { $0 } == 0)
+    }
+
+    @Test func turningTheReviewLabOffStopsThePolling() async {
+        let calls = Mutex(0)
+        let clock = Clock()
+        var isEnabled = true
+        let store = ReviewQueueStore(
+            run: { _ in calls.withLock { $0 += 1 }; return Self.response() },
+            resolve: { _, _ in [Self.repository] },
+            now: { clock.now },
+            isEnabled: { isEnabled }
+        )
+        await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
+        #expect(store.showsQueue)
+        isEnabled = false
+        clock.advance(ReviewQueueStore.cacheLifetime + 1)
+        store.refreshIfDue()
+        #expect(!store.isFetching)
+        #expect(!store.showsQueue)
+        #expect(calls.withLock { $0 } == 1)
+    }
+
     @Test func aFailureKeepsTheLastAnswerAndBacksOff() async {
         let fails = Mutex(false)
         let calls = Mutex(0)
