@@ -89,7 +89,7 @@ enum Importer {
 
             let group = inheritedGroup
                 ?? resolveGroup(for: candidate, target: target, groups: &groups, in: context)
-            let siblings = tasks.filter { $0.group?.id == group?.id }
+            let siblings = TaskStore.listed(tasks).filter { $0.group?.id == group?.id }
             let task = WorkTask(
                 title: candidate.title,
                 orderIndex: inheritedIndex ?? (siblings.map(\.orderIndex).max() ?? -1) + 1,

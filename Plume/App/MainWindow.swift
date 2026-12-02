@@ -55,6 +55,7 @@ struct MainWindow: View {
                 .themeTint(colorScheme: colorScheme)
             }
         }
+        .environment(\.openTaskTab) { open(taskID: $0, tabID: $1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
             columnWidths.window = newWidth
         }
@@ -180,7 +181,9 @@ struct MainWindow: View {
     /// Home row click. A task or tab deleted since then doesn't match, and
     /// the click does nothing.
     private func open(taskID: UUID, tabID: UUID) {
-        guard let task = tasks.first(where: { $0.id == taskID }) else { return }
+        guard let task = liveTask(id: taskID) else { return }
+        // Selecting the tab would mark it seen while nothing shows it.
+        if task.isReviewsSurface, !AppSettings.shared.labsReviewEnabled { return }
         choose(task.isReviewsSurface ? .reviews : .task(task.id))
         guard let tab = task.orderedTabs.first(where: { $0.id == tabID }) else { return }
         TaskStore.selectTab(tab, in: task)
@@ -198,9 +201,17 @@ struct MainWindow: View {
     private var selectedTask: WorkTask? {
         switch selection {
         case .task(let taskID): tasks.first { $0.id == taskID }
-        case .reviews: tasks.first(where: \.isReviewsSurface)
+        case .reviews: tasks.first(where: \.isReviewsSurface) ?? TaskStore.existingReviewsSurface(in: context)
         case .home, nil: nil
         }
+    }
+
+    /// The `@Query` lags a task inserted this turn, such as the Reviews
+    /// surface a row's first click creates.
+    private func liveTask(id: UUID) -> WorkTask? {
+        if let task = tasks.first(where: { $0.id == id }) { return task }
+        let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.id == id })
+        return ((try? context.fetch(descriptor)) ?? []).first { !$0.isArchived }
     }
 
     private var selectedTaskID: Binding<UUID?> {
@@ -306,8 +317,7 @@ struct MainWindow: View {
                 .plumeMenuItem(AccessibilityID.newTerminalTaskInvoke, label: "new terminal task", invoke: window.newTerminalTask)
                 .focusedSceneValue(\.taskCommands, window.selectedTask.map { task in
                     TaskCommands(
-                        addTab: { kind in
-                            guard !task.isSurface else { return NSSound.beep() }
+                        addTab: task.isSurface ? nil : { kind in
                             TaskStore.addTab(to: task, kind: kind, in: window.context)
                         },
                         selectTab: { index in TaskStore.selectTab(atIndex: index, in: task) },
@@ -327,7 +337,7 @@ struct MainWindow: View {
                             TaskStore.closeTab(tab, in: window.context)
                             return true
                         },
-                        archiveSelectedTask: {
+                        archiveSelectedTask: task.isSurface ? nil : {
                             window.requestRemoval(of: task, verb: .archive)
                         },
                         startFreshSelectedTab: window.tabWithResumableSession(in: task).map { tab in

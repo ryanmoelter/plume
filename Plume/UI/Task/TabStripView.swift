@@ -203,7 +203,7 @@ struct TabStripView: View {
     /// Splits `tab` and its attached children into a new ungrouped task, as a
     /// sibling of every other top-level task.
     private func moveToNewTask(_ tab: TaskTab) {
-        let siblings = allTasks.filter { $0.group == nil }
+        let siblings = TaskStore.listed(allTasks).filter { $0.group == nil }
         TaskStore.splitTabIntoNewTask(tab, in: context, siblings: siblings)
     }
 }

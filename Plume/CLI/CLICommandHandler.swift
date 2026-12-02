@@ -415,7 +415,7 @@ final class CLICommandHandler {
         guard let context = caller?.context ?? windows.first?.context else {
             return .failure("no Plume window is open")
         }
-        let liveTasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived }
+        let liveTasks = TaskStore.listed(((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived })
         // A client that timed out and retried would otherwise get a second
         // task for the same worktree.
         if let existing = Self.taskAlreadyOn(path, among: liveTasks) {

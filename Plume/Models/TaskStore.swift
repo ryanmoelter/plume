@@ -65,7 +65,7 @@ enum TaskStore {
     static func createTask(in context: ModelContext, groupID: UUID?) -> WorkTask {
         let groups = (try? context.fetch(FetchDescriptor<TaskGroup>())) ?? []
         let group = groups.first { $0.id == groupID }
-        let liveTasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived }
+        let liveTasks = listed(((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived })
         let siblings = liveTasks.filter { $0.group?.id == group?.id }
         return createTask(in: context, group: group, siblings: siblings)
     }
@@ -258,7 +258,7 @@ enum TaskStore {
         if !task.liveTabs.contains(where: { $0.kind == .reviewQueue }) {
             let queue = TaskTab(kind: .reviewQueue, orderIndex: 0, task: task)
             context.insert(queue)
-            let strip = task.tabs(inPane: 0)
+            let strip = task.tabs(inPane: 0).filter { $0.id != queue.id }
             task.tabs.append(queue)
             reindex([queue] + strip)
             if task.selectedTabID == nil { selectTab(queue, in: task) }
@@ -354,19 +354,23 @@ enum TaskStore {
         return subtree(of: tab, in: strip).count < strip.count
     }
 
+    /// A new left pane would push the pinned tab out of pane 0.
+    static func opensOnlyRight(_ task: WorkTask) -> Bool {
+        !task.isSplit && task.tabs.contains(where: \.isPinned)
+    }
+
     /// Whether `openInSplit(_:side:in:)` would do anything.
     static func canOpenInSplit(_ tab: TaskTab, side: SplitSide, in task: WorkTask) -> Bool {
-        task.isSplit || canOpenInSplit(tab, in: task)
+        if task.isSplit { return true }
+        return canOpenInSplit(tab, in: task) && !(side == .left && opensOnlyRight(task))
     }
 
     /// Moves `tab` and its attached children out of its strip into a new pane on `side`,
     /// and focuses it. Already split, `tab` moves onto the end of the pane on
     /// `side` instead, unless it is already there, where it only takes focus.
     static func openInSplit(_ tab: TaskTab, side requestedSide: SplitSide, in task: WorkTask) {
-        // A new left pane would push the pinned tab out of pane 0.
-        let side = task.tabs.contains(where: \.isPinned) ? .right : requestedSide
         if task.isSplit {
-            let pane = side == .left ? 0 : task.paneCount - 1
+            let pane = requestedSide == .left ? 0 : task.paneCount - 1
             if tab.paneIndex == pane {
                 selectTab(tab, in: task)
             } else {
@@ -374,6 +378,7 @@ enum TaskStore {
             }
             return
         }
+        let side = opensOnlyRight(task) ? .right : requestedSide
         guard canOpenInSplit(tab, in: task) else { return }
         var panes = paneStates(of: task)
         guard let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }) else { return }

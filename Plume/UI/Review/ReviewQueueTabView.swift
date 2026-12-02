@@ -27,6 +27,7 @@ private struct ReviewQueueTabContent: View, ThemedView {
     let task: WorkTask
     @Environment(\.theme) var theme
     @Environment(\.modelContext) private var context
+    @Environment(\.openTaskTab) private var openTaskTab
     @State private var store = ReviewQueueStore.shared
 
     var body: some View {
@@ -82,8 +83,6 @@ private struct ReviewQueueTabContent: View, ThemedView {
             return
         }
         let opened = ReviewQueueOpening.open(pull, root: store.root(for: pull.reference), in: context)
-        if opened.task.id != task.id {
-            Notifier.shared.pendingRoute = Notifier.Route(taskID: opened.task.id, tabID: opened.tab.id)
-        }
+        if opened.task.id != task.id { openTaskTab?(opened.task.id, opened.tab.id) }
     }
 }
