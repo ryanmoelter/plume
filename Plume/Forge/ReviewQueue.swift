@@ -233,8 +233,9 @@ nonisolated enum ReviewQueueQuery {
         (.team, "review-requested:@me"),
         // `review-requested` matches team requests as well as direct ones,
         // so this drops everything an earlier group holds, even when that
-        // group's search fails.
-        (.reviewed, "reviewed-by:@me -author:@me -review-requested:@me"),
+        // group's search fails. The sort keeps the newest within its smaller
+        // `first:`.
+        (.reviewed, "reviewed-by:@me -author:@me -review-requested:@me sort:updated-desc"),
     ]
 
     static func size(of group: ReviewQueue.Group) -> Int {

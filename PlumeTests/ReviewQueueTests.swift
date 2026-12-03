@@ -157,8 +157,8 @@ struct ReviewQueueTests {
             "is:pr is:open archived:false author:@me repo:o/b",
             "is:pr is:open archived:false review-requested:@me repo:o/a",
             "is:pr is:open archived:false review-requested:@me repo:o/b",
-            "is:pr is:open archived:false reviewed-by:@me -author:@me -review-requested:@me repo:o/a",
-            "is:pr is:open archived:false reviewed-by:@me -author:@me -review-requested:@me repo:o/b",
+            "is:pr is:open archived:false reviewed-by:@me -author:@me -review-requested:@me sort:updated-desc repo:o/a",
+            "is:pr is:open archived:false reviewed-by:@me -author:@me -review-requested:@me sort:updated-desc repo:o/b",
         ])
         #expect(request.query.contains("requested0: search(query: $search0, type: ISSUE, first: 50)"))
         #expect(request.query.contains("requested1: search(query: $search1,"))
