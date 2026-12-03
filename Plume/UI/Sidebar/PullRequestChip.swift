@@ -124,6 +124,11 @@ nonisolated enum PullRequestChipContent {
         }
     }
 
+    static let awaitingReviewSymbol = "person.badge.clock"
+    static let awaitingReview = PullRequestGlyph(
+        symbol: awaitingReviewSymbol, tint: .neutral, label: "awaiting review", role: .review
+    )
+
     /// A pull request with a reviewer but no decision is waiting on them, and
     /// says so; one nobody was asked to review shows nothing.
     static func reviewGlyph(_ decision: ReviewDecision, hasReviewers: Bool) -> PullRequestGlyph? {
@@ -131,9 +136,7 @@ nonisolated enum PullRequestChipContent {
         case .approved: PullRequestGlyph(symbol: "person.fill.checkmark", tint: .success, label: "approved", role: .review)
         case .changesRequested: PullRequestGlyph(symbol: "person.fill.xmark", tint: .danger, label: "changes requested", role: .review)
         case .none:
-            hasReviewers
-                ? PullRequestGlyph(symbol: "person.badge.clock", tint: .neutral, label: "awaiting review", role: .review)
-                : nil
+            hasReviewers ? awaitingReview : nil
         }
     }
 

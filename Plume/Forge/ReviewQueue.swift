@@ -1,6 +1,6 @@
 import Foundation
 
-/// The open pull requests Home's Reviews section lists, in its three groups.
+/// The open pull requests the review queue lists, in its three groups.
 nonisolated struct ReviewQueue: Equatable, Sendable {
     enum Group: String, CaseIterable, Sendable {
         /// The viewer's review is requested directly.
@@ -53,6 +53,11 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
 
         var id: String { pullRequest.id }
         var stackSize: Int { 1 + stacked.count }
+
+        /// Whether `reference` is this row's pull request or one stacked on it.
+        func contains(_ reference: PullRequestReference?) -> Bool {
+            ([pullRequest] + stacked).contains { $0.reference == reference }
+        }
 
         var updatedAt: Date {
             ([pullRequest] + stacked).compactMap(\.entry.updatedAt).max() ?? .distantPast

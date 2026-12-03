@@ -415,7 +415,7 @@ final class CLICommandHandler {
         guard let context = caller?.context ?? windows.first?.context else {
             return .failure("no Plume window is open")
         }
-        let liveTasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived }
+        let liveTasks = TaskStore.listed(((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived })
         // A client that timed out and retried would otherwise get a second
         // task for the same worktree.
         if let existing = Self.taskAlreadyOn(path, among: liveTasks) {
@@ -457,6 +457,7 @@ final class CLICommandHandler {
         for registration in frontmostFirst {
             let tasks = (try? registration.context.fetch(FetchDescriptor<WorkTask>())) ?? []
             guard let task = tasks.first(where: { $0.id == id }) else { continue }
+            guard !task.isSurface else { return }
             TaskStore.delete(task, in: registration.context)
             return
         }
@@ -465,13 +466,17 @@ final class CLICommandHandler {
     /// Closes a tab through `TaskStore`, as its close button would. A no-op when no open window's
     /// store has it.
     /// Leaves an archived task's tabs alone, since restoring the task brings them back.
-    func closeTab(_ id: UUID) {
+    /// Returns whether the tab closed: false for a pinned tab, which `TaskStore` keeps.
+    @discardableResult
+    func closeTab(_ id: UUID) -> Bool {
         for registration in frontmostFirst {
             let tabs = (try? registration.context.fetch(FetchDescriptor<TaskTab>(predicate: #Predicate { $0.id == id }))) ?? []
             guard let tab = tabs.first else { continue }
+            guard !tab.isPinned else { return false }
             if tab.task?.isArchived != true { TaskStore.closeTab(tab, in: registration.context) }
-            return
+            return true
         }
+        return false
     }
 
     func hasLiveTab(_ id: UUID) -> Bool {
@@ -567,6 +572,9 @@ final class CLICommandHandler {
         }
         guard let (task, context) = windows.lazy.compactMap({ window in window.task(taskID).map { ($0, window.context) } }).first else {
             return .failure("no Plume task \(taskID.uuidString)")
+        }
+        guard TaskStore.canAddTab(.terminal, to: task) else {
+            return .failure("task \(taskID.uuidString) takes no terminal tabs")
         }
         let tab = Self.addTerminalTab(
             to: task, directory: params.directory, select: params.select, in: context, directories: directories

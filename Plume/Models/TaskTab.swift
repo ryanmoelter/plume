@@ -160,6 +160,12 @@ final class TaskTab {
         set { kindRaw = newValue.rawValue }
     }
 
+    /// The Reviews surface's queue tab, which stays first in its pane-0 strip
+    /// and is never closed, dragged or moved. `TaskStore` enforces it.
+    var isPinned: Bool {
+        kind == .reviewQueue && task?.isReviewsSurface == true
+    }
+
     var lastStatus: TaskStatus {
         get { TaskStatus(migratingRawValue: lastStatusRaw) }
         set { lastStatusRaw = newValue.rawValue }

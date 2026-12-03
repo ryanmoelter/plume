@@ -31,13 +31,14 @@ struct SelectAdjacentTaskKey: FocusedValueKey {
 /// Actions the menu bar performs on the selected task. Nil when nothing is
 /// selected, which disables the whole Task menu.
 struct TaskCommands {
-    let addTab: (TabKind) -> Void
+    /// Nil where tabs can't be added, as in the Reviews surface.
+    let addTab: ((TabKind) -> Void)?
     let selectTab: (Int) -> Void
     let cycleTab: (Int) -> Void
     /// Returns whether it handled the close, so ⌘W can fall back to closing
     /// the window when it did not. A task with no tabs is deleted instead.
     let closeSelectedTab: () -> Bool
-    let archiveSelectedTask: () -> Void
+    let archiveSelectedTask: (() -> Void)?
     /// Nil when the selected tab has no stored session to discard.
     let startFreshSelectedTab: (() -> Void)?
     let isSplit: Bool
@@ -167,17 +168,17 @@ struct PlumeCommands: Commands {
                 .plumeID(AccessibilityID.newTerminalTaskCommand)
                 .disabled(newTerminalTask == nil)
 
-            Button(ShortcutAction.newAgentTab.label) { task?.addTab(.agent) }
+            Button(ShortcutAction.newAgentTab.label) { task?.addTab?(.agent) }
                 .keyboardShortcut(shortcut(for: .newAgentTab))
-                .disabled(task == nil)
+                .disabled(task?.addTab == nil)
 
-            Button(ShortcutAction.newTerminalTab.label) { task?.addTab(.terminal) }
+            Button(ShortcutAction.newTerminalTab.label) { task?.addTab?(.terminal) }
                 .keyboardShortcut(shortcut(for: .newTerminalTab))
-                .disabled(task == nil)
+                .disabled(task?.addTab == nil)
 
-            Button("New Android Device Tab") { task?.addTab(.device) }
+            Button("New Android Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
-                .disabled(task == nil)
+                .disabled(task?.addTab == nil)
         }
 
         CommandGroup(after: .importExport) {
@@ -216,9 +217,9 @@ struct PlumeCommands: Commands {
             }
             .keyboardShortcut(PlumeShortcuts.closeTab)
 
-            Button("Archive Task") { task?.archiveSelectedTask() }
+            Button("Archive Task") { task?.archiveSelectedTask?() }
                 .keyboardShortcut(PlumeShortcuts.archiveTask)
-                .disabled(task == nil)
+                .disabled(task?.archiveSelectedTask == nil)
         }
 
         CommandMenu("Tab") {
@@ -271,11 +272,12 @@ struct PlumeCommands: Commands {
 
                 Button("New Review Tab") {
                     guard AppSettings.shared.labsReviewEnabled else { return }
-                    task?.addTab(.review)
+                    task?.addTab?(.review)
                     ReviewPaneVisibility.shared.isShown = false
                 }
                     .keyboardShortcut(PlumeShortcuts.newReviewTab)
                     .plumeID(AccessibilityID.newReviewTabCommand)
+                    .disabled(task?.addTab == nil)
                 Button("Open Pull Request…") {
                     guard AppSettings.shared.labsReviewEnabled else { return }
                     task?.promptOpenPullRequest()

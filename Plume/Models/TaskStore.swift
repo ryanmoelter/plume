@@ -65,7 +65,7 @@ enum TaskStore {
     static func createTask(in context: ModelContext, groupID: UUID?) -> WorkTask {
         let groups = (try? context.fetch(FetchDescriptor<TaskGroup>())) ?? []
         let group = groups.first { $0.id == groupID }
-        let liveTasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived }
+        let liveTasks = listed(((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived })
         let siblings = liveTasks.filter { $0.group?.id == group?.id }
         return createTask(in: context, group: group, siblings: siblings)
     }
@@ -239,6 +239,88 @@ enum TaskStore {
         if let tab = rowClickTab(of: task) { selectTab(tab, in: task) }
     }
 
+    // MARK: - Reviews surface
+
+    /// The one hidden task behind the sidebar's Reviews entry, created the
+    /// first time it is asked for, with its pinned queue tab first.
+    @discardableResult
+    static func reviewsSurface(in context: ModelContext) -> WorkTask {
+        let task = existingReviewsSurface(in: context) ?? {
+            let task = WorkTask(title: "Reviews", orderIndex: 0)
+            task.surfaceKind = .reviews
+            context.insert(task)
+            return task
+        }()
+        if task.isArchived {
+            task.isArchived = false
+            task.archivedAt = nil
+        }
+        if !task.liveTabs.contains(where: { $0.kind == .reviewQueue }) {
+            let queue = TaskTab(kind: .reviewQueue, orderIndex: 0, task: task)
+            context.insert(queue)
+            let strip = task.tabs(inPane: 0).filter { $0.id != queue.id }
+            task.tabs.append(queue)
+            reindex([queue] + strip)
+            if !task.liveTabs.contains(where: { $0.id == task.selectedTabID && $0.id != queue.id }) {
+                selectTab(queue, in: task)
+            }
+        }
+        return task
+    }
+
+    /// The pull request whose review the second pane shows, if any.
+    static func reviewBesideQueue(in surface: WorkTask) -> PullRequestReference? {
+        let panes = surface.panes
+        let shown = surface.paneTabIDs(in: panes)
+        guard panes.count > 1, shown.count > 1,
+              let tab = panes[1].first(where: { $0.id == shown[1] }), tab.kind == .review,
+              case .pullRequest(let reference) = tab.reviewTarget
+        else { return nil }
+        return reference
+    }
+
+    /// Shows `target` in the surface's second pane, beside the pinned queue:
+    /// its existing tab if the surface has one, else a new tab. A split this
+    /// creates takes every review out of the queue's pane and starts the
+    /// queue at its narrowest.
+    @discardableResult
+    static func openReviewBesideQueue(_ target: ReviewTarget, in surface: WorkTask, context: ModelContext) -> TaskTab {
+        let tab = surface.orderedLiveTabs.first { $0.kind == .review && $0.reviewTarget == target } ?? {
+            let tab = addTab(to: surface, kind: .review, pane: surface.paneCount - 1, selecting: false, in: context)
+            tab.reviewTarget = target
+            return tab
+        }()
+        var panes = paneStates(of: surface)
+        if panes.count < 2 {
+            let reviews = panes[0].tabs.filter { !$0.isPinned }
+            take(reviews.map(\.id), from: &panes[0])
+            panes.append(PaneState(tabs: reviews, shown: tab.id))
+            setSplitFraction(splitFractionRange.lowerBound, in: surface)
+        } else if let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }), source != panes.count - 1 {
+            panes[panes.count - 1].tabs += take([tab.id], from: &panes[source])
+        }
+        panes[panes.count - 1].shown = tab.id
+        commit(panes, to: surface, focusing: tab.id)
+        selectTab(tab, in: surface)
+        return tab
+    }
+
+    static func existingReviewsSurface(in context: ModelContext) -> WorkTask? {
+        let raw = TaskSurfaceKind.reviews.rawValue
+        let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.surfaceKindRaw == raw })
+        return ((try? context.fetch(descriptor)) ?? []).first { $0.isLive }
+    }
+
+    /// The Reviews surface holds its queue and the reviews opened from it.
+    static func canAddTab(_ kind: TabKind, to task: WorkTask) -> Bool {
+        !task.isSurface || kind == .review
+    }
+
+    /// The tasks a list of work shows: every one but a surface.
+    static func listed(_ tasks: [WorkTask]) -> [WorkTask] {
+        tasks.filter { !$0.isSurface }
+    }
+
     // MARK: - Selection
 
     /// The one place selection changes, so `lastFocusedAgentTabID` and each
@@ -311,22 +393,28 @@ enum TaskStore {
     /// Whether `tab` can move out into a new pane: only while unsplit, and
     /// never with every tab of the strip, which would leave it empty.
     static func canOpenInSplit(_ tab: TaskTab, in task: WorkTask) -> Bool {
-        guard !task.isSplit, task.tabs.contains(where: { $0.id == tab.id }) else { return false }
+        guard !tab.isPinned, !task.isSplit, task.tabs.contains(where: { $0.id == tab.id }) else { return false }
         let strip = task.tabs(inPane: tab.paneIndex)
         return subtree(of: tab, in: strip).count < strip.count
     }
 
+    /// A new left pane would push the pinned tab out of pane 0.
+    static func opensOnlyRight(_ task: WorkTask) -> Bool {
+        !task.isSplit && task.tabs.contains(where: \.isPinned)
+    }
+
     /// Whether `openInSplit(_:side:in:)` would do anything.
     static func canOpenInSplit(_ tab: TaskTab, side: SplitSide, in task: WorkTask) -> Bool {
-        task.isSplit || canOpenInSplit(tab, in: task)
+        if task.isSplit { return true }
+        return canOpenInSplit(tab, in: task) && !(side == .left && opensOnlyRight(task))
     }
 
     /// Moves `tab` and its attached children out of its strip into a new pane on `side`,
     /// and focuses it. Already split, `tab` moves onto the end of the pane on
     /// `side` instead, unless it is already there, where it only takes focus.
-    static func openInSplit(_ tab: TaskTab, side: SplitSide, in task: WorkTask) {
+    static func openInSplit(_ tab: TaskTab, side requestedSide: SplitSide, in task: WorkTask) {
         if task.isSplit {
-            let pane = side == .left ? 0 : task.paneCount - 1
+            let pane = requestedSide == .left ? 0 : task.paneCount - 1
             if tab.paneIndex == pane {
                 selectTab(tab, in: task)
             } else {
@@ -334,6 +422,7 @@ enum TaskStore {
             }
             return
         }
+        let side = opensOnlyRight(task) ? .right : requestedSide
         guard canOpenInSplit(tab, in: task) else { return }
         var panes = paneStates(of: task)
         guard let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }) else { return }
@@ -447,6 +536,7 @@ enum TaskStore {
     /// takes focus, and a pane left empty closes; a reorder within one strip
     /// leaves focus alone.
     static func moveTab(_ tab: TaskTab, toPane pane: Int, at position: Int? = nil, in task: WorkTask) {
+        guard !tab.isPinned else { return }
         var panes = paneStates(of: task)
         guard panes.indices.contains(pane),
               let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }),
@@ -479,17 +569,26 @@ enum TaskStore {
         return move.gap <= first ? move.gap : move.gap + move.ids.count
     }
 
-    /// A reorder when `destination` is nil.
+    /// A reorder when `destination` is nil. Never moves a pinned tab, and
+    /// never lands anything before one.
     private static func plannedMove(
         of tab: TaskTab,
         from source: [TaskTab],
         to destination: [TaskTab]?,
         at position: Int?
     ) -> TabStripMove? {
-        guard let destination else {
-            return TabStripMove.reorder(tab.id, in: stripEntries(source), toward: position)
-        }
-        return TabStripMove.transfer(tab.id, from: stripEntries(source), to: stripEntries(destination), toward: position)
+        guard !tab.isPinned else { return nil }
+        let move = destination.map {
+            TabStripMove.transfer(tab.id, from: stripEntries(source), to: stripEntries($0), toward: position)
+        } ?? TabStripMove.reorder(tab.id, in: stripEntries(source), toward: position)
+        guard let move else { return nil }
+        let rest = destination ?? source.filter { !move.ids.contains($0.id) }
+        return keepingPinnedFirst(move, in: rest)
+    }
+
+    private static func keepingPinnedFirst(_ move: TabStripMove, in rest: [TaskTab]) -> TabStripMove {
+        guard move.gap == 0, rest.first?.isPinned == true else { return move }
+        return TabStripMove(ids: move.ids, gap: 1)
     }
 
     /// Every pane's tabs join the leftmost strip, in pane order. The focused
@@ -590,6 +689,7 @@ enum TaskStore {
     /// burn a process and a remote-control bridge the user can no longer see
     /// or reach. Teardown matches `delete`.
     static func archive(_ task: WorkTask) {
+        guard !task.isSurface else { return }
         task.isArchived = true
         task.archivedAt = Date()
         forgetTabs(of: task)
@@ -787,7 +887,9 @@ enum TaskStore {
         context.delete(group)
     }
 
+    /// A pinned tab refuses, and stays.
     static func closeTab(_ tab: TaskTab, in context: ModelContext) {
+        guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
         forgetTab(tab)
         ChildSessionIndex.shared.forget(tab)
@@ -914,7 +1016,7 @@ enum TaskStore {
 
     /// Whether Move to New Task would leave `tab`'s task with a tab of its own.
     static func canMoveToNewTask(_ tab: TaskTab) -> Bool {
-        guard let task = tab.task else { return false }
+        guard let task = tab.task, !tab.isPinned else { return false }
         return subtree(of: tab, in: task.tabs(inPane: tab.paneIndex)).count < task.liveTabs.count
     }
 
@@ -934,7 +1036,9 @@ enum TaskStore {
         at position: Int? = nil,
         selectAfterMove: Bool = true
     ) -> Bool {
-        guard let source = tab.task, source.id != destination.id else { return false }
+        guard let source = tab.task, source.id != destination.id,
+              canMove(tab, into: destination)
+        else { return false }
         let strip = source.tabs(inPane: tab.paneIndex)
         let paneIndex = min(max(pane, 0), destination.paneCount - 1)
         let target = destination.tabs(inPane: paneIndex)
@@ -964,6 +1068,12 @@ enum TaskStore {
             selectTab(tab, in: destination)
         }
         return true
+    }
+
+    /// A pinned tab never leaves its task, and a surface takes no tab
+    /// from elsewhere.
+    static func canMove(_ tab: TaskTab, into destination: WorkTask) -> Bool {
+        !tab.isPinned && !destination.isSurface
     }
 
     /// Moves `tab` and its attached children into a new task of their own.

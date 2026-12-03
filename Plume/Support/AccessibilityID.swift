@@ -9,6 +9,7 @@ enum AccessibilityID {
     static let taskRow = "task-row"
     static let taskStatusBadge = "task-status-badge"
     static let sidebarHomeRow = "sidebar-home-row"
+    static let sidebarReviewsRow = "sidebar-reviews-row"
     static let groupHeader = "group-header"
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
     static let groupHeaderDisclosureButton = "group-header-disclosure-button"
@@ -78,8 +79,6 @@ enum AccessibilityID {
     static let homeIdleHeader = "home-idle-header"
     static let homeFromLastTimeHeader = "home-from-last-time-header"
     static let homeNotStartedHeader = "home-not-started-header"
-    static let homeReviewsSection = "home-reviews-section"
-    static let homeReviewsHeader = "home-reviews-header"
     static let homeReviewsGroupHeader = "home-reviews-group-header"
     static let homeReviewRow = "home-review-row"
     /// A row's open mark, labelled like `homeReviewRow`.
@@ -266,8 +265,7 @@ enum AccessibilityID {
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
-    static let newReviewQueueTabMenuItem = "new-review-queue-tab-menu-item"
-    /// A review queue tab's content; `value` reads like `homeReviewsSection`'s.
+    /// A review queue tab's content; `value` counts the rows per group.
     static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.

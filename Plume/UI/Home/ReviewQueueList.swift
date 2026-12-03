@@ -24,6 +24,12 @@ enum ReviewQueueRouting {
             : .browser(destination.openingURL(for: url))
     }
 
+    /// The row's open mark: a chevron where the row opens inside Plume, the
+    /// link mark otherwise.
+    nonisolated static func openSymbol(for choice: Choice) -> String {
+        choice == .plume ? "chevron.forward" : LinkOpenIcon.symbol
+    }
+
     static func choice(for pull: ReviewQueue.PullRequest, root: String?) -> Choice {
         guard let url = URL(string: pull.entry.url) else { return .nowhere }
         let settings = AppSettings.shared
@@ -52,13 +58,11 @@ struct ReviewQueueRowActions {
     let openInPlume: (ReviewQueue.Row) -> Void
 }
 
-/// The review queue's groups, or the message standing in for them. The body
-/// has no container of its own, so each element takes `transition` from
-/// whatever stack holds it.
+/// The review queue's groups, or the message standing in for them.
 struct ReviewQueueList: View, ThemedView {
     let store: ReviewQueueStore
-    let isCollapsible: Bool
-    var transition: (Int) -> AnyTransition = { _ in .identity }
+    /// Highlights the row holding this pull request.
+    var openReference: PullRequestReference?
     let actions: ReviewQueueRowActions
     @Environment(\.theme) var theme
     @State private var settings = AppSettings.shared
@@ -75,17 +79,6 @@ struct ReviewQueueList: View, ThemedView {
             .filter { !$0.rows.isEmpty }
     }
 
-    /// How many elements `transition` is asked about.
-    static func elementCount(of store: ReviewQueueStore) -> Int {
-        guard let queue = store.queue, !queue.isEmpty else { return 1 }
-        return groups(of: queue).count + (store.failureMessage == nil ? 0 : 1)
-    }
-
-    static func rowCount(of store: ReviewQueueStore) -> Int {
-        guard let queue = store.queue else { return 0 }
-        return ReviewQueue.Group.allCases.reduce(0) { $0 + queue.rows(in: $1).count }
-    }
-
     static func stateValue(of store: ReviewQueueStore) -> String {
         if let queue = store.queue {
             let counts = ReviewQueue.Group.allCases.map { "\($0.rawValue): \(queue.rows(in: $0).count)" }.joined(separator: ", ")
@@ -99,12 +92,11 @@ struct ReviewQueueList: View, ThemedView {
             let groups = Self.groups(of: queue)
             let showsOwner = (settings.projectsConfiguration.reviewQueueOwnerPrefix ?? .auto)
                 .showsOwner(amongNamesWithOwner: store.repositories.map(\.nameWithOwner))
-            ForEach(Array(groups.enumerated()), id: \.element.id) { index, entry in
+            ForEach(groups) { entry in
                 ReviewQueueGroupView(
-                    group: entry.group, rows: entry.rows, isCollapsible: isCollapsible,
-                    showsOwner: showsOwner, actions: actions
+                    group: entry.group, rows: entry.rows, showsOwner: showsOwner, openReference: openReference, actions: actions,
+                    route: { ReviewQueueRouting.choice(for: $0, root: store.root(for: $0.reference)) }
                 )
-                    .transition(transition(index))
             }
             if let failure = store.failureMessage {
                 message(
@@ -112,17 +104,13 @@ struct ReviewQueueList: View, ThemedView {
                     id: AccessibilityID.homeReviewsError
                 )
                 .padding(.top, 8)
-                .transition(transition(groups.count))
             }
         } else if store.queue != nil, store.failureMessage == nil {
             message("Nothing to review.", id: AccessibilityID.homeReviewsEmptyState)
-                .transition(transition(0))
         } else if let failure = store.failureMessage {
             message("Couldn't load reviews: \(failure)", id: AccessibilityID.homeReviewsError)
-                .transition(transition(0))
         } else {
             message("Loading reviews…", id: AccessibilityID.homeReviewsLoading)
-                .transition(transition(0))
         }
     }
 
@@ -151,44 +139,51 @@ struct ReviewQueueMessage: View, ThemedView {
 private struct ReviewQueueGroupView: View, ThemedView {
     let group: ReviewQueue.Group
     let rows: [ReviewQueue.Row]
-    let isCollapsible: Bool
     let showsOwner: Bool
+    let openReference: PullRequestReference?
     let actions: ReviewQueueRowActions
+    let route: (ReviewQueue.PullRequest) -> ReviewQueueRouting.Choice
     @Environment(\.theme) var theme
     @AppStorage private var storedExpansion: Bool
     /// What the bracket and rows animate, rather than the stored setting:
     /// `@AppStorage` delivers its new value in a transaction of its own.
     @State private var isShown: Bool
 
-    init(group: ReviewQueue.Group, rows: [ReviewQueue.Row], isCollapsible: Bool, showsOwner: Bool, actions: ReviewQueueRowActions) {
+    init(
+        group: ReviewQueue.Group, rows: [ReviewQueue.Row], showsOwner: Bool, openReference: PullRequestReference?,
+        actions: ReviewQueueRowActions, route: @escaping (ReviewQueue.PullRequest) -> ReviewQueueRouting.Choice
+    ) {
+        self.route = route
         self.group = group
         self.rows = rows
-        self.isCollapsible = isCollapsible
         self.showsOwner = showsOwner
+        self.openReference = openReference
         self.actions = actions
         let storage = AppStorage(wrappedValue: true, "homeReviews.\(group.rawValue).expanded")
         _storedExpansion = storage
         _isShown = State(initialValue: storage.wrappedValue)
     }
 
-    private var isExpanded: Bool { !isCollapsible || isShown }
-
     var body: some View {
-        InfoPaneBracketedSection(isExpanded: isExpanded, level: .nested) {
+        InfoPaneBracketedSection(isExpanded: isShown, level: .nested) {
             InfoPaneSubgroupHeader(
                 title: group.title,
                 count: rows.count,
-                isExpanded: isExpanded,
+                isExpanded: isShown,
                 accessibilityID: AccessibilityID.homeReviewsGroupHeader,
                 accessibilityLabel: group.rawValue,
                 emphasis: .secondary,
-                action: toggleAction
+                action: toggle
             )
             .font(typography.caption.font)
         } rows: {
-            if isExpanded {
+            if isShown {
                 ForEach(rows) { row in
-                    ReviewQueueRow(row: row, group: group, showsOwner: showsOwner, actions: actions)
+                    ReviewQueueRow(
+                        row: row, group: group, showsOwner: showsOwner, actions: actions,
+                        isOpen: row.contains(openReference),
+                        openSymbol: ReviewQueueRouting.openSymbol(for: route(row.pullRequest))
+                    )
                 }
             }
         }
@@ -199,11 +194,6 @@ private struct ReviewQueueGroupView: View, ThemedView {
         .onChange(of: storedExpansion) { _, stored in
             if stored != isShown { isShown = stored }
         }
-    }
-
-    private var toggleAction: (() -> Void)? {
-        guard isCollapsible else { return nil }
-        return toggle
     }
 
     private func toggle() {
@@ -222,6 +212,8 @@ struct ReviewQueueRow: View, ThemedView {
     let group: ReviewQueue.Group
     let showsOwner: Bool
     let actions: ReviewQueueRowActions
+    let isOpen: Bool
+    let openSymbol: String
     @Environment(\.theme) var theme
     @Environment(\.openSettings) private var openSettings
     @State private var isHoveringMenu = false
@@ -268,23 +260,32 @@ struct ReviewQueueRow: View, ThemedView {
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
-                LinkOpenIcon()
+                Image(systemName: openSymbol)
+                    .foregroundStyle(colors.selection)
                     .font(typography.caption.font)
                     .frame(width: InfoPaneLayout.iconColumnWidth)
-                    .plumeID(AccessibilityID.homeReviewRowOpen, label: label, invoke: open)
+                    .plumeID(AccessibilityID.homeReviewRowOpen, label: label, value: openSymbol, invoke: open)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
+        .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu, isSelected: isOpen))
         .contextMenu { RowMenuItems(entries: menuEntries) }
         .help(pull.entry.url)
         .plumeID(
             AccessibilityID.homeReviewRow,
             label: label,
-            value: row.stacked.isEmpty ? group.rawValue : "\(group.rawValue), stack of \(row.stackSize)",
+            value: accessibilityValue,
             invoke: open
         )
         .overlay(alignment: .bottomTrailing) { actionsMenu }
+    }
+
+    private var accessibilityValue: String {
+        [
+            group.rawValue,
+            row.stacked.isEmpty ? nil : "stack of \(row.stackSize)",
+            isOpen ? "selected" : nil,
+        ].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func open() { actions.open(row) }

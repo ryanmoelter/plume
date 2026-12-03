@@ -2,8 +2,9 @@ import AppKit
 import SwiftData
 import SwiftUI
 
-/// Home's review queue as a tab, at Home's content width. A row opens its pull
-/// request in a review tab of this task.
+/// The review queue as a tab, at Home's content width. In the Reviews
+/// surface a row opens its pull request through `ReviewQueueOpening`; in any
+/// other task, in a review tab of that task.
 struct ReviewQueueTabView: View {
     static let symbol = "person.checkmark.and.xmark"
 
@@ -14,7 +15,7 @@ struct ReviewQueueTabView: View {
 
     var body: some View {
         ReviewQueueTabContent(task: task)
-            .homeReviewsTracking(tasks: tasks.filter { !$0.isArchived })
+            .reviewQueueTracking(tasks: TaskStore.listed(tasks.filter { !$0.isArchived }))
             .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
             .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
             .foregroundStyle(ThemeChrome.foreground(for: colorScheme) ?? .primary)
@@ -26,6 +27,7 @@ private struct ReviewQueueTabContent: View, ThemedView {
     let task: WorkTask
     @Environment(\.theme) var theme
     @Environment(\.modelContext) private var context
+    @Environment(\.openTaskTab) private var openTaskTab
     @State private var store = ReviewQueueStore.shared
 
     var body: some View {
@@ -39,7 +41,8 @@ private struct ReviewQueueTabContent: View, ThemedView {
                     .padding(.bottom, 4)
                 if store.hasRepositories {
                     ReviewQueueList(
-                        store: store, isCollapsible: false,
+                        store: store,
+                        openReference: task.isReviewsSurface ? TaskStore.reviewBesideQueue(in: task) : nil,
                         actions: ReviewQueueRowActions(open: openRow, openInPlume: { openInPlume($0.pullRequest) })
                     )
                 } else if !store.hasResolved {
@@ -75,6 +78,12 @@ private struct ReviewQueueTabContent: View, ThemedView {
     }
 
     private func openInPlume(_ pull: ReviewQueue.PullRequest) {
-        ReviewNavigation.openPullRequest(pull.reference, in: task, context: context)
+        guard task.isReviewsSurface else {
+            PullRequestTabTitles.shared.seed(pull.entry.title, for: pull.reference)
+            ReviewNavigation.openPullRequest(pull.reference, in: task, context: context)
+            return
+        }
+        let opened = ReviewQueueOpening.open(pull, root: store.root(for: pull.reference), in: context)
+        if opened.task.id != task.id { openTaskTab?(opened.task.id, opened.tab.id) }
     }
 }

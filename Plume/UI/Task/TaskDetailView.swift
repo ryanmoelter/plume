@@ -5,6 +5,7 @@ struct TaskDetailView: View {
     @Bindable var task: WorkTask
     let showsAgentProviders: Bool
     @Environment(\.modelContext) private var context
+    @Environment(\.openTaskTab) private var openTaskTab
 
     /// Where the divider is while it is being dragged, written to the task
     /// once on release rather than on every pointer move. Held here so the
@@ -15,7 +16,8 @@ struct TaskDetailView: View {
     var body: some View {
         HStack(spacing: 0) {
             tabs
-            if ReviewPaneVisibility.shared.isShown && AppSettings.shared.labsReviewEnabled {
+            // A file clicked in the pane would open a local-diff tab in the surface.
+            if ReviewPaneVisibility.shared.isShown && AppSettings.shared.labsReviewEnabled && !task.isSurface {
                 Divider()
                 ReviewDetailPane(task: task)
                     .frame(width: 300)
@@ -32,8 +34,15 @@ struct TaskDetailView: View {
     }
 
     private func registerPullRequestOpening() {
-        PullRequestOpening.shared.register(owner: openingOwner) { [task, context] reference in
-            ReviewNavigation.openPullRequest(reference, in: task, context: context)
+        PullRequestOpening.shared.register(owner: openingOwner) { [task, context, openTaskTab] reference in
+            guard task.isReviewsSurface else {
+                ReviewNavigation.openPullRequest(reference, in: task, context: context)
+                return
+            }
+            let opened = ReviewQueueOpening.open(
+                reference, root: ReviewQueueStore.shared.root(for: reference), in: context
+            )
+            if opened.task.id != task.id { openTaskTab?(opened.task.id, opened.tab.id) }
         }
     }
 

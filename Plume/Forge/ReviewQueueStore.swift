@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The open GitHub pull requests waiting on the viewer, across the projects
-/// in Settings ▸ Projects, for Home's Reviews section.
+/// in Settings ▸ Projects, for the Reviews surface's queue.
 ///
 /// One `gh api graphql` request per `ReviewQueueQuery.chunkSize` projects
 /// answers every group, run and decoded off the main actor. An answer
@@ -58,20 +58,27 @@ final class ReviewQueueStore {
     @ObservationIgnored private let run: Runner
     @ObservationIgnored private let resolve: Resolver
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let isEnabled: @MainActor () -> Bool
 
+    /// `isEnabled` is the Review lab: while it reads false the store neither
+    /// resolves projects nor asks GitHub anything.
     init(
         run: @escaping Runner = { try await GHCommand.run(arguments: $0, in: NSHomeDirectory(), timeout: .seconds(20)) },
         resolve: @escaping Resolver = ReviewQueueStore.resolveGitHubRepositories,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        isEnabled: @escaping @MainActor () -> Bool = { true }
     ) {
         self.run = run
         self.resolve = resolve
         self.now = now
+        self.isEnabled = isEnabled
     }
 
-    /// Whether Home shows the section at all: only once some project is on
-    /// GitHub.
+    /// Read in a view body, this observes the Review lab setting.
+    var isLabEnabled: Bool { isEnabled() }
+
     var hasRepositories: Bool { !repositories.isEmpty }
+
     /// False until `track` first resolves, so an empty `repositories` can
     /// still mean "not looked yet".
     private(set) var hasResolved = false
@@ -85,6 +92,7 @@ final class ReviewQueueStore {
     /// archived) and the configured projects to GitHub repositories, then
     /// fetches if due. An archived task's repositories are left out.
     func track(repoPaths: [String], configuration: ProjectsConfiguration) async {
+        guard isEnabled() else { return }
         let resolved = await resolve(repoPaths, configuration)
         guard !Task.isCancelled else { return }
         if repositories != resolved { repositories = resolved }
@@ -95,7 +103,7 @@ final class ReviewQueueStore {
     /// Fetches when the repositories changed since the last ask, or the last
     /// answer has outlived `cacheLifetime`, or a failure's backoff has ended.
     func refreshIfDue() {
-        guard !repositories.isEmpty, !isFetching else { return }
+        guard isEnabled(), !repositories.isEmpty, !isFetching else { return }
         if askedFor == repositories, let askedAt {
             let backoff = LinkedPullRequestStore.backoff(afterFailures: failures)
             let wait = failures == 0 ? Self.cacheLifetime : refusedEverySearch ? max(backoff, Self.cacheLifetime) : backoff
@@ -182,16 +190,18 @@ final class ReviewQueueStore {
     }
 
     private static func makeShared() -> ReviewQueueStore {
-        // The test host opens Home at launch, and must never run `gh`.
+        let isEnabled: @MainActor () -> Bool = { AppSettings.shared.labsReviewEnabled }
+        // The test host launches the app, and must never run `gh`.
         if NSClassFromString("XCTestCase") != nil {
             return ReviewQueueStore(
                 run: { _ in throw ForgeError(message: "GitHub is unavailable in tests") },
-                resolve: { _, _ in [] }
+                resolve: { _, _ in [] },
+                isEnabled: isEnabled
             )
         }
         #if DEBUG
-        if let fixture = ReviewQueueFixture.fromEnvironment() { return fixture.store() }
+        if let fixture = ReviewQueueFixture.fromEnvironment() { return fixture.store(isEnabled: isEnabled) }
         #endif
-        return ReviewQueueStore()
+        return ReviewQueueStore(isEnabled: isEnabled)
     }
 }

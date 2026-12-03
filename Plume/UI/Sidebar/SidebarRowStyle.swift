@@ -10,6 +10,12 @@ enum SidebarMetrics {
     static let rowHorizontalPadding: CGFloat = 12
     /// Above and below a row's content, inside its fill.
     static let rowVerticalPadding: CGFloat = 6
+    /// Above and below the Home and Reviews rows' content, inside their
+    /// `rowVerticalPadding`.
+    static let pinnedRowContentPadding: CGFloat = 2
+    /// Below the pinned rows, so the last one's content sits as far from the
+    /// bar's edge as it does from the row above it.
+    static let pinnedBarBottomPadding: CGFloat = rowVerticalPadding
     static let selectionCornerRadius: CGFloat = 10
     /// From the selection fill's edge to a task's color bar.
     static let tintBarInset: CGFloat = 3

@@ -450,10 +450,23 @@ nonisolated struct TaskDescription: Codable, Equatable {
     /// Whether the focused tab has a transcript, so a switch to it waits for
     /// chat rows rather than ending with its first turn.
     var expectsRows: Bool
+    /// Pane by pane, in strip order, so a driver can name a tab for
+    /// `drag text=plume-tab:<id>` or `tab.move`.
+    var tabs: [TabDescription] = []
+}
+
+nonisolated struct TabDescription: Codable, Equatable {
+    var id: String
+    var title: String
+    var kind: String
+    var paneIndex: Int
 }
 
 nonisolated struct TaskListResult: Codable, Equatable {
     var tasks: [TaskDescription]
+    /// The hidden task behind the sidebar's Reviews row, which `tasks`
+    /// leaves out. Nil until something first opens it.
+    var reviewsSurface: TaskDescription?
 }
 
 /// Resolves a `selectTask` query against the window's tasks.

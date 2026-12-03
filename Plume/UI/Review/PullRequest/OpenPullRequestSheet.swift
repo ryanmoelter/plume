@@ -14,6 +14,7 @@ final class OpenPullRequestPrompt {
 struct OpenPullRequestSheet: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openTaskTab) private var openTaskTab
     let task: WorkTask
 
     @State private var text = ""
@@ -46,7 +47,13 @@ struct OpenPullRequestSheet: View {
 
     private func open() {
         guard let reference else { return }
-        ReviewNavigation.openPullRequest(reference, in: task, context: context)
+        if task.isReviewsSurface {
+            let root = ReviewQueueStore.shared.root(for: reference)
+            let opened = ReviewQueueOpening.open(reference, root: root, in: context)
+            if opened.task.id != task.id { openTaskTab?(opened.task.id, opened.tab.id) }
+        } else {
+            ReviewNavigation.openPullRequest(reference, in: task, context: context)
+        }
         dismiss()
     }
 }
