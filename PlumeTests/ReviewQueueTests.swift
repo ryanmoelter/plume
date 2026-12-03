@@ -67,8 +67,22 @@ struct ReviewQueueTests {
         #expect(ReviewQueue.Group.reviewed.title == "Reviewed by you")
     }
 
-    @Test func aReviewedOnlyQueueIsNotEmpty() {
-        #expect(!ReviewQueue.sectioned(requested: [], authored: [], teamOrDirect: [], reviewed: [pull(1)]).isEmpty)
+    @Test func aReviewedOnlyQueueIsNotEmptyButHasNothingToReview() {
+        let queue = ReviewQueue.sectioned(requested: [], authored: [], teamOrDirect: [], reviewed: [pull(1)])
+        #expect(!queue.isEmpty)
+        #expect(queue.hasNothingToReview)
+    }
+
+    @Test func anEmptyQueueHasNothingToReview() {
+        let queue = ReviewQueue.sectioned(requested: [], authored: [], teamOrDirect: [], reviewed: [])
+        #expect(queue.isEmpty)
+        #expect(queue.hasNothingToReview)
+    }
+
+    @Test func anyActionableRowIsSomethingToReview() {
+        #expect(!ReviewQueue.sectioned(requested: [pull(1)], authored: [], teamOrDirect: [], reviewed: [pull(2)]).hasNothingToReview)
+        #expect(!ReviewQueue.sectioned(requested: [], authored: [pull(1)], teamOrDirect: [], reviewed: []).hasNothingToReview)
+        #expect(!ReviewQueue.sectioned(requested: [], authored: [], teamOrDirect: [pull(1)], reviewed: []).hasNothingToReview)
     }
 
     @Test func aStackFoldsIntoItsBottomPullRequest() {
@@ -309,6 +323,18 @@ struct ReviewQueueTests {
         #expect(stack.stacked.map { PullRequestSummary($0.entry).checkRollup } == [.failure, CheckRollup.none])
         let approved = try #require(queue.authored.first { $0.pullRequest.reference.number == 121 })
         #expect(approved.pullRequest.entry.reviewDecision == .approved)
+    }
+
+    @Test func decodesTheReviewedOnlyFixture() throws {
+        let fixture = try #require(ReviewQueueFixture("reviewed-only"))
+        let answer = try #require(try ReviewQueueQuery.decode(
+            fixture.response(), repositories: [ReviewQueueFixture.repository.nameWithOwner]
+        ))
+        #expect(answer.failed.isEmpty)
+        let queue = answer.queue(searches: Array(answer.pulls.keys), previous: [:]).queue
+        #expect(numbers(queue.reviewed) == [[141]])
+        #expect(queue.hasNothingToReview)
+        #expect(!queue.isEmpty)
     }
 
     @Test func fixturePullRequestsOpenIntoAFakeScenario() {

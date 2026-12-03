@@ -90,6 +90,10 @@ struct ReviewQueueList: View, ThemedView {
     var body: some View {
         if let queue = store.queue, !queue.isEmpty {
             let groups = Self.groups(of: queue)
+            if queue.hasNothingToReview, store.failureMessage == nil {
+                message("Nothing to review.", id: AccessibilityID.homeReviewsEmptyState)
+                    .padding(.bottom, 8)
+            }
             let showsOwner = (settings.projectsConfiguration.reviewQueueOwnerPrefix ?? .auto)
                 .showsOwner(amongNamesWithOwner: store.repositories.map(\.nameWithOwner))
             ForEach(groups) { entry in

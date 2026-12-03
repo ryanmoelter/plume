@@ -20,6 +20,10 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
             case .reviewed: "Reviewed by you"
             }
         }
+
+        /// Whether its pull requests wait on the viewer, which a reviewed
+        /// one doesn't until it is requested again.
+        var isActionable: Bool { self != .reviewed }
     }
 
     struct PullRequest: Equatable, Sendable, Identifiable {
@@ -82,6 +86,9 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
     }
 
     var isEmpty: Bool { Group.allCases.allSatisfy { rows(in: $0).isEmpty } }
+
+    /// True when no actionable group has rows, whatever the reviewed group holds.
+    var hasNothingToReview: Bool { Group.allCases.filter(\.isActionable).allSatisfy { rows(in: $0).isEmpty } }
 
     /// `teamOrDirect` is every pull request requesting the viewer's review,
     /// directly or through a team. A pull request lands in the first group
