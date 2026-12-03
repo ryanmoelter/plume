@@ -61,6 +61,8 @@ struct ReviewQueueRowActions {
 /// The review queue's groups, or the message standing in for them.
 struct ReviewQueueList: View, ThemedView {
     let store: ReviewQueueStore
+    /// Highlights the row holding this pull request.
+    var openReference: PullRequestReference?
     let actions: ReviewQueueRowActions
     @Environment(\.theme) var theme
     @State private var settings = AppSettings.shared
@@ -92,7 +94,7 @@ struct ReviewQueueList: View, ThemedView {
                 .showsOwner(amongNamesWithOwner: store.repositories.map(\.nameWithOwner))
             ForEach(groups) { entry in
                 ReviewQueueGroupView(
-                    group: entry.group, rows: entry.rows, showsOwner: showsOwner, actions: actions,
+                    group: entry.group, rows: entry.rows, showsOwner: showsOwner, openReference: openReference, actions: actions,
                     route: { ReviewQueueRouting.choice(for: $0, root: store.root(for: $0.reference)) }
                 )
             }
@@ -138,6 +140,7 @@ private struct ReviewQueueGroupView: View, ThemedView {
     let group: ReviewQueue.Group
     let rows: [ReviewQueue.Row]
     let showsOwner: Bool
+    let openReference: PullRequestReference?
     let actions: ReviewQueueRowActions
     let route: (ReviewQueue.PullRequest) -> ReviewQueueRouting.Choice
     @Environment(\.theme) var theme
@@ -147,13 +150,14 @@ private struct ReviewQueueGroupView: View, ThemedView {
     @State private var isShown: Bool
 
     init(
-        group: ReviewQueue.Group, rows: [ReviewQueue.Row], showsOwner: Bool,
+        group: ReviewQueue.Group, rows: [ReviewQueue.Row], showsOwner: Bool, openReference: PullRequestReference?,
         actions: ReviewQueueRowActions, route: @escaping (ReviewQueue.PullRequest) -> ReviewQueueRouting.Choice
     ) {
         self.route = route
         self.group = group
         self.rows = rows
         self.showsOwner = showsOwner
+        self.openReference = openReference
         self.actions = actions
         let storage = AppStorage(wrappedValue: true, "homeReviews.\(group.rawValue).expanded")
         _storedExpansion = storage
@@ -177,6 +181,7 @@ private struct ReviewQueueGroupView: View, ThemedView {
                 ForEach(rows) { row in
                     ReviewQueueRow(
                         row: row, group: group, showsOwner: showsOwner, actions: actions,
+                        isOpen: row.contains(openReference),
                         openSymbol: ReviewQueueRouting.openSymbol(for: route(row.pullRequest))
                     )
                 }
@@ -207,6 +212,7 @@ struct ReviewQueueRow: View, ThemedView {
     let group: ReviewQueue.Group
     let showsOwner: Bool
     let actions: ReviewQueueRowActions
+    let isOpen: Bool
     let openSymbol: String
     @Environment(\.theme) var theme
     @Environment(\.openSettings) private var openSettings
@@ -262,16 +268,24 @@ struct ReviewQueueRow: View, ThemedView {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
+        .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu, isSelected: isOpen))
         .contextMenu { RowMenuItems(entries: menuEntries) }
         .help(pull.entry.url)
         .plumeID(
             AccessibilityID.homeReviewRow,
             label: label,
-            value: row.stacked.isEmpty ? group.rawValue : "\(group.rawValue), stack of \(row.stackSize)",
+            value: accessibilityValue,
             invoke: open
         )
         .overlay(alignment: .bottomTrailing) { actionsMenu }
+    }
+
+    private var accessibilityValue: String {
+        [
+            group.rawValue,
+            row.stacked.isEmpty ? nil : "stack of \(row.stackSize)",
+            isOpen ? "selected" : nil,
+        ].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func open() { actions.open(row) }

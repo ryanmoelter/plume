@@ -302,6 +302,48 @@ struct ReviewsSurfaceTests {
         #expect(surface.liveTabs.map(\.id) == [queue.id])
     }
 
+    @Test func nothingIsBesideAnUnsplitQueue() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let review = TaskStore.openReviewTab(for: .pullRequest(pull().reference), in: surface, context: context)
+        TaskStore.selectTab(review, in: surface)
+        #expect(!surface.isSplit)
+        #expect(TaskStore.reviewBesideQueue(in: surface) == nil)
+    }
+
+    @Test func theSecondPanesReviewIsBesideTheQueueWhicheverPaneIsFocused() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let queue = try #require(surface.tabs.first)
+        let pull = pull()
+        ReviewQueueOpening.open(pull, root: nil, in: context)
+        #expect(TaskStore.reviewBesideQueue(in: surface) == pull.reference)
+        TaskStore.selectTab(queue, in: surface)
+        #expect(TaskStore.reviewBesideQueue(in: surface) == pull.reference)
+    }
+
+    @Test func selectingAnotherReviewInTheSecondPaneMovesWhatIsBesideTheQueue() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let first = pull()
+        let second = pull()
+        let firstTab = ReviewQueueOpening.open(first, root: nil, in: context).tab
+        ReviewQueueOpening.open(second, root: nil, in: context)
+        #expect(TaskStore.reviewBesideQueue(in: surface) == second.reference)
+        TaskStore.selectTab(firstTab, in: surface)
+        #expect(TaskStore.reviewBesideQueue(in: surface) == first.reference)
+    }
+
+    @Test func aStackedRowContainsEveryPullRequestInItsStack() {
+        let bottom = pull()
+        let top = pull()
+        let row = ReviewQueue.Row(pullRequest: bottom, stacked: [top])
+        #expect(row.contains(bottom.reference))
+        #expect(row.contains(top.reference))
+        #expect(!row.contains(pull().reference))
+        #expect(!row.contains(nil))
+    }
+
     @Test func aRowFocusesAReviewTabDraggedIntoAnotherTask() throws {
         let context = try makeContext()
         let pull = pull()

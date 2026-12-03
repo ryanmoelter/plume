@@ -272,6 +272,17 @@ enum TaskStore {
     /// its existing tab if the surface has one, else a new tab. A split this
     /// creates takes every review out of the queue's pane and starts the
     /// queue at its narrowest.
+    /// The pull request whose review the second pane shows, if any.
+    static func reviewBesideQueue(in surface: WorkTask) -> PullRequestReference? {
+        let panes = surface.panes
+        let shown = surface.paneTabIDs(in: panes)
+        guard panes.count > 1, shown.count > 1,
+              let tab = panes[1].first(where: { $0.id == shown[1] }), tab.kind == .review,
+              case .pullRequest(let reference) = tab.reviewTarget
+        else { return nil }
+        return reference
+    }
+
     @discardableResult
     static func openReviewBesideQueue(_ target: ReviewTarget, in surface: WorkTask, context: ModelContext) -> TaskTab {
         let tab = surface.orderedLiveTabs.first { $0.kind == .review && $0.reviewTarget == target } ?? {

@@ -42,6 +42,7 @@ private struct ReviewQueueTabContent: View, ThemedView {
                 if store.hasRepositories {
                     ReviewQueueList(
                         store: store,
+                        openReference: task.isReviewsSurface ? TaskStore.reviewBesideQueue(in: task) : nil,
                         actions: ReviewQueueRowActions(open: openRow, openInPlume: { openInPlume($0.pullRequest) })
                     )
                 } else if !store.hasResolved {
