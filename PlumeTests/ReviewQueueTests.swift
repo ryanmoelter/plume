@@ -50,6 +50,25 @@ struct ReviewQueueTests {
         #expect(queue.team.isEmpty)
     }
 
+    @Test func theReviewedGroupClaimsLast() {
+        let queue = ReviewQueue.sectioned(
+            requested: [pull(1)],
+            authored: [pull(2)],
+            teamOrDirect: [pull(3)],
+            reviewed: [pull(1), pull(2), pull(3), pull(4)]
+        )
+        #expect(numbers(queue.requested) == [[1]])
+        #expect(numbers(queue.authored) == [[2]])
+        #expect(numbers(queue.team) == [[3]])
+        #expect(numbers(queue.reviewed) == [[4]])
+        #expect(ReviewQueue.Group.allCases.last == .reviewed)
+        #expect(ReviewQueue.Group.reviewed.title == "Reviewed by you")
+    }
+
+    @Test func aReviewedOnlyQueueIsNotEmpty() {
+        #expect(!ReviewQueue.sectioned(requested: [], authored: [], teamOrDirect: [], reviewed: [pull(1)]).isEmpty)
+    }
+
     @Test func aStackFoldsIntoItsBottomPullRequest() {
         let rows = ReviewQueue.stacked([
             pull(3, head: "c", base: "b"),
@@ -136,10 +155,14 @@ struct ReviewQueueTests {
             "is:pr is:open archived:false author:@me repo:o/b",
             "is:pr is:open archived:false review-requested:@me repo:o/a",
             "is:pr is:open archived:false review-requested:@me repo:o/b",
+            "is:pr is:open archived:false reviewed-by:@me repo:o/a",
+            "is:pr is:open archived:false reviewed-by:@me repo:o/b",
         ])
         #expect(request.query.contains("requested0: search(query: $search0, type: ISSUE, first: 50)"))
         #expect(request.query.contains("requested1: search(query: $search1,"))
         #expect(request.query.contains("team1: search(query: $search5,"))
+        #expect(request.query.contains("reviewed0: search(query: $search6,"))
+        #expect(request.query.contains("reviewed1: search(query: $search7,"))
         #expect(request.query.contains("reviewDecision"))
         #expect(request.query.contains("headRefName baseRefName isCrossRepository"))
         #expect(request.query.contains("defaultBranchRef { name }"))
@@ -160,7 +183,7 @@ struct ReviewQueueTests {
             let json = """
                 {"data":{"requested0":{"nodes":[{"number":1,"title":"T","url":"https://github.com/o/r/pull/1",\
                 "state":"OPEN","isDraft":false,"updatedAt":null,"repository":{"nameWithOwner":"o/r"},"commits":\(commits)}]},\
-                "authored0":{"nodes":[]},"team0":{"nodes":[]}}}
+                "authored0":{"nodes":[]},"team0":{"nodes":[]},"reviewed0":{"nodes":[]}}}
                 """
             let answer = try #require(try ReviewQueueQuery.decode(Data(json.utf8), repositories: ["o/r"]))
             let pull = try #require(answer.pulls[ReviewQueueSearch(group: .requested, repository: "o/r")]?.first)
@@ -178,7 +201,7 @@ struct ReviewQueueTests {
         let json = """
             {"data":{"requested0":{"nodes":[{"number":1,"title":"T","url":"https://github.com/Org/MyApp/pull/1",\
             "state":"OPEN","isDraft":false,"updatedAt":null,"repository":{"nameWithOwner":"Org/MyApp"}}]},\
-            "authored0":{"nodes":[]},"team0":{"nodes":[]}}}
+            "authored0":{"nodes":[]},"team0":{"nodes":[]},"reviewed0":{"nodes":[]}}}
             """
         let answer = try #require(try ReviewQueueQuery.decode(Data(json.utf8), repositories: ["org/myapp"]))
         let pull = try #require(answer.pulls[ReviewQueueSearch(group: .requested, repository: "org/myapp")]?.first)
@@ -190,7 +213,7 @@ struct ReviewQueueTests {
         let node = #"{"number":7,"title":"T","url":"https://github.com/o/a/pull/7","state":"OPEN","isDraft":false,"updatedAt":null,"repository":{"nameWithOwner":"o/a"},"headRefName":"h","baseRefName":"main"}"#
         let json = """
             {"data":{"requested0":{"nodes":[\(node)]},"requested1":null,"authored0":{"nodes":[]},"authored1":null,\
-            "team0":{"nodes":[]},"team1":null},\
+            "team0":{"nodes":[]},"team1":null,"reviewed0":{"nodes":[]},"reviewed1":null},\
             "errors":[{"message":"The listed users and repositories cannot be searched"}]}
             """
         let answer = try #require(try ReviewQueueQuery.decode(Data(json.utf8), repositories: ["o/a", "o/gone"]))
@@ -222,6 +245,43 @@ struct ReviewQueueTests {
         #expect(Set(numbers(fallback.team)) == [[2], [3]])
     }
 
+    @Test func decodesTheReviewedSearch() throws {
+        let json = """
+            {"data":{"requested0":{"nodes":[]},"authored0":{"nodes":[]},"team0":{"nodes":[]},\
+            "reviewed0":{"nodes":[{"number":4,"title":"T","url":"https://github.com/o/r/pull/4",\
+            "state":"OPEN","isDraft":false,"updatedAt":null,"repository":{"nameWithOwner":"o/r"}}]}}}
+            """
+        let answer = try #require(try ReviewQueueQuery.decode(Data(json.utf8), repositories: ["o/r"]))
+        #expect(answer.failed.isEmpty)
+        let reviewed = ReviewQueueSearch(group: .reviewed, repository: "o/r")
+        #expect(answer.pulls[reviewed]?.map(\.reference.number) == [4])
+        let queue = answer.queue(searches: ReviewQueueQuery.searches(repositories: ["o/r"]), previous: [:]).queue
+        #expect(numbers(queue.reviewed) == [[4]])
+    }
+
+    @Test func aFailedReviewedSearchKeepsItsPreviousPullRequests() {
+        let reviewed = ReviewQueueSearch(group: .reviewed, repository: "o/r")
+        let requested = ReviewQueueSearch(group: .requested, repository: "o/r")
+        let answer = ReviewQueueAnswer(pulls: [requested: [pull(1)]], failed: [reviewed])
+        let (queue, pulls) = answer.queue(searches: [requested, reviewed], previous: [reviewed: [pull(1), pull(9)]])
+        #expect(numbers(queue.requested) == [[1]])
+        #expect(numbers(queue.reviewed) == [[9]])
+        #expect(pulls[reviewed]?.map(\.reference.number) == [1, 9])
+        #expect(answer.queue(searches: [requested, reviewed], previous: [:]).queue.reviewed.isEmpty)
+    }
+
+    @Test func aFailedRequestedSearchWithNothingToFallBackOnHidesItsReviewedResults() {
+        let requested = ReviewQueueSearch(group: .requested, repository: "o/r")
+        let reviewed = ReviewQueueSearch(group: .reviewed, repository: "o/r")
+        let otherReviewed = ReviewQueueSearch(group: .reviewed, repository: "o/q")
+        let answer = ReviewQueueAnswer(pulls: [reviewed: [pull(1), pull(2)], otherReviewed: [pull(3, repo: "q")]], failed: [requested])
+        let searches = [requested, reviewed, otherReviewed]
+        #expect(numbers(answer.queue(searches: searches, previous: [:]).queue.reviewed) == [[3]])
+        let fallback = answer.queue(searches: searches, previous: [requested: [pull(1)]]).queue
+        #expect(numbers(fallback.requested) == [[1]])
+        #expect(Set(numbers(fallback.reviewed)) == [[2], [3]])
+    }
+
     @Test func onlyGitHubDotComOriginsAreQueued() {
         #expect(ReviewQueueStore.isGitHubDotCom(originURL: "git@github.com:o/r.git"))
         #expect(ReviewQueueStore.isGitHubDotCom(originURL: "https://github.com/o/r"))
@@ -241,6 +301,7 @@ struct ReviewQueueTests {
         #expect(Set(numbers(queue.requested)) == [[101], [111, 112, 113]])
         #expect(Set(numbers(queue.authored)) == [[121], [122]])
         #expect(numbers(queue.team) == [[131]])
+        #expect(numbers(queue.reviewed) == [[141]])
         let stack = try #require(queue.requested.first { $0.pullRequest.reference.number == 111 })
         #expect(stack.pullRequest.reference == PullRequestReference(owner: "plume-fixtures", repo: "app", number: 111))
         #expect(stack.pullRequest.author == "bob")
@@ -282,7 +343,8 @@ struct ReviewQueueStoreTests {
         var searches: [String] = []
         for (index, _) in repositories.enumerated() {
             let nodes = index == 0 ? requested.map(node).joined(separator: ",") : ""
-            searches += [#""requested\#(index)":{"nodes":[\#(nodes)]}"#, #""authored\#(index)":{"nodes":[]}"#, #""team\#(index)":{"nodes":[]}"#]
+            searches += [#""requested\#(index)":{"nodes":[\#(nodes)]}"#]
+            searches += [ReviewQueue.Group.authored, .team, .reviewed].map { #""\#($0.rawValue)\#(index)":{"nodes":[]}"# }
         }
         return Data(#"{"data":{\#(searches.joined(separator: ","))}}"#.utf8)
     }
@@ -391,7 +453,7 @@ struct ReviewQueueStoreTests {
         let store = ReviewQueueStore(
             run: { _ in
                 guard refuses.withLock({ $0 }) else { return Self.response(requested: [1]) }
-                let json = #"{"data":{"requested0":null,"authored0":{"nodes":[]},"team0":{"nodes":[]}},"errors":[{"message":"refused"}]}"#
+                let json = #"{"data":{"requested0":null,"authored0":{"nodes":[]},"team0":{"nodes":[]},"reviewed0":{"nodes":[]}},"errors":[{"message":"refused"}]}"#
                 throw ForgeError(message: "gh: refused", output: Data(json.utf8))
             },
             resolve: { _, _ in [Self.repository] },
@@ -413,7 +475,7 @@ struct ReviewQueueStoreTests {
         let store = ReviewQueueStore(
             run: { _ in
                 calls.withLock { $0 += 1 }
-                let json = #"{"data":{"requested0":null,"authored0":null,"team0":null},"errors":[{"message":"refused"}]}"#
+                let json = #"{"data":{"requested0":null,"authored0":null,"team0":null,"reviewed0":null},"errors":[{"message":"refused"}]}"#
                 throw ForgeError(message: "gh: refused", output: Data(json.utf8))
             },
             resolve: { _, _ in [Self.repository] },
@@ -460,7 +522,7 @@ struct ReviewQueueStoreTests {
     @Test func aRefusedSearchWithNoPreviousRowsIsNotEmpty() async {
         let store = ReviewQueueStore(
             run: { _ in
-                let json = #"{"data":{"requested0":null,"authored0":{"nodes":[]},"team0":{"nodes":[]}}}"#
+                let json = #"{"data":{"requested0":null,"authored0":{"nodes":[]},"team0":{"nodes":[]},"reviewed0":{"nodes":[]}}}"#
                 throw ForgeError(message: "gh: refused", output: Data(json.utf8))
             },
             resolve: { _, _ in [Self.repository] }
@@ -513,7 +575,7 @@ struct ReviewQueueStoreTests {
         await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
         repositories.withLock { $0.append(.init(root: "/q", nameWithOwner: "o/q")) }
         await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
-        #expect(asked.withLock { $0.map(\.count) } == [3, 6])
+        #expect(asked.withLock { $0.map(\.count) } == [4, 8])
         #expect(store.root(for: PullRequestReference(owner: "O", repo: "Q", number: 1)) == "/q")
     }
 
@@ -525,8 +587,8 @@ struct ReviewQueueStoreTests {
             run: { arguments in
                 let count = arguments.filter { $0.hasPrefix("search") }.count
                 asked.withLock { $0.append(count) }
-                if count == 3 { await gate.wait() }
-                return Self.response(repositories: count == 3 ? ["o/r"] : ["o/r", "o/q"])
+                if count == 4 { await gate.wait() }
+                return Self.response(repositories: count == 4 ? ["o/r"] : ["o/r", "o/q"])
             },
             resolve: { _, _ in repositories.withLock { $0 } }
         )
@@ -535,7 +597,7 @@ struct ReviewQueueStoreTests {
         repositories.withLock { $0.append(.init(root: "/q", nameWithOwner: "o/q")) }
         await store.track(repoPaths: [], configuration: ProjectsConfiguration())
         await fetching(store, count: 2) { await gate.open() }
-        #expect(asked.withLock { $0 } == [3, 6])
+        #expect(asked.withLock { $0 } == [4, 8])
     }
 }
 

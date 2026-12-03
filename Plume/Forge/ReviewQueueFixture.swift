@@ -48,13 +48,13 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
 
     private static let scenarios = [
         101: "theirs", 111: "read-only", 112: "checks-failing", 113: "minimal",
-        121: "rich", 122: "draft", 131: "conflicts",
+        121: "rich", 122: "draft", 131: "conflicts", 141: "theirs",
     ]
 
     func response() throws -> Data {
         switch self {
         case .sample: Data(Self.sampleResponse.utf8)
-        case .empty: Data(#"{"data":{"requested0":{"nodes":[]},"authored0":{"nodes":[]},"team0":{"nodes":[]}}}"#.utf8)
+        case .empty: Data(#"{"data":{"requested0":{"nodes":[]},"authored0":{"nodes":[]},"team0":{"nodes":[]},"reviewed0":{"nodes":[]}}}"#.utf8)
         case .failure: throw ForgeError(message: "HTTP 502: Bad Gateway (fixture)")
         case .file(let path): try Data(contentsOf: URL(fileURLWithPath: path))
         }
@@ -96,8 +96,10 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
 
     /// Two direct requests, one a stack of three; two of the viewer's own;
     /// one requested of a team, beside a direct request the team search
-    /// also returns. Each opens into the scenario `scenarios` names. #131's
-    /// title truncates at any row width, ahead of its two trailing glyphs.
+    /// also returns; one the viewer reviewed, beside a direct request
+    /// re-requested after the viewer's review. Each opens into the scenario
+    /// `scenarios` names. #131's title truncates at any row width, ahead of
+    /// its two trailing glyphs.
     static let sampleResponse: String = {
         let requested = [
             node(101, "Add the review queue to Home", author: "alice", head: "alice/review-queue"),
@@ -117,8 +119,12 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
             ),
             requested[0],
         ]
+        let reviewed = [
+            node(141, "Cache avatar fetches per session", author: "dave", head: "dave/avatar-cache", decision: "APPROVED"),
+            requested[0],
+        ]
         func search(_ nodes: [String]) -> String { #"{"nodes":["# + nodes.joined(separator: ",") + "]}" }
-        return #"{"data":{"requested0":\#(search(requested)),"authored0":\#(search(authored)),"team0":\#(search(team))}}"#
+        return #"{"data":{"requested0":\#(search(requested)),"authored0":\#(search(authored)),"team0":\#(search(team)),"reviewed0":\#(search(reviewed))}}"#
     }()
 }
 #endif
