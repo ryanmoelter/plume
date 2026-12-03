@@ -125,6 +125,9 @@ final class TaskTab {
     /// JSON for the sessions this tab's agent proposed, read through
     /// `ChildSessionProposalStore`. Empty when it has proposed none.
     var childProposalsJSON: String = ""
+    /// A child session's replies that reached its parent, read through
+    /// `RepliesSentToParent`.
+    var repliesSentToParentRaw: String = ""
 
     init(kind: TabKind, orderIndex: Int, task: WorkTask? = nil) {
         self.id = UUID()
@@ -155,6 +158,12 @@ final class TaskTab {
     var kind: TabKind {
         get { TabKind(rawValue: kindRaw) ?? .agent }
         set { kindRaw = newValue.rawValue }
+    }
+
+    /// The Reviews surface's queue tab, which stays first in its pane-0 strip
+    /// and is never closed, dragged or moved. `TaskStore` enforces it.
+    var isPinned: Bool {
+        kind == .reviewQueue && task?.isReviewsSurface == true
     }
 
     var lastStatus: TaskStatus {
@@ -308,6 +317,7 @@ final class TaskTab {
         case .vm: return vmSlot == 0 ? "VM" : VMPaths.key(vmSlot)
         case .review:
             return reviewTarget.pullRequest.map { "#\($0.number)" } ?? "Review"
+        case .reviewQueue: return "Reviews"
         }
     }
 }

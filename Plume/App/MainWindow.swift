@@ -49,11 +49,13 @@ struct MainWindow: View {
                 ContentUnavailableView(
                     "No Task Selected",
                     systemImage: "sidebar.left",
-                    description: Text("Select a task, or press ⌘N to create one.")
+                    description: Text(AppSettings.shared.shortcutBindings[.newTask].map { "Select a task, or press \($0.displayName) to start one." }
+                        ?? "Select a task, or click + to start one.")
                 )
                 .themeTint(colorScheme: colorScheme)
             }
         }
+        .environment(\.openTaskTab) { open(taskID: $0, tabID: $1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
             columnWidths.window = newWidth
         }
@@ -101,6 +103,9 @@ struct MainWindow: View {
         .modifier(liveAgentRemovalDialog)
         .onChange(of: tasks.map(\.id)) { _, ids in
             if let id = selection?.taskID, !ids.contains(id) { selection = .home }
+        }
+        .onChange(of: AppSettings.shared.labsReviewEnabled) { _, isEnabled in
+            if let selection, selection.available(reviewsEnabled: isEnabled) != selection { choose(.home) }
         }
         .onChange(of: selection) { old, new in
             for id in [old?.taskID, new?.taskID].compactMap({ $0 }) {
@@ -176,8 +181,10 @@ struct MainWindow: View {
     /// Home row click. A task or tab deleted since then doesn't match, and
     /// the click does nothing.
     private func open(taskID: UUID, tabID: UUID) {
-        guard let task = tasks.first(where: { $0.id == taskID }) else { return }
-        choose(.task(task.id))
+        guard let task = liveTask(id: taskID) else { return }
+        // Selecting the tab would mark it seen while nothing shows it.
+        if task.isReviewsSurface, !AppSettings.shared.labsReviewEnabled { return }
+        choose(task.isReviewsSurface ? .reviews : .task(task.id))
         guard let tab = task.orderedTabs.first(where: { $0.id == tabID }) else { return }
         TaskStore.selectTab(tab, in: task)
         BellStore.shared.markSeen(tabID: tab.id)
@@ -192,8 +199,19 @@ struct MainWindow: View {
     }
 
     private var selectedTask: WorkTask? {
-        guard let taskID = selection?.taskID else { return nil }
-        return tasks.first { $0.id == taskID }
+        switch selection {
+        case .task(let taskID): tasks.first { $0.id == taskID }
+        case .reviews: tasks.first(where: \.isReviewsSurface) ?? TaskStore.existingReviewsSurface(in: context)
+        case .home, nil: nil
+        }
+    }
+
+    /// The `@Query` lags a task inserted this turn, such as the Reviews
+    /// surface a row's first click creates.
+    private func liveTask(id: UUID) -> WorkTask? {
+        if let task = tasks.first(where: { $0.id == id }) { return task }
+        let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.id == id })
+        return ((try? context.fetch(descriptor)) ?? []).first { !$0.isArchived }
     }
 
     private var selectedTaskID: Binding<UUID?> {
@@ -201,6 +219,31 @@ struct MainWindow: View {
             get: { selection?.taskID },
             set: { selection = $0.map(SidebarSelection.task) }
         )
+    }
+
+    /// The selected task when it stands for work, which a new task can
+    /// start from. The Reviews surface's folders are only its reviews'.
+    private var selectedWorkTask: WorkTask? {
+        selectedTask.flatMap { $0.isSurface ? nil : $0 }
+    }
+
+    fileprivate func newAgentTask() {
+        HomeComposerTab.shared.compose(from: selectedWorkTask)
+        choose(.home)
+    }
+
+    fileprivate func newTerminalTask() {
+        let group = selectedWorkTask?.group
+        let siblings = TaskStore.listed(tasks).filter { $0.group?.id == group?.id }
+        let task = TaskStore.createTask(
+            in: context,
+            group: group,
+            siblings: siblings,
+            defaultsToRecentFolder: true,
+            inheritingFrom: selectedWorkTask,
+            firstTab: .terminal
+        )
+        choose(.task(task.id))
     }
 
     /// Broken out of `body` because the full `SidebarView(...)` initializer
@@ -211,7 +254,9 @@ struct MainWindow: View {
             archiveShown: $archiveShown,
             showsAgentProviders: showsAgentProviders,
             requestArchive: { requestRemoval(of: $0, verb: .archive) },
-            requestDelete: { requestRemoval(of: $0, verb: .delete) }
+            requestDelete: { requestRemoval(of: $0, verb: .delete) },
+            newAgentTask: newAgentTask,
+            newTerminalTask: newTerminalTask
         )
         .modifier(SidebarColumnWidth(task: selectedTask, widths: columnWidths))
         .plumeControlsHidden(columnVisibility == .detailOnly)
@@ -258,39 +303,41 @@ struct MainWindow: View {
                 .focusedSceneValue(\.selectAdjacentTask) { offset in
                     let destination = SidebarKeyboardNavigation.destination(
                         from: window.selection,
-                        in: SidebarKeyboardNavigation.entries(taskIDs: window.navigableTasks.map(\.id)),
+                        in: SidebarKeyboardNavigation.entries(
+                            taskIDs: window.navigableTasks.map(\.id),
+                            showsReviews: AppSettings.shared.labsReviewEnabled
+                        ),
                         offset: offset
                     )
                     if let destination { window.choose(destination) }
                 }
-                .focusedSceneValue(\.newTaskAction) {
-                    let group = window.selectedTask?.group
-                    let siblings = window.tasks.filter { $0.group?.id == group?.id }
-                    let task = TaskStore.createTask(
-                        in: window.context,
-                        group: group,
-                        siblings: siblings,
-                        defaultsToRecentFolder: true,
-                        inheritingFrom: window.selectedTask
-                    )
-                    window.choose(.task(task.id))
-                }
+                .focusedSceneValue(\.newTaskAction, window.newAgentTask)
+                .plumeMenuItem(AccessibilityID.newTaskInvoke, label: "new task", invoke: window.newAgentTask)
+                .focusedSceneValue(\.newTerminalTaskAction, window.newTerminalTask)
+                .plumeMenuItem(AccessibilityID.newTerminalTaskInvoke, label: "new terminal task", invoke: window.newTerminalTask)
                 .focusedSceneValue(\.taskCommands, window.selectedTask.map { task in
                     TaskCommands(
-                        addTab: { kind in TaskStore.addTab(to: task, kind: kind, in: window.context) },
+                        addTab: task.isSurface ? nil : { kind in
+                            TaskStore.addTab(to: task, kind: kind, in: window.context)
+                        },
                         selectTab: { index in TaskStore.selectTab(atIndex: index, in: task) },
                         cycleTab: { offset in TaskStore.cycleTab(by: offset, in: task) },
                         closeSelectedTab: {
-                            if KeyboardRemoval.deletesTaskOnClose(tabCount: task.tabs.count) {
+                            if !task.isSurface, KeyboardRemoval.deletesTaskOnClose(tabCount: task.tabs.count) {
                                 window.requestRemoval(of: task, verb: .delete)
                                 return true
                             }
                             guard let tab = task.orderedTabs.first(where: { $0.id == task.selectedTabID })
                             else { return false }
+                            // Handled, so ⌘W never falls through to closing the window.
+                            guard !tab.isPinned else {
+                                NSSound.beep()
+                                return true
+                            }
                             TaskStore.closeTab(tab, in: window.context)
                             return true
                         },
-                        archiveSelectedTask: {
+                        archiveSelectedTask: task.isSurface ? nil : {
                             window.requestRemoval(of: task, verb: .archive)
                         },
                         startFreshSelectedTab: window.tabWithResumableSession(in: task).map { tab in
@@ -332,8 +379,9 @@ struct MainWindow: View {
     /// `SidebarView.navigableTasks` so ⌘] / ⌘[ walk the same order as the
     /// arrow keys do inside the sidebar, and Home lists them in that order.
     private var navigableTasks: [WorkTask] {
-        groups.flatMap { group in tasks.filter { $0.group?.id == group.id } }
-            + tasks.filter { $0.group == nil }
+        let listed = TaskStore.listed(tasks)
+        return groups.flatMap { group in listed.filter { $0.group?.id == group.id } }
+            + listed.filter { $0.group == nil }
     }
 
     /// Launch opens Home, the overview of every task, rather than the middle
@@ -347,8 +395,13 @@ struct MainWindow: View {
     /// A selection the user or a route chose, which Home's composer starts
     /// from. Writing `selection` directly leaves the remembered task alone.
     private func choose(_ newSelection: SidebarSelection?) {
-        selection = newSelection
-        LastOpenTask.shared.record(newSelection)
+        let surfaceID = newSelection?.taskID.flatMap { _ in TaskStore.existingReviewsSurface(in: context)?.id }
+        let available = newSelection?
+            .normalized(reviewsSurfaceID: surfaceID)
+            .available(reviewsEnabled: AppSettings.shared.labsReviewEnabled)
+        if available == .reviews { TaskStore.reviewsSurface(in: context) }
+        selection = available
+        LastOpenTask.shared.record(available)
     }
 
     /// Entry point for both the sidebar's context menu and ⌘⌃A. A task with an
@@ -357,6 +410,7 @@ struct MainWindow: View {
     /// once that risk (if any) is cleared, since removing the worktree is a
     /// second, separate risk.
     private func requestRemoval(of task: WorkTask, verb: WorktreeRemovalVerb) {
+        guard !task.isSurface else { return NSSound.beep() }
         guard !TaskRemovalSafety.hasActiveAgent(task) else {
             pendingLiveAgentRemoval = .init(task: task, verb: verb)
             return

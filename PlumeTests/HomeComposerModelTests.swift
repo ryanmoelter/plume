@@ -10,6 +10,7 @@ struct HomeComposerModelTests {
     /// Stands in for `git`: what each folder resolves to right now.
     private final class Disk: @unchecked Sendable {
         var projects: [String: HomeProject] = [:]
+        var worktrees: [GitWorktree] = []
 
         func resolve(_ paths: [String]) -> [String: HomeProject?] {
             Dictionary(uniqueKeysWithValues: paths.map { ($0, projects[$0]) })
@@ -19,7 +20,11 @@ struct HomeComposerModelTests {
     private let disk = Disk()
 
     private func model() -> HomeComposerModel {
-        HomeComposerModel(resolve: { [disk] in disk.resolve($0) }, configuredFolders: { [] })
+        HomeComposerModel(
+            resolve: { [disk] in disk.resolve($0) },
+            configuredFolders: { [] },
+            listWorktrees: { [disk] _ in (disk.worktrees, "main") }
+        )
     }
 
     private func inputs(paths: [String]) -> HomeComposerInputs {
@@ -148,5 +153,119 @@ struct HomeComposerModelTests {
         disk.projects["/docs/notes"] = nil
         await model.refresh(inputs, recentTaskID: nil)
         #expect(model.catalog.projects.map(\.path) == ["/repos/plume"])
+    }
+
+    @Test func aPrefillPicksTheTasksProjectOverTheRecentOne() async {
+        disk.projects["/repos/plume"] = HomeProject(path: "/repos/plume", isRepository: true)
+        disk.projects["/docs/notes"] = HomeProject(path: "/docs/notes", isRepository: false)
+        let groupA = HomeDestinationCatalog.GroupOption(id: UUID(), name: "A", tintRaw: nil, iconName: nil)
+        let groupB = HomeDestinationCatalog.GroupOption(id: UUID(), name: "B", tintRaw: nil, iconName: nil)
+        let plume = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: groupA.id, path: "/repos/plume", workspaceKindRaw: "", createdAt: Date()
+        )
+        let notes = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: groupB.id, path: "/docs/notes", workspaceKindRaw: "", createdAt: Date()
+        )
+        let model = model()
+        model.prefill(fromTaskID: plume.id, directory: nil)
+        await model.refresh(
+            HomeComposerInputs(groups: [groupA, groupB], tasks: [plume, notes]), recentTaskID: notes.id
+        )
+        #expect(model.destination.groupID == groupA.id)
+        #expect(model.destination.projectPath == "/repos/plume")
+    }
+
+    private static let fixDirectory = "/repos/plume/.plume/worktrees/fix"
+    private static let fix = HomeWorkspaceChoice.worktree(path: fixDirectory, branch: "ryanm/fix")
+
+    private func prefilledModel() -> (HomeComposerModel, HomeComposerInputs, UUID) {
+        disk.projects["/repos/plume"] = HomeProject(path: "/repos/plume", isRepository: true)
+        disk.worktrees = [
+            GitWorktree(path: "/repos/plume", branch: "main", isMain: true),
+            GitWorktree(path: Self.fixDirectory, branch: "ryanm/fix", isMain: false),
+        ]
+        let task = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: nil, path: "/repos/plume", workspaceKindRaw: "", createdAt: Date()
+        )
+        return (model(), HomeComposerInputs(groups: [], tasks: [task]), task.id)
+    }
+
+    @Test func aPrefillAfterTheListingLoadedSelectsTheWorktree() async {
+        let (model, inputs, taskID) = prefilledModel()
+        await model.refresh(inputs, recentTaskID: nil)
+        await model.loadWorktrees()
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        await model.refresh(inputs, recentTaskID: nil)
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == Self.fix)
+    }
+
+    @Test func aPrefillBeforeTheListingLoadsSelectsTheWorktree() async {
+        let (model, inputs, taskID) = prefilledModel()
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        await model.refresh(inputs, recentTaskID: nil)
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == Self.fix)
+    }
+
+    @Test func aPrefillDropsTheCachedListingSoTheFreshOneApplies() async {
+        let (model, inputs, taskID) = prefilledModel()
+        let allWorktrees = disk.worktrees
+        disk.worktrees = [allWorktrees[0]]
+        await model.refresh(inputs, recentTaskID: nil)
+        await model.loadWorktrees()
+
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        await model.refresh(inputs, recentTaskID: nil)
+        disk.worktrees = allWorktrees
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == Self.fix)
+    }
+
+    @Test func choosingAWorkspaceBeforeTheListingLoadsBeatsThePrefill() async {
+        let (model, inputs, taskID) = prefilledModel()
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        await model.refresh(inputs, recentTaskID: nil)
+        model.chooseWorkspace(.newWorktree)
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == .newWorktree)
+    }
+
+    /// A superseded refresh can't be simulated through the `resolve` seam, so
+    /// this checks the prefill waits for a publishing refresh.
+    @Test func aPrefillWaitsForARefreshThatPublishes() async {
+        let (model, inputs, taskID) = prefilledModel()
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        let refresh = Task { await model.refresh(inputs, recentTaskID: nil) }
+        refresh.cancel()
+        await refresh.value
+        await model.refresh(inputs, recentTaskID: nil)
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == Self.fix)
+    }
+
+    @Test func discardingAPrefillRestoresTheRecentTaskDefaults() async {
+        disk.projects["/repos/plume"] = HomeProject(path: "/repos/plume", isRepository: true)
+        disk.projects["/docs/notes"] = HomeProject(path: "/docs/notes", isRepository: false)
+        let plume = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: nil, path: "/repos/plume", workspaceKindRaw: "", createdAt: Date()
+        )
+        let notes = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: nil, path: "/docs/notes", workspaceKindRaw: "", createdAt: Date()
+        )
+        let model = model()
+        model.prefill(fromTaskID: plume.id, directory: nil)
+        model.discardPrefill()
+        await model.refresh(HomeComposerInputs(groups: [], tasks: [plume, notes]), recentTaskID: notes.id)
+        #expect(model.destination.projectPath == "/docs/notes")
+    }
+
+    @Test func choosingAProjectDropsThePrefilledDirectory() async {
+        let (model, inputs, taskID) = prefilledModel()
+        model.prefill(fromTaskID: taskID, directory: Self.fixDirectory)
+        await model.refresh(inputs, recentTaskID: nil)
+        model.chooseProject("/repos/plume")
+        await model.loadWorktrees()
+        #expect(model.destination.workspace == .projectFolder)
     }
 }

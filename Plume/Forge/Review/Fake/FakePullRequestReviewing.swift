@@ -304,7 +304,8 @@ final class FakePullRequestReviewing: PullRequestReviewing {
 }
 
 /// Where the fake GitHub backend plugs into the app: the registry asks it
-/// first, and it builds the scenario `PLUME_PR_FIXTURE` names.
+/// first, and it builds the scenario `PLUME_PR_FIXTURE` names, or for a
+/// review queue fixture's pull request the one `ReviewQueueFixture` names.
 @MainActor
 enum FakeGitHub {
     static let scenarioKey = "PLUME_PR_FIXTURE"
@@ -317,7 +318,9 @@ enum FakeGitHub {
     /// lack of one, is registered with `PullRequestCheckout` before the
     /// detail loads, so Files never looks at a real folder.
     static func makeReviewing(reference: PullRequestReference, environment: [String: String]) -> FakePullRequestReviewing? {
-        guard let name = environment[scenarioKey] else { return nil }
+        guard let name = environment[scenarioKey]
+            ?? ReviewQueueFixture.scenarioName(for: reference, environment: environment)
+        else { return nil }
         let known = FakeGitHubScenario.all.map(\.name).joined(separator: ", ")
         let scenario = FakeGitHubScenario.named(name)
             ?? FakeGitHubScenario(name: name, load: .fails("No fake scenario named \"\(name)\". Try one of: \(known).")) { _ in }

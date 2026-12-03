@@ -63,6 +63,7 @@ nonisolated struct ControlServerRequest: Decodable {
         case "child-session.offer.answer": command = .answerChildSessionOffer(try ChildSessionOfferAnswerParams(from: decoder))
         case "child-session.close": command = .closeChildSession(try ChildSessionCloseParams(from: decoder))
         case "child-session.message": command = .messageChildSession(try ChildSessionMessageParams(from: decoder))
+        case "child-session.take-held": command = .takeHeldChildSessionNotes(try ChildSessionProposalsParams(from: decoder))
         case "injectUsage": command = .injectUsage(try InjectUsageParams(from: decoder))
         case "scrollTo": command = .scrollTo(try ScrollToParams(from: decoder))
         case "sidebar.width": command = .sidebarWidth(try SidebarWidthParams(from: decoder))
@@ -122,6 +123,7 @@ nonisolated enum ControlCommand {
     case answerChildSessionOffer(ChildSessionOfferAnswerParams)
     case closeChildSession(ChildSessionCloseParams)
     case messageChildSession(ChildSessionMessageParams)
+    case takeHeldChildSessionNotes(ChildSessionProposalsParams)
     case injectUsage(InjectUsageParams)
     case scrollTo(ScrollToParams)
     case sidebarWidth(SidebarWidthParams)
@@ -448,10 +450,23 @@ nonisolated struct TaskDescription: Codable, Equatable {
     /// Whether the focused tab has a transcript, so a switch to it waits for
     /// chat rows rather than ending with its first turn.
     var expectsRows: Bool
+    /// Pane by pane, in strip order, so a driver can name a tab for
+    /// `drag text=plume-tab:<id>` or `tab.move`.
+    var tabs: [TabDescription] = []
+}
+
+nonisolated struct TabDescription: Codable, Equatable {
+    var id: String
+    var title: String
+    var kind: String
+    var paneIndex: Int
 }
 
 nonisolated struct TaskListResult: Codable, Equatable {
     var tasks: [TaskDescription]
+    /// The hidden task behind the sidebar's Reviews row, which `tasks`
+    /// leaves out. Nil until something first opens it.
+    var reviewsSurface: TaskDescription?
 }
 
 /// Resolves a `selectTask` query against the window's tasks.

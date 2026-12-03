@@ -6,7 +6,7 @@ struct SidebarView: View {
     @Environment(\.modelContext) private var context
     @Binding var selection: SidebarSelection?
 
-    @Query(filter: #Predicate<WorkTask> { !$0.isArchived }, sort: \WorkTask.orderIndex)
+    @Query(filter: WorkTask.listedPredicate, sort: \WorkTask.orderIndex)
     private var tasks: [WorkTask]
     @Query(sort: \TaskGroup.orderIndex)
     private var groups: [TaskGroup]
@@ -18,6 +18,8 @@ struct SidebarView: View {
     /// asks it to run one.
     let requestArchive: (WorkTask) -> Void
     let requestDelete: (WorkTask) -> Void
+    let newAgentTask: () -> Void
+    let newTerminalTask: () -> Void
 
     /// The group just created, whose popover opens with its name selected.
     @State private var newGroupID: UUID?
@@ -36,11 +38,6 @@ struct SidebarView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
-                            .sidebarRow(isSelected: selection == .home)
-                            .onTapGesture(perform: selectHome)
-                            .id(SidebarSelection.home)
-
                         ForEach(groups) { group in
                             groupHeader(group)
                                 .padding(.top, SidebarMetrics.headerTopSpacing)
@@ -57,11 +54,11 @@ struct SidebarView: View {
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
+                // Bars rather than insets, so the tasks scrolling under them
+                // get the scroll edge effect.
+                .safeAreaBar(edge: .top) { pinnedRows }
+                .safeAreaBar(edge: .bottom) { SidebarFooter(archiveShown: $archiveShown) }
                 .onChange(of: selection) { _, selection in
-                    if selection == .home {
-                        withAnimation { proxy.scrollTo(SidebarSelection.home) }
-                        return
-                    }
                     guard let task = tasks.first(where: { $0.id == selection?.taskID }) else { return }
                     withAnimation { proxy.scrollTo(task.sidebarRowID) }
                 }
@@ -91,9 +88,12 @@ struct SidebarView: View {
             .toolbar {
                 ToolbarItem {
                     Menu {
-                        Button("New Task") { createTask(in: nil) }
-                            .plumeID(AccessibilityID.newTaskButton)
-                        Button("New Group") {
+                        Button("New Agent Task", systemImage: "bubble.left.and.bubble.right", action: newAgentTask)
+                            .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTask])
+                        Button("New Terminal Task", systemImage: "apple.terminal", action: newTerminalTask)
+                            .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTerminalTask])
+                        Divider()
+                        Button("New Group", systemImage: "rectangle.3.group") {
                             let group = TaskStore.createGroup(in: context, existing: groups)
                             newGroupID = group.id
                             appearanceEditingID = group.id
@@ -103,7 +103,7 @@ struct SidebarView: View {
                         Label("Add", systemImage: "plus")
                             .labelStyle(.iconOnly)
                     } primaryAction: {
-                        createTask(in: nil)
+                        newAgentTask()
                     }
                     .menuStyle(.borderlessButton)
                     .plumeID(AccessibilityID.newTaskButton)
@@ -114,7 +114,8 @@ struct SidebarView: View {
                     ContentUnavailableView {
                         Label("No Tasks", systemImage: "square.stack.3d.up")
                     } description: {
-                        Text("Press ⌘N to start a task.")
+                        Text(AppSettings.shared.shortcutBindings[.newTask].map { "Press \($0.displayName) to start a task." }
+                            ?? "Click + to start a task.")
                     } actions: {
                         Menu {
                             ImportSourceMenuItems { source in
@@ -129,8 +130,6 @@ struct SidebarView: View {
                     }
                 }
             }
-
-            SidebarFooter(archiveShown: $archiveShown)
         }
         .sheet(item: $linkingLinearTask) { task in
             LinkLinearIssueSheet(task: task)
@@ -151,7 +150,7 @@ struct SidebarView: View {
         .contextMenu {
             Button("Edit…") { appearanceEditingID = group.id }
                 .plumeID(AccessibilityID.groupEditButton, label: group.name)
-            Button("New Task in Group") { createTask(in: group) }
+            Button("New Agent Task in Group") { createTask(in: group) }
             Divider()
             Button("Delete Group", role: .destructive) {
                 TaskStore.deleteGroup(group, in: context)
@@ -237,7 +236,8 @@ struct SidebarView: View {
     /// relationship and ordering change — never the surface registry keyed by
     /// the tab's id.
     private func dropTab(_ tabID: UUID, onto task: WorkTask) {
-        guard let tab = tasks.flatMap(\.liveTabs).first(where: { $0.id == tabID }),
+        // The Reviews surface's tabs are in no row, so the store finds them.
+        guard let tab = tasks.flatMap(\.liveTabs).first(where: { $0.id == tabID }) ?? TaskStore.openTab(tabID, in: context),
               tab.task?.id != task.id
         else { return }
         TaskStore.moveTab(tab, to: task)
@@ -264,6 +264,31 @@ struct SidebarView: View {
     private func selectHome() {
         selection = .home
         isListFocused = true
+    }
+
+    private func selectReviews() {
+        selection = .reviews
+        isListFocused = true
+    }
+
+    private var pinnedRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
+                .sidebarRow(isSelected: selection == .home)
+                .onTapGesture(perform: selectHome)
+
+            if showsReviews {
+                SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
+                    .sidebarRow(isSelected: selection == .reviews)
+                    .onTapGesture(perform: selectReviews)
+            }
+        }
+        .padding(.horizontal, SidebarMetrics.listHorizontalInset)
+        .padding(.bottom, SidebarMetrics.pinnedBarBottomPadding)
+    }
+
+    private var showsReviews: Bool {
+        AppSettings.shared.labsReviewEnabled
     }
 
     private func tintBar(for task: WorkTask) -> Color? {
@@ -343,7 +368,7 @@ struct SidebarView: View {
     private func moveSelection(by offset: Int) {
         let destination = SidebarKeyboardNavigation.destination(
             from: selection,
-            in: SidebarKeyboardNavigation.entries(taskIDs: navigableTasks.map(\.id)),
+            in: SidebarKeyboardNavigation.entries(taskIDs: navigableTasks.map(\.id), showsReviews: showsReviews),
             offset: offset
         )
         if let destination { selection = destination }

@@ -64,6 +64,20 @@ struct PermissionSuggestionTests {
         ])
     }
 
+    @Test func anMCPRuleNamesTheToolReadably() {
+        let suggestions = PermissionSuggestion.decoding(.array([.object([
+            "type": .string("addRules"),
+            "behavior": .string("allow"),
+            "destination": .string("localSettings"),
+            "rules": .array([.object(["toolName": .string("mcp__claude_ai_Linear__list_teams")])])
+        ])]))
+        let suggestion = suggestions[0]
+
+        #expect(suggestion.label(mcpServerName: "claude.ai Linear") == "Always allow Linear · List teams in this project")
+        #expect(suggestion.label == "Always allow Linear · List teams in this project")
+        #expect(suggestion.raw.objectValue?["rules"]?.arrayValue?.first?.objectValue?["toolName"]?.stringValue == "mcp__claude_ai_Linear__list_teams")
+    }
+
     @Test func aNonBashRuleUsesTheRuleSyntax() {
         let suggestions = PermissionSuggestion.decoding(.array([.object([
             "type": .string("addRules"),

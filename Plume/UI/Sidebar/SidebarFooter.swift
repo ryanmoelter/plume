@@ -21,10 +21,6 @@ struct SidebarFooter: View, ThemedView {
 
     var body: some View {
         VStack(spacing: 0) {
-            Rectangle()
-                .fill(Color.chatSurface(.divider, colorScheme: colorScheme))
-                .frame(height: 1)
-
             VStack(spacing: 0) {
 #if DEBUG
                 SidebarBuildLabel()

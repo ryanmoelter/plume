@@ -1,6 +1,8 @@
 # Keyboard shortcuts
 
-Plume binds two kinds of chord. The fixed ones (⌘N, ⌘T, ⌘W, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. The four cycling commands — next/previous tab, next/previous task — plus Send Now, Home and the composer's four formatting keys are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob.
+Plume binds two kinds of chord. The fixed ones (⌘W, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. The rest are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob: the four new-item commands, the four cycling commands (next/previous tab, next/previous task), Send Now, Home and the composer's four formatting keys.
+
+The new-item commands pair agent with terminal by modifier. ⌘N (New Agent Task) selects Home and focuses its composer, filling the destination from the selected task. ⌥⌘N (New Terminal Task) creates a task at once with a terminal as its first tab. ⌘T (New Chat Tab) and ⌥⌘T (New Terminal Tab) add a tab to the selected task. ⇧⌘N stays unbound. A stored blob from before an action existed has no entry for it, so the action decodes onto its default.
 
 ## Home
 

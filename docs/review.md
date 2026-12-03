@@ -60,7 +60,7 @@ The fixtures in `PlumeTests/Fixtures/Forge/pr-detail-*.json` are real responses 
 
 ### Fake GitHub backend
 
-A Debug build can serve every pull request from a stateful fake instead of GitHub. Set `PLUME_PR_FIXTURE=<scenario>` and `PullRequestReviewRegistry` asks `FakeGitHub` first. Nothing runs `gh`, nothing touches the network, and no actor has an avatar to fetch. `docs/fake-backends.md` has the general rule. The code is in `Plume/Forge/Review/Fake/`, all `#if DEBUG`, and `PlumeTests/FakeGitHubTests.swift` covers it.
+A Debug build can serve every pull request from a stateful fake instead of GitHub. Set `PLUME_PR_FIXTURE=<scenario>` and `PullRequestReviewRegistry` asks `FakeGitHub` first. `PLUME_REVIEW_QUEUE_FIXTURE` also routes the review queue's fixture rows here, each to its own scenario, with no `PLUME_PR_FIXTURE` needed (`docs/control-server.md`). Nothing runs `gh`, nothing touches the network, and no actor has an avatar to fetch. `docs/fake-backends.md` has the general rule. The code is in `Plume/Forge/Review/Fake/`, all `#if DEBUG`, and `PlumeTests/FakeGitHubTests.swift` covers it.
 
 - `FakeGitHubServer` is GitHub's side. It holds the detail and changes it the way GitHub does: a review adds its review and threads, a reply joins its thread, a label change adds a labeled event, a merge sets the state and adds a merged event. Ids come from a counter, the viewer is the author, and the clock is injected.
 - `FakePullRequestReviewing` is the client. It keeps the store's contract: a write with the same key as one in flight is refused, a failed write sets `lastError` and throws `GitHubGraphQLError`, and every write refetches. Others' activity reaches it only on its next fetch, which the poll or the Refresh button runs.
@@ -83,6 +83,7 @@ The server refuses what GitHub refuses. These messages are GitHub's text: "Can n
 | `loading` | The first fetch never returns. |
 | `error` | Every fetch fails, as for a pull request that doesn't exist. |
 | `read-only` | Someone else's pull request; the viewer can only comment and review. |
+| `reviewed` | `theirs`, but the viewer already approved it and has no open request. |
 
 **Knobs.**
 
@@ -118,7 +119,9 @@ Each project picks where its pull request links open (Settings ▸ Projects ▸ 
 - Holding ⌘ while clicking always opens the browser. The info pane row's menu offers "Open in Plume" and "Open on GitHub" whatever the default, plus "Always Open PRs In…", which opens Settings ▸ Projects.
 - While a pull request tab is on screen it tells its store it is active, and the store polls. The tab keeps showing the last detail when a refresh fails, with a "Couldn't refresh" strip and Retry.
 - Tab ▸ Show Overview and Show Files switch the mode of a pull request tab. Neither has a default chord.
-- With the lab off, nothing about review shows: the Tab menu hides its review commands, links open in the browser, and a review tab left from before shows a placeholder. The placeholder mounts no store, so nothing polls GitHub or fetches from git.
+- With the lab off, nothing about review shows: the Tab menu hides its review commands, links open in the browser, the sidebar has no Reviews entry, and a review or review queue tab left from before shows a placeholder. The placeholder mounts no store, and `ReviewQueueStore` refuses to fetch, so nothing polls GitHub or fetches from git.
+- The review queue groups its pull requests, in order: "Requested from you" (`user-review-requested:@me`), "Yours" (`author:@me`), "Requested from your team" (`review-requested:@me`) and "Reviewed by you" (`reviewed-by:@me -author:@me -review-requested:@me sort:updated-desc`). `ReviewQueueQuery` runs one search per group per repository, and the reviewed search asks for the 20 most recently updated per repository rather than 50. `review-requested` matches team requests as well as direct ones, so the reviewed search leaves out your own pull requests and any requested of you or your team again, even when another search fails. A pull request still shows only in the first group that holds it (`ReviewQueue.sectioned`). An empty group hides. A pull request you reviewed that is requested of your team again shows only under the team group, so while that group's rows are hidden (because `requested` was refused) or cut off at its limit of 50, it shows in no group.
+- A review queue row opens its pull request in the review tab some task already has for it, else in the Reviews surface's second pane, beside the queue (`TaskStore.openReviewBesideQueue`). Creating that split starts the queue at the narrowest fraction, `TaskStore.splitFractionRange.lowerBound`, which the layout clamps up to `WindowMetrics.paneMinimumWidth`. The surface is one hidden `WorkTask` (`surfaceKindRaw`, created by `TaskStore.reviewsSurface(in:)`), left out of every task list (`WorkTask.listedPredicate`, `TaskStore.listed`). Its queue tab is pinned (`TaskTab.isPinned`): `TaskStore` refuses to close or move it, or to land a tab before it, and the surface takes no tab from another task. `ReviewQueueOpening` holds the routing.
 
 ## Diff document
 

@@ -10,6 +10,7 @@ Plume’s user experience is:
 2. Clear
    * Plume shows all of the current state in a way that's easy to read at a glance, and not overwhelming.
    * Plume only shows the information you need for the task at hand, and hides or collapses anything that is currently unnecessary.
+   * Plume shows information consistently across screens, keeping iconography, metaphors, and terms the same no matter where in the app they show up. Layouts of the same information should be the same unless there's a reason to adapt it in a new place.
 3. Respectful
    * Plume respects your time and attention. It does not get in the way of doing what you need to do. There are no popups diverting your attention unless something dangerous is happening, only subtle nudges when something is new.
 4. Personal

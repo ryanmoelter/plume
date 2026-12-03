@@ -61,7 +61,7 @@ struct TabStripView: View {
                     close: { TaskStore.closeTab(tab, in: context) },
                     moveToNewTask: { moveToNewTask(tab) }
                 )
-                .onDrag { SidebarDragItem.tab(tab.id).itemProvider() }
+                .draggableTab(tab)
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(Self.coordinateSpace))
                 } action: { chipFrames[tab.id] = $0 }
@@ -79,27 +79,10 @@ struct TabStripView: View {
                 }
             }
 
-            Menu {
-                Button("Chat Tab") { addTab(.agent) }
-                Button("Terminal Tab") { addTab(.terminal) }
-                Button {
-                    addTab(.device)
-                } label: {
-                    Label("Android Device Tab", systemImage: "ipad.landscape.and.iphone")
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .frame(width: 22, height: 22)
+            // The Reviews surface holds only the queue and its reviews.
+            if !task.isSurface {
+                newTabMenu(paneLabel: paneLabel)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("New tab")
-            .accessibilityLabel("New tab")
-            .plumeID(AccessibilityID.newTabButton, label: paneLabel)
-            .plumeMenuItem(AccessibilityID.newChatTabMenuItem, label: paneLabel) { addTab(.agent) }
-            .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
-            .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
 
             Spacer()
         }
@@ -139,6 +122,30 @@ struct TabStripView: View {
             perform: reorder
         ))
         .themeTint(colorScheme: colorScheme)
+    }
+
+    private func newTabMenu(paneLabel: String?) -> some View {
+        Menu {
+            Button("Chat Tab") { addTab(.agent) }
+            Button("Terminal Tab") { addTab(.terminal) }
+            Button {
+                addTab(.device)
+            } label: {
+                Label("Android Device Tab", systemImage: "ipad.landscape.and.iphone")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .frame(width: 22, height: 22)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("New tab")
+        .accessibilityLabel("New tab")
+        .plumeID(AccessibilityID.newTabButton, label: paneLabel)
+        .plumeMenuItem(AccessibilityID.newChatTabMenuItem, label: paneLabel) { addTab(.agent) }
+        .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
+        .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
     }
 
     /// The shown chips' horizontal extents, in strip order.
@@ -196,7 +203,7 @@ struct TabStripView: View {
     /// Splits `tab` and its attached children into a new ungrouped task, as a
     /// sibling of every other top-level task.
     private func moveToNewTask(_ tab: TaskTab) {
-        let siblings = allTasks.filter { $0.group == nil }
+        let siblings = TaskStore.listed(allTasks).filter { $0.group == nil }
         TaskStore.splitTabIntoNewTask(tab, in: context, siblings: siblings)
     }
 }
@@ -293,6 +300,10 @@ private struct TabChip: View {
                 Image(systemName: tab.reviewTarget == .local ? "plus.forwardslash.minus" : "arrow.triangle.pull")
                     .font(.caption)
                     .accessibilityHidden(true)
+            case .reviewQueue:
+                Image(systemName: ReviewQueueTabView.symbol)
+                    .font(.caption)
+                    .accessibilityHidden(true)
             }
             Text(chipTitle)
                 .lineLimit(1)
@@ -308,17 +319,19 @@ private struct TabChip: View {
                     .transition(.opacity)
             }
 
-            // Reserve the slot so the chip doesn't resize on hover.
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
+            if !tab.isPinned {
+                // Reserve the slot so the chip doesn't resize on hover.
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .opacity(isHovering ? 1 : 0)
+                .allowsHitTesting(isHovering)
+                .help("Close tab")
+                .accessibilityLabel("Close tab")
+                .plumeID(AccessibilityID.tabChipClose, label: controlLabel, invoke: close)
             }
-            .buttonStyle(.plain)
-            .opacity(isHovering ? 1 : 0)
-            .allowsHitTesting(isHovering)
-            .help("Close tab")
-            .accessibilityLabel("Close tab")
-            .plumeID(AccessibilityID.tabChipClose, invoke: close)
         }
         .foregroundStyle(themeForeground ?? .primary)
         .padding(.horizontal, 8)
@@ -347,8 +360,10 @@ private struct TabChip: View {
                 Divider()
             }
             if paneCount > 1 {
-                Button("Move to Other Pane") {
-                    TaskStore.moveTab(tab, toPane: (pane + 1) % paneCount, in: task)
+                if !tab.isPinned {
+                    Button("Move to Other Pane") {
+                        TaskStore.moveTab(tab, toPane: (pane + 1) % paneCount, in: task)
+                    }
                 }
                 Button("Close Split") { TaskStore.closeSplit(in: task) }
             } else {
@@ -476,7 +491,7 @@ private struct TabChip: View {
             .plumeMenuItem(
                 AccessibilityID.tabMoveToOtherPaneMenuItem,
                 label: controlLabel,
-                isPresent: paneCount > 1
+                isPresent: paneCount > 1 && !tab.isPinned
             ) { TaskStore.moveTab(tab, toPane: (pane + 1) % paneCount, in: task) }
             .plumeMenuItem(AccessibilityID.tabCloseSplitMenuItem, label: controlLabel, isPresent: paneCount > 1) {
                 TaskStore.closeSplit(in: task)
@@ -691,6 +706,18 @@ private struct TabStripInsertionMarker: View {
                 .frame(width: 2, height: chipFrame.height)
                 .offset(x: x - 1, y: chipFrame.minY)
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+private extension View {
+    /// A pinned tab's chip starts no drag.
+    @ViewBuilder
+    func draggableTab(_ tab: TaskTab) -> some View {
+        if tab.isPinned {
+            self
+        } else {
+            onDrag { SidebarDragItem.tab(tab.id).itemProvider() }
         }
     }
 }

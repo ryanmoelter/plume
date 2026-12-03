@@ -627,26 +627,34 @@ struct InfoPaneRowButtonStyle: ButtonStyle {
     /// True while a control laid over the row is hovered and shows its own
     /// wash instead.
     var suppressesWash = false
+    /// Draws the sidebar's selection fill, for the row whose item is open.
+    var isSelected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        RowBody(configuration: configuration, suppressesWash: suppressesWash)
+        RowBody(configuration: configuration, suppressesWash: suppressesWash, isSelected: isSelected)
     }
 
     private struct RowBody: View, ThemedView {
         @Environment(\.theme) var theme
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.infoPaneRowWash) private var wash
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.appearsActive) private var appearsActive
         @State private var isHovering = false
         let configuration: ButtonStyleConfiguration
         let suppressesWash: Bool
+        let isSelected: Bool
 
         var body: some View {
             let showsWash = isEnabled && !suppressesWash && (isHovering || configuration.isPressed)
+            let fill = isSelected
+                ? SidebarSelectionFill.wash(for: colorScheme, isActive: appearsActive)
+                : showsWash ? colors.surfaceTint : Color.clear
             configuration.label
                 .padding(.horizontal, wash.inset)
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
                 .contentShape(.rect(cornerRadius: wash.cornerRadius))
-                .background(showsWash ? colors.surfaceTint : Color.clear, in: .rect(cornerRadius: wash.cornerRadius))
+                .background(fill, in: .rect(cornerRadius: wash.cornerRadius))
                 .plumeHover { isHovering = $0 }
                 .padding(.horizontal, -wash.inset)
         }

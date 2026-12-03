@@ -68,6 +68,10 @@ final class WorkTask {
     var paneSelectedTabIDsRaw: String = ""
     /// The leading pane's share of the detail width.
     var splitFraction: Double = 0.5
+    /// A `TaskSurfaceKind` raw value for a task that backs one of Plume's own
+    /// sidebar entries rather than standing for work. Every task list leaves
+    /// such a task out. Nil for an ordinary task.
+    var surfaceKindRaw: String? = nil
 
     init(title: String, orderIndex: Int, group: TaskGroup? = nil) {
         self.id = UUID()
@@ -86,6 +90,18 @@ final class WorkTask {
         get { permissionModeRaw.flatMap(PermissionMode.init(rawValue:)) }
         set { permissionModeRaw = newValue?.rawValue }
     }
+
+    var surfaceKind: TaskSurfaceKind? {
+        get { surfaceKindRaw.flatMap(TaskSurfaceKind.init(rawValue:)) }
+        set { surfaceKindRaw = newValue?.rawValue }
+    }
+
+    var isSurface: Bool { surfaceKindRaw != nil }
+
+    var isReviewsSurface: Bool { surfaceKind == .reviews }
+
+    /// The tasks the sidebar lists: not archived, and no surface.
+    nonisolated static let listedPredicate = #Predicate<WorkTask> { !$0.isArchived && $0.surfaceKindRaw == nil }
 
     var lastStatus: TaskStatus {
         get { TaskStatus(migratingRawValue: lastStatusRaw) }
@@ -192,4 +208,9 @@ final class WorkTask {
     var hasNeverStarted: Bool {
         !liveTabs.contains(where: \.hasAgentSession)
     }
+}
+
+/// Which sidebar entry a surface task backs.
+nonisolated enum TaskSurfaceKind: String {
+    case reviews
 }

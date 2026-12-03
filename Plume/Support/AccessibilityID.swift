@@ -9,6 +9,7 @@ enum AccessibilityID {
     static let taskRow = "task-row"
     static let taskStatusBadge = "task-status-badge"
     static let sidebarHomeRow = "sidebar-home-row"
+    static let sidebarReviewsRow = "sidebar-reviews-row"
     static let groupHeader = "group-header"
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
     static let groupHeaderDisclosureButton = "group-header-disclosure-button"
@@ -78,6 +79,21 @@ enum AccessibilityID {
     static let homeIdleHeader = "home-idle-header"
     static let homeFromLastTimeHeader = "home-from-last-time-header"
     static let homeNotStartedHeader = "home-not-started-header"
+    static let homeReviewsGroupHeader = "home-reviews-group-header"
+    static let homeReviewsGroupTitle = "home-reviews-group-title"
+    static let homeReviewRow = "home-review-row"
+    /// A row's open mark, labelled like `homeReviewRow`.
+    static let homeReviewRowOpen = "home-review-row-open"
+    /// A row's `…` menu, labelled like `homeReviewRow`; its items are below.
+    static let homeReviewRowMenu = "home-review-row-menu"
+    static let homeReviewRowOpenInPlume = "home-review-row-open-in-plume-menu-item"
+    static let homeReviewRowOpenOnGitHub = "home-review-row-open-on-github-menu-item"
+    static let homeReviewRowCopyURL = "home-review-row-copy-url-menu-item"
+    static let homeReviewRowAlwaysOpenIn = "home-review-row-always-open-in-menu-item"
+    static let settingsReviewQueueOwnerPrefixPicker = "settings-review-queue-owner-prefix-picker"
+    static let homeReviewsEmptyState = "home-reviews-empty-state"
+    static let homeReviewsError = "home-reviews-error"
+    static let homeReviewsLoading = "home-reviews-loading"
     static let homeComposerError = "home-composer-error"
     static let homeSkillsInstallButton = "home-skills-install-button"
     static let homeSkillsNotNowButton = "home-skills-not-now-button"
@@ -243,7 +259,15 @@ enum AccessibilityID {
     static let splitToggle = "split-toggle"
     static let newChatTabMenuItem = "new-chat-tab-menu-item"
     static let newTerminalTabMenuItem = "new-terminal-tab-menu-item"
+    static let newTaskCommand = "new-task-command"
+    static let newTerminalTaskCommand = "new-terminal-task-command"
+    /// Run File > New Agent Task and New Terminal Task; the menu items read
+    /// disabled in a scratch instance, so drivers invoke these.
+    static let newTaskInvoke = "new-task-invoke"
+    static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
+    /// A review queue tab's content; `value` counts the rows per group.
+    static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"
@@ -556,6 +580,8 @@ enum AccessibilityID {
     static let messageForkButton = "message-fork-button"
     static let rewindFailureToast = "rewind-failure-toast"
     static let messageForkMarker = "message-fork-marker"
+    /// A child session's reply that reached its parent, labelled with the message id.
+    static let messageSentToParentTag = "message-sent-to-parent-tag"
     static let chatForkFailureCloseTab = "chat-fork-failure-close-tab"
     /// The disclosure under a slash command, labelled with its piece id.
     static let slashCommandPrompt = "slash-command-prompt"

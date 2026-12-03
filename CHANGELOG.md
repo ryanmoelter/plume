@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.21.0-beta.4 (47)
+
+### New
+
+- Labs: Reviews in the sidebar
+  - Turn on the Reviews lab in Settings > Labs
+  - See open GitHub pull requests from your projects that need your attention
+  - Drag a review into any task to keep it with your work
+- ⌘N now opens Home, ready to start a new task in the project you're on
+  - New Terminal Task is on ⌘⌥N, and in the sidebar's + menu
+  - New Task is now New Agent Task
+  - You can rebind both shortcuts in Settings > Shortcuts
+- Home and Reviews stay visible at the top of the sidebar even when scrolling
+- Misc fixes
+  - Name the MCP tool in a permission prompt, not just "an MCP tool" (thanks Martin!)
+  - Tag a child's reply when it reached the parent
+  - Show a child session's title more clearly on Home rows
+
+### Recently
+
+- Support GitLab merge requests, through `glab`
+- Labs: Review GitHub pull requests in a Plume tab
+- Better child sessions: collapse child tabs, hear notes right away, message and close children
+- Show messages between agents as bubbles
+- Show Workflow runs in the chat
+
 ## 0.21.0-beta.3 (46)
 
 ### New

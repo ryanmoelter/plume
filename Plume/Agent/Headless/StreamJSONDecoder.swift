@@ -185,6 +185,7 @@ nonisolated enum StreamJSONDecoder {
                 suppressingRules: body["suppress_always_allow_rule"]?.boolValue ?? false
             ),
             serverName: body["server_name"]?.stringValue,
+            mcpServerName: body["mcp_server"]?.objectValue?["name"]?.stringValue,
             message: body["message"]
         )
     }

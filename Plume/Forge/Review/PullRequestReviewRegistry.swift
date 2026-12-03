@@ -48,6 +48,13 @@ final class PullRequestTabTitles {
         titles[reference]
     }
 
+    /// A title known before any detail loads, such as a review queue row's.
+    /// A recorded detail's title replaces it.
+    func seed(_ title: String, for reference: PullRequestReference) {
+        guard titles[reference] == nil, !title.isEmpty else { return }
+        titles[reference] = title
+    }
+
     func record(_ detail: PullRequestDetail) {
         guard titles[detail.reference] != detail.title else { return }
         titles[detail.reference] = detail.title

@@ -5,6 +5,10 @@ struct NewTaskActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+struct NewTerminalTaskActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 struct ShowArchiveActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
@@ -27,13 +31,14 @@ struct SelectAdjacentTaskKey: FocusedValueKey {
 /// Actions the menu bar performs on the selected task. Nil when nothing is
 /// selected, which disables the whole Task menu.
 struct TaskCommands {
-    let addTab: (TabKind) -> Void
+    /// Nil where tabs can't be added, as in the Reviews surface.
+    let addTab: ((TabKind) -> Void)?
     let selectTab: (Int) -> Void
     let cycleTab: (Int) -> Void
     /// Returns whether it handled the close, so ⌘W can fall back to closing
     /// the window when it did not. A task with no tabs is deleted instead.
     let closeSelectedTab: () -> Bool
-    let archiveSelectedTask: () -> Void
+    let archiveSelectedTask: (() -> Void)?
     /// Nil when the selected tab has no stored session to discard.
     let startFreshSelectedTab: (() -> Void)?
     let isSplit: Bool
@@ -64,6 +69,11 @@ extension FocusedValues {
     var newTaskAction: (() -> Void)? {
         get { self[NewTaskActionKey.self] }
         set { self[NewTaskActionKey.self] = newValue }
+    }
+
+    var newTerminalTaskAction: (() -> Void)? {
+        get { self[NewTerminalTaskActionKey.self] }
+        set { self[NewTerminalTaskActionKey.self] = newValue }
     }
 
     var showArchiveAction: (() -> Void)? {
@@ -104,9 +114,6 @@ extension FocusedValues {
 /// surface holds focus. Adding a shortcut means adding it here and using it in
 /// the button — there is no second list to update.
 enum PlumeShortcuts {
-    static let newTask = MenuShortcut("n")
-    static let newTerminalTab = MenuShortcut("t")
-    static let newAgentTab = MenuShortcut("t", modifiers: [.command, .option])
     static let showArchive = MenuShortcut("a", modifiers: [.command, .shift])
     static let closeTab = MenuShortcut("w")
     static let archiveTask = MenuShortcut("a", modifiers: [.command, .control])
@@ -120,8 +127,7 @@ enum PlumeShortcuts {
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
 
     private static let fixed: [MenuShortcut] = [
-        newTask, newTerminalTab, newAgentTab, showArchive, closeTab, archiveTask,
-        toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
+        showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -135,6 +141,7 @@ enum PlumeShortcuts {
 
 struct PlumeCommands: Commands {
     @FocusedValue(\.newTaskAction) private var newTask
+    @FocusedValue(\.newTerminalTaskAction) private var newTerminalTask
     @FocusedValue(\.showArchiveAction) private var showArchive
     @FocusedValue(\.showHomeAction) private var showHome
     @FocusedValue(\.showImportAction) private var showImport
@@ -151,21 +158,27 @@ struct PlumeCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Task") { newTask?() }
-                .keyboardShortcut(PlumeShortcuts.newTask)
+            Button(ShortcutAction.newTask.label) { newTask?() }
+                .keyboardShortcut(shortcut(for: .newTask))
+                .plumeID(AccessibilityID.newTaskCommand)
                 .disabled(newTask == nil)
 
-            Button("New Terminal Tab") { task?.addTab(.terminal) }
-                .keyboardShortcut(PlumeShortcuts.newTerminalTab)
-                .disabled(task == nil)
+            Button(ShortcutAction.newTerminalTask.label) { newTerminalTask?() }
+                .keyboardShortcut(shortcut(for: .newTerminalTask))
+                .plumeID(AccessibilityID.newTerminalTaskCommand)
+                .disabled(newTerminalTask == nil)
 
-            Button("New Chat Tab") { task?.addTab(.agent) }
-                .keyboardShortcut(PlumeShortcuts.newAgentTab)
-                .disabled(task == nil)
+            Button(ShortcutAction.newAgentTab.label) { task?.addTab?(.agent) }
+                .keyboardShortcut(shortcut(for: .newAgentTab))
+                .disabled(task?.addTab == nil)
 
-            Button("New Android Device Tab") { task?.addTab(.device) }
+            Button(ShortcutAction.newTerminalTab.label) { task?.addTab?(.terminal) }
+                .keyboardShortcut(shortcut(for: .newTerminalTab))
+                .disabled(task?.addTab == nil)
+
+            Button("New Android Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
-                .disabled(task == nil)
+                .disabled(task?.addTab == nil)
         }
 
         CommandGroup(after: .importExport) {
@@ -204,9 +217,9 @@ struct PlumeCommands: Commands {
             }
             .keyboardShortcut(PlumeShortcuts.closeTab)
 
-            Button("Archive Task") { task?.archiveSelectedTask() }
+            Button("Archive Task") { task?.archiveSelectedTask?() }
                 .keyboardShortcut(PlumeShortcuts.archiveTask)
-                .disabled(task == nil)
+                .disabled(task?.archiveSelectedTask == nil)
         }
 
         CommandMenu("Tab") {
@@ -259,11 +272,12 @@ struct PlumeCommands: Commands {
 
                 Button("New Review Tab") {
                     guard AppSettings.shared.labsReviewEnabled else { return }
-                    task?.addTab(.review)
+                    task?.addTab?(.review)
                     ReviewPaneVisibility.shared.isShown = false
                 }
                     .keyboardShortcut(PlumeShortcuts.newReviewTab)
                     .plumeID(AccessibilityID.newReviewTabCommand)
+                    .disabled(task?.addTab == nil)
                 Button("Open Pull Request…") {
                     guard AppSettings.shared.labsReviewEnabled else { return }
                     task?.promptOpenPullRequest()
