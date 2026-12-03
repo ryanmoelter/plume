@@ -1,6 +1,6 @@
 import Foundation
 
-/// The open pull requests the review queue lists, in its three groups.
+/// The open pull requests the review queue lists, in its four groups.
 nonisolated struct ReviewQueue: Equatable, Sendable {
     enum Group: String, CaseIterable, Sendable {
         /// The viewer's review is requested directly.
@@ -9,14 +9,22 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
         case authored
         /// A team the viewer belongs to is requested, and the viewer isn't.
         case team
+        /// The viewer has reviewed it, and no earlier group holds it.
+        case reviewed
 
         var title: String {
             switch self {
             case .requested: "Requested from you"
             case .authored: "Yours"
             case .team: "Requested from your team"
+            case .reviewed: "Reviewed by you"
             }
         }
+
+        /// Whether its pull requests still need something from the viewer:
+        /// a review, or seeing their own through. A reviewed one doesn't
+        /// until it is requested again.
+        var isActionable: Bool { self != .reviewed }
     }
 
     struct PullRequest: Equatable, Sendable, Identifiable {
@@ -67,24 +75,31 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
     var requested: [Row] = []
     var authored: [Row] = []
     var team: [Row] = []
+    var reviewed: [Row] = []
 
     func rows(in group: Group) -> [Row] {
         switch group {
         case .requested: requested
         case .authored: authored
         case .team: team
+        case .reviewed: reviewed
         }
     }
 
-    var isEmpty: Bool { requested.isEmpty && authored.isEmpty && team.isEmpty }
+    var isEmpty: Bool { Group.allCases.allSatisfy { rows(in: $0).isEmpty } }
+
+    /// True when no actionable group has rows, whatever the reviewed group holds.
+    var hasNothingToReview: Bool { Group.allCases.filter(\.isActionable).allSatisfy { rows(in: $0).isEmpty } }
 
     /// `teamOrDirect` is every pull request requesting the viewer's review,
     /// directly or through a team. A pull request lands in the first group
-    /// that holds it, so the team group keeps only what no other group does.
+    /// that holds it, so the team and reviewed groups keep only what no
+    /// earlier group does.
     static func sectioned(
         requested: [PullRequest],
         authored: [PullRequest],
-        teamOrDirect: [PullRequest]
+        teamOrDirect: [PullRequest],
+        reviewed: [PullRequest]
     ) -> ReviewQueue {
         var seen = Set<PullRequestReference>()
         func claim(_ pulls: [PullRequest]) -> [PullRequest] {
@@ -93,7 +108,10 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
         let requested = claim(requested)
         let authored = claim(authored)
         let team = claim(teamOrDirect)
-        return ReviewQueue(requested: stacked(requested), authored: stacked(authored), team: stacked(team))
+        let reviewed = claim(reviewed)
+        return ReviewQueue(
+            requested: stacked(requested), authored: stacked(authored), team: stacked(team), reviewed: stacked(reviewed)
+        )
     }
 
     /// Folds each stack into one row. A pull request is stacked on another of
@@ -197,7 +215,8 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
         let queue = ReviewQueue.sectioned(
             requested: group(.requested),
             authored: group(.authored),
-            teamOrDirect: group(.team)
+            teamOrDirect: group(.team),
+            reviewed: group(.reviewed)
         )
         return (queue, merged)
     }
@@ -206,16 +225,31 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
 /// The GraphQL requests behind the review queue, and their decoder.
 nonisolated enum ReviewQueueQuery {
     static let searchSize = 50
-    /// Repositories per request. Each has three searches of `searchSize`, so
-    /// this keeps a request far below GitHub's node limit, which fails the
-    /// whole request rather than trimming it.
+    /// The reviewed search's limit per repository. Smaller, since what the
+    /// viewer already reviewed matters least, and every search's `first:`
+    /// adds to the request's rate-limit cost.
+    static let reviewedSearchSize = 20
+    /// Repositories per request. Each has three searches of `searchSize` and
+    /// one of `reviewedSearchSize`, whose nodes each open three one-node
+    /// connections, so a request asks for about 6,800 nodes, far below
+    /// GitHub's limit of 500,000, which fails the whole request rather than
+    /// trimming it.
     static let chunkSize = 10
 
     private static let qualifiers: [(group: ReviewQueue.Group, qualifier: String)] = [
         (.requested, "user-review-requested:@me"),
         (.authored, "author:@me"),
         (.team, "review-requested:@me"),
+        // `review-requested` matches team requests as well as direct ones,
+        // so this drops everything an earlier group holds, even when that
+        // group's search fails. The sort keeps the newest within its smaller
+        // `first:`.
+        (.reviewed, "reviewed-by:@me -author:@me -review-requested:@me sort:updated-desc"),
     ]
+
+    static func size(of group: ReviewQueue.Group) -> Int {
+        group == .reviewed ? reviewedSearchSize : searchSize
+    }
 
     /// A row draws only the checks' aggregate, so this asks for the rollup's
     /// state rather than every check, as `GitHubMentionQuery.statusFields` does.
@@ -290,7 +324,7 @@ nonisolated enum ReviewQueueQuery {
         let qualifier = Dictionary(uniqueKeysWithValues: qualifiers.map { ($0.group, $0.qualifier) })
         let declarations = searches.indices.map { "$search\($0): String!" }.joined(separator: ", ")
         let fields = searches.enumerated().map { index, search in
-            "\(alias(search, in: repositories)): search(query: $search\(index), type: ISSUE, first: \(searchSize)) "
+            "\(alias(search, in: repositories)): search(query: $search\(index), type: ISSUE, first: \(size(of: search.group))) "
                 + "{ nodes { ... on PullRequest { \(nodeFields) } } }"
         }
         return GitHubMentionQuery.Request(

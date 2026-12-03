@@ -57,6 +57,12 @@ nonisolated struct FakeGitHubScenario: Sendable, Identifiable {
             conversation(&builder, reviewer: People.alan)
             builder.request(.user(People.ada))
         },
+        FakeGitHubScenario(name: "reviewed") { builder in
+            builder.author = People.grace
+            builder.detail.viewer.canReview = true
+            conversation(&builder, reviewer: People.alan)
+            builder.review(by: People.ada, .approved, "Ship it.", at: 56, threads: [])
+        },
         FakeGitHubScenario(name: "minimal") { builder in
             builder.detail.title = "Trim names"
         },

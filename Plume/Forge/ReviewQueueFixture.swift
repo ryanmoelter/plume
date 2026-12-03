@@ -5,7 +5,8 @@ import Foundation
 /// queue renders with no account and no network.
 ///
 /// `PLUME_REVIEW_QUEUE_FIXTURE` picks it: `sample` for the built-in queue,
-/// `empty` for one with nothing in it, `failure` for a request that always
+/// `empty` for one with nothing in it, `reviewed-only` for one holding only
+/// what the viewer already reviewed, `failure` for a request that always
 /// fails, or a path to a JSON file holding a `gh api graphql` response in
 /// the shape `ReviewQueueQuery.request` asks for.
 ///
@@ -15,6 +16,7 @@ import Foundation
 nonisolated enum ReviewQueueFixture: Equatable, Sendable {
     case sample
     case empty
+    case reviewedOnly
     case failure
     case file(String)
 
@@ -26,6 +28,7 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
         case "": return nil
         case "sample": self = .sample
         case "empty": self = .empty
+        case "reviewed-only": self = .reviewedOnly
         case "failure": self = .failure
         default: self = .file((value as NSString).expandingTildeInPath)
         }
@@ -48,13 +51,14 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
 
     private static let scenarios = [
         101: "theirs", 111: "read-only", 112: "checks-failing", 113: "minimal",
-        121: "rich", 122: "draft", 131: "conflicts",
+        121: "rich", 122: "draft", 131: "conflicts", 141: "reviewed",
     ]
 
     func response() throws -> Data {
         switch self {
         case .sample: Data(Self.sampleResponse.utf8)
-        case .empty: Data(#"{"data":{"requested0":{"nodes":[]},"authored0":{"nodes":[]},"team0":{"nodes":[]}}}"#.utf8)
+        case .empty: Data(#"{"data":{"requested0":{"nodes":[]},"authored0":{"nodes":[]},"team0":{"nodes":[]},"reviewed0":{"nodes":[]}}}"#.utf8)
+        case .reviewedOnly: Data(Self.reviewedOnlyResponse.utf8)
         case .failure: throw ForgeError(message: "HTTP 502: Bad Gateway (fixture)")
         case .file(let path): try Data(contentsOf: URL(fileURLWithPath: path))
         }
@@ -78,7 +82,9 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
         base: String = "main",
         isDraft: Bool = false,
         decision: String? = nil,
-        checks: String? = "SUCCESS"
+        checks: String? = "SUCCESS",
+        requests: Int = 1,
+        reviews: Int = 0
     ) -> String {
         let rollup = checks.map {
             #"{"nodes":[{"commit":{"statusCheckRollup":{"state":"\#($0)"}}}]}"#
@@ -87,7 +93,7 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
         return """
             {"number":\(number),"title":"\(title)","url":"https://github.com/plume-fixtures/app/pull/\(number)",\
             "state":"OPEN","isDraft":\(isDraft),"updatedAt":"2026-11-30T1\(number % 10):00:00Z",\
-            "reviewDecision":\(decisionJSON),"reviewRequests":{"totalCount":1},"latestReviews":{"totalCount":0},\
+            "reviewDecision":\(decisionJSON),"reviewRequests":{"totalCount":\(requests)},"latestReviews":{"totalCount":\(reviews)},\
             "commits":\(rollup),"isCrossRepository":false,\
             "repository":{"nameWithOwner":"plume-fixtures/app","defaultBranchRef":{"name":"main"}},\
             "author":{"login":"\(author)"},"headRefName":"\(head)","baseRefName":"\(base)"}
@@ -96,8 +102,9 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
 
     /// Two direct requests, one a stack of three; two of the viewer's own;
     /// one requested of a team, beside a direct request the team search
-    /// also returns. Each opens into the scenario `scenarios` names. #131's
-    /// title truncates at any row width, ahead of its two trailing glyphs.
+    /// also returns; one the viewer reviewed. Each opens into the scenario
+    /// `scenarios` names. #131's title truncates at any row width, ahead of
+    /// its two trailing glyphs.
     static let sampleResponse: String = {
         let requested = [
             node(101, "Add the review queue to Home", author: "alice", head: "alice/review-queue"),
@@ -117,8 +124,19 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
             ),
             requested[0],
         ]
-        func search(_ nodes: [String]) -> String { #"{"nodes":["# + nodes.joined(separator: ",") + "]}" }
-        return #"{"data":{"requested0":\#(search(requested)),"authored0":\#(search(authored)),"team0":\#(search(team))}}"#
+        return response(requested: requested, authored: authored, team: team, reviewed: [reviewedNode])
     }()
+
+    static let reviewedOnlyResponse = response(requested: [], authored: [], team: [], reviewed: [reviewedNode])
+
+    private static let reviewedNode = node(
+        141, "Cache avatar fetches per session",
+        author: "dave", head: "dave/avatar-cache", decision: "APPROVED", requests: 0, reviews: 1
+    )
+
+    private static func response(requested: [String], authored: [String], team: [String], reviewed: [String]) -> String {
+        func search(_ nodes: [String]) -> String { #"{"nodes":["# + nodes.joined(separator: ",") + "]}" }
+        return #"{"data":{"requested0":\#(search(requested)),"authored0":\#(search(authored)),"team0":\#(search(team)),"reviewed0":\#(search(reviewed))}}"#
+    }
 }
 #endif
