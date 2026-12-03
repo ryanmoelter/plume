@@ -91,7 +91,7 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
         requested: [PullRequest],
         authored: [PullRequest],
         teamOrDirect: [PullRequest],
-        reviewed: [PullRequest] = []
+        reviewed: [PullRequest]
     ) -> ReviewQueue {
         var seen = Set<PullRequestReference>()
         func claim(_ pulls: [PullRequest]) -> [PullRequest] {
@@ -184,9 +184,9 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
 
     /// The queue from this answer, with each failed search's pull requests
     /// taken from `previous` instead. When a repository's `requested` search
-    /// failed with nothing to fall back on, its team and reviewed results are
-    /// left out, since they can hold its direct requests too, which would
-    /// read as the team's or as already reviewed.
+    /// failed with nothing to fall back on, its team results are left out,
+    /// since they hold its direct requests too, which would read as the
+    /// team's.
     func queue(
         searches: [ReviewQueueSearch],
         previous: [ReviewQueueSearch: [ReviewQueue.PullRequest]]
@@ -195,13 +195,13 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
         for search in searches {
             merged[search] = failed.contains(search) ? previous[search] ?? [] : pulls[search] ?? []
         }
-        func lacksRequested(_ repository: String) -> Bool {
+        func hidesTeam(_ repository: String) -> Bool {
             let requested = ReviewQueueSearch(group: .requested, repository: repository)
             return failed.contains(requested) && previous[requested] == nil
         }
         func group(_ group: ReviewQueue.Group) -> [ReviewQueue.PullRequest] {
             searches
-                .filter { $0.group == group && !([.team, .reviewed].contains(group) && lacksRequested($0.repository)) }
+                .filter { $0.group == group && !(group == .team && hidesTeam($0.repository)) }
                 .flatMap { merged[$0] ?? [] }
         }
         let queue = ReviewQueue.sectioned(
@@ -217,18 +217,29 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
 /// The GraphQL requests behind the review queue, and their decoder.
 nonisolated enum ReviewQueueQuery {
     static let searchSize = 50
-    /// Repositories per request. Each has four searches of `searchSize`,
-    /// whose nodes each open three one-node connections, so a request asks
-    /// for about 8,000 nodes, far below GitHub's limit of 500,000, which
-    /// fails the whole request rather than trimming it.
+    /// Smaller, since what the viewer already reviewed matters least, and
+    /// every search's `first:` adds to the request's rate-limit cost.
+    static let reviewedSearchSize = 20
+    /// Repositories per request. Each has three searches of `searchSize` and
+    /// one of `reviewedSearchSize`, whose nodes each open three one-node
+    /// connections, so a request asks for about 6,800 nodes, far below
+    /// GitHub's limit of 500,000, which fails the whole request rather than
+    /// trimming it.
     static let chunkSize = 10
 
     private static let qualifiers: [(group: ReviewQueue.Group, qualifier: String)] = [
         (.requested, "user-review-requested:@me"),
         (.authored, "author:@me"),
         (.team, "review-requested:@me"),
-        (.reviewed, "reviewed-by:@me"),
+        // `review-requested` matches team requests as well as direct ones,
+        // so this drops everything an earlier group holds, even when that
+        // group's search fails.
+        (.reviewed, "reviewed-by:@me -author:@me -review-requested:@me"),
     ]
+
+    static func size(of group: ReviewQueue.Group) -> Int {
+        group == .reviewed ? reviewedSearchSize : searchSize
+    }
 
     /// A row draws only the checks' aggregate, so this asks for the rollup's
     /// state rather than every check, as `GitHubMentionQuery.statusFields` does.
@@ -303,7 +314,7 @@ nonisolated enum ReviewQueueQuery {
         let qualifier = Dictionary(uniqueKeysWithValues: qualifiers.map { ($0.group, $0.qualifier) })
         let declarations = searches.indices.map { "$search\($0): String!" }.joined(separator: ", ")
         let fields = searches.enumerated().map { index, search in
-            "\(alias(search, in: repositories)): search(query: $search\(index), type: ISSUE, first: \(searchSize)) "
+            "\(alias(search, in: repositories)): search(query: $search\(index), type: ISSUE, first: \(size(of: search.group))) "
                 + "{ nodes { ... on PullRequest { \(nodeFields) } } }"
         }
         return GitHubMentionQuery.Request(

@@ -36,7 +36,8 @@ struct ReviewQueueTests {
         let queue = ReviewQueue.sectioned(
             requested: [pull(1)],
             authored: [pull(2)],
-            teamOrDirect: [pull(1), pull(3)]
+            teamOrDirect: [pull(1), pull(3)],
+            reviewed: []
         )
         #expect(numbers(queue.requested) == [[1]])
         #expect(numbers(queue.authored) == [[2]])
@@ -44,10 +45,11 @@ struct ReviewQueueTests {
     }
 
     @Test func aPullRequestAppearsInOneGroupOnly() {
-        let queue = ReviewQueue.sectioned(requested: [pull(1), pull(1)], authored: [pull(1)], teamOrDirect: [pull(1)])
+        let queue = ReviewQueue.sectioned(requested: [pull(1), pull(1)], authored: [pull(1)], teamOrDirect: [pull(1)], reviewed: [pull(1)])
         #expect(numbers(queue.requested) == [[1]])
         #expect(queue.authored.isEmpty)
         #expect(queue.team.isEmpty)
+        #expect(queue.reviewed.isEmpty)
     }
 
     @Test func theReviewedGroupClaimsLast() {
@@ -155,13 +157,14 @@ struct ReviewQueueTests {
             "is:pr is:open archived:false author:@me repo:o/b",
             "is:pr is:open archived:false review-requested:@me repo:o/a",
             "is:pr is:open archived:false review-requested:@me repo:o/b",
-            "is:pr is:open archived:false reviewed-by:@me repo:o/a",
-            "is:pr is:open archived:false reviewed-by:@me repo:o/b",
+            "is:pr is:open archived:false reviewed-by:@me -author:@me -review-requested:@me repo:o/a",
+            "is:pr is:open archived:false reviewed-by:@me -author:@me -review-requested:@me repo:o/b",
         ])
         #expect(request.query.contains("requested0: search(query: $search0, type: ISSUE, first: 50)"))
         #expect(request.query.contains("requested1: search(query: $search1,"))
         #expect(request.query.contains("team1: search(query: $search5,"))
-        #expect(request.query.contains("reviewed0: search(query: $search6,"))
+        #expect(request.query.contains("team1: search(query: $search5, type: ISSUE, first: 50)"))
+        #expect(request.query.contains("reviewed0: search(query: $search6, type: ISSUE, first: 20)"))
         #expect(request.query.contains("reviewed1: search(query: $search7,"))
         #expect(request.query.contains("reviewDecision"))
         #expect(request.query.contains("headRefName baseRefName isCrossRepository"))
@@ -270,16 +273,13 @@ struct ReviewQueueTests {
         #expect(answer.queue(searches: [requested, reviewed], previous: [:]).queue.reviewed.isEmpty)
     }
 
-    @Test func aFailedRequestedSearchWithNothingToFallBackOnHidesItsReviewedResults() {
+    @Test func aFailedRequestedSearchLeavesTheReviewedResults() {
         let requested = ReviewQueueSearch(group: .requested, repository: "o/r")
         let reviewed = ReviewQueueSearch(group: .reviewed, repository: "o/r")
-        let otherReviewed = ReviewQueueSearch(group: .reviewed, repository: "o/q")
-        let answer = ReviewQueueAnswer(pulls: [reviewed: [pull(1), pull(2)], otherReviewed: [pull(3, repo: "q")]], failed: [requested])
-        let searches = [requested, reviewed, otherReviewed]
-        #expect(numbers(answer.queue(searches: searches, previous: [:]).queue.reviewed) == [[3]])
-        let fallback = answer.queue(searches: searches, previous: [requested: [pull(1)]]).queue
-        #expect(numbers(fallback.requested) == [[1]])
-        #expect(Set(numbers(fallback.reviewed)) == [[2], [3]])
+        let answer = ReviewQueueAnswer(pulls: [reviewed: [pull(2)]], failed: [requested])
+        let queue = answer.queue(searches: [requested, reviewed], previous: [:]).queue
+        #expect(queue.requested.isEmpty)
+        #expect(numbers(queue.reviewed) == [[2]])
     }
 
     @Test func onlyGitHubDotComOriginsAreQueued() {

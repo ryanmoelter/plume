@@ -78,7 +78,9 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
         base: String = "main",
         isDraft: Bool = false,
         decision: String? = nil,
-        checks: String? = "SUCCESS"
+        checks: String? = "SUCCESS",
+        requests: Int = 1,
+        reviews: Int = 0
     ) -> String {
         let rollup = checks.map {
             #"{"nodes":[{"commit":{"statusCheckRollup":{"state":"\#($0)"}}}]}"#
@@ -87,7 +89,7 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
         return """
             {"number":\(number),"title":"\(title)","url":"https://github.com/plume-fixtures/app/pull/\(number)",\
             "state":"OPEN","isDraft":\(isDraft),"updatedAt":"2026-11-30T1\(number % 10):00:00Z",\
-            "reviewDecision":\(decisionJSON),"reviewRequests":{"totalCount":1},"latestReviews":{"totalCount":0},\
+            "reviewDecision":\(decisionJSON),"reviewRequests":{"totalCount":\(requests)},"latestReviews":{"totalCount":\(reviews)},\
             "commits":\(rollup),"isCrossRepository":false,\
             "repository":{"nameWithOwner":"plume-fixtures/app","defaultBranchRef":{"name":"main"}},\
             "author":{"login":"\(author)"},"headRefName":"\(head)","baseRefName":"\(base)"}
@@ -96,8 +98,7 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
 
     /// Two direct requests, one a stack of three; two of the viewer's own;
     /// one requested of a team, beside a direct request the team search
-    /// also returns; one the viewer reviewed, beside a direct request
-    /// re-requested after the viewer's review. Each opens into the scenario
+    /// also returns; one the viewer reviewed. Each opens into the scenario
     /// `scenarios` names. #131's title truncates at any row width, ahead of
     /// its two trailing glyphs.
     static let sampleResponse: String = {
@@ -120,8 +121,10 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
             requested[0],
         ]
         let reviewed = [
-            node(141, "Cache avatar fetches per session", author: "dave", head: "dave/avatar-cache", decision: "APPROVED"),
-            requested[0],
+            node(
+                141, "Cache avatar fetches per session",
+                author: "dave", head: "dave/avatar-cache", decision: "APPROVED", requests: 0, reviews: 1
+            ),
         ]
         func search(_ nodes: [String]) -> String { #"{"nodes":["# + nodes.joined(separator: ",") + "]}" }
         return #"{"data":{"requested0":\#(search(requested)),"authored0":\#(search(authored)),"team0":\#(search(team)),"reviewed0":\#(search(reviewed))}}"#
