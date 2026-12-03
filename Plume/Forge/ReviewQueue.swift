@@ -21,8 +21,9 @@ nonisolated struct ReviewQueue: Equatable, Sendable {
             }
         }
 
-        /// Whether its pull requests wait on the viewer, which a reviewed
-        /// one doesn't until it is requested again.
+        /// Whether its pull requests still need something from the viewer:
+        /// a review, or seeing their own through. A reviewed one doesn't
+        /// until it is requested again.
         var isActionable: Bool { self != .reviewed }
     }
 

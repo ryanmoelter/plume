@@ -163,7 +163,7 @@ private struct ReviewQueueGroupView: View, ThemedView {
         self.showsOwner = showsOwner
         self.openReference = openReference
         self.actions = actions
-        let storage = AppStorage(wrappedValue: true, "homeReviews.\(group.rawValue).expanded")
+        let storage = AppStorage(wrappedValue: group.isActionable, "homeReviews.\(group.rawValue).expanded")
         _storedExpansion = storage
         _isShown = State(initialValue: storage.wrappedValue)
     }
