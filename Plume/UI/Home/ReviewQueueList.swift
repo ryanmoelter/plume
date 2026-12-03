@@ -24,6 +24,12 @@ enum ReviewQueueRouting {
             : .browser(destination.openingURL(for: url))
     }
 
+    /// The row's open mark: a chevron where the row opens inside Plume, the
+    /// link mark otherwise.
+    nonisolated static func openSymbol(for choice: Choice) -> String {
+        choice == .plume ? "chevron.forward" : LinkOpenIcon.symbol
+    }
+
     static func choice(for pull: ReviewQueue.PullRequest, root: String?) -> Choice {
         guard let url = URL(string: pull.entry.url) else { return .nowhere }
         let settings = AppSettings.shared
@@ -104,7 +110,8 @@ struct ReviewQueueList: View, ThemedView {
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, entry in
                 ReviewQueueGroupView(
                     group: entry.group, rows: entry.rows, isCollapsible: isCollapsible,
-                    showsOwner: showsOwner, actions: actions
+                    showsOwner: showsOwner, actions: actions,
+                    route: { ReviewQueueRouting.choice(for: $0, root: store.root(for: $0.reference)) }
                 )
                     .transition(transition(index))
             }
@@ -156,13 +163,18 @@ private struct ReviewQueueGroupView: View, ThemedView {
     let isCollapsible: Bool
     let showsOwner: Bool
     let actions: ReviewQueueRowActions
+    let route: (ReviewQueue.PullRequest) -> ReviewQueueRouting.Choice
     @Environment(\.theme) var theme
     @AppStorage private var storedExpansion: Bool
     /// What the bracket and rows animate, rather than the stored setting:
     /// `@AppStorage` delivers its new value in a transaction of its own.
     @State private var isShown: Bool
 
-    init(group: ReviewQueue.Group, rows: [ReviewQueue.Row], isCollapsible: Bool, showsOwner: Bool, actions: ReviewQueueRowActions) {
+    init(
+        group: ReviewQueue.Group, rows: [ReviewQueue.Row], isCollapsible: Bool, showsOwner: Bool,
+        actions: ReviewQueueRowActions, route: @escaping (ReviewQueue.PullRequest) -> ReviewQueueRouting.Choice
+    ) {
+        self.route = route
         self.group = group
         self.rows = rows
         self.isCollapsible = isCollapsible
@@ -190,7 +202,10 @@ private struct ReviewQueueGroupView: View, ThemedView {
         } rows: {
             if isExpanded {
                 ForEach(rows) { row in
-                    ReviewQueueRow(row: row, group: group, showsOwner: showsOwner, actions: actions)
+                    ReviewQueueRow(
+                        row: row, group: group, showsOwner: showsOwner, actions: actions,
+                        openSymbol: ReviewQueueRouting.openSymbol(for: route(row.pullRequest))
+                    )
                 }
             }
         }
@@ -224,6 +239,7 @@ struct ReviewQueueRow: View, ThemedView {
     let group: ReviewQueue.Group
     let showsOwner: Bool
     let actions: ReviewQueueRowActions
+    let openSymbol: String
     @Environment(\.theme) var theme
     @Environment(\.openSettings) private var openSettings
     @State private var isHoveringMenu = false
@@ -270,10 +286,11 @@ struct ReviewQueueRow: View, ThemedView {
                         .truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
-                LinkOpenIcon()
+                Image(systemName: openSymbol)
+                    .foregroundStyle(colors.selection)
                     .font(typography.caption.font)
                     .frame(width: InfoPaneLayout.iconColumnWidth)
-                    .plumeID(AccessibilityID.homeReviewRowOpen, label: label, invoke: open)
+                    .plumeID(AccessibilityID.homeReviewRowOpen, label: label, value: openSymbol, invoke: open)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

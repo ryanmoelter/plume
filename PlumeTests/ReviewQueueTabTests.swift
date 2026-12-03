@@ -4,6 +4,13 @@ import Testing
 @testable import Plume
 
 struct ReviewQueueRoutingTests {
+    @Test func theOpenMarkShowsWhereTheRowOpens() {
+        let url = URL(string: "https://github.com/o/r/pull/1")!
+        #expect(ReviewQueueRouting.openSymbol(for: .plume) == "chevron.forward")
+        #expect(ReviewQueueRouting.openSymbol(for: .browser(url)) == LinkOpenIcon.symbol)
+        #expect(ReviewQueueRouting.openSymbol(for: .nowhere) == LinkOpenIcon.symbol)
+    }
+
     private let github = URL(string: "https://github.com/o/r/pull/1")!
 
     @Test func aFixtureRowOpensInPlumeOnlyWithTheLabOn() {
