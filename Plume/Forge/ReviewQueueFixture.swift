@@ -51,7 +51,7 @@ nonisolated enum ReviewQueueFixture: Equatable, Sendable {
 
     private static let scenarios = [
         101: "theirs", 111: "read-only", 112: "checks-failing", 113: "minimal",
-        121: "rich", 122: "draft", 131: "conflicts", 141: "theirs",
+        121: "rich", 122: "draft", 131: "conflicts", 141: "reviewed",
     ]
 
     func response() throws -> Data {

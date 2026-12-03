@@ -224,8 +224,9 @@ nonisolated struct ReviewQueueAnswer: Equatable, Sendable {
 /// The GraphQL requests behind the review queue, and their decoder.
 nonisolated enum ReviewQueueQuery {
     static let searchSize = 50
-    /// Smaller, since what the viewer already reviewed matters least, and
-    /// every search's `first:` adds to the request's rate-limit cost.
+    /// The reviewed search's limit per repository. Smaller, since what the
+    /// viewer already reviewed matters least, and every search's `first:`
+    /// adds to the request's rate-limit cost.
     static let reviewedSearchSize = 20
     /// Repositories per request. Each has three searches of `searchSize` and
     /// one of `reviewedSearchSize`, whose nodes each open three one-node

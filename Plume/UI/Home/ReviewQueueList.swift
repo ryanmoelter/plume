@@ -134,7 +134,7 @@ struct ReviewQueueMessage: View, ThemedView {
             .emphasis(.secondary)
             .lineLimit(2)
             .padding(.horizontal, ReviewQueueRow.horizontalPadding)
-            .plumeID(id)
+            .plumeID(id, value: text)
     }
 }
 
@@ -180,6 +180,7 @@ private struct ReviewQueueGroupView: View, ThemedView {
                 action: toggle
             )
             .font(typography.caption.font)
+            .background { Color.clear.plumeID(AccessibilityID.homeReviewsGroupTitle, label: group.rawValue, value: group.title) }
         } rows: {
             if isShown {
                 ForEach(rows) { row in
