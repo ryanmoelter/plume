@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The open GitHub pull requests waiting on the viewer, across the projects
-/// in Settings ▸ Projects, for Home's Reviews section.
+/// in Settings ▸ Projects, for the Reviews surface's queue.
 ///
 /// One `gh api graphql` request per `ReviewQueueQuery.chunkSize` projects
 /// answers every group, run and decoded off the main actor. An answer
@@ -79,9 +79,6 @@ final class ReviewQueueStore {
 
     var hasRepositories: Bool { !repositories.isEmpty }
 
-    /// Whether Home shows the section at all: only with the Review lab on,
-    /// and once some project is on GitHub.
-    var showsQueue: Bool { isLabEnabled && hasRepositories }
     /// False until `track` first resolves, so an empty `repositories` can
     /// still mean "not looked yet".
     private(set) var hasResolved = false
@@ -194,7 +191,7 @@ final class ReviewQueueStore {
 
     private static func makeShared() -> ReviewQueueStore {
         let isEnabled: @MainActor () -> Bool = { AppSettings.shared.labsReviewEnabled }
-        // The test host opens Home at launch, and must never run `gh`.
+        // The test host launches the app, and must never run `gh`.
         if NSClassFromString("XCTestCase") != nil {
             return ReviewQueueStore(
                 run: { _ in throw ForgeError(message: "GitHub is unavailable in tests") },

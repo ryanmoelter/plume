@@ -1,8 +1,8 @@
 #if DEBUG
 import Foundation
 
-/// Stands in for GitHub behind `ReviewQueueStore`'s runner, so Home's
-/// Reviews section renders with no account and no network.
+/// Stands in for GitHub behind `ReviewQueueStore`'s runner, so the review
+/// queue renders with no account and no network.
 ///
 /// `PLUME_REVIEW_QUEUE_FIXTURE` picks it: `sample` for the built-in queue,
 /// `empty` for one with nothing in it, `failure` for a request that always

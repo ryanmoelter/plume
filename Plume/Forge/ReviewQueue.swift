@@ -1,6 +1,6 @@
 import Foundation
 
-/// The open pull requests Home's Reviews section lists, in its three groups.
+/// The open pull requests the review queue lists, in its three groups.
 nonisolated struct ReviewQueue: Equatable, Sendable {
     enum Group: String, CaseIterable, Sendable {
         /// The viewer's review is requested directly.

@@ -58,15 +58,9 @@ struct ReviewQueueRowActions {
     let openInPlume: (ReviewQueue.Row) -> Void
 }
 
-/// The review queue's groups, or the message standing in for them. The body
-/// has no container of its own, so each element takes `transition` from
-/// whatever stack holds it.
+/// The review queue's groups, or the message standing in for them.
 struct ReviewQueueList: View, ThemedView {
     let store: ReviewQueueStore
-    /// Whether each group's header folds its rows. The list has no header of
-    /// its own; whoever shows one decides whether that collapses.
-    let isCollapsible: Bool
-    var transition: (Int) -> AnyTransition = { _ in .identity }
     let actions: ReviewQueueRowActions
     @Environment(\.theme) var theme
     @State private var settings = AppSettings.shared
@@ -83,17 +77,6 @@ struct ReviewQueueList: View, ThemedView {
             .filter { !$0.rows.isEmpty }
     }
 
-    /// How many elements `transition` is asked about.
-    static func elementCount(of store: ReviewQueueStore) -> Int {
-        guard let queue = store.queue, !queue.isEmpty else { return 1 }
-        return groups(of: queue).count + (store.failureMessage == nil ? 0 : 1)
-    }
-
-    static func rowCount(of store: ReviewQueueStore) -> Int {
-        guard let queue = store.queue else { return 0 }
-        return ReviewQueue.Group.allCases.reduce(0) { $0 + queue.rows(in: $1).count }
-    }
-
     static func stateValue(of store: ReviewQueueStore) -> String {
         if let queue = store.queue {
             let counts = ReviewQueue.Group.allCases.map { "\($0.rawValue): \(queue.rows(in: $0).count)" }.joined(separator: ", ")
@@ -107,13 +90,11 @@ struct ReviewQueueList: View, ThemedView {
             let groups = Self.groups(of: queue)
             let showsOwner = (settings.projectsConfiguration.reviewQueueOwnerPrefix ?? .auto)
                 .showsOwner(amongNamesWithOwner: store.repositories.map(\.nameWithOwner))
-            ForEach(Array(groups.enumerated()), id: \.element.id) { index, entry in
+            ForEach(groups) { entry in
                 ReviewQueueGroupView(
-                    group: entry.group, rows: entry.rows, isCollapsible: isCollapsible,
-                    showsOwner: showsOwner, actions: actions,
+                    group: entry.group, rows: entry.rows, showsOwner: showsOwner, actions: actions,
                     route: { ReviewQueueRouting.choice(for: $0, root: store.root(for: $0.reference)) }
                 )
-                    .transition(transition(index))
             }
             if let failure = store.failureMessage {
                 message(
@@ -121,17 +102,13 @@ struct ReviewQueueList: View, ThemedView {
                     id: AccessibilityID.homeReviewsError
                 )
                 .padding(.top, 8)
-                .transition(transition(groups.count))
             }
         } else if store.queue != nil, store.failureMessage == nil {
             message("Nothing to review.", id: AccessibilityID.homeReviewsEmptyState)
-                .transition(transition(0))
         } else if let failure = store.failureMessage {
             message("Couldn't load reviews: \(failure)", id: AccessibilityID.homeReviewsError)
-                .transition(transition(0))
         } else {
             message("Loading reviews…", id: AccessibilityID.homeReviewsLoading)
-                .transition(transition(0))
         }
     }
 
@@ -160,7 +137,6 @@ struct ReviewQueueMessage: View, ThemedView {
 private struct ReviewQueueGroupView: View, ThemedView {
     let group: ReviewQueue.Group
     let rows: [ReviewQueue.Row]
-    let isCollapsible: Bool
     let showsOwner: Bool
     let actions: ReviewQueueRowActions
     let route: (ReviewQueue.PullRequest) -> ReviewQueueRouting.Choice
@@ -171,13 +147,12 @@ private struct ReviewQueueGroupView: View, ThemedView {
     @State private var isShown: Bool
 
     init(
-        group: ReviewQueue.Group, rows: [ReviewQueue.Row], isCollapsible: Bool, showsOwner: Bool,
+        group: ReviewQueue.Group, rows: [ReviewQueue.Row], showsOwner: Bool,
         actions: ReviewQueueRowActions, route: @escaping (ReviewQueue.PullRequest) -> ReviewQueueRouting.Choice
     ) {
         self.route = route
         self.group = group
         self.rows = rows
-        self.isCollapsible = isCollapsible
         self.showsOwner = showsOwner
         self.actions = actions
         let storage = AppStorage(wrappedValue: true, "homeReviews.\(group.rawValue).expanded")
@@ -185,22 +160,20 @@ private struct ReviewQueueGroupView: View, ThemedView {
         _isShown = State(initialValue: storage.wrappedValue)
     }
 
-    private var isExpanded: Bool { !isCollapsible || isShown }
-
     var body: some View {
-        InfoPaneBracketedSection(isExpanded: isExpanded, level: .nested) {
+        InfoPaneBracketedSection(isExpanded: isShown, level: .nested) {
             InfoPaneSubgroupHeader(
                 title: group.title,
                 count: rows.count,
-                isExpanded: isExpanded,
+                isExpanded: isShown,
                 accessibilityID: AccessibilityID.homeReviewsGroupHeader,
                 accessibilityLabel: group.rawValue,
                 emphasis: .secondary,
-                action: toggleAction
+                action: toggle
             )
             .font(typography.caption.font)
         } rows: {
-            if isExpanded {
+            if isShown {
                 ForEach(rows) { row in
                     ReviewQueueRow(
                         row: row, group: group, showsOwner: showsOwner, actions: actions,
@@ -216,11 +189,6 @@ private struct ReviewQueueGroupView: View, ThemedView {
         .onChange(of: storedExpansion) { _, stored in
             if stored != isShown { isShown = stored }
         }
-    }
-
-    private var toggleAction: (() -> Void)? {
-        guard isCollapsible else { return nil }
-        return toggle
     }
 
     private func toggle() {

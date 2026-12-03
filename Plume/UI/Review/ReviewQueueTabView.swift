@@ -2,7 +2,7 @@ import AppKit
 import SwiftData
 import SwiftUI
 
-/// Home's review queue as a tab, at Home's content width. In the Reviews
+/// The review queue as a tab, at Home's content width. In the Reviews
 /// surface a row opens its pull request through `ReviewQueueOpening`; in any
 /// other task, in a review tab of that task.
 struct ReviewQueueTabView: View {
@@ -15,7 +15,7 @@ struct ReviewQueueTabView: View {
 
     var body: some View {
         ReviewQueueTabContent(task: task)
-            .homeReviewsTracking(tasks: TaskStore.listed(tasks.filter { !$0.isArchived }))
+            .reviewQueueTracking(tasks: TaskStore.listed(tasks.filter { !$0.isArchived }))
             .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
             .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
             .foregroundStyle(ThemeChrome.foreground(for: colorScheme) ?? .primary)
@@ -41,7 +41,7 @@ private struct ReviewQueueTabContent: View, ThemedView {
                     .padding(.bottom, 4)
                 if store.hasRepositories {
                     ReviewQueueList(
-                        store: store, isCollapsible: true,
+                        store: store,
                         actions: ReviewQueueRowActions(open: openRow, openInPlume: { openInPlume($0.pullRequest) })
                     )
                 } else if !store.hasResolved {

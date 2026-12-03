@@ -333,7 +333,7 @@ struct ReviewQueueStoreTests {
         await store.track(repoPaths: ["/p"], configuration: ProjectsConfiguration())
         store.refreshIfDue()
         #expect(!store.isFetching)
-        #expect(!store.showsQueue)
+        #expect(!store.hasRepositories)
         #expect(calls.withLock { $0 } == 0)
         #expect(resolves.withLock { $0 } == 0)
     }
@@ -349,12 +349,11 @@ struct ReviewQueueStoreTests {
             isEnabled: { isEnabled }
         )
         await fetching(store) { await store.track(repoPaths: [], configuration: ProjectsConfiguration()) }
-        #expect(store.showsQueue)
+        #expect(store.hasRepositories)
         isEnabled = false
         clock.advance(ReviewQueueStore.cacheLifetime + 1)
         store.refreshIfDue()
         #expect(!store.isFetching)
-        #expect(!store.showsQueue)
         #expect(calls.withLock { $0 } == 1)
     }
 
