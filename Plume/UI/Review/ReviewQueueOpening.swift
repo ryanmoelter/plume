@@ -24,13 +24,16 @@ enum ReviewQueueOpening {
     ) -> (task: WorkTask, tab: TaskTab) {
         ReviewPaneVisibility.shared.isShown = false
         let target = ReviewTarget.pullRequest(reference)
-        if let tab = existingTab(for: target, in: context), let task = tab.task {
+        if let tab = existingTab(for: target, in: context), let task = tab.task, !task.isSurface {
             TaskStore.selectTab(tab, in: task)
             return (task, tab)
         }
         let surface = TaskStore.reviewsSurface(in: context)
-        let tab = TaskStore.openReviewTab(for: target, in: surface, context: context)
-        tab.workspace = root.map { .directory($0, repoPath: ProjectRoot.repositoryDirectory(forRoot: $0)) } ?? TabWorkspace()
+        let isNew = !surface.liveTabs.contains { $0.kind == .review && $0.reviewTarget == target }
+        let tab = TaskStore.openReviewBesideQueue(target, in: surface, context: context)
+        if isNew {
+            tab.workspace = root.map { .directory($0, repoPath: ProjectRoot.repositoryDirectory(forRoot: $0)) } ?? TabWorkspace()
+        }
         return (surface, tab)
     }
 

@@ -234,6 +234,74 @@ struct ReviewsSurfaceTests {
         #expect(opened.task.orderedTabs.first?.kind == .reviewQueue)
     }
 
+    @Test func aRowOpensBesideTheQueueAtItsNarrowest() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let queue = try #require(surface.tabs.first)
+        let earlier = TaskStore.openReviewTab(for: .pullRequest(pull().reference), in: surface, context: context)
+        TaskStore.setSplitFraction(0.5, in: surface)
+
+        let opened = ReviewQueueOpening.open(pull(), root: nil, in: context)
+        #expect(surface.tabs(inPane: 0).map(\.id) == [queue.id])
+        #expect(surface.tabs(inPane: 1).map(\.id) == [earlier.id, opened.tab.id])
+        #expect(surface.selectedTabID == opened.tab.id)
+        #expect(surface.focusedPane == 1)
+        #expect(surface.splitFraction == TaskStore.splitFractionRange.lowerBound)
+    }
+
+    @Test func anOpenSplitKeepsItsWidthAndTakesTheReview() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let queue = try #require(surface.tabs.first)
+        let first = ReviewQueueOpening.open(pull(), root: nil, in: context).tab
+        TaskStore.setSplitFraction(0.4, in: surface)
+        TaskStore.selectTab(queue, in: surface)
+
+        let second = ReviewQueueOpening.open(pull(), root: nil, in: context).tab
+        #expect(surface.tabs(inPane: 0).map(\.id) == [queue.id])
+        #expect(surface.tabs(inPane: 1).map(\.id) == [first.id, second.id])
+        #expect(surface.selectedTabID == second.id)
+        #expect(surface.splitFraction == 0.4)
+    }
+
+    @Test func aRowReusesItsTabInTheReviewPane() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let pull = pull()
+        let first = ReviewQueueOpening.open(pull, root: nil, in: context).tab
+        let other = ReviewQueueOpening.open(self.pull(), root: nil, in: context).tab
+
+        let again = ReviewQueueOpening.open(pull, root: nil, in: context).tab
+        #expect(again.id == first.id)
+        #expect(surface.tabs(inPane: 1).map(\.id) == [first.id, other.id])
+        #expect(surface.selectedTabID == first.id)
+    }
+
+    @Test func aReviewInTheQueuesPaneMovesBesideIt() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let queue = try #require(surface.tabs.first)
+        let pull = pull()
+        let first = ReviewQueueOpening.open(self.pull(), root: nil, in: context).tab
+        let stray = TaskStore.addTab(to: surface, kind: .review, pane: 0, in: context)
+        stray.reviewTarget = .pullRequest(pull.reference)
+
+        let opened = ReviewQueueOpening.open(pull, root: nil, in: context).tab
+        #expect(opened.id == stray.id)
+        #expect(surface.tabs(inPane: 0).map(\.id) == [queue.id])
+        #expect(surface.tabs(inPane: 1).map(\.id) == [first.id, stray.id])
+    }
+
+    @Test func closingTheLastSplitReviewLeavesTheQueueAlone() throws {
+        let context = try makeContext()
+        let surface = TaskStore.reviewsSurface(in: context)
+        let queue = try #require(surface.tabs.first)
+        let opened = ReviewQueueOpening.open(pull(), root: nil, in: context).tab
+        TaskStore.closeTab(opened, in: context)
+        #expect(!surface.isSplit)
+        #expect(surface.liveTabs.map(\.id) == [queue.id])
+    }
+
     @Test func aRowFocusesAReviewTabDraggedIntoAnotherTask() throws {
         let context = try makeContext()
         let pull = pull()

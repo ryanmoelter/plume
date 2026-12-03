@@ -268,6 +268,32 @@ enum TaskStore {
         return task
     }
 
+    /// Shows `target` in the surface's second pane, beside the pinned queue:
+    /// its existing tab if the surface has one, else a new tab. A split this
+    /// creates takes every review out of the queue's pane and starts the
+    /// queue at its narrowest.
+    @discardableResult
+    static func openReviewBesideQueue(_ target: ReviewTarget, in surface: WorkTask, context: ModelContext) -> TaskTab {
+        let tab = surface.orderedLiveTabs.first { $0.kind == .review && $0.reviewTarget == target } ?? {
+            let tab = addTab(to: surface, kind: .review, pane: surface.paneCount - 1, selecting: false, in: context)
+            tab.reviewTarget = target
+            return tab
+        }()
+        var panes = paneStates(of: surface)
+        if panes.count < 2 {
+            let reviews = panes[0].tabs.filter { !$0.isPinned }
+            take(reviews.map(\.id), from: &panes[0])
+            panes.append(PaneState(tabs: reviews, shown: tab.id))
+            setSplitFraction(splitFractionRange.lowerBound, in: surface)
+        } else if let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }), source != panes.count - 1 {
+            panes[panes.count - 1].tabs += take([tab.id], from: &panes[source])
+        }
+        panes[panes.count - 1].shown = tab.id
+        commit(panes, to: surface, focusing: tab.id)
+        selectTab(tab, in: surface)
+        return tab
+    }
+
     static func existingReviewsSurface(in context: ModelContext) -> WorkTask? {
         let raw = TaskSurfaceKind.reviews.rawValue
         let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.surfaceKindRaw == raw })
