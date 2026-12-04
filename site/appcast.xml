@@ -3,58 +3,42 @@
   <channel>
     <title>Plume</title>
     <item>
-      <title>Plume 0.21.0-beta.3</title>
-      <pubDate>Tue, 01 Dec 2026 03:26:22 +0000</pubDate>
+      <title>Plume 0.21.0-beta.4</title>
+      <pubDate>Fri, 04 Dec 2026 02:39:12 +0000</pubDate>
       <sparkle:channel>beta</sparkle:channel>
-      <sparkle:version>46</sparkle:version>
-      <sparkle:shortVersionString>0.21.0-beta.3</sparkle:shortVersionString>
+      <sparkle:version>47</sparkle:version>
+      <sparkle:shortVersionString>0.21.0-beta.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.21.0-beta.3</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.21.0-beta.4</sparkle:fullReleaseNotesLink>
       <description sparkle:format="markdown"><![CDATA[
 
 ### New
 
-- Support GitLab merge requests, through `glab` (like GitHub pull requests)
-  - See a merge request's status in the sidebar, Home, pins and chat links
-  - Mention your merge requests with `!` (alongside the usual `@`) in the composer
-  - Set up `glab` in Settings > Integrations > Code Hosting
-- Labs: Review GitHub pull requests in a Plume tab
-  - Be warned, this is a little rough right now
-  - Turn on in Settings > Labs
-  - Read the description, reviews, and checks in Overview
-  - Comment on lines, reply to and resolve threads, and submit a review
-  - Show a diff side by side, and expand the hidden lines around a change
-  - Edit labels, reviewers and assignees, and merge, close or reopen the PR
-- Better child sessions
-  - Collapse a parent's child tabs behind a chevron
-  - Hear from a child when it sends a note, instead of waiting for all children to finish
-  - Let a parent message a child mid-turn
-  - Let a parent close a child it started
-- Show Workflow runs in their own info pane section
-- Let agents lease iOS Simulators with `plume devices claim --kind=simulator`
-- Cap number of device instances for agents
-  - Cap how many simulators, emulators, and VMs run at once, and how many in total, in Settings > Integrations > Devices
-  - Shut down an idle device Plume booted at the number cap or after 5 idle minutes
-    - Devices you started yourself are never stopped
-- Show each chat's Claude or Codex icon when a task mixes the two
+- Labs: Reviews in the sidebar
+  - Turn on the Reviews lab in Settings > Labs
+  - See open GitHub pull requests from your projects that need your attention
+  - Drag a review into any task to keep it with your work
+- ⌘N now opens Home, ready to start a new task in the project you're on
+  - New Terminal Task is on ⌘⌥N, and in the sidebar's + menu
+  - New Task is now New Agent Task
+  - You can rebind both shortcuts in Settings > Shortcuts
+- Home and Reviews stay visible at the top of the sidebar even when scrolling
 - Misc fixes
-  - Stop listing a Codex chat's own thread as a working subagent
-  - Collapse long messages between agents even more (~3 lines showing)
-  - Don't show "Searching..." over autocomplete suggestions with `@`, `#`, `!`, etc.
-  - Show a message Plume sends an agent mid-turn as an event, not as your text
-  - Highlight every `$skill` in the Codex composer
+  - Name the MCP tool in a permission prompt, not just "an MCP tool" (thanks Martin!)
+  - Tag a child's reply when it reached the parent
+  - Show a child session's title more clearly on Home rows
 
 ### Recently
 
+- Support GitLab merge requests, through `glab`
+- Labs: Review GitHub pull requests in a Plume tab
+- Better child sessions: collapse child tabs, hear notes right away, message and close children
 - Show messages between agents as bubbles
 - Show Workflow runs in the chat
-- Drafts
-- Labs: Run macOS VMs, from a device tab
-- Better Codex support
 
 
 ]]></description>
-      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.21.0-beta.3/Plume-0.21.0-beta.3.dmg" sparkle:edSignature="ukosBlneFVrBweC3WEKcVxcIw2LLzHdZk7r1MWKppxdwFLfVZ1C06G916GI//9StMQguqZem1G2YzQz47PX+Aw==" length="41827400" type="application/octet-stream" />
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.21.0-beta.4/Plume-0.21.0-beta.4.dmg" sparkle:edSignature="q0fITI97ClDmi4vb3zYRuhOWG4dtbhbk/uI9/h7gSQrPoD98XBTx9iUIm4b8nIatj0BuXjTw2Iyps+5+Y2onBA==" length="42092212" type="application/octet-stream" />
     </item>
     <item>
       <title>Plume 0.20.0</title>
