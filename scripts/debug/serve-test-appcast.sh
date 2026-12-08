@@ -146,7 +146,8 @@ APPCAST="$TMP/appcast.xml"
 # The repo's CHANGELOG.md under a synthetic section for this build, run
 # through the same path a real release takes. Sparkle hides the sections the
 # running build already has, so the window shows the test section plus every
-# stable release newer than the running build.
+# stable release newer than the running build. A draft section renders like
+# any other, since testing mid-cycle is the usual case.
 CHANGELOG="$TMP/CHANGELOG.md"
 {
   cat <<NOTES
@@ -159,12 +160,12 @@ This is **local test build $VERSION** served by \`scripts/debug/serve-test-appca
 - Confirms Sparkle can find, verify, and install an update end to end.
 
 NOTES
-  sed '1,/^## /{/^## /!d;}' "$(dirname "${BASH_SOURCE[0]}")/../../CHANGELOG.md"
+  sed -e '1,/^## /{/^## /!d;}' -e 's/^## Draft: /## /' "$(dirname "${BASH_SOURCE[0]}")/../../CHANGELOG.md"
 } >"$CHANGELOG"
 
 NOTES_HTML="$TMP/notes.html"
 changelog_notes_html "$CHANGELOG" "" >"$NOTES_HTML" \
-  || fail "could not convert the release notes — is CHANGELOG.md's top section still a draft?"
+  || fail "could not convert the release notes in CHANGELOG.md"
 
 echo "--- building appcast ---"
 {
