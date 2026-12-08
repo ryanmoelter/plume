@@ -37,7 +37,9 @@
 #
 # Release notes come from CHANGELOG.md. Its top section must be this release
 # (`## <MARKETING_VERSION> (<CURRENT_PROJECT_VERSION>)`); it becomes the
-# GitHub release body and, unchanged, the appcast's markdown notes.
+# GitHub release body. The appcast item's notes are HTML holding the newest
+# sections (changelog_notes_html), so an update shows every release the
+# install skipped.
 set -uo pipefail
 
 BETA=false
@@ -361,13 +363,16 @@ ENCLOSURE_URL="https://github.com/ryanmoelter/plume/releases/download/$TAG/$(bas
 NOTES_LINK="https://github.com/ryanmoelter/plume/releases/tag/$TAG"
 CHANNEL=""
 [ "$BETA" = true ] && CHANNEL="$APPCAST_BETA_CHANNEL"
+NOTES_HTML="$OUT/notes.html"
+changelog_notes_html "$CHANGELOG" "$CHANNEL" >"$NOTES_HTML" \
+  || fail "could not convert the release notes in $CHANGELOG to HTML"
 NEW_ITEM="$OUT/item.xml"
 # Its file name is the asset name a stable release attaches it under.
 APPCAST="$OUT/feed/appcast.xml"
 mkdir -p "$(dirname "$APPCAST")"
 
 appcast_item "$CHANNEL" "Plume $VERSION" "$PUB_DATE" "$CFBUNDLE_VERSION" \
-  "$CFBUNDLE_SHORT_VERSION" "$MIN_SYSTEM_VERSION" "$NOTES_LINK" "$NOTES_FILE" \
+  "$CFBUNDLE_SHORT_VERSION" "$MIN_SYSTEM_VERSION" "$NOTES_LINK" "$NOTES_HTML" \
   "$ENCLOSURE_URL" "$ED_SIGNATURE" "$DMG_LENGTH" >"$NEW_ITEM" \
   || fail "could not write the appcast item"
 appcast_compose "$NEW_ITEM" "$PUBLISHED_APPCAST" >"$APPCAST" \
