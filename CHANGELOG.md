@@ -232,40 +232,6 @@
 
 - Fix Beta updates
 
-### 0.19.0
-
-- Bundle Plume's agent skills, and offer to install them from Home
-  - Teach agents to use `plume`, `plume devices`, `plume wt`, and `plume stack`
-- Get Beta updates through Settings > Updates > Update source
-- Update using the built-in updater, even when installed via Homebrew
-- See subagents and background work on Home, as chips on each item
-- Update rendering of plans and subagent transcripts to share the chat's renderer
-  - This means all improvement to the main chat like copy/paste across items, link chips for GitHub/Linear, etc. all work in plans and subagents
-- Improve Android device tabs
-  - Pair a phone over Wi-Fi with a QR code or pairing code
-  - Render emulators on the GPU, using about 95% less CPU
-  - Copy/paste with the Mac clipboard into any device tab
-  - Fold and unfold foldable emulators from the tab
-  - Lower a physical device's video quality on a slow connection
-  - Use less memory/CPU when streaming physical devices
-  - Allow agents to specify phone/tablet/foldable instead of a specific model when reserving remote devices
-- Make the info pane clearer
-  - Show all PRs in the same section
-  - List all check statuses for a given PR
-  - Copy a Linear issue's link from its row
-- Add the extended color palette, and match Home's sun and moon to your theme
-- Misc fixes
-  - Polish the composer
-    - Keep code blocks and text inside list items, indented like CommonMark
-    - Paste a URL over selected text to link it
-  - Show a tooltip on file chips with the file's full path
-  - Show new project/worktree/folder options at the top of their dropdowns
-  - ⌘⇧H opens Home
-  - On Home, choosing a group picks its project
-  - Mark a task unread when its terminal rings the bell
-  - Stop agents from outliving Plume after a crash
-  - Fix a rare transcript issue when an agent moves into a worktree
-
 ## 0.19.0 (39)
 
 ### New
@@ -387,14 +353,6 @@
   - Fade in the group header buttons on hover
   - Reorder the task context menu, and add icons to it
 
-### 0.16.x recap
-
-- Select chat text across messages, and copy it as markdown
-- Connect Linear, in Settings > Integrations
-  - See the Linear issues a conversation is working on in the sidebar and info pane
-- See formatting as you type in the composer
-- Import tasks from Orca
-
 ## 0.16.0 (35)
 
 ### New
@@ -466,16 +424,6 @@
   - Reflect refusals for permission mode changes in the dropdown
   - Hide empty thinking blocks
 
-### 0.13.x recap
-
-- Run Codex agents (beta)
-- Auto-update Plume via homebrew or the DMG file
-- Overhaul settings pages
-- Improve chat animations
-- Show a new "waiting" status when only subagents are working
-- Press Esc to interrupt the agent
-- Choose a default model for new Claude tabs
-
 ## 0.13.3 (31)
 
 - Press Esc to interrupt the agent, like in Claude Code
@@ -488,28 +436,10 @@
 - Move the "Send message with" setting to Settings → Shortcuts
   - Change the default for new installs to send with return instead of cmd+return
 
-### 0.13.x recap
-
-- Run Codex agents (beta)
-- Auto-update Plume via homebrew or the DMG file
-- Overhaul settings pages
-- Improve chat animations
-- Show a new "waiting" status when only subagents are working
-- Polish the sidebar, plans, and composer
-
 ## 0.13.2 (30)
 
 - Fix the sleep helper not coming back after a Homebrew upgrade, for real this time
   - If you upgraded to 0.13.1 with `brew`, reinstall the helper once from Settings → Keep Awake
-
-### 0.13.x recap
-
-- Run Codex agents (beta)
-- Auto-update Plume via homebrew or the DMG file
-- Overhaul settings pages
-- Improve chat animations
-- Show a new "waiting" status when only subagents are working
-- Polish the sidebar, plans, and composer
 
 ## 0.13.1 (29)
 
@@ -538,13 +468,6 @@
   - Rebalance the minimap so long responses stand out without taking over
   - Fix a slash command as the first message in a conversation
 - Keep ⌘, ⌘H, and ⌘Q working while a terminal has focus
-
-### 0.13.0 recap
-
-- Run Codex agents (beta)
-- Auto-update Plume via homebrew or the DMG file
-- Overhaul settings pages
-- Improve chat animations
 
 ## 0.13.0 (28)
 
