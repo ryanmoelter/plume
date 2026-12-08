@@ -44,7 +44,7 @@ Verifying the Debug build before merging is the real gate; the Release verificat
 
 Then add a section at the top of `CHANGELOG.md` headed `## <MARKETING_VERSION> (<CURRENT_PROJECT_VERSION>)`. `package-release.sh` refuses to build without it. A drafted section is headed `## Draft: <version> (<build>)`, and the script refuses to package that too. Leave a draft uncommitted. Once you've reviewed the notes and removed `Draft: `, commit the section.
 
-End the section with a `### Recently` list: a few highlights from the releases before this one. The update window shows only the newest section, so this list is all a user who skipped releases learns about them.
+Cover only this release. The update window shows every section a user skipped, so there is no recap of earlier releases. A stable release that follows betas covers the whole release, because a stable install never sees the beta sections.
 
 ### 2. Build, test, install
 
@@ -345,7 +345,14 @@ The domain's DNS lives at DigitalOcean: four `A` records on the apex point at Gi
 
 A stable release also attaches that same file to its GitHub release as `appcast.xml`. Plume 0.19.0 and older read `https://github.com/ryanmoelter/plume/releases/latest/download/appcast.xml`, and this keeps them updating. They allow no channel, so they skip the beta item. A beta release attaches only its DMG, since `releases/latest` never points at a prerelease. A 0.19.0 install set to Beta reads the retired `beta-feed` URL instead, which can never be published again, so it gets no update until its user switches to Stable or downloads a DMG.
 
-Release notes live in `CHANGELOG.md`, one `## <version> (<build>)` section per release, newest first. The top section becomes the GitHub release body and, unchanged, the appcast item's description in Sparkle's `markdown` format. The item's `sparkle:fullReleaseNotesLink` points at the release's GitHub page. Its `### Recently` list covers the releases a user may have skipped.
+Release notes live in `CHANGELOG.md`, one `## <version> (<build>)` section per release, newest first. The top section alone becomes the GitHub release body. The item's `sparkle:fullReleaseNotesLink` points at the release's GitHub page.
+
+**The appcast item's description is HTML holding the newest 10 sections, so a user who skipped releases sees all of them.** `changelog_notes_html` in `scripts/lib/changelog.sh` converts the markdown locally, with no network call, and wraps each section in `<div data-sparkle-version="<build>">`. The description carries no `sparkle:format`, so Sparkle renders it as HTML. Sparkle adds the class `sparkle-installed-version` to the div whose version exactly equals the running build's `CFBundleVersion`, and the page's style hides that div and every div after it. An install on a build the page doesn't hold matches nothing and sees every section.
+
+- **A beta item** shows every section, beta and stable, and counts all of them toward the 10.
+- **A stable item** hides the beta sections and counts only stable ones. It still keeps the beta sections that sit among its stable ones in the page, hidden: a beta install's build has to match a div, or it would see every stable section back to the oldest. So a user on `0.20.0` sees only `0.21.0`, never its betas, and a user on `0.21.0-beta.4` sees only `0.21.0` too.
+
+`scripts/test-changelog.sh` tests the converter and the page, the real `CHANGELOG.md` included. Pass `--show` to print each page.
 
 `scripts/test-appcast.sh` tests the merge without building or signing anything. Pass `--show` to print each composed appcast.
 
@@ -385,7 +392,7 @@ scripts/debug/serve-test-appcast.sh              # version 99.0.0, build 9999 by
 scripts/debug/serve-test-appcast.sh 1.2.3 42     # or pick your own
 ```
 
-It copies the built Debug app, bumps its version, re-signs it, signs the update with the EdDSA key at `SPARKLE_KEY_REF`, and serves an appcast on `http://localhost:8765`, pointing the Debug build's `PlumeUpdateFeedURLOverride` default at it. Launch the Debug build and open Settings ▸ **Debug** — `#if DEBUG` only — to apply a feed URL without relaunching, run the scheduled background check now, or reset the skipped version and the last-check date. The feed URL override replaces `SUFeedURL` but not the channel: a beta item in a served appcast shows only while the "Update source" picker is on Beta. Ctrl-C stops the server, removes the temp dir, and clears the default. Installing the update replaces the DerivedData Debug app with the bumped copy; rebuild to restore the real one.
+It copies the built Debug app, bumps its version, re-signs it, signs the update with the EdDSA key at `SPARKLE_KEY_REF`, and serves an appcast on `http://localhost:8765`. The appcast's notes are the real `CHANGELOG.md` under a test section. The window shows the sections newer than the running build, so build with a lower `CURRENT_PROJECT_VERSION=<build>` on the `xcodebuild` line to see the cumulative notes. It points the Debug build's `PlumeUpdateFeedURLOverride` default at the appcast. Launch the Debug build and open Settings ▸ **Debug** — `#if DEBUG` only — to apply a feed URL without relaunching, run the scheduled background check now, or reset the skipped version and the last-check date. The feed URL override replaces `SUFeedURL` but not the channel: a beta item in a served appcast shows only while the "Update source" picker is on Beta. Ctrl-C stops the server, removes the temp dir, and clears the default. Installing the update replaces the DerivedData Debug app with the bumped copy; rebuild to restore the real one.
 
 For a test against a genuine **installed Release build** (Developer ID signed, not the script's ad hoc signature) — a real installer swap, say, or a Homebrew-installed copy updating in place — there's no shortcut:
 
