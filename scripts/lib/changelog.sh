@@ -126,7 +126,7 @@ changelog_markdown_to_html() {
 # among its stable sections in the page, so a beta install's div still
 # anchors that rule.
 changelog_notes_html() {
-  local changelog="$1" channel="$2" dir n version build class
+  local changelog="$1" channel="$2" dir n version build class status=0
   dir="$(mktemp -d)" || return 1
   changelog_split "$changelog" "$dir" >"$dir/sections" || { rm -rf "$dir"; return 1; }
   # NSAttributedString's HTML import reads a page with no charset as Latin-1.
@@ -149,8 +149,9 @@ changelog_notes_html() {
       class=""
       case "$version" in *-beta.*) class=' class="beta"' ;; esac
       printf '<div data-sparkle-version="%s"%s>\n<h2>%s</h2>\n' "$build" "$class" "$version"
-      changelog_markdown_to_html <"$dir/$n.md"
+      changelog_markdown_to_html <"$dir/$n.md" || exit 1
       printf '</div>\n'
-    done
+    done || status=$?
   rm -rf "$dir"
+  return "$status"
 }

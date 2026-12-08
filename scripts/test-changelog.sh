@@ -165,6 +165,10 @@ check "the beta page still marks the beta section" \
 check "the stable page parses as HTML" html_parses "$STABLE"
 check "the beta page parses as HTML" html_parses "$BETA"
 
+check "a failing conversion fails the page" eval '! "$TIMEOUT" -k 1 5 bash -c \
+  "source \"\$0\"; changelog_markdown_to_html() { return 1; }; changelog_notes_html \"\$1\" \"\"" \
+  "$LIB" "$TMP/twelve.md" >/dev/null'
+
 REAL="$SCRIPT_DIR/../CHANGELOG.md"
 REAL_OUT="$TMP/real.html"
 check "the real CHANGELOG.md converts" eval 'notes "$REAL" "" >"$REAL_OUT"'
