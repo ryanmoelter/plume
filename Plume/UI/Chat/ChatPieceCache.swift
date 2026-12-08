@@ -87,6 +87,8 @@ final class ChatPieceCache {
         let targets: [ReferenceTarget]
     }
 
+    var lastBuiltPieces: [ChatPiece] { lastBuild?.pieces ?? [] }
+
     /// Every chip-shaped target the last build's links named.
     private(set) var referenceTargets: Set<ReferenceTarget> = []
 
