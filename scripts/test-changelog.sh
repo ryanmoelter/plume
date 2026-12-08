@@ -142,10 +142,18 @@ fi
 versions_of() { grep -o 'data-sparkle-version="[0-9]*"' "$1" | sed 's/[^0-9]//g' | tr '\n' ' ' | sed 's/ $//'; }
 expect_versions() { [ "$(versions_of "$1")" = "$2" ] || { echo "     got: $(versions_of "$1")  want: $2"; false; }; }
 
-check "only the newest sections are included, in file order" \
-  expect_versions "$STABLE" "12 11 10 9 8 7 6 5 4 3"
-check "the section count is CHANGELOG_CUMULATIVE_SECTIONS" \
-  test "$(count_of "$(cat "$STABLE")" '<div data-sparkle-version')" = "$CHANGELOG_CUMULATIVE_SECTIONS"
+check "the stable page counts only stable sections, in file order" \
+  expect_versions "$STABLE" "12 11 10 9 8 7 6 5 4 3 2"
+check "the beta page counts every section" \
+  expect_versions "$BETA" "12 11 10 9 8 7 6 5 4 3"
+check "the beta page holds CHANGELOG_CUMULATIVE_SECTIONS sections" \
+  test "$(count_of "$(cat "$BETA")" '<div data-sparkle-version')" = "$CHANGELOG_CUMULATIVE_SECTIONS"
+
+# Betas below the oldest stable section shown would only pad the page.
+make_changelog trailing_beta 12 11
+notes "$TMP/trailing_beta.md" "" >"$TMP/trailing.html"
+check "the stable page stops at its last stable section" \
+  expect_versions "$TMP/trailing.html" "12 11 10 9 8 7 6 5 4 3"
 check "the beta section carries class beta" \
   grep -qF '<div data-sparkle-version="11" class="beta">' "$STABLE"
 check "only the beta section carries class beta" \
@@ -162,6 +170,7 @@ REAL_OUT="$TMP/real.html"
 check "the real CHANGELOG.md converts" eval 'notes "$REAL" "" >"$REAL_OUT"'
 check "the real notes are non-empty" test -s "$REAL_OUT"
 check "the real notes parse as HTML" html_parses "$REAL_OUT"
+check "the real notes carry no Recently lists" eval '! grep -qF "<h3>Recently</h3>" "$REAL_OUT"'
 
 echo
 if [ "$FAILURES" -eq 0 ]; then

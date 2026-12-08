@@ -117,12 +117,14 @@ changelog_markdown_to_html() {
 }
 
 # changelog_notes_html <changelog> <channel>: prints the newest
-# $CHANGELOG_CUMULATIVE_SECTIONS sections as one HTML fragment, each in a
-# <div data-sparkle-version="<build>">. Sparkle marks the installed build's
-# div with sparkle-installed-version, and the style hides it and every older
-# one, so an install sees only what is new to it. A stable item (empty
-# <channel>) hides beta sections but keeps them in the page, so a beta
-# install's div still anchors that rule.
+# $CHANGELOG_CUMULATIVE_SECTIONS sections the item shows as one HTML
+# fragment, each in a <div data-sparkle-version="<build>">. Sparkle marks the
+# div whose version exactly equals the installed build with
+# sparkle-installed-version, and the style hides it and every older one, so
+# an install sees only what is new to it. A stable item (empty <channel>)
+# hides beta sections and leaves them out of the count, but keeps the ones
+# among its stable sections in the page, so a beta install's div still
+# anchors that rule.
 changelog_notes_html() {
   local changelog="$1" channel="$2" dir n version build class
   dir="$(mktemp -d)" || return 1
@@ -138,7 +140,11 @@ changelog_notes_html() {
   printf '.sparkle-installed-version, .sparkle-installed-version ~ div { display: none; }\n'
   [ -n "$channel" ] || printf '.beta { display: none; }\n'
   printf '</style>\n'
-  head -n "$CHANGELOG_CUMULATIVE_SECTIONS" "$dir/sections" |
+  awk -v max="$CHANGELOG_CUMULATIVE_SECTIONS" -v stable_only="$([ -n "$channel" ] || echo 1)" '
+    shown >= max { exit }
+    { print }
+    !stable_only || $2 !~ /-beta\./ { shown++ }
+  ' "$dir/sections" |
     while read -r n version build; do
       class=""
       case "$version" in *-beta.*) class=' class="beta"' ;; esac
