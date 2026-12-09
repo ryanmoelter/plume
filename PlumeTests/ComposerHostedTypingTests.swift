@@ -340,7 +340,8 @@ private struct KeystrokeSample {
 /// Times one keystroke in a long draft, split into the restyle, the layout,
 /// the decoration rects a redraw needs, and the height measurement SwiftUI
 /// asks for, then the redraw after a scroll. Each length runs once plain and
-/// once with a resolved reference chip in every block. Opt-in: pass
+/// once with a resolved reference chip in every block, and once typing just
+/// before a chip whose title is cut to fit its line. Opt-in: pass
 /// `TEST_RUNNER_PLUME_COMPOSER_BENCH=<results file>` to `xcodebuild test`.
 extension ComposerHostedTypingTests {
     private nonisolated static let benchmarkOutput = ProcessInfo.processInfo.environment["PLUME_COMPOSER_BENCH"]
@@ -353,6 +354,7 @@ extension ComposerHostedTypingTests {
                 report.append(try await Self.measureKeystrokes(lineCount: lineCount, withChips: withChips))
             }
             report.append(try await Self.measureKeystrokes(lineCount: lineCount, withChips: false, nearTop: true))
+            report.append(try await Self.measureKeystrokes(lineCount: lineCount, withChips: true, nearTop: true, beforeCutChip: true))
             if let output = Self.benchmarkOutput {
                 try report.joined(separator: "\n").write(toFile: output, atomically: true, encoding: .utf8)
             }
@@ -361,7 +363,7 @@ extension ComposerHostedTypingTests {
 
     /// Types at the end of line 2 when `nearTop`, which lays out almost the
     /// whole text after each key, or in the middle line otherwise.
-    private static func measureKeystrokes(lineCount: Int, withChips: Bool, nearTop: Bool = false) async throws -> String {
+    private static func measureKeystrokes(lineCount: Int, withChips: Bool, nearTop: Bool = false, beforeCutChip: Bool = false) async throws -> String {
         let harness = try await makeHarness()
         defer { harness.close() }
         if withChips {
@@ -374,7 +376,11 @@ extension ComposerHostedTypingTests {
             ))
             let tabID = UUID()
             resolver.remember(
-                ResolvedMention(target: "https://linear.app/p/issue/PLUME-1", title: "Add chips", state: .linear(.started, progress: .half, colorHex: "#f2c94c")),
+                ResolvedMention(
+                    target: "https://linear.app/p/issue/PLUME-1",
+                    title: beforeCutChip ? String(repeating: "A title too long for its line ", count: 4) : "Add chips",
+                    state: .linear(.started, progress: .half, colorHex: "#f2c94c")
+                ),
                 for: .linear(identifier: "PLUME-1"),
                 tabID: tabID
             )
@@ -392,7 +398,9 @@ extension ComposerHostedTypingTests {
         let coordinator = try #require(view.composerCoordinator)
         let host = try #require(view.enclosingScrollView?.superview as? ScrollableComposerTextView)
         let ns = text as NSString
-        let caret = nearTop
+        let caret = beforeCutChip
+            ? ns.range(of: " @PLUME-1").location
+            : nearTop
             ? NSMaxRange(ns.range(of: "## Section"))
             : NSMaxRange(ns.range(of: "Plain line after code.", range: NSRange(location: ns.length / 2, length: ns.length / 2)))
         view.setSelectedRange(NSRange(location: caret, length: 0))
@@ -439,12 +447,13 @@ extension ComposerHostedTypingTests {
         }
         #expect(harness.draft.markdown.count == text.count + 13)
         #expect(view.referenceChips.isEmpty != withChips)
+        if beforeCutChip { #expect(view.referenceChips.first?.titleWidthLimit != nil) }
 
         func median(_ value: (KeystrokeSample) -> Duration) -> String {
             let middle = samples.map(value).sorted()[samples.count / 2]
             return String(format: "%.1f ms", Double(middle.components.seconds) * 1000 + Double(middle.components.attoseconds) / 1e15)
         }
-        return "lines=\(lineCount)\(withChips ? " chips" : "")\(nearTop ? " near-top" : "") key=\(median { $0.key }) restyle=\(median { $0.restyle }) layout=\(median { $0.layout }) "
+        return "lines=\(lineCount)\(withChips ? " chips" : "")\(nearTop ? " near-top" : "")\(beforeCutChip ? " before-cut-chip" : "") key=\(median { $0.key }) restyle=\(median { $0.restyle }) layout=\(median { $0.layout }) "
             + "decorations=\(median { $0.decorations }) draw=\(median { $0.draw }) height=\(median { $0.height }) scroll=\(median { $0.scroll })"
     }
 

@@ -83,8 +83,16 @@ enum ComposerReferenceTitleFit {
         } else {
             start = frame.minX + (fragment.textLineFragments.first?.typographicBounds.minX ?? 0)
         }
-        let style = storage.attribute(.paragraphStyle, at: trigger, effectiveRange: nil) as? NSParagraphStyle
-        let freshStart = frame.minX - (style?.firstLineHeadIndent ?? 0) + (style?.headIndent ?? 0)
+        // The fragment's frame starts at the first line's indent, and each
+        // line's bounds are offset from it. A paragraph laid out on one line
+        // has no wrapped line to read, so its indents give the offset.
+        let freshStart: CGFloat
+        if fragment.textLineFragments.count > 1 {
+            freshStart = frame.minX + fragment.textLineFragments[1].typographicBounds.minX
+        } else {
+            let style = storage.attribute(.paragraphStyle, at: trigger, effectiveRange: nil) as? NSParagraphStyle
+            freshStart = frame.minX - (style?.firstLineHeadIndent ?? 0) + (style?.headIndent ?? 0)
+        }
 
         let containerWidth = container.size.width > 0 ? container.size.width : textView.bounds.width
         let lineEnd = containerWidth - container.lineFragmentPadding
@@ -99,14 +107,14 @@ enum ComposerReferenceTitleFit {
 
     /// The width of the text right after a chip, up to the next space, which
     /// no line can break from it.
-    private static func stickingWidth(after range: NSRange, in storage: NSTextStorage) -> CGFloat {
+    static func stickingWidth(after range: NSRange, in storage: NSTextStorage) -> CGFloat {
         let ns = storage.string as NSString
         let start = NSMaxRange(range)
         var end = start
-        while end < ns.length, end - start < 40,
-              let scalar = Unicode.Scalar(ns.character(at: end)),
-              !CharacterSet.whitespacesAndNewlines.contains(scalar) {
-            end += 1
+        while end < ns.length, end - start < 40 {
+            let character = ns.rangeOfComposedCharacterSequence(at: end)
+            guard !ns.substring(with: character).allSatisfy(\.isWhitespace) else { break }
+            end = NSMaxRange(character)
         }
         return end > start ? typographicWidth(of: NSRange(location: start, length: end - start), in: storage) : 0
     }
@@ -121,79 +129,106 @@ enum ComposerReferenceTitleFit {
 /// its fit until its line changes, and refits chips after layout.
 @MainActor
 final class ComposerReferenceTitleFitter {
-    /// A chip is known by its place among the titled chips and its title,
-    /// which an edit elsewhere leaves alone where a range would shift.
+    /// A chip is known by its token, its title and which occurrence of that
+    /// token it is, none of which a chip changing elsewhere moves.
     private struct Key: Hashable {
-        var ordinal: Int
+        var token: String
         var title: String
+        var occurrence: Int
     }
 
     private var limits: [Key: CGFloat] = [:]
-    private var isFitting = false
-    private static let maxPasses = 8
 
-    /// `chips` with the limits last fitted to them. Forgets the limits of
-    /// chips no longer there.
-    func applyingLimits(to chips: [ComposerReferenceChip]) -> [ComposerReferenceChip] {
-        var ordinal = 0
+    private static func keys(for chips: [ComposerReferenceChip], in text: NSString) -> [Key?] {
+        var occurrences: [String: Int] = [:]
+        return chips.map { chip in
+            guard let title = chip.title, NSMaxRange(chip.range) <= text.length else { return nil }
+            let token = text.substring(with: chip.range)
+            defer { occurrences[token, default: 0] += 1 }
+            return Key(token: token, title: title, occurrence: occurrences[token, default: 0])
+        }
+    }
+
+    /// `chips`, found in `text`, with the limits last fitted to them.
+    /// Forgets the limits of chips no longer there.
+    func applyingLimits(to chips: [ComposerReferenceChip], in text: String) -> [ComposerReferenceChip] {
         var kept: [Key: CGFloat] = [:]
-        let limited = chips.map { chip in
-            guard let title = chip.title else { return chip }
-            let key = Key(ordinal: ordinal, title: title)
-            ordinal += 1
-            var chip = chip
-            chip.titleWidthLimit = limits[key]
+        var limited = chips
+        for (index, key) in Self.keys(for: chips, in: text as NSString).enumerated() {
+            guard let key else { continue }
+            limited[index].titleWidthLimit = limits[key]
             kept[key] = limits[key]
-            return chip
         }
         limits = kept
         return limited
     }
 
     /// Fits the titled chips in the paragraphs `range` touches, or in every
-    /// paragraph when it is nil, and returns whether any limit changed.
-    /// `restyle` applies the new limits and lays the text out again.
+    /// paragraph when it is nil. Returns the chips with their new limits, or
+    /// nil when none changed.
     ///
-    /// A chip's width moves only the chips after it in its paragraph, so a
-    /// pass settles the first chip that changed in each paragraph, and the
-    /// next pass measures the ones after it against the new layout.
-    @discardableResult
-    func fit(_ textView: ComposerNSTextView, within range: NSRange?, metrics: ComposerMarkdownMetrics, restyle: () -> Void) -> Bool {
-        guard !isFitting, textView.referenceChips.contains(where: { $0.title != nil }) else { return false }
-        isFitting = true
-        defer { isFitting = false }
-        let minimum = ComposerReferenceTitleFit.minimumTitleEms * metrics.fontSize
-        var changed = false
-        for _ in 0..<Self.maxPasses {
-            let ns = textView.string as NSString
-            let scope = range.map { range in
-                let location = min(range.location, ns.length)
-                return ns.paragraphRange(for: NSRange(location: location, length: min(range.length, ns.length - location)))
-            }
-            var updates: [Key: CGFloat?] = [:]
-            var settledParagraphs: Set<Int> = []
-            var ordinal = 0
-            for chip in textView.referenceChips {
-                guard let title = chip.title else { continue }
-                let key = Key(ordinal: ordinal, title: title)
-                ordinal += 1
-                if let scope, NSIntersectionRange(scope, chip.range).length == 0 { continue }
-                let paragraph = ns.paragraphRange(for: NSRange(location: chip.range.location, length: 0)).location
-                guard !settledParagraphs.contains(paragraph),
-                      let room = ComposerReferenceTitleFit.room(for: chip, in: textView, metrics: metrics)
-                else { continue }
-                let font = textView.textStorage?.attribute(.font, at: NSMaxRange(chip.range) - 1, effectiveRange: nil) as? NSFont ?? metrics.body
-                let natural = MarkdownComposerStyler.titleWidth(title, font: font)
-                let limit = ComposerReferenceTitleFit.titleWidthLimit(natural: natural, room: room, minimum: minimum)
-                guard limit != chip.titleWidthLimit else { continue }
-                updates[key] = .some(limit)
-                settledParagraphs.insert(paragraph)
-            }
-            guard !updates.isEmpty else { break }
-            for (key, limit) in updates { limits[key] = limit }
-            restyle()
-            changed = true
+    /// A chip's width moves only the chips after it in its paragraph, so the
+    /// chips are fitted left to right, each against the layout the ones
+    /// before it left. A new limit changes only the trigger's kern, so it is
+    /// set in place and only that paragraph is laid out again, plus the text
+    /// after it when the paragraph's height changed.
+    func fit(_ textView: NSTextView, within range: NSRange?, metrics: ComposerMarkdownMetrics) -> [ComposerReferenceChip]? {
+        guard let composer = textView as? ComposerNSTextView,
+              let storage = textView.textStorage,
+              let layoutManager = textView.textLayoutManager,
+              let contentManager = layoutManager.textContentManager
+        else { return nil }
+        var chips = composer.referenceChips
+        guard chips.contains(where: { $0.title != nil }) else { return nil }
+        let ns = textView.string as NSString
+        let scope = range.map { range in
+            let location = min(range.location, ns.length)
+            return ns.paragraphRange(for: NSRange(location: location, length: min(range.length, ns.length - location)))
         }
-        return changed
+        let minimum = ComposerReferenceTitleFit.minimumTitleEms * metrics.fontSize
+        let documentStart = layoutManager.documentRange.location
+        func textRange(_ range: NSRange) -> NSTextRange? {
+            guard let start = contentManager.location(documentStart, offsetBy: range.location),
+                  let end = contentManager.location(start, offsetBy: range.length)
+            else { return nil }
+            return NSTextRange(location: start, end: end)
+        }
+        func height(of paragraph: NSRange) -> CGFloat? {
+            textRange(paragraph).flatMap { layoutManager.textLayoutFragment(for: $0.location)?.layoutFragmentFrame.height }
+        }
+
+        var changed = false
+        var movedFrom: Int?
+        for (index, key) in Self.keys(for: chips, in: ns).enumerated() {
+            guard let key, let title = chips[index].title else { continue }
+            let chip = chips[index]
+            if let scope, NSIntersectionRange(scope, chip.range).length == 0 { continue }
+            guard let room = ComposerReferenceTitleFit.room(for: chip, in: textView, metrics: metrics) else { continue }
+            let font = storage.attribute(.font, at: NSMaxRange(chip.range) - 1, effectiveRange: nil) as? NSFont ?? metrics.body
+            let natural = MarkdownComposerStyler.titleWidth(title, font: font)
+            let limit = ComposerReferenceTitleFit.titleWidthLimit(natural: natural, room: room, minimum: minimum)
+            guard limit != chip.titleWidthLimit else { continue }
+            chips[index].titleWidthLimit = limit
+            limits[key] = limit
+            changed = true
+
+            let paragraph = ns.paragraphRange(for: NSRange(location: chip.range.location, length: 0))
+            let heightBefore = height(of: paragraph)
+            storage.beginEditing()
+            storage.addAttribute(
+                .kern,
+                value: MarkdownComposerStyler.titledTriggerKern(for: chips[index], title: title, in: storage, metrics: metrics),
+                range: NSRange(location: chip.range.location, length: 1)
+            )
+            storage.endEditing()
+            if let laidOut = textRange(paragraph) { layoutManager.ensureLayout(for: laidOut) }
+            if height(of: paragraph) != heightBefore, movedFrom == nil { movedFrom = NSMaxRange(paragraph) }
+        }
+        guard changed else { return nil }
+        if let movedFrom, let rest = textRange(NSRange(location: movedFrom, length: ns.length - movedFrom)) {
+            layoutManager.ensureLayout(for: rest)
+        }
+        composer.referenceChips = chips
+        return chips
     }
 }
