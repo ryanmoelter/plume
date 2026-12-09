@@ -4,8 +4,9 @@ import Foundation
 /// `ChatTurnCollapse`'s default. Kept per tab in memory, like the reading
 /// position, so a turn opened before a task switch is still open after it;
 /// never persisted. Observable, so a change made from outside the list
-/// rebuilds it. `ChatListCommands.reveal(pieceID:turnKey:)` makes one, for
-/// a future caller such as search; nothing calls it yet.
+/// rebuilds it. `ChatListCommands.reveal(pieceID:turnKey:)` makes one: it
+/// expands the turn holding a piece and scrolls to the piece once the
+/// rebuild brings it.
 @MainActor
 @Observable
 final class ChatTurnExpansion {
