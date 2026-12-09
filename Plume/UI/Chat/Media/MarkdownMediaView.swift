@@ -26,8 +26,10 @@ struct MarkdownMediaGroup: View {
 /// Sized from its attributes, or its natural size, before the column caps
 /// its width. A placeholder of the same size holds its place while it loads,
 /// so the layout moves as little as it can. Media from an unknown host waits
-/// behind a card until the user asks for it, and media that fails to load
-/// becomes a card that opens it in the browser.
+/// behind a card until the user asks for it, unless an earlier load left it
+/// in the cache. A video too large to download without asking waits behind a
+/// card with its size, and media that fails to load becomes a card that
+/// opens it in the browser.
 struct MarkdownMediaView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.markdownSourceTrust) private var trust
@@ -39,6 +41,7 @@ struct MarkdownMediaView: View, ThemedView {
     /// media never shows the previous one's result.
     @State private var loaded: (source: String, entry: RemoteMediaStore.Entry)?
     @State private var consentedSource: String?
+    @State private var largeVideoSource: String?
 
     private enum Phase {
         case loading
@@ -49,6 +52,7 @@ struct MarkdownMediaView: View, ThemedView {
     private struct LoadKey: Equatable {
         let media: MarkdownMedia
         let mayLoad: Bool
+        let allowsLargeVideo: Bool
         let trust: MarkdownSourceTrust
     }
 
@@ -56,14 +60,24 @@ struct MarkdownMediaView: View, ThemedView {
         content
             .plumeID(AccessibilityID.markdownMedia, label: media.label, value: stateValue, invoke: activate)
             .animation(.easeOut(duration: 0.2), value: stateValue)
-            .task(id: LoadKey(media: media, mayLoad: mayLoad, trust: trust)) {
-                guard mayLoad, case .loading = phase else { return }
+            .task(id: LoadKey(media: media, mayLoad: mayLoad, allowsLargeVideo: allowsLargeVideo, trust: trust)) {
                 let source = media.source
-                let entry = await RemoteMediaStore.load(media, trust: trust)
-                guard !Task.isCancelled else { return }
-                loaded = (source, entry)
+                switch phase {
+                case .blocked:
+                    guard let entry = await RemoteMediaStore.loadCached(media), !Task.isCancelled else { return }
+                    loaded = (source, entry)
+                case .loading:
+                    guard mayLoad else { return }
+                    let entry = await RemoteMediaStore.load(media, trust: trust, allowsLargeVideo: allowsLargeVideo)
+                    guard !Task.isCancelled else { return }
+                    loaded = (source, entry)
+                default:
+                    return
+                }
             }
     }
+
+    private var allowsLargeVideo: Bool { largeVideoSource == media.source }
 
     private var decision: RemoteMediaPolicy.Decision {
         RemoteMediaPolicy.decision(for: media, trust: trust)
@@ -77,17 +91,30 @@ struct MarkdownMediaView: View, ThemedView {
         }
     }
 
+    /// The cache comes before consent, so media the user already asked for
+    /// shows at once after a remount.
     private var phase: Phase {
-        switch decision {
-        case .refuse:
-            return .loaded(.failed)
-        case let .askFirst(host) where consentedSource != media.source:
-            return .blocked(host: host)
-        default:
-            if let loaded, loaded.source == media.source { return .loaded(loaded.entry) }
-            if let cached = RemoteMediaStore.cached(media) { return .loaded(cached) }
-            return .loading
+        if case .refuse = decision { return .loaded(.failed) }
+        if let entry = loadedEntry {
+            if case .largeVideo = entry, allowsLargeVideo { return .loading }
+            return .loaded(entry)
         }
+        if case let .askFirst(host) = decision, consentedSource != media.source {
+            return .blocked(host: host)
+        }
+        return .loading
+    }
+
+    private var loadedEntry: RemoteMediaStore.Entry? {
+        if let loaded, loaded.source == media.source {
+            // A large video downloading after the click shows the result of
+            // that download, not the card it replaced.
+            if case .largeVideo = loaded.entry, allowsLargeVideo {
+                return RemoteMediaStore.cached(media).flatMap { if case .largeVideo = $0 { nil } else { $0 } }
+            }
+            return loaded.entry
+        }
+        return RemoteMediaStore.cached(media)
     }
 
     @ViewBuilder
@@ -129,9 +156,27 @@ struct MarkdownMediaView: View, ThemedView {
                 }
             }
             .transition(.opacity)
+        case let .loaded(.largeVideo(bytes)):
+            largeVideoCard(bytes: bytes)
+                .transition(.opacity)
         case .loaded(.failed):
             failedCard
                 .transition(.opacity)
+        }
+    }
+
+    private func largeVideoCard(bytes: Int64?) -> some View {
+        card(symbol: "play.rectangle") {
+            Button {
+                largeVideoSource = media.source
+            } label: {
+                if let bytes {
+                    Text("Play video (\(bytes.formatted(.byteCount(style: .file))))")
+                } else {
+                    Text("Play video")
+                }
+            }
+            .buttonStyle(.link)
         }
     }
 
@@ -217,6 +262,7 @@ struct MarkdownMediaView: View, ThemedView {
         case .blocked: "blocked"
         case .loaded(.image): "loaded"
         case .loaded(.video): "video"
+        case .loaded(.largeVideo): "large-video"
         case .loaded(.failed): "failed"
         }
     }
@@ -238,6 +284,7 @@ struct MarkdownMediaView: View, ThemedView {
         case let .loaded(.image(_, file, _)): openImage(file)
         case .loaded(.failed): browserURL.map { RemoteMediaOpener.openInBrowser($0.absoluteString) }
         case .blocked: consentedSource = media.source
+        case .loaded(.largeVideo): largeVideoSource = media.source
         case .loaded(.video), .loading: break
         }
     }
@@ -258,9 +305,8 @@ struct MarkdownMediaView: View, ThemedView {
 struct AnimatedImageView: NSViewRepresentable {
     let image: NSImage
 
-    func makeNSView(context: Context) -> NSImageView {
-        let view = NSImageView()
-        view.animates = true
+    func makeNSView(context: Context) -> PausingImageView {
+        let view = PausingImageView()
         view.imageScaling = .scaleProportionallyUpOrDown
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -268,12 +314,66 @@ struct AnimatedImageView: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: NSImageView, context: Context) {
+    func updateNSView(_ view: PausingImageView, context: Context) {
         if view.image !== image { view.image = image }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSImageView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PausingImageView, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions(by: image.size)
+    }
+}
+
+/// Animates only while it can be seen: in a window that isn't occluded, and
+/// not hidden itself or by an ancestor. A hidden tab's chat keeps its rows
+/// mounted, and an animation there would redraw every frame for no one.
+final class PausingImageView: NSImageView {
+    private var occlusionObserver: NSObjectProtocol?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        animates = false
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        animates = false
+    }
+
+    isolated deinit {
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        occlusionObserver = window.map {
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: $0, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateAnimation() }
+            }
+        }
+        updateAnimation()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        updateAnimation()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateAnimation()
+    }
+
+    var isVisibleOnScreen: Bool {
+        guard let window, !isHiddenOrHasHiddenAncestor else { return false }
+        return window.occlusionState.contains(.visible)
+    }
+
+    func updateAnimation() {
+        let visible = isVisibleOnScreen
+        if animates != visible { animates = visible }
     }
 }
 
@@ -360,7 +460,7 @@ struct MediaFlowLayout: Layout {
 }
 
 /// AVKit's player with inline controls. Nothing plays until the user presses
-/// play, and the player stops when the view leaves the window.
+/// play, and the player stops when SwiftUI dismantles the view.
 struct InlineVideoPlayer: NSViewRepresentable {
     let file: URL
 

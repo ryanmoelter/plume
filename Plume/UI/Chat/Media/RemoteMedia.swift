@@ -9,7 +9,12 @@ import UniformTypeIdentifiers
 
 /// Downloads remote media into the disk cache and returns the cached file.
 nonisolated protocol RemoteMediaFetching: Sendable {
-    func fetch(_ url: URL) async throws -> RemoteMediaFile
+    /// `videoByteLimit` caps a video; an image is always capped at
+    /// `RemoteMediaLimits.imageBytes`. Past either it throws
+    /// `RemoteMediaTooLarge`.
+    func fetch(_ url: URL, videoByteLimit: Int64) async throws -> RemoteMediaFile
+    /// What an earlier fetch left on disk, without touching the network.
+    func cachedFile(for url: URL) -> RemoteMediaFile?
 }
 
 nonisolated struct RemoteMediaFile: Sendable {
@@ -23,6 +28,16 @@ nonisolated struct RemoteMediaError: Error {
     let message: String
 }
 
+nonisolated struct RemoteMediaHTTPError: Error {
+    let status: Int
+}
+
+nonisolated struct RemoteMediaTooLarge: Error {
+    /// The response's `Content-Length`, when it sent one.
+    let bytes: Int64?
+    let isVideo: Bool
+}
+
 /// Where markdown came from, which decides what its media may load.
 nonisolated enum MarkdownSourceTrust: Sendable {
     /// The user's own conversation: a local path is the agent's screenshot.
@@ -33,7 +48,9 @@ nonisolated enum MarkdownSourceTrust: Sendable {
 }
 
 extension EnvironmentValues {
-    @Entry var markdownSourceTrust: MarkdownSourceTrust = .local
+    /// Fails closed: markdown reads local files only where a view opts in,
+    /// as the chat does.
+    @Entry var markdownSourceTrust: MarkdownSourceTrust = .forge
 }
 
 /// Where a media reference points, or nil for one Plume won't load.
@@ -59,7 +76,9 @@ nonisolated enum RemoteMediaLocation: Equatable {
         case "http", "https":
             guard url.host?.isEmpty == false else { return nil }
             self = .remote(url)
-        case "file": self = .file(url)
+        case "file":
+            guard url.host == nil || url.host?.isEmpty == true || url.host?.lowercased() == "localhost" else { return nil }
+            self = .file(url)
         default: return nil
         }
     }
@@ -70,6 +89,22 @@ nonisolated enum RemoteMediaLocation: Equatable {
     var browserURL: URL? {
         if case let .remote(url) = self { return url }
         return nil
+    }
+
+    /// Paths whose mere lookup can mount a network share. Checked on the
+    /// string, before anything asks the file system about them.
+    static func isAutomountPath(_ url: URL) -> Bool {
+        let path = url.standardized.path.lowercased()
+        return ["/net", "/network", "/home", "/volumes"].contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    /// Whether `url` itself is a regular file, not following a final symlink,
+    /// so a FIFO or a device is never opened.
+    static func isRegularFile(_ url: URL) -> Bool {
+        guard !isAutomountPath(url) else { return false }
+        var status = stat()
+        guard lstat(url.standardized.path, &status) == 0 else { return false }
+        return status.st_mode & S_IFMT == S_IFREG
     }
 }
 
@@ -90,9 +125,14 @@ nonisolated enum RemoteMediaPolicy {
             return .refuse
         }
         switch RemoteMediaLocation(media.source) {
-        case nil: return .refuse
-        case .file: return trust == .local ? .load : .refuse
-        case let .remote(url): return autoLoads(url) ? .load : .askFirst(host: url.host ?? url.absoluteString)
+        case nil:
+            return .refuse
+        case let .file(url):
+            return trust == .local && !RemoteMediaLocation.isAutomountPath(url) ? .load : .refuse
+        case let .remote(url):
+            // App Transport Security refuses plain `http` anyway.
+            guard url.scheme?.lowercased() == "https" else { return .refuse }
+            return autoLoads(url) ? .load : .askFirst(host: url.host ?? url.absoluteString)
         }
     }
 
@@ -114,7 +154,8 @@ nonisolated enum RemoteMediaPolicy {
 
     /// Only GitHub's own attachment URLs, which 404 without the token for a
     /// private repository. Never another host, `api.github.com` included,
-    /// and never plain `http`.
+    /// never plain `http`, and never a path with dot segments a server
+    /// could resolve elsewhere.
     static func authorizes(_ url: URL?) -> Bool {
         guard let url else { return false }
         return MarkdownMedia.isGitHubAttachment(url)
@@ -125,11 +166,10 @@ nonisolated enum RemoteMediaPolicy {
     /// The token is dropped unless the new URL qualifies on its own: GitHub
     /// redirects an attachment to signed storage, which must never see it. A
     /// load that started on its own may only go where `isAllowedRedirect`
-    /// says; one the user asked for may go to any `http(s)` URL.
+    /// says, judged against where it started rather than the last hop; one
+    /// the user asked for may go to any `https` URL.
     static func redirected(_ request: URLRequest, from original: URL?) -> URLRequest? {
-        guard let url = request.url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-            return nil
-        }
+        guard let url = request.url, url.scheme?.lowercased() == "https" else { return nil }
         if let original, autoLoads(original), !isAllowedRedirect(url) { return nil }
         var request = request
         if !authorizes(url) {
@@ -139,7 +179,8 @@ nonisolated enum RemoteMediaPolicy {
     }
 
     private static func isPlainHTTPS(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "https" && (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
+        url.scheme?.lowercased() == "https" && (url.port == nil || url.port == 443)
+            && url.user == nil && url.password == nil && MarkdownMedia.hasPlainPath(url)
     }
 }
 
@@ -147,21 +188,63 @@ nonisolated enum RemoteMediaPolicy {
 nonisolated enum RemoteMediaLimits {
     static let imageBytes: Int64 = 50 << 20
     static let videoBytes: Int64 = 500 << 20
+    /// A video larger than this waits for a click rather than downloading
+    /// on its own.
+    static let automaticVideoBytes: Int64 = 50 << 20
+    /// The most pixels an image's header may claim before it is refused
+    /// undecoded, since a small, compressible file can claim far more than
+    /// fits in memory.
+    static let maxImagePixels = 100_000_000
+    /// Beyond this an animation draws its first frame only.
+    static let maxAnimationBytes = 100 << 20
 
-    static func cap(mimeType: String?) -> Int64 {
-        mimeType?.lowercased().hasPrefix("video/") == true ? videoBytes : imageBytes
+    struct Caps: Sendable {
+        var image: Int64 = imageBytes
+        var video: Int64 = videoBytes
+
+        func cap(mimeType: String?) -> Int64 {
+            mimeType?.lowercased().hasPrefix("video/") == true ? video : image
+        }
+
+        /// `expected` is the response's `Content-Length`, or -1 when it
+        /// sent none.
+        func exceeds(mimeType: String?, expected: Int64, received: Int64) -> Bool {
+            let cap = cap(mimeType: mimeType)
+            return expected > cap || received > cap
+        }
     }
 
-    /// `expected` is the response's `Content-Length`, or -1 when it sent none.
-    static func exceeds(mimeType: String?, expected: Int64, received: Int64) -> Bool {
-        let cap = cap(mimeType: mimeType)
-        return expected > cap || received > cap
+    enum ImageBudget: Equatable {
+        case refuse
+        case still
+        case animate(bytes: Int)
     }
+
+    /// How to decode an image whose header claims `frames` of
+    /// `width` × `height`, in overflow-safe arithmetic.
+    static func budget(frames: Int, width: Int, height: Int) -> ImageBudget {
+        guard width > 0, height > 0 else { return .refuse }
+        let (pixels, pixelsOverflow) = width.multipliedReportingOverflow(by: height)
+        guard !pixelsOverflow, pixels <= maxImagePixels else { return .refuse }
+        guard frames > 1 else { return .still }
+        let (frameBytes, frameOverflow) = pixels.multipliedReportingOverflow(by: 4)
+        let (total, totalOverflow) = frameBytes.multipliedReportingOverflow(by: frames)
+        guard !frameOverflow, !totalOverflow, total <= maxAnimationBytes else { return .still }
+        return .animate(bytes: total)
+    }
+}
+
+/// Supplies the token a GitHub attachment request carries.
+nonisolated protocol GitHubTokenProviding: Sendable {
+    func value() async -> String?
+    /// Forgets `token` after GitHub refused it, so the next `value()` asks
+    /// again.
+    func invalidate(_ token: String) async
 }
 
 /// The user's `gh` token for github.com, kept only in memory. A failed
 /// lookup is asked again next time, so signing in to `gh` mid-session works.
-actor GitHubAuthToken {
+actor GitHubAuthToken: GitHubTokenProviding {
     static let shared = GitHubAuthToken()
 
     private var token: String?
@@ -185,6 +268,10 @@ actor GitHubAuthToken {
         token = found
         return found
     }
+
+    func invalidate(_ token: String) {
+        if self.token == token { self.token = nil }
+    }
 }
 
 /// Remote media on disk, under the user's caches folder and keyed by a hash
@@ -195,8 +282,13 @@ actor GitHubAuthToken {
 /// only from `allowedExtensions`, because opening it hands it to whichever
 /// app claims that extension.
 nonisolated enum RemoteMediaDiskCache {
-    static let allowedExtensions: Set<String> = ["png", "jpg", "gif", "heic", "webp", "tiff", "bmp", "mp4", "mov", "m4v"]
+    static let allowedExtensions: Set<String> = [
+        "png", "jpg", "gif", "heic", "webp", "tiff", "bmp", "svg", "mp4", "mov", "m4v",
+    ]
     static let sizeLimit: Int64 = 1 << 30
+    /// An entry used this recently is never evicted, so a view showing it
+    /// keeps its file.
+    static let recentUse: TimeInterval = 600
 
     static var directory: URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -217,8 +309,12 @@ nonisolated enum RemoteMediaDiskCache {
         guard let file = files.first(where: {
             $0.lastPathComponent.hasPrefix("media.") && allowedExtensions.contains($0.pathExtension)
         }) else { return nil }
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        touch(file)
         return file
+    }
+
+    static func touch(_ file: URL) {
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
     }
 
     /// Moves `temporary` into the cache. It lands under a unique name first
@@ -248,25 +344,44 @@ nonisolated enum RemoteMediaDiskCache {
     /// server's word, since AVFoundation reads its own container; an image
     /// is sniffed.
     static func fileExtension(mimeType: String?, sniffing file: URL) -> String? {
-        switch mimeType?.lowercased() {
+        let mime = mimeType?.lowercased()
+        switch mime {
         case "video/mp4": return "mp4"
         case "video/quicktime": return "mov"
         case "video/x-m4v": return "m4v"
         default: break
         }
-        if mimeType?.lowercased().hasPrefix("video/") == true { return nil }
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let identifier = CGImageSourceGetType(source) as String?,
-              let type = UTType(identifier)
-        else { return nil }
-        let known: [(UTType, String)] = [
-            (.png, "png"), (.jpeg, "jpg"), (.gif, "gif"), (.heic, "heic"), (.webP, "webp"), (.tiff, "tiff"), (.bmp, "bmp"),
-        ]
-        return known.first { type.conforms(to: $0.0) }?.1
+        if mime?.hasPrefix("video/") == true { return nil }
+        if let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+           let identifier = CGImageSourceGetType(source) as String?,
+           let type = UTType(identifier) {
+            let known: [(UTType, String)] = [
+                (.png, "png"), (.jpeg, "jpg"), (.gif, "gif"), (.heic, "heic"), (.webP, "webp"), (.tiff, "tiff"), (.bmp, "bmp"),
+            ]
+            if let match = known.first(where: { type.conforms(to: $0.0) }) { return match.1 }
+        }
+        return looksLikeSVG(file) ? "svg" : nil
+    }
+
+    /// ImageIO reads no SVG, so its text is sniffed: an `<svg` element near
+    /// the start, and no HTML document around it.
+    static func looksLikeSVG(_ file: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        guard let head = try? handle.read(upToCount: 1024) else { return false }
+        let text = String(decoding: head, as: UTF8.self).lowercased()
+        return text.contains("<svg") && !text.contains("<html")
     }
 
     /// Removes the least recently used entries until the cache fits `limit`.
-    static func evict(in directory: URL = directory, limit: Int64 = sizeLimit) {
+    /// An entry in `protected`, a folder name, or used within `recentUse`
+    /// stays whatever its size.
+    static func evict(
+        in directory: URL = directory,
+        limit: Int64 = sizeLimit,
+        protected: Set<String> = [],
+        now: Date = Date()
+    ) {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
         let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         var entries: [(folder: URL, size: Int64, used: Date)] = folders.map { folder in
@@ -283,6 +398,7 @@ nonisolated enum RemoteMediaDiskCache {
         var total = entries.reduce(0) { $0 + $1.size }
         entries.sort { $0.used < $1.used }
         for entry in entries where total > limit {
+            if protected.contains(entry.folder.lastPathComponent) || now.timeIntervalSince(entry.used) < recentUse { continue }
             try? FileManager.default.removeItem(at: entry.folder)
             total -= entry.size
         }
@@ -291,77 +407,137 @@ nonisolated enum RemoteMediaDiskCache {
 
 /// Fetches over `URLSession`, sending the GitHub token only where
 /// `RemoteMediaPolicy` allows, checking every redirect, and aborting a
-/// download past `RemoteMediaLimits`.
+/// download past its cap.
 nonisolated final class URLSessionMediaFetcher: RemoteMediaFetching {
-    private let downloader = MediaDownloader()
+    private let downloader: MediaDownloader
+    private let directory: URL
+    private let tokens: any GitHubTokenProviding
+    private let imageByteLimit: Int64
 
-    func fetch(_ url: URL) async throws -> RemoteMediaFile {
-        if let cached = RemoteMediaDiskCache.cachedFile(for: url) { return RemoteMediaFile(file: cached) }
-        var request = URLRequest(url: url)
-        if RemoteMediaPolicy.authorizes(url), let token = await GitHubAuthToken.shared.value() {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    init(
+        configuration: URLSessionConfiguration = .ephemeral,
+        directory: URL = RemoteMediaDiskCache.directory,
+        tokens: any GitHubTokenProviding = GitHubAuthToken.shared,
+        imageByteLimit: Int64 = RemoteMediaLimits.imageBytes
+    ) {
+        downloader = MediaDownloader(configuration: configuration)
+        self.directory = directory
+        self.tokens = tokens
+        self.imageByteLimit = imageByteLimit
+    }
+
+    func cachedFile(for url: URL) -> RemoteMediaFile? {
+        RemoteMediaDiskCache.cachedFile(for: url, in: directory).map { RemoteMediaFile(file: $0) }
+    }
+
+    /// A token GitHub refuses is dropped and the fetch tried once more with
+    /// a fresh one, so a rotated token doesn't fail every attachment until
+    /// relaunch.
+    func fetch(_ url: URL, videoByteLimit: Int64) async throws -> RemoteMediaFile {
+        if let cached = cachedFile(for: url) { return cached }
+        let caps = RemoteMediaLimits.Caps(image: imageByteLimit, video: videoByteLimit)
+        var token = RemoteMediaPolicy.authorizes(url) ? await tokens.value() : nil
+        var retried = false
+        while true {
+            var request = URLRequest(url: url)
+            if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            do {
+                return try await download(request, caps: caps, for: url)
+            } catch let error as RemoteMediaHTTPError where [401, 403, 404].contains(error.status) && token != nil && !retried {
+                retried = true
+                await tokens.invalidate(token!)
+                token = await tokens.value()
+                if token == nil { throw error }
+            }
         }
-        let (temporary, response) = try await downloader.download(request)
+    }
+
+    private func download(_ request: URLRequest, caps: RemoteMediaLimits.Caps, for url: URL) async throws -> RemoteMediaFile {
+        let (temporary, response) = try await downloader.download(request, caps: caps)
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let fileExtension = RemoteMediaDiskCache.fileExtension(mimeType: response.mimeType, sniffing: temporary) else {
             throw RemoteMediaError(message: "unsupported media type \(response.mimeType ?? "unknown")")
         }
-        let file = try RemoteMediaDiskCache.store(temporary, for: url, fileExtension: fileExtension)
-        Task.detached(priority: .background) { RemoteMediaDiskCache.evict() }
+        let file = try RemoteMediaDiskCache.store(temporary, for: url, fileExtension: fileExtension, in: directory)
         return RemoteMediaFile(file: file, mimeType: response.mimeType)
     }
 }
 
 /// Streams a response to a temporary file, so the size cap applies to bytes
 /// as they arrive rather than to a finished download.
-nonisolated private final class MediaDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+nonisolated final class MediaDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private final class Transfer {
         let file: URL
         let handle: FileHandle
+        let caps: RemoteMediaLimits.Caps
         let continuation: CheckedContinuation<(URL, URLResponse), Error>
         var received: Int64 = 0
         var response: URLResponse?
         var failure: Error?
 
-        init(file: URL, handle: FileHandle, continuation: CheckedContinuation<(URL, URLResponse), Error>) {
+        init(file: URL, handle: FileHandle, caps: RemoteMediaLimits.Caps, continuation: CheckedContinuation<(URL, URLResponse), Error>) {
             self.file = file
             self.handle = handle
+            self.caps = caps
             self.continuation = continuation
         }
     }
 
     private let lock = NSLock()
     private var transfers: [Int: Transfer] = [:]
+    /// Tasks cancelled before their transfer registered.
+    private var cancelledEarly: Set<Int> = []
     private var session: URLSession!
 
-    override init() {
+    init(configuration: URLSessionConfiguration = .ephemeral) {
         super.init()
-        let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
-    func download(_ request: URLRequest) async throws -> (URL, URLResponse) {
+    func download(_ request: URLRequest, caps: RemoteMediaLimits.Caps) async throws -> (URL, URLResponse) {
         let file = FileManager.default.temporaryDirectory.appending(path: "plume-media-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: file.path, contents: nil),
               let handle = try? FileHandle(forWritingTo: file)
         else { throw RemoteMediaError(message: "could not create a download file") }
         let task = session.dataTask(with: request)
+        let id = task.taskIdentifier
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                lock.withLock {
-                    transfers[task.taskIdentifier] = Transfer(file: file, handle: handle, continuation: continuation)
+                // A cancel before registration finds no transfer to finish,
+                // so the continuation is answered here.
+                let registered = lock.withLock {
+                    if cancelledEarly.remove(id) != nil { return false }
+                    transfers[id] = Transfer(file: file, handle: handle, caps: caps, continuation: continuation)
+                    return true
+                }
+                guard registered else {
+                    try? handle.close()
+                    try? FileManager.default.removeItem(at: file)
+                    continuation.resume(throwing: CancellationError())
+                    return
                 }
                 task.resume()
             }
         } onCancel: {
+            lock.withLock {
+                if transfers[id] == nil { cancelledEarly.insert(id) }
+            }
             task.cancel()
         }
     }
 
     private func transfer(for task: URLSessionTask) -> Transfer? {
         lock.withLock { transfers[task.taskIdentifier] }
+    }
+
+    private static func tooLarge(_ response: URLResponse?) -> RemoteMediaTooLarge {
+        let expected = response?.expectedContentLength ?? -1
+        return RemoteMediaTooLarge(
+            bytes: expected > 0 ? expected : nil,
+            isVideo: response?.mimeType?.lowercased().hasPrefix("video/") == true
+        )
     }
 
     func urlSession(
@@ -384,9 +560,9 @@ nonisolated private final class MediaDownloader: NSObject, URLSessionDataDelegat
         transfer.response = response
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if !(200..<300).contains(status) {
-            transfer.failure = RemoteMediaError(message: "HTTP \(status)")
-        } else if RemoteMediaLimits.exceeds(mimeType: response.mimeType, expected: response.expectedContentLength, received: 0) {
-            transfer.failure = RemoteMediaError(message: "media is larger than the cap")
+            transfer.failure = RemoteMediaHTTPError(status: status)
+        } else if transfer.caps.exceeds(mimeType: response.mimeType, expected: response.expectedContentLength, received: 0) {
+            transfer.failure = Self.tooLarge(response)
         }
         completionHandler(transfer.failure == nil ? .allow : .cancel)
     }
@@ -394,8 +570,8 @@ nonisolated private final class MediaDownloader: NSObject, URLSessionDataDelegat
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard let transfer = transfer(for: dataTask), transfer.failure == nil else { return }
         transfer.received += Int64(data.count)
-        if RemoteMediaLimits.exceeds(mimeType: transfer.response?.mimeType, expected: -1, received: transfer.received) {
-            transfer.failure = RemoteMediaError(message: "media is larger than the cap")
+        if transfer.caps.exceeds(mimeType: transfer.response?.mimeType, expected: -1, received: transfer.received) {
+            transfer.failure = Self.tooLarge(transfer.response)
             dataTask.cancel()
             return
         }
@@ -431,7 +607,17 @@ enum RemoteMediaStore {
         /// `image` is downsampled, or for an animation the whole image.
         case image(NSImage, file: URL, isAnimated: Bool)
         case video(URL, naturalSize: CGSize?)
+        /// A video too large to download without asking, with its size when
+        /// the server said.
+        case largeVideo(bytes: Int64?)
         case failed
+
+        var file: URL? {
+            switch self {
+            case let .image(_, file, _), let .video(file, _): file
+            case .largeVideo, .failed: nil
+            }
+        }
     }
 
     struct Resolved {
@@ -446,8 +632,8 @@ enum RemoteMediaStore {
     static let memoryCostLimit = 150 << 20
     /// Twice the widest the column draws an image, for a Retina screen.
     private nonisolated static let maxPixelSize = 1600
-    /// Beyond this an animation draws its first frame only.
-    private nonisolated static let maxAnimationBytes = 100 << 20
+    /// How often a memory hit refreshes its file's use on disk.
+    private static let touchInterval: TimeInterval = 300
 
     private final class Box {
         let entry: Entry
@@ -465,6 +651,9 @@ enum RemoteMediaStore {
         return cache
     }()
     private static var inFlight: [String: Task<Resolved, Never>] = [:]
+    /// The cache folders of entries loaded this session, which eviction
+    /// leaves alone, and when each was last touched on disk.
+    private static var liveFiles: [String: Date] = [:]
     static var fetcher: any RemoteMediaFetching = defaultFetcher()
 
     static func cached(_ media: MarkdownMedia, now: Date = Date()) -> Entry? {
@@ -473,23 +662,70 @@ enum RemoteMediaStore {
             cache.removeObject(forKey: media.source as NSString)
             return nil
         }
+        if let file = box.entry.file { recordUse(file, now: now) }
         return box.entry
     }
 
+    /// The folder names eviction must keep.
+    static var protectedFolders: Set<String> {
+        Set(liveFiles.keys.map { URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent })
+    }
+
+    private static let cacheDirectoryPath = RemoteMediaDiskCache.directory.path
+
+    /// Only the cache's own files: a local image's date is the user's.
+    private static func recordUse(_ file: URL, now: Date) {
+        guard file.path.hasPrefix(cacheDirectoryPath) else { return }
+        if let touched = liveFiles[file.path], now.timeIntervalSince(touched) < touchInterval { return }
+        if liveFiles.count >= 4096 { liveFiles.removeAll(keepingCapacity: true) }
+        liveFiles[file.path] = now
+        Task.detached(priority: .background) { RemoteMediaDiskCache.touch(file) }
+    }
+
     /// Loads `media` regardless of `RemoteMediaPolicy`; the caller has
-    /// already decided it may.
-    static func load(_ media: MarkdownMedia, trust: MarkdownSourceTrust) async -> Entry {
-        if let cached = cached(media) { return cached }
-        if let running = inFlight[media.source] { return await running.value.entry }
-        let fetcher = fetcher
-        let task = Task.detached(priority: .userInitiated) {
-            await resolve(media, fetcher: fetcher, allowsLocalFiles: trust == .local)
+    /// already decided it may. `allowsLargeVideo` lifts a video's cap from
+    /// the automatic one to the most Plume will download.
+    static func load(_ media: MarkdownMedia, trust: MarkdownSourceTrust, allowsLargeVideo: Bool = false) async -> Entry {
+        if let cached = cached(media) {
+            if case .largeVideo = cached, allowsLargeVideo {} else { return cached }
         }
-        inFlight[media.source] = task
+        let key = media.source + (allowsLargeVideo ? "#large" : "")
+        if let running = inFlight[key] { return await running.value.entry }
+        let fetcher = fetcher
+        let limit = allowsLargeVideo ? RemoteMediaLimits.videoBytes : RemoteMediaLimits.automaticVideoBytes
+        let task = Task.detached(priority: .userInitiated) {
+            await resolve(media, fetcher: fetcher, allowsLocalFiles: trust == .local, videoByteLimit: limit)
+        }
+        inFlight[key] = task
         let resolved = await task.value
-        inFlight[media.source] = nil
-        cache.setObject(Box(entry: resolved.entry, stored: Date()), forKey: media.source as NSString, cost: resolved.cost)
+        inFlight[key] = nil
+        remember(resolved, for: media)
         return resolved.entry
+    }
+
+    /// What an earlier load left in memory or on disk, decoded without
+    /// touching the network: media that waits for a click shows at once if
+    /// the user already asked for it.
+    static func loadCached(_ media: MarkdownMedia) async -> Entry? {
+        if let cached = cached(media) { return cached }
+        guard case let .remote(url)? = RemoteMediaLocation(media.source) else { return nil }
+        let fetcher = fetcher
+        let resolved = await Task.detached(priority: .userInitiated) { () -> Resolved? in
+            guard let file = fetcher.cachedFile(for: url) else { return nil }
+            return await resolveFile(file.file, mimeType: file.mimeType)
+        }.value
+        guard let resolved, resolved.entry.file != nil else { return nil }
+        remember(resolved, for: media)
+        return resolved.entry
+    }
+
+    private static func remember(_ resolved: Resolved, for media: MarkdownMedia) {
+        cache.setObject(Box(entry: resolved.entry, stored: Date()), forKey: media.source as NSString, cost: resolved.cost)
+        guard let file = resolved.entry.file else { return }
+        guard file.path.hasPrefix(cacheDirectoryPath) else { return }
+        recordUse(file, now: Date())
+        let protected = protectedFolders
+        Task.detached(priority: .background) { RemoteMediaDiskCache.evict(protected: protected) }
     }
 
     static func reset() {
@@ -503,26 +739,34 @@ enum RemoteMediaStore {
         return URLSessionMediaFetcher()
     }
 
-    nonisolated static func resolve(_ media: MarkdownMedia, fetcher: any RemoteMediaFetching, allowsLocalFiles: Bool) async -> Resolved {
+    nonisolated static func resolve(
+        _ media: MarkdownMedia,
+        fetcher: any RemoteMediaFetching,
+        allowsLocalFiles: Bool,
+        videoByteLimit: Int64 = RemoteMediaLimits.automaticVideoBytes
+    ) async -> Resolved {
         let failed = Resolved(entry: .failed, cost: 1)
-        let file: URL
-        var mimeType: String?
         switch RemoteMediaLocation(media.source) {
         case nil:
             return failed
         case let .file(url):
-            guard allowsLocalFiles, FileManager.default.fileExists(atPath: url.path) else { return failed }
-            file = url
+            guard allowsLocalFiles, RemoteMediaLocation.isRegularFile(url) else { return failed }
+            return await resolveFile(url, mimeType: nil)
         case let .remote(url):
             do {
-                let fetched = try await fetcher.fetch(url)
-                file = fetched.file
-                mimeType = fetched.mimeType
+                let fetched = try await fetcher.fetch(url, videoByteLimit: videoByteLimit)
+                return await resolveFile(fetched.file, mimeType: fetched.mimeType)
+            } catch let tooLarge as RemoteMediaTooLarge where tooLarge.isVideo && videoByteLimit < RemoteMediaLimits.videoBytes {
+                return Resolved(entry: .largeVideo(bytes: tooLarge.bytes), cost: 1)
             } catch {
                 Log.app.info("Remote media failed to load: \(error.localizedDescription, privacy: .public)")
                 return failed
             }
         }
+    }
+
+    nonisolated static func resolveFile(_ file: URL, mimeType: String?) async -> Resolved {
+        let failed = Resolved(entry: .failed, cost: 1)
         let fileExtension = file.pathExtension.lowercased()
         if MarkdownMedia.unplayableVideoExtensions.contains(fileExtension) { return failed }
         let isVideo = mimeType?.lowercased().hasPrefix("video/") == true
@@ -535,22 +779,23 @@ enum RemoteMediaStore {
 
     /// Points at 2x, so a Retina capture draws at the size it was taken.
     ///
-    /// A GIF or PNG with several frames loads whole so it can animate, unless
-    /// its frames would outweigh `maxAnimationBytes`; anything else is
-    /// downsampled.
-    private nonisolated static func decodedImage(_ file: URL) -> Resolved? {
+    /// The header is read first: an image claiming more than
+    /// `RemoteMediaLimits.maxImagePixels` is refused undecoded. A GIF or PNG
+    /// with several frames loads whole so it can animate, within the
+    /// animation budget; anything else is downsampled.
+    nonisolated static func decodedImage(_ file: URL) -> Resolved? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let type = (CGImageSourceGetType(source) as String?).flatMap(UTType.init)
-        else { return nil }
+              let type = (CGImageSourceGetType(source) as String?).flatMap(UTType.init),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return decodedSVG(file) }
         let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? Int) ?? 0
         let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? Int) ?? 0
-        let frames = CGImageSourceGetCount(source)
-        let animationBytes = frames * pixelWidth * pixelHeight * 4
-        if frames > 1, type.conforms(to: .gif) || type.conforms(to: .png), animationBytes <= maxAnimationBytes,
+        let budget = RemoteMediaLimits.budget(frames: CGImageSourceGetCount(source), width: pixelWidth, height: pixelHeight)
+        if budget == .refuse { return nil }
+        if case let .animate(bytes) = budget, type.conforms(to: .gif) || type.conforms(to: .png),
            let image = NSImage(contentsOf: file) {
             image.size = NSSize(width: CGFloat(pixelWidth) / 2, height: CGFloat(pixelHeight) / 2)
-            return Resolved(entry: .image(image, file: file, isAnimated: true), cost: animationBytes)
+            return Resolved(entry: .image(image, file: file, isAnimated: true), cost: bytes)
         }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -560,14 +805,25 @@ enum RemoteMediaStore {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         // The original's size, not the thumbnail's, so a large image keeps
         // its natural size and only its pixels are reduced.
-        let width = CGFloat(pixelWidth > 0 ? pixelWidth : image.width)
-        let height = CGFloat(pixelHeight > 0 ? pixelHeight : image.height)
+        let width = CGFloat(pixelWidth), height = CGFloat(pixelHeight)
         let rotated = image.width > image.height && height > width || image.width < image.height && width > height
         let size = rotated ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
         return Resolved(
             entry: .image(NSImage(cgImage: image, size: NSSize(width: size.width / 2, height: size.height / 2)), file: file, isAnimated: false),
             cost: image.bytesPerRow * image.height
         )
+    }
+
+    /// SVG draws at its own size in points; it has no pixels to halve.
+    private nonisolated static func decodedSVG(_ file: URL) -> Resolved? {
+        guard file.pathExtension.lowercased() == "svg" || RemoteMediaDiskCache.looksLikeSVG(file),
+              let data = try? Data(contentsOf: file, options: .mappedIfSafe),
+              data.count <= Int(RemoteMediaLimits.imageBytes),
+              let image = NSImage(data: data),
+              image.size.width > 0, image.size.height > 0,
+              image.size.width * image.size.height <= CGFloat(RemoteMediaLimits.maxImagePixels)
+        else { return nil }
+        return Resolved(entry: .image(image, file: file, isAnimated: false), cost: data.count)
     }
 
     /// The video's display size in points, at 2x like an image.
