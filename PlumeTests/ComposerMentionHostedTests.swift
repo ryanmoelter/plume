@@ -24,6 +24,8 @@ struct ComposerMentionHostedTests {
         let state: State
         let router: ComposerAutocompleteRouter
         let sendKey: ComposerSendKey
+        var referenceResolver: ComposerReferenceResolver?
+        var referencePalette: ReferenceChipPalette?
         @SwiftUI.State private var isFocused = true
 
         var body: some View {
@@ -47,7 +49,10 @@ struct ComposerMentionHostedTests {
                 onEscape: { _ in
                     state.escapes += 1
                     return true
-                }
+                },
+                referenceResolver: referenceResolver,
+                referencePalette: referencePalette,
+                activeMention: router.mention.isPresented ? router.mention.query?.range : nil
             )
             .frame(width: 400, height: 200)
         }
@@ -87,7 +92,8 @@ struct ComposerMentionHostedTests {
 
     private static func makeHarness(
         router: ComposerAutocompleteRouter,
-        sendKey: ComposerSendKey = .returnKey
+        sendKey: ComposerSendKey = .returnKey,
+        referenceResolver: ComposerReferenceResolver? = nil
     ) async throws -> Harness {
         let state = State()
         router.mention.onAccept = { accepted in
@@ -101,7 +107,14 @@ struct ComposerMentionHostedTests {
             defer: false
         )
         window.isReleasedWhenClosed = false
-        let content = NSHostingView(rootView: Host(state: state, router: router, sendKey: sendKey))
+        let palette = ReferenceChipPalette(colors: Palette(colorScheme: .dark, definitions: nil), colorScheme: .dark, linearStrategy: .themePalette)
+        let content = NSHostingView(rootView: Host(
+            state: state,
+            router: router,
+            sendKey: sendKey,
+            referenceResolver: referenceResolver,
+            referencePalette: referenceResolver == nil ? nil : palette
+        ))
         window.contentView = content
         content.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(50))
@@ -131,6 +144,37 @@ struct ComposerMentionHostedTests {
         #expect(harness.view.string == expected)
         #expect(harness.view.selectedRange().location == (expected as NSString).length)
         #expect(harness.state.sends == 0)
+    }
+
+    @Test func anAcceptedMentionTurnsIntoAChipAtOnce() async throws {
+        let sources = FakeMentionSources()
+        let issue = MentionFixtures.issue("DROID-123", "Fix the text layout")
+        sources.linearAnswer = { LinearMentionMatcher.matches($0, in: [issue]) }
+        let router = ComposerAutocompleteRouter(
+            mention: MentionAutocompleteController(sources: sources, sleep: { _ in }, homeDirectory: "/Users/test")
+        )
+        let tabID = UUID()
+        let resolver = MentionResolver(dependencies: .init(
+            linearIssue: { _ in nil },
+            lookUpLinear: { _ in },
+            pullRequest: { _, _ in nil },
+            fileIsDirectory: { _ in nil },
+            homeDirectory: "/home"
+        ))
+        router.mention.onResolve = { kind, resolution in resolver.remember(resolution, for: kind, tabID: tabID) }
+        let harness = try await Self.makeHarness(
+            router: router,
+            referenceResolver: ComposerReferenceResolver(tabID: tabID, directory: nil, resolver: resolver)
+        )
+        defer { harness.close() }
+
+        try await harness.type("@dro")
+        await router.mention.settled()
+        #expect(router.isShowing)
+        try await harness.type("\r")
+
+        #expect(harness.state.markdown == "@DROID-123 ")
+        #expect(harness.view.referenceChips.map(\.range) == [NSRange(location: 0, length: 10)])
     }
 
     private static func loadingRouter(_ sources: FakeMentionSources) -> ComposerAutocompleteRouter {
