@@ -322,7 +322,6 @@ final class DeviceSession {
                 }
                 if simulator.form != simulatorForm { simulatorForm = simulator.form }
                 if simulator.isBooted {
-                    DeviceLeaseCoordinator.shared.holdSimulator(udid, tabID: tabID)
                     connect(to: .simulator(udid: udid, developerDirectory: developerDirectory, form: simulator.form))
                     return
                 }
@@ -354,7 +353,7 @@ final class DeviceSession {
         runWork { [weak self] in
             guard let self else { return }
             do {
-                try await DeviceLeaseCoordinator.shared.claimSimulator(udid, tabID: tabID)
+                try await DeviceLeaseCoordinator.shared.bootSimulator(udid, tabID: tabID)
             } catch {
                 guard !Task.isCancelled else { return }
                 EmulatorLog.error("\(logPrefix) simulator boot failed: \(DeviceLeaseCoordinator.describe(error))")
@@ -677,7 +676,7 @@ final class DeviceSession {
         stopReservationMonitor()
         disconnect()
         releaseReservation()
-        if isSimulator { DeviceLeaseCoordinator.shared.releaseSimulator(tabID: tabID) }
+        if isSimulator { DeviceLeaseCoordinator.shared.abandonSimulatorBoot(tabID: tabID) }
         reservation = nil
         simulatorForm = nil
         autoRotate = nil
@@ -839,9 +838,15 @@ final class DeviceSession {
         }
         runWork { [weak self] in
             do {
-                if case .emulator(let emulator) = device {
+                switch device {
+                case .emulator(let emulator):
                     await DeviceLeaseCoordinator.shared.showEmulator(emulator.avdID)
                     try Task.checkCancellation()
+                case .simulator(let udid, _, _):
+                    await DeviceLeaseCoordinator.shared.showSimulator(udid)
+                    try Task.checkCancellation()
+                case .physical:
+                    break
                 }
                 let info = try await connection.connect()
                 guard let self, self.connection === connection else { return }

@@ -51,7 +51,12 @@ struct PlumeApp: App {
             GitConfigSettingsImport.runOnce(modelContext: modelContainer.mainContext)
             RemoteReservationLedger.sweepAtLaunch()
             if let socket = CLIServer.shared.socketPath {
-                DeviceLeaseCoordinator.shared.start(appSocket: socket, liveTabIDs: Self.liveTabIDs(in: modelContainer.mainContext))
+                let tabs = Self.liveTabs(in: modelContainer.mainContext)
+                DeviceLeaseCoordinator.shared.start(
+                    appSocket: socket,
+                    liveTabIDs: Set(tabs.map(\.id)),
+                    deviceTabIDs: Set(tabs.filter { $0.kind == .device }.map(\.id))
+                )
             }
             let context = modelContainer.mainContext
             VMManager.shared.isLiveVMTab = { TaskStore.isLiveVMTab($0, in: context) }
@@ -67,9 +72,9 @@ struct PlumeApp: App {
     }
 
     /// Tabs of tasks that aren't archived, which are the only ones that can hold a device lease.
-    private static func liveTabIDs(in context: ModelContext) -> Set<UUID> {
+    private static func liveTabs(in context: ModelContext) -> [TaskTab] {
         let tasks = (try? context.fetch(FetchDescriptor<WorkTask>())) ?? []
-        return Set(tasks.filter { !$0.isArchived }.flatMap { $0.tabs.map(\.id) })
+        return tasks.filter { !$0.isArchived }.flatMap(\.tabs)
     }
 
     /// Opens the store, and on failure moves it aside and starts empty rather
