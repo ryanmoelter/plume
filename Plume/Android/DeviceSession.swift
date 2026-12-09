@@ -102,6 +102,7 @@ final class DeviceSession {
     @ObservationIgnored private let physicalDiscovery: PhysicalDeviceDiscovery
     @ObservationIgnored private let makeConnection: (ResolvedDevice) -> DeviceConnecting
     @ObservationIgnored private let simulatorCatalog: () async -> SimulatorCatalog.Listing
+    @ObservationIgnored private let simulatorBootSleep: (Duration) async -> Void
     @ObservationIgnored private let idleSleep: (Duration) async -> Void
     @ObservationIgnored private let mdnsAvailable: @Sendable (_ adb: URL) async -> Bool
     @ObservationIgnored private var connection: DeviceConnecting?
@@ -138,7 +139,8 @@ final class DeviceSession {
         reservationSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         now: @escaping () -> Date = Date.init,
         recordReservation: @escaping @MainActor (_ modelID: String) -> Void = { AppSettings.shared.recordRemoteDeviceReservation($0) },
-        simulatorCatalog: @escaping () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
+        simulatorCatalog: @escaping () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() },
+        simulatorBootSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) {
         self.tabID = tabID
         self.target = target
@@ -154,6 +156,7 @@ final class DeviceSession {
         self.now = now
         self.recordReservation = recordReservation
         self.simulatorCatalog = simulatorCatalog
+        self.simulatorBootSleep = simulatorBootSleep
         state = target == nil ? .needsDevice : .locating
         // A quit ends every reservation, so a remote tab from an earlier run only offers Reserve Again.
         if case .remote = target {
@@ -296,35 +299,50 @@ final class DeviceSession {
 
     // MARK: Simulators
 
-    /// A shut-down simulator shows Boot rather than an error, since booting it is one click.
+    /// How long a tab waits on a simulator someone else is booting, polling once a second.
+    static let simulatorBootPolls = 180
+
+    /// A shut-down simulator shows Boot rather than an error, since booting it is one click. One
+    /// that is booting, by hand or for another claim, is waited on.
     private func locateSimulator(_ udid: String) async {
-        let listing = await simulatorCatalog()
-        guard !Task.isCancelled, target == .simulator(udid: udid) else { return }
-        switch listing {
-        case .unavailable:
-            state = .failed("No Xcode is selected. Install Xcode, then select it with `xcode-select -s`.")
-        case .failed(let message):
-            state = .failed(message)
-        case .listed(let developerDirectory, let simulators):
-            guard let simulator = simulators.first(where: { $0.udid == udid }) else {
-                state = .failed("No available simulator has the UDID \(udid). It may have been deleted, or its runtime removed.")
+        for _ in 0...Self.simulatorBootPolls {
+            let listing = await simulatorCatalog()
+            guard !Task.isCancelled, target == .simulator(udid: udid) else { return }
+            switch listing {
+            case .unavailable:
+                state = .failed("No Xcode is selected. Install Xcode, then select it with `xcode-select -s`.")
                 return
-            }
-            if simulator.form != simulatorForm { simulatorForm = simulator.form }
-            guard simulator.isBooted else {
-                state = .notRunning
+            case .failed(let message):
+                state = .failed(message)
                 return
+            case .listed(let developerDirectory, let simulators):
+                guard let simulator = simulators.first(where: { $0.udid == udid }) else {
+                    state = .failed("No available simulator has the UDID \(udid). It may have been deleted, or its runtime removed.")
+                    return
+                }
+                if simulator.form != simulatorForm { simulatorForm = simulator.form }
+                if simulator.isBooted {
+                    DeviceLeaseCoordinator.shared.holdSimulator(udid, tabID: tabID)
+                    connect(to: .simulator(udid: udid, developerDirectory: developerDirectory, form: simulator.form))
+                    return
+                }
+                guard simulator.isUp else {
+                    state = .notRunning
+                    return
+                }
+                if state != .booting { state = .booting }
             }
-            DeviceLeaseCoordinator.shared.holdSimulator(udid, tabID: tabID)
-            connect(to: .simulator(udid: udid, developerDirectory: developerDirectory, form: simulator.form))
+            await simulatorBootSleep(.seconds(1))
         }
+        guard !Task.isCancelled, target == .simulator(udid: udid) else { return }
+        state = .failed("The simulator did not finish booting within three minutes.")
     }
 
-    /// Shows a simulator the picker listed, booting it first when it isn't booted.
+    /// Shows a simulator the picker listed, booting it first when it is down.
     func show(_ simulator: Simulator) {
         choose(.simulator(udid: simulator.udid), displayName: simulator.name)
         simulatorForm = simulator.form
-        if simulator.isBooted {
+        if simulator.isUp {
             locate()
         } else {
             bootChosenDevice()
