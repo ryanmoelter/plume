@@ -477,7 +477,7 @@ final class DeviceLeaseCoordinator {
     /// Best effort: a tab showing a booted simulator leases it, so Plume's grace shutdown leaves it
     /// alone, unless another owner already holds it. Then the tab shows it without a lease.
     func holdSimulator(_ udid: String, tabID: UUID) {
-        guard simulatorHolds[tabID] != udid else { return }
+        guard simulators != nil, appSocket != nil, simulatorHolds[tabID] != udid else { return }
         Task {
             do {
                 try await claimSimulator(udid, tabID: tabID)
