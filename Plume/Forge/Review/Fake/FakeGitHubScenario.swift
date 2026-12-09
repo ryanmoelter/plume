@@ -119,8 +119,9 @@ nonisolated struct FakeGitHubScenario: Sendable, Identifiable {
     ]
 
     /// Images, videos and collapsible sections in the shapes GitHub's own
-    /// editor writes them. `FakeRemoteMediaFetcher` draws each one from its
-    /// URL: `w` and `h` set the size, `video` in the name makes a video, and
+    /// editor writes them, and a linked badge from another host that waits
+    /// for a click. `FakeRemoteMediaFetcher` draws each one from its URL: `w`
+    /// and `h` set the size, `video` in the name makes a video, and
     /// `missing` fails to load.
     static func media(_ builder: inout Builder) {
         let assets = mediaAssets
@@ -192,6 +193,8 @@ nonisolated struct FakeGitHubScenario: Sendable, Identifiable {
         </details>
 
         ![Broken upload](\(mediaAssets)/missing-shot)
+
+        [![Build badge](https://img.shields.io/badge/build-passing?w=180&h=40)](https://example.com/ci)
         """
 
     /// The default conversation: a description, four reviews whose threads
