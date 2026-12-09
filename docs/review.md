@@ -84,10 +84,13 @@ The server refuses what GitHub refuses. These messages are GitHub's text: "Can n
 | `error` | Every fetch fails, as for a pull request that doesn't exist. |
 | `read-only` | Someone else's pull request; the viewer can only comment and review. |
 | `reviewed` | `theirs`, but the viewer already approved it and has no open request. |
+| `media` | A description, comment and review full of attachments: `<img>` with a height, `![alt](url)`, a bare video attachment, a `<video>` tag, a bare attachment that resolves to an image, a before/after table of `<img>` cells, `<details>` with an `<h3>` summary holding an image and a table, `<details open>`, a nested `<details>`, and an image that fails to load. |
+
+A fixture launch also swaps the media loader for `FakeRemoteMediaFetcher`, which draws each image and video from its URL rather than downloading it (see "Images, videos and details" below).
 
 **Knobs.**
 
-- `PLUME_PR_FAKE_DELAY_MS=<ms>` delays every call.
+- `PLUME_PR_FAKE_DELAY_MS=<ms>` delays every call, media loads included.
 - `PLUME_PR_FAKE_FAIL=<operation>,…` fails those operations every time. The names are `FakePullRequestReviewing.Operation`'s cases, such as `merge` or `submitReview`. `next-write` fails the next write once.
 - `PLUME_PR_FAKE_POLL_S=<seconds>` sets the poll interval. It defaults to 10.
 - The tab's ⋯ menu has a "Fake GitHub" section: Push New Commits (`pr-fake-push`), Incoming Comment (`pr-fake-incoming-comment`), Incoming Review (`pr-fake-incoming-review`) and Fail Next Write (`pr-fake-fail-next-write`). A push moves the head to the pushed commit and relocates or outdates each thread. Incoming items arrive on the next fetch.
@@ -107,6 +110,17 @@ env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE open -g -n "$APP" \
 2. Start from `conversation(&builder)` to get the rich timeline, or add only what the scenario needs with `comment`, `review`, `thread`, `label`, `request` and `checks`. `thread` takes the text of a real line, so an anchor can't drift from the repository.
 3. For different files, add a `FakeGitHubRepository.Content`. Its fingerprint changes with its text, so a changed content builds a new repository.
 4. Add the name to the table above. `FakeGitHubScenarioTests` checks every scenario's threads against the real hunks.
+
+### Images, videos and details
+
+Descriptions, comments and reviews are markdown, rendered by the same `MarkdownBlockView` the chat uses, so everything here applies in the chat too.
+
+- **Media.** A paragraph of only images and videos parses to `MarkdownBlock.media`; prose mixed with them splits around them in source order. `MarkdownHTML` recognizes `<img>`, `<video>`, `![alt](url)`, a linked image, and a bare URL alone on its line when it is a GitHub attachment or ends in a video extension. GitHub uses one attachment URL shape for images and videos, so a bare one is `.unknown` until the response's content type decides. A table cell of only images draws them, 200 points wide unless they carry a size.
+- **Loading.** `RemoteMediaStore` loads each URL once per launch, downsampled into memory, with the file kept under `~/Library/Caches/<bundle id>/remote-media/`. A private repository's attachments 404 without auth, so a request carries the `gh auth token` only when `RemoteMediaAuth` allows: `https://github.com/user-attachments/…` or the legacy `https://github.com/<owner>/<repo>/assets/…`. GitHub answers with a redirect to signed storage, and `RemoteMediaAuth.redirected` drops the token from every redirect that doesn't qualify on its own. Local paths and `file://` load from disk; other schemes are refused. Media that fails to load shows a card with an Open in Browser button, since the browser has the user's GitHub session.
+- **Video** downloads to the disk cache first and plays in an `AVPlayerView` with inline controls. It never autoplays. AVFoundation plays no WebM, so one shows the player's own error.
+- **Details.** `<details>` parses to `MarkdownBlock.details`, its body parsed recursively. `<details open>` starts expanded. The summary's tags are stripped; a missing summary reads "Details", and a missing `</details>` runs to the end. In the chat, only the summary takes part in the reveal and the transcript's selection.
+
+Control ids: `markdown-details-toggle` (label is the summary, value `expanded` or `collapsed`, invoke toggles), `markdown-media` (label is the alt text or the URL's last path component, value `loading`, `loaded`, `video` or `failed`, invoke opens an image at full size or a failed one in the browser) and `markdown-media-open-in-browser`.
 
 ## Opening a pull request
 

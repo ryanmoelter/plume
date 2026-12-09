@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import Plume
@@ -299,6 +300,58 @@ struct MarkdownMediaTests {
         #expect(RemoteMediaLocation("javascript:alert(1)") == nil)
         #expect(RemoteMediaLocation("data:image/png;base64,AAAA") == nil)
         #expect(RemoteMediaLocation("images/a.png") == nil)
+    }
+
+    // MARK: - Fake fetcher
+
+    @Test func fakeFetcherDrawsImagesAndVideosAndFails() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-fake-media-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fetcher = FakeRemoteMediaFetcher(directory: directory)
+        let assets = "https://github.com/user-attachments/assets"
+
+        let image = await RemoteMediaStore.resolve(MarkdownMedia(source: "\(assets)/shot?w=400&h=200", kind: .unknown), fetcher: fetcher)
+        guard case let .image(drawn, file) = image else {
+            Issue.record("expected an image, got \(image)")
+            return
+        }
+        #expect(drawn.size == CGSize(width: 200, height: 100))
+        #expect(FileManager.default.fileExists(atPath: file.path))
+
+        let video = await RemoteMediaStore.resolve(MarkdownMedia(source: "\(assets)/flow-video?w=320&h=180", kind: .unknown), fetcher: fetcher)
+        guard case let .video(_, size) = video else {
+            Issue.record("expected a video, got \(video)")
+            return
+        }
+        #expect(size == CGSize(width: 160, height: 90))
+
+        let missing = await RemoteMediaStore.resolve(MarkdownMedia(source: "\(assets)/missing-shot", kind: .image), fetcher: fetcher)
+        guard case .failed = missing else {
+            Issue.record("expected a failure, got \(missing)")
+            return
+        }
+    }
+
+    @MainActor
+    @Test func mediaScenarioCoversEveryShape() {
+        var kinds: [String] = []
+        func walk(_ blocks: [MarkdownBlock]) {
+            for block in blocks {
+                switch block {
+                case let .media(items): kinds += items.map { "\($0.kind)" }
+                case let .details(_, inner, isOpen):
+                    kinds.append(isOpen ? "details-open" : "details")
+                    walk(inner)
+                case let .table(_, _, rows) where rows.flatMap({ $0 }).contains { MarkdownHTML.mediaOnly($0) != nil }:
+                    kinds.append("media-table")
+                default: break
+                }
+            }
+        }
+        #expect(FakeGitHubScenario.named("media") != nil)
+        walk(MarkdownBlock.parse(FakeGitHubScenario.mediaBody))
+        #expect(Set(kinds).isSuperset(of: ["image", "video", "unknown", "media-table", "details", "details-open"]))
+        #expect(kinds.filter { $0.hasPrefix("details") }.count >= 3)
     }
 
     // MARK: - Chat integration

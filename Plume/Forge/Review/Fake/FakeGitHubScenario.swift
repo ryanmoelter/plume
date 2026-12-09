@@ -115,7 +115,84 @@ nonisolated struct FakeGitHubScenario: Sendable, Identifiable {
             builder.detail.viewer = PullRequestDetail.ViewerPermissions(login: People.ada.login, canComment: true, canReview: true)
             conversation(&builder, reviewer: People.alan)
         },
+        FakeGitHubScenario(name: "media") { media(&$0) },
     ]
+
+    /// Images, videos and collapsible sections in the shapes GitHub's own
+    /// editor writes them. `FakeRemoteMediaFetcher` draws each one from its
+    /// URL: `w` and `h` set the size, `video` in the name makes a video, and
+    /// `missing` fails to load.
+    static func media(_ builder: inout Builder) {
+        let assets = mediaAssets
+        builder.detail.title = "Show attachments in the overview"
+        builder.detail.body = mediaBody
+        builder.comment(by: People.grace, """
+        Two side by side:
+
+        <img alt="Light" src="\(assets)/light?w=600&h=1200" height="200"> <img alt="Dark" src="\(assets)/dark?w=600&h=1200" height="200">
+        """, at: 30)
+        builder.review(by: People.alan, .commented, """
+        <details><summary>Recording from my device</summary>
+
+        \(assets)/device-video?w=720&h=1280
+        </details>
+        """, at: 31, threads: [])
+    }
+
+    private static let mediaAssets = "https://github.com/user-attachments/assets"
+
+    static let mediaBody = """
+        Draws the screenshots and recordings people attach to a pull request.
+
+        <img alt="Tablet compose" src="\(mediaAssets)/tablet-compose?w=1600&h=1200" height="300" />
+
+        ![Phone compose](\(mediaAssets)/phone-compose?w=1080&h=2400)
+
+        A recording of the whole flow:
+        \(mediaAssets)/flow-video?w=1280&h=720
+
+        An older embed, as a tag:
+
+        <video src="\(mediaAssets)/tag-video.mov" width="320"></video>
+
+        And one uploaded without a name:
+
+        \(mediaAssets)/unnamed-shot?w=900&h=600
+
+        | Before | After |
+        | --- | --- |
+        | <img src="\(mediaAssets)/before?w=800&h=1600" width="250"> | <img src="\(mediaAssets)/after?w=800&h=1600" width="250"> |
+
+        <details>
+        <summary><h3>Screenshots</h3></summary>
+
+        Tablet: attach, remove, send, reply.
+        <img alt="Tablet reply" src="\(mediaAssets)/tablet-reply?w=1600&h=1000" height="240" />
+
+        | Screen | Status |
+        | --- | --- |
+        | Compose | Done |
+        | Reply | Done |
+        </details>
+
+        <details open>
+        <summary>Test plan</summary>
+
+        - [x] Attach and remove on tablet
+        - [x] Attach and remove on phone
+
+        <details>
+        <summary>Logs</summary>
+
+        ```
+        attach ok
+        remove ok
+        ```
+        </details>
+        </details>
+
+        ![Broken upload](\(mediaAssets)/missing-shot)
+        """
 
     /// The default conversation: a description, four reviews whose threads
     /// cover multi-line, resolved, outdated and old-side threads, labels,
