@@ -50,14 +50,47 @@ enum MarkdownSource {
     }
 
     /// An image with a size, which markdown can't say, goes back to `<img>`.
-    /// A video goes back to its bare URL, GitHub's own form.
+    /// A video goes back to its bare URL where that re-parses as a video,
+    /// and to `<video>` where it wouldn't.
     static func markdown(of media: MarkdownMedia) -> String {
-        if media.kind != .image { return media.source }
-        guard media.width != nil || media.height != nil else { return "![\(media.alt)](\(media.source))" }
-        let size = [("width", media.width), ("height", media.height)]
-            .compactMap { name, value in value.map { " \(name)=\"\(Int($0))\"" } }
-            .joined()
-        return "<img alt=\"\(media.alt)\" src=\"\(media.source)\"\(size) />"
+        switch media.kind {
+        case .unknown:
+            return media.source
+        case .video:
+            if media.width == nil, media.height == nil, media.link == nil, rereadsAsVideo(media.source) {
+                return media.source
+            }
+            let tag = "<video\(attributes([("src", media.source), ("title", media.alt.isEmpty ? nil : media.alt)], size: media))></video>"
+            return linked(tag, to: media.link, html: true)
+        case .image:
+            guard media.width != nil || media.height != nil else {
+                return linked("![\(media.alt)](\(media.source))", to: media.link, html: false)
+            }
+            let tag = "<img\(attributes([("alt", media.alt), ("src", media.source)], size: media)) />"
+            return linked(tag, to: media.link, html: true)
+        }
+    }
+
+    private static func rereadsAsVideo(_ source: String) -> Bool {
+        MarkdownMedia.hasVideoExtension(source) || URL(string: source).map(MarkdownMedia.isGitHubAttachment) == true
+    }
+
+    private static func attributes(_ pairs: [(String, String?)], size media: MarkdownMedia) -> String {
+        let all = pairs + [("width", media.width.map { "\(Int($0))" }), ("height", media.height.map { "\(Int($0))" })]
+        return all.compactMap { name, value in value.map { " \(name)=\"\(escapeAttribute($0))\"" } }.joined()
+    }
+
+    private static func linked(_ media: String, to link: String?, html: Bool) -> String {
+        guard let link else { return media }
+        return html ? "<a href=\"\(escapeAttribute(link))\">\(media)</a>" : "[\(media)](\(link))"
+    }
+
+    static func escapeAttribute(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 
     static func markdown(of segment: CodeSegment) -> String {

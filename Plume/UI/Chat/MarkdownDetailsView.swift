@@ -3,9 +3,10 @@ import SwiftUI
 /// A `<details>` section: the summary on a disclosure row, the body as the
 /// same markdown stack `MarkdownView` draws.
 ///
-/// The body leaves the transcript's reveal and selection, and draws as plain
-/// selectable text outside the transcript: `MarkdownBlock.details` gives them
-/// only the summary.
+/// The body is outside the transcript's reveal and selection, which
+/// `MarkdownBlock.details` gives only the summary. In the transcript the body
+/// is therefore not selectable at all; anywhere else it is ordinary
+/// selectable text.
 struct MarkdownDetailsView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.chatSelectionSpan) private var span

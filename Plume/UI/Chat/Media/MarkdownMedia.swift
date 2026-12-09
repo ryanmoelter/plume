@@ -19,6 +19,9 @@ nonisolated struct MarkdownMedia: Hashable, Sendable {
     var width: CGFloat?
     var height: CGFloat?
     var kind: Kind
+    /// Where a linked image points, from `[![alt](src)](link)` or an `<a>`
+    /// around an `<img>`. Clicking the image follows it.
+    var link: String?
 
     /// How a driver tells one media view from another: the alt text, or the
     /// URL's last path component when there is none.
@@ -56,6 +59,8 @@ nonisolated struct MarkdownMedia: Hashable, Sendable {
     }
 
     static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm"]
+    /// AVFoundation plays none of these, so they never load inline.
+    static let unplayableVideoExtensions: Set<String> = ["webm"]
 
     var hasVideoExtension: Bool {
         Self.hasVideoExtension(source)
@@ -66,8 +71,15 @@ nonisolated struct MarkdownMedia: Hashable, Sendable {
         return videoExtensions.contains((path as NSString).pathExtension.lowercased())
     }
 
-    /// Whether `url` is an upload GitHub stores for an issue or pull request:
-    /// `/user-attachments/…`, or the legacy `/<owner>/<repo>/assets/…`.
+    static func fileExtension(of source: String) -> String {
+        let path = source.split(separator: "?").first.map(String.init) ?? source
+        return (path as NSString).pathExtension.lowercased()
+    }
+
+    /// Whether `url` is an image or video GitHub stores for an issue or pull
+    /// request: `/user-attachments/assets/…`, or the legacy
+    /// `/<owner>/<repo>/assets/…`. `/user-attachments/files/…` is a file
+    /// download, not media.
     static func isGitHubAttachment(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https",
               url.host?.lowercased() == "github.com",
@@ -76,7 +88,9 @@ nonisolated struct MarkdownMedia: Hashable, Sendable {
         else { return false }
         let components = url.path.split(separator: "/", omittingEmptySubsequences: false)
         // A leading slash makes the first component empty.
-        if components.count >= 3, components[1] == "user-attachments" { return true }
+        if components.count >= 4, components[1] == "user-attachments" {
+            return components[2] == "assets" && !components[3].isEmpty
+        }
         return components.count >= 5 && components[3] == "assets" && !components[1].isEmpty && !components[2].isEmpty
     }
 }
@@ -162,12 +176,22 @@ nonisolated enum MarkdownHTML {
         trimmed.range(of: #"^</(details|summary)>$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    /// Each `<details>` and `</details>` tag in `line`, in order.
+    /// Each `<details>` and `</details>` tag in `line`, in order, less any
+    /// inside inline code.
     static func detailsTags(in line: String) -> [(range: NSRange, isOpening: Bool)] {
         let ns = line as NSString
-        return detailsAnyTag.matches(in: line, range: NSRange(location: 0, length: ns.length)).map {
-            ($0.range, ns.substring(with: $0.range).hasPrefix("</") == false)
+        return outsideCode(detailsAnyTag, in: line).map {
+            ($0, ns.substring(with: $0).hasPrefix("</") == false)
         }
+    }
+
+    /// The ranges `pattern` matches in `text` that don't touch a code span.
+    private static func outsideCode(_ pattern: NSRegularExpression, in text: String) -> [NSRange] {
+        let whole = NSRange(location: 0, length: (text as NSString).length)
+        let matches = pattern.matches(in: text, range: whole).map(\.range)
+        guard !matches.isEmpty, text.contains("`") else { return matches }
+        let code = codeSpans.matches(in: text, range: whole).map(\.range)
+        return matches.filter { match in !code.contains { NSIntersectionRange($0, match).length > 0 } }
     }
 
     /// A `<summary>` starting `text`: its inner HTML and what follows it, or
@@ -209,7 +233,14 @@ nonisolated enum MarkdownHTML {
         var found: [Match] = []
 
         for match in linkedImage.matches(in: text, range: whole) {
-            if let media = markdownImage(ns.substring(with: match.range(at: 1))) {
+            if var media = markdownImage(ns.substring(with: match.range(at: 1))) {
+                media.link = ns.substring(with: match.range(at: 2))
+                found.append(Match(range: match.range, media: media))
+            }
+        }
+        for match in linkedImgTag.matches(in: text, range: whole) {
+            if var media = imgTagMedia(ns.substring(with: match.range(at: 2))) {
+                media.link = attributes(in: ns.substring(with: match.range(at: 1)))["href"]
                 found.append(Match(range: match.range, media: media))
             }
         }
@@ -219,15 +250,9 @@ nonisolated enum MarkdownHTML {
             }
         }
         for match in imgTag.matches(in: text, range: whole) {
-            let attributes = attributes(in: ns.substring(with: match.range))
-            guard let source = attributes["src"], !source.isEmpty else { continue }
-            found.append(Match(range: match.range, media: MarkdownMedia(
-                source: source,
-                alt: attributes["alt"] ?? "",
-                width: dimension(attributes["width"]),
-                height: dimension(attributes["height"]),
-                kind: MarkdownMedia.hasVideoExtension(source) ? .video : .image
-            )))
+            if let media = imgTagMedia(ns.substring(with: match.range)) {
+                found.append(Match(range: match.range, media: media))
+            }
         }
         for match in videoTag.matches(in: text, range: whole) {
             let tag = ns.substring(with: match.range)
@@ -267,6 +292,18 @@ nonisolated enum MarkdownHTML {
         guard let url = URL(string: source) else { return nil }
         if MarkdownMedia.hasVideoExtension(source) { return .video }
         return MarkdownMedia.isGitHubAttachment(url) ? .unknown : nil
+    }
+
+    private static func imgTagMedia(_ tag: String) -> MarkdownMedia? {
+        let attributes = attributes(in: tag)
+        guard let source = attributes["src"], !source.isEmpty else { return nil }
+        return MarkdownMedia(
+            source: source,
+            alt: attributes["alt"] ?? "",
+            width: dimension(attributes["width"]),
+            height: dimension(attributes["height"]),
+            kind: MarkdownMedia.hasVideoExtension(source) ? .video : .image
+        )
     }
 
     private static func markdownImage(_ text: String) -> MarkdownMedia? {
@@ -315,9 +352,11 @@ nonisolated enum MarkdownHTML {
     /// Prose between media, less the wrappers and breaks that only arranged
     /// the media.
     private static func proseText(_ gap: String) -> String {
-        var text = gap.replacingOccurrences(of: filler.pattern, with: " ", options: [.regularExpression, .caseInsensitive])
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text
+        let text = NSMutableString(string: gap)
+        for range in outsideCode(filler, in: gap).reversed() {
+            text.replaceCharacters(in: range, with: " ")
+        }
+        return (text as String).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func decodeEntities(_ text: String) -> String {
@@ -342,7 +381,8 @@ nonisolated enum MarkdownHTML {
     private static let videoTag = regex(#"<video\b[^>]*?/>|<video\b[^>]*>[\s\S]*?</video>|<video\b[^>]*>"#)
     private static let sourceTag = regex(#"<source\b[^>]*>"#)
     private static let markdownImagePattern = regex(#"!\[([^\]]*)\]\(\s*<?([^\s)>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"#, [])
-    private static let linkedImage = regex(#"\[\s*(!\[[^\]]*\]\([^)]*\))\s*\]\([^)]*\)"#, [])
+    private static let linkedImage = regex(#"\[\s*(!\[[^\]]*\]\([^)]*\))\s*\]\(\s*<?([^\s)>]+)>?[^)]*\)"#, [])
+    private static let linkedImgTag = regex(#"(<a\b[^>]*>)\s*(<img\b[^>]*>)\s*</a\s*>"#)
     private static let bareURLLine = regex(#"^[ \t]*(https?://\S+)[ \t]*$"#, [.caseInsensitive, .anchorsMatchLines])
     private static let attribute = regex(#"([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, [])
     /// Wrappers and breaks that only arrange media: GitHub's own `<picture>`,
