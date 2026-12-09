@@ -99,6 +99,7 @@ struct ChatSelectableText: Equatable {
         case let .codeSegment(segment): segment.isMermaid ? [] : [code(segment.language, segment.code)]
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .agentPeer, .agentMessageToggle, .notice, .image,
              .working, .waitingOnSubagents: []
+        case .turnToggle: []
         }
     }
 

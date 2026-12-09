@@ -89,6 +89,17 @@ struct VisualsSettingsPane: View {
                     Text("Relative to text size")
                         .foregroundStyle(.secondary)
                 }
+
+                Toggle(isOn: $settings.collapsesFinishedTurns) {
+                    Text("Collapse finished turns")
+                    Text("Folds a turn's work behind a “Worked for” row once you send the next message")
+                        .foregroundStyle(.secondary)
+                }
+                .plumeID(
+                    AccessibilityID.settingsCollapseFinishedTurnsToggle,
+                    value: settings.collapsesFinishedTurns ? "on" : "off",
+                    invoke: { settings.collapsesFinishedTurns.toggle() }
+                )
             } header: {
                 Text("Chat")
             }

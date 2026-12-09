@@ -23,6 +23,8 @@ enum ChatPieceEstimate {
             CGFloat(segment.items.count) * 24
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .working, .waitingOnSubagents, .agentMessageToggle:
             27
+        case .turnToggle:
+            27
         case .notice:
             30
         case .agentPeer:

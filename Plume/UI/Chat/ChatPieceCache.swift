@@ -37,6 +37,7 @@ final class ChatPieceCache {
         let status: TaskStatus
         let hiddenToolUseIDs: Set<String>
         let expandedAgentMessages: Set<String>
+        let turns: ChatTurnCollapse.Plan
         let dimensions: Dimensions
         let referenceRevision: Int
         let linkBase: URL?
@@ -147,6 +148,7 @@ final class ChatPieceCache {
         status: TaskStatus,
         hiddenToolUseIDs: Set<String>,
         expandedAgentMessages: Set<String> = [],
+        turns: ChatTurnCollapse.Plan = .empty,
         dimensions: Dimensions,
         referenceRevision: Int = 0,
         linkBase: URL? = nil,
@@ -159,6 +161,7 @@ final class ChatPieceCache {
             status: status,
             hiddenToolUseIDs: hiddenToolUseIDs,
             expandedAgentMessages: expandedAgentMessages,
+            turns: turns,
             dimensions: dimensions,
             referenceRevision: referenceRevision,
             linkBase: linkBase,
@@ -191,6 +194,7 @@ final class ChatPieceCache {
             status: status,
             hiddenToolUseIDs: hiddenToolUseIDs,
             expandedAgentMessages: expandedAgentMessages,
+            turns: turns,
             dimensions: dimensions,
             parse: build.parse,
             memo: build
