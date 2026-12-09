@@ -42,9 +42,16 @@ nonisolated struct SimulatorPressedKeys {
             if keyCode == Self.capsLockKeyCode {
                 return [.simulatorKey(usage: usage, phase: .down), .simulatorKey(usage: usage, phase: .up)]
             }
-            if held.removeValue(forKey: keyCode) != nil { return [.simulatorKey(usage: usage, phase: .up)] }
-            held[keyCode] = usage
-            return [.simulatorKey(usage: usage, phase: .down)]
+            // The flags say which side is down, so a release after `releaseAll` never reads as a press.
+            guard let key = AndroidModifierKey(macKeyCode: keyCode) else { return nil }
+            let isDown = AndroidModifierKey.held(in: modifierFlags).contains(key)
+            guard isDown != holds(keyCode: keyCode) else { return [] }
+            if isDown {
+                held[keyCode] = usage
+                return [.simulatorKey(usage: usage, phase: .down)]
+            }
+            held[keyCode] = nil
+            return [.simulatorKey(usage: usage, phase: .up)]
         }
     }
 
@@ -85,16 +92,19 @@ nonisolated struct SimulatorScrollDrag {
             return [Step(phase: .down, point: start), Step(phase: .move, point: current)]
         }
         if phase.contains(.ended) || phase.contains(.cancelled) {
-            defer { reset() }
-            guard isDown, let current else { return [] }
-            return [Step(phase: .up, point: current)]
+            return reset()
         }
         return []
     }
 
-    mutating func reset() {
-        start = nil
-        current = nil
-        isDown = false
+    /// Lifts a finger still down, as when focus leaves mid-scroll.
+    mutating func reset() -> [Step] {
+        defer {
+            start = nil
+            current = nil
+            isDown = false
+        }
+        guard isDown, let current else { return [] }
+        return [Step(phase: .up, point: current)]
     }
 }
