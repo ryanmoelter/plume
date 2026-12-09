@@ -245,8 +245,7 @@ nonisolated final class EmulatorBootTracker: BootTracker {
         let live = live ?? pool.readLive()
         if pool.environment.hasADB, case .failure(let error) = live.devices { throw error }
         var registry = try pool.store.load()
-        let serials = (try? live.devices.get()).map { Set($0.map(\.serial)) } ?? []
-        _ = registry.reap(liveSerials: serials, emulatorAVDs: live.emulatorAVDs, readAt: Date(timeIntervalSince1970: floor(live.readAt.timeIntervalSince1970)), now: now)
+        _ = registry.reap(liveKeys: live.liveKeys, emulatorAVDs: live.emulatorAVDs, readAt: Date(timeIntervalSince1970: floor(live.readAt.timeIntervalSince1970)), now: now)
         for avd in registry.pendingAVDs {
             guard let pid = boots[.emulator, avd]?.processID, !pool.environment.isProcessAlive(pid) else { continue }
             registry.pending[DeviceRegistry.pendingKey(avd: avd)] = nil
