@@ -842,7 +842,7 @@ struct TaskRowView: View {
     private func isUnread(status: TaskStatus) -> Bool {
         UnreadStore.showsUnread(
             taskStatus: status,
-            hasUnreadTab: UnreadStore.shared.hasUnread(among: task.liveTabs.map(\.id))
+            hasUnreadTab: UnreadStore.shared.hasUnread(among: TaskStore.unreadSourceTabIDs(of: task))
         )
     }
 
