@@ -221,7 +221,7 @@ final class CLICommandHandler {
     /// opposite the caller's pane, behind the selection. A tab on another device is never repointed.
     private func showDevice(_ params: CLIRequest.ShowDevice) async -> CLIResponse {
         guard let target = await deviceTarget(params) else {
-            return .failure("devices.show needs an avdID for an emulator, a serial for a physical device, or a reservationID for a remote one")
+            return .failure("devices.show needs an avdID for an emulator, a serial for a physical device, a reservationID for a remote one, or a udid for a simulator")
         }
         guard let (task, context) = currentTask(ofTab: params.tabID) else {
             return .failure("no Plume tab \(params.tabID.uuidString)")
@@ -386,6 +386,7 @@ final class CLICommandHandler {
             guard let serial = params.serial else { return nil }
             return .physical(serial: await physicalDiscovery.resolvedIdentifier(forSerial: serial))
         case .remote: return params.reservationID.map { .remote(reservationID: $0) }
+        case .simulator: return params.udid.map { .simulator(udid: $0) }
         }
     }
 
