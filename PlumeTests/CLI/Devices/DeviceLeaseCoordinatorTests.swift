@@ -476,51 +476,124 @@ struct DeviceLeaseCoordinatorSimulatorTests {
         #expect(try store.loadSimulators().leases.keys.sorted() == [second])
     }
 
-    @Test func aClaimThatFinishesAfterChangeDeviceReleasesItsLease() async throws {
-        let store = try makeDeviceStore()
+    func coordinator(
+        store: DeviceRegistryStore,
+        isTabLive: Bool = true,
+        trackers: @escaping @Sendable (DeviceRegistryStore, String) -> [any BootTracker] = { _, _ in [] }
+    ) -> DeviceLeaseCoordinator {
         let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
-        let coordinator = DeviceLeaseCoordinator(
-            store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in true }), appSocket: me, simulators: pool
+        return DeviceLeaseCoordinator(
+            store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in isTabLive }), appSocket: me, simulators: pool,
+            simulatorBootTrackers: trackers
         )
+    }
+
+    @Test func aTabsBootHandsTheSimulatorToTheShownHoldSoAnAgentCanClaimIt() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
+        let udid = env.add(1)
+
+        try await coordinator.bootSimulator(udid, tabID: UUID())
+
+        #expect(env.booted == [udid])
+        #expect(try store.loadSimulators().leases.isEmpty)
+        #expect(try store.loadBoots()[.simulator, udid]?.shownUntil != nil)
+        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
+        let agent = try pool.acquire(claimant: DeviceClaimant(owner: .label("agent")), ttl: 3600, udid: udid, filter: .init())
+        #expect(agent.lease.owner == .label("agent"))
+    }
+
+    @Test func aBootThatFinishesAfterChangeDeviceStartsTheGrace() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
         let tab = UUID()
         let udid = env.add(1)
         env.duringBoot = {
-            DispatchQueue.main.sync { MainActor.assumeIsolated { coordinator.releaseSimulator(tabID: tab) } }
+            DispatchQueue.main.sync { MainActor.assumeIsolated { coordinator.abandonSimulatorBoot(tabID: tab) } }
         }
-        try await coordinator.claimSimulator(udid, tabID: tab)
-        await coordinator.settle()
+        try await coordinator.bootSimulator(udid, tabID: tab)
 
+        #expect(try store.loadSimulators().leases.isEmpty)
+        let row = try store.loadBoots()[.simulator, udid]
+        #expect(row?.shownUntil == nil)
+        #expect(row?.idleSince == env.clock)
+    }
+
+    @Test func cancellingABootEndsItsLeaseWithoutShowing() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
+        let udid = env.add(1)
+        let boot = TaskBox()
+        env.duringBoot = { boot.task?.cancel() }
+        boot.task = Task { try await coordinator.bootSimulator(udid, tabID: UUID()) }
+        try await boot.task?.value
+
+        #expect(try store.loadSimulators().leases.isEmpty)
+        #expect(try store.loadBoots()[.simulator, udid]?.shownUntil == nil)
+    }
+
+    @Test func aTabsBootPastTheSimulatorCapIsRefused() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
+        for index in 1...DeviceLimits.maxSimulatorsRange.upperBound { env.add(index, state: "Booted") }
+        let udid = env.add(9)
+
+        await #expect(throws: BootCapReached.self) { try await coordinator.bootSimulator(udid, tabID: UUID()) }
+        #expect(env.booted.isEmpty)
         #expect(try store.loadSimulators().leases.isEmpty)
     }
 
-    @Test func aReleaseThenAReclaimOnOneTabLeavesTheTabHoldingIt() async throws {
+    @Test func aTabsBootOfASimulatorAnotherOwnerLeasesIsRefused() async throws {
         let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
+        let udid = env.add(1)
         let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
-        let coordinator = DeviceLeaseCoordinator(
-            store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in true }), appSocket: me, simulators: pool
-        )
-        let tab = UUID()
-        let udid = env.add(1, state: "Booted")
-        try await coordinator.claimSimulator(udid, tabID: tab)
+        _ = try pool.acquire(claimant: DeviceClaimant(owner: .label("agent")), ttl: 3600, udid: udid, filter: .init())
+        env.setState(udid, "Shutdown")
 
-        coordinator.releaseSimulator(tabID: tab)
-        try await coordinator.claimSimulator(udid, tabID: tab)
-        await coordinator.settle()
-
-        #expect(try store.loadSimulators().leases[udid]?.owner == .tab(id: tab, app: me))
+        await #expect(throws: SimulatorPoolError.self) { try await coordinator.bootSimulator(udid, tabID: UUID()) }
+        #expect(try store.loadSimulators().leases[udid]?.owner == .label("agent"))
     }
 
     @Test func aTabsBootCountsTheOtherKindsAgainstTheTotalCap() async throws {
         let store = try makeDeviceStore()
-        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
-        let coordinator = DeviceLeaseCoordinator(
-            store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in true }), appSocket: me, simulators: pool,
-            simulatorBootTrackers: { _, _ in [BusyEmulators(count: DeviceLimits.total.range.upperBound)] }
-        )
+        let coordinator = coordinator(store: store, trackers: { _, _ in [BusyEmulators(count: DeviceLimits.total.range.upperBound)] })
         let udid = env.add(1)
 
-        await #expect(throws: BootCapReached.self) { try await coordinator.claimSimulator(udid, tabID: UUID()) }
+        await #expect(throws: BootCapReached.self) { try await coordinator.bootSimulator(udid, tabID: UUID()) }
         #expect(env.booted.isEmpty)
+    }
+
+    @Test func showingNearTheEndOfItsGraceKeepsASimulatorUp() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
+        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
+        let udid = env.add(1)
+        _ = try pool.acquire(claimant: DeviceClaimant(owner: .label("agent")), ttl: 3600, udid: udid, filter: .init())
+        _ = try pool.release(udid, owner: .label("agent"), force: false)
+        env.clock = env.clock.addingTimeInterval(DeviceLimits.defaultSimulatorGrace - 1)
+
+        await coordinator.showSimulator(udid)
+        env.clock = env.clock.addingTimeInterval(10)
+        coordinator.reapExpired()
+        await coordinator.settle()
+
+        #expect(env.shutDown.isEmpty)
+    }
+
+    @Test func theLaunchSweepEndsABootLeaseACrashLeft() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
+        let (deviceTab, agentTab) = (UUID(), UUID())
+        let (booting, claimed) = (env.add(1), env.add(2))
+        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
+        _ = try pool.acquire(claimant: DeviceClaimant(owner: .tab(id: deviceTab, app: me)), ttl: 600, udid: booting, filter: .init())
+        _ = try pool.acquire(claimant: DeviceClaimant(owner: .tab(id: agentTab, app: me)), ttl: 3600, udid: claimed, filter: .init())
+
+        coordinator.sweepAtLaunch(liveTabIDs: [deviceTab, agentTab], deviceTabIDs: [deviceTab])
+        await coordinator.settle()
+
+        #expect(try store.loadSimulators().leases.keys.sorted() == [claimed])
     }
 
     @Test func theAppsPoolIgnoresTheGraceOverride() {
@@ -546,6 +619,10 @@ struct LiveSimulatorEnvironmentTests {
         let environment: any Sendable = LiveSimulatorEnvironment()
         #expect(environment is LiveSimulatorEnvironment)
     }
+}
+
+private final class TaskBox: @unchecked Sendable {
+    var task: Task<Void, any Error>?
 }
 
 /// Emulators that are all in use, so a boot past the total cap can evict none of them.

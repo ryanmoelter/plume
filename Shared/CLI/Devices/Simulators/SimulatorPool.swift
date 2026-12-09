@@ -559,26 +559,35 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         }.value
     }
 
-    /// For the app: renews each lease still held by its owner and unexpired, without reading
-    /// simctl, and never creates one. Returns the holds it couldn't renew, whose lease is gone,
-    /// expired or another owner's. Throws only when the registry can't be read or saved, so a
-    /// caller keeps its holds then.
-    func renewLeases(_ holds: [(udid: String, owner: DeviceLeaseOwner)], ttl: TimeInterval) throws -> [(udid: String, owner: DeviceLeaseOwner)] {
+    /// For the app: holds `udid` for `DevicePool.shownHold` without a lease, as a device tab showing
+    /// it does. Runs no sweep, so showing a simulator near the end of its grace never shuts it down,
+    /// and leaves a pending shutdown alone. Only a simulator Plume booted has a row to mark.
+    func markShown(_ udid: String) throws {
+        try store.withLock {
+            var boots = try store.loadBoots()
+            guard boots[.simulator, udid] != nil else { return }
+            Self.markShown(udid, in: &boots, now: environment.now())
+            try store.saveBoots(boots)
+        }
+    }
+
+    private static func markShown(_ udid: String, in boots: inout BootRegistry, now: Date) {
+        boots[.simulator, udid]?.shownUntil = now.addingTimeInterval(DevicePool.shownHold)
+        boots[.simulator, udid]?.idleSince = nil
+    }
+
+    /// For the app: ends the lease a device tab's Boot took, when `owner` still holds it. With
+    /// `showing`, the simulator moves to the shown hold in the same write, so its grace never
+    /// starts in between; otherwise it starts now.
+    func endBootLease(_ udid: String, owner: DeviceLeaseOwner, showing: Bool) throws {
         try store.withLock {
             let loaded = try load()
             var state = loaded
+            guard state.registry.leases[udid]?.owner == owner else { return }
             let now = environment.now()
-            var lost: [(udid: String, owner: DeviceLeaseOwner)] = []
-            for hold in holds {
-                guard var held = state.registry.leases[hold.udid], held.owner == hold.owner, held.expiresAt >= now else {
-                    lost.append(hold)
-                    continue
-                }
-                held.expiresAt = now.addingTimeInterval(ttl)
-                state.registry.leases[hold.udid] = held
-            }
+            Self.endLease(udid, in: &state, now: now)
+            if showing { Self.markShown(udid, in: &state.boots, now: now) }
             try save(state, over: loaded)
-            return lost
         }
     }
 

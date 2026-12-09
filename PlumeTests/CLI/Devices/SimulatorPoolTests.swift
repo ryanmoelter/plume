@@ -558,27 +558,91 @@ struct SimulatorPoolTests {
         #expect(try store.loadSimulators().leases.keys.sorted() == [second])
     }
 
-    @Test func renewLeasesRenewsOnlyLiveLeasesItsHoldersOwn() throws {
-        let (mine, theirs) = (DeviceLeaseOwner.tab(id: UUID(), app: "/me.sock"), DeviceLeaseOwner.tab(id: UUID(), app: "/me.sock"))
-        let held = env.add(1, state: "Booted")
-        let taken = env.add(2, state: "Booted")
-        let lapsed = env.add(3, state: "Booted")
-        let missing = FakeSimulatorEnvironment.udid(9)
-        _ = try pool().acquire(claimant: DeviceClaimant(owner: mine), ttl: 60, udid: held, filter: .init())
-        _ = try pool().acquire(claimant: DeviceClaimant(owner: theirs), ttl: 60, udid: taken, filter: .init())
-        _ = try pool().acquire(claimant: DeviceClaimant(owner: mine), ttl: 10, udid: lapsed, filter: .init())
-        advance(30)
+    @Test func showingNearTheEndOfItsGraceKeepsASimulatorUp() throws {
+        let udid = env.add(1)
+        _ = try claim(bob, udid)
+        _ = try pool().release(udid, owner: bob.owner, force: false)
+        advance(299)
+        try pool().markShown(udid)
+        advance(10)
+        _ = try pool().sweep()
+        #expect(env.shutDown.isEmpty)
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == nil)
+    }
 
-        let lost = try pool().renewLeases(
-            [(udid: held, owner: mine), (udid: taken, owner: mine), (udid: lapsed, owner: mine), (udid: missing, owner: mine)], ttl: 600
-        )
+    @Test func showingLeavesAPendingShutdownAlone() throws {
+        let udid = env.add(1)
+        _ = try claim(bob, udid)
+        var registry = try store.loadSimulators()
+        SimulatorPool.markShuttingDown([udid], in: &registry, now: env.clock)
+        try store.saveSimulators(registry)
+        try pool().markShown(udid)
+        #expect(try store.loadSimulators().pending[udid]?.action == .shutdown)
+    }
 
-        #expect(lost.map(\.udid) == [taken, lapsed, missing])
-        let leases = try store.loadSimulators().leases
-        #expect(leases[held]?.expiresAt == env.clock.addingTimeInterval(600))
-        #expect(leases[taken]?.owner == theirs)
-        #expect(leases[taken]?.expiresAt == env.clock.addingTimeInterval(30))
-        #expect(leases[missing] == nil)
+    @Test func showingASimulatorBootedByHandMarksNothing() throws {
+        let udid = env.add(1, state: "Booted")
+        try pool().markShown(udid)
+        #expect(try store.loadBoots().ids(of: .simulator).isEmpty)
+    }
+
+    @Test func aShownBootLeaseHandsOffToTheShownHoldAndAnAgentCanClaimIt() throws {
+        let tab = DeviceLeaseOwner.tab(id: UUID(), app: "/me.sock")
+        let udid = env.add(1)
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: tab), ttl: 600, udid: udid, filter: .init())
+        try pool().endBootLease(udid, owner: tab, showing: true)
+        #expect(try store.loadSimulators().leases.isEmpty)
+        let row = try store.loadBoots()[.simulator, udid]
+        #expect(row?.idleSince == nil)
+        #expect(row?.shownUntil == env.clock.addingTimeInterval(DevicePool.shownHold))
+
+        let agent = try claim(alice, udid)
+        #expect(!agent.reused)
+        #expect(env.booted == [udid])
+    }
+
+    @Test func anUnshownBootLeaseStartsTheGrace() throws {
+        let tab = DeviceLeaseOwner.tab(id: UUID(), app: "/me.sock")
+        let udid = env.add(1)
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: tab), ttl: 600, udid: udid, filter: .init())
+        advance(5)
+        try pool().endBootLease(udid, owner: tab, showing: false)
+        #expect(try store.loadSimulators().leases.isEmpty)
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == env.clock)
+        #expect(try store.loadBoots()[.simulator, udid]?.shownUntil == nil)
+    }
+
+    @Test func endingABootLeaseLeavesAnotherOwnersLease() throws {
+        let tab = DeviceLeaseOwner.tab(id: UUID(), app: "/me.sock")
+        let udid = env.add(1)
+        _ = try claim(alice, udid)
+        try pool().endBootLease(udid, owner: tab, showing: true)
+        #expect(try store.loadSimulators().leases[udid]?.owner == alice.owner)
+        #expect(try store.loadBoots()[.simulator, udid]?.shownUntil == nil)
+    }
+
+    /// The shown hold lasts `DevicePool.shownHold` (180 s) past the last show, and the grace (300 s)
+    /// starts only once it lapses.
+    @Test func theGraceStillAppliesAfterAnAgentReleasesAShownThenUnshownSimulator() throws {
+        let udid = env.add(1)
+        _ = try claim(bob, udid)
+        _ = try pool().release(udid, owner: bob.owner, force: false)
+        try pool().markShown(udid)
+        _ = try claim(alice, udid)
+        advance(10)
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        _ = try pool().sweep()
+        #expect(env.shutDown.isEmpty)
+
+        advance(DevicePool.shownHold)
+        _ = try pool().sweep()
+        #expect(env.shutDown.isEmpty)
+        advance(299)
+        _ = try pool().sweep()
+        #expect(env.shutDown.isEmpty)
+        advance(2)
+        _ = try pool().sweep()
+        #expect(env.shutDown == [udid])
     }
 
     @Test func releaseLeasesStartsTheirGrace() throws {
