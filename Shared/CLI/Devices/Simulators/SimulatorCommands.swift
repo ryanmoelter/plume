@@ -74,7 +74,7 @@ nonisolated extension Devices {
         }
     }
 
-    /// Best effort, as for an Android claim: the lease stands whether or not a tab opens.
+    /// Best effort: the lease stands whether or not a tab opens.
     static func showSimulatorTab(udid: String, name: String, callerTab: UUID, socket: String, app: any DeviceAppClient, console: any CLIConsole) {
         let request = CLIRequest.showDevice(.init(tabID: callerTab, kind: .simulator, displayName: name, udid: udid))
         do {

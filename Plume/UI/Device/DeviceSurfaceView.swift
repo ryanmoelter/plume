@@ -122,8 +122,21 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         resignKeyObserver = nil
     }
 
+    private var isWindowVisible: Bool {
+        #if DEBUG
+        if Self.ignoresOcclusion { return window != nil }
+        #endif
+        return window?.occlusionState.contains(.visible) == true
+    }
+
+    #if DEBUG
+    /// Every window reads occluded while the login session is locked, so an agent driving a debug
+    /// build there sets `PLUME_DEVICE_IGNORE_OCCLUSION=1` to stream anyway.
+    private static let ignoresOcclusion = ProcessInfo.processInfo.environment["PLUME_DEVICE_IGNORE_OCCLUSION"] == "1"
+    #endif
+
     private func updateSink() {
-        let shouldStream = session != nil && window?.occlusionState.contains(.visible) == true
+        let shouldStream = session != nil && isWindowVisible
         guard shouldStream != isSink, let session else { return }
         isSink = shouldStream
         EmulatorLog.info("tab \(session.tabID.uuidString.prefix(8)) surface \(shouldStream ? "visible" : "hidden")")
