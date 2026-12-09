@@ -29,6 +29,13 @@ final class FakeDeviceEnvironment: DeviceEnvironment {
         if let adbFailure { throw CLIFailure(adbFailure) }
         return devices
     }
+    /// `ro.serialno` by adb serial; a serial with none plays a failed read.
+    var hardwareSerials: [String: String] = [:]
+    private(set) var hardwareSerialReads: [String] = []
+    func hardwareSerial(of serial: String) -> String? {
+        hardwareSerialReads.append(serial)
+        return hardwareSerials[serial]
+    }
     func emulatorAVDs() -> [String: String] { runningAVDs }
     func emulatorInstanceIDs() -> [String: String] { instanceIDs }
     /// Runs inside every `form(of:)`, which reads the live device.
