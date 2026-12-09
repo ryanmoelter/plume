@@ -26,6 +26,8 @@ enum ComposerDecorations {
     }
 
     struct ReferenceChip: Equatable {
+        /// The token, trigger included.
+        var range: NSRange
         /// One per line the token occupies.
         var rects: [NSRect]
         var iconRect: NSRect
@@ -41,9 +43,14 @@ enum ComposerDecorations {
 
     /// A chip's title, drawn from the left end of its baseline.
     struct Title: Equatable {
+        /// What is drawn: the title, or its start and an ellipsis when it
+        /// is wider than `width`.
         var text: String
         var baselineOrigin: NSPoint
         var font: NSFont
+        /// The room the chip holds for it.
+        var width: CGFloat
+        var isCut: Bool
     }
 
     struct Decorations: Equatable {
@@ -433,7 +440,8 @@ enum ComposerDecorations {
     }
 
     /// A code chip's rects around the token, the icon squares at its hidden
-    /// trigger's glyph, and any title after them.
+    /// trigger's glyph, and any title after them, none of them past the
+    /// column's end. An icon that would cross it isn't drawn.
     private static func referenceChipRects(_ chips: [ComposerReferenceChip], _ context: Context) -> [ReferenceChip] {
         let padding = context.metrics.chipPadding
         let chipMetrics = ReferenceChipMetrics(fontSize: context.metrics.fontSize)
@@ -449,31 +457,45 @@ enum ComposerDecorations {
             frames[frames.count - 1].size.width += padding - trailingKern / 2
             let rects = merged(frames.map { frame in
                 let minX = max(context.columnStart, frame.minX)
-                return NSRect(x: minX, y: frame.minY, width: frame.maxX - minX, height: frame.height)
+                return NSRect(x: minX, y: frame.minY, width: max(0, min(frame.maxX, context.columnEnd) - minX), height: frame.height)
             })
             guard let firstLine = rects.first else { return nil }
             let leadingX = max(context.columnStart, iconX)
             let icons = chipMetrics.iconRects(leadingX: leadingX, chipMidY: firstLine.midY, brand: chip.brand)
+            let columnEnd = context.columnEnd
+            func inColumn(_ icon: NSRect) -> NSRect {
+                icon.maxX <= columnEnd ? icon : NSRect(x: icon.minX, y: icon.minY, width: 0, height: icon.height)
+            }
             let title = chip.title.flatMap { text in
                 context.baseline(at: chip.range.location).map { baseline in
-                    Title(
-                        text: text,
-                        baselineOrigin: NSPoint(x: leadingX + chipMetrics.triggerKern(brand: chip.brand), y: baseline),
-                        font: context.font(at: NSMaxRange(chip.range) - 1) ?? context.metrics.body
+                    let font = context.font(at: NSMaxRange(chip.range) - 1) ?? context.metrics.body
+                    let x = leadingX + chipMetrics.triggerKern(brand: chip.brand)
+                    let natural = MarkdownComposerStyler.titleWidth(text, font: font)
+                    let width = max(0, min(chip.titleWidthLimit.map { min($0, natural) } ?? natural, columnEnd - x))
+                    let drawn = ComposerReferenceTitleFit.cut(text, toWidth: width, font: font)
+                    return Title(
+                        text: drawn,
+                        baselineOrigin: NSPoint(x: x, y: baseline),
+                        font: font,
+                        width: width,
+                        isCut: drawn != text
                     )
                 }
             }
+            var toolTip = chip.toolTip
+            if let title { toolTip?.includesTitle = title.isCut }
             return ReferenceChip(
+                range: chip.range,
                 rects: rects,
-                iconRect: icons.status,
+                iconRect: inColumn(icons.status),
                 glyph: chip.glyph,
                 tint: chip.tint,
                 wash: chip.wash,
-                brandRect: icons.brand,
+                brandRect: icons.brand.map(inColumn),
                 brand: chip.brand,
                 textTint: chip.textTint,
                 title: title,
-                toolTip: chip.toolTip
+                toolTip: toolTip
             )
         }
     }

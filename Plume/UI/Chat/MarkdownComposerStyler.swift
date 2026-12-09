@@ -277,11 +277,13 @@ enum MarkdownComposerStyler {
             var range: NSRange
             var brand: ReferenceChipBrand?
             var title: String?
+            var titleWidthLimit: CGFloat?
 
             init(_ chip: ComposerReferenceChip, range: NSRange? = nil) {
                 self.range = range ?? chip.range
                 brand = chip.brand
                 title = chip.title
+                titleWidthLimit = chip.titleWidthLimit
             }
         }
 
@@ -348,8 +350,9 @@ enum MarkdownComposerStyler {
     /// a code chip, and a quoted path's quotes are dimmed rather than hidden.
     ///
     /// A titled chip hides the whole token and widens the trigger's kern to
-    /// hold the title too. Its last character keeps its font, so a line
-    /// holding nothing but the chip keeps its height.
+    /// hold the title too, up to its `titleWidthLimit`. Its last character
+    /// keeps its font, so a line holding nothing but the chip keeps its
+    /// height.
     private static func styleReferences(_ references: [ComposerReferenceChip], in storage: NSTextStorage, text ns: NSString, metrics: ComposerMarkdownMetrics, accent: NSColor) {
         let chip = ReferenceChipMetrics(fontSize: metrics.fontSize)
         for reference in references where reference.range.length > 1 && NSMaxRange(reference.range) <= ns.length {
@@ -361,8 +364,9 @@ enum MarkdownComposerStyler {
             if let title = reference.title {
                 storage.addAttribute(.foregroundColor, value: NSColor.clear, range: range)
                 storage.addAttribute(.font, value: hiddenMarkerFont, range: NSRange(location: range.location, length: range.length - 1))
-                let titleWidth = titleWidth(title, font: storage.attribute(.font, at: last, effectiveRange: nil) as? NSFont ?? metrics.body)
-                kern = max(0, kern + titleWidth - typographicWidth(of: range, in: storage))
+                let natural = titleWidth(title, font: storage.attribute(.font, at: last, effectiveRange: nil) as? NSFont ?? metrics.body)
+                let reserved = reference.titleWidthLimit.map { min($0, natural) } ?? natural
+                kern = max(0, kern + reserved - typographicWidth(of: range, in: storage))
             }
             storage.addAttributes([
                 .foregroundColor: NSColor.clear,

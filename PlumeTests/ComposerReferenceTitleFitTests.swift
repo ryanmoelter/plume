@@ -1,0 +1,209 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Plume
+
+/// A titled chip in the composer fits its line: its title is cut with an
+/// ellipsis to the room left there, or, when that is under the minimum, the
+/// chip moves to the next line whole. A chip never breaks inside its token,
+/// never draws past the column's end, and names its title in the tooltip
+/// only when it cuts it.
+@MainActor
+struct ComposerReferenceTitleFitTests {
+    private let metrics = ComposerMarkdownMetrics(fontSize: 13)
+    private let palette = ReferenceChipPalette(
+        colors: Palette(colorScheme: .dark, definitions: nil),
+        colorScheme: .dark,
+        linearStrategy: .themePalette
+    )
+    private let issue = MentionReference.Kind.linear(identifier: "PLUME-48")
+    private let longTitle = "Fit reference chip titles to their line in narrow windows and deeply nested quotes"
+
+    // MARK: - The fit
+
+    private let room = ComposerReferenceTitleFit.Room(onLine: 120, onFreshLine: 300)
+
+    @Test func aTitleThatFitsKeepsItsWidth() {
+        #expect(ComposerReferenceTitleFit.titleWidthLimit(natural: 100, room: room, minimum: 65) == nil)
+    }
+
+    @Test func aTitleWiderThanItsRoomIsCutToIt() {
+        #expect(ComposerReferenceTitleFit.titleWidthLimit(natural: 200, room: room, minimum: 65) == 120)
+    }
+
+    @Test func aRoomUnderTheMinimumWrapsTheChipWhole() {
+        let tight = ComposerReferenceTitleFit.Room(onLine: 40, onFreshLine: 300)
+        #expect(ComposerReferenceTitleFit.titleWidthLimit(natural: 200, room: tight, minimum: 65) == nil)
+        #expect(ComposerReferenceTitleFit.titleWidthLimit(natural: 400, room: tight, minimum: 65) == 300)
+    }
+
+    @Test func aCutTitleEndsInAnEllipsisWithinItsWidth() {
+        let font = metrics.body
+        let cut = ComposerReferenceTitleFit.cut(longTitle, toWidth: 120, font: font)
+        #expect(cut.hasSuffix("…"))
+        #expect(!cut.dropLast().hasSuffix(" "))
+        #expect((cut as NSString).size(withAttributes: [.font: font]).width <= 120.5)
+        #expect(ComposerReferenceTitleFit.cut("Short", toWidth: 120, font: font) == "Short")
+    }
+
+    // MARK: - In a composer
+
+    private func composer(_ text: String, width: CGFloat, title: String? = nil) -> (view: ComposerNSTextView, coordinator: MarkdownComposerTextView.Coordinator) {
+        let tabID = UUID()
+        let resolver = MentionResolver(dependencies: .init(
+            linearIssue: { _ in nil },
+            lookUpLinear: { _ in },
+            pullRequest: { _, _ in nil },
+            fileIsDirectory: { _ in nil },
+            homeDirectory: "/home"
+        ))
+        resolver.remember(
+            ResolvedMention(
+                target: "https://linear.app/p/issue/PLUME-48",
+                title: title ?? longTitle,
+                state: .linear(.started, progress: .half, colorHex: "#f2c94c")
+            ),
+            for: issue,
+            tabID: tabID
+        )
+        let coordinator = MarkdownComposerTextView.Coordinator(
+            text: .constant(""),
+            isFocused: .constant(false),
+            onSend: {},
+            placeholder: "",
+            onTextChange: { _ in }
+        )
+        coordinator.referenceResolver = ComposerReferenceResolver(tabID: tabID, directory: nil, resolver: resolver)
+        coordinator.referencePalette = palette
+        let view = ComposerNSTextView()
+        view.frame = NSRect(x: 0, y: 0, width: width, height: 300)
+        view.composerCoordinator = coordinator
+        view.delegate = coordinator
+        coordinator.textView = view
+        coordinator.apply(text: text, fontSize: metrics.fontSize, to: view, caret: 0)
+        return (view, coordinator)
+    }
+
+    private func columnEnd(of view: NSTextView) -> CGFloat {
+        let container = view.textContainer!
+        return view.textContainerOrigin.x + container.size.width - container.lineFragmentPadding
+    }
+
+    private func chip(in view: ComposerNSTextView) throws -> ComposerDecorations.ReferenceChip {
+        try #require(ComposerDecorations.rects(in: view, metrics: metrics).referenceChips.first)
+    }
+
+    /// The token's characters, each on the line of its first one.
+    private func tokenLines(_ range: NSRange, in view: NSTextView) -> Set<CGFloat> {
+        let layoutManager = view.textLayoutManager!
+        let content = layoutManager.textContentManager!
+        var lines: Set<CGFloat> = []
+        for offset in range.location..<NSMaxRange(range) {
+            let location = content.location(layoutManager.documentRange.location, offsetBy: offset)!
+            let fragment = layoutManager.textLayoutFragment(for: location)!
+            let start = content.offset(from: layoutManager.documentRange.location, to: fragment.rangeInElement.location)
+            let line = fragment.textLineFragments.first { NSLocationInRange(offset - start, $0.characterRange) }!
+            lines.insert(fragment.layoutFragmentFrame.minY + line.typographicBounds.minY)
+        }
+        return lines
+    }
+
+    @Test func aLongTitleInANarrowComposerFitsOnOneLine() throws {
+        let (view, _) = composer("See @PLUME-48 now", width: 260)
+        let chip = try chip(in: view)
+        let title = try #require(chip.title)
+        #expect(chip.rects.count == 1)
+        #expect(chip.rects.allSatisfy { $0.maxX <= columnEnd(of: view) + 0.5 })
+        #expect(title.isCut)
+        #expect(title.text.hasSuffix("…"))
+        #expect(title.baselineOrigin.x + title.width <= columnEnd(of: view) + 0.5)
+        #expect(tokenLines(chip.range, in: view).count == 1)
+    }
+
+    @Test func aChipWithTooLittleRoomWrapsWhole() throws {
+        let font = metrics.body
+        var filler = ""
+        let lineWidth: CGFloat = 300 - 10
+        while (filler + "word " as NSString).size(withAttributes: [.font: font]).width < lineWidth - 2 * font.pointSize {
+            filler += "word "
+        }
+        let text = filler + "@PLUME-48"
+        let (view, _) = composer(text, width: 300, title: "Short title")
+        let chip = try chip(in: view)
+        let title = try #require(chip.title)
+        #expect(!title.isCut)
+        #expect(chip.rects.count == 1)
+        #expect(tokenLines(chip.range, in: view).count == 1)
+        let firstLine = try #require(view.textLayoutManager?.textLayoutFragment(for: view.textLayoutManager!.documentRange.location)?.textLineFragments.first)
+        #expect(chip.rects[0].minY > view.textContainerOrigin.y + firstLine.typographicBounds.maxY - 1)
+    }
+
+    @Test(arguments: ["See @PLUME-48 now", "> > > Nested (@PLUME-48).", "- item with words before @PLUME-48, then more"])
+    func noWidthBreaksTheTokenOrDrawsPastTheColumn(_ text: String) throws {
+        let (view, _) = composer(text, width: 420)
+        for width in stride(from: CGFloat(120), through: 420, by: 9) {
+            view.setFrameSize(NSSize(width: width, height: view.frame.height))
+            view.layOutAllText()
+            let chip = try chip(in: view)
+            let end = columnEnd(of: view)
+            #expect(tokenLines(chip.range, in: view).count == 1, "width \(width)")
+            #expect(chip.rects.allSatisfy { $0.maxX <= end + 0.5 }, "width \(width)")
+            #expect(chip.iconRect.maxX <= end + 0.5, "width \(width)")
+            if let title = chip.title {
+                #expect(title.baselineOrigin.x + title.width <= end + 0.5, "width \(width)")
+            }
+        }
+    }
+
+    @Test func widerAgainShowsTheWholeTitle() throws {
+        let (view, _) = composer("See @PLUME-48 now", width: 260)
+        #expect(try chip(in: view).title?.isCut == true)
+        view.setFrameSize(NSSize(width: 1200, height: view.frame.height))
+        view.layOutAllText()
+        let title = try #require(try chip(in: view).title)
+        #expect(!title.isCut)
+        #expect(title.text == longTitle)
+    }
+
+    @Test func anUnfittedChipIsStillClampedToTheColumn() throws {
+        let text = "See @PLUME-48 now"
+        let view = ComposerNSTextView()
+        view.frame = NSRect(x: 0, y: 0, width: 200, height: 300)
+        view.string = text
+        let chips = ComposerReferenceChip.chips(
+            in: text,
+            caret: NSRange(location: 0, length: 0),
+            palette: palette,
+            resolution: { _ in ResolvedMention(target: "x", title: longTitle, state: .linear(.started, progress: .half, colorHex: "#000000")) }
+        ).chips
+        MarkdownComposerStyler.style(view.textStorage!, text: text, fontSize: metrics.fontSize, references: chips)
+        view.referenceChips = chips
+        let chip = try #require(ComposerDecorations.rects(in: view, metrics: metrics, references: chips).referenceChips.first)
+        let end = columnEnd(of: view)
+        #expect(chip.rects.allSatisfy { $0.maxX <= end + 0.5 })
+        #expect(chip.iconRect.maxX <= end + 0.5)
+        let title = try #require(chip.title)
+        #expect(title.baselineOrigin.x + title.width <= end + 0.5)
+    }
+
+    @Test func theTooltipNamesTheTitleOnlyWhenTheChipCutsIt() throws {
+        let narrow = try chip(in: composer("See @PLUME-48 now", width: 260).view)
+        #expect(narrow.title?.isCut == true)
+        #expect(narrow.toolTip?.includesTitle == true)
+        let wide = try chip(in: composer("See @PLUME-48 now", width: 1200).view)
+        #expect(wide.title?.isCut == false)
+        #expect(wide.toolTip?.includesTitle == false)
+    }
+
+    @Test func typingBeforeAFittedChipKeepsItOnOneLine() throws {
+        let (view, coordinator) = composer("See @PLUME-48 now", width: 260)
+        view.setSelectedRange(NSRange(location: 3, length: 0))
+        view.insertText(" more words", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(view.string == "See more words @PLUME-48 now")
+        _ = coordinator
+        let chip = try chip(in: view)
+        #expect(tokenLines(chip.range, in: view).count == 1)
+        #expect(chip.rects.count == 1)
+        #expect(chip.rects.allSatisfy { $0.maxX <= columnEnd(of: view) + 0.5 })
+    }
+}

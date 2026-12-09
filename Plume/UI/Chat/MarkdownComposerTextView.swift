@@ -315,6 +315,24 @@ struct MarkdownComposerTextView: NSViewRepresentable {
                   let range = NSTextRange(location: start, end: layoutManager.documentRange.endLocation)
             else { return layOutAllText(in: textView) }
             layoutManager.ensureLayout(for: range)
+            fitReferenceTitles(in: textView, within: restyled)
+        }
+
+        private let titleFitter = ComposerReferenceTitleFitter()
+        /// The caret the last restyle chipped for, which a refit restyles for
+        /// again.
+        private var styledCaret = NSRange(location: 0, length: 0)
+
+        /// Fits titled chips to their lines, once the text is laid out.
+        func fitReferenceTitles(in textView: NSTextView, within range: NSRange?) {
+            guard let composer = textView as? ComposerNSTextView, let metrics = composer.markdownMetrics else { return }
+            let changed = titleFitter.fit(composer, within: range, metrics: metrics) {
+                style(composer, text: composer.string, caret: styledCaret, accent: ThemeChrome.accentNSColor(isActive: isActive))
+                layOutRestyledText(in: composer)
+            }
+            guard changed else { return }
+            composer.needsDisplay = true
+            host?.invalidateContentHeight()
         }
 
         /// What the last restyle styled from, so the next can restyle only
@@ -322,7 +340,8 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         private var styleSnapshot: MarkdownComposerStyler.Snapshot?
 
         private func style(_ textView: NSTextView, text: String, caret: NSRange, accent: NSColor, incrementally: Bool = true) {
-            let chips = referenceChips(in: text, caret: caret)
+            let chips = titleFitter.applyingLimits(to: referenceChips(in: text, caret: caret))
+            styledCaret = caret
             let unchanged = (textView as? ComposerNSTextView)?.takeUnchangedEnds()
             styleSnapshot = MarkdownComposerStyler.style(
                 textView.textStorage!,
@@ -717,6 +736,7 @@ final class ComposerNSTextView: NSTextView {
         guard let textLayoutManager else { return }
         textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
         needsDisplay = true
+        composerCoordinator?.fitReferenceTitles(in: self, within: nil)
         didLayOutAllText?()
     }
 

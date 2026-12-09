@@ -10,16 +10,11 @@ import Foundation
 /// its icon draws in.
 nonisolated enum ReferenceChipText {
     static let placeholder: Character = "\u{202F}"
-    static let maxTitleLength = 40
 
-    /// Whitespace collapsed to single spaces, and anything past
-    /// `maxTitleLength` characters cut to an ellipsis.
-    static func truncatedTitle(_ title: String) -> String {
-        let collapsed = title.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-        guard collapsed.count > maxTitleLength else { return collapsed }
-        var cut = String(collapsed.prefix(maxTitleLength - 1))
-        while let last = cut.last, last.isWhitespace { cut.removeLast() }
-        return cut + "…"
+    /// Whitespace runs collapsed to single spaces. The title is never cut:
+    /// the chat wraps it, and the composer fits it to its line.
+    static func collapsedTitle(_ title: String) -> String {
+        title.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
     }
 
     /// `text` with every character inline markdown or a table cell could
@@ -86,7 +81,7 @@ nonisolated enum ReferenceChipText {
     }
 
     static func chipLabel(_ title: String) -> String {
-        String(placeholder) + escaped(truncatedTitle(title))
+        String(placeholder) + escaped(collapsedTitle(title))
     }
 
     /// `text` with every chip's label put back to the reference's canonical
