@@ -102,6 +102,8 @@ struct InfoPaneContent: View, ThemedView {
                 showsEdited: $showsEditedPullRequests,
                 showsMentioned: $showsMentionedPullRequests
             )
+        case .stack:
+            if let stack = facts.stack { StackSection(stack: stack, tabID: facts.tabID) }
         case .linearIssues:
             LinearIssuesSection(
                 linear: facts.linear,
@@ -539,6 +541,13 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                 Text("\(facts.artifacts.count)")
             }
             .emphasis(.secondary)
+        case .stack:
+            HStack(spacing: 2) {
+                Image(systemName: StackSection.symbol)
+                Text("\(facts.stack?.count ?? 0)")
+            }
+            .emphasis(.secondary)
+            .help("Branches in this branch's stack")
         case .pullRequests:
             if let pullRequest = facts.pullRequest {
                 PullRequestChip(

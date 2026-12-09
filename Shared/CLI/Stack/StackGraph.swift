@@ -51,6 +51,38 @@ nonisolated enum StackGraph {
         breadthFirst(branches, from: [branch])
     }
 
+    /// `branch` and everything stacked on it, each branch followed by its
+    /// children's subtrees in `children` order, which reads as an indented
+    /// tree.
+    static func depthFirst(_ branches: StackBranches, from branch: String) -> [String] {
+        var order: [String] = []
+        var seen = Set<String>()
+        var pending = [branch]
+        while let next = pending.popLast() {
+            guard seen.insert(next).inserted else { continue }
+            order.append(next)
+            pending.append(contentsOf: children(branches, of: next).reversed())
+        }
+        return order
+    }
+
+    /// Hops through parent and child links from `branch` to every tracked
+    /// branch in its stack.
+    static func distances(_ branches: StackBranches, from branch: String) -> [String: Int] {
+        var distances = [branch: 0]
+        var queue = [branch][...]
+        while let current = queue.popFirst() {
+            let step = distances[current, default: 0] + 1
+            var neighbors = children(branches, of: current)
+            if let parent = branches[current]?.parent, branches[parent] != nil { neighbors.append(parent) }
+            for neighbor in neighbors where distances[neighbor] == nil {
+                distances[neighbor] = step
+                queue.append(neighbor)
+            }
+        }
+        return distances
+    }
+
     /// The chain from `branch`'s root down to `branch`, parents first:
     /// unlike the root's subtree, no siblings and no descendants.
     static func path(_ branches: StackBranches, to branch: String) -> [String] {

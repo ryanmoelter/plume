@@ -396,6 +396,11 @@ struct ChatTabView: View, ThemedView {
                 )
                 : [],
             canPinPullRequests: settings.showsPullRequestStatus,
+            stack: InfoPaneFacts.stack(
+                snapshot: StackStore.shared.snapshot(for: gitDirectory),
+                pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
+                forge: StackStore.shared.forge(for: gitDirectory)
+            ),
             linear: InfoPaneFacts.linear(
                 isEnabled: settings.showsLinearIssues,
                 isConfigured: LinearStore.shared.isConfigured,
@@ -581,6 +586,7 @@ struct ChatTabView: View, ThemedView {
             releaseGitDirectory()
         }
         .pullRequestWatch(directory: gitDirectory, isEnabled: settings.showsPullRequestStatus)
+        .stackWatch(directory: gitDirectory, fetchesPullRequests: settings.showsPullRequestStatus)
         .linearIssueWatch(Set(linearLinks.map(\.identifier)))
         .onChange(of: planFilePath, initial: true) { _, path in
             if let path { planFile.watch(path: path) } else { planFile.stop() }
