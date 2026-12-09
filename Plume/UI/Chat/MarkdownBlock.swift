@@ -88,7 +88,19 @@ nonisolated enum MarkdownBlock: Equatable {
         parseWithSources(text).map(\.block)
     }
 
+    /// The deepest a `<details>` nests. A deeper one reads as text, so
+    /// hostile input can't recurse without bound.
+    static let maxDetailsDepth = 8
+    /// How far a `<summary>` may run before it counts as never closed.
+    static let summaryLineLimit = 20
+
     static func parseWithSources(_ text: String) -> [Parsed] {
+        parseWithSources(text, detailsDepth: 0)
+    }
+
+    /// `detailsDepth` is how many `<details>` sections enclose `text`.
+    private static func parseWithSources(_ text: String, detailsDepth: Int) -> [Parsed] {
+        let allowsDetails = detailsDepth < maxDetailsDepth
         var lines = text.components(separatedBy: "\n")
         var blocks: [Parsed] = []
         var index = 0
@@ -134,7 +146,7 @@ nonisolated enum MarkdownBlock: Equatable {
                 continue
             }
 
-            if let details = details(startingAt: index, in: lines) {
+            if allowsDetails, let details = details(startingAt: index, in: lines, depth: detailsDepth) {
                 // Text after `</details>` on its closing line starts the next
                 // block rather than vanishing, and so is no part of this
                 // block's source.
@@ -191,7 +203,7 @@ nonisolated enum MarkdownBlock: Equatable {
                 continue
             }
 
-            if let list = list(startingAt: index, in: lines) {
+            if let list = list(startingAt: index, in: lines, allowsDetails: allowsDetails) {
                 append(.list(list.items), from: index, to: list.end)
                 index = list.end
                 continue
@@ -205,7 +217,7 @@ nonisolated enum MarkdownBlock: Equatable {
                 let candidateTrimmed = candidate.trimmingCharacters(in: .whitespaces)
                 if candidateTrimmed.isEmpty
                     || fenceMarker(candidateTrimmed) != nil
-                    || MarkdownHTML.detailsOpening(candidateTrimmed) != nil
+                    || (allowsDetails && opensDetails(candidate))
                     || MarkdownHTML.isStrayClosingTag(candidateTrimmed)
                     || headingLevel(candidateTrimmed) != nil
                     || tableAt(cursor, in: lines) != nil
@@ -216,6 +228,12 @@ nonisolated enum MarkdownBlock: Equatable {
                     break
                 }
                 paragraphLines.append(candidate)
+                cursor += 1
+            }
+            // Every branch above that declined this line agreed it starts
+            // no block, so it must be consumed here or the loop never ends.
+            if cursor == index {
+                paragraphLines.append(lines[index])
                 cursor += 1
             }
             let paragraph = paragraphLines.joined(separator: "\n")
@@ -246,12 +264,13 @@ nonisolated enum MarkdownBlock: Equatable {
     /// code, and a nested section's closing tag closes only that section.
     private static func details(
         startingAt index: Int,
-        in lines: [String]
+        in lines: [String],
+        depth: Int
     ) -> (block: MarkdownBlock, end: Int, remainder: String?)? {
         // Only leading whitespace goes, so everything after the tag is an
         // exact suffix of the source line and the closing line's kept
         // prefix measures true.
-        guard let opening = MarkdownHTML.detailsOpening(String(lines[index].drop { $0 == " " || $0 == "\t" })) else {
+        guard let opening = MarkdownHTML.detailsOpening(withoutLeadingWhitespace(lines[index])) else {
             return nil
         }
         var summary: String?
@@ -265,32 +284,22 @@ nonisolated enum MarkdownBlock: Equatable {
             summaryStart = cursor + 1
             summaryText = lines[summaryStart]
         }
-        if summaryText.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("<summary") {
-            var end = summaryStart
-            var gathered = summaryText
-            while true {
-                if let found = MarkdownHTML.summary(openingAt: gathered) {
-                    summary = MarkdownHTML.summaryLabel(found.inner)
-                    firstBodyLine = found.rest
-                    cursor = end
-                    break
-                }
-                end += 1
-                guard end < lines.count else { break }
-                gathered += "\n" + lines[end]
-            }
+        if let found = self.summary(startingAt: summaryStart, line: summaryText, in: lines) {
+            summary = found.label
+            firstBodyLine = found.rest
+            cursor = found.line
         }
 
         var body: [String] = []
         func finished() -> MarkdownBlock {
             .details(
                 summary: summary ?? "Details",
-                blocks: parse(body.joined(separator: "\n")),
+                blocks: parseWithSources(body.joined(separator: "\n"), detailsDepth: depth + 1).map(\.block),
                 isOpen: opening.isOpen
             )
         }
 
-        var depth = 1
+        var nesting = 1
         var fence: String?
         var line = firstBodyLine
         while true {
@@ -301,8 +310,8 @@ nonisolated enum MarkdownBlock: Equatable {
                 fence = marker.token
             } else {
                 for tag in MarkdownHTML.detailsTags(in: line) {
-                    depth += tag.isOpening ? 1 : -1
-                    if depth == 0 {
+                    nesting += tag.isOpening ? 1 : -1
+                    if nesting == 0 {
                         let ns = line as NSString
                         body.append(ns.substring(to: tag.range.location))
                         let after = ns.substring(from: NSMaxRange(tag.range))
@@ -317,6 +326,53 @@ nonisolated enum MarkdownBlock: Equatable {
             line = lines[cursor]
         }
         return (finished(), lines.count, nil)
+    }
+
+    /// The `<summary>` opening `line`, which is `lines[start]` or the text
+    /// after a `<details>` tag on it: its label, the text after its closing
+    /// tag, and the index of the line that closes it.
+    ///
+    /// Nil when it doesn't close within `summaryLineLimit` lines, or before
+    /// a `<details>` or `</details>` tag, so a malformed summary never takes
+    /// a nested or following section's `</summary>` as its own.
+    private static func summary(
+        startingAt start: Int,
+        line first: String,
+        in lines: [String]
+    ) -> (label: String, rest: String, line: Int)? {
+        guard var line = MarkdownHTML.summaryOpening(first) else { return nil }
+        var inner: [String] = []
+        var cursor = start
+        while true {
+            let close = MarkdownHTML.summaryClose(in: line)
+            let boundary = MarkdownHTML.detailsTags(in: line).first?.range
+            if let close, boundary.map({ close.location < $0.location }) ?? true {
+                let ns = line as NSString
+                inner.append(ns.substring(to: close.location))
+                let label = MarkdownHTML.summaryLabel(inner.joined(separator: "\n"))
+                return (label, ns.substring(from: NSMaxRange(close)), cursor)
+            }
+            guard boundary == nil else { return nil }
+            inner.append(line)
+            cursor += 1
+            guard cursor < lines.count, cursor - start < summaryLineLimit else { return nil }
+            line = lines[cursor]
+        }
+    }
+
+    /// Whether `line` opens a `<details>` section, judged after the same
+    /// leading whitespace every block check trims.
+    private static func opensDetails(_ line: String) -> Bool {
+        MarkdownHTML.detailsOpening(withoutLeadingWhitespace(line)) != nil
+    }
+
+    /// `line` less the leading characters `trimmingCharacters(in: .whitespaces)`
+    /// would remove, no-break space included.
+    private static func withoutLeadingWhitespace(_ line: String) -> String {
+        guard let first = line.unicodeScalars.firstIndex(where: { !CharacterSet.whitespaces.contains($0) }) else {
+            return ""
+        }
+        return String(line.unicodeScalars[first...])
     }
 
     private static func fenceMarker(_ trimmed: String) -> (token: String, language: String)? {
@@ -492,7 +548,8 @@ nonisolated enum MarkdownBlock: Equatable {
     /// carries its own marker anyway.
     private static func list(
         startingAt index: Int,
-        in lines: [String]
+        in lines: [String],
+        allowsDetails: Bool
     ) -> (items: [ListItem], end: Int)? {
         guard let first = rawItem(lines[index]) else { return nil }
         var raw = [first]
@@ -507,7 +564,7 @@ nonisolated enum MarkdownBlock: Equatable {
                 cursor += 1
                 continue
             }
-            if beginsOtherBlock(at: cursor, in: lines) { break }
+            if beginsOtherBlock(at: cursor, in: lines, allowsDetails: allowsDetails) { break }
             if let next = rawItem(lines[cursor]) {
                 raw.append(next)
                 cursor += 1
@@ -588,10 +645,10 @@ nonisolated enum MarkdownBlock: Equatable {
     }
 
     /// Whether the line starts a block that no list item can continue into.
-    private static func beginsOtherBlock(at cursor: Int, in lines: [String]) -> Bool {
+    private static func beginsOtherBlock(at cursor: Int, in lines: [String], allowsDetails: Bool) -> Bool {
         let trimmed = lines[cursor].trimmingCharacters(in: .whitespaces)
         return fenceMarker(trimmed) != nil
-            || MarkdownHTML.detailsOpening(trimmed) != nil
+            || (allowsDetails && opensDetails(lines[cursor]))
             || headingLevel(trimmed) != nil
             || tableAt(cursor, in: lines) != nil
             || isRule(trimmed)

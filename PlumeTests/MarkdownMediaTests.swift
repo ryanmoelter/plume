@@ -264,6 +264,88 @@ struct MarkdownMediaTests {
         #expect(MarkdownBlock.parse("Text\n</details>") == [.paragraph("Text")])
     }
 
+    @Test func noBreakSpaceBeforeDetailsStillOpensIt() {
+        let parsed = MarkdownBlock.parseWithSources("\u{00A0}<details>\n<summary>S</summary>\nBody\n</details>")
+        #expect(parsed.map(\.block) == [.details(summary: "S", blocks: [.paragraph("Body")], isOpen: false)])
+    }
+
+    @Test func aMalformedSummaryNeverTakesASiblingsSummary() {
+        let blocks = MarkdownBlock.parse("""
+        <details>
+        <summary>Broken
+        body one
+        </details>
+        <details>
+        <summary>Good</summary>
+        body two
+        </details>
+        """)
+        #expect(blocks.count == 2)
+        guard case let .details(first, _, _) = blocks.first else {
+            Issue.record("expected details, got \(blocks)")
+            return
+        }
+        #expect(first == "Details")
+        #expect(blocks.last == .details(summary: "Good", blocks: [.paragraph("body two")], isOpen: false))
+    }
+
+    @Test func aSummaryNeverTakesANestedSectionsSummary() {
+        let blocks = MarkdownBlock.parse("<details>\n<summary>Outer\n<details>\n<summary>Inner</summary>\nDeep\n</details>\n</details>")
+        guard case let .details(summary, inner, _) = blocks.first else {
+            Issue.record("expected details, got \(blocks)")
+            return
+        }
+        #expect(summary == "Details")
+        #expect(inner.contains(.details(summary: "Inner", blocks: [.paragraph("Deep")], isOpen: false)))
+    }
+
+    @Test func sameLineNestingKeepsTrailingText() {
+        let parsed = MarkdownBlock.parseWithSources(
+            "<details><summary>A</summary><details><summary>B</summary>inner</details></details> tail"
+        )
+        #expect(parsed.map(\.block) == [
+            .details(
+                summary: "A",
+                blocks: [.details(summary: "B", blocks: [.paragraph("inner")], isOpen: false)],
+                isOpen: false
+            ),
+            .paragraph(" tail"),
+        ])
+    }
+
+    @Test func detailsNestEightDeepAndANinthIsText() {
+        func nested(_ count: Int) -> String {
+            (1...count).map { "<details>\n<summary>L\($0)</summary>" }.joined(separator: "\n")
+                + "\ncore\n" + Array(repeating: "</details>", count: count).joined(separator: "\n")
+        }
+        #expect(Self.detailsDepth(MarkdownBlock.parse(nested(8))) == 8)
+        #expect(Self.innermost(MarkdownBlock.parse(nested(8))) == [.paragraph("core")])
+
+        let nine = MarkdownBlock.parse(nested(9))
+        #expect(Self.detailsDepth(nine) == 8)
+        #expect(Self.innermost(nine) == [.paragraph("<details>\n<summary>L9</summary>\ncore")])
+    }
+
+    @Test func hostileNestingParsesToTheCap() {
+        let hostile = Array(repeating: "<details><summary>x", count: 6500).joined(separator: "\n")
+        let blocks = MarkdownBlock.parse(hostile)
+        #expect(blocks.count == 1)
+        #expect(Self.detailsDepth(blocks) == MarkdownBlock.maxDetailsDepth)
+    }
+
+    private static func detailsDepth(_ blocks: [MarkdownBlock]) -> Int {
+        blocks.map { block in
+            if case let .details(_, inner, _) = block { 1 + detailsDepth(inner) } else { 0 }
+        }.max() ?? 0
+    }
+
+    private static func innermost(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
+        for block in blocks {
+            if case let .details(_, inner, _) = block { return innermost(inner) }
+        }
+        return blocks
+    }
+
     // MARK: - Sizes
 
     @Test func displaySizeHonorsAttributes() {

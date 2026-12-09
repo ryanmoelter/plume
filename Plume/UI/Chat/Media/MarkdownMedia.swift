@@ -228,19 +228,19 @@ nonisolated enum MarkdownHTML {
         return matches.filter { match in !code.contains { NSIntersectionRange($0, match).length > 0 } }
     }
 
-    /// A `<summary>` starting `text`: its inner HTML and what follows it, or
-    /// nil when `text` does not open with one or never closes it.
-    static func summary(openingAt text: String) -> (inner: String, rest: String)? {
+    /// The text after a `<summary>` tag opening `text`, or nil when `text`
+    /// doesn't open with one.
+    static func summaryOpening(_ text: String) -> String? {
         let ns = text as NSString
-        let whole = NSRange(location: 0, length: ns.length)
-        guard let open = summaryOpenTag.firstMatch(in: text, range: whole),
-              let close = summaryCloseTag.firstMatch(
-                in: text,
-                range: NSRange(location: NSMaxRange(open.range), length: ns.length - NSMaxRange(open.range))
-              )
-        else { return nil }
-        let innerRange = NSRange(location: NSMaxRange(open.range), length: close.range.location - NSMaxRange(open.range))
-        return (ns.substring(with: innerRange), ns.substring(from: NSMaxRange(close.range)))
+        guard let open = summaryOpenTag.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        return ns.substring(from: NSMaxRange(open.range))
+    }
+
+    /// The first `</summary>` tag in `line`.
+    static func summaryClose(in line: String) -> NSRange? {
+        summaryCloseTag.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length))?.range
     }
 
     /// A summary's label: its tags stripped, entities decoded, and its lines
