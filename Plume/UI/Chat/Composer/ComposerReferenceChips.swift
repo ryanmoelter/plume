@@ -31,8 +31,17 @@ struct ComposerReferenceChip: Equatable {
         /// False while the chip shows the whole title itself.
         var includesTitle = true
 
+        /// Starts a lookup for a pull request's details the stores don't
+        /// have yet, so they show from the next hover.
         @MainActor
-        var text: String {
+        var text: String { text(looksUp: true) }
+
+        /// What the tooltip shows now, without starting a lookup.
+        @MainActor
+        var knownText: String { text(looksUp: false) }
+
+        @MainActor
+        private func text(looksUp: Bool) -> String {
             var detail = fallback
             switch target {
             case .linear(let identifier):
@@ -40,7 +49,7 @@ struct ComposerReferenceChip: Equatable {
             case .pullRequest:
                 if let known = ReferenceChipStore.shared.detail(for: target) {
                     detail = known
-                } else {
+                } else if looksUp {
                     ReferenceChipStore.shared.lookUpDetail(of: target)
                 }
             case .artifact, .file:

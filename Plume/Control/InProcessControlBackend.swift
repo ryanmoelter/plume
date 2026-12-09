@@ -119,7 +119,7 @@ final class InProcessControlBackend: ControlBackend {
                 isCut: chip.title?.isCut ?? false,
                 rects: chip.rects.map { Rect(WindowGeometry.topLeftRect(fromAppKit: composer.convert($0, to: nil), contentHeight: height)) },
                 columnMaxX: columnMaxX,
-                toolTip: chip.toolTip?.text
+                toolTip: chip.toolTip?.knownText
             )
         }
     }
