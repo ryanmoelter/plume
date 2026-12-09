@@ -1131,6 +1131,14 @@ enum TaskStore {
         tab.isLive && tab.task?.isArchived == false
     }
 
+    /// The tabs whose unread mark a task's sidebar row shows. A child whose
+    /// parent is in the task keeps its mark on its own header.
+    static func unreadSourceTabIDs(of task: WorkTask) -> [UUID] {
+        let live = task.liveTabs
+        let ids = Set(live.map(\.id))
+        return live.filter { tab in tab.parentTabID.map { !ids.contains($0) } ?? true }.map(\.id)
+    }
+
     /// Whether `tab` sits in its parent's run, in the same task and pane.
     static func isAttachedToParent(_ tab: TaskTab) -> Bool {
         guard let parentID = tab.parentTabID, let task = tab.task,
