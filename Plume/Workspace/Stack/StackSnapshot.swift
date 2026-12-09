@@ -25,6 +25,9 @@ nonisolated struct StackLoad: Equatable, Sendable {
     var originURL: String?
     var forge: ForgeKind = .none
     var snapshot: StackSnapshot?
+    /// HEAD is detached by a rebase, as during `plume stack restack`, so the
+    /// missing snapshot says nothing about the stack.
+    var isRebasing = false
 }
 
 /// Reads stack state without writing it; a prune stays in memory.
@@ -38,12 +41,16 @@ nonisolated enum StackSnapshotLoader {
         let originURL = git.originURL()
         let stateDirectory = "\(located.commonDir)/stack"
         let trunk = WTSettings.baseBranch(configured: settings.baseBranch, originHead: git.originHead())
+        let snapshot = snapshot(git: git, stateDirectory: stateDirectory, trunk: trunk)
+        let isRebasing = snapshot == nil && git.currentBranch() == nil
+            && (try? Stack.rebaseInProgress(StackContext(git: git, stateDirectory: stateDirectory))) == true
         return StackLoad(
             stateDirectory: stateDirectory,
             stateDirectoryExists: FileManager.default.fileExists(atPath: stateDirectory),
             originURL: originURL,
             forge: ForgeKind.resolving(originURL: originURL, override: settings.forge),
-            snapshot: snapshot(git: git, stateDirectory: stateDirectory, trunk: trunk)
+            snapshot: snapshot,
+            isRebasing: isRebasing
         )
     }
 
@@ -70,8 +77,10 @@ nonisolated enum StackSnapshotLoader {
         )
     }
 
-    /// Local branches with a configured upstream, even one since deleted on
-    /// the remote, or with an `origin/<branch>` ref. A merged branch whose
+    /// Local branches whose configured upstream is the same branch on a
+    /// remote, even one since deleted there, or with an `origin/<branch>`
+    /// ref. An upstream of another name, as `checkout -b fix origin/main`
+    /// sets, says nothing about whether `fix` was pushed. A merged branch whose
     /// remote head was pruned is the one that most needs its pull request
     /// shown. Two git processes, whatever the number of branches.
     static func pushedBranches(git: any StackGit) -> Set<String> {
@@ -80,7 +89,10 @@ nonisolated enum StackSnapshotLoader {
            result.status == 0 {
             for line in result.stdout.split(separator: "\n") {
                 let fields = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-                if fields.count == 2, !fields[1].isEmpty { pushed.insert(String(fields[0])) }
+                guard fields.count == 2, fields[1].hasPrefix("refs/remotes/") else { continue }
+                let branch = String(fields[0])
+                let upstream = fields[1].dropFirst("refs/remotes/".count).split(separator: "/", maxSplits: 1)
+                if upstream.count == 2, upstream[1] == branch { pushed.insert(branch) }
             }
         }
         if let result = try? git.run(["for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"]),

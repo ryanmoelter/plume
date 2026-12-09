@@ -201,15 +201,19 @@ final class StackStore {
         } else {
             notRepositories.insert(directory)
         }
+        if watches[directory]?.originURL != result.originURL || watches[directory]?.forge != result.forge {
+            watches[directory]?.fetchedMembers = nil
+        }
         watches[directory]?.originURL = result.originURL
         watches[directory]?.forge = result.forge
         if forges[directory] != result.forge { forges[directory] = result.forge }
         if result.stateDirectoryExists, let stateDirectory = result.stateDirectory, watches[directory]?.watcher == nil {
             startWatching(stateDirectory, for: directory)
         }
+        if result.isRebasing { return }
         if snapshots[directory] != result.snapshot { snapshots[directory] = result.snapshot }
         guard let snapshot = result.snapshot else {
-            pullRequestMaps[directory] = nil
+            if pullRequestMaps[directory] != nil { pullRequestMaps[directory] = nil }
             watches[directory]?.fetchedMembers = nil
             return
         }
@@ -244,9 +248,10 @@ final class StackStore {
             fetching.remove(directory)
             guard watches[directory] != nil else { return }
             // A failed lookup keeps the last answer rather than blanking it.
-            guard let result else { return }
-            let map = result.compactMapValues(\.self)
-            if pullRequestMaps[directory] != map { pullRequestMaps[directory] = map }
+            if let result {
+                let map = result.compactMapValues(\.self)
+                if pullRequestMaps[directory] != map { pullRequestMaps[directory] = map }
+            }
             if let latest = snapshots[directory], Self.lookedUp(in: latest) != members { fetchPullRequests(directory) }
         }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Plume
 
@@ -237,6 +238,34 @@ struct StackSnapshotLoaderTests {
         #expect(StackSnapshotLoader.load(directory: repo.work, configuration: ProjectsConfiguration()).snapshot?.pushed == ["one"])
     }
 
+    @Test func anUpstreamOfAnotherNameDoesNotCountAsPushed() throws {
+        let repo = try StackScratchRepo()
+        try repo.pushTrunk()
+        try repo.git("fetch", "-q", "origin")
+        try repo.git("checkout", "-q", "-b", "fix-tests", "--track", "origin/main")
+        try repo.commit("fix")
+        #expect(try repo.git("rev-parse", "--abbrev-ref", "fix-tests@{upstream}") == "origin/main")
+
+        let pushed = StackSnapshotLoader.pushedBranches(git: ProcessStackGit(workingDirectory: repo.work))
+        #expect(!pushed.contains("fix-tests"))
+        #expect(pushed.contains("main"))
+    }
+
+    @Test func aRebaseKeepsTheLoadFromClearingTheStack() throws {
+        let repo = try StackScratchRepo()
+        try repo.git("checkout", "-q", "-b", "one")
+        try repo.commit("one")
+        try repo.writeState(["one": entry("main", try repo.rev("main"))])
+        #expect(!StackSnapshotLoader.load(directory: repo.work, configuration: ProjectsConfiguration()).isRebasing)
+
+        try repo.git("checkout", "-q", "--detach")
+        let gitDirectory = try repo.git("rev-parse", "--absolute-git-dir")
+        try FileManager.default.createDirectory(atPath: "\(gitDirectory)/rebase-merge", withIntermediateDirectories: true)
+        let load = StackSnapshotLoader.load(directory: repo.work, configuration: ProjectsConfiguration())
+        #expect(load.snapshot == nil)
+        #expect(load.isRebasing)
+    }
+
     @Test func aBranchWhoseRemoteHeadWasPrunedStillCountsAsPushed() throws {
         let repo = try StackScratchRepo()
         try repo.git("checkout", "-q", "-b", "one")
@@ -295,6 +324,24 @@ struct StackStoreTests {
 
         #expect(await client.server.settled == ["a", "b"])
         #expect(store.pullRequests(for: "/repo").map { Set($0.keys) } == ["a", "b"])
+        store.reset()
+    }
+
+    @Test func aRebasingLoadKeepsTheLastStackAndPullRequests() async {
+        let loads = LoadSequence([Self.load, StackLoad(stateDirectory: "/repo/.git/stack", forge: .github, isRebasing: true)])
+        let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
+        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in client })
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: true)
+        await store.settle()
+        let pullRequests = store.pullRequests(for: "/repo")
+        #expect(pullRequests != nil)
+
+        store.release("/repo")
+        store.watch("/repo", fetchesPullRequests: true)
+        await store.settle()
+        #expect(store.snapshot(for: "/repo") == Self.load.snapshot)
+        #expect(store.pullRequests(for: "/repo") == pullRequests)
         store.reset()
     }
 
@@ -389,5 +436,18 @@ struct FakeStackForgeTests {
         #expect(client?.delay == .milliseconds(500))
         #expect(await client?.server.scenario == .mixed)
         #expect(await client?.server.overrides == ["a": .draft])
+    }
+}
+
+/// Hands out loads in order, repeating the last.
+private final class LoadSequence: Sendable {
+    private let loads: Mutex<[StackLoad]>
+
+    init(_ loads: [StackLoad]) {
+        self.loads = Mutex(loads)
+    }
+
+    func next() -> StackLoad {
+        loads.withLock { loads in loads.count > 1 ? loads.removeFirst() : loads[0] }
     }
 }
