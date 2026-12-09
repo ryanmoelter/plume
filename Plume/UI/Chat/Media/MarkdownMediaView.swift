@@ -14,62 +14,112 @@ struct MarkdownMediaGroup: View {
         MediaFlowLayout(spacing: 8) {
             ForEach(items.indices, id: \.self) { index in
                 MarkdownMediaView(media: items[index], defaultWidth: defaultWidth)
+                    .id(items[index])
             }
         }
     }
 }
 
-/// One image or video, loaded through `RemoteMediaStore`.
+/// One image or video, loaded through `RemoteMediaStore` when
+/// `RemoteMediaPolicy` allows.
 ///
 /// Sized from its attributes, or its natural size, before the column caps
 /// its width. A placeholder of the same size holds its place while it loads,
-/// so the layout moves as little as it can. Media that fails to load becomes
-/// a card that opens it in the browser.
+/// so the layout moves as little as it can. Media from an unknown host waits
+/// behind a card until the user asks for it, and media that fails to load
+/// becomes a card that opens it in the browser.
 struct MarkdownMediaView: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.markdownSourceTrust) private var trust
 
     let media: MarkdownMedia
     var defaultWidth: CGFloat?
 
-    @State private var entry: RemoteMediaStore.Entry?
+    /// Keyed by the source it was loaded for, so a view handed different
+    /// media never shows the previous one's result.
+    @State private var loaded: (source: String, entry: RemoteMediaStore.Entry)?
+    @State private var consentedSource: String?
 
-    init(media: MarkdownMedia, defaultWidth: CGFloat? = nil) {
-        self.media = media
-        self.defaultWidth = defaultWidth
-        _entry = State(initialValue: RemoteMediaStore.cached(media))
+    private enum Phase {
+        case loading
+        case blocked(host: String)
+        case loaded(RemoteMediaStore.Entry)
+    }
+
+    private struct LoadKey: Equatable {
+        let media: MarkdownMedia
+        let mayLoad: Bool
+        let trust: MarkdownSourceTrust
     }
 
     var body: some View {
         content
             .plumeID(AccessibilityID.markdownMedia, label: media.label, value: stateValue, invoke: activate)
             .animation(.easeOut(duration: 0.2), value: stateValue)
-            .task(id: media) {
-                guard entry == nil else { return }
-                entry = await RemoteMediaStore.load(media)
+            .task(id: LoadKey(media: media, mayLoad: mayLoad, trust: trust)) {
+                guard mayLoad, case .loading = phase else { return }
+                let source = media.source
+                let entry = await RemoteMediaStore.load(media, trust: trust)
+                guard !Task.isCancelled else { return }
+                loaded = (source, entry)
             }
+    }
+
+    private var decision: RemoteMediaPolicy.Decision {
+        RemoteMediaPolicy.decision(for: media, trust: trust)
+    }
+
+    private var mayLoad: Bool {
+        switch decision {
+        case .load: true
+        case .askFirst: consentedSource == media.source
+        case .refuse: false
+        }
+    }
+
+    private var phase: Phase {
+        switch decision {
+        case .refuse:
+            return .loaded(.failed)
+        case let .askFirst(host) where consentedSource != media.source:
+            return .blocked(host: host)
+        default:
+            if let loaded, loaded.source == media.source { return .loaded(loaded.entry) }
+            if let cached = RemoteMediaStore.cached(media) { return .loaded(cached) }
+            return .loading
+        }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch entry {
-        case nil:
+        switch phase {
+        case .loading:
             placeholder
                 .transition(.opacity)
-        case let .image(image, file):
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-                .fittedMedia(size(natural: image.size))
-                .clipShape(.rect(cornerRadius: radius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: radius).strokeBorder(colors.divider, lineWidth: 1)
-                }
-                .contentShape(.rect)
-                .onTapGesture { open(file) }
-                .help(media.alt.isEmpty ? "Open at full size" : media.alt)
-                .accessibilityLabel(media.alt)
+        case let .blocked(host):
+            blockedCard(host: host)
                 .transition(.opacity)
-        case let .video(file, naturalSize):
+        case let .loaded(.image(image, file, isAnimated)):
+            Group {
+                if isAnimated {
+                    AnimatedImageView(image: image)
+                } else {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                }
+            }
+            .fittedMedia(size(natural: image.size))
+            .clipShape(.rect(cornerRadius: radius))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius).strokeBorder(colors.divider, lineWidth: 1)
+            }
+            .contentShape(.rect)
+            .onTapGesture { openImage(file) }
+            .help(media.link ?? (media.alt.isEmpty ? "Open at full size" : media.alt))
+            .accessibilityLabel(media.alt)
+            .transition(.opacity)
+        case let .loaded(.video(file, naturalSize)):
             VStack(alignment: .leading, spacing: 4) {
                 InlineVideoPlayer(file: file)
                     .fittedMedia(size(natural: naturalSize))
@@ -79,7 +129,7 @@ struct MarkdownMediaView: View, ThemedView {
                 }
             }
             .transition(.opacity)
-        case .failed:
+        case .loaded(.failed):
             failedCard
                 .transition(.opacity)
         }
@@ -97,14 +147,38 @@ struct MarkdownMediaView: View, ThemedView {
             .accessibilityLabel(media.alt.isEmpty ? "Loading media" : media.alt)
     }
 
+    private func blockedCard(host: String) -> some View {
+        card(symbol: media.kind == .video ? "video" : "photo") {
+            VStack(alignment: .leading, spacing: 2) {
+                Button {
+                    consentedSource = media.source
+                } label: {
+                    Text("Load \(media.kind == .video ? "video" : "image") from \(host)")
+                }
+                .buttonStyle(.link)
+                if !media.alt.isEmpty {
+                    Text(media.alt)
+                        .lineLimit(2)
+                        .emphasis(.secondary)
+                }
+            }
+        }
+    }
+
     private var failedCard: some View {
-        HStack(spacing: 8) {
-            Image(systemName: failedSymbol)
-                .emphasis(.secondary)
+        card(symbol: failedSymbol) {
             Text(media.label)
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .emphasis(.secondary)
+        }
+    }
+
+    private func card(symbol: String, @ViewBuilder label: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .emphasis(.secondary)
+            label()
             if let browserURL {
                 openInBrowserButton(browserURL)
             }
@@ -118,13 +192,15 @@ struct MarkdownMediaView: View, ThemedView {
 
     private func openInBrowserButton(_ url: URL) -> some View {
         Button {
-            openInBrowser(url)
+            RemoteMediaOpener.openInBrowser(url.absoluteString)
         } label: {
             Label("Open in Browser", systemImage: "arrow.up.forward.square")
                 .font(typography.caption.font)
         }
         .buttonStyle(.link)
-        .plumeID(AccessibilityID.markdownMediaOpenInBrowser, label: media.label) { openInBrowser(url) }
+        .plumeID(AccessibilityID.markdownMediaOpenInBrowser, label: media.label) {
+            RemoteMediaOpener.openInBrowser(url.absoluteString)
+        }
     }
 
     private var failedSymbol: String {
@@ -136,11 +212,12 @@ struct MarkdownMediaView: View, ThemedView {
     }
 
     private var stateValue: String {
-        switch entry {
-        case nil: "loading"
-        case .image: "loaded"
-        case .video: "video"
-        case .failed: "failed"
+        switch phase {
+        case .loading: "loading"
+        case .blocked: "blocked"
+        case .loaded(.image): "loaded"
+        case .loaded(.video): "video"
+        case .loaded(.failed): "failed"
         }
     }
 
@@ -157,24 +234,47 @@ struct MarkdownMediaView: View, ThemedView {
     }
 
     private func activate() {
-        switch entry {
-        case let .image(_, file): open(file)
-        case .failed: browserURL.map(openInBrowser)
-        case .video, nil: break
+        switch phase {
+        case let .loaded(.image(_, file, _)): openImage(file)
+        case .loaded(.failed): browserURL.map { RemoteMediaOpener.openInBrowser($0.absoluteString) }
+        case .blocked: consentedSource = media.source
+        case .loaded(.video), .loading: break
         }
     }
 
-    /// Off the main thread, because `NSWorkspace` blocks its caller while
-    /// Launch Services starts the viewer.
-    private func open(_ file: URL) {
-        Task.detached(priority: .userInitiated) { NSWorkspace.shared.open(file) }
-    }
-
-    private func openInBrowser(_ url: URL) {
-        Task.detached(priority: .userInitiated) { NSWorkspace.shared.open(url) }
+    /// A linked image follows its link, as it does on GitHub.
+    private func openImage(_ file: URL) {
+        if let link = media.link {
+            RemoteMediaOpener.openInBrowser(link)
+        } else {
+            RemoteMediaOpener.openImage(file)
+        }
     }
 
     private var radius: CGFloat { 6 }
+}
+
+/// An animated GIF or PNG. `Image` draws only the first frame.
+struct AnimatedImageView: NSViewRepresentable {
+    let image: NSImage
+
+    func makeNSView(context: Context) -> NSImageView {
+        let view = NSImageView()
+        view.animates = true
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        view.image = image
+        return view
+    }
+
+    func updateNSView(_ view: NSImageView, context: Context) {
+        if view.image !== image { view.image = image }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSImageView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: image.size)
+    }
 }
 
 extension View {
