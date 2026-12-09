@@ -797,6 +797,51 @@ struct MarkdownMediaTests {
         #expect(RemoteMediaStore.cached(media, now: Date().addingTimeInterval(RemoteMediaStore.failureLifetime + 1)) == nil)
     }
 
+    // MARK: - View state
+
+    @MainActor
+    @Test func aCachedLargeVideoPlaysOnAHostThatAsksFirst() {
+        let media = MarkdownMedia(source: "https://example.com/big.mp4", kind: .video)
+        let decision = RemoteMediaPolicy.decision(for: media, trust: .local)
+        #expect(decision == .askFirst(host: "example.com"))
+        var state = MarkdownMediaLoadState(source: media.source, cached: .largeVideo(bytes: 60 << 20))
+        #expect(state.stateValue(decision) == "large-video")
+        #expect(state.work(decision) == MarkdownMediaLoadState.Work.none)
+
+        state.playLargeVideo()
+        #expect(state.stateValue(decision) == "loading")
+        #expect(state.work(decision) == .load(allowsLargeVideo: true))
+        state.finish(.video(URL(fileURLWithPath: "/tmp/big.mp4"), naturalSize: nil))
+        #expect(state.stateValue(decision) == "video")
+    }
+
+    @MainActor
+    @Test func aMountedViewKeepsWhatTheStoreForgetsAndARemountRetries() async {
+        let media = MarkdownMedia(source: "javascript:forget-\(UUID().uuidString)", kind: .image)
+        _ = await RemoteMediaStore.load(media, trust: .local)
+        let mounted = MarkdownMediaLoadState(source: media.source, cached: RemoteMediaStore.cached(media))
+        #expect(mounted.stateValue(.load) == "failed")
+
+        let later = Date().addingTimeInterval(RemoteMediaStore.failureLifetime + 1)
+        #expect(RemoteMediaStore.cached(media, now: later) == nil)
+        #expect(mounted.stateValue(.load) == "failed")
+        #expect(mounted.work(.load) == MarkdownMediaLoadState.Work.none)
+
+        let remounted = MarkdownMediaLoadState(source: media.source, cached: RemoteMediaStore.cached(media, now: later))
+        #expect(remounted.stateValue(.load) == "loading")
+        #expect(remounted.work(.load) == .load(allowsLargeVideo: false))
+    }
+
+    @MainActor
+    @Test func consentLoadsBlockedMedia() {
+        var state = MarkdownMediaLoadState(source: "https://example.com/a.png", cached: nil)
+        let decision = RemoteMediaPolicy.Decision.askFirst(host: "example.com")
+        #expect(state.stateValue(decision) == "blocked")
+        #expect(state.work(decision) == .loadCached)
+        state.consent()
+        #expect(state.work(decision) == .load(allowsLargeVideo: false))
+    }
+
     // MARK: - Disk cache
 
     @Test func cachedExtensionComesFromTheBytes() throws {

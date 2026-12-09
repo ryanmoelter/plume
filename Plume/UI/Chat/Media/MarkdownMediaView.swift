@@ -20,6 +20,92 @@ struct MarkdownMediaGroup: View {
     }
 }
 
+/// What a `MarkdownMediaView` has loaded and what the user has allowed for
+/// one source. The view draws only from this, never from the store, so an
+/// entry the store evicts after it loaded stays on screen.
+struct MarkdownMediaLoadState {
+    enum Phase {
+        case loading
+        case blocked(host: String)
+        case loaded(RemoteMediaStore.Entry)
+    }
+
+    /// What the view's task should ask the store for.
+    enum Work: Equatable {
+        case none
+        /// Only what an earlier load left, for media waiting on consent.
+        case loadCached
+        case load(allowsLargeVideo: Bool)
+    }
+
+    let source: String
+    private(set) var entry: RemoteMediaStore.Entry?
+    private(set) var consented = false
+    private(set) var allowsLargeVideo = false
+
+    /// `cached` is the store's entry when the view appears, so media loaded
+    /// before draws at once.
+    init(source: String, cached: RemoteMediaStore.Entry?) {
+        self.source = source
+        entry = cached
+    }
+
+    /// The entry comes before consent, so media the user already asked for
+    /// shows at once after a remount.
+    func phase(_ decision: RemoteMediaPolicy.Decision) -> Phase {
+        if case .refuse = decision { return .loaded(.failed) }
+        if let entry {
+            if case .largeVideo = entry, allowsLargeVideo { return .loading }
+            return .loaded(entry)
+        }
+        if case let .askFirst(host) = decision, !consented { return .blocked(host: host) }
+        return .loading
+    }
+
+    func work(_ decision: RemoteMediaPolicy.Decision) -> Work {
+        switch phase(decision) {
+        case .blocked: return .loadCached
+        case .loading: return mayLoad(decision) ? .load(allowsLargeVideo: allowsLargeVideo) : .none
+        case .loaded: return .none
+        }
+    }
+
+    private func mayLoad(_ decision: RemoteMediaPolicy.Decision) -> Bool {
+        switch decision {
+        case .load: true
+        case .askFirst: consented
+        case .refuse: false
+        }
+    }
+
+    /// The driver-facing name of the phase.
+    func stateValue(_ decision: RemoteMediaPolicy.Decision) -> String {
+        switch phase(decision) {
+        case .loading: "loading"
+        case .blocked: "blocked"
+        case .loaded(.image): "loaded"
+        case .loaded(.video): "video"
+        case .loaded(.largeVideo): "large-video"
+        case .loaded(.failed): "failed"
+        }
+    }
+
+    mutating func consent() {
+        consented = true
+    }
+
+    /// Playing is consent too: a large video cached from an earlier load
+    /// shows its card before the host was ever allowed.
+    mutating func playLargeVideo() {
+        consented = true
+        allowsLargeVideo = true
+    }
+
+    mutating func finish(_ entry: RemoteMediaStore.Entry) {
+        self.entry = entry
+    }
+}
+
 /// One image or video, loaded through `RemoteMediaStore` when
 /// `RemoteMediaPolicy` allows.
 ///
@@ -38,84 +124,56 @@ struct MarkdownMediaView: View, ThemedView {
     let media: MarkdownMedia
     var defaultWidth: CGFloat?
 
-    /// Keyed by the source it was loaded for, so a view handed different
-    /// media never shows the previous one's result.
-    @State private var loaded: (source: String, entry: RemoteMediaStore.Entry)?
-    @State private var consentedSource: String?
-    @State private var largeVideoSource: String?
+    @State private var state: MarkdownMediaLoadState
 
-    private enum Phase {
-        case loading
-        case blocked(host: String)
-        case loaded(RemoteMediaStore.Entry)
+    init(media: MarkdownMedia, defaultWidth: CGFloat? = nil) {
+        self.media = media
+        self.defaultWidth = defaultWidth
+        _state = State(initialValue: MarkdownMediaLoadState(source: media.source, cached: RemoteMediaStore.cached(media)))
     }
 
     private struct LoadKey: Equatable {
         let media: MarkdownMedia
-        let mayLoad: Bool
-        let allowsLargeVideo: Bool
         let trust: MarkdownSourceTrust
+        let work: MarkdownMediaLoadState.Work
     }
 
     var body: some View {
         content
-            .plumeID(AccessibilityID.markdownMedia, label: media.label, value: stateValue, invoke: activate)
-            .animation(.easeOut(duration: 0.2), value: stateValue)
-            .task(id: LoadKey(media: media, mayLoad: mayLoad, allowsLargeVideo: allowsLargeVideo, trust: trust)) {
-                let source = media.source
-                switch phase {
-                case .blocked:
-                    guard let entry = await RemoteMediaStore.loadCached(media), !Task.isCancelled else { return }
-                    loaded = (source, entry)
-                case .loading:
-                    guard mayLoad else { return }
-                    let entry = await RemoteMediaStore.load(media, trust: trust, allowsLargeVideo: allowsLargeVideo)
-                    guard !Task.isCancelled else { return }
-                    loaded = (source, entry)
-                default:
-                    return
+            .plumeID(AccessibilityID.markdownMedia, label: media.label, value: current.stateValue(decision), invoke: activate)
+            .animation(.easeOut(duration: 0.2), value: current.stateValue(decision))
+            .task(id: LoadKey(media: media, trust: trust, work: current.work(decision))) {
+                let media = media
+                let entry: RemoteMediaStore.Entry?
+                switch current.work(decision) {
+                case .none: return
+                case .loadCached: entry = await RemoteMediaStore.loadCached(media)
+                case let .load(allowsLargeVideo):
+                    entry = await RemoteMediaStore.load(media, trust: trust, allowsLargeVideo: allowsLargeVideo)
                 }
+                guard let entry, !Task.isCancelled else { return }
+                update { $0.finish(entry) }
             }
     }
 
-    private var allowsLargeVideo: Bool { largeVideoSource == media.source }
+    /// The state for the media shown now. A view handed different media
+    /// starts over rather than showing the previous one's result.
+    private var current: MarkdownMediaLoadState {
+        state.source == media.source ? state : MarkdownMediaLoadState(source: media.source, cached: nil)
+    }
+
+    private func update(_ change: (inout MarkdownMediaLoadState) -> Void) {
+        var next = current
+        change(&next)
+        state = next
+    }
 
     private var decision: RemoteMediaPolicy.Decision {
         RemoteMediaPolicy.decision(for: media, trust: trust)
     }
 
-    private var mayLoad: Bool {
-        switch decision {
-        case .load: true
-        case .askFirst: consentedSource == media.source
-        case .refuse: false
-        }
-    }
-
-    /// The cache comes before consent, so media the user already asked for
-    /// shows at once after a remount.
-    private var phase: Phase {
-        if case .refuse = decision { return .loaded(.failed) }
-        if let entry = loadedEntry {
-            if case .largeVideo = entry, allowsLargeVideo { return .loading }
-            return .loaded(entry)
-        }
-        if case let .askFirst(host) = decision, consentedSource != media.source {
-            return .blocked(host: host)
-        }
-        return .loading
-    }
-
-    private var loadedEntry: RemoteMediaStore.Entry? {
-        if let loaded, loaded.source == media.source {
-            // A large video downloading after the click shows the result of
-            // that download, not the card it replaced.
-            if case .largeVideo = loaded.entry, allowsLargeVideo {
-                return RemoteMediaStore.cached(media).flatMap { if case .largeVideo = $0 { nil } else { $0 } }
-            }
-            return loaded.entry
-        }
-        return RemoteMediaStore.cached(media)
+    private var phase: MarkdownMediaLoadState.Phase {
+        current.phase(decision)
     }
 
     @ViewBuilder
@@ -169,7 +227,7 @@ struct MarkdownMediaView: View, ThemedView {
     private func largeVideoCard(bytes: Int64?) -> some View {
         card(symbol: "play.rectangle") {
             Button {
-                largeVideoSource = media.source
+                update { $0.playLargeVideo() }
             } label: {
                 if let bytes {
                     Text("Play video (\(bytes.formatted(.byteCount(style: .file))))")
@@ -197,7 +255,7 @@ struct MarkdownMediaView: View, ThemedView {
         card(symbol: media.kind == .video ? "video" : "photo") {
             VStack(alignment: .leading, spacing: 2) {
                 Button {
-                    consentedSource = media.source
+                    update { $0.consent() }
                 } label: {
                     Text("Load \(media.kind == .video ? "video" : "image") from \(host)")
                 }
@@ -257,17 +315,6 @@ struct MarkdownMediaView: View, ThemedView {
         }
     }
 
-    private var stateValue: String {
-        switch phase {
-        case .loading: "loading"
-        case .blocked: "blocked"
-        case .loaded(.image): "loaded"
-        case .loaded(.video): "video"
-        case .loaded(.largeVideo): "large-video"
-        case .loaded(.failed): "failed"
-        }
-    }
-
     private var browserURL: URL? {
         RemoteMediaLocation(media.source)?.browserURL
     }
@@ -284,8 +331,8 @@ struct MarkdownMediaView: View, ThemedView {
         switch phase {
         case let .loaded(.image(_, file, _)): openImage(file)
         case .loaded(.failed): browserURL.map { RemoteMediaOpener.openInBrowser($0.absoluteString) }
-        case .blocked: consentedSource = media.source
-        case .loaded(.largeVideo): largeVideoSource = media.source
+        case .blocked: update { $0.consent() }
+        case .loaded(.largeVideo): update { $0.playLargeVideo() }
         case .loaded(.video), .loading: break
         }
     }
