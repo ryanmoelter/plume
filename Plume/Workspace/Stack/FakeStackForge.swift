@@ -128,10 +128,11 @@ actor FakeStackForgeClient: ForgeClient {
               let scenario = FakeStackForgeServer.Scenario(rawValue: name.isEmpty ? "mixed" : name)
         else { return nil }
         let overrides = environment[pullRequestsKey].map(FakeStackForgeServer.overrides(parsing:)) ?? [:]
-        let seconds = environment[delayKey].flatMap(Double.init) ?? 0
+        let parsed = environment[delayKey].flatMap(Double.init) ?? 0
+        let seconds = parsed.isFinite ? min(max(0, parsed), 600) : 0
         return FakeStackForgeClient(
             server: FakeStackForgeServer(scenario: scenario, overrides: overrides),
-            delay: .milliseconds(Int(max(0, seconds) * 1000))
+            delay: .milliseconds(Int(seconds * 1000))
         )
     }
 

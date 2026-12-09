@@ -33,7 +33,7 @@ PLUME-317 ported Ryan's Python `stack` tool (`dotfiles/cli-tools/src/stack`, ver
 The info pane's Stack section shows the stack holding a chat tab's branch (PLUME-225). It reads state only: it never writes `branches.json` and runs nothing that moves a branch.
 
 - `StackSnapshotLoader` (`Plume/Workspace/Stack/`) reads the state with `StackContext.loadState()`, so a prune the CLI would flush stays in memory. It takes the trunk from Settings ▸ Projects as `detect` does, but builds the `StackContext` itself, with no socket client and no `fzf` lookup.
-- `StackStore` keeps one snapshot per watched checkout. It reads again when the checkout's `GitState` changes, when the state directory changes, and every 60 seconds for parents moved from another checkout. The state directory is watched only once it exists, and while it is missing the store skips the git read, checking only for the directory.
+- `StackStore` keeps one snapshot per watched checkout. It reads again when the checkout's `GitState` changes, when the state directory changes, and every 60 seconds for parents moved from another checkout. The state directory is watched only once it exists, and while it is missing the store skips the git read, checking only for the directory. While a rebase holds HEAD detached, as during `restack`, it keeps the last stack rather than clearing it.
 - Pull requests come from one lookup for the stack's pushed branches (an upstream or an `origin/<branch>`) through the app's `ForgeClient`, not `StackForge`. `StackForge` runs `gh` through `/usr/bin/env`, which a Finder-launched app cannot find; `GHCommand` runs it through a login shell. The lookup follows `showsPullRequestStatus` and `PullRequestStore`'s poll interval, and a failed lookup keeps the last answer. A branch never pushed is never looked up, because the forge matches by head branch name and could return someone else's pull request.
 - The rows run depth first (`StackGraph.depthFirst`), unlike `list`'s breadth-first order, so they read as an indented tree. A run of two or more branches more than two hops from the current branch (`StackGraph.distances`) folds into one "N more" row.
 
@@ -69,7 +69,7 @@ Launch the debug build with the fake:
 PLUME_STACK_FIXTURE=mixed <DerivedData>/Build/Products/Debug/Plume.app/Contents/MacOS/Plume
 ```
 
-Point a chat tab at the repository and check out a branch there. To show a restack marker, commit on a parent (`git checkout one && git commit --allow-empty -m more`); every branch above it then needs a restack. Committing on `main` marks `one` as behind the trunk. A branch created and tracked without a push shows no pull request, whatever the fake holds.
+Point a chat tab at the repository and check out a branch there. Check out `side` or `one` to see a fold row: from `two`, every branch is within two hops. To show a restack marker, commit on a parent (`git checkout one && git -c commit.gpgsign=false commit --allow-empty -m more`); every branch above it then needs a restack. Committing on `main` marks `one` as behind the trunk. A branch created and tracked without a push shows no pull request, whatever the fake holds.
 
 ## Python to Swift
 
