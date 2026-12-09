@@ -44,6 +44,7 @@ Plume/
   Workspace/Diff/  GitDiffEngine, GitDiffParser, RepositoryWatchScope, ReviewChangeTriage (the review's git side)
   Linear/     LinearStore, LinearSyncCache (delta-synced disk cache; docs/linear-sync.md), LinearClient, LinearAccounts
   Android/    Observable emulator and adb discovery, DeviceSession(Manager), DeviceLeases, connection adapters, input mappers, Remote/
+  Simulator/  iOS Simulator capture and input through private CoreSimulator/SimulatorKit, SimulatorDeviceConnection, SimulatorCatalog
   Support/    Log, AppPaths, AppSettings, FileWatcher, HexColor, CommandLineHelper, SmokeHarness (DEBUG)
   CLI/        CLIServer (the socket the `plume` tool talks to), CLICommandHandler
   Control/    The debug control server: PlumeID, ControlRegistry, ControlServer, InProcessControlBackend (DEBUG)
@@ -144,6 +145,14 @@ A device tab (`TabKind.device`) shows a live Android emulator over its gRPC cont
 - **Device leases are owned by tabs, in one registry every build shares.** `plume devices` writes `~/Library/Application Support/Plume/devices/registry.json` whichever build runs it, and a tab owner names its app's socket. The app only ever sweeps, reaps or releases leases whose `owner.app` is its own socket, so a debug build never touches the installed app's leases. A remote lease follows its reservation: `claim --kind=remote` reserves through a device tab's session, and releasing the lease ends the reservation. It bills like any other reservation, so release it after testing. `docs/device-leases.md` is the reference.
 - **`scrcpy-server` ships without a `.jar` extension and lives in Git LFS.** Xcode drops a `.jar` from Resources, and a checkout without LFS has a pointer file there.
 - **Frames never pass through `@Observable` state.** `DeviceSurfaceView` sets its layer's contents directly, and the session streams only while a surface in a visible window is attached. A hidden tab unmounts its surface, so it costs nothing — except that a physical device stays connected for 5 seconds, so a quick tab switch doesn't pay a reconnect, and then closes its connection until the tab is shown again.
+
+## iOS Simulator tabs
+
+The same device tab shows a booted iOS Simulator (`DevicePlatform.iosSimulator`, identified by UDID), captured and driven in-process through Xcode's private CoreSimulator and SimulatorKit. **`docs/ios-simulator.md` is the reference** — framework loading, frames, input and the measured iOS 27 quirks. Read it before touching `Plume/Simulator/`.
+
+- **Every CoreSimulator and SimulatorKit call stays in `Plume/Simulator/`.** The rest of the app sees only `SimulatorDeviceConnection` and `SimulatorCatalog`.
+- **Find Xcode with `xcode-select -p`, never `xcrun`**, which offers to install the command line tools in a dialog. `LiveSimulatorEnvironment` does this; resolve and list off the main actor.
+- **A picker boot takes a lease owned by the device tab, through `SimulatorPool.acquire`**, so it obeys the caps. A tab never takes over another owner's lease, and closing it never shuts the simulator down.
 
 ## VMs
 
