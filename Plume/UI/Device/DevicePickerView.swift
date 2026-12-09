@@ -1,16 +1,19 @@
 import SwiftUI
 
 /// Lists physical devices and running emulators to show, AVDs to boot, remote devices to reserve,
-/// and macOS VM slots. Discovery runs only while this view is on screen.
+/// iOS Simulators, and macOS VM slots. Discovery runs only while this view is on screen.
 struct DevicePickerView: View {
     let tab: TaskTab
     let onConnect: (PhysicalDevice) -> Void
     let onAttach: (RunningEmulator) -> Void
     let onBoot: (AVD) -> Void
     let onReserve: (RemoteDeviceModel, String) -> Void
+    let onSimulator: (Simulator) -> Void
 
     @State private var lookup: AndroidSDKLookup?
     @State private var avds: [AVD] = []
+    /// Nil until simctl answers.
+    @State private var simulators: SimulatorCatalog.Listing?
     @State private var remoteSearch = ""
     @State private var isPairingOverWifi = false
     /// Held until the sheet is gone, because connecting replaces this view and the sheet with it.
@@ -49,6 +52,7 @@ struct DevicePickerView: View {
             }
         }
         .task { await load(refresh: false) }
+        .task { simulators = await SimulatorCatalog.list() }
         .task {
             await remoteCatalog.loadIfNeeded()
             await remoteCatalog.loadModels()
@@ -70,13 +74,58 @@ struct DevicePickerView: View {
                 Button("Look Again") { Task { await load(refresh: true) } }
                     .plumeID(AccessibilityID.devicePickerRetryButton)
             }
-            vmSection
         case .found(let sdk):
             physicalSection(hasADB: sdk.adbURL != nil)
             emulatorSections(hasEmulator: sdk.emulatorURL != nil)
-            vmSection
+        }
+        simulatorSection
+        vmSection
+        if case .found = lookup {
             remoteSection
         }
+    }
+
+    /// Hidden without a selected Xcode, since a Mac without one has no simulators to offer.
+    @ViewBuilder
+    private var simulatorSection: some View {
+        switch simulators {
+        case nil, .unavailable:
+            EmptyView()
+        case .failed(let message):
+            section("iOS Simulators") {
+                placeholder(message)
+                Button("Try Again") { Task { simulators = await SimulatorCatalog.list() } }
+                    .plumeID(AccessibilityID.devicePickerRetryButton, label: "simulators")
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+            }
+        case .listed(_, let list):
+            let groups = SimulatorCatalog.pickerGroups(list)
+            section("iOS Simulators") {
+                if list.isEmpty {
+                    placeholder("No simulators exist. Create one in Xcode's Devices and Simulators window.")
+                }
+                if !groups.booted.isEmpty {
+                    subheading("Booted")
+                    ForEach(groups.booted, id: \.udid) { simulatorRow($0) }
+                }
+                ForEach(groups.available, id: \.form) { group in
+                    subheading(group.form?.groupTitle ?? "Other")
+                    ForEach(group.simulators, id: \.udid) { simulatorRow($0) }
+                }
+            }
+        }
+    }
+
+    private func simulatorRow(_ simulator: Simulator) -> some View {
+        row(
+            title: simulator.name,
+            symbol: simulator.form?.symbol,
+            detail: simulator.isUp ? "\(simulator.runtime) · \(simulator.state)" : simulator.runtime,
+            action: simulator.isUp ? "Show" : "Boot",
+            id: AccessibilityID.devicePickerSimulatorRow,
+            label: simulator.udid
+        ) { onSimulator(simulator) }
     }
 
     @ViewBuilder

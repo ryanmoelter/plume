@@ -176,7 +176,7 @@ struct PlumeCommands: Commands {
                 .keyboardShortcut(shortcut(for: .newTerminalTab))
                 .disabled(task?.addTab == nil)
 
-            Button("New Android Device Tab") { task?.addTab?(.device) }
+            Button("New Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
                 .disabled(task?.addTab == nil)
         }
