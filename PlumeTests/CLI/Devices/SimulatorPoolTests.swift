@@ -543,6 +543,44 @@ struct SimulatorPoolTests {
         #expect(try store.loadSimulators().leases.keys.sorted() == [second])
     }
 
+    @Test func theAppsClaimReleaseAndRenewKeepAnotherAppsExpiredLease() throws {
+        let (mine, theirs) = (DeviceLeaseOwner.tab(id: UUID(), app: "/me.sock"), DeviceLeaseOwner.tab(id: UUID(), app: "/other.sock"))
+        let first = env.add(1, state: "Booted")
+        let second = env.add(2, state: "Booted")
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: theirs), ttl: 60, udid: second, filter: .init())
+        advance(61)
+
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: mine), ttl: 3600, udid: first, filter: .init(), onlyApp: "/me.sock")
+        #expect(try store.loadSimulators().leases[second]?.owner == theirs)
+        _ = try pool().renew(first, owner: mine, ttl: 3600, onlyApp: "/me.sock")
+        #expect(try store.loadSimulators().leases[second]?.owner == theirs)
+        _ = try pool().release(first, owner: mine, force: false, onlyApp: "/me.sock")
+        #expect(try store.loadSimulators().leases.keys.sorted() == [second])
+    }
+
+    @Test func renewLeasesRenewsOnlyLiveLeasesItsHoldersOwn() throws {
+        let (mine, theirs) = (DeviceLeaseOwner.tab(id: UUID(), app: "/me.sock"), DeviceLeaseOwner.tab(id: UUID(), app: "/me.sock"))
+        let held = env.add(1, state: "Booted")
+        let taken = env.add(2, state: "Booted")
+        let lapsed = env.add(3, state: "Booted")
+        let missing = FakeSimulatorEnvironment.udid(9)
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: mine), ttl: 60, udid: held, filter: .init())
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: theirs), ttl: 60, udid: taken, filter: .init())
+        _ = try pool().acquire(claimant: DeviceClaimant(owner: mine), ttl: 10, udid: lapsed, filter: .init())
+        advance(30)
+
+        let lost = try pool().renewLeases(
+            [(udid: held, owner: mine), (udid: taken, owner: mine), (udid: lapsed, owner: mine), (udid: missing, owner: mine)], ttl: 600
+        )
+
+        #expect(lost.map(\.udid) == [taken, lapsed, missing])
+        let leases = try store.loadSimulators().leases
+        #expect(leases[held]?.expiresAt == env.clock.addingTimeInterval(600))
+        #expect(leases[taken]?.owner == theirs)
+        #expect(leases[taken]?.expiresAt == env.clock.addingTimeInterval(30))
+        #expect(leases[missing] == nil)
+    }
+
     @Test func releaseLeasesStartsTheirGrace() throws {
         let tab = UUID()
         let udid = env.add(1)

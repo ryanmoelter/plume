@@ -36,11 +36,14 @@ final class DeviceLeaseStore {
 /// lock may be waiting on adb. `docs/device-leases.md` is the reference.
 @MainActor
 final class DeviceLeaseCoordinator {
-    static let shared = DeviceLeaseCoordinator(simulators: liveSimulatorPool(), tracksEmulators: true)
+    static let shared = DeviceLeaseCoordinator(
+        simulators: liveSimulatorPool(), simulatorBootTrackers: liveSimulatorBootTrackers, tracksEmulators: true
+    )
 
-    /// Only sweeps, so the cap it carries is never read. The grace is always the default: the app
-    /// shares the registry with every build, so a debug app's override would shut down simulators
-    /// another app's agents just released.
+    /// Sweeps, renews and releases, so the cap it carries is never read; a claim builds its own
+    /// pool with the caps from Settings. The grace is always the default: the app shares the
+    /// registry with every build, so a debug app's override would shut down simulators another
+    /// app's agents just released.
     nonisolated static func liveSimulatorPool() -> SimulatorPool {
         SimulatorPool(
             store: DeviceRegistryStore(),
@@ -49,6 +52,14 @@ final class DeviceLeaseCoordinator {
             warn: { EmulatorLog.error("simulator leases: \($0)") },
             log: { EmulatorLog.info("simulator leases: \($0)") }
         )
+    }
+
+    /// The other kinds a simulator boot counts against the total cap.
+    nonisolated static func liveSimulatorBootTrackers(store: DeviceRegistryStore, app: String) -> [any BootTracker] {
+        [
+            EmulatorBootTracker(store: store, environment: LiveDeviceEnvironment(environment: ProcessInfo.processInfo.environment)),
+            VMBootTracker(app: SocketDeviceAppClient(), socket: app),
+        ]
     }
 
     static let reapInterval: Duration = .seconds(60)
@@ -80,12 +91,16 @@ final class DeviceLeaseCoordinator {
     var effects: Effects
     /// Nil leaves simulators alone, as tests that don't fake simctl must.
     private let simulators: SimulatorPool?
+    private let simulatorBootTrackers: @Sendable (DeviceRegistryStore, _ app: String) -> [any BootTracker]
     private let tracksEmulators: Bool
     /// The socket this app serves. Nil until `start`, and until then every call is a no-op.
     private(set) var appSocket: String?
     private let now: @Sendable () -> Date
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.device-leases", qos: .utility)
     private let simulatorQueue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-leases", qos: .utility)
+    /// A queue per device tab for its simulator claims and releases, so a release can't land after
+    /// the tab's next claim, and a boot holds up only its own tab.
+    private var tabSimulatorQueues: [UUID: DispatchQueue] = [:]
     private let bootQueue = DispatchQueue(label: "com.ryanmoelter.Plume.device-boots", qos: .utility)
     private var watcher: FileWatcher?
     private var reapTask: Task<Void, Never>?
@@ -109,6 +124,7 @@ final class DeviceLeaseCoordinator {
         effects: Effects = Effects(),
         appSocket: String? = nil,
         simulators: SimulatorPool? = nil,
+        simulatorBootTrackers: @escaping @Sendable (DeviceRegistryStore, _ app: String) -> [any BootTracker] = { _, _ in [] },
         tracksEmulators: Bool = false,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
@@ -116,6 +132,7 @@ final class DeviceLeaseCoordinator {
         self.leases = leases
         self.effects = effects
         self.simulators = simulators
+        self.simulatorBootTrackers = simulatorBootTrackers
         self.tracksEmulators = tracksEmulators
         self.appSocket = appSocket
         self.now = now
@@ -188,6 +205,7 @@ final class DeviceLeaseCoordinator {
         mutate { registry, app, _ in registry.forget(tabID: tabID, app: app) }
         simulatorHolds[tabID] = nil
         wantedSimulators[tabID] = nil
+        tabSimulatorQueues[tabID] = nil
         onSimulators { pool, app in
             try pool.releaseLeases { $0.owner == .tab(id: tabID, app: app) }
         }
@@ -330,9 +348,11 @@ final class DeviceLeaseCoordinator {
         let shownSimulators = CLICommandHandler.shared.shownSimulatorUDIDs()
         onSimulators { [weak self] pool, app in
             var lost: [UUID] = []
-            for (tabID, udid) in holds {
-                do { _ = try pool.renew(udid, owner: .tab(id: tabID, app: app), ttl: Self.simulatorTabLeaseTTL) }
-                catch { lost.append(tabID) }
+            do {
+                let renewing = holds.map { (udid: $0.value, owner: DeviceLeaseOwner.tab(id: $0.key, app: app)) }
+                lost = try pool.renewLeases(renewing, ttl: Self.simulatorTabLeaseTTL).compactMap(\.owner.tabID)
+            } catch {
+                EmulatorLog.error("simulator leases: couldn't renew the tabs' leases: \(error)")
             }
             if !lost.isEmpty {
                 self?.onMain { coordinator in
@@ -465,12 +485,22 @@ final class DeviceLeaseCoordinator {
             return
         }
         wantedSimulators[tabID] = udid
-        try await Self.offMain {
-            _ = try simulators.acquire(
+        let (limits, trackers) = (bootLimits, simulatorBootTrackers)
+        try await Self.offMain(on: simulatorQueue(for: tabID)) {
+            let pool = SimulatorPool(
+                store: simulators.store,
+                environment: simulators.environment,
+                limits: limits,
+                otherKinds: trackers(simulators.store, app),
+                warn: simulators.warn,
+                log: simulators.log
+            )
+            _ = try pool.acquire(
                 claimant: DeviceClaimant(owner: .tab(id: tabID, app: app)),
                 ttl: Self.simulatorTabLeaseTTL,
                 udid: udid,
-                filter: SimulatorFilter()
+                filter: SimulatorFilter(),
+                onlyApp: app
             )
         }
         guard !isForgotten(tabID), wantedSimulators[tabID] == udid else {
@@ -500,9 +530,19 @@ final class DeviceLeaseCoordinator {
     }
 
     private func releaseSimulator(tabID: UUID, udid: String) {
-        onSimulators { pool, app in
-            _ = try pool.release(udid, owner: .tab(id: tabID, app: app), force: false)
+        onSimulators(on: simulatorQueue(for: tabID)) { pool, app in
+            _ = try pool.release(udid, owner: .tab(id: tabID, app: app), force: false, onlyApp: app)
         }
+    }
+
+    /// A forgotten tab gets the shared queue, so its queue isn't recreated after `tabForgotten`
+    /// dropped it.
+    private func simulatorQueue(for tabID: UUID) -> DispatchQueue {
+        if forgottenTabs.contains(tabID) { return simulatorQueue }
+        if let queue = tabSimulatorQueues[tabID] { return queue }
+        let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-tab", qos: .utility)
+        tabSimulatorQueues[tabID] = queue
+        return queue
     }
 
     nonisolated static func describe(_ error: any Error) -> String {
@@ -514,9 +554,11 @@ final class DeviceLeaseCoordinator {
         }
     }
 
-    private nonisolated static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    private nonisolated static func offMain<T: Sendable>(
+        on queue: DispatchQueue = .global(qos: .userInitiated), _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+            queue.async {
                 continuation.resume(with: Result(catching: work))
             }
         }
@@ -551,11 +593,11 @@ final class DeviceLeaseCoordinator {
         }
     }
 
-    /// Runs `work` off the main actor, on a queue of its own: it takes the lock and may wait on
-    /// simctl, which mustn't hold up the registry work.
-    private func onSimulators(_ work: @escaping @Sendable (SimulatorPool, _ app: String) throws -> Void) {
+    /// Runs `work` off the main actor, on `queue` or the simulators' own: it takes the lock and may
+    /// wait on simctl, which mustn't hold up the registry work.
+    private func onSimulators(on queue: DispatchQueue? = nil, _ work: @escaping @Sendable (SimulatorPool, _ app: String) throws -> Void) {
         guard let simulators, let app = appSocket else { return }
-        simulatorQueue.async {
+        (queue ?? simulatorQueue).async {
             do {
                 try work(simulators, app)
             } catch {
@@ -581,9 +623,15 @@ final class DeviceLeaseCoordinator {
 
     /// Resumes once every operation queued so far has finished, its effects included.
     func settle() async {
-        let (queue, simulatorQueue, bootQueue) = (queue, simulatorQueue, bootQueue)
+        let queues = [queue] + tabSimulatorQueues.values + [simulatorQueue, bootQueue]
         await withCheckedContinuation { continuation in
-            queue.async { simulatorQueue.async { bootQueue.async { DispatchQueue.main.async { continuation.resume() } } } }
+            let resume: @Sendable () -> Void = { DispatchQueue.main.async { continuation.resume() } }
+            var step = resume
+            for queue in queues.reversed() {
+                let next = step
+                step = { queue.async(execute: next) }
+            }
+            step()
         }
     }
 
