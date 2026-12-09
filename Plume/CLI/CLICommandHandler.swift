@@ -486,13 +486,27 @@ final class CLICommandHandler {
     }
 
     func shownEmulatorAVDs() -> Set<String> {
+        shownDevices { target in
+            guard case .emulator(let avd) = target else { return nil }
+            return avd
+        }
+    }
+
+    func shownSimulatorUDIDs() -> Set<String> {
+        shownDevices { target in
+            guard case .simulator(let udid) = target else { return nil }
+            return udid
+        }
+    }
+
+    private func shownDevices(_ identifier: (DeviceTarget) -> String?) -> Set<String> {
         let contexts = modelContext.map { [$0] } ?? frontmostFirst.map(\.context)
         return Set(contexts.flatMap { context in
             let tasks = (try? context.fetch(FetchDescriptor<WorkTask>())) ?? []
             return tasks.filter { !$0.isArchived }.flatMap { task in
                 task.liveTabs.compactMap { tab -> String? in
-                    guard tab.kind == .device, case .emulator(let avd) = tab.deviceTarget else { return nil }
-                    return avd
+                    guard tab.kind == .device, let target = tab.deviceTarget else { return nil }
+                    return identifier(target)
                 }
             }
         })
