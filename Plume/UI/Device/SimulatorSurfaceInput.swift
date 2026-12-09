@@ -63,7 +63,9 @@ nonisolated struct SimulatorPressedKeys {
 
 /// A trackpad scroll as a one-finger drag, the way iOS scrolls. The finger goes down only once the
 /// fingers move, so a resting two-finger touch never taps. Momentum is left to the guest, which
-/// flings from the drag's own speed; a mouse wheel's notches have no gesture to follow.
+/// flings from the drag's own speed; a mouse wheel's notches have no gesture to follow. A gesture
+/// that begins outside the device image never touches down, since a finger landing on the clamped
+/// edge would start an iOS edge gesture.
 nonisolated struct SimulatorScrollDrag {
     struct Step: Equatable {
         var phase: DeviceTouchPhase
@@ -75,11 +77,19 @@ nonisolated struct SimulatorScrollDrag {
     private var current: CGPoint?
     private var isDown = false
 
-    mutating func handle(phase: NSEvent.Phase, momentumPhase: NSEvent.Phase, location: CGPoint, deltaX: CGFloat, deltaY: CGFloat) -> [Step] {
+    mutating func handle(
+        phase: NSEvent.Phase,
+        momentumPhase: NSEvent.Phase,
+        location: CGPoint,
+        deltaX: CGFloat,
+        deltaY: CGFloat,
+        isInsideImage: (CGPoint) -> Bool = { _ in true }
+    ) -> [Step] {
         guard momentumPhase.isEmpty else { return [] }
         if phase.contains(.began) {
-            start = location
-            current = location
+            let admitted = isInsideImage(location)
+            start = admitted ? location : nil
+            current = admitted ? location : nil
             isDown = false
         }
         if phase.contains(.began) || phase.contains(.changed) {
