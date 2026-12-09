@@ -1144,8 +1144,14 @@ struct ChatTabView: View, ThemedView {
         .decisionField(isFilled: !planRejectionReason.isEmpty, isFocused: planFeedbackFocused)
         .plumeID(AccessibilityID.planFeedbackField, value: planRejectionReason, setValue: { planRejectionReason = $0 })
         .onAppear {
+            if planRejectionReason.isEmpty {
+                planRejectionReason = DraftStore.shared.planFeedback(forTab: tab.id)
+            }
             guard planApproval.showsApprovalOptions else { return }
             DispatchQueue.main.async { planFeedbackFocused = true }
+        }
+        .onChange(of: planRejectionReason) { _, text in
+            DraftStore.shared.setPlanFeedback(text, forTab: tab.id)
         }
     }
 
@@ -1176,6 +1182,7 @@ struct ChatTabView: View, ThemedView {
                 settledPlan = .init(toolUseID: codexPlan.id, decision: .rejected)
             }
             planRejectionReason = ""
+            DraftStore.shared.setPlanFeedback("", forTab: tab.id)
             planPresentation = .hidden(.closed)
             return
         }
@@ -1195,6 +1202,7 @@ struct ChatTabView: View, ThemedView {
             settledPlan = .init(toolUseID: pendingPlan.id, decision: .approved)
         }
         planRejectionReason = ""
+        DraftStore.shared.setPlanFeedback("", forTab: tab.id)
         planPresentation = .hidden(.closed)
     }
 

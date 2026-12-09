@@ -64,6 +64,24 @@ struct DraftStoreTests {
         #expect(!store.isCommandMode(forTab: tab))
     }
 
+    @Test func planFeedbackSurvivesARelaunchUntilCleared() async {
+        let file = scratchFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let tab = UUID()
+        let store = DraftStore(file: file, writeDelay: .zero)
+        store.setPlanFeedback("split step 2", forTab: tab)
+        await store.waitForWrites()
+
+        let relaunched = await loaded(file)
+        #expect(relaunched.planFeedback(forTab: tab) == "split step 2")
+        #expect(relaunched.draft(forTab: tab) == "")
+        #expect(!relaunched.hasDraft(forTab: tab))
+
+        relaunched.setPlanFeedback("", forTab: tab)
+        await relaunched.waitForWrites()
+        #expect(await loaded(file).planFeedback(forTab: tab) == "")
+    }
+
     private func scratchFile() -> URL {
         FileManager.default.temporaryDirectory
             .appending(path: "DraftStoreTests-\(UUID().uuidString)")
