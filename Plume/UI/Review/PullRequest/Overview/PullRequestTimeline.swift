@@ -111,6 +111,7 @@ private struct ReviewCard: View, ThemedView {
                     if !review.body.isEmpty {
                         MarkdownView(review.body)
                             .fixedSize(horizontal: false, vertical: true)
+                            .environment(\.markdownSourceTrust, .forge)
                     }
                     ForEach(threads) { thread in
                         PullRequestThreadView(thread: thread, reviewing: reviewing, onOpenThread: onOpenThread)

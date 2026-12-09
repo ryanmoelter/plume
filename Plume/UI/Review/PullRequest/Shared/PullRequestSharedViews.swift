@@ -258,6 +258,7 @@ struct PullRequestCommentBody: View, ThemedView {
             if !comment.isMinimized || showsMinimized {
                 MarkdownView(comment.body.isEmpty ? "_No content._" : comment.body)
                     .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.markdownSourceTrust, .forge)
             }
         }
     }
