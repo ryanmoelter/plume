@@ -432,4 +432,13 @@ struct ComposerReferenceTitleFitTests {
         #expect(long.second.onFreshLine == short.second.onFreshLine)
         #expect(long.second.onFreshLine > 0)
     }
+
+    @Test func aZeroWidthContainerEndsTheColumnAtTheViewsWidth() {
+        let view = NSTextView(usingTextLayoutManager: true)
+        view.frame = NSRect(x: 0, y: 0, width: 300, height: 100)
+        view.textContainerInset = NSSize(width: 7, height: 4)
+        view.textContainer?.size = .zero
+        let padding = view.textContainer?.lineFragmentPadding ?? 0
+        #expect(ComposerDecorations.columnEnd(of: view) == view.textContainerOrigin.x + 300 - padding)
+    }
 }

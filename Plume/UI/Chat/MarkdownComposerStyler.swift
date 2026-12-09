@@ -543,7 +543,7 @@ enum MarkdownComposerStyler {
     }
 
     /// The advance of `range` as CoreText sets it, trailing spaces included.
-    private static func typographicWidth(of range: NSRange, in storage: NSTextStorage) -> CGFloat {
+    static func typographicWidth(of range: NSRange, in storage: NSTextStorage) -> CGFloat {
         let line = CTLineCreateWithAttributedString(storage.attributedSubstring(from: range))
         return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
     }

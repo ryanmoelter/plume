@@ -273,6 +273,16 @@ enum ComposerDecorations {
 
     // MARK: - Shared state
 
+    static func containerWidth(of textView: NSTextView) -> CGFloat {
+        let width = textView.textContainer?.size.width ?? textView.bounds.width
+        return width > 0 ? width : textView.bounds.width
+    }
+
+    /// The trailing edge of the visible text column, in view coordinates.
+    static func columnEnd(of textView: NSTextView) -> CGFloat {
+        textView.textContainerOrigin.x + containerWidth(of: textView) - (textView.textContainer?.lineFragmentPadding ?? 0)
+    }
+
     private struct Context {
         let textView: NSTextView
         let layoutManager: NSTextLayoutManager
@@ -286,14 +296,9 @@ enum ComposerDecorations {
             textView.textContainer?.lineFragmentPadding ?? 0
         }
 
-        private var containerWidth: CGFloat {
-            let width = textView.textContainer?.size.width ?? textView.bounds.width
-            return width > 0 ? width : textView.bounds.width
-        }
-
         /// The leading edge of the visible text column, in view coordinates.
         var columnStart: CGFloat { origin.x + lineFragmentPadding }
-        var columnEnd: CGFloat { origin.x + containerWidth - lineFragmentPadding }
+        var columnEnd: CGFloat { ComposerDecorations.columnEnd(of: textView) }
 
         /// The typographic bounds of the first line `line` lays out, in view
         /// coordinates. The empty line after a trailing newline has no

@@ -66,7 +66,7 @@ enum ComposerReferenceTitleFit {
               let container = textView.textContainer,
               chip.range.length > 1, NSMaxRange(chip.range) <= storage.length
         else { return nil }
-        let containerWidth = container.size.width > 0 ? container.size.width : textView.bounds.width
+        let containerWidth = ComposerDecorations.containerWidth(of: textView)
         guard containerWidth > 2 * container.lineFragmentPadding + metrics.fontSize else { return nil }
         let ns = storage.string as NSString
         let otherChips = (textView as? ComposerNSTextView)?.referenceChips.map(\.range).filter { $0 != chip.range } ?? []
@@ -95,7 +95,7 @@ enum ComposerReferenceTitleFit {
             } else {
                 // The chip has wrapped, so its own line can't say where it
                 // would have started.
-                start = lineStart + line.locationForCharacter(at: offset).x + typographicWidth(of: previous, in: storage)
+                start = lineStart + line.locationForCharacter(at: offset).x + MarkdownComposerStyler.typographicWidth(of: previous, in: storage)
             }
         } else {
             start = frame.minX + (fragment.textLineFragments.first?.typographicBounds.minX ?? 0)
@@ -135,7 +135,7 @@ enum ComposerReferenceTitleFit {
             guard NSMaxRange(character) <= limit, !ns.substring(with: character).allSatisfy(\.isWhitespace) else { break }
             end = NSMaxRange(character)
         }
-        return end > start ? typographicWidth(of: NSRange(location: start, length: end - start), in: storage) : 0
+        return end > start ? MarkdownComposerStyler.typographicWidth(of: NSRange(location: start, length: end - start), in: storage) : 0
     }
 
     /// The width of the text right before a chip, back to the last space or
@@ -150,12 +150,7 @@ enum ComposerReferenceTitleFit {
             guard character.location >= limit, !ns.substring(with: character).allSatisfy(\.isWhitespace) else { break }
             start = character.location
         }
-        return end > start ? typographicWidth(of: NSRange(location: start, length: end - start), in: storage) : 0
-    }
-
-    private static func typographicWidth(of range: NSRange, in storage: NSTextStorage) -> CGFloat {
-        let line = CTLineCreateWithAttributedString(storage.attributedSubstring(from: range))
-        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        return end > start ? MarkdownComposerStyler.typographicWidth(of: NSRange(location: start, length: end - start), in: storage) : 0
     }
 }
 

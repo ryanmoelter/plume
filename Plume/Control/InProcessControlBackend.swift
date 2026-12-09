@@ -108,9 +108,7 @@ final class InProcessControlBackend: ControlBackend {
 
     private func referenceChips(in composer: ComposerNSTextView) throws -> [ReferenceChipDescription] {
         let height = contentHeight(of: try window(for: nil))
-        let container = composer.textContainer
-        let columnEnd = composer.textContainerOrigin.x + (container?.size.width ?? composer.bounds.width) - (container?.lineFragmentPadding ?? 0)
-        let columnMaxX = composer.convert(NSPoint(x: columnEnd, y: 0), to: nil).x
+        let columnMaxX = composer.convert(NSPoint(x: ComposerDecorations.columnEnd(of: composer), y: 0), to: nil).x
         return composer.visibleReferenceChips.map { chip in
             ReferenceChipDescription(
                 range: TextRange(location: chip.range.location, length: chip.range.length),
