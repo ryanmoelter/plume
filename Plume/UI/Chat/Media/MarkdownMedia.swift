@@ -71,6 +71,19 @@ nonisolated struct MarkdownMedia: Hashable, Sendable {
         return videoExtensions.contains((path as NSString).pathExtension.lowercased())
     }
 
+    /// A path the server can't resolve anywhere other than where it reads:
+    /// no `.` or `..` segment, and no encoded slash, dot or backslash that a
+    /// server might decode into one.
+    static func hasPlainPath(_ url: URL) -> Bool {
+        guard let encoded = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath else { return false }
+        let lowered = encoded.lowercased()
+        if lowered.contains("%2f") || lowered.contains("%2e") || lowered.contains("%5c") || encoded.contains("\\") { return false }
+        if encoded.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0 == "." || $0 == ".." }) {
+            return false
+        }
+        return url.standardized.path == url.path
+    }
+
     static func fileExtension(of source: String) -> String {
         let path = source.split(separator: "?").first.map(String.init) ?? source
         return (path as NSString).pathExtension.lowercased()
@@ -84,7 +97,8 @@ nonisolated struct MarkdownMedia: Hashable, Sendable {
         guard url.scheme?.lowercased() == "https",
               url.host?.lowercased() == "github.com",
               url.port == nil || url.port == 443,
-              url.user == nil, url.password == nil
+              url.user == nil, url.password == nil,
+              hasPlainPath(url)
         else { return false }
         let components = url.path.split(separator: "/", omittingEmptySubsequences: false)
         // A leading slash makes the first component empty.
@@ -128,9 +142,9 @@ nonisolated enum MarkdownHTML {
             run = []
         }
 
-        for match in matches {
+        for (position, match) in matches.enumerated() {
             let gap = ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
-            let prose = proseText(gap)
+            let prose = proseText(gap, follows: position > 0, precedesMedia: true)
             if !prose.isEmpty {
                 flushRun()
                 segments.append(.text(prose))
@@ -139,18 +153,38 @@ nonisolated enum MarkdownHTML {
             run.append(match.media)
             cursor = NSMaxRange(match.range)
         }
-        let tail = proseText(ns.substring(from: cursor))
+        let tail = proseText(ns.substring(from: cursor), follows: true, precedesMedia: false)
         flushRun()
         if !tail.isEmpty { segments.append(.text(tail)) }
         return segments
     }
 
     /// The media in a table cell that holds nothing else, or nil.
+    ///
+    /// Memoized, because the chat's reveal asks it of every table cell in
+    /// the transcript on every rebuild.
     static func mediaOnly(_ text: String) -> [MarkdownMedia]? {
-        guard let segments = segments(ofParagraph: text), segments.count == 1,
-              case let .media(items, _) = segments[0] else { return nil }
+        guard mightHoldMedia(text) else { return nil }
+        if let cached = mediaOnlyCache.object(forKey: text as NSString) { return cached.items }
+        var items: [MarkdownMedia]?
+        if let segments = segments(ofParagraph: text), segments.count == 1, case let .media(found, _) = segments[0] {
+            items = found
+        }
+        mediaOnlyCache.setObject(MediaOnly(items: items), forKey: text as NSString)
         return items
     }
+
+    private final class MediaOnly: Sendable {
+        let items: [MarkdownMedia]?
+        init(items: [MarkdownMedia]?) { self.items = items }
+    }
+
+    /// NSCache is thread-safe.
+    nonisolated(unsafe) private static let mediaOnlyCache: NSCache<NSString, MediaOnly> = {
+        let cache = NSCache<NSString, MediaOnly>()
+        cache.countLimit = 2048
+        return cache
+    }()
 
     /// Cheap enough to run on every table cell before the regexes do.
     private static func mightHoldMedia(_ text: String) -> Bool {
@@ -349,14 +383,41 @@ nonisolated enum MarkdownHTML {
         return CGFloat(number)
     }
 
-    /// Prose between media, less the wrappers and breaks that only arranged
-    /// the media.
-    private static func proseText(_ gap: String) -> String {
-        let text = NSMutableString(string: gap)
+    /// The text between two media, or at either end of the paragraph, as
+    /// prose: empty when it is only the wrappers and breaks that arranged
+    /// the media, and otherwise the text less those wrappers at its edges.
+    ///
+    /// Only tags that face the media are wrappers: an opening tag or `<br>`
+    /// just before one, a closing tag or `<br>` just after one, and a block
+    /// wrapper at the paragraph's own ends. Prose keeps its own `<a>`,
+    /// `<sub>` and the rest, as a paragraph without media does.
+    private static func proseText(_ gap: String, follows: Bool, precedesMedia: Bool) -> String {
+        let stripped = NSMutableString(string: gap)
         for range in outsideCode(filler, in: gap).reversed() {
-            text.replaceCharacters(in: range, with: " ")
+            stripped.replaceCharacters(in: range, with: "")
         }
-        return (text as String).trimmingCharacters(in: .whitespacesAndNewlines)
+        if (stripped as String).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
+
+        var text = gap.trimmingCharacters(in: .whitespacesAndNewlines)
+        while true {
+            let before = text
+            if follows {
+                text = strip(edgeAfterMedia, from: text)
+            } else {
+                text = strip(leadingBlockWrapper, from: text)
+            }
+            if precedesMedia {
+                text = strip(edgeBeforeMedia, from: text)
+            } else {
+                text = strip(trailingBlockWrapper, from: text)
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text == before { return text }
+        }
+    }
+
+    private static func strip(_ pattern: NSRegularExpression, from text: String) -> String {
+        pattern.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
     }
 
     private static func decodeEntities(_ text: String) -> String {
@@ -388,6 +449,11 @@ nonisolated enum MarkdownHTML {
     /// Wrappers and breaks that only arrange media: GitHub's own `<picture>`,
     /// a link or a centered `<p>` around an image, a `<br>` between two.
     private static let filler = regex(#"</?(?:br|p|div|center|span|sub|sup|a|picture|source)\b[^>]*>"#)
+    private static let fillerNames = "br|p|div|center|span|sub|sup|a|picture|source"
+    private static let edgeAfterMedia = regex(#"^\s*(?:<br\b[^>]*>|</(?:"# + fillerNames + #")\s*>)"#)
+    private static let edgeBeforeMedia = regex(#"(?:<br\b[^>]*>|<(?:"# + fillerNames + #")\b[^>]*>)\s*$"#)
+    private static let leadingBlockWrapper = regex(#"^\s*<(?:p|div|center)\b[^>]*>"#)
+    private static let trailingBlockWrapper = regex(#"</(?:p|div|center)\s*>\s*$"#)
     private static let detailsOpenTag = regex(#"^<details((?:\s[^>]*)?)>"#)
     private static let detailsAnyTag = regex(#"</?details(?:\s[^>]*)?>"#)
     private static let summaryOpenTag = regex(#"^\s*<summary(?:\s[^>]*)?>"#)

@@ -10,8 +10,9 @@ import Foundation
 /// The URL says what to make. A last path component containing `video`, or a
 /// video extension, makes a short mp4; anything else a PNG labeled with that
 /// component. `w` and `h` query items set the pixel size, and a component
-/// containing `missing` fails like a 404. `PLUME_PR_FAKE_DELAY_MS` delays every
-/// fetch, so a driver can see the loading state.
+/// containing `missing` fails like a 404, and a video named with `large` is
+/// 120 MB to the size cap, so it waits for a click. `PLUME_PR_FAKE_DELAY_MS`
+/// delays every fetch, so a driver can see the loading state.
 nonisolated struct FakeRemoteMediaFetcher: RemoteMediaFetching {
     let directory: URL
     var delay: Duration = .zero
@@ -30,17 +31,26 @@ nonisolated struct FakeRemoteMediaFetcher: RemoteMediaFetching {
         )
     }
 
-    func fetch(_ url: URL) async throws -> RemoteMediaFile {
+    static let largeVideoBytes: Int64 = 120 << 20
+
+    func cachedFile(for url: URL) -> RemoteMediaFile? {
+        RemoteMediaDiskCache.cachedFile(for: url, in: directory).map { RemoteMediaFile(file: $0) }
+    }
+
+    func fetch(_ url: URL, videoByteLimit: Int64) async throws -> RemoteMediaFile {
         if delay > .zero { try await Task.sleep(for: delay) }
         let name = url.lastPathComponent
         if name.lowercased().contains("missing") {
-            throw RemoteMediaError(message: "HTTP 404")
+            throw RemoteMediaHTTPError(status: 404)
         }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let isVideo = name.lowercased().contains("video") || MarkdownMedia.hasVideoExtension(url.absoluteString)
         let width = query.first { $0.name == "w" }?.value.flatMap(Int.init) ?? (isVideo ? 640 : 1200)
         let height = query.first { $0.name == "h" }?.value.flatMap(Int.init) ?? (isVideo ? 360 : 800)
         let size = (width: max(16, min(width, 4000)), height: max(16, min(height, 4000)))
+        if isVideo, name.lowercased().contains("large"), Self.largeVideoBytes > videoByteLimit {
+            throw RemoteMediaTooLarge(bytes: Self.largeVideoBytes, isVideo: true)
+        }
 
         if let cached = RemoteMediaDiskCache.cachedFile(for: url, in: directory) {
             return RemoteMediaFile(file: cached, mimeType: isVideo ? "video/mp4" : "image/png")
