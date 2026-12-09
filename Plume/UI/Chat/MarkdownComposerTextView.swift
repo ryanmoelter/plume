@@ -154,7 +154,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         // SwiftUI runs this on every update pass, and both the styling and
         // the height measurement are full passes over the text.
         if textView.string != text || context.coordinator.fontSize != fontSize || commandsChanged || modeChanged || accentChanged || referencesChanged || mentionChanged {
-            context.coordinator.apply(text: text, fontSize: fontSize, to: textView)
+            context.coordinator.apply(text: text, fontSize: fontSize, to: textView, caret: pendingCaretLocation.wrappedValue)
             view.invalidateContentHeight()
         }
         view.setVerticalInset(verticalInset)
@@ -253,18 +253,22 @@ struct MarkdownComposerTextView: NSViewRepresentable {
 
         /// Styles for a change from outside a keystroke. A new text, font size,
         /// body font or accent restyles every line; any other change restyles
-        /// only the lines it touches.
-        func apply(text: String, fontSize: CGFloat, to textView: NSTextView) {
+        /// only the lines it touches. `caret` replaces the selection, and the
+        /// styling reads it: a chip the caret is in stays plain text.
+        func apply(text: String, fontSize: CGFloat, to textView: NSTextView, caret: Int? = nil) {
             let bodyFont = isCommandMode
                 ? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
                 : NSFont.composerBody(ofSize: fontSize)
             let isWholeText = textView.string != text || self.fontSize != fontSize
                 || (textView as? ComposerNSTextView)?.bodyFont != bodyFont
             self.fontSize = fontSize
-            let selectedRanges = textView.selectedRanges
+            var selectedRanges = textView.selectedRanges
             if textView.string != text {
                 textView.string = text
                 undoManager.removeAllActions()
+            }
+            if let caret {
+                selectedRanges = [NSValue(range: NSRange(location: min(caret, (text as NSString).length), length: 0))]
             }
             // Setting the font resets every character's font, so it happens
             // only when everything is restyled anyway.
