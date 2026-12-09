@@ -135,7 +135,7 @@ nonisolated enum ReferenceChipText {
 
 nonisolated extension MarkdownBlock {
     /// The block with `transform` applied to each run of inline markdown it
-    /// holds. Code blocks and rules have none.
+    /// holds. Code blocks, rules and media have none.
     nonisolated func mappingInline(_ transform: (String) -> String) -> MarkdownBlock {
         switch self {
         case let .heading(level, text): .heading(level: level, text: transform(text))
@@ -149,7 +149,9 @@ nonisolated extension MarkdownBlock {
             })
         case let .table(header, alignments, rows):
             .table(header: header.map(transform), alignments: alignments, rows: rows.map { $0.map(transform) })
-        case .codeBlock, .rule: self
+        case let .details(summary, blocks, isOpen):
+            .details(summary: transform(summary), blocks: blocks.map { $0.mappingInline(transform) }, isOpen: isOpen)
+        case .codeBlock, .rule, .media: self
         }
     }
 }

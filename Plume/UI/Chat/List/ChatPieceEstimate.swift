@@ -8,15 +8,7 @@ enum ChatPieceEstimate {
     static func height(of piece: ChatPiece, width: CGFloat) -> CGFloat {
         let base: CGFloat = switch piece.content {
         case let .markdown(block, _):
-            switch block {
-            case let .paragraph(text): prose(text, width: width)
-            case .heading: 32
-            case let .list(items): CGFloat(items.count) * 24
-            case let .codeBlock(_, code): lines(in: code) * 17 + 56
-            case let .quote(text, _): prose(text, width: width)
-            case let .table(_, _, rows): CGFloat(rows.count + 1) * 26
-            case .rule: 20
-            }
+            height(of: block, width: width)
         case let .codeSegment(segment):
             lines(in: segment.code) * 17 + 56
         case let .listSegment(segment):
@@ -32,6 +24,22 @@ enum ChatPieceEstimate {
         }
         let clipped = piece.collapsedTail?.lineLimit.map { min(base, CGFloat($0) * 22) } ?? base
         return max(1, clipped) + (piece.wash == .none ? 0 : 20)
+    }
+
+    private static func height(of block: MarkdownBlock, width: CGFloat) -> CGFloat {
+        switch block {
+        case let .paragraph(text): prose(text, width: width)
+        case .heading: 32
+        case let .list(items): CGFloat(items.count) * 24
+        case let .codeBlock(_, code): lines(in: code) * 17 + 56
+        case let .quote(text, _): prose(text, width: width)
+        case let .table(_, _, rows): CGFloat(rows.count + 1) * 26
+        case .rule: 20
+        case let .media(items):
+            items.map { min($0.height ?? 240, MarkdownMedia.defaultMaxHeight) + 8 }.reduce(0, +)
+        case let .details(_, blocks, isOpen):
+            32 + (isOpen ? blocks.map { height(of: $0, width: width) + 12 }.reduce(0, +) : 0)
+        }
     }
 
     private static func prose(_ text: String, width: CGFloat) -> CGFloat {

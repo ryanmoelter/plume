@@ -473,6 +473,13 @@ enum AccessibilityID {
 
     static let mermaidExpandButton = "mermaid-expand-button"
     static let mermaidFullScreenClose = "mermaid-full-screen-close"
+    /// A `<details>` section's disclosure, labeled with its summary. Value
+    /// `expanded` or `collapsed`.
+    static let markdownDetailsToggle = "markdown-details-toggle"
+    /// An image or video, labeled with its alt text or the URL's last path
+    /// component. Value `loading`, `loaded`, `failed` or `video`.
+    static let markdownMedia = "markdown-media"
+    static let markdownMediaOpenInBrowser = "markdown-media-open-in-browser"
 
     // MARK: Tool calls
 
