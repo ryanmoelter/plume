@@ -60,14 +60,14 @@ nonisolated struct FakeRemoteMediaFetcher: RemoteMediaFetching {
             let movie = temporary.appendingPathExtension("mp4")
             try await Self.writeVideo(to: movie, width: size.width, height: size.height, seed: name)
             let file = try RemoteMediaDiskCache.store(movie, for: url, fileExtension: "mp4", in: directory)
-            return RemoteMediaFile(file: file, mimeType: "video/mp4")
+            return RemoteMediaFile(file: file, mimeType: "video/mp4", isNew: true)
         }
         guard let png = Self.png(width: size.width, height: size.height, label: name) else {
             throw RemoteMediaError(message: "could not draw a fake image")
         }
         try png.write(to: temporary)
         let file = try RemoteMediaDiskCache.store(temporary, for: url, fileExtension: "png", in: directory)
-        return RemoteMediaFile(file: file, mimeType: "image/png")
+        return RemoteMediaFile(file: file, mimeType: "image/png", isNew: true)
     }
 
     /// A hue fixed by the label, so every run draws the same picture.

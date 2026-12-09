@@ -22,6 +22,8 @@ nonisolated struct RemoteMediaFile: Sendable {
     /// The response's content type, or nil for a cached file, whose extension
     /// says the same thing.
     var mimeType: String?
+    /// Whether this fetch wrote the file, rather than finding it cached.
+    var isNew = false
 }
 
 nonisolated struct RemoteMediaError: Error {
@@ -425,6 +427,45 @@ nonisolated enum RemoteMediaDiskCache {
     }
 }
 
+/// Runs disk cache eviction one scan at a time. A request while a scan runs
+/// queues a single rerun, with the newest protected set, however many
+/// requests arrive.
+nonisolated final class RemoteMediaEviction: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = false
+    private var pending: Set<String>?
+    private let scan: @Sendable (Set<String>) -> Void
+
+    init(scan: @escaping @Sendable (Set<String>) -> Void = { RemoteMediaDiskCache.evict(protected: $0) }) {
+        self.scan = scan
+    }
+
+    var isIdle: Bool { lock.withLock { !running } }
+
+    func request(protected: Set<String>) {
+        let starts = lock.withLock {
+            if running {
+                pending = protected
+                return false
+            }
+            running = true
+            return true
+        }
+        guard starts else { return }
+        Task.detached(priority: .background) { [self] in
+            var next: Set<String>? = protected
+            while let current = next {
+                scan(current)
+                next = lock.withLock {
+                    defer { pending = nil }
+                    if pending == nil { running = false }
+                    return pending
+                }
+            }
+        }
+    }
+}
+
 /// Fetches over `URLSession`, sending the GitHub token only where
 /// `RemoteMediaPolicy` allows, checking every redirect, and aborting a
 /// download past its cap.
@@ -479,7 +520,7 @@ nonisolated final class URLSessionMediaFetcher: RemoteMediaFetching {
             throw RemoteMediaError(message: "unsupported media type \(response.mimeType ?? "unknown")")
         }
         let file = try RemoteMediaDiskCache.store(temporary, for: url, fileExtension: fileExtension, in: directory)
-        return RemoteMediaFile(file: file, mimeType: response.mimeType)
+        return RemoteMediaFile(file: file, mimeType: response.mimeType, isNew: true)
     }
 }
 
@@ -644,6 +685,8 @@ enum RemoteMediaStore {
         let entry: Entry
         /// Decoded bytes, for the memory cache's cost.
         let cost: Int
+        /// Whether resolving it wrote a new file to the disk cache.
+        var wroteFile = false
     }
 
     /// A failure is retried once it is this old, so a remount after a
@@ -670,7 +713,25 @@ enum RemoteMediaStore {
         cache.totalCostLimit = memoryCostLimit
         return cache
     }()
-    private static var inFlight: [String: Task<Resolved, Never>] = [:]
+    /// A download shared by every view loading the same media. It is
+    /// cancelled once no view waits on it, and a cancelled one resolves to
+    /// nil, so it never caches a failure.
+    private final class Flight {
+        let task: Task<Resolved?, Never>
+        var waiters = 0
+        var completed = false
+
+        init(task: Task<Resolved?, Never>) {
+            self.task = task
+        }
+    }
+
+    private final class Waiter {
+        var released = false
+    }
+
+    private static var inFlight: [String: Flight] = [:]
+    private static let eviction = RemoteMediaEviction()
     /// The cache folders of entries loaded this session, which eviction
     /// leaves alone, and when each was last touched on disk.
     private static var liveFiles: [String: Date] = [:]
@@ -709,18 +770,57 @@ enum RemoteMediaStore {
         if let cached = cached(media) {
             if case .largeVideo = cached, allowsLargeVideo {} else { return cached }
         }
-        let key = media.source + (allowsLargeVideo ? "#large" : "")
-        if let running = inFlight[key] { return await running.value.entry }
-        let fetcher = fetcher
-        let limit = allowsLargeVideo ? RemoteMediaLimits.videoBytes : RemoteMediaLimits.automaticVideoBytes
-        let task = Task.detached(priority: .userInitiated) {
-            await resolve(media, fetcher: fetcher, allowsLocalFiles: trust == .local, videoByteLimit: limit)
+        let key = flightKey(media.source, allowsLargeVideo: allowsLargeVideo)
+        let flight: Flight
+        if let running = inFlight[key] {
+            flight = running
+        } else {
+            let fetcher = fetcher
+            let limit = allowsLargeVideo ? RemoteMediaLimits.videoBytes : RemoteMediaLimits.automaticVideoBytes
+            flight = Flight(task: Task.detached(priority: .userInitiated) {
+                let resolved = await resolve(media, fetcher: fetcher, allowsLocalFiles: trust == .local, videoByteLimit: limit)
+                return Task.isCancelled ? nil : resolved
+            })
+            inFlight[key] = flight
         }
-        inFlight[key] = task
-        let resolved = await task.value
-        inFlight[key] = nil
+        flight.waiters += 1
+        let waiter = Waiter()
+        let resolved = await withTaskCancellationHandler {
+            await flight.task.value
+        } onCancel: {
+            Task { @MainActor in release(waiter, from: flight, key: key) }
+        }
+        complete(flight, with: resolved, key: key, media: media)
+        release(waiter, from: flight, key: key)
+        return resolved?.entry ?? .failed
+    }
+
+    /// How many loads wait on the download for `source`.
+    static func waiters(for source: String, allowsLargeVideo: Bool = false) -> Int {
+        inFlight[flightKey(source, allowsLargeVideo: allowsLargeVideo)]?.waiters ?? 0
+    }
+
+    private static func flightKey(_ source: String, allowsLargeVideo: Bool) -> String {
+        source + (allowsLargeVideo ? "#large" : "")
+    }
+
+    /// Every waiter calls this with the same result; only the first keeps it.
+    private static func complete(_ flight: Flight, with resolved: Resolved?, key: String, media: MarkdownMedia) {
+        if inFlight[key] === flight { inFlight[key] = nil }
+        guard !flight.completed else { return }
+        flight.completed = true
+        guard let resolved else { return }
         remember(resolved, for: media)
-        return resolved.entry
+        if resolved.wroteFile { eviction.request(protected: protectedFolders) }
+    }
+
+    private static func release(_ waiter: Waiter, from flight: Flight, key: String) {
+        guard !waiter.released else { return }
+        waiter.released = true
+        flight.waiters -= 1
+        guard flight.waiters == 0, !flight.completed else { return }
+        flight.task.cancel()
+        if inFlight[key] === flight { inFlight[key] = nil }
     }
 
     /// What an earlier load left in memory or on disk, decoded without
@@ -741,11 +841,7 @@ enum RemoteMediaStore {
 
     private static func remember(_ resolved: Resolved, for media: MarkdownMedia) {
         cache.setObject(Box(entry: resolved.entry, stored: Date()), forKey: media.source as NSString, cost: resolved.cost)
-        guard let file = resolved.entry.file else { return }
-        guard file.path.hasPrefix(cacheDirectoryPath) else { return }
-        recordUse(file, now: Date())
-        let protected = protectedFolders
-        Task.detached(priority: .background) { RemoteMediaDiskCache.evict(protected: protected) }
+        if let file = resolved.entry.file { recordUse(file, now: Date()) }
     }
 
     static func reset() {
@@ -775,7 +871,9 @@ enum RemoteMediaStore {
         case let .remote(url):
             do {
                 let fetched = try await fetcher.fetch(url, videoByteLimit: videoByteLimit)
-                return await resolveFile(fetched.file, mimeType: fetched.mimeType)
+                var resolved = await resolveFile(fetched.file, mimeType: fetched.mimeType)
+                resolved.wroteFile = fetched.isNew
+                return resolved
             } catch let tooLarge as RemoteMediaTooLarge where tooLarge.isVideo && videoByteLimit < RemoteMediaLimits.videoBytes {
                 return Resolved(entry: .largeVideo(bytes: tooLarge.bytes), cost: 1)
             } catch {
