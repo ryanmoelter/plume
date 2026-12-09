@@ -245,17 +245,40 @@ struct OptimisticFirstMessageTracking: ViewModifier {
 /// the two are never concatenated without that check. A transcript that has
 /// not caught up yet renders its own messages plus the pending ones; the moment
 /// a line lands, its pending copy is gone and only the transcript's is left.
+/// The first message follows the transcript, and each sent row its anchor
+/// (`OptimisticSentMessage.anchorID`).
 nonisolated enum OptimisticChatReconciler {
     static func messages(
         transcript: [ChatMessage],
         pending: OptimisticFirstMessage?,
         sent: [OptimisticSentMessage] = []
     ) -> [ChatMessage] {
-        var shown = transcript
+        var first: [ChatMessage] = []
         if let pending, !pending.isSettled(by: transcript) {
-            shown += [pending.message] + (pending.noticeMessage.map { [$0] } ?? [])
+            first = [pending.message] + (pending.noticeMessage.map { [$0] } ?? [])
         }
-        return shown + OptimisticSentMessage.unsettled(sent, in: transcript).map(\.message)
+        let unsettled = OptimisticSentMessage.unsettled(sent, in: transcript)
+        guard !unsettled.isEmpty else { return transcript + first }
+        let positions = OptimisticSentMessage.transcriptPositions(transcript)
+        var anchored: [Int: [ChatMessage]] = [:]
+        var trailing: [ChatMessage] = []
+        for message in unsettled {
+            if let position = message.anchorPosition(in: positions) {
+                anchored[position, default: []].append(message.message)
+            } else {
+                trailing.append(message.message)
+            }
+        }
+        var shown: [ChatMessage] = []
+        shown.reserveCapacity(transcript.count + first.count + unsettled.count)
+        for (position, message) in transcript.enumerated() {
+            shown.append(message)
+            // The first message was sent before anything anchored here.
+            if position == transcript.count - 1 { shown += first }
+            shown += anchored[position] ?? []
+        }
+        if transcript.isEmpty { shown += first }
+        return shown + trailing
     }
 
     /// Whether the pending message has been absorbed and can be released.

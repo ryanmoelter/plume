@@ -765,7 +765,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func recordSent(_ turn: OutgoingTurn, uuid: String) {
         guard turn.userBlocks != nil else { return }
         guard let sent = OptimisticSentMessage.recording(
-            turn.display, tabID: tabID, transcript: transcriptMessages, transcriptID: uuid
+            turn.display, tabID: tabID, transcript: transcriptMessages, transcriptID: uuid,
+            liveMessageID: streamingMessageID
         ) else { return }
         sentMessages.append(sent)
     }

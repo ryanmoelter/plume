@@ -1,7 +1,11 @@
 import Foundation
 
 /// A message a session has written to its CLI that the transcript does not
-/// carry yet, drawn at the end of the conversation until it does.
+/// carry yet, drawn where it was sent until it does.
+///
+/// The row sits after the last transcript row that existed when it was
+/// sent, or that is the copy of a message sent before it, so rows written
+/// later land below it. A reply still streaming at send time sits above it.
 ///
 /// The session records one at the moment the line leaves for the CLI, never
 /// while it waits in Plume's queue, where it shows as a chip instead. A
@@ -27,6 +31,12 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
     /// can never be its copy. A text match alone would let an earlier "yes"
     /// settle a second one.
     var earlierRowIDs: Set<String>
+    /// The transcript row the message was sent after. Nil for a transcript
+    /// that was empty, which leaves the row at the end.
+    var anchorID: String?
+    /// The reply streaming when the message was sent, which the transcript
+    /// did not hold yet.
+    var liveAnchorID: String?
 
     init(
         blocks: [UserContentBlock],
@@ -34,6 +44,8 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
         turnID: String? = nil,
         steersTurn: Bool = false,
         earlierRowIDs: Set<String> = [],
+        anchorID: String? = nil,
+        liveAnchorID: String? = nil,
         sentAt: Date = Date(),
         id: String = OptimisticRow.idPrefix + "sent." + UUID().uuidString
     ) {
@@ -45,6 +57,8 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
         self.turnID = turnID
         self.steersTurn = steersTurn
         self.earlierRowIDs = earlierRowIDs
+        self.anchorID = anchorID
+        self.liveAnchorID = liveAnchorID
     }
 
     var message: ChatMessage {
@@ -53,8 +67,16 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
             role: .user,
             blocks: OptimisticRow.blocks(text: text, images: images),
             timestamp: sentAt,
-            sentID: transcriptID
+            sentID: transcriptID,
+            followsMessageID: liveAnchorID ?? anchorID
         )
+    }
+
+    /// Where the row goes in a transcript whose ids map to these positions.
+    /// Nil appends it at the end: the transcript was empty, or no longer
+    /// holds the anchor.
+    func anchorPosition(in positions: [String: Int]) -> Int? {
+        liveAnchorID.flatMap { positions[$0] } ?? anchorID.flatMap { positions[$0] }
     }
 
     /// Whether the transport named `row` as this message's copy.
@@ -96,26 +118,46 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
     /// takes a row another message was sent under; the rest go by text to
     /// the earliest message they fit, so a repeated message waits for its
     /// own row. The rows this settled join every remaining message's
-    /// `earlierRowIDs`, so they stay spoken for once their messages are gone.
+    /// `earlierRowIDs`, so they stay spoken for once their messages are gone,
+    /// and a remaining message anchors on the latest of them sent before it.
     static func unsettled(_ sent: [Self], in transcript: [ChatMessage]) -> [Self] {
         guard !sent.isEmpty else { return [] }
         let userRows = transcript.filter { $0.role == .user }
         let sent = sent.map { $0.excludingTurnOpener(in: userRows) }
         var claimed: Set<String> = []
-        var settled: Set<String> = []
+        var settledBy: [String: String] = [:]
         for match in [isNamed, isCarried] as [(Self) -> (ChatMessage) -> Bool] {
-            for message in sent where !settled.contains(message.id) {
+            for message in sent where settledBy[message.id] == nil {
                 guard let row = userRows.first(where: { !claimed.contains($0.id) && match(message)($0) }) else { continue }
                 claimed.insert(row.id)
-                settled.insert(message.id)
+                settledBy[message.id] = row.id
             }
         }
+        guard !settledBy.isEmpty else { return sent }
+        let positions = transcriptPositions(transcript)
+        var latestCopy: (position: Int, id: String)?
         return sent.compactMap { message in
-            guard !settled.contains(message.id) else { return nil }
+            if let rowID = settledBy[message.id] {
+                if let position = positions[rowID], position > latestCopy?.position ?? -1 {
+                    latestCopy = (position, rowID)
+                }
+                return nil
+            }
             var message = message
             message.earlierRowIDs.formUnion(claimed)
+            let position = message.anchorPosition(in: positions)
+            // An anchor the transcript no longer holds already appends.
+            if let latestCopy, position.map({ $0 < latestCopy.position }) ?? (message.anchorID == nil) {
+                message.anchorID = latestCopy.id
+                message.liveAnchorID = nil
+            }
             return message
         }
+    }
+
+    /// Each message's position by id. A repeated id takes its last.
+    static func transcriptPositions(_ transcript: [ChatMessage]) -> [String: Int] {
+        Dictionary(transcript.enumerated().map { ($1.id, $0) }) { _, last in last }
     }
 }
 
@@ -130,6 +172,7 @@ extension OptimisticSentMessage {
         transcriptID: String? = nil,
         turnID: String? = nil,
         steersTurn: Bool = false,
+        liveMessageID: String? = nil,
         firstMessages: PendingFirstMessageStore = .shared
     ) -> Self? {
         guard blocks.hasContent else { return nil }
@@ -143,7 +186,9 @@ extension OptimisticSentMessage {
             transcriptID: transcriptID,
             turnID: turnID,
             steersTurn: steersTurn,
-            earlierRowIDs: Set(transcript.lazy.filter { $0.role == .user }.map(\.id))
+            earlierRowIDs: Set(transcript.lazy.filter { $0.role == .user }.map(\.id)),
+            anchorID: transcript.last?.id,
+            liveAnchorID: liveMessageID.flatMap { id in transcript.contains { $0.id == id } ? nil : id }
         )
     }
 }

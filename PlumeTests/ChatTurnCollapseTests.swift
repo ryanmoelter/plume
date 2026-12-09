@@ -230,6 +230,41 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.plan(for: fresh, status: .working, policy: .init()).toggle(before: "a4")?.isExpanded == false)
     }
 
+    /// Codex items carry no timestamps, and later ones land below an
+    /// anchored steer row, so the row keeps the boundary however much is
+    /// written after it.
+    @Test func anAnchoredSteerRowKeepsItsBoundary() {
+        var steer = message("plume.optimistic.sent.x", .user, [.markdown("Also this")], at: 40)
+        steer.followsMessageID = "c2"
+        let messages = [
+            message("c1", .user, [.markdown("Fix the build")]),
+            message("c2", .assistant, [toolCall("t1")]),
+            steer,
+            message("c3", .assistant, [toolCall("t2")]),
+            message("c4", .assistant, [.markdown("Done.")])
+        ]
+
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+
+        #expect(plan.member("c3")?.turnKey == steer.id)
+        #expect(plan.member("c4")?.turnKey == steer.id)
+        #expect(plan.member("c2")?.turnKey == "c1")
+        #expect(ChatTurnCollapse.turnKey(containing: steer.id, in: messages) == nil)
+    }
+
+    /// Without the anchor exception, a newer reply would demote the row to
+    /// a line inside the newest turn.
+    @Test func anAnchoredRowOpensATurnPastANewerReply() {
+        var sentRow = message("plume.optimistic.sent.x", .user, [.markdown("Next")], at: 100)
+        sentRow.followsMessageID = "a3"
+        let messages = Array(conversation.prefix(4)) + [sentRow, message("a5", .assistant, [toolCall("t5"), .markdown("On it.")], at: 150)]
+
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+
+        #expect(plan.toggle(before: "a1")?.isExpanded == false)
+        #expect(plan.member("a5")?.turnKey == sentRow.id)
+    }
+
     @Test func aTurnParkedOnAQuestionStaysOpen() {
         let plan = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .questionAsked, policy: .init())
         #expect(plan.toggles.isEmpty)

@@ -422,13 +422,32 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     private func pinSentPrompt() {
         let ids = messages.map(\.id)
         defer { previousMessageIDs = ids }
-        guard !previousMessageIDs.isEmpty,
-              ids.count > previousMessageIDs.count,
-              ids.starts(with: previousMessageIDs) else { return }
-        let appendedIDs = Set(ids[previousMessageIDs.count...])
-        guard let entry = outline.entries.last(where: { $0.kind.isSentByUser && appendedIDs.contains($0.messageID) })
+        let appendedIDs = ChatSendPin.candidateIDs(previous: previousMessageIDs, current: ids)
+        guard !appendedIDs.isEmpty,
+              let entry = outline.entries.last(where: { $0.kind.isSentByUser && appendedIDs.contains($0.messageID) })
         else { return }
         commands.pin(pieceID: entry.id)
+    }
+}
+
+/// Which messages a rebuild added that the send-to-top pin may go to.
+///
+/// By identity rather than position, since a sent row sits where it was
+/// sent, so transcript rows can land above it in the same rebuild. Empty
+/// on a first build and on a transcript that did not just grow, such as
+/// a resume. A transcript row taking over from an optimistic row is that
+/// row arriving, not a new send, so while one departs only new optimistic
+/// rows count.
+nonisolated enum ChatSendPin {
+    static func candidateIDs(previous: [String], current: [String]) -> Set<String> {
+        guard !previous.isEmpty else { return [] }
+        let isTranscriptRow = { (id: String) in !OptimisticRow.isOptimistic(messageID: id) }
+        guard current.filter(isTranscriptRow).starts(with: previous.filter(isTranscriptRow)) else { return [] }
+        let previousIDs = Set(previous)
+        let added = Set(current).subtracting(previousIDs)
+        let currentIDs = Set(current)
+        let departed = previous.contains { OptimisticRow.isOptimistic(messageID: $0) && !currentIDs.contains($0) }
+        return departed ? added.filter { OptimisticRow.isOptimistic(messageID: $0) } : added
     }
 }
 

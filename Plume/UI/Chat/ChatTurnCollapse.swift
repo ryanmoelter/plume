@@ -166,16 +166,18 @@ enum ChatTurnCollapse {
     }
 
     /// Whether a message opens a turn: one the user sent, except an
-    /// optimistic row the transcript already holds a reply newer than. The
-    /// CLI has taken that one in, under a row its text does not match or
-    /// under none, so the work after it does not wait on it, and it joins
-    /// the newest turn as a line under the user's role until its session
-    /// retires it.
+    /// optimistic row with no anchor that the transcript already holds a
+    /// reply newer than. That row sits after the whole transcript, so the
+    /// CLI has taken it in, under a row its text does not match or under
+    /// none, and it joins the newest turn as a line under the user's role
+    /// until its session retires it. An anchored row sits where it was sent,
+    /// so newer work lands below it and it opens a turn until it is replaced
+    /// or retired.
     static func turnOpeners(in messages: [ChatMessage]) -> (ChatMessage) -> Bool {
         let repliedAt = messages.reversed().first { $0.role == .assistant && $0.timestamp != nil }?.timestamp
         return { message in
             guard message.isSentByUser else { return false }
-            guard let repliedAt, let sentAt = message.timestamp,
+            guard message.followsMessageID == nil, let repliedAt, let sentAt = message.timestamp,
                   OptimisticRow.isOptimistic(messageID: message.id) else { return true }
             return sentAt >= repliedAt
         }

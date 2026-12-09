@@ -21,6 +21,9 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     /// The uuid the host sent this line under, where the transcript wrote it
     /// under a uuid of its own: a message that joined a running turn.
     var sentID: String?
+    /// Set only on an optimistic sent row: the message it was sent after,
+    /// which it stays below. `OptimisticSentMessage` has the rule.
+    var followsMessageID: String?
 }
 
 nonisolated extension ChatMessage {

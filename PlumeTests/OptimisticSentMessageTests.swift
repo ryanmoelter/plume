@@ -20,8 +20,14 @@ struct OptimisticSentMessageTests {
         ChatMessage(id: id, role: .assistant, blocks: [.markdown(text)], timestamp: nil)
     }
 
-    private func sent(_ text: String, uuid: String? = nil, turn: String? = nil, earlier: Set<String> = []) -> OptimisticSentMessage {
-        OptimisticSentMessage(blocks: [.text(text)], transcriptID: uuid, turnID: turn, earlierRowIDs: earlier)
+    private func sent(
+        _ text: String, uuid: String? = nil, turn: String? = nil, earlier: Set<String> = [],
+        after anchor: String? = nil, live: String? = nil
+    ) -> OptimisticSentMessage {
+        OptimisticSentMessage(
+            blocks: [.text(text)], transcriptID: uuid, turnID: turn, earlierRowIDs: earlier,
+            anchorID: anchor, liveAnchorID: live
+        )
     }
 
     // MARK: - Reconciliation
@@ -172,6 +178,131 @@ struct OptimisticSentMessageTests {
             [.text("something else")], tabID: tabID, transcript: [user("u1", "old")], firstMessages: store
         )
         #expect(other?.earlierRowIDs == ["u1"])
+    }
+
+    // MARK: - Where a row sits
+
+    @Test func aSentRowStaysAfterTheRowItWasSentAfter() throws {
+        let message = try #require(OptimisticSentMessage.recording(
+            [.text("also this")], tabID: UUID(), transcript: [user("u1", "go"), assistant("a1", "working")],
+            firstMessages: PendingFirstMessageStore()
+        ))
+        #expect(message.anchorID == "a1")
+        let transcript = [user("u1", "go"), assistant("a1", "working"), assistant("a2", "more"), assistant("a3", "done")]
+
+        let rendered = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [message])
+
+        #expect(rendered.map(\.id) == ["u1", "a1", message.id, "a2", "a3"])
+        #expect(rendered[2].followsMessageID == "a1")
+    }
+
+    @Test func aRowWithNoAnchorOrAMissingOneAppends() {
+        let unanchored = sent("first")
+        let lost = sent("second", after: "gone")
+        let transcript = [user("u1", "go"), assistant("a1", "done")]
+
+        let rendered = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [unanchored, lost])
+
+        #expect(rendered.map(\.id) == ["u1", "a1", unanchored.id, lost.id])
+    }
+
+    @Test func rowsOnOneAnchorKeepTheOrderTheyWereSentIn() {
+        let first = sent("one", after: "a1")
+        let second = sent("two", after: "a1")
+        let transcript = [user("u1", "go"), assistant("a1", "working"), assistant("a2", "done")]
+
+        let rendered = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [first, second])
+
+        #expect(rendered.map(\.id) == ["u1", "a1", first.id, second.id, "a2"])
+    }
+
+    /// B was sent after A, so it goes below A's copy once that lands, even
+    /// though both were sent after a1.
+    @Test func aRowMovesBelowTheCopyOfAMessageSentBeforeIt() throws {
+        let a = sent("one", uuid: "s1", after: "a1")
+        let b = sent("two", uuid: "s2", after: "a1")
+        let transcript = [user("u1", "go"), assistant("a1", "working"), user("s1", "one"), assistant("a2", "more")]
+
+        let rendered = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [a, b])
+        let remaining = try #require(OptimisticSentMessage.unsettled([a, b], in: transcript).first)
+
+        #expect(rendered.map(\.id) == ["u1", "a1", "s1", b.id, "a2"])
+        #expect(remaining.anchorID == "s1")
+    }
+
+    @Test func aRowAnchoredPastTheEarlierCopyStaysPut() throws {
+        let a = sent("one", uuid: "s1", after: "a1")
+        let b = sent("two", uuid: "s2", after: "a2")
+        let transcript = [user("u1", "go"), user("s1", "one"), assistant("a1", "working"), assistant("a2", "more"), assistant("a3", "done")]
+
+        let remaining = try #require(OptimisticSentMessage.unsettled([a, b], in: transcript).first)
+
+        #expect(remaining.anchorID == "a2")
+    }
+
+    /// The reply streaming at send time is written after the row's anchor,
+    /// so the row follows it once it lands.
+    @Test func aRowFollowsTheReplyThatWasStreamingWhenItWasSent() throws {
+        let transcript = [user("u1", "go"), assistant("a1", "working")]
+        let message = try #require(OptimisticSentMessage.recording(
+            [.text("also this")], tabID: UUID(), transcript: transcript, liveMessageID: "a2",
+            firstMessages: PendingFirstMessageStore()
+        ))
+        #expect(message.anchorID == "a1")
+        #expect(message.liveAnchorID == "a2")
+        #expect(message.message.followsMessageID == "a2")
+
+        let before = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [message])
+        #expect(before.map(\.id) == ["u1", "a1", message.id])
+        let landed = transcript + [assistant("a2", "Done."), assistant("a3", "more")]
+        let after = OptimisticChatReconciler.messages(transcript: landed, pending: nil, sent: [message])
+        #expect(after.map(\.id) == ["u1", "a1", "a2", message.id, "a3"])
+
+        let alreadyRead = OptimisticSentMessage.recording(
+            [.text("also this")], tabID: UUID(), transcript: landed, liveMessageID: "a2",
+            firstMessages: PendingFirstMessageStore()
+        )
+        #expect(alreadyRead?.liveAnchorID == nil)
+    }
+
+    @Test func thePendingFirstMessageStaysAboveARowAnchoredOnTheLastRow() {
+        let message = sent("second", after: "a1")
+        let pending = OptimisticFirstMessage(text: "first")
+        let transcript = [user("u1", "forked"), assistant("a1", "history")]
+
+        let rendered = OptimisticChatReconciler.messages(transcript: transcript, pending: pending, sent: [message])
+
+        #expect(rendered.map(\.id) == ["u1", "a1", OptimisticFirstMessage.messageID, message.id])
+    }
+
+    // MARK: - The send-to-top pin
+
+    @Test func aSendIsFoundWhenTranscriptRowsLandAboveItInTheSameRebuild() {
+        let earlier = sent("one", after: "a1", live: "a2")
+        let later = sent("two", after: "a1", live: "a2")
+        let previous = OptimisticChatReconciler.messages(transcript: [user("u1", "go"), assistant("a1", "x")], pending: nil, sent: [earlier])
+        let current = OptimisticChatReconciler.messages(
+            transcript: [user("u1", "go"), assistant("a1", "x"), assistant("a2", "y")], pending: nil, sent: [earlier, later]
+        )
+        #expect(current.map(\.id) == ["u1", "a1", "a2", earlier.id, later.id])
+        #expect(!current.map(\.id).starts(with: previous.map(\.id)))
+
+        let candidates = ChatSendPin.candidateIDs(previous: previous.map(\.id), current: current.map(\.id))
+
+        #expect(candidates == ["a2", later.id])
+    }
+
+    @Test func theCopyReplacingASentRowIsNoNewSend() {
+        let message = sent("next", uuid: "u2")
+        #expect(ChatSendPin.candidateIDs(previous: ["u1", message.id], current: ["u1", "u2"]).isEmpty)
+        let another = sent("again")
+        #expect(ChatSendPin.candidateIDs(previous: ["u1", message.id], current: ["u1", "u2", another.id]) == [another.id])
+    }
+
+    @Test func aFirstBuildOrAReplacedTranscriptPinsNothing() {
+        #expect(ChatSendPin.candidateIDs(previous: [], current: ["u1", "a1"]).isEmpty)
+        #expect(ChatSendPin.candidateIDs(previous: ["u1", "a1"], current: ["v1", "b1", "v2"]).isEmpty)
+        #expect(ChatSendPin.candidateIDs(previous: ["u1", "a1"], current: ["u1", "a1", "u2"]) == ["u2"])
     }
 
     // MARK: - The list
