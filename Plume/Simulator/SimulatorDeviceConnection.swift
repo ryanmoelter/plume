@@ -58,6 +58,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             return stream
         }
         let display = SimulatorDisplayConnection(device: device)
+        let buffers = PixelBufferCache()
         let ended = OSAllocatedUnfairLock(initialState: false)
         let end: @Sendable (any Error) -> Void = { continuation.finish(throwing: $0) }
         let streamID = UUID()
@@ -71,7 +72,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             do {
                 try display.start(
                     onFrame: { frame in
-                        if let deviceFrame = Self.deviceFrame(frame) { continuation.yield(deviceFrame) }
+                        if let deviceFrame = Self.deviceFrame(frame, cache: buffers) { continuation.yield(deviceFrame) }
                     },
                     onEnded: end
                 )
@@ -94,12 +95,27 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
         lock.withLock { if endStream?.id == id { endStream = nil } }
     }
 
-    /// The frame is the simulator's live framebuffer, which the guest keeps drawing into.
-    static func deviceFrame(_ frame: SimulatorFrame) -> DeviceFrame? {
-        var buffer: Unmanaged<CVPixelBuffer>?
-        guard CVPixelBufferCreateWithIOSurface(nil, frame.surface, nil, &buffer) == kCVReturnSuccess,
-              let owner = buffer?.takeRetainedValue()
-        else { return nil }
+    /// Wraps one IOSurface, reused while the display keeps handing back the same one. Touched only
+    /// from the display queue, which delivers frames one at a time.
+    private final class PixelBufferCache: @unchecked Sendable {
+        var surface: IOSurfaceRef?
+        var buffer: CVPixelBuffer?
+
+        func buffer(for surface: IOSurfaceRef) -> CVPixelBuffer? {
+            if let buffer, self.surface === surface { return buffer }
+            var created: Unmanaged<CVPixelBuffer>?
+            guard CVPixelBufferCreateWithIOSurface(nil, surface, nil, &created) == kCVReturnSuccess,
+                  let buffer = created?.takeRetainedValue()
+            else { return nil }
+            (self.surface, self.buffer) = (surface, buffer)
+            return buffer
+        }
+    }
+
+    /// The frame is the simulator's live framebuffer, which the guest keeps drawing into, so every
+    /// frame is yielded even when its surface is the last one.
+    private static func deviceFrame(_ frame: SimulatorFrame, cache: PixelBufferCache) -> DeviceFrame? {
+        guard let owner = cache.buffer(for: frame.surface) else { return nil }
         return DeviceFrame(
             contents: .surface(frame.surface, owner: owner),
             pixelSize: frame.pixelSize,
