@@ -294,7 +294,15 @@ nonisolated final class WorktreeContext: WTContext {
         if let registryCache { return registryCache }
         var registry: [String: [String]] = [:]
         for entry in git.worktreeEntries() where !entry.isBare {
-            let name = entry.path == root ? mainName : (entry.path as NSString).lastPathComponent
+            let name: String
+            if entry.path == root {
+                name = mainName
+            } else {
+                name = (entry.path as NSString).lastPathComponent
+                // Only linked worktrees are hidden: a main worktree in
+                // `~/.dotfiles` keeps its name.
+                if name.hasPrefix(".") { continue }
+            }
             if name.isEmpty { continue }
             registry[name, default: []].append(entry.path)
         }

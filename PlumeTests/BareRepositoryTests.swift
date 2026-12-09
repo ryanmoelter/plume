@@ -128,7 +128,7 @@ struct BareRepositoryTests {
         #expect(facts.isWorktree)
     }
 
-    @Test(arguments: ["A", "B", "C"])
+    @Test(arguments: ["A", "A named", "B", "C"])
     func newWorktreesGoBesideTheRepository(layoutName: String) throws {
         let scratch = try makeScratch()
         defer { try? FileManager.default.removeItem(atPath: scratch) }
