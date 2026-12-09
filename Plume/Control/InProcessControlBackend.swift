@@ -76,7 +76,8 @@ final class InProcessControlBackend: ControlBackend {
             return TextResult(
                 text: composer.string, rows: nil,
                 selection: TextRange(location: selected.location, length: selected.length),
-                checkboxes: try checkboxes(in: composer)
+                checkboxes: try checkboxes(in: composer),
+                referenceChips: try referenceChips(in: composer)
             )
         case .chatList:
             let rows = try textItems(in: try chatListDocumentView()).map(\.text).filter { !$0.isEmpty }
@@ -102,6 +103,24 @@ final class InProcessControlBackend: ControlBackend {
             let prefix = text.substring(to: box.box.location)
             let rect = WindowGeometry.topLeftRect(fromAppKit: composer.convert(box.rect, to: nil), contentHeight: height)
             return CheckboxDescription(line: prefix.reduce(0) { $1 == "\n" ? $0 + 1 : $0 }, isChecked: box.isChecked, rect: Rect(rect))
+        }
+    }
+
+    private func referenceChips(in composer: ComposerNSTextView) throws -> [ReferenceChipDescription] {
+        let height = contentHeight(of: try window(for: nil))
+        let container = composer.textContainer
+        let columnEnd = composer.textContainerOrigin.x + (container?.size.width ?? composer.bounds.width) - (container?.lineFragmentPadding ?? 0)
+        let columnMaxX = composer.convert(NSPoint(x: columnEnd, y: 0), to: nil).x
+        return composer.visibleReferenceChips.map { chip in
+            ReferenceChipDescription(
+                range: TextRange(location: chip.range.location, length: chip.range.length),
+                title: chip.title?.text,
+                fullTitle: composer.referenceChips.first { $0.range == chip.range }?.title,
+                isCut: chip.title?.isCut ?? false,
+                rects: chip.rects.map { Rect(WindowGeometry.topLeftRect(fromAppKit: composer.convert($0, to: nil), contentHeight: height)) },
+                columnMaxX: columnMaxX,
+                toolTip: chip.toolTip?.text
+            )
         }
     }
 

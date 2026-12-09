@@ -915,6 +915,12 @@ final class ComposerNSTextView: NSTextView {
         guard let markdownMetrics else { return [] }
         return decorations(metrics: markdownMetrics, in: visibleRect).checkboxes
     }
+
+    /// The reference chips in the visible area, for the debug control server.
+    var visibleReferenceChips: [ComposerDecorations.ReferenceChip] {
+        guard let markdownMetrics else { return [] }
+        return decorations(metrics: markdownMetrics, in: visibleRect).referenceChips
+    }
     #endif
 
     override func mouseDown(with event: NSEvent) {
