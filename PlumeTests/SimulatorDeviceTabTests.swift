@@ -147,6 +147,23 @@ struct SimulatorScrollDragTests {
         #expect(drag.handle(phase: .ended, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0) == [])
     }
 
+    @Test func aScrollThatBeginsOutsideTheImageNeverTouches() {
+        var drag = SimulatorScrollDrag()
+        let outside: (CGPoint) -> Bool = { _ in false }
+        #expect(drag.handle(phase: .began, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0, isInsideImage: outside) == [])
+        #expect(drag.handle(phase: .changed, momentumPhase: [], location: origin, deltaX: 0, deltaY: -30) == [])
+        #expect(drag.handle(phase: .ended, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0) == [])
+        #expect(drag.handle(phase: .began, momentumPhase: [], location: origin, deltaX: 0, deltaY: -10, isInsideImage: outside) == [])
+        #expect(drag.reset() == [])
+    }
+
+    @Test func resettingAnArmedDragDropsIt() {
+        var drag = SimulatorScrollDrag()
+        _ = drag.handle(phase: .began, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0)
+        #expect(drag.reset() == [])
+        #expect(drag.handle(phase: .changed, momentumPhase: [], location: origin, deltaX: 0, deltaY: -30) == [])
+    }
+
     @Test func momentumAndWheelNotchesAreIgnored() {
         var drag = SimulatorScrollDrag()
         #expect(drag.handle(phase: [], momentumPhase: .changed, location: origin, deltaX: 0, deltaY: -40) == [])

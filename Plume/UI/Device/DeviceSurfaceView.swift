@@ -154,6 +154,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         guard let point = devicePoint(for: event, clamped: false) else { return }
+        for input in liftScrollDrag() { session?.send(input) }
         isTouching = true
         session?.send(.touch(.down, point))
     }
@@ -178,7 +179,8 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
                 momentumPhase: event.momentumPhase,
                 location: convert(event.locationInWindow, from: nil),
                 deltaX: event.hasPreciseScrollingDeltas ? event.scrollingDeltaX : 0,
-                deltaY: event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : 0
+                deltaY: event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : 0,
+                isInsideImage: { devicePoint(forViewPoint: $0, clamped: false) != nil }
             )
             for step in steps {
                 guard let point = devicePoint(forViewPoint: step.point, clamped: true) else { continue }
@@ -326,12 +328,16 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     }
 
     private func releaseHeldKeys(to session: DeviceSession?) {
-        let lift = scrollDrag.reset().compactMap { step in
-            devicePoint(forViewPoint: step.point, clamped: true).map { DeviceInput.touch(step.phase, $0) }
-        }
-        let inputs = lift + pressedAndroidKeys.releaseAll().map(DeviceInput.androidKey) + pressedSimulatorKeys.releaseAll()
+        let inputs = liftScrollDrag() + pressedAndroidKeys.releaseAll().map(DeviceInput.androidKey) + pressedSimulatorKeys.releaseAll()
         guard let session, session.isConnected else { return }
         for input in inputs { session.send(input) }
+    }
+
+    /// Ends a scroll drag, lifting its finger if down, and drops one armed but not yet down.
+    private func liftScrollDrag() -> [DeviceInput] {
+        scrollDrag.reset().compactMap { step in
+            devicePoint(forViewPoint: step.point, clamped: true).map { DeviceInput.touch(step.phase, $0) }
+        }
     }
 
     private func forward(type: KeyEventType, event: NSEvent) -> Bool {
