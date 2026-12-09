@@ -7,8 +7,9 @@ nonisolated enum ReferenceChipDetail: Equatable, Sendable {
 }
 
 /// The text a reference chip's tooltip shows: the full title, then the facts
-/// the chip has no room for. `includesTitle` false leaves the title out, for
-/// a chip that already shows it whole.
+/// the chip has no room for. A title equal to `shownTitle`, which the chip
+/// already draws whole, is left out; a title the store has since changed
+/// still shows.
 nonisolated enum ReferenceChipTooltip {
     static func text(
         for target: ReferenceTarget,
@@ -16,16 +17,16 @@ nonisolated enum ReferenceChipTooltip {
         title: String?,
         directory: String?,
         url: URL? = nil,
-        includesTitle: Bool = true
+        shownTitle: String? = nil
     ) -> String {
-        let title = includesTitle ? title : nil
+        let title = unlessShown(title, shownTitle)
         switch (target, detail) {
         case (.linear, .linear(let issue)):
-            return linear(issue, includesTitle: includesTitle)
+            return linear(issue, shownTitle: shownTitle)
         case (.linear(let identifier), _):
             return lines([title, identifier])
         case (.pullRequest(let owner, let repo, _, let host), .pullRequest(let entry)):
-            return pullRequest(entry, owner: owner, repo: repo, host: host, includesTitle: includesTitle)
+            return pullRequest(entry, owner: owner, repo: repo, host: host, shownTitle: shownTitle)
         case (.pullRequest(let owner, let repo, let number, let host), _):
             return lines([title, "\(owner)/\(repo) \(host == "github.com" ? "#" : "!")\(number)"])
         case (.artifact, _):
@@ -35,14 +36,14 @@ nonisolated enum ReferenceChipTooltip {
         }
     }
 
-    static func linear(_ issue: LinearIssue, includesTitle: Bool = true) -> String {
+    static func linear(_ issue: LinearIssue, shownTitle: String? = nil) -> String {
         let facts = [
             issue.identifier,
             issue.stateName,
             issue.assigneeName.flatMap { $0.isEmpty ? nil : $0 } ?? "Unassigned",
             issue.dueDate.flatMap(formattedDueDate).map { "Due \($0)" },
         ]
-        return lines([includesTitle ? issue.title : nil, joined(facts)])
+        return lines([unlessShown(issue.title, shownTitle), joined(facts)])
     }
 
     static func pullRequest(
@@ -50,7 +51,7 @@ nonisolated enum ReferenceChipTooltip {
         owner: String,
         repo: String,
         host: String = "github.com",
-        includesTitle: Bool = true
+        shownTitle: String? = nil
     ) -> String {
         let facts = [
             "\(owner)/\(repo) \(host == "github.com" ? "#" : "!")\(entry.number)",
@@ -58,7 +59,12 @@ nonisolated enum ReferenceChipTooltip {
             entry.author.map { "by \($0)" },
             reviewLabel(entry.reviewDecision, state: entry.state),
         ]
-        return lines([includesTitle ? entry.title : nil, joined(facts)])
+        return lines([unlessShown(entry.title, shownTitle), joined(facts)])
+    }
+
+    private static func unlessShown(_ title: String?, _ shownTitle: String?) -> String? {
+        guard let title, let shownTitle, ReferenceChipText.collapsedTitle(title) == shownTitle else { return title }
+        return nil
     }
 
     static func stateLabel(_ state: PullRequestState, isDraft: Bool) -> String {

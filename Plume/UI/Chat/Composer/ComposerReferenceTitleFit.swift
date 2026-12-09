@@ -56,7 +56,9 @@ enum ComposerReferenceTitleFit {
 
     /// The room `chip`'s title has, measured from the current layout. The
     /// chip's own width never moves where it starts: that is the end of the
-    /// character before it, even when the chip has wrapped past it.
+    /// character before it, even when the chip has wrapped past it. Nil
+    /// while the text view has no width to lay out in, as before its first
+    /// frame, since a limit measured then would stick.
     static func room(for chip: ComposerReferenceChip, in textView: NSTextView, metrics: ComposerMarkdownMetrics) -> Room? {
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager,
@@ -64,7 +66,12 @@ enum ComposerReferenceTitleFit {
               let container = textView.textContainer,
               chip.range.length > 1, NSMaxRange(chip.range) <= storage.length
         else { return nil }
+        let containerWidth = container.size.width > 0 ? container.size.width : textView.bounds.width
+        guard containerWidth > 2 * container.lineFragmentPadding + metrics.fontSize else { return nil }
         let ns = storage.string as NSString
+        let otherChips = (textView as? ComposerNSTextView)?.referenceChips.map(\.range).filter { $0 != chip.range } ?? []
+        let previousChipEnd = otherChips.map(NSMaxRange).filter { $0 <= chip.range.location }.max() ?? 0
+        let nextChipStart = otherChips.map(\.location).filter { $0 >= NSMaxRange(chip.range) }.min() ?? ns.length
         let documentStart = layoutManager.documentRange.location
         let trigger = chip.range.location
         guard let triggerLocation = contentManager.location(documentStart, offsetBy: trigger),
@@ -77,9 +84,19 @@ enum ComposerReferenceTitleFit {
         if trigger > paragraphStart {
             let previous = ns.rangeOfComposedCharacterSequence(at: trigger - 1)
             let offset = previous.location - paragraphStart
+            let triggerOffset = trigger - paragraphStart
             guard let line = fragment.textLineFragments.first(where: { NSLocationInRange(offset, $0.characterRange) }) else { return nil }
-            start = frame.minX + line.typographicBounds.minX + line.locationForCharacter(at: offset).x
-                + typographicWidth(of: previous, in: storage)
+            let lineStart = frame.minX + line.typographicBounds.minX
+            if NSLocationInRange(triggerOffset, line.characterRange) {
+                // The layout splits the kern before the trigger evenly
+                // between the two characters' carets.
+                let kern = storage.attribute(.kern, at: previous.location, effectiveRange: nil) as? CGFloat ?? 0
+                start = lineStart + line.locationForCharacter(at: triggerOffset).x + kern / 2
+            } else {
+                // The chip has wrapped, so its own line can't say where it
+                // would have started.
+                start = lineStart + line.locationForCharacter(at: offset).x + typographicWidth(of: previous, in: storage)
+            }
         } else {
             start = frame.minX + (fragment.textLineFragments.first?.typographicBounds.minX ?? 0)
         }
@@ -94,27 +111,44 @@ enum ComposerReferenceTitleFit {
             freshStart = frame.minX - (style?.firstLineHeadIndent ?? 0) + (style?.headIndent ?? 0)
         }
 
-        let containerWidth = container.size.width > 0 ? container.size.width : textView.bounds.width
         let lineEnd = containerWidth - container.lineFragmentPadding
         // One point of slack, since the layout's advances aren't whole points.
         let taken = ReferenceChipMetrics(fontSize: metrics.fontSize).triggerKern(brand: chip.brand)
-            + metrics.chipPadding + stickingWidth(after: chip.range, in: storage) + 1
+            + metrics.chipPadding + stickingWidth(after: chip.range, upTo: nextChipStart, in: storage) + 1
+        // A wrapped chip takes the text glued to its front along with it.
+        let glued = max(previousChipEnd, paragraphStart)
         return Room(
             onLine: floor(lineEnd - start - taken),
-            onFreshLine: floor(lineEnd - freshStart - taken)
+            onFreshLine: floor(lineEnd - freshStart - taken - stickingWidth(before: chip.range, downTo: glued, in: storage))
         )
     }
 
-    /// The width of the text right after a chip, up to the next space, which
-    /// no line can break from it.
-    static func stickingWidth(after range: NSRange, in storage: NSTextStorage) -> CGFloat {
+    /// The width of the text right after a chip, up to the next space or
+    /// `limit`, which no line can break from it.
+    static func stickingWidth(after range: NSRange, upTo limit: Int, in storage: NSTextStorage) -> CGFloat {
         let ns = storage.string as NSString
         let start = NSMaxRange(range)
+        let limit = min(limit, ns.length, start + 40)
         var end = start
-        while end < ns.length, end - start < 40 {
+        while end < limit {
             let character = ns.rangeOfComposedCharacterSequence(at: end)
-            guard !ns.substring(with: character).allSatisfy(\.isWhitespace) else { break }
+            guard NSMaxRange(character) <= limit, !ns.substring(with: character).allSatisfy(\.isWhitespace) else { break }
             end = NSMaxRange(character)
+        }
+        return end > start ? typographicWidth(of: NSRange(location: start, length: end - start), in: storage) : 0
+    }
+
+    /// The width of the text right before a chip, back to the last space or
+    /// `limit`, kern included, which no line can break from it.
+    static func stickingWidth(before range: NSRange, downTo limit: Int, in storage: NSTextStorage) -> CGFloat {
+        let ns = storage.string as NSString
+        let end = range.location
+        let limit = max(limit, 0, end - 40)
+        var start = end
+        while start > limit {
+            let character = ns.rangeOfComposedCharacterSequence(at: start - 1)
+            guard character.location >= limit, !ns.substring(with: character).allSatisfy(\.isWhitespace) else { break }
+            start = character.location
         }
         return end > start ? typographicWidth(of: NSRange(location: start, length: end - start), in: storage) : 0
     }

@@ -472,7 +472,7 @@ enum ComposerDecorations {
                     let x = leadingX + chipMetrics.triggerKern(brand: chip.brand)
                     let natural = MarkdownComposerStyler.titleWidth(text, font: font)
                     let width = max(0, min(chip.titleWidthLimit.map { min($0, natural) } ?? natural, columnEnd - x))
-                    let drawn = ComposerReferenceTitleFit.cut(text, toWidth: width, font: font)
+                    let drawn = cutTitle(text, toWidth: width, font: font)
                     return Title(
                         text: drawn,
                         baselineOrigin: NSPoint(x: x, y: baseline),
@@ -483,7 +483,7 @@ enum ComposerDecorations {
                 }
             }
             var toolTip = chip.toolTip
-            if let title { toolTip?.includesTitle = title.isCut }
+            if let title, !title.isCut { toolTip?.shownTitle = chip.title }
             return ReferenceChip(
                 range: chip.range,
                 rects: rects,
@@ -498,6 +498,24 @@ enum ComposerDecorations {
                 toolTip: toolTip
             )
         }
+    }
+
+    private struct CutTitleKey: Hashable {
+        var title: String
+        var width: CGFloat
+        var font: NSFont
+    }
+
+    /// Every redraw asks again, so the cut is kept. Cleared when full.
+    private static var cutTitles: [CutTitleKey: String] = [:]
+
+    private static func cutTitle(_ title: String, toWidth width: CGFloat, font: NSFont) -> String {
+        let key = CutTitleKey(title: title, width: width, font: font)
+        if let cut = cutTitles[key] { return cut }
+        if cutTitles.count >= 256 { cutTitles.removeAll() }
+        let cut = ComposerReferenceTitleFit.cut(title, toWidth: width, font: font)
+        cutTitles[key] = cut
+        return cut
     }
 
     /// Unions rects that sit on the same line and touch, so one span never

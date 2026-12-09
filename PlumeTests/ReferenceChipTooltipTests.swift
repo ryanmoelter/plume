@@ -35,13 +35,21 @@ struct ReferenceChipTooltipTests {
 
     @Test func aTitleTheChipShowsWholeIsLeftOut() {
         let known = ReferenceChipTooltip.text(
-            for: .linear(identifier: "PLUME-330"), detail: .linear(issue()), title: nil, directory: nil, includesTitle: false
+            for: .linear(identifier: "PLUME-330"), detail: .linear(issue()), title: nil, directory: nil,
+            shownTitle: "Tooltips on reference chips"
         )
         #expect(known == "PLUME-330 · In Progress · Ryan")
         let unknown = ReferenceChipTooltip.text(
-            for: .linear(identifier: "PLUME-330"), detail: nil, title: "Tooltips", directory: nil, includesTitle: false
+            for: .linear(identifier: "PLUME-330"), detail: nil, title: "Tooltips", directory: nil, shownTitle: "Tooltips"
         )
         #expect(unknown == "PLUME-330")
+    }
+
+    @Test func aTitleRenamedSinceTheChipDrewItStillShows() {
+        let text = ReferenceChipTooltip.text(
+            for: .linear(identifier: "PLUME-330"), detail: .linear(issue()), title: nil, directory: nil, shownTitle: "Old title"
+        )
+        #expect(text == "Tooltips on reference chips\nPLUME-330 · In Progress · Ryan")
     }
 
     @Test func anUnassignedIssueSaysSo() {
