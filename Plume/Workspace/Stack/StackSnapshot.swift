@@ -59,14 +59,34 @@ nonisolated enum StackSnapshotLoader {
         let stack = StackGraph.stack(all, of: current)
         let cascaded = (try? context.cascadedNeedsRestack(stack)) ?? [:]
         let behind = StackGraph.roots(stack).filter { (try? context.behindTrunk(stack, $0)) == true }
-        let pushed = stack.keys.filter { git.originAheadBehind($0) != nil || git.resolve("\($0)@{upstream}") != nil }
+        let pushed = pushedBranches(git: git).intersection(stack.keys)
         return StackSnapshot(
             trunk: trunk,
             current: current,
             branches: stack,
             needsRestack: Set(cascaded.filter(\.value).keys),
             behindTrunk: Set(behind),
-            pushed: Set(pushed)
+            pushed: pushed
         )
+    }
+
+    /// Local branches with a configured upstream, even one since deleted on
+    /// the remote, or with an `origin/<branch>` ref. A merged branch whose
+    /// remote head was pruned is the one that most needs its pull request
+    /// shown. Two git processes, whatever the number of branches.
+    static func pushedBranches(git: any StackGit) -> Set<String> {
+        var pushed = Set<String>()
+        if let result = try? git.run(["for-each-ref", "--format=%(refname:lstrip=2)%09%(upstream)", "refs/heads"]),
+           result.status == 0 {
+            for line in result.stdout.split(separator: "\n") {
+                let fields = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+                if fields.count == 2, !fields[1].isEmpty { pushed.insert(String(fields[0])) }
+            }
+        }
+        if let result = try? git.run(["for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"]),
+           result.status == 0 {
+            pushed.formUnion(result.stdout.split(separator: "\n").map(String.init))
+        }
+        return pushed
     }
 }

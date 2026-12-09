@@ -31,6 +31,22 @@ extension InfoPaneFacts {
                 case .fold(let rows): "fold:\(rows.first?.name ?? "")"
                 }
             }
+
+            /// For a fold, whether any branch inside it needs a restack, so
+            /// the fold row can carry the marker its rows would.
+            var needsRestack: Bool {
+                switch self {
+                case .branch(let row): row.needsRestack
+                case .fold(let rows): rows.contains { $0.needsRestack }
+                }
+            }
+
+            var isBehindTrunk: Bool {
+                switch self {
+                case .branch(let row): row.isBehindTrunk
+                case .fold(let rows): rows.contains { $0.isBehindTrunk }
+                }
+            }
         }
 
         /// Rows farther than this from the current branch start folded.

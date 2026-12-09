@@ -39,7 +39,9 @@ The info pane's Stack section shows the stack holding a chat tab's branch (PLUME
 
 ### Driving it offline
 
-`PLUME_STACK_FIXTURE=<scenario>` swaps the forge for `FakeStackForgeClient`. `mixed` (also an empty value) gives branches open, draft, merged, closed and no pull request in turn, in code-point order of first lookup, numbered from #101. `none` gives none, and `failing` fails every lookup with an approximation of `gh`'s offline error. `PLUME_STACK_FIXTURE_PRS=a=open,b=draft,c=merged,d=closed,e=none` fixes named branches, and `PLUME_STACK_FIXTURE_DELAY=<seconds>` slows every lookup. The git side is a real repository:
+`PLUME_STACK_FIXTURE=<scenario>` swaps the forge for `FakeStackForgeClient`. `mixed` (also an empty value) gives branches open, draft, merged, closed and no pull request in turn, in code-point order of first lookup, numbered from #101. `none` gives none, and `failing` fails every lookup with an approximation of `gh`'s offline error. `PLUME_STACK_FIXTURE_PRS=a=open,b=draft,c=merged,d=closed,e=none` fixes named branches, and `PLUME_STACK_FIXTURE_DELAY=<seconds>` slows every lookup. To add a scenario, add a case to `FakeStackForgeServer.Scenario`, give it its assignments in `settle(_:)`, and cover it in `FakeStackForgeTests`.
+
+The git side is a real repository. Only branches with an upstream or an `origin/<branch>` are looked up, so the recipe pushes them to a local bare remote:
 
 ```
 R=$TMPDIR/stack-fixture && rm -rf "$R" && git init -q -b main "$R" && cd "$R"
@@ -57,9 +59,17 @@ mkdir -p .git/stack && cat > .git/stack/branches.json <<JSON
  "side":{"parent":"one","base":"$(B one)"}}}
 JSON
 git checkout -q two
+git init -q --bare "$R.git" && git remote add origin "$R.git"
+git push -q -u origin one two three four five side
 ```
 
-Point a chat tab at the repository and check out a branch there. To show a restack marker, commit on a parent (`git checkout one && git commit --allow-empty -m more`); every branch above it then needs a restack. Committing on `main` marks `one` as behind the trunk.
+Launch the debug build with the fake:
+
+```
+PLUME_STACK_FIXTURE=mixed <DerivedData>/Build/Products/Debug/Plume.app/Contents/MacOS/Plume
+```
+
+Point a chat tab at the repository and check out a branch there. To show a restack marker, commit on a parent (`git checkout one && git commit --allow-empty -m more`); every branch above it then needs a restack. Committing on `main` marks `one` as behind the trunk. A branch created and tracked without a push shows no pull request, whatever the fake holds.
 
 ## Python to Swift
 
