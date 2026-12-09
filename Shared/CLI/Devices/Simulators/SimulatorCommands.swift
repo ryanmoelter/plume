@@ -23,12 +23,16 @@ nonisolated extension Devices {
         pool: SimulatorPool,
         environment: [String: String],
         console: any CLIConsole,
-        devices: any DeviceEnvironment
+        devices: any DeviceEnvironment,
+        app: any DeviceAppClient
     ) throws {
         switch command {
         case .claim(let udid, let form, let runtime, let ownerFlag, let ttl, let json):
             let claimant = try claimant(ownerFlag: ownerFlag, environment: environment, devices: devices)
             let claim = try pool.acquire(claimant: claimant, ttl: ttl, udid: udid, filter: SimulatorFilter(form: form, runtime: runtime))
+            if case .tab(let tabID, let socket) = claimant.owner {
+                showSimulatorTab(udid: claim.udid, name: claim.lease.name, callerTab: tabID, socket: socket, app: app, console: console)
+            }
             if json {
                 try console.print(jsonLine(SimulatorClaimResult(claim)))
             } else {
@@ -67,6 +71,19 @@ nonisolated extension Devices {
                     console.print(line)
                 }
             }
+        }
+    }
+
+    /// Best effort, as for an Android claim: the lease stands whether or not a tab opens.
+    static func showSimulatorTab(udid: String, name: String, callerTab: UUID, socket: String, app: any DeviceAppClient, console: any CLIConsole) {
+        let request = CLIRequest.showDevice(.init(tabID: callerTab, kind: .simulator, displayName: name, udid: udid))
+        do {
+            let response = try app.send(request, to: socket)
+            if !response.ok {
+                console.printError("\(programName): couldn't open a device tab: \(response.error ?? "Plume refused")")
+            }
+        } catch {
+            console.printError("\(programName): couldn't open a device tab: \(describe(error))")
         }
     }
 
