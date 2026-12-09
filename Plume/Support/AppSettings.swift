@@ -67,6 +67,7 @@ final class AppSettings {
         static let infoPaneParentSessionExpanded = "infoPaneParentSessionExpanded"
         static let infoPaneLinkedPullRequestsExpanded = "infoPaneLinkedPullRequestsExpanded"
         static let infoPaneFoldersExpanded = "infoPaneFoldersExpanded"
+        static let infoPaneStackExpanded = "infoPaneStackExpanded"
         /// The retired Settings ▸ Integrations list, read only to migrate it.
         static let legacyIgnoredPendingChecks = "ignoredPendingChecks"
         static let notifiesOnTurnEnd = "notifiesOnTurnEnd"
@@ -273,6 +274,9 @@ final class AppSettings {
         self.infoPaneFoldersExpanded = defaults.object(forKey: Key.infoPaneFoldersExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneFoldersExpanded)
+        self.infoPaneStackExpanded = defaults.object(forKey: Key.infoPaneStackExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneStackExpanded)
 
         // Unset reads as false, which is the wanted default.
         self.notifiesOnTurnEnd = defaults.bool(forKey: Key.notifiesOnTurnEnd)
@@ -830,6 +834,12 @@ final class AppSettings {
     var infoPaneFoldersExpanded: Bool {
         didSet {
             defaults.set(infoPaneFoldersExpanded, forKey: Key.infoPaneFoldersExpanded)
+        }
+    }
+
+    var infoPaneStackExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneStackExpanded, forKey: Key.infoPaneStackExpanded)
         }
     }
 

@@ -142,6 +142,8 @@ struct InfoPaneFacts: Equatable {
     var linkedPullRequests: [LinkedPullRequestFacts] = []
     /// Shows the pull request section with nothing in it, for its pin button.
     var canPinPullRequests = false
+    /// Nil when the branch is tracked in no stack.
+    var stack: StackFacts?
     var linear: LinearFacts?
     /// How many `/btw` questions this tab has asked.
     var sideChatCount = 0
@@ -159,6 +161,7 @@ struct InfoPaneFacts: Equatable {
         if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests {
             sections.append(.pullRequests)
         }
+        if stack != nil { sections.append(.stack) }
         if linear != nil { sections.append(.linearIssues) }
         if planTitle != nil { sections.append(.plan) }
         if !artifacts.isEmpty { sections.append(.artifacts) }
@@ -182,7 +185,7 @@ struct InfoPaneFacts: Equatable {
             case .remoteControl: remoteControl == .on
             case .pullRequests: pullRequest?.hasPullRequest == true
             case .folder, .sideChat, .parentSession: false
-            case .backgroundTasks, .plan, .artifacts: true
+            case .backgroundTasks, .plan, .artifacts, .stack: true
             }
         }
     }
@@ -408,6 +411,7 @@ enum InfoPaneSection: Equatable {
     case branch
     /// The branch's own pull request, then pinned and mentioned ones.
     case pullRequests
+    case stack
 }
 
 enum InfoPaneLayout {
