@@ -485,31 +485,23 @@ final class CLICommandHandler {
         return !task.isArchived
     }
 
-    func shownEmulatorAVDs() -> Set<String> {
-        shownDevices { target in
-            guard case .emulator(let avd) = target else { return nil }
-            return avd
-        }
-    }
-
-    func shownSimulatorUDIDs() -> Set<String> {
-        shownDevices { target in
-            guard case .simulator(let udid) = target else { return nil }
-            return udid
-        }
-    }
-
-    private func shownDevices(_ identifier: (DeviceTarget) -> String?) -> Set<String> {
+    /// The devices that device tabs in tasks that aren't archived show, hidden tabs included.
+    func shownDevices() -> ShownDevices {
         let contexts = modelContext.map { [$0] } ?? frontmostFirst.map(\.context)
-        return Set(contexts.flatMap { context in
+        var shown = ShownDevices()
+        for context in contexts {
             let tasks = (try? context.fetch(FetchDescriptor<WorkTask>())) ?? []
-            return tasks.filter { !$0.isArchived }.flatMap { task in
-                task.liveTabs.compactMap { tab -> String? in
-                    guard tab.kind == .device, let target = tab.deviceTarget else { return nil }
-                    return identifier(target)
+            for task in tasks where !task.isArchived {
+                for tab in task.liveTabs where tab.kind == .device {
+                    switch tab.deviceTarget {
+                    case .emulator(let avd): shown.emulatorAVDs.insert(avd)
+                    case .simulator(let udid): shown.simulatorUDIDs.insert(udid)
+                    case .physical, .remote, nil: break
+                    }
                 }
             }
-        })
+        }
+        return shown
     }
 
     private func openSettings(_ params: CLIRequest.OpenSettings) -> CLIResponse {
@@ -651,4 +643,9 @@ final class CLICommandHandler {
         }
         return tab
     }
+}
+
+struct ShownDevices: Equatable {
+    var emulatorAVDs: Set<String> = []
+    var simulatorUDIDs: Set<String> = []
 }

@@ -158,7 +158,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     private func home(_ hid: SimulatorHIDClient) {
         switch form {
         case .phone, .tablet: hid.swipeHome()
-        case .watch, nil: hid.press(.home)
+        case .watch, nil: hid.launchSpringBoard()
         }
     }
 
