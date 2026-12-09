@@ -44,6 +44,9 @@ final class StackStore {
     /// Each checkout's `<common-dir>/stack`, once a read has found it. Kept
     /// past a watch, so a remount of a checkout with no stacks runs no git.
     @ObservationIgnored private var stateDirectories: [String: String] = [:]
+    /// Checkouts the last read found outside any repository. The poll skips
+    /// them; a new watch or a `GitState` change reads again.
+    @ObservationIgnored private var notRepositories: Set<String> = []
 
     @ObservationIgnored private var loading: Set<String> = []
     @ObservationIgnored private var reloadRequested: Set<String> = []
@@ -115,6 +118,7 @@ final class StackStore {
             return
         }
         watches[directory] = Watch(refCount: 1, fetchesPullRequests: fetchesPullRequests)
+        notRepositories.remove(directory)
         refreshIfStackMayExist(directory)
         startPollingIfNeeded()
     }
@@ -146,6 +150,7 @@ final class StackStore {
     /// unseen until the poll.
     func gitStateDidChange(for directory: String) {
         guard watches[directory] != nil else { return }
+        notRepositories.remove(directory)
         scheduleRefresh(directory)
     }
 
@@ -160,10 +165,11 @@ final class StackStore {
         }
     }
 
-    /// Skips the git read while a known state directory is missing and there
-    /// is no stack to clear. Checking for the directory runs no git, so a
+    /// Skips the git read for a checkout outside any repository, and while a
+    /// known state directory is missing and there is no stack to clear. Checking for the directory runs no git, so a
     /// repository that starts using stacks is still noticed on the next poll.
     private func refreshIfStackMayExist(_ directory: String) {
+        if notRepositories.contains(directory) { return }
         if let stateDirectory = stateDirectories[directory],
            snapshots[directory] == nil,
            !FileManager.default.fileExists(atPath: stateDirectory) {
@@ -190,7 +196,11 @@ final class StackStore {
     }
 
     private func apply(_ result: StackLoad, for directory: String) {
-        if let stateDirectory = result.stateDirectory { stateDirectories[directory] = stateDirectory }
+        if let stateDirectory = result.stateDirectory {
+            stateDirectories[directory] = stateDirectory
+        } else {
+            notRepositories.insert(directory)
+        }
         watches[directory]?.originURL = result.originURL
         watches[directory]?.forge = result.forge
         if forges[directory] != result.forge { forges[directory] = result.forge }
@@ -302,6 +312,7 @@ final class StackStore {
         pullRequestMaps.removeAll()
         forges.removeAll()
         stateDirectories.removeAll()
+        notRepositories.removeAll()
         loading.removeAll()
         reloadRequested.removeAll()
         fetching.removeAll()

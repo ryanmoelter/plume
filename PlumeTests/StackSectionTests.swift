@@ -117,6 +117,24 @@ struct StackFactsTests {
         #expect(names(facts.items(expandedFolds: [])) == ["a", "b", "c", "[d,e]", "f", "[g,h]"])
     }
 
+    @Test func aFoldCarriesTheMarkersOfTheRowsItHides() throws {
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d", needsRestack: ["g"], behindTrunk: ["a"]),
+            pullRequests: nil,
+            forge: .github
+        ))
+        let items = facts.items(expandedFolds: [])
+        let fold = try #require(items.last)
+        #expect(names([fold]) == ["[f,g,h]"])
+        #expect(fold.needsRestack)
+        #expect(!fold.isBehindTrunk)
+        // a stays out of any fold, so its own row carries the marker.
+        #expect(items.first?.isBehindTrunk == true)
+
+        let quiet = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: nil, forge: .github))
+        #expect(quiet.items(expandedFolds: []).last?.needsRestack == false)
+    }
+
     @Test func anExpandedFoldShowsItsRows() throws {
         let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "f"), pullRequests: nil, forge: .github))
         #expect(names(facts.items(expandedFolds: ["g"])) == ["a", "b", "c", "[d,e]", "f", "g", "h"])
@@ -151,7 +169,6 @@ struct StackSnapshotLoaderTests {
                 "d1": ["c1", "b1", "a1", "m1"],
                 "l1": ["m1"],
             ],
-            origin: ["a": (0, 0), "b": (1, 0)],
             current: current
         )
     }
@@ -177,7 +194,6 @@ struct StackSnapshotLoaderTests {
         #expect(Set(snapshot.branches.keys) == ["a", "b", "c", "d"])
         #expect(snapshot.needsRestack == ["c", "d"])
         #expect(snapshot.behindTrunk == ["a"])
-        #expect(snapshot.pushed == ["a", "b"])
         #expect(try String(contentsOfFile: "\(directory)/branches.json", encoding: .utf8) == before)
     }
 
@@ -219,6 +235,24 @@ struct StackSnapshotLoaderTests {
 
         try repo.git("push", "-q", "origin", "one")
         #expect(StackSnapshotLoader.load(directory: repo.work, configuration: ProjectsConfiguration()).snapshot?.pushed == ["one"])
+    }
+
+    @Test func aBranchWhoseRemoteHeadWasPrunedStillCountsAsPushed() throws {
+        let repo = try StackScratchRepo()
+        try repo.git("checkout", "-q", "-b", "one")
+        let one = try repo.commit("one")
+        try repo.git("checkout", "-q", "-b", "two")
+        try repo.commit("two")
+        try repo.writeState(["one": entry("main", try repo.rev("main")), "two": entry("one", one)])
+        try repo.git("push", "-q", "-u", "origin", "one", "two")
+        try repo.git("push", "-q", "origin", "--delete", "two")
+        try repo.git("fetch", "-q", "--prune", "origin")
+        #expect(try repo.git("for-each-ref", "--format=%(refname)", "refs/remotes/origin") == "refs/remotes/origin/one")
+
+        let pushed = StackSnapshotLoader.pushedBranches(git: ProcessStackGit(workingDirectory: repo.work))
+        #expect(pushed.isSuperset(of: ["one", "two"]))
+        #expect(!pushed.contains("main"))
+        #expect(StackSnapshotLoader.load(directory: repo.work, configuration: ProjectsConfiguration()).snapshot?.pushed == ["one", "two"])
     }
 }
 

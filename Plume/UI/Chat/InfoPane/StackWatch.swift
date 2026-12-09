@@ -22,14 +22,15 @@ private struct StackWatch: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: Key(directory: wanted, gitState: GitStateStore.shared.state(for: wanted)), initial: true) { _, key in
+            .onChange(of: Key(directory: wanted, gitState: GitStateStore.shared.state(for: wanted)), initial: true) { old, key in
                 if key.directory != watched {
                     if let watched { StackStore.shared.release(watched) }
                     if let directory = key.directory {
                         StackStore.shared.watch(directory, fetchesPullRequests: fetchesPullRequests)
                     }
                     watched = key.directory
-                } else if let directory = key.directory {
+                } else if let directory = key.directory, old.gitState != nil {
+                    // The first state after mounting adds nothing to the read `watch` started.
                     StackStore.shared.gitStateDidChange(for: directory)
                 }
             }

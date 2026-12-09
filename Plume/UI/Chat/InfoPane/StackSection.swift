@@ -66,14 +66,14 @@ struct StackSection: View, ThemedView {
                     case .branch(let row):
                         StackBranchRow(row: row, trunk: stack.trunk, forge: stack.forge)
                     case .fold(let rows):
-                        foldRow(rows)
+                        foldRow(rows, needsRestack: item.needsRestack, isBehindTrunk: item.isBehindTrunk)
                     }
                 }
             }
         }
     }
 
-    private func foldRow(_ rows: [InfoPaneFacts.StackFacts.Row]) -> some View {
+    private func foldRow(_ rows: [InfoPaneFacts.StackFacts.Row], needsRestack: Bool, isBehindTrunk: Bool) -> some View {
         let first = rows.first?.name ?? ""
         let expand = {
             withAnimation(InfoPaneLayout.sectionAnimation) { folds.expand(first, for: tabID) }
@@ -85,11 +85,30 @@ struct StackSection: View, ThemedView {
                     .emphasis(.subtle)
                     .padding(.leading, Self.indent(depth: rows.map(\.depth).min() ?? 0))
                 Spacer(minLength: 4)
+                if needsRestack {
+                    Image(systemName: Self.restackSymbol)
+                        .foregroundStyle(colors.attention)
+                        .help(restackHelp(count: rows.count { $0.needsRestack }))
+                }
+                if isBehindTrunk {
+                    Image(systemName: Self.behindTrunkSymbol)
+                        .emphasis(.subtle)
+                        .help("Behind \(stack.trunk)")
+                }
+                LinkOpenIcon()
+                    .frame(width: InfoPaneLayout.iconColumnWidth)
+                    .hidden()
             }
         }
         .buttonStyle(InfoPaneRowButtonStyle())
         .help(rows.map(\.name).joined(separator: "\n"))
-        .plumeID(AccessibilityID.infoPaneStackFoldRow, label: first, value: "\(rows.count)", invoke: expand)
+        .plumeID(
+            AccessibilityID.infoPaneStackFoldRow,
+            label: first,
+            value: ([String(rows.count)] + (needsRestack ? ["restack"] : []) + (isBehindTrunk ? ["behind"] : []))
+                .joined(separator: " "),
+            invoke: expand
+        )
     }
 
     private func restackHelp(count: Int) -> String {
@@ -140,7 +159,7 @@ private struct StackBranchRow: View, ThemedView {
             if row.needsRestack {
                 Image(systemName: StackSection.restackSymbol)
                     .foregroundStyle(colors.attention)
-                    .help("Needs a restack: a branch below it moved. Run `plume stack restack` to rebase it.")
+                    .help("Needs a restack: a branch below it moved. Run plume stack restack to rebase it.")
             }
             if row.isBehindTrunk {
                 Image(systemName: StackSection.behindTrunkSymbol)
