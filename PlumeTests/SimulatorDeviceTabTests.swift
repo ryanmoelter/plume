@@ -171,6 +171,27 @@ struct SimulatorScrollDragTests {
     }
 }
 
+struct SimulatorLetterboxClickTests {
+    private let deviceSize = CGSize(width: 1206, height: 2622)
+
+    @Test func aLetterboxClickMidScrollLiftsTheFingerWithoutTouching() {
+        var drag = SimulatorScrollDrag()
+        _ = drag.handle(phase: .began, momentumPhase: [], location: CGPoint(x: 100, y: 200), deltaX: 0, deltaY: 0)
+        _ = drag.handle(phase: .changed, momentumPhase: [], location: CGPoint(x: 100, y: 200), deltaX: 0, deltaY: -30)
+        let lift = drag.reset().map { DeviceInput.touch($0.phase, DevicePoint(point: $0.point, deviceSize: deviceSize)) }
+
+        let inputs = DeviceSurfaceView.mouseDownInputs(liftingScroll: lift, at: nil)
+
+        #expect(inputs == [.touch(.up, DevicePoint(point: CGPoint(x: 100, y: 170), deviceSize: deviceSize))])
+    }
+
+    @Test func aClickOnTheImageTouchesDownAfterTheLift() {
+        let point = DevicePoint(point: CGPoint(x: 10, y: 20), deviceSize: deviceSize)
+        let lift = [DeviceInput.touch(.up, DevicePoint(point: CGPoint(x: 5, y: 5), deviceSize: deviceSize))]
+        #expect(DeviceSurfaceView.mouseDownInputs(liftingScroll: lift, at: point) == lift + [.touch(.down, point)])
+    }
+}
+
 struct SimulatorPickerGroupTests {
     private func simulator(_ name: String, runtime: String = "iOS 27.0", state: String = "Shutdown") -> Simulator {
         Simulator(udid: name, name: name, runtime: runtime, state: state)

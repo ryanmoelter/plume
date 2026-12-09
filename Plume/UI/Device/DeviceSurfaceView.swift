@@ -153,10 +153,14 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard let point = devicePoint(for: event, clamped: false) else { return }
-        for input in liftScrollDrag() { session?.send(input) }
-        isTouching = true
-        session?.send(.touch(.down, point))
+        let point = devicePoint(for: event, clamped: false)
+        isTouching = point != nil
+        for input in Self.mouseDownInputs(liftingScroll: liftScrollDrag(), at: point) { session?.send(input) }
+    }
+
+    /// A click anywhere lifts a scroll's finger, but only one on the device image touches it.
+    nonisolated static func mouseDownInputs(liftingScroll lift: [DeviceInput], at point: DevicePoint?) -> [DeviceInput] {
+        lift + (point.map { [.touch(.down, $0)] } ?? [])
     }
 
     override func mouseDragged(with event: NSEvent) {
