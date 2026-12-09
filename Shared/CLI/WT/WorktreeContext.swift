@@ -2,8 +2,8 @@ import Darwin
 import Foundation
 
 nonisolated enum WorktreeLayout: String, Codable, Sendable, Equatable {
-    /// The root holds a `.bare` repository; worktrees are its direct children
-    /// and there is no main worktree.
+    /// The repository is bare (`BareRepository`), so there is no main
+    /// worktree, and new worktrees go beside the repository.
     case bare
     /// The root is the main worktree; new worktrees go under
     /// `<root>/.plume/worktrees`.
@@ -60,7 +60,7 @@ nonisolated protocol WTContext: AnyObject {
     var baseRef: String { get }
     /// Branches that never show a PR: the base branch and origin's default.
     var trunkBranches: Set<String> { get }
-    /// Configured names plus `.bare` or the main worktree, always.
+    /// Configured names plus, in the standard layout, the main worktree.
     var protected: [String] { get }
     var forgeKind: ForgeKind { get }
     var console: any CLIConsole { get }
@@ -163,7 +163,7 @@ nonisolated final class WorktreeContext: WTContext {
         environment: [String: String]
     ) throws -> WorktreeContext {
         let (layoutRoot, common) = try locate(git: git)
-        let layout: WorktreeLayout = (common as NSString).lastPathComponent == ".bare" ? .bare : .standard
+        let layout: WorktreeLayout = BareRepository.isBareLayout(common) ? .bare : .standard
         // A standard repository's common dir is `<main worktree>/.git`, so its
         // parent is the main worktree from any linked worktree.
         let repoDir = layout == .bare ? common : layoutRoot
@@ -181,7 +181,8 @@ nonisolated final class WorktreeContext: WTContext {
             layout: layout,
             root: layoutRoot,
             repoDir: repoDir,
-            newWorktreesDirectory: layout == .bare ? layoutRoot : "\(layoutRoot)/.plume/worktrees",
+            newWorktreesDirectory: layout == .bare
+                ? BareRepository.worktreesFolder(of: common) : "\(layoutRoot)/.plume/worktrees",
             mainName: layout == .bare ? "" : (layoutRoot as NSString).lastPathComponent,
             settings: settings,
             nerdFontMode: nerdFontMode,
@@ -204,6 +205,7 @@ nonisolated final class WorktreeContext: WTContext {
         guard let top = git.toplevel() else { throw CLIFailure("not inside a git repo") }
         guard let reported = git.commonDir(root: top) else { throw CLIFailure("failed to resolve git common dir") }
         let common = absolute(reported, from: top)
+        if BareRepository.isBareLayout(common) { return (BareRepository.projectRoot(of: common), common) }
         return (mainWorktree(git: git, top: top, commonDir: common), common)
     }
 
@@ -225,21 +227,16 @@ nonisolated final class WorktreeContext: WTContext {
         path.hasPrefix("/") ? lexicallyNormalized(path) : lexicallyNormalized("\(directory)/\(path)")
     }
 
-    /// Neither the bare layout's root nor its `.bare` is a checkout, so
-    /// `--show-toplevel` fails in both. Resolved, as git reports the paths
-    /// beneath it.
+    /// Neither a bare repository nor the folder containing one is a
+    /// checkout, so `--show-toplevel` fails in both. Resolved, as git reports
+    /// the paths beneath it.
     private static func bareLayoutAtWorkingDirectory(git: any WorktreeGit) -> (root: String, commonDir: String)? {
-        let directory = git.workingDirectoryPath as NSString
-        let root = directory.lastPathComponent == ".bare" ? directory.deletingLastPathComponent : directory as String
-        let bare = (root as NSString).appendingPathComponent(".bare")
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: bare, isDirectory: &isDirectory), isDirectory.boolValue,
-              git.commonDir(root: bare) != nil,
-              let resolved = realpath(root, nil)
-        else { return nil }
+        let directory = git.workingDirectoryPath
+        let bare = BareRepository.isBareLayout(directory) ? directory : BareRepository.repository(inContainer: directory)
+        guard let bare, git.commonDir(root: bare) != nil, let resolved = realpath(bare, nil) else { return nil }
         defer { free(resolved) }
-        let resolvedRoot = String(cString: resolved)
-        return (resolvedRoot, "\(resolvedRoot)/.bare")
+        let repository = String(cString: resolved)
+        return (BareRepository.projectRoot(of: repository), repository)
     }
 
     /// Collapses `.` and `..` without touching the file system, which would
@@ -296,17 +293,8 @@ nonisolated final class WorktreeContext: WTContext {
     private var registry: [String: [String]] {
         if let registryCache { return registryCache }
         var registry: [String: [String]] = [:]
-        for entry in git.worktreeEntries() {
-            let name: String
-            if entry.path == root {
-                // The bare layout's root is no worktree, so it has no name.
-                name = mainName
-            } else {
-                name = (entry.path as NSString).lastPathComponent
-                // Skips the bare layout's own `.bare`. Only linked worktrees
-                // are filtered: a main worktree in `~/.dotfiles` keeps its name.
-                if name.hasPrefix(".") { continue }
-            }
+        for entry in git.worktreeEntries() where !entry.isBare {
+            let name = entry.path == root ? mainName : (entry.path as NSString).lastPathComponent
             if name.isEmpty { continue }
             registry[name, default: []].append(entry.path)
         }

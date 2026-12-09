@@ -35,6 +35,21 @@ struct CheckoutFactsTests {
         #expect(facts.isWorktree == false)
     }
 
+    /// `BareRepositoryTests` covers bare repositories under other names,
+    /// which need real contents to be recognized.
+    @Test func aWorktreeOfTheBareLayoutRunsGitInBare() throws {
+        let facts = try #require(CheckoutFacts.parsing("/project/.bare\n/project/main"))
+        #expect(facts.projectRoot == "/project")
+        #expect(facts.repositoryDirectory == "/project/.bare")
+        #expect(facts.isWorktree)
+        #expect(facts.projectName == "project")
+    }
+
+    @Test func aStandardCheckoutRunsGitInItsProjectRoot() throws {
+        let facts = try #require(CheckoutFacts.parsing("/repo/.git\n/elsewhere/feature"))
+        #expect(facts.repositoryDirectory == "/repo")
+    }
+
     @Test func aBareRepositoryWithNoToplevelYieldsNothing() {
         #expect(CheckoutFacts.parsing("/repo.git") == nil)
         #expect(CheckoutFacts.parsing("") == nil)

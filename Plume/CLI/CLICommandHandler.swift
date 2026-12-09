@@ -600,7 +600,7 @@ final class CLICommandHandler {
         return TabWorkspace(
             kind: checkout.facts.isWorktree ? .worktree : .directory,
             directory: directory,
-            repoPath: ProjectRoot.repositoryDirectory(forRoot: checkout.facts.projectRoot),
+            repoPath: checkout.facts.repositoryDirectory,
             branchName: checkout.branch
         )
     }
@@ -614,7 +614,7 @@ final class CLICommandHandler {
         guard checkout.facts.isWorktree, worktree == true else { return }
         task.recordOwnedWorktree(OwnedWorktree(
             path: path,
-            repoPath: ProjectRoot.repositoryDirectory(forRoot: checkout.facts.projectRoot),
+            repoPath: checkout.facts.repositoryDirectory,
             branch: branch == true ? checkout.branch : nil
         ))
     }

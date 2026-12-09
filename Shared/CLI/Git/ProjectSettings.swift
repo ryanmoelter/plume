@@ -65,7 +65,8 @@ nonisolated struct ProjectSettings: Codable, Equatable, Sendable {
 }
 
 /// Every repository's settings plus the defaults row, keyed by the
-/// repository's root path: the main worktree, or the folder holding `.bare`.
+/// repository's root path: the main worktree, or a bare repository's
+/// `BareRepository.projectRoot`.
 nonisolated struct ProjectsConfiguration: Codable, Equatable, Sendable {
     var defaults: ProjectSettings
     var repositories: [String: ProjectSettings]

@@ -1171,7 +1171,7 @@ nonisolated enum ChildSessionWorkspace {
         guard let facts else { return .failure(.failed("\(directory) is not in a git repository, so it has no worktree to cut.")) }
         // One `rev-parse` of the live folder names both the repository and
         // the checkout whose HEAD the worktree starts from.
-        let repository = ProjectRoot.repositoryDirectory(forRoot: facts.projectRoot)
+        let repository = facts.repositoryDirectory
         let prefix = await GitService.shared.configuredBranchPrefix(
             in: repository, configuration: AppSettings.shared.projectsConfiguration
         ) ?? WorkspaceProvisioner.defaultBranchPrefix
