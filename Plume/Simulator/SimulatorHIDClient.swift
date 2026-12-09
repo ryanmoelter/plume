@@ -132,11 +132,18 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     }
 
     /// Relaunches SpringBoard, which leaves an app but does nothing while SpringBoard is frontmost
-    /// (Search, a later home page); `swipeHome()` covers those.
+    /// (Search, a later home page); `swipeHome()` covers those. watchOS has no SpringBoard, so on a
+    /// watch this fails, and only logs.
     func launchSpringBoard() {
         // Blocks on CoreSimulator, so it stays off the input queue.
         let device = device
-        DispatchQueue.global(qos: .userInitiated).async { try? device.launchSpringBoard() }
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try device.launchSpringBoard()
+            } catch {
+                EmulatorLog.error("simulator \(device.name): Home did nothing: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// The home indicator swipe on a device without a home button.
