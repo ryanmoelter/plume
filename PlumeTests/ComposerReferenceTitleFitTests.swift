@@ -48,7 +48,13 @@ struct ComposerReferenceTitleFitTests {
 
     // MARK: - In a composer
 
-    private func composer(_ text: String, width: CGFloat, title: String? = nil) -> (view: ComposerNSTextView, coordinator: MarkdownComposerTextView.Coordinator) {
+    private func composer(
+        _ text: String,
+        width: CGFloat,
+        title: String? = nil,
+        identifiers: [String] = ["PLUME-48"],
+        caret: Int = 0
+    ) -> (view: ComposerNSTextView, coordinator: MarkdownComposerTextView.Coordinator) {
         let tabID = UUID()
         let resolver = MentionResolver(dependencies: .init(
             linearIssue: { _ in nil },
@@ -57,15 +63,17 @@ struct ComposerReferenceTitleFitTests {
             fileIsDirectory: { _ in nil },
             homeDirectory: "/home"
         ))
-        resolver.remember(
-            ResolvedMention(
-                target: "https://linear.app/p/issue/PLUME-48",
-                title: title ?? longTitle,
-                state: .linear(.started, progress: .half, colorHex: "#f2c94c")
-            ),
-            for: issue,
-            tabID: tabID
-        )
+        for identifier in identifiers {
+            resolver.remember(
+                ResolvedMention(
+                    target: "https://linear.app/p/issue/\(identifier)",
+                    title: title ?? longTitle,
+                    state: .linear(.started, progress: .half, colorHex: "#f2c94c")
+                ),
+                for: .linear(identifier: identifier),
+                tabID: tabID
+            )
+        }
         let coordinator = MarkdownComposerTextView.Coordinator(
             text: .constant(""),
             isFocused: .constant(false),
@@ -80,7 +88,7 @@ struct ComposerReferenceTitleFitTests {
         view.composerCoordinator = coordinator
         view.delegate = coordinator
         coordinator.textView = view
-        coordinator.apply(text: text, fontSize: metrics.fontSize, to: view, caret: 0)
+        coordinator.apply(text: text, fontSize: metrics.fontSize, to: view, caret: caret)
         return (view, coordinator)
     }
 
@@ -205,5 +213,97 @@ struct ComposerReferenceTitleFitTests {
         #expect(tokenLines(chip.range, in: view).count == 1)
         #expect(chip.rects.count == 1)
         #expect(chip.rects.allSatisfy { $0.maxX <= columnEnd(of: view) + 0.5 })
+    }
+
+    @Test func everyChipInAParagraphOfManyFits() throws {
+        let text = (0..<12).map { "word @PLUME-\($0 + 1)" }.joined(separator: " ")
+        let (view, _) = composer(text, width: 300, identifiers: (1...12).map { "PLUME-\($0)" })
+        let chips = ComposerDecorations.rects(in: view, metrics: metrics).referenceChips
+        #expect(chips.count == 12)
+        let end = columnEnd(of: view)
+        for chip in chips {
+            #expect(tokenLines(chip.range, in: view).count == 1, "chip at \(chip.range.location)")
+            #expect(chip.rects.allSatisfy { $0.maxX <= end + 0.5 }, "chip at \(chip.range.location)")
+        }
+    }
+
+    /// The wrapped lines' start in a paragraph like `prefix`'s, read from a
+    /// paragraph that wraps, in text container coordinates.
+    private func wrappedLineStart(_ prefix: String, width: CGFloat) throws -> CGFloat {
+        let (probe, _) = composer(prefix + String(repeating: "word ", count: 30), width: width)
+        let layoutManager = try #require(probe.textLayoutManager)
+        let fragment = try #require(layoutManager.textLayoutFragment(for: layoutManager.documentRange.location))
+        try #require(fragment.textLineFragments.count > 1)
+        return fragment.layoutFragmentFrame.minX + fragment.textLineFragments[1].typographicBounds.minX
+    }
+
+    private func freshLineRoom(_ prefix: String, width: CGFloat, brand: ReferenceChipBrand?) throws -> CGFloat {
+        let (probe, _) = composer(prefix, width: width)
+        let container = try #require(probe.textContainer)
+        let lineEnd = container.size.width - container.lineFragmentPadding
+        let taken = ReferenceChipMetrics(fontSize: metrics.fontSize).triggerKern(brand: brand) + metrics.chipPadding + 1
+        return lineEnd - (try wrappedLineStart(prefix, width: width)) - taken
+    }
+
+    @Test(arguments: ["- ", "> > ", "- > "])
+    func aOneLineParagraphsFreshLineRoomMatchesItsWrappedLines(prefix: String) throws {
+        let (view, _) = composer(prefix + "See @PLUME-48 now", width: 320, title: "Short")
+        let chip = try #require(view.referenceChips.first)
+        let room = try #require(ComposerReferenceTitleFit.room(for: chip, in: view, metrics: metrics))
+        let real = try freshLineRoom(prefix, width: 320, brand: chip.brand)
+        #expect(abs(room.onFreshLine - floor(real)) <= 1)
+    }
+
+    @Test(arguments: ["- ", "> > ", "- > "])
+    func aChipThatWrapsInAListOrQuoteTakesTheWrappedLinesRoom(prefix: String) throws {
+        let width: CGFloat = 320
+        let brand = try #require(composer("@PLUME-48 x", width: width).view.referenceChips.first).brand
+        let room = try freshLineRoom(prefix, width: width, brand: brand)
+        var title = "T"
+        while MarkdownComposerStyler.titleWidth(title + "x", font: metrics.body) < room - 3 { title += "x" }
+
+        let (probe, _) = composer(prefix + String(repeating: "word ", count: 30), width: width)
+        let layoutManager = try #require(probe.textLayoutManager)
+        let firstLine = try #require(layoutManager.textLayoutFragment(for: layoutManager.documentRange.location)?.textLineFragments.first)
+        let filled = (probe.string as NSString).substring(with: firstLine.characterRange)
+
+        let (view, _) = composer(filled + "@PLUME-48 end", width: width, title: title)
+        let chip = try chip(in: view)
+        #expect(chip.title?.isCut == false)
+        #expect(tokenLines(chip.range, in: view).count == 1)
+        #expect(chip.rects.count == 1)
+        #expect(chip.rects.allSatisfy { $0.maxX <= columnEnd(of: view) + 0.5 })
+    }
+
+    @Test func textAfterAChipCountsCharactersOutsideTheBasicPlane() {
+        func width(_ text: String) -> CGFloat {
+            let storage = NSTextStorage(string: text, attributes: [.font: metrics.body])
+            return ComposerReferenceTitleFit.stickingWidth(after: NSRange(location: 0, length: 2), in: storage)
+        }
+        #expect(width("@A. b") > 0)
+        #expect(width("@A.😀😀😀 b") - width("@A. b") > 20)
+        #expect(width("@A b") == 0)
+    }
+
+    @Test func aChipLeavingKeepsTheOtherChipsLimits() throws {
+        let text = "See @PLUME-7 here\n\nSee @PLUME-48 now"
+        let (view, _) = composer(text, width: 260, identifiers: ["PLUME-7", "PLUME-48"])
+        let fitted = view.referenceChips
+        #expect(fitted.count == 2)
+        #expect(fitted.allSatisfy { $0.titleWidthLimit != nil })
+
+        let fitter = ComposerReferenceTitleFitter()
+        view.referenceChips = fitted.map { chip in
+            var chip = chip
+            chip.titleWidthLimit = nil
+            return chip
+        }
+        #expect(fitter.fit(view, within: nil, metrics: metrics) != nil)
+        let withoutFirst = fitter.applyingLimits(to: [fitted[1]].map { chip in
+            var chip = chip
+            chip.titleWidthLimit = nil
+            return chip
+        }, in: text)
+        #expect(withoutFirst.first?.titleWidthLimit == fitted[1].titleWidthLimit)
     }
 }

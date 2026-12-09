@@ -319,19 +319,14 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         }
 
         private let titleFitter = ComposerReferenceTitleFitter()
-        /// The caret the last restyle chipped for, which a refit restyles for
-        /// again.
-        private var styledCaret = NSRange(location: 0, length: 0)
 
         /// Fits titled chips to their lines, once the text is laid out.
         func fitReferenceTitles(in textView: NSTextView, within range: NSRange?) {
-            guard let composer = textView as? ComposerNSTextView, let metrics = composer.markdownMetrics else { return }
-            let changed = titleFitter.fit(composer, within: range, metrics: metrics) {
-                style(composer, text: composer.string, caret: styledCaret, accent: ThemeChrome.accentNSColor(isActive: isActive))
-                layOutRestyledText(in: composer)
-            }
-            guard changed else { return }
-            composer.needsDisplay = true
+            guard let metrics = (textView as? ComposerNSTextView)?.markdownMetrics,
+                  let chips = titleFitter.fit(textView, within: range, metrics: metrics)
+            else { return }
+            styleSnapshot = styleSnapshot?.replacingReferences(chips)
+            textView.needsDisplay = true
             host?.invalidateContentHeight()
         }
 
@@ -340,8 +335,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         private var styleSnapshot: MarkdownComposerStyler.Snapshot?
 
         private func style(_ textView: NSTextView, text: String, caret: NSRange, accent: NSColor, incrementally: Bool = true) {
-            let chips = titleFitter.applyingLimits(to: referenceChips(in: text, caret: caret))
-            styledCaret = caret
+            let chips = titleFitter.applyingLimits(to: referenceChips(in: text, caret: caret), in: text)
             let unchanged = (textView as? ComposerNSTextView)?.takeUnchangedEnds()
             styleSnapshot = MarkdownComposerStyler.style(
                 textView.textStorage!,

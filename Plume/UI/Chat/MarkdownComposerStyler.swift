@@ -201,12 +201,20 @@ enum MarkdownComposerStyler {
         fileprivate let lines: [MarkdownLine]
         fileprivate let opensFence: [Bool]
         fileprivate let listEdges: [ListEdges]
-        fileprivate let references: [ComposerReferenceChip]
+        fileprivate var references: [ComposerReferenceChip]
         fileprivate let tints: [NSRange]
         fileprivate let configuration: Configuration
         /// The characters this restyle set attributes on, nil when no line
         /// needed it.
         fileprivate(set) var restyled: NSRange?
+
+        /// This snapshot with `references` as the chips now stand, for limits
+        /// changed in place on the trigger's kern rather than by a restyle.
+        func replacingReferences(_ references: [ComposerReferenceChip]) -> Snapshot {
+            var snapshot = self
+            snapshot.references = references
+            return snapshot
+        }
 
         /// Runs of consecutive lines to restyle, or nil when the edit can't
         /// be placed and everything needs it.
@@ -364,9 +372,7 @@ enum MarkdownComposerStyler {
             if let title = reference.title {
                 storage.addAttribute(.foregroundColor, value: NSColor.clear, range: range)
                 storage.addAttribute(.font, value: hiddenMarkerFont, range: NSRange(location: range.location, length: range.length - 1))
-                let natural = titleWidth(title, font: storage.attribute(.font, at: last, effectiveRange: nil) as? NSFont ?? metrics.body)
-                let reserved = reference.titleWidthLimit.map { min($0, natural) } ?? natural
-                kern = max(0, kern + reserved - typographicWidth(of: range, in: storage))
+                kern = titledTriggerKern(for: reference, title: title, in: storage, metrics: metrics)
             }
             storage.addAttributes([
                 .foregroundColor: NSColor.clear,
@@ -384,6 +390,19 @@ enum MarkdownComposerStyler {
             }
             storage.addAttribute(.kern, value: metrics.chipPadding, range: NSRange(location: last, length: 1))
         }
+    }
+
+    /// The kern on a titled chip's hidden trigger: room for its icons and its
+    /// title, up to its `titleWidthLimit`, less the token's own advance.
+    /// Reads the token's fonts, so they must already be set.
+    static func titledTriggerKern(for reference: ComposerReferenceChip, title: String, in storage: NSTextStorage, metrics: ComposerMarkdownMetrics) -> CGFloat {
+        let font = storage.attribute(.font, at: NSMaxRange(reference.range) - 1, effectiveRange: nil) as? NSFont ?? metrics.body
+        let natural = titleWidth(title, font: font)
+        let reserved = reference.titleWidthLimit.map { min($0, natural) } ?? natural
+        let token = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: reference.range))
+        token.removeAttribute(.kern, range: NSRange(location: 0, length: token.length))
+        let tokenWidth = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(token), nil, nil, nil))
+        return max(0, ReferenceChipMetrics(fontSize: metrics.fontSize).triggerKern(brand: reference.brand) + reserved - tokenWidth)
     }
 
     private static let quote = "\"".utf16.first!
