@@ -46,14 +46,13 @@ struct ChatTurnCollapseTests {
     private func pieces(
         _ messages: [ChatMessage],
         status: TaskStatus = .awaitingReply,
-        workStartedAt: Date? = nil,
         policy: ChatTurnCollapse.Policy = ChatTurnCollapse.Policy()
     ) -> [ChatPiece] {
         ChatPieceSplitter.pieces(
             for: messages,
             status: status,
             hiddenToolUseIDs: [],
-            turns: ChatTurnCollapse.plan(for: messages, status: status, workStartedAt: workStartedAt, policy: policy),
+            turns: ChatTurnCollapse.plan(for: messages, status: status, policy: policy),
             dimensions: dimensions
         )
     }
@@ -161,15 +160,23 @@ struct ChatTurnCollapseTests {
         #expect(result.contains { $0.messageID == "a1" })
     }
 
-    /// A message sent into the running turn shows after it before the
-    /// transcript carries it; the turn's clock started before its work.
     @Test func theLiveTurnNeverCollapsesNorShowsARow() {
-        let running = Array(conversation.prefix(3)) + [
+        for status in [TaskStatus.working, .waitingOnSubagents, .permissionNeeded, .planApproval] {
+            let result = pieces(Array(conversation.prefix(4)), status: status, policy: .init(overrides: ["u1": false]))
+            #expect(!result.contains { $0.id == "u1/turn" })
+            #expect(result.contains { $0.messageID == "a1" })
+        }
+    }
+
+    /// A message sent into the running turn ends the turn there, the same
+    /// as the transcript's copy of it will, so the row does not change
+    /// shape when the copy takes over.
+    @Test func aMessageSentIntoTheRunningTurnSplitsIt() {
+        let steered = Array(conversation.prefix(3)) + [
             message("plume.optimistic.sent.x", .user, [.markdown("Also this")], at: 40)
         ]
-        let result = pieces(running, status: .working, workStartedAt: start, policy: .init(overrides: ["u1": false]))
-        #expect(!result.contains { $0.id == "u1/turn" })
-        #expect(result.contains { $0.messageID == "a1" })
+        let plan = ChatTurnCollapse.plan(for: steered, status: .working, policy: .init())
+        #expect(plan.toggles["a1"]?.isExpanded == false)
     }
 
     @Test func aTurnParkedOnAQuestionStaysOpen() {
@@ -187,9 +194,102 @@ struct ChatTurnCollapseTests {
 
     @Test func anOptimisticRowCollapsesTheTurnBeforeIt() {
         let sent = conversation.prefix(4) + [message("plume.optimistic.sent.x", .user, [.markdown("Next")], at: 120)]
-        let result = pieces(Array(sent), status: .working, workStartedAt: start.addingTimeInterval(120))
+        let result = pieces(Array(sent), status: .working)
         #expect(result.first { $0.id == "u1/turn" }?.content == .turnToggle(isExpanded: false, duration: 94))
     }
+
+    // MARK: - Lines the user did not send
+
+    private func injected(_ id: String, _ kind: InjectedContent, at seconds: TimeInterval) -> ChatMessage {
+        message(id, .user, [.injected(kind, text: "<\(id)>")], at: seconds)
+    }
+
+    @Test func aLineTheUserDidNotSendJoinsTheTurn() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1")], at: 1),
+            injected("skill", .skill(name: "review"), at: 2),
+            message("a2", .assistant, [toolCall("t2"), .markdown("Done")], at: 5)
+        ]
+        let running = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        #expect(running.toggles.isEmpty)
+        #expect(running.members["skill"]?.turnKey == "u1")
+        #expect(running.members["a2"]?.turnKey == "u1")
+        #expect(ChatTurnCollapse.turnKey(containing: "skill", in: messages) == "u1")
+        #expect(ChatTurnCollapse.turnKey(containing: "u1", in: messages) == nil)
+
+        let finished = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(finished.toggles["a1"]?.duration == 5)
+    }
+
+    /// A background task reporting back after the reply was read neither
+    /// collapses the turn nor stretches its duration.
+    @Test func aLateNotificationLeavesTheReadTurnOpen() {
+        let messages = Array(conversation.prefix(4)) + [injected("note", .taskNotification, at: 600)]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.toggles["a1"] == Toggle(turnKey: "u1", isExpanded: true, duration: 94))
+        #expect(plan.members["note"]?.turnKey == "u1")
+    }
+
+    @Test func aNotificationThatWakesTheAgentKeepsTheTurnLive() {
+        let messages = Array(conversation.prefix(4)) + [
+            injected("note", .taskNotification, at: 600),
+            message("a9", .assistant, [toolCall("t9")], at: 601)
+        ]
+        #expect(ChatTurnCollapse.plan(for: messages, status: .working, policy: .init()).toggles.isEmpty)
+    }
+
+    @Test func aCollapsedTurnKeepsItsUserRoleLinesVisible() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1")], at: 1),
+            injected("note", .taskNotification, at: 2),
+            message("a2", .assistant, [toolCall("t2"), .markdown("Done")], at: 5),
+            message("u2", .user, [.markdown("Next")], at: 9)
+        ]
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "note/0", "a2/1/0", "u2/0/0"])
+    }
+
+    /// A local command's output is all the turn holds, and the user ran the
+    /// command to read it.
+    @Test func aCommandsOutputGetsNoRow() {
+        let messages = [
+            message("u1", .user, [.injected(.slashCommand(name: "/context"), text: "<command-name>/context</command-name>")], at: 0),
+            injected("out", .commandOutput(command: "/context"), at: 1),
+            message("u2", .user, [.markdown("Next")], at: 9)
+        ]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.toggles.isEmpty)
+        #expect(plan.members["out"]?.turnKey == "u1")
+        #expect(pieces(messages).contains { $0.messageID == "out" })
+    }
+
+    @Test func anInterruptionIsSentByTheUserAndAnAgentsMessageIsNot() {
+        #expect(injected("i", .interrupted, at: 0).isSentByUser)
+        #expect(injected("s", .shellCommand(command: "ls"), at: 0).isSentByUser)
+        #expect(!injected("m", .agentMessage(name: "child"), at: 0).isSentByUser)
+        #expect(!injected("c", .compactSummary, at: 0).isSentByUser)
+        #expect(!injected("n", .systemNote, at: 0).isSentByUser)
+        #expect(!message("a", .assistant, [.markdown("Hi")]).isSentByUser)
+    }
+
+    // MARK: - Live status
+
+    /// A plan can hide the newest message whole only by hand; the working
+    /// indicator still attaches to it rather than vanishing.
+    @Test func aHiddenNewestMessageStillCarriesTheIndicator() {
+        let messages = Array(conversation.prefix(3))
+        var plan = ChatTurnCollapse.Plan()
+        plan.members["a2"] = .init(turnKey: "u1", hiddenBlocks: [0], isHidden: true)
+        let result = ChatPieceSplitter.pieces(for: messages, status: .working, hiddenToolUseIDs: [], turns: plan, dimensions: dimensions)
+        #expect(result.last?.id == ChatPieceSplitter.workingID)
+        #expect(result.last?.messageID == "a2")
+        #expect(!result.contains { $0.id == "a2/0" })
+        let idle = ChatPieceSplitter.pieces(for: messages, status: .awaitingReply, hiddenToolUseIDs: [], turns: plan, dimensions: dimensions)
+        #expect(!idle.contains { $0.messageID == "a2" })
+    }
+
+    private typealias Toggle = ChatTurnCollapse.Toggle
 
     @Test func settingOffCollapsesNothing() {
         let result = pieces(conversation, policy: .init(collapsesFinishedTurns: false))

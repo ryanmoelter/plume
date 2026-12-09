@@ -320,10 +320,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let store = ReferenceChipStore.shared
         let revision = referenceRevision
         let policy = turnPolicy
-        let workStartedAt = tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) }
         var turns = ChatTurnCollapse.Plan.empty
         let split = { (status: TaskStatus) in
-            turns = ChatTurnCollapse.plan(for: merged, status: status, workStartedAt: workStartedAt, policy: policy)
+            turns = ChatTurnCollapse.plan(for: merged, status: status, policy: policy)
             return cache.pieces(
                 for: merged,
                 status: status,

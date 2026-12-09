@@ -23,6 +23,22 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     var sentID: String?
 }
 
+nonisolated extension ChatMessage {
+    /// Whether the user sent this row, by the rule `ChatOutline` bookmarks
+    /// prompts with. The user's role alone is not the test: a transcript
+    /// records skill bodies, task notifications and system notes under it
+    /// too.
+    var isSentByUser: Bool {
+        role == .user && blocks.contains { block in
+            switch block {
+            case .markdown, .image: true
+            case .injected(let kind, _): kind.isSentByUser
+            case .thinking, .toolCall, .notice: false
+            }
+        }
+    }
+}
+
 nonisolated enum ChatBlock: Equatable {
     case markdown(String)
     case thinking(String)

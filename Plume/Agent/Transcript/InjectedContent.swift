@@ -53,6 +53,17 @@ nonisolated enum InjectedContent: Equatable {
         }
     }
 
+    /// Whether the user produced this line: their own words, a slash or `!`
+    /// command they ran, or an interruption. Everything else is something
+    /// Claude Code, Plume or another session wrote under the user's role.
+    var isSentByUser: Bool {
+        switch self {
+        case .userMessage, .pastedContent, .shellCommand, .interrupted: true
+        case .slashCommand: slashCommandLine != nil
+        default: false
+        }
+    }
+
     /// Whether this renders as a bubble in another agent's voice.
     var isAgentMessage: Bool {
         if case .agentMessage = self { return true }
