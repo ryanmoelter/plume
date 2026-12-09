@@ -561,6 +561,65 @@ struct CodexSessionTests {
         #expect(outcomes.map(\.isParentDriven) == [true])
     }
 
+    /// Starts a thread and a turn, `turn-1`, for "start".
+    private func startedTurn(
+        _ session: CodexSession, client: CodexAppServerClient, sent: @escaping () -> [String]
+    ) async throws -> Int {
+        session.start(
+            workingDirectory: "/tmp/project",
+            resumeThreadID: nil,
+            model: nil,
+            collaborationMode: .default,
+            environment: [:]
+        )
+        var cursor = 0
+        try await answer("initialize", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        try await answer("account/rateLimits/read", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        try await answer("model/list", result: .object(["data": .array([])]), client: client, sent: sent, cursor: &cursor)
+        try await answer("permissionProfile/list", result: .object(["data": .array([])]), client: client, sent: sent, cursor: &cursor)
+        try await answer("thread/start", result: .object([
+            "thread": .object(["id": .string("thread-1")])
+        ]), client: client, sent: sent, cursor: &cursor)
+        try await answer("thread/items/list", result: .object([
+            "data": .array([]), "nextCursor": .null
+        ]), client: client, sent: sent, cursor: &cursor)
+        session.submit(text: "start")
+        try await answer("turn/start", result: .object([
+            "turn": .object(["id": .string("turn-1")])
+        ]), client: client, sent: sent, cursor: &cursor)
+        client.receive(#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#)
+        return cursor
+    }
+
+    /// No item settled the message, and once the turn has completed none
+    /// ever will.
+    @Test func aSentMessageTheTurnNeverSettledRetiresWithTheTurn() async throws {
+        let (session, client, sent) = makeSession()
+        defer {
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+        }
+        _ = try await startedTurn(session, client: client, sent: sent)
+        #expect(session.sentMessages.map(\.turnID) == ["turn-1"])
+
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
+
+        try await waitUntil { session.sentMessages.isEmpty }
+    }
+
+    @Test func anExitWhileASteerIsInFlightRecordsNoRowForIt() async throws {
+        let (session, client, sent) = makeSession()
+        defer { session.itemStore.forget(tabID: session.tabID) }
+        var cursor = try await startedTurn(session, client: client, sent: sent)
+
+        let steered = Task { await session.steer(text: "also this") }
+        try await answer("turn/steer", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+        session.stop()
+
+        #expect(await steered.value)
+        #expect(session.sentMessages.isEmpty)
+    }
+
     @Test func aSteerWithoutAnAddressableTurnIsRetainedByTheCaller() async {
         let (session, _, _) = makeSession()
         #expect(!session.canSteer)

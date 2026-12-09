@@ -701,7 +701,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
         // Before the request, which the transcript's copy can beat back.
         let sent = recordingSent(normalized, turnID: currentTurnID, steersTurn: true)
         guard await steerTurn(with: normalized) else { return false }
-        if let sent { sentMessages.append(sent) }
+        // An exit during the request has already dropped every sent message.
+        if let sent, !hasExited { sentMessages.append(sent) }
         return true
     }
 
@@ -820,6 +821,22 @@ final class CodexSession: AgentSession, SideQuestionSession {
     func settleSentMessages(against transcript: [ChatMessage]) {
         let remaining = OptimisticSentMessage.unsettled(sentMessages, in: transcript)
         if remaining != sentMessages { sentMessages = remaining }
+    }
+
+    /// The sent messages a turn carried. A turn with no id claims every one,
+    /// since a message for the next turn is only sent once this call returns.
+    private func sentMessageIDs(inTurn turnID: String?) -> Set<String> {
+        Set(sentMessages.lazy.filter { turnID == nil || $0.turnID == turnID }.map(\.id))
+    }
+
+    /// The turn's items have all arrived by its completion, so a message
+    /// they did not settle never will be.
+    private func retireSentMessages(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        settleSentMessages(against: itemStore.transcript(forTab: tabID)?.messages ?? [])
+        if sentMessages.contains(where: { ids.contains($0.id) }) {
+            sentMessages.removeAll { ids.contains($0.id) }
+        }
     }
 
     /// Once no app-server holds them, a row would claim a delivery nothing
@@ -1340,9 +1357,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case "turn/completed":
             if let sessionID { backgroundTasks.refresh(threadID: sessionID) }
             detachedProcesses?.refresh()
+            let ended = sentMessageIDs(inTurn: params["turn"]?["id"]?.stringValue)
             endTurn(params["turn"] ?? .null, threadID: threadID(in: params) ?? sessionID)
             Task {
                 await itemStore.flush(tabID: tabID)
+                retireSentMessages(ended)
                 await CodexSubagentStore.shared.flush(tabID: tabID)
             }
         case "item/agentMessage/delta":

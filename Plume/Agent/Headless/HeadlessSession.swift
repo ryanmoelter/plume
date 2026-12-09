@@ -292,6 +292,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private(set) var deliveringMessages: [DeliveringMessage] = []
 
     private(set) var sentMessages: [OptimisticSentMessage] = []
+    /// How long after a turn ends its sent messages wait for the transcript
+    /// read that settles them. One still unsettled after that never will be:
+    /// its line is on disk in a form the match misses, or not at all, as for
+    /// some slash commands.
+    @ObservationIgnored var sentSettleGrace: Duration = .seconds(2)
+    @ObservationIgnored private var retiringSentIDs: Set<String> = []
+    @ObservationIgnored private(set) var sentRetirement: Task<Void, Never>?
 
     /// Claude Code proposes plans through `ExitPlanMode`.
     let supportsPlanApproval = true
@@ -757,12 +764,15 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// badly.
     private func recordSent(_ turn: OutgoingTurn, uuid: String) {
         guard turn.userBlocks != nil else { return }
-        let transcript = InheritedForkHistory.shared.messages(forTab: tabID)
-            + (TranscriptStore.shared.transcript(forTab: tabID)?.messages ?? [])
         guard let sent = OptimisticSentMessage.recording(
-            turn.display, tabID: tabID, transcript: transcript, transcriptID: uuid
+            turn.display, tabID: tabID, transcript: transcriptMessages, transcriptID: uuid
         ) else { return }
         sentMessages.append(sent)
+    }
+
+    private var transcriptMessages: [ChatMessage] {
+        InheritedForkHistory.shared.messages(forTab: tabID)
+            + (TranscriptStore.shared.transcript(forTab: tabID)?.messages ?? [])
     }
 
     func settleSentMessages(against transcript: [ChatMessage]) {
@@ -770,11 +780,34 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if remaining != sentMessages { sentMessages = remaining }
     }
 
+    /// Retires the messages the ended turn carried once the transcript has
+    /// had `sentSettleGrace` to show them. A message sent after this call
+    /// belongs to a later turn and waits for that one's end.
+    private func retireSentMessagesAfterGrace() {
+        retiringSentIDs.formUnion(sentMessages.map(\.id))
+        guard !retiringSentIDs.isEmpty else { return }
+        sentRetirement?.cancel()
+        sentRetirement = Task { [weak self, grace = sentSettleGrace] in
+            try? await Task.sleep(for: grace)
+            guard !Task.isCancelled, let self else { return }
+            self.sentRetirement = nil
+            self.settleSentMessages(against: self.transcriptMessages)
+            let retiring = self.retiringSentIDs
+            self.retiringSentIDs = []
+            if self.sentMessages.contains(where: { retiring.contains($0.id) }) {
+                self.sentMessages.removeAll { retiring.contains($0.id) }
+            }
+        }
+    }
+
     /// Once no process holds them, a row would claim a delivery nothing can
     /// confirm any more. Requeuing one instead could send it twice, since
     /// the line may be on disk under a form a text match misses, so a
     /// message the transcript never shows is simply gone.
     private func dropSentMessages() {
+        sentRetirement?.cancel()
+        sentRetirement = nil
+        retiringSentIDs = []
         if !sentMessages.isEmpty { sentMessages = [] }
     }
 
@@ -1773,6 +1806,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func finishTurn(_ result: TurnResult) {
+        retireSentMessagesAfterGrace()
         var outcome = AgentTurnOutcome(
             text: result.text,
             isError: result.isError && !wasInterrupted,

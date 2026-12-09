@@ -200,6 +200,19 @@ struct OptimisticSentMessageTests {
         #expect(handoffs == ["u1/0": "\(optimisticID)/0"])
     }
 
+    /// The copy's image has no counterpart in the optimistic row, which drew
+    /// only text, so it grows in rather than starting at the text's height.
+    @Test func aPieceTheOptimisticRowLackedArrivesOnItsOwn() {
+        let optimistic = sent("look", uuid: "s1")
+        let previous = [piece("\(optimistic.id)/0/0", message: optimistic.id, role: .user)]
+        let current = [piece("u1/0/0", message: "u1", role: .user), piece("u1/1", message: "u1", role: .user)]
+        let copy = ChatMessage(id: "u1", role: .user, blocks: [.markdown("look"), .image(image)], timestamp: nil)
+
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current, rows: rows([optimistic.message, copy]))
+
+        #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0"])
+    }
+
     @Test func noOptimisticRowLeavingMeansNoHandoff() {
         let previous = [piece("a/0", message: "a", role: .assistant)]
         let current = previous + [piece("u1/0", message: "u1", role: .user)]
@@ -382,6 +395,24 @@ struct HeadlessSentMessageTests {
 
         #expect(session.sentMessages.isEmpty)
         #expect(session.queuedMessages.isEmpty)
+    }
+
+    /// The transcript never showed "hello", so once the turn has ended and
+    /// the transcript has had its chance, the row goes. "later" belongs to
+    /// the turn that starts as this one ends.
+    @Test func aMessageItsTurnNeverSettledRetiresAfterTheTurnEnds() async throws {
+        let (session, _) = makeSession()
+        session.sentSettleGrace = .zero
+        session.submit(blocks: [.text("hello")])
+        try handle(Self.mainAssistant, in: session)
+        session.submit(blocks: [.text("later")])
+        #expect(session.sentMessages.map(\.text) == ["hello"])
+
+        try handle(Self.result, in: session)
+        #expect(session.sentMessages.map(\.text) == ["hello", "later"])
+        await session.sentRetirement?.value
+
+        #expect(session.sentMessages.map(\.text) == ["later"])
     }
 
     @Test func aRestartedSessionInheritsNoSentMessages() {
