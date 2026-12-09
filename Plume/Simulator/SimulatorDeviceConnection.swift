@@ -7,7 +7,7 @@ import os
 /// A booted iOS Simulator, captured and driven in-process through `Plume/Simulator`'s private
 /// CoreSimulator and SimulatorKit wrappers. Closing it never shuts the simulator down.
 ///
-/// `@unchecked Sendable`: `device` and `hid` are written once, in `connect()`, under `lock`.
+/// `@unchecked Sendable`: `device`, `hid` and `endStream` are only touched under `lock`.
 nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked Sendable {
     /// A watch's Digital Crown turns this much for one wheel notch. Not measured against a real crown.
     static let crownDeltaPerNotch = 0.1
@@ -18,6 +18,7 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
     private let lock = NSLock()
     private var device: SimulatorDevice?
     private var hid: SimulatorHIDClient?
+    private var endStream: (id: UUID, end: @Sendable (any Error) -> Void)?
 
     init(udid: String, developerDirectory: String, form: SimulatorForm?) {
         self.udid = udid
@@ -27,13 +28,18 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
 
     func connect() async throws -> DeviceConnectionInfo {
         let (udid, developerDirectory) = (udid, developerDirectory)
+        let finish: @Sendable (any Error) -> Void = { [weak self] in self?.finishStream($0) }
         let (device, hid, size) = try await Self.offMain {
             let device = try SimulatorDevice.find(udid: udid, developerDirectory: developerDirectory)
             guard device.isBooted else {
                 throw DeviceConnectionError(message: "\(device.name) isn't booted (\(device.stateString)).")
             }
-            let hid = try SimulatorHIDClient(device: device)
-            let size = device.nativeScreenSizes.first.map { CGSize(width: $0.width, height: $0.height) }
+            let hid = try SimulatorHIDClient(device: device) {
+                finish(SimulatorNativeError("\(device.name) is no longer booted (\(device.stateString))."))
+            }
+            let native = device.nativeScreenSizes
+            let size = SimulatorSurfaceSelector.select(from: native, nativeSizes: native)
+                .map { CGSize(width: native[$0].width, height: native[$0].height) }
             return (device, hid, size)
         }
         lock.withLock {
@@ -53,15 +59,22 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
         }
         let display = SimulatorDisplayConnection(device: device)
         let ended = OSAllocatedUnfairLock(initialState: false)
-        continuation.onTermination = { _ in
+        let end: @Sendable (any Error) -> Void = { continuation.finish(throwing: $0) }
+        let streamID = UUID()
+        lock.withLock { endStream = (streamID, end) }
+        continuation.onTermination = { [weak self] _ in
             ended.withLock { $0 = true }
             display.stop()
+            self?.forgetStream(streamID)
         }
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                try display.start { frame in
-                    if let deviceFrame = Self.deviceFrame(frame) { continuation.yield(deviceFrame) }
-                }
+                try display.start(
+                    onFrame: { frame in
+                        if let deviceFrame = Self.deviceFrame(frame) { continuation.yield(deviceFrame) }
+                    },
+                    onEnded: end
+                )
                 // A consumer that left while the display started never saw its callbacks registered.
                 if ended.withLock({ $0 }) { display.stop() }
             } catch {
@@ -69,6 +82,16 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             }
         }
         return stream
+    }
+
+    /// A failed input that finds the simulator gone ends the stream too, so the tab offers
+    /// Reconnect rather than freezing on the last frame.
+    private func finishStream(_ error: any Error) {
+        lock.withLock { endStream?.end }?(error)
+    }
+
+    private func forgetStream(_ id: UUID) {
+        lock.withLock { if endStream?.id == id { endStream = nil } }
     }
 
     /// The frame is the simulator's live framebuffer, which the guest keeps drawing into.
