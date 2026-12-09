@@ -699,7 +699,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         guard normalized.hasContent, canSteer else { return false }
         hasUserSubmitted = true
         // Before the request, which the transcript's copy can beat back.
-        let sent = recordingSent(normalized, turnID: currentTurnID)
+        let sent = recordingSent(normalized, turnID: currentTurnID, steersTurn: true)
         guard await steerTurn(with: normalized) else { return false }
         if let sent { sentMessages.append(sent) }
         return true
@@ -800,9 +800,13 @@ final class CodexSession: AgentSession, SideQuestionSession {
         }
     }
 
-    private func recordingSent(_ blocks: [UserContentBlock], turnID: String?) -> OptimisticSentMessage? {
+    private func recordingSent(_ blocks: [UserContentBlock], turnID: String?, steersTurn: Bool = false) -> OptimisticSentMessage? {
         OptimisticSentMessage.recording(
-            blocks, tabID: tabID, transcript: itemStore.transcript(forTab: tabID)?.messages ?? [], turnID: turnID
+            blocks,
+            tabID: tabID,
+            transcript: itemStore.transcript(forTab: tabID)?.messages ?? [],
+            turnID: turnID,
+            steersTurn: steersTurn
         )
     }
 
@@ -816,6 +820,13 @@ final class CodexSession: AgentSession, SideQuestionSession {
     func settleSentMessages(against transcript: [ChatMessage]) {
         let remaining = OptimisticSentMessage.unsettled(sentMessages, in: transcript)
         if remaining != sentMessages { sentMessages = remaining }
+    }
+
+    /// Once no app-server holds them, a row would claim a delivery nothing
+    /// can confirm any more, and requeuing one could send it twice.
+    private func dropSentMessages() {
+        turnStartMessageID = nil
+        if !sentMessages.isEmpty { sentMessages = [] }
     }
 
     private func flushQueue() {
@@ -954,6 +965,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if let sessionID { client.releaseThread(threadID: sessionID, turnID: currentTurnID) }
         client.stop()
         hasExited = true
+        dropSentMessages()
     }
 
     /// Refresh carries only unsent messages. The interrupted turn may have
@@ -1958,6 +1970,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         workingSince = nil
         isReady = false
         pendingTurnStartSequence = nil
+        dropSentMessages()
         interruptRequested = false
         sendsQueueAsOneTurn = false
         pendingPermissions.removeAll()

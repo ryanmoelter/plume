@@ -383,14 +383,14 @@ private nonisolated struct SegmentBorder: Shape {
     .frame(width: 560)
 }
 
-/// Names an optimistic row's pieces to the control server, so a driver can
-/// watch a sent message appear and then give way to the transcript's copy,
-/// which registers nothing.
+/// Names an optimistic row to the control server, once, on its first piece,
+/// so a driver can watch a sent message appear and then give way to the
+/// transcript's copy, which registers nothing.
 private struct OptimisticRowRegistration: ViewModifier {
     let piece: ChatPiece
 
     func body(content: Content) -> some View {
-        if OptimisticRow.isOptimistic(messageID: piece.messageID) {
+        if OptimisticRow.isFirstPiece(piece) {
             content.plumeID(AccessibilityID.optimisticMessage, label: piece.messageID, value: piece.copySource)
         } else {
             content

@@ -20,6 +20,9 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
     /// The Codex turn the message started or steered, once known. Its rows'
     /// ids carry it.
     var turnID: String?
+    /// Sent into a running turn as a steer, so the turn's first user row is
+    /// the prompt that started it, never this message's copy.
+    var steersTurn: Bool
     /// User rows the transcript already held when the message was sent, which
     /// can never be its copy. A text match alone would let an earlier "yes"
     /// settle a second one.
@@ -29,6 +32,7 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
         blocks: [UserContentBlock],
         transcriptID: String? = nil,
         turnID: String? = nil,
+        steersTurn: Bool = false,
         earlierRowIDs: Set<String> = [],
         sentAt: Date = Date(),
         id: String = OptimisticRow.idPrefix + "sent." + UUID().uuidString
@@ -39,6 +43,7 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
         self.sentAt = sentAt
         self.transcriptID = transcriptID
         self.turnID = turnID
+        self.steersTurn = steersTurn
         self.earlierRowIDs = earlierRowIDs
     }
 
@@ -47,7 +52,8 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
             id: id,
             role: .user,
             blocks: OptimisticRow.blocks(text: text, images: images),
-            timestamp: sentAt
+            timestamp: sentAt,
+            sentID: transcriptID
         )
     }
 
@@ -59,7 +65,23 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
         guard row.role == .user else { return false }
         if let transcriptID, row.id == transcriptID || row.sentID == transcriptID { return true }
         guard let turnID, !earlierRowIDs.contains(row.id) else { return false }
-        return row.id.hasPrefix(CodexItemStore.messageID(itemID: "", turnID: turnID))
+        return row.id.hasPrefix(Self.rowIDPrefix(turnID: turnID))
+    }
+
+    private static func rowIDPrefix(turnID: String) -> String {
+        CodexItemStore.messageID(itemID: "", turnID: turnID)
+    }
+
+    /// A steer recorded before its turn's prompt row was read would
+    /// otherwise take that row by its turn id, since nothing else may
+    /// claim it: a first message has no sent message of its own.
+    private func excludingTurnOpener(in userRows: [ChatMessage]) -> Self {
+        guard steersTurn, let turnID,
+              let opener = userRows.first(where: { $0.id.hasPrefix(Self.rowIDPrefix(turnID: turnID)) })
+        else { return self }
+        var message = self
+        message.earlierRowIDs.insert(opener.id)
+        return message
     }
 
     /// Whether `row` reads as this message, for a line the transport did not
@@ -78,6 +100,7 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
     static func unsettled(_ sent: [Self], in transcript: [ChatMessage]) -> [Self] {
         guard !sent.isEmpty else { return [] }
         let userRows = transcript.filter { $0.role == .user }
+        let sent = sent.map { $0.excludingTurnOpener(in: userRows) }
         var claimed: Set<String> = []
         var settled: Set<String> = []
         for match in [isNamed, isCarried] as [(Self) -> (ChatMessage) -> Bool] {
@@ -106,6 +129,7 @@ extension OptimisticSentMessage {
         transcript: [ChatMessage],
         transcriptID: String? = nil,
         turnID: String? = nil,
+        steersTurn: Bool = false,
         firstMessages: PendingFirstMessageStore = .shared
     ) -> Self? {
         guard blocks.hasContent else { return nil }
@@ -118,6 +142,7 @@ extension OptimisticSentMessage {
             blocks: blocks,
             transcriptID: transcriptID,
             turnID: turnID,
+            steersTurn: steersTurn,
             earlierRowIDs: Set(transcript.lazy.filter { $0.role == .user }.map(\.id))
         )
     }

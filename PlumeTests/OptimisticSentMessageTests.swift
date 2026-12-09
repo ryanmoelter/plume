@@ -135,6 +135,17 @@ struct OptimisticSentMessageTests {
         ).count == 1)
     }
 
+    /// The turn's prompt may not be read yet when a steer is recorded, and
+    /// a first message has no sent message to claim it.
+    @Test func aSteerNeverSettlesAgainstItsTurnsPrompt() {
+        let steer = OptimisticSentMessage(blocks: [.text("also")], turnID: "t2", steersTurn: true)
+        let prompt = user(CodexItemStore.messageID(itemID: "item-1", turnID: "t2"), "start")
+        let steerRow = user(CodexItemStore.messageID(itemID: "item-4", turnID: "t2"), "also")
+
+        #expect(OptimisticSentMessage.unsettled([steer], in: [prompt]).count == 1)
+        #expect(OptimisticSentMessage.unsettled([steer], in: [prompt, steerRow]).isEmpty)
+    }
+
     @Test func anImageShowsInTheRowAndAnImageOnlyRowSettlesAnImageOnlyMessage() {
         let withText = OptimisticSentMessage(blocks: [.text("look"), .image(image)])
         #expect(withText.message.blocks == [.markdown("look"), .image(image)])
@@ -173,12 +184,18 @@ struct OptimisticSentMessageTests {
         )
     }
 
+    private func rows(_ messages: [ChatMessage]) -> (String) -> ChatMessage? {
+        let byID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        return { byID[$0] }
+    }
+
     @Test func theTranscriptsCopyTakesOverTheOptimisticRowsPieces() {
-        let optimisticID = OptimisticRow.idPrefix + "sent.x"
+        let optimistic = sent("next", uuid: "s1")
+        let optimisticID = optimistic.id
         let previous = [piece("a/0", message: "a", role: .assistant), piece("\(optimisticID)/0", message: optimisticID, role: .user)]
         let current = [piece("a/0", message: "a", role: .assistant), piece("u1/0", message: "u1", role: .user), piece("b/0", message: "b", role: .assistant)]
 
-        let handoffs = ChatListMotion.handoffs(previous: previous, current: current)
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current, rows: rows([optimistic.message, user("u1", "next")]))
 
         #expect(handoffs == ["u1/0": "\(optimisticID)/0"])
     }
@@ -186,7 +203,40 @@ struct OptimisticSentMessageTests {
     @Test func noOptimisticRowLeavingMeansNoHandoff() {
         let previous = [piece("a/0", message: "a", role: .assistant)]
         let current = previous + [piece("u1/0", message: "u1", role: .user)]
-        #expect(ChatListMotion.handoffs(previous: previous, current: current).isEmpty)
+        #expect(ChatListMotion.handoffs(previous: previous, current: current, rows: rows([user("u1", "hi")])).isEmpty)
+    }
+
+    /// A task notification landing in the same build as the copy grows in
+    /// on its own, whichever comes first.
+    @Test func aHandoffPairsBySentUUIDAndNeverWithALineTheUserDidNotSend() {
+        let byUUID = sent("also this", uuid: "s1")
+        let byText = sent("and this")
+        let note = ChatMessage(id: "note", role: .user, blocks: [.injected(.taskNotification, text: "<task-notification/>")], timestamp: nil)
+        let previous = [byUUID, byText].map { piece("\($0.id)/0/0", message: $0.id, role: .user) }
+        let current = [
+            piece("note/0", message: "note", role: .user),
+            piece("t2/0/0", message: "t2", role: .user),
+            piece("att/0/0", message: "att", role: .user)
+        ]
+        let lookup = rows([byUUID.message, byText.message, note, user("att", "also this", sentID: "s1"), user("t2", "and this")])
+
+        #expect(byUUID.message.sentID == "s1")
+        #expect(ChatListMotion.handoffs(previous: previous, current: current, rows: lookup) == [
+            "att/0/0": "\(byUUID.id)/0/0",
+            "t2/0/0": "\(byText.id)/0/0"
+        ])
+        #expect(ChatListMotion.handoffs(previous: [previous[1]], current: [current[0]], rows: lookup).isEmpty)
+    }
+
+    @Test func anOptimisticRowRegistersOnceOnItsFirstPiece() {
+        let id = OptimisticRow.idPrefix + "sent.x"
+        #expect(OptimisticRow.isFirstPiece(piece("\(id)/0/0", message: id, role: .user)))
+        #expect(OptimisticRow.isFirstPiece(piece("\(id)/0", message: id, role: .user)))
+        #expect(!OptimisticRow.isFirstPiece(piece("\(id)/0/1", message: id, role: .user)))
+        #expect(!OptimisticRow.isFirstPiece(piece("\(id)/1", message: id, role: .user)))
+        #expect(!OptimisticRow.isFirstPiece(piece("u1/0/0", message: "u1", role: .user)))
+        let notice = "\(OptimisticFirstMessage.messageID).failure"
+        #expect(!OptimisticRow.isFirstPiece(piece("\(notice)/0", message: notice, role: .notice)))
     }
 
     /// The pin set on the optimistic row moves to the transcript's piece, so
@@ -319,6 +369,30 @@ struct HeadlessSentMessageTests {
         #expect(session.deliveringMessages.isEmpty)
         #expect(session.sentMessages.map(\.text) == ["also this"])
         #expect(session.sentMessages.first?.transcriptID == (try uuid(of: lines.all.last)))
+    }
+
+    /// Nothing can confirm delivery once the process is gone, and putting
+    /// the message back in the queue could send it twice.
+    @Test func anExitDropsUnsettledSentMessages() {
+        let (session, _) = makeSession()
+        session.submit(blocks: [.text("hello")])
+        #expect(session.sentMessages.count == 1)
+
+        session.debugExit(status: 1, errorLine: nil)
+
+        #expect(session.sentMessages.isEmpty)
+        #expect(session.queuedMessages.isEmpty)
+    }
+
+    @Test func aRestartedSessionInheritsNoSentMessages() {
+        let (previous, _) = makeSession()
+        previous.submit(blocks: [.text("hello")])
+        #expect(previous.sentMessages.count == 1)
+        let (resumed, _) = makeSession()
+
+        resumed.inherit(from: previous)
+
+        #expect(resumed.sentMessages.isEmpty)
     }
 
     @Test func anExitBeforeTheRequestPutsTheMessageBackInTheQueue() throws {

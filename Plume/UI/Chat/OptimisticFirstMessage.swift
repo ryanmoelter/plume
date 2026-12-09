@@ -116,6 +116,20 @@ nonisolated enum OptimisticRow {
         return collapsedWhitespace(slashCommandText) == collapsedWhitespace(wanted)
     }
 
+    /// Whether `piece` opens an optimistic message: a user row's piece whose
+    /// id path is all zeros past the message id. The first message's
+    /// failure notice is a notice, not the message.
+    @MainActor static func isFirstPiece(_ piece: ChatPiece) -> Bool {
+        guard piece.role == .user, isOptimistic(messageID: piece.messageID),
+              piece.id.hasPrefix(piece.messageID + "/") else { return false }
+        return piece.id.dropFirst(piece.messageID.count + 1).split(separator: "/").allSatisfy { $0 == "0" }
+    }
+
+    /// The text an optimistic row was drawn from, as `carries` compares it.
+    static func text(of row: ChatMessage) -> String {
+        row.prose.isEmpty ? row.injectedText : row.prose
+    }
+
     private static func collapsedWhitespace(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }

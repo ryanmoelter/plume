@@ -518,6 +518,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         process = nil
         processGeneration += 1
         if markingExited { hasExited = true }
+        dropSentMessages()
         // Forgotten rather than emptied, so a tab switched to the terminal
         // transport reads its tasks from the transcript again.
         backgroundTasks.forget(tabID: tabID)
@@ -769,6 +770,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if remaining != sentMessages { sentMessages = remaining }
     }
 
+    /// Once no process holds them, a row would claim a delivery nothing can
+    /// confirm any more. Requeuing one instead could send it twice, since
+    /// the line may be on disk under a form a text match misses, so a
+    /// message the transcript never shows is simply gone.
+    private func dropSentMessages() {
+        if !sentMessages.isEmpty { sentMessages = [] }
+    }
+
     private func requeue(delivering messages: [DeliveringMessage]) {
         for message in messages.reversed() {
             requeue(message.turn, atFront: true, wasAbsorbed: message.state == .absorbed)
@@ -978,7 +987,6 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
         } + sideQuestions
         openingMessage = openingMessage ?? previous.openingMessage
-        sentMessages = previous.sentMessages + sentMessages
         if unsentPreamble.isEmpty { unsentPreamble = previous.unsentPreamble }
         titleRequester = previous.titleRequester
         hasUserSubmitted = hasUserSubmitted || previous.hasUserSubmitted
@@ -1868,6 +1876,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         endDeliveryHold()
         // Never delivered, so a reconnect still can.
         requeue(delivering: deliveringMessages)
+        dropSentMessages()
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
