@@ -10,6 +10,10 @@ nonisolated struct StackSnapshot: Equatable, Sendable {
     var needsRestack: Set<String> = []
     /// Roots behind the trunk tip.
     var behindTrunk: Set<String> = []
+    /// Branches with an upstream or an `origin/<branch>`. The forge matches a
+    /// pull request by head branch name only, so a branch never pushed could
+    /// match someone else's; only these are looked up.
+    var pushed: Set<String> = []
 }
 
 /// What one read of a checkout found. Everything but the snapshot is about
@@ -23,9 +27,7 @@ nonisolated struct StackLoad: Equatable, Sendable {
     var snapshot: StackSnapshot?
 }
 
-/// Reads stack state the way `plume stack list` does, and never writes it:
-/// the CLI owns `branches.json`, and a prune it would flush stays in memory
-/// here.
+/// Reads stack state without writing it; a prune stays in memory.
 nonisolated enum StackSnapshotLoader {
     static func load(directory: String, configuration: ProjectsConfiguration) -> StackLoad {
         guard let located = try? WorktreeContext.locate(git: ProcessWorktreeGit(workingDirectory: directory)) else {
@@ -57,12 +59,14 @@ nonisolated enum StackSnapshotLoader {
         let stack = StackGraph.stack(all, of: current)
         let cascaded = (try? context.cascadedNeedsRestack(stack)) ?? [:]
         let behind = StackGraph.roots(stack).filter { (try? context.behindTrunk(stack, $0)) == true }
+        let pushed = stack.keys.filter { git.originAheadBehind($0) != nil || git.resolve("\($0)@{upstream}") != nil }
         return StackSnapshot(
             trunk: trunk,
             current: current,
             branches: stack,
             needsRestack: Set(cascaded.filter(\.value).keys),
-            behindTrunk: Set(behind)
+            behindTrunk: Set(behind),
+            pushed: Set(pushed)
         )
     }
 }
