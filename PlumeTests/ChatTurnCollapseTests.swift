@@ -422,6 +422,35 @@ struct ChatTurnCollapseTests {
             #expect(cached == pieces(conversation, policy: policy))
         }
     }
+
+    // MARK: - Revealing a hidden piece
+
+    /// Only a collapsed turn takes an override, so a turn that has nothing
+    /// folded yet still folds on the next send. The jump is asked for either
+    /// way.
+    @Test(arguments: [nil, true, false] as [Bool?])
+    func revealExpandsOnlyACollapsedTurn(toggleExpanded: Bool?) {
+        let tabID = UUID()
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let controller = ChatListController()
+        defer { controller.tearDown() }
+        let commands = ChatListCommands()
+        commands.controller = controller
+        var pieces = [ChatPiece(id: "a1/0", messageID: "a1", role: .assistant, content: .markdown(.paragraph("Done."), index: 0), wash: .none)]
+        if let toggleExpanded {
+            pieces.insert(ChatPiece(
+                id: ChatTurnCollapse.toggleID("u1"), messageID: "a1", role: .assistant,
+                content: .turnToggle(isExpanded: toggleExpanded, duration: nil), wash: .none
+            ), at: 0)
+        }
+        controller.update(ChatListInputs(pieces: pieces, tabID: tabID))
+
+        commands.reveal(pieceID: "a2/0", turnKey: "u1")
+
+        let expected: [String: Bool] = toggleExpanded == false ? ["u1": true] : [:]
+        #expect(ChatTurnExpansion.forTab(tabID).overrides == expected)
+        #expect(controller.awaitedJump == "a2/0")
+    }
 }
 
 private extension ChatTurnCollapse.Plan {

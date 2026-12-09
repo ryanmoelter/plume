@@ -62,8 +62,12 @@ final class ChatListCommands {
     /// Scrolls to a piece that a collapsed turn may be hiding: expands the
     /// turn, then jumps once the piece is in the list. `turnKey` comes from
     /// `ChatTurnCollapse.turnKey(containing:in:)`.
+    ///
+    /// Only a collapsed turn gets an override: one on a turn that hides
+    /// nothing yet would keep it open after the next send.
     func reveal(pieceID: String, turnKey: String?) {
-        if let turnKey, let tabID = controller?.inputs.tabID {
+        if let turnKey, let controller, let tabID = controller.inputs.tabID,
+           controller.isCollapsed(turn: turnKey) {
             ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
         }
         controller?.scrollWhenPresent(to: pieceID)
@@ -607,6 +611,14 @@ final class ChatListController: NSObject {
         }
     }
 
+    func isCollapsed(turn key: String) -> Bool {
+        let id = ChatTurnCollapse.toggleID(key)
+        return inputs.pieces.contains { piece in
+            guard piece.id == id, case .turnToggle(isExpanded: false, _) = piece.content else { return false }
+            return true
+        }
+    }
+
     func pin(pieceID: String) {
         pendingPin = pieceID
         model.setAnchor(pieceID, inset: pinTopInset)
@@ -800,6 +812,7 @@ final class ChatListController: NSObject {
     func heightEase(of id: String) -> ChatListAnimator.Ease? { animator.eases[id] }
     var pinnedID: String? { model.anchorID }
     var slack: CGFloat { model.slack }
+    var awaitedJump: String? { pendingJump }
 
     /// Feeds a measurement in as if the row reported it.
     func reportMeasurement(_ height: CGFloat, for id: String) {
