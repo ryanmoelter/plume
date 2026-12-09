@@ -7,16 +7,25 @@ nonisolated enum ReferenceChipDetail: Equatable, Sendable {
 }
 
 /// The text a reference chip's tooltip shows: the full title, then the facts
-/// the chip has no room for.
+/// the chip has no room for. `includesTitle` false leaves the title out, for
+/// a chip that already shows it whole.
 nonisolated enum ReferenceChipTooltip {
-    static func text(for target: ReferenceTarget, detail: ReferenceChipDetail?, title: String?, directory: String?, url: URL? = nil) -> String {
+    static func text(
+        for target: ReferenceTarget,
+        detail: ReferenceChipDetail?,
+        title: String?,
+        directory: String?,
+        url: URL? = nil,
+        includesTitle: Bool = true
+    ) -> String {
+        let title = includesTitle ? title : nil
         switch (target, detail) {
         case (.linear, .linear(let issue)):
-            return linear(issue)
+            return linear(issue, includesTitle: includesTitle)
         case (.linear(let identifier), _):
             return lines([title, identifier])
         case (.pullRequest(let owner, let repo, _, let host), .pullRequest(let entry)):
-            return pullRequest(entry, owner: owner, repo: repo, host: host)
+            return pullRequest(entry, owner: owner, repo: repo, host: host, includesTitle: includesTitle)
         case (.pullRequest(let owner, let repo, let number, let host), _):
             return lines([title, "\(owner)/\(repo) \(host == "github.com" ? "#" : "!")\(number)"])
         case (.artifact, _):
@@ -26,24 +35,30 @@ nonisolated enum ReferenceChipTooltip {
         }
     }
 
-    static func linear(_ issue: LinearIssue) -> String {
+    static func linear(_ issue: LinearIssue, includesTitle: Bool = true) -> String {
         let facts = [
             issue.identifier,
             issue.stateName,
             issue.assigneeName.flatMap { $0.isEmpty ? nil : $0 } ?? "Unassigned",
             issue.dueDate.flatMap(formattedDueDate).map { "Due \($0)" },
         ]
-        return lines([issue.title, joined(facts)])
+        return lines([includesTitle ? issue.title : nil, joined(facts)])
     }
 
-    static func pullRequest(_ entry: PullRequestLinkSource.Entry, owner: String, repo: String, host: String = "github.com") -> String {
+    static func pullRequest(
+        _ entry: PullRequestLinkSource.Entry,
+        owner: String,
+        repo: String,
+        host: String = "github.com",
+        includesTitle: Bool = true
+    ) -> String {
         let facts = [
             "\(owner)/\(repo) \(host == "github.com" ? "#" : "!")\(entry.number)",
             stateLabel(entry.state, isDraft: entry.isDraft),
             entry.author.map { "by \($0)" },
             reviewLabel(entry.reviewDecision, state: entry.state),
         ]
-        return lines([entry.title, joined(facts)])
+        return lines([includesTitle ? entry.title : nil, joined(facts)])
     }
 
     static func stateLabel(_ state: PullRequestState, isDraft: Bool) -> String {

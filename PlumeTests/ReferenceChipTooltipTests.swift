@@ -33,6 +33,17 @@ struct ReferenceChipTooltipTests {
         #expect(text == "Tooltips on reference chips\nPLUME-330 · In Progress · Ryan · Due \(due)")
     }
 
+    @Test func aTitleTheChipShowsWholeIsLeftOut() {
+        let known = ReferenceChipTooltip.text(
+            for: .linear(identifier: "PLUME-330"), detail: .linear(issue()), title: nil, directory: nil, includesTitle: false
+        )
+        #expect(known == "PLUME-330 · In Progress · Ryan")
+        let unknown = ReferenceChipTooltip.text(
+            for: .linear(identifier: "PLUME-330"), detail: nil, title: "Tooltips", directory: nil, includesTitle: false
+        )
+        #expect(unknown == "PLUME-330")
+    }
+
     @Test func anUnassignedIssueSaysSo() {
         let text = ReferenceChipTooltip.linear(issue(assignee: nil))
         #expect(text == "Tooltips on reference chips\nPLUME-330 · In Progress · Unassigned")
@@ -125,6 +136,7 @@ struct ComposerReferenceToolTipTests {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         let toolTip = ComposerReferenceChip.ToolTip(target: .file(path: "/repo/a"), directory: "/repo")
         let chip = ComposerDecorations.ReferenceChip(
+            range: NSRange(location: 0, length: 2),
             rects: [NSRect(x: 0, y: 0, width: 40, height: 16), NSRect(x: 0, y: 16, width: 20, height: 16)],
             iconRect: .zero, glyph: .symbol("doc"), tint: .labelColor, wash: .clear, toolTip: toolTip
         )
