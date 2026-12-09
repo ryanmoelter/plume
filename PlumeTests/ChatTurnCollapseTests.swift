@@ -235,7 +235,7 @@ struct ChatTurnCollapseTests {
     /// written after it.
     @Test func anAnchoredSteerRowKeepsItsBoundary() {
         var steer = message("plume.optimistic.sent.x", .user, [.markdown("Also this")], at: 40)
-        steer.followsMessageID = "c2"
+        steer.isAnchored = true
         let messages = [
             message("c1", .user, [.markdown("Fix the build")]),
             message("c2", .assistant, [toolCall("t1")]),
@@ -256,13 +256,47 @@ struct ChatTurnCollapseTests {
     /// a line inside the newest turn.
     @Test func anAnchoredRowOpensATurnPastANewerReply() {
         var sentRow = message("plume.optimistic.sent.x", .user, [.markdown("Next")], at: 100)
-        sentRow.followsMessageID = "a3"
+        sentRow.isAnchored = true
         let messages = Array(conversation.prefix(4)) + [sentRow, message("a5", .assistant, [toolCall("t5"), .markdown("On it.")], at: 150)]
 
         let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
 
         #expect(plan.toggle(before: "a1")?.isExpanded == false)
         #expect(plan.member("a5")?.turnKey == sentRow.id)
+    }
+
+    /// The reconciler appends a row whose anchors are all gone, so it is
+    /// held to the timestamp rule like a row that never had one.
+    @Test func aRowWhoseAnchorsAreGoneFollowsTheTimestampRule() {
+        let row = OptimisticSentMessage(
+            blocks: [.text("Next")], anchorID: "gone", liveAnchorID: "gone-too",
+            sentAt: start.addingTimeInterval(100)
+        )
+        let transcript = Array(conversation.prefix(4)) + [message("a5", .assistant, [toolCall("t5"), .markdown("On it.")], at: 150)]
+
+        let messages = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [row])
+
+        #expect(messages.last?.id == row.id)
+        #expect(messages.last?.isAnchored == false)
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        #expect(plan.member(row.id)?.turnKey == "u1")
+    }
+
+    /// The live reply is not in the transcript yet, so the row is placed by
+    /// the row it was sent after.
+    @Test func aRowPlacedByItsFallbackAnchorOpensATurn() {
+        let row = OptimisticSentMessage(
+            blocks: [.text("Next")], anchorID: "a3", liveAnchorID: "streaming",
+            sentAt: start.addingTimeInterval(100)
+        )
+        let transcript = Array(conversation.prefix(4)) + [message("a5", .assistant, [toolCall("t5"), .markdown("On it.")], at: 150)]
+
+        let messages = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [row])
+
+        #expect(messages.map(\.id) == ["u1", "a1", "a2", "a3", row.id, "a5"])
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        #expect(plan.toggle(before: "a1")?.isExpanded == false)
+        #expect(plan.member("a5")?.turnKey == row.id)
     }
 
     @Test func aTurnParkedOnAQuestionStaysOpen() {

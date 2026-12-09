@@ -21,9 +21,13 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     /// The uuid the host sent this line under, where the transcript wrote it
     /// under a uuid of its own: a message that joined a running turn.
     var sentID: String?
-    /// Set only on an optimistic sent row: the message it was sent after,
-    /// which it stays below. `OptimisticSentMessage` has the rule.
+    /// Set only on an optimistic sent row: the reply streaming when it was
+    /// sent, else the row it was sent after. `ChatStreamHandoff.merge` draws
+    /// that reply above it while it streams.
     var followsMessageID: String?
+    /// Set only on an optimistic sent row placed after a transcript row,
+    /// rather than at the end. `ChatTurnCollapse.turnOpeners` has why.
+    var isAnchored = false
 }
 
 nonisolated extension ChatMessage {

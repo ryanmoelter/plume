@@ -264,7 +264,9 @@ nonisolated enum OptimisticChatReconciler {
         var trailing: [ChatMessage] = []
         for message in unsettled {
             if let position = message.anchorPosition(in: positions) {
-                anchored[position, default: []].append(message.message)
+                var row = message.message
+                row.isAnchored = true
+                anchored[position, default: []].append(row)
             } else {
                 trailing.append(message.message)
             }
