@@ -18,6 +18,9 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     let timestamp: Date?
     /// Set while the stream is still writing this message.
     var isLive = false
+    /// The uuid the host sent this line under, where the transcript wrote it
+    /// under a uuid of its own: a message that joined a running turn.
+    var sentID: String?
 }
 
 nonisolated enum ChatBlock: Equatable {

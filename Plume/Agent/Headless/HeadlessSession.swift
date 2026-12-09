@@ -291,6 +291,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// flight can hold it back for minutes.
     private(set) var deliveringMessages: [DeliveringMessage] = []
 
+    private(set) var sentMessages: [OptimisticSentMessage] = []
+
     /// Claude Code proposes plans through `ExitPlanMode`.
     let supportsPlanApproval = true
 
@@ -654,6 +656,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if !turn.wire.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") {
             forkCutPoint.promptSent(uuid)
         }
+        recordSent(turn, uuid: uuid)
         turnHostMessages += HostMessageTally(turn.hosts)
         onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
@@ -748,6 +751,24 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         return true
     }
 
+    /// Only a turn carrying what the user wrote gets a row: a host message
+    /// alone renders as an event, which a prose row would only stand in for
+    /// badly.
+    private func recordSent(_ turn: OutgoingTurn, uuid: String) {
+        guard turn.userBlocks != nil else { return }
+        let transcript = InheritedForkHistory.shared.messages(forTab: tabID)
+            + (TranscriptStore.shared.transcript(forTab: tabID)?.messages ?? [])
+        guard let sent = OptimisticSentMessage.recording(
+            turn.display, tabID: tabID, transcript: transcript, transcriptID: uuid
+        ) else { return }
+        sentMessages.append(sent)
+    }
+
+    func settleSentMessages(against transcript: [ChatMessage]) {
+        let remaining = OptimisticSentMessage.unsettled(sentMessages, in: transcript)
+        if remaining != sentMessages { sentMessages = remaining }
+    }
+
     private func requeue(delivering messages: [DeliveringMessage]) {
         for message in messages.reversed() {
             requeue(message.turn, atFront: true, wasAbsorbed: message.state == .absorbed)
@@ -797,6 +818,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         if let index { deliveringMessages.remove(at: index) }
+        // A request may have recorded it as sent before the reply arrived.
+        sentMessages.removeAll { $0.transcriptID == message.id }
         let withdrawn = HostMessageTally(message.turn.hosts)
         let awaiting = HostMessageTally.min(withdrawn, hostMessagesAwaitingTurn)
         hostMessagesAwaitingTurn -= awaiting
@@ -955,6 +978,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
         } + sideQuestions
         openingMessage = openingMessage ?? previous.openingMessage
+        sentMessages = previous.sentMessages + sentMessages
         if unsentPreamble.isEmpty { unsentPreamble = previous.unsentPreamble }
         titleRequester = previous.titleRequester
         hasUserSubmitted = hasUserSubmitted || previous.hasUserSubmitted
@@ -1118,6 +1142,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         rewindFailure = nil
         rewoundBeforeMessageID = targetID
         hasUnsettledRewind = true
+        sentMessages = []
         // The retained reply is the newest one, which the cut just dropped;
         // the transcript will never carry it, so nothing else retires it.
         streamingText = ""
@@ -1295,8 +1320,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             // for its subagent's finish to read as the task settling.
             guard status == "requesting", !hasExited else { break }
             // A request carries everything queued before it, so whatever
-            // `sendNow` wrote is in front of the model from here.
-            if !deliveringMessages.isEmpty { deliveringMessages = [] }
+            // `sendNow` wrote is in front of the model from here, and its
+            // chip becomes a row until the transcript writes the line.
+            if !deliveringMessages.isEmpty {
+                for message in deliveringMessages { recordSent(message.turn, uuid: message.id) }
+                deliveringMessages = []
+            }
             if !isWorking || heldResult != nil { beginUnpromptedTurn() }
 
         case .bridgeState(let bridge):

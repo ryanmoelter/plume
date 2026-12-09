@@ -1,0 +1,329 @@
+import AppKit
+import Foundation
+import Testing
+@testable import Plume
+
+/// A sent message shows as a row from the moment it leaves for the CLI until
+/// the transcript carries it, and never both at once. Each transcript row
+/// settles at most the earliest message it fits, by the uuid the transport
+/// sent it under where there is one, otherwise by text against rows newer
+/// than the send.
+@MainActor
+struct OptimisticSentMessageTests {
+    private let image = ChatImage(mediaType: "image/png", base64: "abc")
+
+    private func user(_ id: String, _ text: String, sentID: String? = nil) -> ChatMessage {
+        ChatMessage(id: id, role: .user, blocks: [.markdown(text)], timestamp: nil, sentID: sentID)
+    }
+
+    private func assistant(_ id: String, _ text: String) -> ChatMessage {
+        ChatMessage(id: id, role: .assistant, blocks: [.markdown(text)], timestamp: nil)
+    }
+
+    private func sent(_ text: String, uuid: String? = nil, turn: String? = nil, earlier: Set<String> = []) -> OptimisticSentMessage {
+        OptimisticSentMessage(blocks: [.text(text)], transcriptID: uuid, turnID: turn, earlierRowIDs: earlier)
+    }
+
+    // MARK: - Reconciliation
+
+    @Test func anUnsettledMessageRendersAfterTheTranscript() {
+        let transcript = [user("u1", "hello"), assistant("a1", "hi")]
+        let message = sent("next question", uuid: "u2", earlier: ["u1"])
+
+        let rendered = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [message])
+
+        #expect(rendered.map(\.id) == ["u1", "a1", message.id])
+        #expect(rendered.last?.blocks == [.markdown("next question")])
+        #expect(rendered.last?.role == .user)
+    }
+
+    @Test func theRowWrittenUnderItsUUIDSettlesIt() {
+        let message = sent("next", uuid: "u2", earlier: ["u1"])
+        let transcript = [user("u1", "hello"), user("u2", "next")]
+
+        let rendered = OptimisticChatReconciler.messages(transcript: transcript, pending: nil, sent: [message])
+
+        #expect(rendered.map(\.id) == ["u1", "u2"])
+        #expect(OptimisticSentMessage.unsettled([message], in: transcript).isEmpty)
+    }
+
+    /// A message that joined a running turn is written as an attachment row
+    /// under the CLI's own uuid, naming the one Plume sent as `source_uuid`.
+    @Test func anAttachmentRowNamingTheSentUUIDSettlesIt() throws {
+        let line = #"{"type":"attachment","uuid":"att-1","parentUuid":null,"attachment":{"type":"queued_command","prompt":[{"type":"text","text":"also this"}],"source_uuid":"sent-1","commandMode":"prompt"}}"#
+        let transcript = TranscriptParser.parse(Data(line.utf8)).messages
+        let row = try #require(transcript.first)
+        #expect(row.id == "att-1")
+        #expect(row.sentID == "sent-1")
+
+        #expect(OptimisticSentMessage.unsettled([sent("different text", uuid: "sent-1")], in: transcript).isEmpty)
+    }
+
+    @Test func aRepeatedMessageWaitsForItsOwnRow() {
+        let first = sent("yes", earlier: ["u1"])
+        let second = sent("yes", earlier: ["u1"])
+        let oneArrived = [user("u1", "yes"), user("u2", "yes")]
+
+        let remaining = OptimisticSentMessage.unsettled([first, second], in: oneArrived)
+
+        #expect(remaining.map(\.id) == [second.id])
+        // The row the first one took stays spoken for once it is gone.
+        #expect(OptimisticSentMessage.unsettled(remaining, in: oneArrived).map(\.id) == [second.id])
+        #expect(OptimisticSentMessage.unsettled(remaining, in: oneArrived + [user("u3", "yes")]).isEmpty)
+    }
+
+    @Test func anEarlierRowWithTheSameTextNeverSettlesIt() {
+        let message = sent("yes", earlier: ["u1"])
+        #expect(OptimisticSentMessage.unsettled([message], in: [user("u1", "yes")]).map(\.id) == [message.id])
+    }
+
+    @Test func aUUIDNamedRowSettlesItsOwnMessageWhateverTheOrder() {
+        let first = sent("one", uuid: "s1")
+        let second = sent("two", uuid: "s2")
+
+        let remaining = OptimisticSentMessage.unsettled([first, second], in: [user("s2", "two")])
+
+        #expect(remaining.map(\.id) == [first.id])
+    }
+
+    /// The uuid of the row it named outranks the text an earlier message
+    /// would match, so a later message never takes an earlier one's row.
+    @Test func aNamedRowIsNotTakenByAnEarlierMessageWithTheSameText() {
+        let first = sent("yes", uuid: "s1")
+        let second = sent("yes", uuid: "s2")
+
+        let remaining = OptimisticSentMessage.unsettled([first, second], in: [user("s2", "yes")])
+
+        #expect(remaining.map(\.id) == [first.id])
+    }
+
+    /// Claude Code expands a slash command and may write no row under the
+    /// uuid, so the expanded line settles it by text.
+    @Test func aSlashCommandSettlesByItsExpandedLine() {
+        let message = sent("/review   DROID-344", uuid: "s1", earlier: ["u1"])
+        let expanded = ChatMessage(
+            id: "u2",
+            role: .user,
+            blocks: [.injected(
+                .slashCommand(name: "/review", arguments: "DROID-344"),
+                text: "<command-name>/review</command-name>\n<command-args>DROID-344</command-args>"
+            )],
+            timestamp: nil
+        )
+
+        #expect(OptimisticSentMessage.unsettled([message], in: [user("u1", "hi"), expanded]).isEmpty)
+        #expect(message.message.blocks.count == 1)
+        if case .injected(let kind, _) = message.message.blocks.first {
+            #expect(kind.slashCommandLine?.line == "/review DROID-344")
+        } else {
+            Issue.record("a slash command renders as its marker")
+        }
+    }
+
+    @Test func aCodexRowInTheMessagesTurnSettlesIt() {
+        let message = sent("hello", turn: "t2")
+        let row = user(CodexItemStore.messageID(itemID: "item-9", turnID: "t2"), "hello $skill")
+
+        #expect(OptimisticSentMessage.unsettled([message], in: [row]).isEmpty)
+        #expect(OptimisticSentMessage.unsettled(
+            [message], in: [user(CodexItemStore.messageID(itemID: "item-1", turnID: "t1"), "other")]
+        ).count == 1)
+    }
+
+    @Test func anImageShowsInTheRowAndAnImageOnlyRowSettlesAnImageOnlyMessage() {
+        let withText = OptimisticSentMessage(blocks: [.text("look"), .image(image)])
+        #expect(withText.message.blocks == [.markdown("look"), .image(image)])
+
+        let imageOnly = OptimisticSentMessage(blocks: [.image(image)])
+        #expect(imageOnly.message.blocks == [.image(image)])
+        let row = ChatMessage(id: "u1", role: .user, blocks: [.image(image)], timestamp: nil)
+        #expect(OptimisticSentMessage.unsettled([imageOnly], in: [row]).isEmpty)
+        #expect(OptimisticSentMessage.unsettled([imageOnly], in: [user("u2", "words")]).count == 1)
+    }
+
+    @Test func anAssistantQuotingTheTextNeverSettlesIt() {
+        let message = sent("hello")
+        #expect(OptimisticSentMessage.unsettled([message], in: [assistant("a1", "hello")]).count == 1)
+    }
+
+    @Test func theTabsFirstMessageAlreadyStandsInForTheSameText() {
+        let store = PendingFirstMessageStore()
+        let tabID = UUID()
+        store.set(OptimisticFirstMessage(text: "start here"), forTab: tabID)
+
+        #expect(OptimisticSentMessage.recording([.text("start here")], tabID: tabID, transcript: [], firstMessages: store) == nil)
+        let other = OptimisticSentMessage.recording(
+            [.text("something else")], tabID: tabID, transcript: [user("u1", "old")], firstMessages: store
+        )
+        #expect(other?.earlierRowIDs == ["u1"])
+    }
+
+    // MARK: - The list
+
+    private func piece(_ id: String, message: String, role: ChatMessage.Role) -> ChatPiece {
+        ChatPiece(
+            id: id, messageID: message, role: role,
+            content: .markdown(.paragraph("text of \(id)"), index: 0),
+            wash: .none
+        )
+    }
+
+    @Test func theTranscriptsCopyTakesOverTheOptimisticRowsPieces() {
+        let optimisticID = OptimisticRow.idPrefix + "sent.x"
+        let previous = [piece("a/0", message: "a", role: .assistant), piece("\(optimisticID)/0", message: optimisticID, role: .user)]
+        let current = [piece("a/0", message: "a", role: .assistant), piece("u1/0", message: "u1", role: .user), piece("b/0", message: "b", role: .assistant)]
+
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current)
+
+        #expect(handoffs == ["u1/0": "\(optimisticID)/0"])
+    }
+
+    @Test func noOptimisticRowLeavingMeansNoHandoff() {
+        let previous = [piece("a/0", message: "a", role: .assistant)]
+        let current = previous + [piece("u1/0", message: "u1", role: .user)]
+        #expect(ChatListMotion.handoffs(previous: previous, current: current).isEmpty)
+    }
+
+    /// The pin set on the optimistic row moves to the transcript's piece, so
+    /// the slack under it, and the row's place on screen, stay put.
+    @Test func theListKeepsThePinAndPlaceThroughTheSwap() throws {
+        let controller = ChatListController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = controller.scrollView
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+        let optimisticID = OptimisticRow.idPrefix + "sent.x"
+        let reply = piece("a/0", message: "a", role: .assistant)
+        let optimistic = ChatPiece(
+            id: "\(optimisticID)/0", messageID: optimisticID, role: .user,
+            content: .markdown(.paragraph("next question"), index: 0), wash: .none
+        )
+        let real = ChatPiece(
+            id: "u1/0", messageID: "u1", role: .user,
+            content: .markdown(.paragraph("next question"), index: 0), wash: .none
+        )
+        controller.update(ChatListInputs(pieces: [reply]))
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: [reply, optimistic], arrivals: [optimistic.id]))
+        controller.pin(pieceID: optimistic.id)
+        layOut(controller)
+        controller.finishAnimations()
+        layOut(controller)
+        let frame = try #require(controller.hostFrame(of: optimistic.id))
+        let slack = controller.slack
+        try #require(slack > 0)
+
+        controller.update(ChatListInputs(pieces: [reply, real], arrivals: [optimistic.id], handoffs: [real.id: optimistic.id]))
+        layOut(controller)
+
+        #expect(controller.pinnedID == real.id)
+        #expect(controller.slack == slack)
+        #expect(controller.hostFrame(of: real.id) == frame)
+        #expect(controller.heightEase(of: real.id) == nil)
+    }
+
+    private func layOut(_ controller: ChatListController) {
+        for _ in 0..<2 {
+            controller.documentView.needsLayout = true
+            controller.documentView.layoutSubtreeIfNeeded()
+        }
+    }
+}
+
+/// When a session records a sent message: as the line leaves for the CLI,
+/// never while it waits in the queue, and never for a line the CLI did not
+/// take.
+@MainActor
+struct HeadlessSentMessageTests {
+    private static let mainAssistant = #"{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"text","text":"working"}]}}"#
+    private static let requesting = #"{"type":"system","subtype":"status","status":"requesting"}"#
+    private static let result = #"{"type":"result","subtype":"success","is_error":false,"result":"DONE"}"#
+
+    private func makeSession(recordsLines: Bool = true, delivery: QueuedMessageDelivery = .endOfTurn) -> (HeadlessSession, Lines) {
+        let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker())
+        let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: engine)
+        session.queuedMessageDelivery = { delivery }
+        engine.register(tabID: session.tabID, taskID: session.taskID)
+        let lines = Lines()
+        if recordsLines { session.debugLineSink = { lines.all.append($0) } }
+        return (session, lines)
+    }
+
+    private final class Lines {
+        var all: [String] = []
+    }
+
+    private func handle(_ line: String, in session: HeadlessSession) throws {
+        session.handle(try #require(StreamJSONDecoder.decode(line: line)))
+    }
+
+    private func uuid(of line: String?) throws -> String {
+        let root = try JSONDecoder().decode(JSONValue.self, from: Data(try #require(line).utf8))
+        return try #require(root["uuid"]?.stringValue)
+    }
+
+    @Test func aStartedTurnRecordsTheMessageUnderTheUUIDItWasSentWith() throws {
+        let (session, lines) = makeSession()
+
+        session.submit(blocks: [.text("hello")])
+
+        let sent = try #require(session.sentMessages.first)
+        #expect(session.sentMessages.count == 1)
+        #expect(sent.text == "hello")
+        #expect(sent.transcriptID == (try uuid(of: lines.all.last)))
+        session.settleSentMessages(against: [ChatMessage(id: sent.transcriptID!, role: .user, blocks: [.markdown("hello")], timestamp: nil)])
+        #expect(session.sentMessages.isEmpty)
+    }
+
+    @Test func aQueuedMessageIsAChipUntilItsTurnStarts() throws {
+        let (session, _) = makeSession()
+        try handle(Self.mainAssistant, in: session)
+
+        session.submit(blocks: [.text("later")])
+        #expect(session.queuedMessages == [[.text("later")]])
+        #expect(session.sentMessages.isEmpty)
+
+        try handle(Self.result, in: session)
+        #expect(session.queuedMessages.isEmpty)
+        #expect(session.sentMessages.map(\.text) == ["later"])
+    }
+
+    @Test func aSendTheProcessRefusesStaysQueuedAndRecordsNothing() {
+        let (session, _) = makeSession(recordsLines: false)
+
+        session.submit(blocks: [.text("hello")])
+
+        #expect(session.queuedMessages == [[.text("hello")]])
+        #expect(session.sentMessages.isEmpty)
+    }
+
+    /// A message sent into a running turn can still be withdrawn, so it
+    /// keeps its delivering chip until the CLI's next request takes it in.
+    @Test func aMidTurnMessageBecomesARowWhenTheRequestCarriesIt() throws {
+        let (session, lines) = makeSession(delivery: .afterToolCall)
+        try handle(Self.mainAssistant, in: session)
+
+        session.submit(blocks: [.text("also this")])
+        #expect(session.deliveringMessages.count == 1)
+        #expect(session.sentMessages.isEmpty)
+
+        try handle(Self.requesting, in: session)
+        #expect(session.deliveringMessages.isEmpty)
+        #expect(session.sentMessages.map(\.text) == ["also this"])
+        #expect(session.sentMessages.first?.transcriptID == (try uuid(of: lines.all.last)))
+    }
+
+    @Test func anExitBeforeTheRequestPutsTheMessageBackInTheQueue() throws {
+        let (session, _) = makeSession(delivery: .afterToolCall)
+        try handle(Self.mainAssistant, in: session)
+        session.submit(blocks: [.text("also this")])
+
+        session.debugExit(status: 1, errorLine: nil)
+
+        #expect(session.queuedMessages == [[.text("also this")]])
+        #expect(session.sentMessages.isEmpty)
+    }
+}

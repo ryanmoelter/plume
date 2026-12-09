@@ -69,6 +69,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// The ids the last rebuild produced, so the next one can name what
     /// arrived. See `ChatListMotion`.
     @State private var previousPieceIDs: [String] = []
+    /// The last rebuild's `ChatListMotion.handoffs`.
+    @State private var handoffs: [String: String] = [:]
 
     /// A rebuild waiting out `streamRebuildInterval`. Deltas land dozens of
     /// times a second and each rebuild splits the whole transcript, while
@@ -190,7 +192,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 chatFontSize: chatFontSize,
                 workStartedAt: tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
                 linkDirectory: linkDirectory,
-                arrivals: arrivals
+                arrivals: arrivals,
+                handoffs: handoffs
             ),
             revealModel: revealModel,
             paneFocus: paneFocus,
@@ -338,9 +341,11 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             }
         }
         let ids = shown.map(\.id)
-        let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids)
+        let handoffs = ChatListMotion.handoffs(previous: shownPieces, current: shown)
+        let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids).subtracting(handoffs.keys)
         if !arrived.isEmpty { arrivals = arrived }
         previousPieceIDs = ids
+        self.handoffs = handoffs
         shownPieces = shown
         thresholds.merge(heldTurnTargets) { min($0, $1) }
         revealModel?.watch(thresholds) {

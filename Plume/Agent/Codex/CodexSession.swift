@@ -107,6 +107,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
     private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
+    private(set) var sentMessages: [OptimisticSentMessage] = []
+    /// The sent message whose `turn/start` has not reported its turn id yet.
+    @ObservationIgnored private var turnStartMessageID: String?
     var unreadHostMessages: [HostMessage] { queue.flatMap { $0.parts.hosts } }
     var hasPendingParentBrief: Bool { !hasExited && !isReady && unreadHostMessages.contains(where: \.isFromParent) }
     private(set) var workingSince: Date?
@@ -695,7 +698,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
         let normalized = blocks.normalized
         guard normalized.hasContent, canSteer else { return false }
         hasUserSubmitted = true
-        return await steerTurn(with: normalized)
+        // Before the request, which the transcript's copy can beat back.
+        let sent = recordingSent(normalized, turnID: currentTurnID)
+        guard await steerTurn(with: normalized) else { return false }
+        if let sent { sentMessages.append(sent) }
+        return true
     }
 
     /// Steers with a message Plume writes on another session's behalf, which
@@ -743,6 +750,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
             turn.preamble = [preamble]
         }
+        let sent = turn.userBlocks == nil ? nil : recordingSent(turn.display, turnID: nil)
+        if let sent { sentMessages.append(sent) }
+        turnStartMessageID = sent?.id
         let blocks = turn.wire
         activeHosts = turn.hosts
         if turn.userBlocks != nil { hasUserSubmitted = true }
@@ -783,9 +793,29 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 finishTurnStart(sequence: sequence, result: result)
                 requestTitleIfDue()
             } catch {
+                // Whether or not Codex took it, the queue or the error now says so.
+                if let sent { sentMessages.removeAll { $0.id == sent.id } }
                 failTurnStart(sequence: sequence, error: error, turn: turn)
             }
         }
+    }
+
+    private func recordingSent(_ blocks: [UserContentBlock], turnID: String?) -> OptimisticSentMessage? {
+        OptimisticSentMessage.recording(
+            blocks, tabID: tabID, transcript: itemStore.transcript(forTab: tabID)?.messages ?? [], turnID: turnID
+        )
+    }
+
+    private func assignStartedTurn(_ turnID: String?) {
+        guard let turnID, let id = turnStartMessageID else { return }
+        turnStartMessageID = nil
+        guard let index = sentMessages.firstIndex(where: { $0.id == id }) else { return }
+        sentMessages[index].turnID = turnID
+    }
+
+    func settleSentMessages(against transcript: [ChatMessage]) {
+        let remaining = OptimisticSentMessage.unsettled(sentMessages, in: transcript)
+        if remaining != sentMessages { sentMessages = remaining }
     }
 
     private func flushQueue() {
@@ -808,6 +838,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private func finishTurnStart(sequence: Int, result: JSONValue) {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
+        assignStartedTurn(result["turn"]?["id"]?.stringValue)
         // A very short turn can complete before this request continuation is
         // resumed. Do not resurrect it after `turn/completed` cleared it.
         if isWorking, currentTurnID == nil {
@@ -1287,6 +1318,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             break
         case "turn/started":
             currentTurnID = params["turn"]?["id"]?.stringValue
+            if pendingTurnStartSequence != nil { assignStartedTurn(currentTurnID) }
             isWorking = true
             if workingSince == nil { workingSince = .now }
             streamingText = ""

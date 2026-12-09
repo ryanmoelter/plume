@@ -22,6 +22,9 @@ struct ChatListInputs: Equatable {
     /// Resolves relative paths in a clicked link.
     var linkDirectory: URL?
     var arrivals: Set<String> = []
+    /// New piece ids keyed to the optimistic pieces they take over from
+    /// (`ChatListMotion.handoffs`), for this update only.
+    var handoffs: [String: String] = [:]
 }
 
 /// The handle `ChatMessageList` keeps to ask the custom list for a scroll.
@@ -406,11 +409,13 @@ final class ChatListController: NSObject {
             }
         }
         for piece in inputs.pieces {
+            let predecessor = inputs.handoffs[piece.id].flatMap { items[$0] == nil ? nil : $0 }
             layoutItems.append(ChatLayoutItem(
                 id: piece.id,
                 topInset: piece.paysInsetOutside ? piece.topInset : 0,
                 bottomInset: piece.bottomInset,
-                estimatedHeight: ChatPieceEstimate.height(of: piece, width: width)
+                estimatedHeight: predecessor.map { model.targetHeight(of: $0) }
+                    ?? ChatPieceEstimate.height(of: piece, width: width)
             ))
             appendDepartures(after: piece.id)
         }
@@ -419,6 +424,7 @@ final class ChatListController: NSObject {
             next[Self.dockID] = .dock
             layoutItems.append(ChatLayoutItem(id: Self.dockID, estimatedHeight: 0))
         }
+        handAnchorsOver(among: next)
         items = next
         keepReaderAnchor(among: next)
         model.setItems(layoutItems)
@@ -434,6 +440,22 @@ final class ChatListController: NSObject {
         var before: [String: ChatPiece] = [:]
         for piece in previous { before[piece.id] = piece }
         return Set(inputs.pieces.filter { self.hosts[$0.id] != nil && before[$0.id] != $0 }.map(\.id))
+    }
+
+    /// Moves the pin and the reader's anchor from an optimistic piece onto
+    /// the transcript's piece that replaces it, so the swap moves nothing.
+    private func handAnchorsOver(among next: [String: Item]) {
+        guard !inputs.handoffs.isEmpty else { return }
+        var successors: [String: String] = [:]
+        for piece in inputs.pieces {
+            guard let old = inputs.handoffs[piece.id], next[old] == nil, successors[old] == nil else { continue }
+            successors[old] = piece.id
+        }
+        if let pin = model.anchorID, let successor = successors[pin] { model.moveAnchor(to: successor) }
+        if let pin = pendingPin, let successor = successors[pin] { pendingPin = successor }
+        if let anchor = readerAnchor, let successor = successors[anchor.id] {
+            readerAnchor = (id: successor, distance: anchor.distance)
+        }
     }
 
     /// Moves the reader's anchor off a piece that is leaving, onto the
@@ -746,6 +768,8 @@ final class ChatListController: NSObject {
     func displayHeight(of id: String) -> CGFloat { model.displayHeight(of: id) }
     func containerHeight(of id: String) -> CGFloat? { hosts[id]?.state.containerHeight }
     func heightEase(of id: String) -> ChatListAnimator.Ease? { animator.eases[id] }
+    var pinnedID: String? { model.anchorID }
+    var slack: CGFloat { model.slack }
 
     /// Feeds a measurement in as if the row reported it.
     func reportMeasurement(_ height: CGFloat, for id: String) {

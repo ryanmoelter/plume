@@ -608,6 +608,9 @@ enum AccessibilityID {
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
+    /// A sent message the transcript does not carry yet, labelled with its
+    /// row's message id.
+    static let optimisticMessage = "optimistic-message"
 
     // MARK: Review
 

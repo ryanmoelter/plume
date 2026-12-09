@@ -29,22 +29,11 @@ nonisolated struct OptimisticFirstMessage: Equatable {
     /// not changed.
     static let messageID = "plume.optimistic.first-message"
 
-    /// Classified the way `TranscriptParser` classifies the line it is
-    /// standing in for, so a `!` command renders as one here too rather than
-    /// showing its wrapper tags as prose until the transcript catches up. A
-    /// slash command takes the form Claude Code will record it in, so the
-    /// row does not change shape when the transcript takes over.
-    private var kind: InjectedContent {
-        let kind = InjectedContent.classify(text: text, isMeta: false)
-        guard kind == .userMessage else { return kind }
-        return InjectedContent.typedSlashCommand(text) ?? kind
-    }
-
     var message: ChatMessage {
         ChatMessage(
             id: Self.messageID,
             role: .user,
-            blocks: [kind.isUserProse ? .markdown(kind.bodyText(text)) : .injected(kind, text: text)],
+            blocks: OptimisticRow.blocks(text: text),
             timestamp: sentAt
         )
     }
@@ -64,28 +53,67 @@ nonisolated struct OptimisticFirstMessage: Equatable {
     }
 
     /// Whether `messages` already carries this message, which is what retires
-    /// it. Compared on trimmed text because the parser reconstructs the line
-    /// from the transcript's own content blocks rather than echoing what was
-    /// sent, and only against user prose, so an assistant quoting the text
-    /// back never counts as the line arriving.
+    /// it.
+    func isSettled(by messages: [ChatMessage]) -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+        return messages.contains { OptimisticRow.carries($0, text: text) }
+    }
+}
+
+/// What an optimistic row draws, and how a transcript row is recognized as
+/// its copy. Shared by the first message and every message sent after it.
+nonisolated enum OptimisticRow {
+    /// The id prefix every optimistic row carries, so the list can tell a
+    /// row changing hands from one leaving.
+    static let idPrefix = "plume.optimistic."
+
+    static func isOptimistic(messageID: String) -> Bool {
+        messageID.hasPrefix(idPrefix)
+    }
+
+    /// Classified the way `TranscriptParser` classifies the line it is
+    /// standing in for, so a `!` command renders as one here too rather than
+    /// showing its wrapper tags as prose until the transcript catches up. A
+    /// slash command takes the form Claude Code will record it in, so the
+    /// row does not change shape when the transcript takes over. Images
+    /// follow the text, as the parser puts them.
+    static func blocks(text: String, images: [ChatImage] = []) -> [ChatBlock] {
+        var blocks: [ChatBlock] = []
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            var kind = InjectedContent.classify(text: text, isMeta: false)
+            if kind == .userMessage { kind = InjectedContent.typedSlashCommand(text) ?? kind }
+            blocks.append(kind.isUserProse ? .markdown(kind.bodyText(text)) : .injected(kind, text: text))
+        }
+        return blocks + images.map(ChatBlock.image)
+    }
+
+    /// Whether `message` is the transcript's copy of a line that sent
+    /// `text`. Compared on trimmed text because the parser reconstructs the
+    /// line from the transcript's own content blocks rather than echoing what
+    /// was sent, and only against user rows, so an assistant quoting the
+    /// text back never counts as the line arriving.
     ///
     /// A slash command needs its own comparison: Claude Code, not Plume,
     /// expands what was sent into the `<command-name>`/`<command-args>` the
     /// transcript records, so the wire text sent optimistically never equals
     /// what comes back — unlike a `!` command, which Plume itself wraps
     /// before sending and so already matches its own transcript form.
-    func isSettled(by messages: [ChatMessage]) -> Bool {
+    ///
+    /// Text-only, so a message of images alone matches any user row of
+    /// images alone.
+    static func carries(_ message: ChatMessage, text: String) -> Bool {
+        guard message.role == .user else { return false }
         let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !wanted.isEmpty else { return true }
-        return messages.contains { message in
-            guard message.role == .user else { return false }
-            if message.prose == wanted || message.injectedText == wanted { return true }
-            guard let slashCommandText = message.slashCommandText else { return false }
-            // Collapsed rather than exact: the reconstruction always joins
-            // the command and its arguments with one space, but what was
-            // typed may have run several together.
-            return Self.collapsedWhitespace(slashCommandText) == Self.collapsedWhitespace(wanted)
+        guard !wanted.isEmpty else {
+            return message.prose.isEmpty && message.injectedText.isEmpty
+                && message.blocks.contains { if case .image = $0 { true } else { false } }
         }
+        if message.prose == wanted || message.injectedText == wanted { return true }
+        guard let slashCommandText = message.slashCommandText else { return false }
+        // Collapsed rather than exact: the reconstruction always joins
+        // the command and its arguments with one space, but what was
+        // typed may have run several together.
+        return collapsedWhitespace(slashCommandText) == collapsedWhitespace(wanted)
     }
 
     private static func collapsedWhitespace(_ text: String) -> String {
@@ -171,6 +199,8 @@ struct OptimisticFirstMessageTracking: ViewModifier {
     /// the type-checker's limit.
     let tabID: UUID
     @Binding var pending: OptimisticFirstMessage?
+    /// Releases the session's sent messages the transcript now carries.
+    var session: (any AgentSession)?
 
     func body(content: Content) -> some View {
         content
@@ -178,6 +208,7 @@ struct OptimisticFirstMessageTracking: ViewModifier {
             // catch up while no view is watching.
             .onChange(of: messages, initial: true) { _, arrived in
                 InheritedForkHistory.shared.settleIfCarried(by: arrived, tabID: tabID)
+                session?.settleSentMessages(against: arrived)
                 guard OptimisticChatReconciler.isSettled(transcript: arrived, pending: pending) else { return }
                 pending = nil
             }
@@ -193,21 +224,24 @@ struct OptimisticFirstMessageTracking: ViewModifier {
     }
 }
 
-/// What the chat should render while a first message is in flight.
+/// What the chat should render while sent messages are in flight.
 ///
-/// One rule decides it, and it is what makes a double render impossible: the
+/// One rule decides it, and it is what makes a double render impossible: a
 /// pending message is dropped the instant the real transcript contains it, and
 /// the two are never concatenated without that check. A transcript that has
-/// not caught up yet renders its own messages plus the pending one; the moment
-/// the line lands, the pending copy is gone and only the transcript's is left.
+/// not caught up yet renders its own messages plus the pending ones; the moment
+/// a line lands, its pending copy is gone and only the transcript's is left.
 nonisolated enum OptimisticChatReconciler {
     static func messages(
         transcript: [ChatMessage],
-        pending: OptimisticFirstMessage?
+        pending: OptimisticFirstMessage?,
+        sent: [OptimisticSentMessage] = []
     ) -> [ChatMessage] {
-        guard let pending else { return transcript }
-        guard !pending.isSettled(by: transcript) else { return transcript }
-        return transcript + [pending.message] + (pending.noticeMessage.map { [$0] } ?? [])
+        var shown = transcript
+        if let pending, !pending.isSettled(by: transcript) {
+            shown += [pending.message] + (pending.noticeMessage.map { [$0] } ?? [])
+        }
+        return shown + OptimisticSentMessage.unsettled(sent, in: transcript).map(\.message)
     }
 
     /// Whether the pending message has been absorbed and can be released.

@@ -104,14 +104,15 @@ struct ChatTabView: View, ThemedView {
         transcript?.messages ?? []
     }
 
-    /// What the chat renders: the transcript, plus the first message while it
-    /// is still in flight. `OptimisticChatReconciler` decides which — the
+    /// What the chat renders: the transcript, plus every sent message it
+    /// does not carry yet. `OptimisticChatReconciler` decides which — a
     /// pending copy disappears the moment the transcript carries the line, so
     /// the two are never both on screen.
     private var conversationMessages: [ChatMessage] {
         OptimisticChatReconciler.messages(
             transcript: inheritedForkMessages + transcriptMessages,
-            pending: pendingFirstMessage
+            pending: pendingFirstMessage,
+            sent: headlessSession?.sentMessages ?? []
         )
     }
 
@@ -543,7 +544,8 @@ struct ChatTabView: View, ThemedView {
                     messages: transcriptMessages,
                     startFailure: headlessSession?.startFailure,
                     tabID: tab.id,
-                    pending: pendingFirstMessageBinding
+                    pending: pendingFirstMessageBinding,
+                    session: headlessSession
                 ))
                 .onDrop(
                     of: ComposerImageDropDelegate.acceptedTypes,
