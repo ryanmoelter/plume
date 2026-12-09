@@ -2,6 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -311,9 +312,20 @@ struct MarkdownMediaTests {
         "https://user:pass@github.com/user-attachments/assets/abc",
         "https://github-production-user-asset-6210df.s3.amazonaws.com/1/abc.png",
         "file:///github.com/user-attachments/assets/abc",
+        "https://github.com/user-attachments/assets/../../acme/private/raw/main/x.png",
+        "https://github.com/user-attachments/assets/%2F..%2F..%2Facme/private/raw/main/x.png",
+        "https://github.com/user-attachments/assets/abc%2f..%2f..%2fx.png",
+        "https://github.com/user-attachments/assets/%2e%2e/x.png",
+        "https://github.com/user-attachments/assets/./abc",
+        "https://github.com/user-attachments/assets/abc/..",
+        "https://github.com/acme/widgets/assets/../../../x/raw/main/a.png",
+        "https://github.com/user-attachments/assets/abc%5c..%5cx",
     ])
     func tokenStaysHome(_ url: String) {
         #expect(!RemoteMediaPolicy.authorizes(URL(string: url)))
+        if let parsed = URL(string: url), parsed.path.contains("..") || parsed.path.contains("/./") {
+            #expect(!RemoteMediaPolicy.autoLoads(parsed))
+        }
     }
 
     @Test func redirectToStorageDropsTheToken() throws {
@@ -348,7 +360,6 @@ struct MarkdownMediaTests {
     @Test(arguments: [
         ("https://img.shields.io/badge/a.svg", "img.shields.io"),
         ("https://githubusercontent.com.evil.com/a.png", "githubusercontent.com.evil.com"),
-        ("http://avatars.githubusercontent.com/u/1", "avatars.githubusercontent.com"),
         ("https://github-production-user-asset-6210df.s3.amazonaws.com/1/a.png", "github-production-user-asset-6210df.s3.amazonaws.com"),
         ("https://github.com/user-attachments/files/1/a.png", "github.com"),
     ])
@@ -362,6 +373,41 @@ struct MarkdownMediaTests {
             #expect(RemoteMediaPolicy.decision(for: media, trust: .local) == .load)
             #expect(RemoteMediaPolicy.decision(for: media, trust: .forge) == .refuse)
         }
+    }
+
+    @Test(arguments: [
+        "http://avatars.githubusercontent.com/u/1",
+        "http://github.com/user-attachments/assets/abc",
+        "http://example.com/a.png",
+    ])
+    func plainHTTPNeverLoads(_ source: String) {
+        let media = MarkdownMedia(source: source, kind: .image)
+        #expect(RemoteMediaPolicy.decision(for: media, trust: .local) == .refuse)
+        #expect(RemoteMediaLocation(source)?.browserURL != nil)
+    }
+
+    @Test(arguments: ["/net/server/a.png", "/Network/Servers/a.png", "/home/me/a.png", "/Volumes/Share/a.png", "/tmp/../Volumes/x.png", "file:///net/a.png"])
+    func automountPathsNeverLoad(_ source: String) {
+        #expect(RemoteMediaPolicy.decision(for: MarkdownMedia(source: source, kind: .image), trust: .local) == .refuse)
+    }
+
+    @Test func onlyARegularFileLoadsLocally() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-regular-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "a.png")
+        try Data("x".utf8).write(to: file)
+        let fifo = directory.appending(path: "pipe.png")
+        #expect(mkfifo(fifo.path, 0o600) == 0)
+        let link = directory.appending(path: "link.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+
+        #expect(RemoteMediaLocation.isRegularFile(file))
+        #expect(!RemoteMediaLocation.isRegularFile(fifo))
+        #expect(!RemoteMediaLocation.isRegularFile(link))
+        #expect(!RemoteMediaLocation.isRegularFile(directory))
+        #expect(!RemoteMediaLocation.isRegularFile(directory.appending(path: "missing.png")))
+        #expect(!RemoteMediaLocation.isRegularFile(URL(fileURLWithPath: "/Volumes/Share/a.png")))
     }
 
     @Test func webmNeverLoads() {
@@ -388,12 +434,91 @@ struct MarkdownMediaTests {
     }
 
     @Test func downloadCaps() {
-        #expect(!RemoteMediaLimits.exceeds(mimeType: "image/png", expected: -1, received: 50 << 20))
-        #expect(RemoteMediaLimits.exceeds(mimeType: "image/png", expected: -1, received: (50 << 20) + 1))
-        #expect(RemoteMediaLimits.exceeds(mimeType: "image/png", expected: 60 << 20, received: 0))
-        #expect(!RemoteMediaLimits.exceeds(mimeType: "video/mp4", expected: 400 << 20, received: 400 << 20))
-        #expect(RemoteMediaLimits.exceeds(mimeType: "video/mp4", expected: -1, received: (500 << 20) + 1))
-        #expect(RemoteMediaLimits.exceeds(mimeType: nil, expected: 51 << 20, received: 0))
+        let caps = RemoteMediaLimits.Caps()
+        #expect(!caps.exceeds(mimeType: "image/png", expected: -1, received: 50 << 20))
+        #expect(caps.exceeds(mimeType: "image/png", expected: -1, received: (50 << 20) + 1))
+        #expect(caps.exceeds(mimeType: "image/png", expected: 60 << 20, received: 0))
+        #expect(!caps.exceeds(mimeType: "video/mp4", expected: 400 << 20, received: 400 << 20))
+        #expect(caps.exceeds(mimeType: "video/mp4", expected: -1, received: (500 << 20) + 1))
+        #expect(caps.exceeds(mimeType: nil, expected: 51 << 20, received: 0))
+        let automatic = RemoteMediaLimits.Caps(video: RemoteMediaLimits.automaticVideoBytes)
+        #expect(automatic.exceeds(mimeType: "video/mp4", expected: (50 << 20) + 1, received: 0))
+        #expect(!automatic.exceeds(mimeType: "video/mp4", expected: 50 << 20, received: 50 << 20))
+    }
+
+    @Test func imageBudgetNeverOverflows() {
+        #expect(RemoteMediaLimits.budget(frames: 1, width: 1000, height: 1000) == .still)
+        #expect(RemoteMediaLimits.budget(frames: 3, width: 100, height: 100) == .animate(bytes: 120_000))
+        #expect(RemoteMediaLimits.budget(frames: 1, width: Int.max, height: Int.max) == .refuse)
+        #expect(RemoteMediaLimits.budget(frames: Int.max, width: Int.max, height: 2) == .refuse)
+        #expect(RemoteMediaLimits.budget(frames: Int.max, width: 5000, height: 5000) == .still)
+        #expect(RemoteMediaLimits.budget(frames: 1, width: 10_001, height: 10_000) == .refuse)
+        #expect(RemoteMediaLimits.budget(frames: 1, width: 10_000, height: 10_000) == .still)
+        #expect(RemoteMediaLimits.budget(frames: 1, width: 0, height: 10) == .refuse)
+    }
+
+    /// A 15 KB one-bit PNG of 12000 × 10000 pixels, 120 megapixels, which
+    /// would decode to about 480 MB.
+    @Test func anImageClaimingTooManyPixelsIsRefusedUndecoded() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-bomb-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "bomb.png")
+        try Self.blankPNG(width: 12_000, height: 10_000).write(to: file)
+        #expect(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? .max < 100_000)
+        let source = try #require(CGImageSourceCreateWithURL(file as CFURL, nil))
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        #expect(properties[kCGImagePropertyPixelWidth] as? Int == 12_000)
+        #expect(RemoteMediaStore.decodedImage(file) == nil)
+    }
+
+    private static func blankPNG(width: UInt32, height: UInt32) throws -> Data {
+        func chunk(_ type: String, _ body: [UInt8]) -> [UInt8] {
+            let typed = Array(type.utf8) + body
+            return bigEndian(UInt32(body.count)) + typed + bigEndian(crc32(typed))
+        }
+        func bigEndian(_ value: UInt32) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: value >> (24 - 8 * $0)) } }
+        func crc32(_ bytes: [UInt8]) -> UInt32 {
+            var crc: UInt32 = 0xFFFF_FFFF
+            for byte in bytes {
+                crc ^= UInt32(byte)
+                for _ in 0..<8 { crc = crc & 1 == 1 ? (crc >> 1) ^ 0xEDB8_8320 : crc >> 1 }
+            }
+            return ~crc
+        }
+        // Each row is a filter byte and one bit per pixel, all zero.
+        let raw = Data(count: Int(height) * (Int(width) / 8 + 1))
+        let deflated = try (raw as NSData).compressed(using: .zlib) as Data
+        // Adler-32 of zeros: the low half stays 1 and the high half is the length.
+        let adler = UInt32(raw.count % 65521) << 16 | 1
+        let idat = [0x78, 0x9C] + [UInt8](deflated) + bigEndian(adler)
+        let header = bigEndian(width) + bigEndian(height) + [1, 0, 0, 0, 0]
+        let signature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        return Data(signature + chunk("IHDR", header) + chunk("IDAT", idat) + chunk("IEND", []))
+    }
+
+    @MainActor
+    @Test func svgSniffsAndDecodes() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-svg-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let download = directory.appending(path: "download")
+        try Data(#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#.utf8).write(to: download)
+        #expect(RemoteMediaDiskCache.fileExtension(mimeType: "image/svg+xml", sniffing: download) == "svg")
+        let page = directory.appending(path: "page")
+        try Data("<html><body><svg></svg></body></html>".utf8).write(to: page)
+        #expect(RemoteMediaDiskCache.fileExtension(mimeType: "text/html", sniffing: page) == nil)
+
+        let stored = directory.appending(path: "media.svg")
+        try FileManager.default.moveItem(at: download, to: stored)
+        let resolved = try #require(RemoteMediaStore.decodedImage(stored))
+        guard case let .image(image, file, isAnimated) = resolved.entry else {
+            Issue.record("expected an image, got \(resolved.entry)")
+            return
+        }
+        #expect(image.size == CGSize(width: 40, height: 20))
+        #expect(file == stored)
+        #expect(!isAnimated)
     }
 
     @Test func locationsRefuseOtherSchemes() {
@@ -438,6 +563,21 @@ struct MarkdownMediaTests {
         ).entry
         guard case .failed = missing else {
             Issue.record("expected a failure, got \(missing)")
+            return
+        }
+
+        let large = MarkdownMedia(source: "\(assets)/large-video?w=320&h=180", kind: .unknown)
+        let waiting = await RemoteMediaStore.resolve(large, fetcher: fetcher, allowsLocalFiles: false).entry
+        guard case let .largeVideo(bytes) = waiting else {
+            Issue.record("expected a large video, got \(waiting)")
+            return
+        }
+        #expect(bytes == FakeRemoteMediaFetcher.largeVideoBytes)
+        let clicked = await RemoteMediaStore.resolve(
+            large, fetcher: fetcher, allowsLocalFiles: false, videoByteLimit: RemoteMediaLimits.videoBytes
+        ).entry
+        guard case .video = clicked else {
+            Issue.record("expected a video, got \(clicked)")
             return
         }
     }
@@ -539,8 +679,23 @@ struct MarkdownMediaTests {
             try Data(count: 1000).write(to: file)
             try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: file.path)
         }
-        RemoteMediaDiskCache.evict(in: directory, limit: 2000)
+        RemoteMediaDiskCache.evict(in: directory, limit: 2000, now: now.addingTimeInterval(RemoteMediaDiskCache.recentUse))
         #expect(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)) == ["middle", "new"])
+    }
+
+    @Test func evictionKeepsEntriesInUse() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-evict-use-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date()
+        for (name, age) in [("shown", 3600.0), ("recent", 60.0), ("stale", 1800.0)] {
+            let folder = directory.appending(path: name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: "media.png")
+            try Data(count: 1000).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-age)], ofItemAtPath: file.path)
+        }
+        RemoteMediaDiskCache.evict(in: directory, limit: 0, protected: ["shown"], now: now)
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)) == ["shown", "recent"])
     }
 
     @MainActor
@@ -566,6 +721,38 @@ struct MarkdownMediaTests {
     }
 
     // MARK: - Chat integration
+
+    @MainActor
+    @Test func markdownOutsideTheChatIsForgeTrustAndSelectable() {
+        let environment = EnvironmentValues()
+        #expect(environment.markdownSourceTrust == .forge)
+        #expect(environment.markdownTextSelectable)
+        #expect(ChatListItemEnvironment(chatFontSize: 13).sourceTrust == .local)
+    }
+
+    @Test func detailsSourceIgnoresTrailingWhitespaceAndIndentation() {
+        let parsed = MarkdownBlock.parseWithSources("  <details><summary>S</summary>Body</details> Tail   ")
+        #expect(parsed.first?.block == .details(summary: "S", blocks: [.paragraph("Body")], isOpen: false))
+        #expect(parsed.first?.source == "  <details><summary>S</summary>Body</details>")
+        let multiline = MarkdownBlock.parseWithSources("<details>  \n<summary>S</summary>  \nBody  \n</details> Tail  ")
+        #expect(multiline.first?.source == "<details>  \n<summary>S</summary>  \nBody  \n</details>")
+    }
+
+    @Test func proseAroundMediaKeepsItsOwnTags() {
+        let blocks = MarkdownBlock.parse(#"See <a href="https://e.com/d">the docs</a> and H<sub>2</sub>O:<br><img src="https://example.com/a.png">"#)
+        #expect(blocks == [
+            .paragraph(#"See <a href="https://e.com/d">the docs</a> and H<sub>2</sub>O:"#),
+            .media([Self.image("https://example.com/a.png")]),
+        ])
+    }
+
+    @Test func mediaOnlyAnswersTheSameTwice() {
+        let cell = #"<img src="https://example.com/a.png">"#
+        #expect(MarkdownHTML.mediaOnly(cell) == [Self.image("https://example.com/a.png")])
+        #expect(MarkdownHTML.mediaOnly(cell) == [Self.image("https://example.com/a.png")])
+        #expect(MarkdownHTML.mediaOnly("plain") == nil)
+        #expect(MarkdownHTML.mediaOnly("plain") == nil)
+    }
 
     @MainActor
     @Test func detailsRevealAndSelectOnlyTheSummary() {
