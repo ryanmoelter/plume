@@ -153,6 +153,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         live givenLive: Live? = nil,
         listsUnderLock: Bool = false,
         onlyApp: String? = nil,
+        showing shown: Set<String> = [],
         warnReaped: Bool = true,
         shutsDown: Bool = true,
         _ body: (inout State, Live) throws -> T
@@ -171,6 +172,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 now: environment.now(),
                 budget: limits.budget,
                 onlyApp: onlyApp,
+                showing: shown,
                 shutsDown: shutsDown,
                 isProcessAlive: environment.isProcessAlive
             )
@@ -189,7 +191,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     /// for shutdown, when `shutsDown`, each idle device Plume booted whose grace ran out. Returns a
     /// line for each change and the UDIDs to shut down. `onlyApp` limits reaping to that app's
     /// leases, as the app's own sweep must. A lease or boot row written since simctl was read at
-    /// `readAt` is newer than that list, so only expiry reaps it.
+    /// `readAt` is newer than that list, so only expiry reaps it. A simulator in `shown` is held
+    /// for `DevicePool.shownHold`, so any process's sweep leaves it up while a device tab shows it.
     static func sweep(
         _ state: inout State,
         live: [Simulator]?,
@@ -197,6 +200,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         now: Date,
         budget: BootBudget,
         onlyApp: String? = nil,
+        showing shown: Set<String> = [],
         shutsDown: Bool = true,
         isProcessAlive: (Int32) -> Bool = { _ in true }
     ) -> (messages: [String], shutdowns: [String]) {
@@ -226,6 +230,9 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
             messages.append("reaped stale pending \(entry.action.rawValue) of \(udid)" + (entry.owner.map { " (\($0))" } ?? ""))
             state.registry.pending[udid] = nil
         }
+        for udid in shown where state.boots[.simulator, udid] != nil {
+            state.boots[.simulator, udid]?.shownUntil = now.addingTimeInterval(DevicePool.shownHold)
+        }
         for udid in state.boots.ids(of: .simulator) {
             guard var record = state.boots[.simulator, udid] else { continue }
             // A leased device stays Plume's while its holder shuts it down and boots it again.
@@ -234,13 +241,11 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 state.boots[.simulator, udid] = nil
                 continue
             }
+            if record.shownUntil != nil, !record.isShown(at: now) { record.shownUntil = nil }
             // A row whose claim died mid-boot has neither, so its grace starts here.
-            let isHeld = state.registry.leases[udid] != nil || state.registry.pending[udid] != nil
-            let idleSince = isHeld ? nil : record.idleSince ?? now
-            if idleSince != record.idleSince {
-                record.idleSince = idleSince
-                state.boots[.simulator, udid] = record
-            }
+            let isHeld = state.registry.leases[udid] != nil || state.registry.pending[udid] != nil || record.isShown(at: now)
+            record.idleSince = isHeld ? nil : record.idleSince ?? now
+            if record != state.boots[.simulator, udid] { state.boots[.simulator, udid] = record }
         }
 
         guard let live, shutsDown else { return (messages, []) }
@@ -264,7 +269,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
             return BootedDevice(
                 kind: .simulator,
                 id: udid,
-                inUse: state.registry.leases[udid] != nil || state.registry.pending[udid] != nil,
+                // Swept just before, so a shown hold still set hasn't lapsed.
+                inUse: state.registry.leases[udid] != nil || state.registry.pending[udid] != nil || record?.shownUntil != nil,
                 bootedByPlume: record != nil,
                 idleSince: record?.idleSince
             )
@@ -556,9 +562,10 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         }.value
     }
 
-    /// Sweeps now, and returns what changed. `onlyApp` limits reaping to that app's leases.
-    func sweep(onlyApp: String? = nil) throws -> [String] {
-        try withSwept(onlyApp: onlyApp, warnReaped: false) { _, _ in }.messages
+    /// Sweeps now, and returns what changed. `onlyApp` limits reaping to that app's leases, and
+    /// `shown` holds the simulators its device tabs show.
+    func sweep(onlyApp: String? = nil, showing shown: Set<String> = []) throws -> [String] {
+        try withSwept(onlyApp: onlyApp, showing: shown, warnReaped: false) { _, _ in }.messages
     }
 
     /// Whether either file holds anything for simulators, read without the lock: a cheap check

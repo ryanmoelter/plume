@@ -476,6 +476,23 @@ struct DeviceLeaseCoordinatorSimulatorTests {
         #expect(try store.loadSimulators().leases.keys.sorted() == [second])
     }
 
+    @Test func aClaimThatFinishesAfterChangeDeviceReleasesItsLease() async throws {
+        let store = try makeDeviceStore()
+        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
+        let coordinator = DeviceLeaseCoordinator(
+            store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in true }), appSocket: me, simulators: pool
+        )
+        let tab = UUID()
+        let udid = env.add(1)
+        env.duringBoot = {
+            DispatchQueue.main.sync { MainActor.assumeIsolated { coordinator.releaseSimulator(tabID: tab) } }
+        }
+        try await coordinator.claimSimulator(udid, tabID: tab)
+        await coordinator.settle()
+
+        #expect(try store.loadSimulators().leases.isEmpty)
+    }
+
     @Test func theAppsPoolIgnoresTheGraceOverride() {
         setenv(DeviceLimits.simulatorGraceEnvironmentKey, "5", 1)
         defer { unsetenv(DeviceLimits.simulatorGraceEnvironmentKey) }

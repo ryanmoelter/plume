@@ -12,7 +12,7 @@ nonisolated extension DevicePool {
             row?.shutdownID == token && row?.emulatorSerial == serial && row?.emulatorInstanceID == instanceID
         }
     }
-    /// How long a device tab's showing holds an emulator in use. The app renews it every minute.
+    /// How long a device tab's showing holds an emulator or simulator in use. The app renews it every minute.
     static let shownHold: TimeInterval = 180
     /// How long one `adb emu kill` may take to drop the emulator from adb.
     static let shutdownTimeout: TimeInterval = 60

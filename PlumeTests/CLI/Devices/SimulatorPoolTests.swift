@@ -201,6 +201,24 @@ struct SimulatorPoolTests {
         #expect(udids.map { state.registry.pending[$0]?.expiresAt } == [120, 180, 240].map { now.addingTimeInterval($0) })
     }
 
+    @Test func aSimulatorATabShowsOutlivesItsGraceUntilTheTabStops() throws {
+        let udid = env.add(1)
+        _ = try claim(alice, udid)
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        advance(60)
+        _ = try pool().sweep(showing: [udid])
+        advance(240)
+        _ = try pool().sweep(showing: [udid])
+        #expect(env.shutDown.isEmpty)
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == nil)
+
+        advance(DevicePool.shownHold)
+        _ = try pool().sweep()
+        advance(300)
+        _ = try pool().sweep()
+        #expect(env.shutDown == [udid])
+    }
+
     @Test func anEmptyListingKeepsBootRows() throws {
         let udid = env.add(1)
         _ = try claim(alice)

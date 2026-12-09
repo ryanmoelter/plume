@@ -98,6 +98,9 @@ final class DeviceLeaseCoordinator {
     /// Device tabs showing a simulator under their own lease, renewed on every reap so a crash
     /// leaves the lease to expire rather than holding the simulator up.
     private var simulatorHolds: [UUID: String] = [:]
+    /// The simulator each device tab last asked to lease. A claim that finishes after its tab moved
+    /// on, through Change Device mid-boot, releases its lease rather than holding it.
+    private var wantedSimulators: [UUID: String] = [:]
     nonisolated static let simulatorTabLeaseTTL: TimeInterval = 600
 
     init(
@@ -184,6 +187,7 @@ final class DeviceLeaseCoordinator {
         }
         mutate { registry, app, _ in registry.forget(tabID: tabID, app: app) }
         simulatorHolds[tabID] = nil
+        wantedSimulators[tabID] = nil
         onSimulators { pool, app in
             try pool.releaseLeases { $0.owner == .tab(id: tabID, app: app) }
         }
@@ -323,6 +327,7 @@ final class DeviceLeaseCoordinator {
         // A claim mid-boot when its tab closed writes its lease after `tabForgotten` ran.
         let forgotten = forgottenTabs.filter(isForgotten)
         let holds = simulatorHolds
+        let shownSimulators = CLICommandHandler.shared.shownSimulatorUDIDs()
         onSimulators { [weak self] pool, app in
             var lost: [UUID] = []
             for (tabID, udid) in holds {
@@ -339,7 +344,7 @@ final class DeviceLeaseCoordinator {
             }
             // The sweep runs simctl, which an idle Mac with nothing tracked never needs.
             guard pool.hasTrackedState() else { return }
-            for message in try pool.sweep(onlyApp: app) { EmulatorLog.info("simulator leases: \(message)") }
+            for message in try pool.sweep(onlyApp: app, showing: shownSimulators) { EmulatorLog.info("simulator leases: \(message)") }
         }
     }
 
@@ -459,6 +464,7 @@ final class DeviceLeaseCoordinator {
             }
             return
         }
+        wantedSimulators[tabID] = udid
         try await Self.offMain {
             _ = try simulators.acquire(
                 claimant: DeviceClaimant(owner: .tab(id: tabID, app: app)),
@@ -467,8 +473,8 @@ final class DeviceLeaseCoordinator {
                 filter: SimulatorFilter()
             )
         }
-        guard !isForgotten(tabID) else {
-            releaseSimulator(tabID: tabID, udid: udid)
+        guard !isForgotten(tabID), wantedSimulators[tabID] == udid else {
+            if simulatorHolds[tabID] != udid { releaseSimulator(tabID: tabID, udid: udid) }
             return
         }
         simulatorHolds[tabID] = udid
@@ -488,6 +494,7 @@ final class DeviceLeaseCoordinator {
     }
 
     func releaseSimulator(tabID: UUID) {
+        wantedSimulators[tabID] = nil
         guard let udid = simulatorHolds.removeValue(forKey: tabID) else { return }
         releaseSimulator(tabID: tabID, udid: udid)
     }
