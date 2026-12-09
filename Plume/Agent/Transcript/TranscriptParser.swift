@@ -248,7 +248,8 @@ nonisolated enum TranscriptParser {
                     id: entry.uuid ?? UUID().uuidString,
                     role: .user,
                     blocks: blocks,
-                    timestamp: entry.timestamp
+                    timestamp: entry.timestamp,
+                    sentID: entry.attachment?.sourceUUID
                 ))
                 return
             }

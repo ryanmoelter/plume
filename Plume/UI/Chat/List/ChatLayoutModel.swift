@@ -199,6 +199,13 @@ struct ChatLayoutModel {
         recomputeSlack()
     }
 
+    /// Hands the pin to the item that replaced the anchor, keeping its inset
+    /// and whether the slack has run out.
+    mutating func moveAnchor(to id: String) {
+        anchorID = id
+        recomputeSlack()
+    }
+
     private mutating func recomputeSlack() {
         // Hidden tab: leave slack and the cap untouched until it shows again.
         guard viewportHeight > 0 else { return }

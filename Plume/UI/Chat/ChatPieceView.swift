@@ -83,6 +83,7 @@ struct ChatPieceView: View, ThemedView {
             // that hangs past a short line.
             .contentShape(.rect)
             .plumeHover { isHovered = $0 }
+            .modifier(OptimisticRowRegistration(piece: piece))
     }
 
     /// The table's own source, on a table's piece. Hover-revealed, since a
@@ -370,4 +371,19 @@ private nonisolated struct SegmentBorder: Shape {
     }
     .padding()
     .frame(width: 560)
+}
+
+/// Names an optimistic row's pieces to the control server, so a driver can
+/// watch a sent message appear and then give way to the transcript's copy,
+/// which registers nothing.
+private struct OptimisticRowRegistration: ViewModifier {
+    let piece: ChatPiece
+
+    func body(content: Content) -> some View {
+        if OptimisticRow.isOptimistic(messageID: piece.messageID) {
+            content.plumeID(AccessibilityID.optimisticMessage, label: piece.messageID, value: piece.copySource)
+        } else {
+            content
+        }
+    }
 }
