@@ -66,14 +66,31 @@ nonisolated enum CLIRequest: Equatable, Sendable {
 
     /// Shows a leased device in a device tab of the task holding `tabID`, the
     /// lease's owner. An emulator is named by `avdID`, a physical device by
-    /// `serial` and a remote one by `reservationID`.
+    /// `serial`, a remote one by `reservationID` and a simulator by `udid`.
     struct ShowDevice: Codable, Equatable, Sendable {
         var tabID: UUID
-        var kind: DeviceKind
+        var kind: ShownDeviceKind
         var serial: String?
         var avdID: String?
         var reservationID: String?
         var displayName: String?
+        var udid: String?
+    }
+
+    /// `DeviceKind` plus simulators, which `registry.json` never holds.
+    enum ShownDeviceKind: String, Codable, Sendable {
+        case emulator
+        case physical
+        case remote
+        case simulator
+
+        init(_ kind: DeviceKind) {
+            switch kind {
+            case .emulator: self = .emulator
+            case .physical: self = .physical
+            case .remote: self = .remote
+            }
+        }
     }
 
     /// Reserves a remote device for `tabID` in a device tab of its task. The app answers once the
