@@ -73,6 +73,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @State private var previousPieceIDs: [String] = []
     /// The last rebuild's `ChatListMotion.handoffs`.
     @State private var handoffs: [String: String] = [:]
+    /// The last rebuild's user rows, and the optimistic ones among the
+    /// pieces last shown, for `ChatListMotion.handoffs` to pair.
+    @State private var builtUserRows: [String: ChatMessage] = [:]
+    @State private var shownOptimisticRows: [String: ChatMessage] = [:]
 
     /// A rebuild waiting out `streamRebuildInterval`. Deltas land dozens of
     /// times a second and each rebuild splits the whole transcript, while
@@ -341,6 +345,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             )
         }
         var rebuilt = split(status)
+        builtUserRows = Dictionary(merged.lazy.filter { $0.role == .user }.map { ($0.id, $0) }) { first, _ in first }
         if let tabID { store.want(cache.referenceTargets, owner: tabID, mount: chipMount) }
         // A title arriving grows a finished message without anything new
         // being written, so it shows at once rather than revealing again.
@@ -375,7 +380,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             }
         }
         let ids = shown.map(\.id)
-        let handoffs = ChatListMotion.handoffs(previous: shownPieces, current: shown)
+        let rows = builtUserRows
+        let departing = shownOptimisticRows
+        let handoffs = ChatListMotion.handoffs(previous: shownPieces, current: shown) { rows[$0] ?? departing[$0] }
+        shownOptimisticRows = rows.filter { OptimisticRow.isOptimistic(messageID: $0.key) }
         let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids).subtracting(handoffs.keys)
         if !arrived.isEmpty { arrivals = arrived }
         previousPieceIDs = ids
