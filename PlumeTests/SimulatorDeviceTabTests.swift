@@ -1,0 +1,231 @@
+import AppKit
+import Foundation
+import Testing
+
+@testable import Plume
+
+struct SimulatorTargetTests {
+    @Test func simulatorTargetRoundTripsThroughItsPlatform() {
+        let target = DeviceTarget.simulator(udid: "A1B2")
+        #expect(target.platform == .iosSimulator)
+        #expect(target.identifier == "A1B2")
+        #expect(DeviceTarget(platform: target.platform, identifier: target.identifier) == target)
+        #expect(DevicePlatform(rawValue: "iosSimulator") == .iosSimulator)
+    }
+
+    @Test func aTabWithoutAPlatformStillReadsAsAnEmulator() {
+        #expect(DeviceTarget(platform: nil, identifier: "Pixel_8") == .emulator(avdID: "Pixel_8"))
+    }
+
+    @Test func aSimulatorIsNeitherPhysicalNorAnEmulator() {
+        let simulator = DeviceTarget.simulator(udid: "A1B2")
+        #expect(!simulator.isPhysical)
+        #expect(!simulator.isEmulator)
+        #expect(simulator.isSimulator)
+        #expect(DeviceTarget.emulator(avdID: "P").isEmulator)
+        #expect(DeviceTarget.physical(serial: "S").isPhysical)
+        #expect(DeviceTarget.remote(reservationID: "R").isPhysical)
+    }
+
+    @MainActor
+    @Test func aSimulatorTabIsNoEmulatorTab() {
+        let tab = TaskTab(kind: .device, orderIndex: 0)
+        tab.setDevice(.simulator(udid: "A1B2"), displayName: "iPhone 17")
+        #expect(tab.devicePlatformRaw == "iosSimulator")
+        #expect(tab.deviceTarget == .simulator(udid: "A1B2"))
+        #expect(!tab.isEmulatorTab)
+    }
+}
+
+struct DeviceKeyRouteTests {
+    @Test func eachDeviceKindTakesItsOwnKeyPath() {
+        #expect(DeviceKeyRoute(isPhysical: false, isSimulator: true) == .simulator)
+        #expect(DeviceKeyRoute(isPhysical: true, isSimulator: false) == .android)
+        #expect(DeviceKeyRoute(isPhysical: false, isSimulator: false) == .emulator)
+    }
+}
+
+struct SimulatorPressedKeysTests {
+    private let keyA: UInt16 = 0x00
+    private let usageA: UInt32 = 0x04
+    private let leftShift: UInt16 = 0x38
+
+    @Test func aKeyGoesDownAndUpAsItsUsage() {
+        var keys = SimulatorPressedKeys()
+        #expect(keys.inputs(type: .keyDown, keyCode: keyA, modifierFlags: [], isRepeat: false) == [.simulatorKey(usage: usageA, phase: .down)])
+        #expect(keys.holds(keyCode: keyA))
+        #expect(keys.inputs(type: .keyUp, keyCode: keyA, modifierFlags: [], isRepeat: false) == [.simulatorKey(usage: usageA, phase: .up)])
+        #expect(!keys.holds(keyCode: keyA))
+    }
+
+    @Test func aRepeatIsConsumedWithoutSendingAnything() {
+        var keys = SimulatorPressedKeys()
+        _ = keys.inputs(type: .keyDown, keyCode: keyA, modifierFlags: [], isRepeat: false)
+        #expect(keys.inputs(type: .keyDown, keyCode: keyA, modifierFlags: [], isRepeat: true) == [])
+    }
+
+    @Test func commandChordsStayOnTheMac() {
+        var keys = SimulatorPressedKeys()
+        #expect(keys.inputs(type: .keyDown, keyCode: keyA, modifierFlags: .command, isRepeat: false) == nil)
+        #expect(keys.inputs(type: .keyUp, keyCode: keyA, modifierFlags: .command, isRepeat: false) == nil)
+        #expect(keys.inputs(type: .flagsChanged, keyCode: 0x37, modifierFlags: .command, isRepeat: false) == nil)
+    }
+
+    @Test func shiftIsARealModifierKey() {
+        var keys = SimulatorPressedKeys()
+        #expect(keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: .shift, isRepeat: false)
+            == [.simulatorKey(usage: SimulatorKeyboardUsage.leftShift, phase: .down)])
+        #expect(keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: [], isRepeat: false)
+            == [.simulatorKey(usage: SimulatorKeyboardUsage.leftShift, phase: .up)])
+    }
+
+    @Test func releasingAllLiftsEveryHeldKey() {
+        var keys = SimulatorPressedKeys()
+        _ = keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: .shift, isRepeat: false)
+        _ = keys.inputs(type: .keyDown, keyCode: keyA, modifierFlags: .shift, isRepeat: false)
+        #expect(keys.releaseAll() == [
+            .simulatorKey(usage: usageA, phase: .up),
+            .simulatorKey(usage: SimulatorKeyboardUsage.leftShift, phase: .up),
+        ])
+        #expect(keys.releaseAll() == [])
+    }
+}
+
+struct SimulatorScrollDragTests {
+    private let origin = CGPoint(x: 100, y: 200)
+
+    @Test func aScrollBecomesADragThatStartsWhereThePointerIs() {
+        var drag = SimulatorScrollDrag()
+        #expect(drag.handle(phase: .began, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0) == [])
+        #expect(drag.handle(phase: .changed, momentumPhase: [], location: origin, deltaX: 0, deltaY: -30) == [
+            .init(phase: .down, point: origin),
+            .init(phase: .move, point: CGPoint(x: 100, y: 170)),
+        ])
+        #expect(drag.handle(phase: .changed, momentumPhase: [], location: origin, deltaX: 5, deltaY: -10) == [
+            .init(phase: .move, point: CGPoint(x: 105, y: 160)),
+        ])
+        #expect(drag.handle(phase: .ended, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0) == [
+            .init(phase: .up, point: CGPoint(x: 105, y: 160)),
+        ])
+    }
+
+    @Test func fingersThatRestWithoutMovingNeverTap() {
+        var drag = SimulatorScrollDrag()
+        _ = drag.handle(phase: .began, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0)
+        #expect(drag.handle(phase: .ended, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0) == [])
+    }
+
+    @Test func momentumAndWheelNotchesAreIgnored() {
+        var drag = SimulatorScrollDrag()
+        #expect(drag.handle(phase: [], momentumPhase: .changed, location: origin, deltaX: 0, deltaY: -40) == [])
+        #expect(drag.handle(phase: [], momentumPhase: [], location: origin, deltaX: 0, deltaY: -40) == [])
+    }
+}
+
+struct SimulatorPickerGroupTests {
+    private func simulator(_ name: String, runtime: String = "iOS 27.0", state: String = "Shutdown") -> Simulator {
+        Simulator(udid: name, name: name, runtime: runtime, state: state)
+    }
+
+    @Test func bootedComeFirstThenTheRestByForm() {
+        let groups = SimulatorCatalog.pickerGroups([
+            simulator("Apple Watch Ultra"),
+            simulator("iPad Pro"),
+            simulator("iPhone 17", runtime: "iOS 26.2"),
+            simulator("iPhone 17"),
+            simulator("iPad Air", state: "Booted"),
+            simulator("iPhone 16e", state: "Booting"),
+            simulator("Vision Pro", runtime: "visionOS 3.0"),
+        ])
+        #expect(groups.booted.map(\.name) == ["iPhone 16e", "iPad Air"])
+        #expect(groups.available.map(\.form) == [.phone, .tablet, .watch, nil])
+        #expect(groups.available[0].simulators.map(\.runtime) == ["iOS 27.0", "iOS 26.2"])
+    }
+}
+
+@MainActor
+struct SimulatorSessionTests {
+    private let udid = "6C1D7F0E-0000-4000-8000-000000000001"
+
+    private func session(
+        listing: SimulatorCatalog.Listing,
+        connection: FakeConnection = FakeConnection(),
+        resolved: ResolvedDeviceBox = ResolvedDeviceBox()
+    ) -> DeviceSession {
+        DeviceSession(
+            tabID: UUID(),
+            target: .simulator(udid: udid),
+            displayName: "iPhone 17",
+            makeConnection: { device in
+                resolved.device = device
+                return connection
+            },
+            simulatorCatalog: { listing }
+        )
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<10_000 {
+            if condition() { return }
+            await Task.yield()
+        }
+    }
+
+    @Test func aShutDownSimulatorOffersBootRatherThanAnError() async {
+        let simulator = Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Shutdown")
+        let session = session(listing: .listed(developerDirectory: "/Xcode", simulators: [simulator]))
+        session.start()
+        await waitUntil { session.state == .notRunning }
+        #expect(session.state == .notRunning)
+        #expect(session.simulatorForm == .phone)
+    }
+
+    @Test func aBootedSimulatorConnectsWithItsDeveloperDirectory() async {
+        let simulator = Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        let resolved = ResolvedDeviceBox()
+        let session = session(listing: .listed(developerDirectory: "/Xcode", simulators: [simulator]), resolved: resolved)
+        session.start()
+        await waitUntil { session.state == .connected }
+        #expect(session.state == .connected)
+        guard case .simulator(let connectedUDID, let developerDirectory, let form) = resolved.device else {
+            Issue.record("connected to \(String(describing: resolved.device))")
+            return
+        }
+        #expect(connectedUDID == udid)
+        #expect(developerDirectory == "/Xcode")
+        #expect(form == .phone)
+        #expect(!session.canShutDownEmulator)
+    }
+
+    @Test func aMissingSimulatorOrXcodeFails() async {
+        let missing = session(listing: .listed(developerDirectory: "/Xcode", simulators: []))
+        missing.start()
+        await waitUntil { if case .failed = missing.state { true } else { false } }
+        guard case .failed = missing.state else { Issue.record("state \(missing.state)"); return }
+
+        let noXcode = session(listing: .unavailable)
+        noXcode.start()
+        await waitUntil { if case .failed = noXcode.state { true } else { false } }
+        guard case .failed = noXcode.state else { Issue.record("state \(noXcode.state)"); return }
+    }
+}
+
+@MainActor
+final class ResolvedDeviceBox {
+    var device: ResolvedDevice?
+}
+
+struct ShowDeviceWireTests {
+    @Test func aSimulatorShowRoundTrips() throws {
+        let request = CLIRequest.ShowDevice(tabID: UUID(), kind: .simulator, displayName: "iPhone 17", udid: "A1B2")
+        let decoded = try JSONDecoder().decode(CLIRequest.ShowDevice.self, from: JSONEncoder().encode(request))
+        #expect(decoded == request)
+    }
+
+    @Test func anOlderClientsShowStillDecodes() throws {
+        let json = #"{"tabID":"6C1D7F0E-0000-4000-8000-000000000001","kind":"emulator","avdID":"Pixel_8"}"#
+        let decoded = try JSONDecoder().decode(CLIRequest.ShowDevice.self, from: Data(json.utf8))
+        #expect(decoded.kind == .emulator)
+        #expect(decoded.udid == nil)
+    }
+}
