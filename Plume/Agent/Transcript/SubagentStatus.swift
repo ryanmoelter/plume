@@ -4,9 +4,9 @@ import Foundation
 ///
 /// The parent is the only place a subagent's completion is stated rather than
 /// inferred, and it states it two ways: the spawning call's `toolUseResult`,
-/// and — for a background agent the parent never blocked on — a `task_status`
-/// attachment. Both carry an explicit status, so neither needs the result
-/// text read as English.
+/// and — for a background agent the parent never blocked on — a
+/// `<task-notification>`. Both carry an explicit status, so neither needs the
+/// result text read as English.
 nonisolated enum SubagentParentSignal: Equatable {
     /// The parent holds a real report of what the agent did.
     case completed
