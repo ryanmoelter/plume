@@ -352,16 +352,21 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     /// Plume booted, then a shut-down one, newest runtime first. Without a UDID or a form, only
     /// phones match. A simulator booted by hand is never picked unless named, since it may be in
     /// use in Xcode. A boot past the cap first shuts down the simulator Plume booted that has been
-    /// idle longest; with none, the claim is refused.
-    func acquire(claimant: DeviceClaimant, ttl: TimeInterval, udid: String?, filter requested: SimulatorFilter) throws -> Claim {
+    /// idle longest; with none, the claim is refused. `onlyApp` limits its sweeps' reaping to that
+    /// app's leases, as the app's claims must.
+    func acquire(
+        claimant: DeviceClaimant, ttl: TimeInterval, udid: String?, filter requested: SimulatorFilter, onlyApp: String? = nil
+    ) throws -> Claim {
         let filter = udid == nil && requested.form == nil ? SimulatorFilter(form: .phone, runtime: requested.runtime) : requested
         let simctl = simctl()
         // Finish grace shutdowns before admission, then decide from a fresh list under the lock.
-        _ = try withSwept(simctl: simctl) { _, _ in }
-        var plan = try self.plan(claimant: claimant, ttl: ttl, udid: udid, filter: filter, simctl: simctl, countsOtherKinds: otherKinds.isEmpty)
+        _ = try withSwept(simctl: simctl, onlyApp: onlyApp) { _, _ in }
+        var plan = try self.plan(
+            claimant: claimant, ttl: ttl, udid: udid, filter: filter, simctl: simctl, onlyApp: onlyApp, countsOtherKinds: otherKinds.isEmpty
+        )
         if case .needsCensus = plan {
             otherKinds.readLive()
-            plan = try self.plan(claimant: claimant, ttl: ttl, udid: udid, filter: filter, simctl: simctl, countsOtherKinds: true)
+            plan = try self.plan(claimant: claimant, ttl: ttl, udid: udid, filter: filter, simctl: simctl, onlyApp: onlyApp, countsOtherKinds: true)
         }
 
         switch plan {
@@ -413,9 +418,10 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         udid: String?,
         filter: SimulatorFilter,
         simctl: Simctl,
+        onlyApp: String?,
         countsOtherKinds: Bool
     ) throws -> Plan {
-        try withSwept(simctl: simctl, listsUnderLock: true, shutsDown: false) { state, live in
+        try withSwept(simctl: simctl, listsUnderLock: true, onlyApp: onlyApp, shutsDown: false) { state, live in
             let now = environment.now()
             let simulators = try live.simulators.get()
             let registry = state.registry
@@ -512,8 +518,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     }
 
     /// The lease removed, or nil when `udid` wasn't leased. Another owner's lease needs `force`.
-    func release(_ udid: String, owner: DeviceLeaseOwner, force: Bool) throws -> SimulatorLease? {
-        try withSwept { state, _ in
+    func release(_ udid: String, owner: DeviceLeaseOwner, force: Bool, onlyApp: String? = nil) throws -> SimulatorLease? {
+        try withSwept(onlyApp: onlyApp) { state, _ in
             guard let held = state.registry.leases[udid] else { return nil }
             guard held.owner == owner || force else { throw SimulatorPoolError.conflict(udid: udid, lease: held) }
             Self.endLease(udid, in: &state, now: environment.now())
@@ -543,14 +549,37 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         }
     }
 
-    func renew(_ udid: String, owner: DeviceLeaseOwner, ttl: TimeInterval) throws -> SimulatorLease {
-        try withSwept(shutsDown: false) { state, _ in
+    func renew(_ udid: String, owner: DeviceLeaseOwner, ttl: TimeInterval, onlyApp: String? = nil) throws -> SimulatorLease {
+        try withSwept(onlyApp: onlyApp, shutsDown: false) { state, _ in
             guard var held = state.registry.leases[udid] else { throw CLIFailure("\(udid) is not leased") }
             guard held.owner == owner else { throw SimulatorPoolError.conflict(udid: udid, lease: held) }
             held.expiresAt = environment.now().addingTimeInterval(ttl)
             state.registry.leases[udid] = held
             return held
         }.value
+    }
+
+    /// For the app: renews each lease still held by its owner and unexpired, without reading
+    /// simctl, and never creates one. Returns the holds it couldn't renew, whose lease is gone,
+    /// expired or another owner's. Throws only when the registry can't be read or saved, so a
+    /// caller keeps its holds then.
+    func renewLeases(_ holds: [(udid: String, owner: DeviceLeaseOwner)], ttl: TimeInterval) throws -> [(udid: String, owner: DeviceLeaseOwner)] {
+        try store.withLock {
+            let loaded = try load()
+            var state = loaded
+            let now = environment.now()
+            var lost: [(udid: String, owner: DeviceLeaseOwner)] = []
+            for hold in holds {
+                guard var held = state.registry.leases[hold.udid], held.owner == hold.owner, held.expiresAt >= now else {
+                    lost.append(hold)
+                    continue
+                }
+                held.expiresAt = now.addingTimeInterval(ttl)
+                state.registry.leases[hold.udid] = held
+            }
+            try save(state, over: loaded)
+            return lost
+        }
     }
 
     /// Records which build is on the simulator. False when it has no lease to annotate.

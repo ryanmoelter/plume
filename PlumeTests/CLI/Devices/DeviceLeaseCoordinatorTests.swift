@@ -493,6 +493,36 @@ struct DeviceLeaseCoordinatorSimulatorTests {
         #expect(try store.loadSimulators().leases.isEmpty)
     }
 
+    @Test func aReleaseThenAReclaimOnOneTabLeavesTheTabHoldingIt() async throws {
+        let store = try makeDeviceStore()
+        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
+        let coordinator = DeviceLeaseCoordinator(
+            store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in true }), appSocket: me, simulators: pool
+        )
+        let tab = UUID()
+        let udid = env.add(1, state: "Booted")
+        try await coordinator.claimSimulator(udid, tabID: tab)
+
+        coordinator.releaseSimulator(tabID: tab)
+        try await coordinator.claimSimulator(udid, tabID: tab)
+        await coordinator.settle()
+
+        #expect(try store.loadSimulators().leases[udid]?.owner == .tab(id: tab, app: me))
+    }
+
+    @Test func aTabsBootCountsTheOtherKindsAgainstTheTotalCap() async throws {
+        let store = try makeDeviceStore()
+        let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
+        let coordinator = DeviceLeaseCoordinator(
+            store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in true }), appSocket: me, simulators: pool,
+            simulatorBootTrackers: { _, _ in [BusyEmulators(count: DeviceLimits.total.range.upperBound)] }
+        )
+        let udid = env.add(1)
+
+        await #expect(throws: BootCapReached.self) { try await coordinator.claimSimulator(udid, tabID: UUID()) }
+        #expect(env.booted.isEmpty)
+    }
+
     @Test func theAppsPoolIgnoresTheGraceOverride() {
         setenv(DeviceLimits.simulatorGraceEnvironmentKey, "5", 1)
         defer { unsetenv(DeviceLimits.simulatorGraceEnvironmentKey) }
@@ -516,4 +546,19 @@ struct LiveSimulatorEnvironmentTests {
         let environment: any Sendable = LiveSimulatorEnvironment()
         #expect(environment is LiveSimulatorEnvironment)
     }
+}
+
+/// Emulators that are all in use, so a boot past the total cap can evict none of them.
+private nonisolated final class BusyEmulators: BootTracker, @unchecked Sendable {
+    let kind = DeviceBootKind.emulator
+    let count: Int
+
+    init(count: Int) { self.count = count }
+
+    func readLive() {}
+    func booted(boots: BootRegistry, now: Date) throws -> [BootedDevice] {
+        (0..<count).map { BootedDevice(kind: .emulator, id: "emulator-\(5554 + 2 * $0)", inUse: true, bootedByPlume: false) }
+    }
+    func markShuttingDown(_ ids: [String], boots: inout BootRegistry, now: Date) throws {}
+    func shutDown(_ ids: [String]) -> [String] { ids }
 }
