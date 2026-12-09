@@ -6,7 +6,7 @@ nonisolated struct BootRecord: Codable, Equatable, Sendable {
     var bootedAt: Date
     /// Nil while the device is leased.
     var idleSince: Date?
-    /// An emulator a device tab shows is in use until then. The app renews it every minute, so a
+    /// A device a device tab shows is in use until then. The app renews it every minute, so a
     /// tab that closes, or an app that quits, lets it lapse.
     var shownUntil: Date? = nil
     /// An emulator being shut down, which registry.json has no pending entry for. Past it, the
