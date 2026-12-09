@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A live Android device with its controls. Depends only on the session, so any
+/// A live Android device or iOS Simulator with its controls. Depends only on the session, so any
 /// container can host it.
 struct AndroidDeviceView: View, ThemedView {
     @Environment(\.theme) var theme
@@ -78,6 +78,8 @@ struct AndroidDeviceView: View, ThemedView {
         }
     }
 
+    private var isEmulator: Bool { session.target?.isEmulator == true }
+
     private var deviceName: String {
         session.displayName ?? session.target?.fallbackName ?? "Device"
     }
@@ -128,16 +130,21 @@ struct AndroidDeviceView: View, ThemedView {
         let axis = vertical ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
         return axis {
             Group {
-                button("arrow.uturn.backward", "Go back", AccessibilityID.deviceBackButton) { session.press(.back) }
-                button("circle", "Go to the home screen", AccessibilityID.deviceHomeButton) { session.press(.home) }
-                button("square.on.square", "Show recent apps", AccessibilityID.deviceOverviewButton) { session.press(.overview) }
-                separator(vertical: vertical)
+                if session.isSimulator {
+                    button("circle", "Go to the home screen", AccessibilityID.deviceHomeButton) { session.press(.home) }
+                    separator(vertical: vertical)
+                } else {
+                    button("arrow.uturn.backward", "Go back", AccessibilityID.deviceBackButton) { session.press(.back) }
+                    button("circle", "Go to the home screen", AccessibilityID.deviceHomeButton) { session.press(.home) }
+                    button("square.on.square", "Show recent apps", AccessibilityID.deviceOverviewButton) { session.press(.overview) }
+                    separator(vertical: vertical)
+                }
                 // A phone's orientation follows its own sensor and auto-rotate setting, but nobody
                 // can turn a lab device. scrcpy's rotate only toggles, so it has no direction.
                 if session.isRemote {
                     button("rotate.right", "Rotate the screen clockwise", AccessibilityID.deviceRotateButton) { session.rotate(clockwise: true) }
                     separator(vertical: vertical)
-                } else if !session.isPhysical {
+                } else if isEmulator {
                     button("rotate.left", "Rotate the screen counterclockwise", AccessibilityID.deviceRotateLeftButton) { session.rotate(clockwise: false) }
                     button("rotate.right", "Rotate the screen clockwise", AccessibilityID.deviceRotateRightButton) { session.rotate(clockwise: true) }
                     separator(vertical: vertical)
@@ -180,7 +187,7 @@ struct AndroidDeviceView: View, ThemedView {
                     Button("End Reservation…") { confirmingEndReservation = true }
                         .plumeID(AccessibilityID.deviceEndReservationMenuItem)
                 }
-                if !session.isPhysical {
+                if isEmulator {
                     Button("Shut Down Emulator…") { confirmingShutDown = true }
                         .disabled(!session.canShutDownEmulator)
                 }
@@ -195,7 +202,7 @@ struct AndroidDeviceView: View, ThemedView {
             .plumeID(AccessibilityID.deviceMoreMenu, label: "More device actions")
             .plumeMenuItem(
                 AccessibilityID.emulatorShutDownMenuItem,
-                isPresent: !session.isPhysical,
+                isPresent: isEmulator,
                 isEnabled: session.canShutDownEmulator
             ) { confirmingShutDown = true }
         }
@@ -292,7 +299,12 @@ struct AndroidDeviceView: View, ThemedView {
                     .plumeID(AccessibilityID.deviceResumeStreamingButton)
             }
         case .booting:
-            status("Booting \(session.displayName ?? "the emulator")…", showsProgress: true)
+            status("Booting \(session.displayName ?? (session.isSimulator ? "the simulator" : "the emulator"))…", showsProgress: true)
+        case .notRunning where session.isSimulator:
+            status("\(session.displayName ?? "This simulator") isn't booted.") {
+                Button("Boot") { session.bootChosenDevice() }
+                    .plumeID(AccessibilityID.simulatorBootButton, invoke: { session.bootChosenDevice() })
+            }
         case .notRunning where session.isPhysical:
             status(
                 "\(session.displayName ?? "This device") isn't connected.",
@@ -313,9 +325,14 @@ struct AndroidDeviceView: View, ThemedView {
                     .plumeID(AccessibilityID.emulatorBootButton, invoke: { session.bootChosenDevice() })
             }
         case .disconnected(let reason):
-            status("Lost the connection to the \(session.isPhysical ? "device" : "emulator").", detail: reason) {
+            status("Lost the connection to the \(session.isSimulator ? "simulator" : session.isPhysical ? "device" : "emulator").", detail: reason) {
                 Button("Reconnect") { session.locate() }
                     .plumeID(AccessibilityID.deviceReconnectButton)
+            }
+        case .failed(let reason) where session.isSimulator:
+            status("The simulator can't be shown.", detail: reason) {
+                Button("Try Again") { session.locate() }
+                    .plumeID(AccessibilityID.deviceRetryButton)
             }
         case .failed(let reason):
             status("The emulator could not start.", detail: reason) {
@@ -395,7 +412,7 @@ struct AndroidDeviceView: View, ThemedView {
         switch session.state {
         case .needsDevice: "needsDevice"
         case .locating: "locating"
-        case .notRunning: "notRunning"
+        case .notRunning: session.isSimulator ? "notBooted" : "notRunning"
         case .booting: "booting"
         case .connecting: "connecting"
         case .connected: session.isStreaming ? "streaming" : "connected"

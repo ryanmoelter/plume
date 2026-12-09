@@ -81,6 +81,8 @@ final class DeviceSession {
     private(set) var videoQualityLevels: [String] = []
     private(set) var videoQualityLevel = 0
     private(set) var videoQualityChoice: VideoQualityChoice = .automatic
+    /// Known once a simulator's listing is read.
+    private(set) var simulatorForm: SimulatorForm?
 
     /// Called when the user picks a device, so the tab can persist it.
     @ObservationIgnored var onDeviceChange: ((_ target: DeviceTarget?, _ displayName: String?) -> Void)?
@@ -99,6 +101,7 @@ final class DeviceSession {
     @ObservationIgnored private let discovery: EmulatorDiscovery
     @ObservationIgnored private let physicalDiscovery: PhysicalDeviceDiscovery
     @ObservationIgnored private let makeConnection: (ResolvedDevice) -> DeviceConnecting
+    @ObservationIgnored private let simulatorCatalog: () async -> SimulatorCatalog.Listing
     @ObservationIgnored private let idleSleep: (Duration) async -> Void
     @ObservationIgnored private let mdnsAvailable: @Sendable (_ adb: URL) async -> Bool
     @ObservationIgnored private var connection: DeviceConnecting?
@@ -134,7 +137,8 @@ final class DeviceSession {
         ledger: RemoteReservationLedger = .shared,
         reservationSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         now: @escaping () -> Date = Date.init,
-        recordReservation: @escaping @MainActor (_ modelID: String) -> Void = { AppSettings.shared.recordRemoteDeviceReservation($0) }
+        recordReservation: @escaping @MainActor (_ modelID: String) -> Void = { AppSettings.shared.recordRemoteDeviceReservation($0) },
+        simulatorCatalog: @escaping () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
     ) {
         self.tabID = tabID
         self.target = target
@@ -149,6 +153,7 @@ final class DeviceSession {
         self.reservationSleep = reservationSleep
         self.now = now
         self.recordReservation = recordReservation
+        self.simulatorCatalog = simulatorCatalog
         state = target == nil ? .needsDevice : .locating
         // A quit ends every reservation, so a remote tab from an earlier run only offers Reserve Again.
         if case .remote = target {
@@ -162,6 +167,8 @@ final class DeviceSession {
         case .emulator(let emulator): EmulatorDeviceConnection(emulator: emulator)
         case .physical(let serial, let adbURL, let videoLimits):
             PhysicalDeviceConnection(serial: serial, adbURL: adbURL, videoLimits: videoLimits)
+        case .simulator(let udid, let developerDirectory, let form):
+            SimulatorDeviceConnection(udid: udid, developerDirectory: developerDirectory, form: form)
         }
     }
 
@@ -176,12 +183,13 @@ final class DeviceSession {
     /// False once a physical tab found its phone missing because no adb was found at all.
     private(set) var adbFound = true
     var isPhysical: Bool { target?.isPhysical == true || isRemote }
+    var isSimulator: Bool { target?.isSimulator == true }
     var isRemote: Bool {
         if case .remote = target { return true }
         return state == .reserving || remoteDetails != nil
     }
     var canPauseStreaming: Bool { isPhysical && (isConnected || state == .suspended || state == .connecting) }
-    var canShutDownEmulator: Bool { isConnected && !isPhysical }
+    var canShutDownEmulator: Bool { isConnected && target?.isEmulator == true }
     /// Whether the reservation is still billed and can be extended or ended.
     var hasLiveReservation: Bool { reservation.map { !$0.isReleased && $0.reservationID != nil } ?? false }
     /// Also true while `create` runs, which ending cancels.
@@ -280,7 +288,63 @@ final class DeviceSession {
                 case .active:
                     await attachReservation(reservation, waitingForSink: waitingForSink)
                 }
+            case .simulator(let udid):
+                await locateSimulator(udid)
             }
+        }
+    }
+
+    // MARK: Simulators
+
+    /// A shut-down simulator shows Boot rather than an error, since booting it is one click.
+    private func locateSimulator(_ udid: String) async {
+        let listing = await simulatorCatalog()
+        guard !Task.isCancelled, target == .simulator(udid: udid) else { return }
+        switch listing {
+        case .unavailable:
+            state = .failed("No Xcode is selected. Install Xcode, then select it with `xcode-select -s`.")
+        case .failed(let message):
+            state = .failed(message)
+        case .listed(let developerDirectory, let simulators):
+            guard let simulator = simulators.first(where: { $0.udid == udid }) else {
+                state = .failed("No available simulator has the UDID \(udid). It may have been deleted, or its runtime removed.")
+                return
+            }
+            if simulator.form != simulatorForm { simulatorForm = simulator.form }
+            guard simulator.isBooted else {
+                state = .notRunning
+                return
+            }
+            DeviceLeaseCoordinator.shared.holdSimulator(udid, tabID: tabID)
+            connect(to: .simulator(udid: udid, developerDirectory: developerDirectory, form: simulator.form))
+        }
+    }
+
+    /// Shows a simulator the picker listed, booting it first when it isn't booted.
+    func show(_ simulator: Simulator) {
+        choose(.simulator(udid: simulator.udid), displayName: simulator.name)
+        simulatorForm = simulator.form
+        if simulator.isBooted {
+            locate()
+        } else {
+            bootChosenDevice()
+        }
+    }
+
+    private func bootSimulator(_ udid: String) {
+        state = .booting
+        runWork { [weak self] in
+            guard let self else { return }
+            do {
+                try await DeviceLeaseCoordinator.shared.claimSimulator(udid, tabID: tabID)
+            } catch {
+                guard !Task.isCancelled else { return }
+                EmulatorLog.error("\(logPrefix) simulator boot failed: \(DeviceLeaseCoordinator.describe(error))")
+                state = .failed(DeviceLeaseCoordinator.describe(error))
+                return
+            }
+            guard !Task.isCancelled, target == .simulator(udid: udid) else { return }
+            locate()
         }
     }
 
@@ -519,6 +583,7 @@ final class DeviceSession {
     }
 
     func bootChosenDevice() {
+        if case .simulator(let udid) = target { return bootSimulator(udid) }
         guard case .emulator(let avdID) = target else { return }
         state = .booting
         runWork { [weak self] in
@@ -594,7 +659,9 @@ final class DeviceSession {
         stopReservationMonitor()
         disconnect()
         releaseReservation()
+        if isSimulator { DeviceLeaseCoordinator.shared.releaseSimulator(tabID: tabID) }
         reservation = nil
+        simulatorForm = nil
         autoRotate = nil
         postures = []
         posture = nil
@@ -604,7 +671,7 @@ final class DeviceSession {
     }
 
     func shutDownEmulator() {
-        guard !isPhysical, let connection else { return }
+        guard target?.isEmulator == true, let connection else { return }
         EmulatorLog.info("\(logPrefix) shutting down the emulator")
         workTask?.cancel()
         workTask = nil
@@ -749,6 +816,8 @@ final class DeviceSession {
             EmulatorLog.info("\(logPrefix) connecting to qemu pid \(emulator.pid) on port \(emulator.grpcPort)")
         case .physical(let serial, _, _):
             EmulatorLog.info("\(logPrefix) connecting to \(serial) through scrcpy-server")
+        case .simulator(let udid, _, _):
+            EmulatorLog.info("\(logPrefix) connecting to simulator \(udid)")
         }
         runWork { [weak self] in
             do {
@@ -761,7 +830,10 @@ final class DeviceSession {
                 deviceSize = info.deviceSize
                 postures = info.postures
                 // Physical frames arrive already rotated; an emulator's rotation is real and outlives a reconnect.
-                if case .physical = device { rotation = .portrait }
+                switch device {
+                case .physical, .simulator: rotation = .portrait
+                case .emulator: break
+                }
                 EmulatorLog.info("\(logPrefix) connected, display \(String(describing: info.deviceSize))")
                 state = .connected
                 updateStreaming()
@@ -825,8 +897,8 @@ final class DeviceSession {
             stopStreaming()
             return
         }
-        // A physical device streams at its native size and the layer scales it.
-        if streamTask != nil, size == streamPixelSize || isPhysical { return }
+        // A physical device or simulator streams at its native size and the layer scales it.
+        if streamTask != nil, size == streamPixelSize || isPhysical || isSimulator { return }
         stopStreaming()
         streamPixelSize = size
         isStreaming = true

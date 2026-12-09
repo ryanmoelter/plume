@@ -36,7 +36,7 @@ nonisolated final class EmulatorDeviceConnection: DeviceConnecting {
             submit(.input(.wheel(dx: dx, dy: dy)))
         case .emulatorKey(let key):
             submit(.input(.key(key.input)))
-        case .androidKey:
+        case .androidKey, .simulatorKey:
             break
         }
     }

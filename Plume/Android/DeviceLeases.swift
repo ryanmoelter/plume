@@ -95,6 +95,10 @@ final class DeviceLeaseCoordinator {
     /// Tabs forgotten this run. Effects never touch one, and a lease that appears for one later,
     /// from a `plume` that was booting an emulator when its tab closed, is dropped.
     private var forgottenTabs: Set<UUID> = []
+    /// Device tabs showing a simulator under their own lease, renewed on every reap so a crash
+    /// leaves the lease to expire rather than holding the simulator up.
+    private var simulatorHolds: [UUID: String] = [:]
+    nonisolated static let simulatorTabLeaseTTL: TimeInterval = 600
 
     init(
         store: DeviceRegistryStore = DeviceRegistryStore(),
@@ -179,6 +183,7 @@ final class DeviceLeaseCoordinator {
             }
         }
         mutate { registry, app, _ in registry.forget(tabID: tabID, app: app) }
+        simulatorHolds[tabID] = nil
         onSimulators { pool, app in
             try pool.releaseLeases { $0.owner == .tab(id: tabID, app: app) }
         }
@@ -317,7 +322,18 @@ final class DeviceLeaseCoordinator {
         }
         // A claim mid-boot when its tab closed writes its lease after `tabForgotten` ran.
         let forgotten = forgottenTabs.filter(isForgotten)
-        onSimulators { pool, app in
+        let holds = simulatorHolds
+        onSimulators { [weak self] pool, app in
+            var lost: [UUID] = []
+            for (tabID, udid) in holds {
+                do { _ = try pool.renew(udid, owner: .tab(id: tabID, app: app), ttl: Self.simulatorTabLeaseTTL) }
+                catch { lost.append(tabID) }
+            }
+            if !lost.isEmpty {
+                self?.onMain { coordinator in
+                    for tabID in lost where coordinator.simulatorHolds[tabID] == holds[tabID] { coordinator.simulatorHolds[tabID] = nil }
+                }
+            }
             if !forgotten.isEmpty {
                 try pool.releaseLeases { lease in lease.owner.app == app && (lease.owner.tabID.map(forgotten.contains) ?? false) }
             }
@@ -429,6 +445,72 @@ final class DeviceLeaseCoordinator {
                 do { try Self.removeVMBoot(key: key, claimID: claimID, store: store) }
                 catch { EmulatorLog.error("VM boot tracking: \(error)") }
                 continuation.resume()
+            }
+        }
+    }
+
+    /// Leases `udid` to a device tab, booting it when it is down. Without an app socket yet, it
+    /// only boots.
+    func claimSimulator(_ udid: String, tabID: UUID) async throws {
+        guard let simulators, let app = appSocket else {
+            try await Self.offMain {
+                let environment = LiveSimulatorEnvironment()
+                try environment.boot(udid: udid, developerDirectory: environment.developerDirectory()) { EmulatorLog.info("simulator: \($0)") }
+            }
+            return
+        }
+        try await Self.offMain {
+            _ = try simulators.acquire(
+                claimant: DeviceClaimant(owner: .tab(id: tabID, app: app)),
+                ttl: Self.simulatorTabLeaseTTL,
+                udid: udid,
+                filter: SimulatorFilter()
+            )
+        }
+        guard !isForgotten(tabID) else {
+            releaseSimulator(tabID: tabID, udid: udid)
+            return
+        }
+        simulatorHolds[tabID] = udid
+    }
+
+    /// Best effort: a tab showing a booted simulator leases it, so Plume's grace shutdown leaves it
+    /// alone, unless another owner already holds it. Then the tab shows it without a lease.
+    func holdSimulator(_ udid: String, tabID: UUID) {
+        guard simulatorHolds[tabID] != udid else { return }
+        Task {
+            do {
+                try await claimSimulator(udid, tabID: tabID)
+            } catch {
+                EmulatorLog.info("simulator leases: tab \(tabID.uuidString.prefix(8)) shows \(udid) without a lease: \(Self.describe(error))")
+            }
+        }
+    }
+
+    func releaseSimulator(tabID: UUID) {
+        guard let udid = simulatorHolds.removeValue(forKey: tabID) else { return }
+        releaseSimulator(tabID: tabID, udid: udid)
+    }
+
+    private func releaseSimulator(tabID: UUID, udid: String) {
+        onSimulators { pool, app in
+            _ = try pool.release(udid, owner: .tab(id: tabID, app: app), force: false)
+        }
+    }
+
+    nonisolated static func describe(_ error: any Error) -> String {
+        switch error {
+        case SimulatorPoolError.conflict(let udid, let lease): "\(udid) is leased by \(SimulatorPool.holder(lease))."
+        case SimulatorPoolError.busy(let udid, let pending): "\(udid) is \(pending.action == .boot ? "booting" : "shutting down") for another claim."
+        case SimulatorPoolError.exhausted: "No simulator is free."
+        default: Devices.describe(error)
+        }
+    }
+
+    private nonisolated static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result(catching: work))
             }
         }
     }

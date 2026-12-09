@@ -10,6 +10,7 @@ nonisolated enum DeviceTarget: Hashable, Sendable {
     case physical(serial: String)
     /// The adb serial is only known once connected, so it is never persisted.
     case remote(reservationID: String)
+    case simulator(udid: String)
 
     /// Tabs from before physical devices carry an AVD id and may lack a platform.
     init?(platform: DevicePlatform?, identifier: String?) {
@@ -17,6 +18,7 @@ nonisolated enum DeviceTarget: Hashable, Sendable {
         switch platform {
         case .androidPhysical: self = .physical(serial: identifier)
         case .androidRemote: self = .remote(reservationID: identifier)
+        case .iosSimulator: self = .simulator(udid: identifier)
         case .androidEmulator, nil: self = .emulator(avdID: identifier)
         }
     }
@@ -26,6 +28,7 @@ nonisolated enum DeviceTarget: Hashable, Sendable {
         case .emulator: .androidEmulator
         case .physical: .androidPhysical
         case .remote: .androidRemote
+        case .simulator: .iosSimulator
         }
     }
 
@@ -34,11 +37,27 @@ nonisolated enum DeviceTarget: Hashable, Sendable {
         case .emulator(let avdID): avdID
         case .physical(let serial): serial
         case .remote(let reservationID): reservationID
+        case .simulator(let udid): udid
         }
     }
 
     /// A remote device is a physical phone too, mirrored the same way.
-    var isPhysical: Bool { platform != .androidEmulator }
+    var isPhysical: Bool {
+        switch self {
+        case .physical, .remote: true
+        case .emulator, .simulator: false
+        }
+    }
+
+    var isEmulator: Bool {
+        if case .emulator = self { return true }
+        return false
+    }
+
+    var isSimulator: Bool {
+        if case .simulator = self { return true }
+        return false
+    }
 
     /// What to call the device when nothing named it, without the `wifi:` prefix.
     var fallbackName: String {
@@ -59,6 +78,7 @@ nonisolated struct RemoteDeviceDetails: Hashable, Sendable {
 nonisolated enum ResolvedDevice: Sendable {
     case emulator(RunningEmulator)
     case physical(serial: String, adbURL: URL, videoLimits: ScrcpyVideoLimits = .none)
+    case simulator(udid: String, developerDirectory: String, form: SimulatorForm?)
 }
 
 nonisolated struct DeviceFrame: @unchecked Sendable {
@@ -81,6 +101,11 @@ nonisolated struct DeviceFrame: @unchecked Sendable {
         case .image(let image): image
         case .surface(let surface, _): surface
         }
+    }
+
+    var surface: IOSurfaceRef? {
+        if case .surface(let surface, _) = contents { return surface }
+        return nil
     }
 }
 
@@ -115,6 +140,8 @@ nonisolated enum DeviceInput: Sendable, Hashable {
     case scroll(at: DevicePoint?, dx: Int32, dy: Int32)
     case emulatorKey(DeviceKey)
     case androidKey(AndroidKeyInput)
+    /// A USB HID keyboard page (0x07) usage.
+    case simulatorKey(usage: UInt32, phase: DeviceKeyPhase)
 }
 
 nonisolated enum DeviceButton: Sendable, Hashable {

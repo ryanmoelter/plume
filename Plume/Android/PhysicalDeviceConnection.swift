@@ -80,7 +80,7 @@ nonisolated final class PhysicalDeviceConnection: DeviceConnecting {
             connection.send(.injectKeycode(action: phase.androidAction, keycode: keycode, repeat: repeatCount, metaState: metaState))
         case .androidKey(.text(let text)):
             connection.send(.injectText(text))
-        case .emulatorKey:
+        case .emulatorKey, .simulatorKey:
             break
         }
     }

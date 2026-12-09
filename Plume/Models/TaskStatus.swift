@@ -171,6 +171,8 @@ nonisolated enum DevicePlatform: String, Sendable {
     case androidPhysical
     /// A device reserved through Google's Device Streaming; the identifier is the reservation id.
     case androidRemote
+    /// The identifier is the simulator's UDID.
+    case iosSimulator
 }
 
 /// Which coding-agent CLI an agent tab runs. Orthogonal to `AgentTransport`,

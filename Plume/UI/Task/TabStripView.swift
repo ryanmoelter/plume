@@ -131,7 +131,7 @@ struct TabStripView: View {
             Button {
                 addTab(.device)
             } label: {
-                Label("Android Device Tab", systemImage: "ipad.landscape.and.iphone")
+                Label("Device Tab", systemImage: "ipad.landscape.and.iphone")
             }
         } label: {
             Image(systemName: "plus")
@@ -227,6 +227,7 @@ private struct TabChip: View {
         case .emulator: "macbook.and.iphone"
         case .physical: "smartphone"
         case .remote: RemoteDeviceModel.FormFactor(modelName: tab.title ?? "").symbol
+        case .simulator: SimulatorForm.classify(deviceType: nil, name: tab.title ?? "")?.symbol ?? "iphone"
         }
     }
     /// Showing in its pane, focused or not.
