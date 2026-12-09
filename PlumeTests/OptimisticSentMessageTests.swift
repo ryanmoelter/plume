@@ -293,6 +293,54 @@ struct OptimisticSentMessageTests {
         #expect(controller.heightEase(of: real.id) == nil)
     }
 
+    /// Two rebuilds before the list updates: the second finds nothing
+    /// departing, so the first one's pair has to carry over for the pin to
+    /// move.
+    @Test func aSecondRebuildBeforeTheListUpdatesKeepsTheHandoff() throws {
+        let controller = ChatListController()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = controller.scrollView
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+        let message = sent("next question", uuid: "u1")
+        let reply = piece("a/0", message: "a", role: .assistant)
+        let optimistic = ChatPiece(
+            id: "\(message.id)/0", messageID: message.id, role: .user,
+            content: .markdown(.paragraph("next question"), index: 0), wash: .none
+        )
+        let real = ChatPiece(
+            id: "u1/0", messageID: "u1", role: .user,
+            content: .markdown(.paragraph("next question"), index: 0), wash: .none
+        )
+        let next = piece("a2/0", message: "a2", role: .assistant)
+        controller.update(ChatListInputs(pieces: [reply]))
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: [reply, optimistic], arrivals: [optimistic.id]))
+        controller.pin(pieceID: optimistic.id)
+        layOut(controller)
+        controller.finishAnimations()
+        layOut(controller)
+        let frame = try #require(controller.hostFrame(of: optimistic.id))
+
+        let lookup = rows([message.message, user("u1", "next question", sentID: "u1")])
+        let first = ChatListMotion.handoffs(previous: [reply, optimistic], current: [reply, real], rows: lookup)
+        let secondBuild = [reply, real, next]
+        let second = ChatListMotion.handoffs(previous: [reply, real], current: secondBuild, rows: lookup)
+        #expect(second.isEmpty)
+        let carried = ChatListMotion.handoffs(second, carrying: first, current: secondBuild.map(\.id))
+        #expect(carried == [real.id: optimistic.id])
+        #expect(ChatListMotion.handoffs([:], carrying: carried, current: [reply.id]).isEmpty)
+
+        controller.update(ChatListInputs(pieces: secondBuild, arrivals: [next.id], handoffs: carried))
+        layOut(controller)
+
+        #expect(controller.pinnedID == real.id)
+        #expect(controller.hostFrame(of: real.id) == frame)
+    }
+
     private func layOut(_ controller: ChatListController) {
         for _ in 0..<2 {
             controller.documentView.needsLayout = true

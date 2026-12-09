@@ -72,6 +72,16 @@ enum ChatListMotion {
         return handoffs
     }
 
+    /// `new`, plus the pairs of `carried` whose new piece is still in
+    /// `current`. A second rebuild before the list updates finds nothing
+    /// departing, so it would otherwise drop the first rebuild's pairs. The
+    /// list ignores a pair whose old piece it no longer holds.
+    static func handoffs(_ new: [String: String], carrying carried: [String: String], current: [String]) -> [String: String] {
+        guard !carried.isEmpty else { return new }
+        let currentIDs = Set(current)
+        return new.merging(carried.filter { currentIDs.contains($0.key) }) { new, _ in new }
+    }
+
     private static func orderedMessageIDs(of pieces: [ChatPiece], where include: (ChatPiece) -> Bool) -> [String] {
         var seen: Set<String> = []
         return pieces.compactMap { piece in

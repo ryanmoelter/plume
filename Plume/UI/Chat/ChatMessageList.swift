@@ -396,7 +396,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids).subtracting(handoffs.keys)
         if !arrived.isEmpty { arrivals = arrived }
         previousPieceIDs = ids
-        self.handoffs = handoffs
+        self.handoffs = ChatListMotion.handoffs(handoffs, carrying: self.handoffs, current: ids)
         shownPieces = shown
         thresholds.merge(heldTurnTargets) { min($0, $1) }
         revealModel?.watch(thresholds) {
