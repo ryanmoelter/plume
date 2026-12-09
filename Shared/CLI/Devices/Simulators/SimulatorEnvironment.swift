@@ -37,6 +37,8 @@ nonisolated struct Simulator: Equatable, Sendable {
     var isBooted: Bool { state == "Booted" }
     /// Booted or on its way, so it holds memory and counts against the cap.
     var isUp: Bool { state == "Booted" || state == "Booting" }
+    /// On its way down. Not up, so it never counts against the cap, but it can't boot yet either.
+    var isShuttingDown: Bool { state == "Shutting Down" }
 }
 
 /// What a claim asks for besides a UDID.

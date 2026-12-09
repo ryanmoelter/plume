@@ -121,8 +121,8 @@ struct DevicePickerView: View {
         row(
             title: simulator.name,
             symbol: simulator.form?.symbol,
-            detail: simulator.isUp ? "\(simulator.runtime) · \(simulator.state)" : simulator.runtime,
-            action: simulator.isUp ? "Show" : "Boot",
+            detail: simulator.isUp || simulator.isShuttingDown ? "\(simulator.runtime) · \(simulator.state)" : simulator.runtime,
+            action: simulator.isUp || simulator.isShuttingDown ? "Show" : "Boot",
             id: AccessibilityID.devicePickerSimulatorRow,
             label: simulator.udid
         ) { onSimulator(simulator) }

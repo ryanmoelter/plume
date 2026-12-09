@@ -17,6 +17,8 @@ enum DeviceSessionState: Equatable {
     case locating
     case notRunning
     case booting
+    /// A simulator on its way down, which takes Boot only once it is down.
+    case shuttingDown
     case connecting
     case connected
     /// A physical device that is ready but unconnected because no sink watches it. The next sink connects.
@@ -301,11 +303,15 @@ final class DeviceSession {
 
     /// How long a tab waits on a simulator someone else is booting, polling once a second.
     static let simulatorBootPolls = 180
+    /// How long a tab waits on a simulator shutting down before it gives up, polling once a second.
+    static let simulatorShutdownPolls = 60
 
     /// A shut-down simulator shows Boot rather than an error, since booting it is one click. One
-    /// that is booting, by hand or for another claim, is waited on.
+    /// that is booting, by hand or for another claim, is waited on, and so is one shutting down,
+    /// which simctl can't boot until it is down.
     private func locateSimulator(_ udid: String) async {
-        for _ in 0...Self.simulatorBootPolls {
+        var (bootPolls, shutdownPolls) = (0, 0)
+        while !Task.isCancelled {
             let listing = await simulatorCatalog()
             guard !Task.isCancelled, target == .simulator(udid: udid) else { return }
             switch listing {
@@ -325,23 +331,34 @@ final class DeviceSession {
                     connect(to: .simulator(udid: udid, developerDirectory: developerDirectory, form: simulator.form))
                     return
                 }
-                guard simulator.isUp else {
+                if simulator.isShuttingDown {
+                    guard shutdownPolls < Self.simulatorShutdownPolls else {
+                        state = .failed("The simulator did not finish shutting down within a minute.")
+                        return
+                    }
+                    shutdownPolls += 1
+                    if state != .shuttingDown { state = .shuttingDown }
+                } else if simulator.isUp {
+                    guard bootPolls < Self.simulatorBootPolls else {
+                        state = .failed("The simulator did not finish booting within three minutes.")
+                        return
+                    }
+                    bootPolls += 1
+                    if state != .booting { state = .booting }
+                } else {
                     state = .notRunning
                     return
                 }
-                if state != .booting { state = .booting }
             }
             await simulatorBootSleep(.seconds(1))
         }
-        guard !Task.isCancelled, target == .simulator(udid: udid) else { return }
-        state = .failed("The simulator did not finish booting within three minutes.")
     }
 
     /// Shows a simulator the picker listed, booting it first when it is down.
     func show(_ simulator: Simulator) {
         choose(.simulator(udid: simulator.udid), displayName: simulator.name)
         simulatorForm = simulator.form
-        if simulator.isUp {
+        if simulator.isUp || simulator.isShuttingDown {
             locate()
         } else {
             bootChosenDevice()

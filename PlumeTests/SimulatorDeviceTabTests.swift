@@ -267,6 +267,79 @@ struct SimulatorSessionTests {
         #expect(reads == 3)
     }
 
+    /// A session whose catalog reports `states` in turn, then the last one forever.
+    private func session(states: [String], reads: ReadCounter, sleep: @escaping (Duration) async -> Void = { _ in await Task.yield() }) -> DeviceSession {
+        DeviceSession(
+            tabID: UUID(),
+            target: .simulator(udid: udid),
+            displayName: "iPhone 17",
+            makeConnection: { _ in FakeConnection() },
+            simulatorCatalog: { [udid] in
+                defer { reads.count += 1 }
+                let state = states[min(reads.count, states.count - 1)]
+                return .listed(developerDirectory: "/Xcode", simulators: [Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: state)])
+            },
+            simulatorBootSleep: sleep
+        )
+    }
+
+    @Test func aSimulatorShuttingDownIsWaitedOnThenOffersBoot() async {
+        let reads = ReadCounter()
+        var seen: [DeviceSessionState] = []
+        let session = session(states: ["Shutting Down", "Shutting Down", "Shutdown"], reads: reads)
+        session.start()
+        await waitUntil {
+            if seen.last != session.state { seen.append(session.state) }
+            return session.state == .notRunning
+        }
+        #expect(session.state == .notRunning)
+        #expect(seen.contains(.shuttingDown))
+        #expect(reads.count == 3)
+    }
+
+    @Test func aSimulatorThatNeverFinishesShuttingDownFails() async {
+        let reads = ReadCounter()
+        let session = session(states: ["Shutting Down"], reads: reads)
+        session.start()
+        await waitUntil { if case .failed = session.state { true } else { false } }
+        #expect(session.state == .failed("The simulator did not finish shutting down within a minute."))
+        #expect(reads.count == DeviceSession.simulatorShutdownPolls + 1)
+    }
+
+    @Test func closingTheTabStopsTheShutdownWait() async {
+        let reads = ReadCounter()
+        let gate = SleepGate()
+        let session = session(states: ["Shutting Down"], reads: reads, sleep: { _ in await gate.wait() })
+        session.start()
+        await waitUntil { session.state == .shuttingDown }
+        session.close()
+        gate.open()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(reads.count == 1)
+        #expect(session.state == .shuttingDown)
+    }
+
+    @Test func changingDeviceStopsTheShutdownWait() async {
+        let reads = ReadCounter()
+        let gate = SleepGate()
+        let session = session(states: ["Shutting Down", "Shutdown"], reads: reads, sleep: { _ in await gate.wait() })
+        session.start()
+        await waitUntil { session.state == .shuttingDown }
+        session.changeDevice()
+        gate.open()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(session.state == .needsDevice)
+    }
+
+    @Test func showingASimulatorShuttingDownWaitsRatherThanBooting() async {
+        let reads = ReadCounter()
+        let session = session(states: ["Shutting Down", "Shutdown"], reads: reads)
+        session.show(Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Shutting Down"))
+        await waitUntil { session.state == .notRunning }
+        #expect(session.state == .notRunning)
+        #expect(reads.count == 2)
+    }
+
     @Test func aMissingSimulatorOrXcodeFails() async {
         let missing = session(listing: .listed(developerDirectory: "/Xcode", simulators: []))
         missing.start()
@@ -277,6 +350,29 @@ struct SimulatorSessionTests {
         noXcode.start()
         await waitUntil { if case .failed = noXcode.state { true } else { false } }
         guard case .failed = noXcode.state else { Issue.record("state \(noXcode.state)"); return }
+    }
+}
+
+@MainActor
+private final class ReadCounter {
+    var count = 0
+}
+
+/// Holds every waiter until `open()`.
+@MainActor
+private final class SleepGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
     }
 }
 

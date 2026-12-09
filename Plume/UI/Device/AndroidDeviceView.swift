@@ -300,6 +300,8 @@ struct AndroidDeviceView: View, ThemedView {
             }
         case .booting:
             status("Booting \(session.displayName ?? (session.isSimulator ? "the simulator" : "the emulator"))…", showsProgress: true)
+        case .shuttingDown:
+            status("Shutting down \(session.displayName ?? "the simulator")…", showsProgress: true)
         case .notRunning where session.isSimulator:
             status("\(session.displayName ?? "This simulator") isn't booted.") {
                 Button("Boot") { session.bootChosenDevice() }
@@ -414,6 +416,7 @@ struct AndroidDeviceView: View, ThemedView {
         case .locating: "locating"
         case .notRunning: session.isSimulator ? "notBooted" : "notRunning"
         case .booting: "booting"
+        case .shuttingDown: "shuttingDown"
         case .connecting: "connecting"
         case .connected: session.isStreaming ? "streaming" : "connected"
         case .suspended: "suspended"
