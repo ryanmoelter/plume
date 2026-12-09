@@ -69,6 +69,9 @@ enum ComposerReferenceTitleFit {
         let containerWidth = container.size.width > 0 ? container.size.width : textView.bounds.width
         guard containerWidth > 2 * container.lineFragmentPadding + metrics.fontSize else { return nil }
         let ns = storage.string as NSString
+        let otherChips = (textView as? ComposerNSTextView)?.referenceChips.map(\.range).filter { $0 != chip.range } ?? []
+        let previousChipEnd = otherChips.map(NSMaxRange).filter { $0 <= chip.range.location }.max() ?? 0
+        let nextChipStart = otherChips.map(\.location).filter { $0 >= NSMaxRange(chip.range) }.min() ?? ns.length
         let documentStart = layoutManager.documentRange.location
         let trigger = chip.range.location
         guard let triggerLocation = contentManager.location(documentStart, offsetBy: trigger),
@@ -111,9 +114,9 @@ enum ComposerReferenceTitleFit {
         let lineEnd = containerWidth - container.lineFragmentPadding
         // One point of slack, since the layout's advances aren't whole points.
         let taken = ReferenceChipMetrics(fontSize: metrics.fontSize).triggerKern(brand: chip.brand)
-            + metrics.chipPadding + stickingWidth(after: chip.range, upTo: ns.length, in: storage) + 1
+            + metrics.chipPadding + stickingWidth(after: chip.range, upTo: nextChipStart, in: storage) + 1
         // A wrapped chip takes the text glued to its front along with it.
-        let glued = stickingWidth(before: chip.range, downTo: paragraphStart, in: storage)
+        let glued = stickingWidth(before: chip.range, downTo: max(previousChipEnd, paragraphStart), in: storage)
         return Room(
             onLine: floor(lineEnd - start - taken),
             onFreshLine: floor(lineEnd - freshStart - taken - glued)

@@ -53,6 +53,7 @@ struct ComposerReferenceTitleFitTests {
         width: CGFloat,
         title: String? = nil,
         identifiers: [String] = ["PLUME-48"],
+        pullRequestTitles: [Int: String] = [:],
         caret: Int = 0
     ) -> (view: ComposerNSTextView, coordinator: MarkdownComposerTextView.Coordinator) {
         let tabID = UUID()
@@ -71,6 +72,17 @@ struct ComposerReferenceTitleFitTests {
                     state: .linear(.started, progress: .half, colorHex: "#f2c94c")
                 ),
                 for: .linear(identifier: identifier),
+                tabID: tabID
+            )
+        }
+        for (number, pullRequestTitle) in pullRequestTitles {
+            resolver.remember(
+                ResolvedMention(
+                    target: "https://github.com/o/r/pull/\(number)",
+                    title: pullRequestTitle,
+                    state: .pullRequest(.open, isDraft: false)
+                ),
+                for: .pullRequest(number: number),
                 tabID: tabID
             )
         }
@@ -395,5 +407,29 @@ struct ComposerReferenceTitleFitTests {
         let expected = columnEnd(of: view) - leading
             - ReferenceChipMetrics(fontSize: metrics.fontSize).triggerKern(brand: fitted.brand) - metrics.chipPadding - 1
         #expect(abs(room.onLine - floor(expected)) <= 1)
+    }
+
+    private func touchingPullRequestRooms(first: String, second: String) throws -> (first: ComposerReferenceTitleFit.Room, second: ComposerReferenceTitleFit.Room, view: ComposerNSTextView) {
+        let (view, _) = composer("See (#1)(#2) now", width: 300, identifiers: [], pullRequestTitles: [1: first, 2: second])
+        try #require(view.referenceChips.count == 2)
+        try #require(view.referenceChips.allSatisfy { $0.title != nil })
+        let rooms = try view.referenceChips.map { try #require(ComposerReferenceTitleFit.room(for: $0, in: view, metrics: metrics)) }
+        return (rooms[0], rooms[1], view)
+    }
+
+    @Test func aNeighboringChipsTitleLeavesTheRoomBeforeItAlone() throws {
+        let short = try touchingPullRequestRooms(first: "Short", second: "Short")
+        let long = try touchingPullRequestRooms(first: "Short", second: longTitle + " " + longTitle)
+        #expect(long.first == short.first)
+        #expect(long.first.onLine > 0)
+        let drawn = try #require(ComposerDecorations.rects(in: long.view, metrics: metrics).referenceChips.first?.title)
+        #expect(!drawn.text.isEmpty)
+    }
+
+    @Test func aNeighboringChipsTitleLeavesTheFreshLineRoomAfterItAlone() throws {
+        let short = try touchingPullRequestRooms(first: "Short", second: "Short")
+        let long = try touchingPullRequestRooms(first: longTitle + " " + longTitle, second: "Short")
+        #expect(long.second.onFreshLine == short.second.onFreshLine)
+        #expect(long.second.onFreshLine > 0)
     }
 }
