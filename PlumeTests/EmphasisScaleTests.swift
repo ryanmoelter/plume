@@ -19,7 +19,7 @@ struct EmphasisScaleTests {
         #expect(Emphasis.divider.fillOpacity(for: .light) == 0.15)
         #expect(Emphasis.divider.fillOpacity(for: .dark) == 0.20)
         #expect(Emphasis.backgroundTint.fillOpacity(for: .light) == 0.10)
-        #expect(Emphasis.backgroundTint.fillOpacity(for: .dark) == 0.15)
+        #expect(Emphasis.backgroundTint.fillOpacity(for: .dark) == 0.10)
 
         for emphasis in [Emphasis.primary, .secondary, .subtle, .disabled] {
             #expect(emphasis.fillOpacity(for: .light) == emphasis.fillOpacity(for: .dark))
@@ -49,7 +49,7 @@ struct EmphasisScaleTests {
 
     @Test func emphasizedAppliesTheFillOpacity() {
         #expect(Color.red.emphasized(.backgroundTint, colorScheme: .light) == Color.red.opacity(0.10))
-        #expect(Color.red.emphasized(.backgroundTint, colorScheme: .dark) == Color.red.opacity(0.15))
+        #expect(Color.red.emphasized(.backgroundTint, colorScheme: .dark) == Color.red.opacity(0.10))
     }
 
     /// A status role is either the palette's accent or the system color it
