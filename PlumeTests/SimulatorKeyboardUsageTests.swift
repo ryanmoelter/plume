@@ -31,6 +31,7 @@ struct SimulatorKeyboardUsageTests {
         #expect(SimulatorKeyboardUsage.keyStroke(for: "\t")?.usage == 0x2B)
         #expect(SimulatorKeyboardUsage.keyStroke(for: "\n")?.usage == 0x28)
         #expect(SimulatorKeyboardUsage.keyStroke(for: "\r")?.usage == 0x28)
+        #expect(SimulatorKeyboardUsage.keyStroke(for: "\r\n")?.usage == 0x28)
     }
 
     @Test func everyPrintableASCIICharacterHasAStroke() {

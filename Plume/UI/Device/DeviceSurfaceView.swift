@@ -313,8 +313,10 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     }
 
     private func releaseHeldKeys(to session: DeviceSession?) {
-        let inputs = pressedAndroidKeys.releaseAll().map(DeviceInput.androidKey) + pressedSimulatorKeys.releaseAll()
-        scrollDrag.reset()
+        let lift = scrollDrag.reset().compactMap { step in
+            devicePoint(forViewPoint: step.point, clamped: true).map { DeviceInput.touch(step.phase, $0) }
+        }
+        let inputs = lift + pressedAndroidKeys.releaseAll().map(DeviceInput.androidKey) + pressedSimulatorKeys.releaseAll()
         guard let session, session.isConnected else { return }
         for input in inputs { session.send(input) }
     }

@@ -24,7 +24,8 @@ nonisolated enum SimulatorKeyboardUsage {
 
     private static let unshifted: [Character: UInt32] = {
         var map: [Character: UInt32] = [
-            "\n": 0x28, "\r": 0x28, "\t": 0x2B, " ": 0x2C,
+            // "\r\n" is one Character, so a CRLF line break needs its own entry.
+            "\n": 0x28, "\r": 0x28, "\r\n": 0x28, "\t": 0x2B, " ": 0x2C,
             "-": 0x2D, "=": 0x2E, "[": 0x2F, "]": 0x30, "\\": 0x31,
             ";": 0x33, "'": 0x34, "`": 0x35, ",": 0x36, ".": 0x37, "/": 0x38,
         ]

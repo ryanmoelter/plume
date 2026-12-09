@@ -79,6 +79,31 @@ struct SimulatorPressedKeysTests {
             == [.simulatorKey(usage: SimulatorKeyboardUsage.leftShift, phase: .up)])
     }
 
+    /// `0x02` and `0x04` are AppKit's left and right Shift device bits.
+    private func shift(left: Bool, right: Bool) -> NSEvent.ModifierFlags {
+        guard left || right else { return [] }
+        return NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.shift.rawValue | (left ? 0x02 : 0) | (right ? 0x04 : 0))
+    }
+
+    @Test func aShiftReleasedAfterFocusLeftSendsNothing() {
+        var keys = SimulatorPressedKeys()
+        _ = keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: shift(left: true, right: false), isRepeat: false)
+        _ = keys.releaseAll()
+        #expect(keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: [], isRepeat: false) == [])
+        #expect(!keys.holds(keyCode: leftShift))
+    }
+
+    @Test func eachShiftSideFollowsItsOwnDeviceBit() {
+        var keys = SimulatorPressedKeys()
+        let rightShift: UInt16 = 0x3C
+        _ = keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: shift(left: true, right: false), isRepeat: false)
+        #expect(keys.inputs(type: .flagsChanged, keyCode: rightShift, modifierFlags: shift(left: true, right: true), isRepeat: false)
+            == [.simulatorKey(usage: 0xE5, phase: .down)])
+        #expect(keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: shift(left: false, right: true), isRepeat: false)
+            == [.simulatorKey(usage: SimulatorKeyboardUsage.leftShift, phase: .up)])
+        #expect(keys.holds(keyCode: rightShift))
+    }
+
     @Test func releasingAllLiftsEveryHeldKey() {
         var keys = SimulatorPressedKeys()
         _ = keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: .shift, isRepeat: false)
@@ -107,6 +132,13 @@ struct SimulatorScrollDragTests {
         #expect(drag.handle(phase: .ended, momentumPhase: [], location: origin, deltaX: 0, deltaY: 0) == [
             .init(phase: .up, point: CGPoint(x: 105, y: 160)),
         ])
+    }
+
+    @Test func resettingMidDragLiftsTheFinger() {
+        var drag = SimulatorScrollDrag()
+        _ = drag.handle(phase: .began, momentumPhase: [], location: origin, deltaX: 0, deltaY: -10)
+        #expect(drag.reset() == [.init(phase: .up, point: CGPoint(x: 100, y: 190))])
+        #expect(drag.reset() == [])
     }
 
     @Test func fingersThatRestWithoutMovingNeverTap() {
@@ -195,6 +227,27 @@ struct SimulatorSessionTests {
         #expect(developerDirectory == "/Xcode")
         #expect(form == .phone)
         #expect(!session.canShutDownEmulator)
+    }
+
+    @Test func aBootingSimulatorIsWaitedOnThenConnects() async {
+        let states = ["Booting", "Booting", "Booted"]
+        var reads = 0
+        let session = DeviceSession(
+            tabID: UUID(),
+            target: .simulator(udid: udid),
+            displayName: "iPhone 17",
+            makeConnection: { _ in FakeConnection() },
+            simulatorCatalog: { [udid] in
+                defer { reads += 1 }
+                let state = states[min(reads, states.count - 1)]
+                return .listed(developerDirectory: "/Xcode", simulators: [Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: state)])
+            },
+            simulatorBootSleep: { _ in await Task.yield() }
+        )
+        session.start()
+        await waitUntil { session.state == .connected }
+        #expect(session.state == .connected)
+        #expect(reads == 3)
     }
 
     @Test func aMissingSimulatorOrXcodeFails() async {
