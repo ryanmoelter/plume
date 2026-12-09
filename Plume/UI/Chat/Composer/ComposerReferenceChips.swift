@@ -28,8 +28,8 @@ struct ComposerReferenceChip: Equatable {
         var fallback: ReferenceChipDetail?
         var title: String?
         var directory: String?
-        /// False while the chip shows the whole title itself.
-        var includesTitle = true
+        /// The title the chip draws whole, which the tooltip needn't repeat.
+        var shownTitle: String?
 
         /// Starts a lookup for a pull request's details the stores don't
         /// have yet, so they show from the next hover.
@@ -55,7 +55,7 @@ struct ComposerReferenceChip: Equatable {
             case .artifact, .file:
                 break
             }
-            return ReferenceChipTooltip.text(for: target, detail: detail, title: title, directory: directory, includesTitle: includesTitle)
+            return ReferenceChipTooltip.text(for: target, detail: detail, title: title, directory: directory, shownTitle: shownTitle)
         }
     }
 }

@@ -116,6 +116,19 @@ struct ComposerReferenceTitleFitTests {
         return lines
     }
 
+    private func segmentMaxX(_ range: NSRange, in view: NSTextView) throws -> CGFloat {
+        let layoutManager = try #require(view.textLayoutManager)
+        let content = try #require(layoutManager.textContentManager)
+        let start = try #require(content.location(layoutManager.documentRange.location, offsetBy: range.location))
+        let end = try #require(content.location(start, offsetBy: range.length))
+        var maxX: CGFloat = 0
+        layoutManager.enumerateTextSegments(in: try #require(NSTextRange(location: start, end: end)), type: .standard, options: []) { _, frame, _, _ in
+            maxX = max(maxX, frame.maxX + view.textContainerOrigin.x)
+            return true
+        }
+        return maxX
+    }
+
     @Test func aLongTitleInANarrowComposerFitsOnOneLine() throws {
         let (view, _) = composer("See @PLUME-48 now", width: 260)
         let chip = try chip(in: view)
@@ -197,10 +210,10 @@ struct ComposerReferenceTitleFitTests {
     @Test func theTooltipNamesTheTitleOnlyWhenTheChipCutsIt() throws {
         let narrow = try chip(in: composer("See @PLUME-48 now", width: 260).view)
         #expect(narrow.title?.isCut == true)
-        #expect(narrow.toolTip?.includesTitle == true)
+        #expect(narrow.toolTip?.shownTitle == nil)
         let wide = try chip(in: composer("See @PLUME-48 now", width: 1200).view)
         #expect(wide.title?.isCut == false)
-        #expect(wide.toolTip?.includesTitle == false)
+        #expect(wide.toolTip?.shownTitle == longTitle)
     }
 
     @Test func typingBeforeAFittedChipKeepsItOnOneLine() throws {
@@ -278,7 +291,7 @@ struct ComposerReferenceTitleFitTests {
     @Test func textAfterAChipCountsCharactersOutsideTheBasicPlane() {
         func width(_ text: String) -> CGFloat {
             let storage = NSTextStorage(string: text, attributes: [.font: metrics.body])
-            return ComposerReferenceTitleFit.stickingWidth(after: NSRange(location: 0, length: 2), in: storage)
+            return ComposerReferenceTitleFit.stickingWidth(after: NSRange(location: 0, length: 2), upTo: storage.length, in: storage)
         }
         #expect(width("@A. b") > 0)
         #expect(width("@A.😀😀😀 b") - width("@A. b") > 20)
@@ -305,5 +318,82 @@ struct ComposerReferenceTitleFitTests {
             return chip
         }, in: text)
         #expect(withoutFirst.first?.titleWidthLimit == fitted[1].titleWidthLimit)
+    }
+
+    @Test func textAfterAChipStopsAtTheNextChip() {
+        let storage = NSTextStorage(string: "(@A)(@B) x", attributes: [.font: metrics.body])
+        storage.addAttribute(.kern, value: 100, range: NSRange(location: 5, length: 1))
+        let width = ComposerReferenceTitleFit.stickingWidth(after: NSRange(location: 1, length: 2), upTo: 5, in: storage)
+        #expect(width > 0)
+        #expect(width < 20)
+    }
+
+    @Test func textGluedBeforeAChipCountsItsKern() {
+        let storage = NSTextStorage(string: "a (@A", attributes: [.font: metrics.body])
+        let plain = ComposerReferenceTitleFit.stickingWidth(before: NSRange(location: 3, length: 2), downTo: 0, in: storage)
+        storage.addAttribute(.kern, value: 10, range: NSRange(location: 2, length: 1))
+        let kerned = ComposerReferenceTitleFit.stickingWidth(before: NSRange(location: 3, length: 2), downTo: 0, in: storage)
+        #expect(plain > 0)
+        #expect(abs(kerned - plain - 10) < 0.5)
+    }
+
+    @Test func aChipMountedBeforeItsFirstFrameShowsItsWholeTitle() throws {
+        let (view, _) = composer("See @PLUME-48 now", width: 0, title: "Short title")
+        #expect(view.referenceChips.first?.titleWidthLimit == nil)
+        view.setFrameSize(NSSize(width: 600, height: 300))
+        let title = try #require(try chip(in: view).title)
+        #expect(!title.isCut)
+        #expect(title.text == "Short title")
+    }
+
+    @Test func anOpeningParenthesisWrapsWithItsChip() throws {
+        let width: CGFloat = 320
+        let brand = try #require(composer("@PLUME-48 x", width: width).view.referenceChips.first).brand
+        let closer = MarkdownComposerStyler.titleWidth(")", font: metrics.body)
+        let room = try freshLineRoom("", width: width, brand: brand) - closer
+        let glue = MarkdownComposerStyler.titleWidth("(", font: metrics.body) + metrics.chipPadding
+        // Narrower than the line would hold without the parenthesis, wider
+        // than it holds with it.
+        var title = "T"
+        while MarkdownComposerStyler.titleWidth(title + "x", font: metrics.body) < room - 10 { title += "x" }
+        while MarkdownComposerStyler.titleWidth(title + "i", font: metrics.body) < room - 1 { title += "i" }
+        try #require(MarkdownComposerStyler.titleWidth(title, font: metrics.body) > room - glue + 1)
+
+        let (probe, _) = composer(String(repeating: "word ", count: 30), width: width)
+        let layoutManager = try #require(probe.textLayoutManager)
+        let firstLine = try #require(layoutManager.textLayoutFragment(for: layoutManager.documentRange.location)?.textLineFragments.first)
+        let filled = (probe.string as NSString).substring(with: firstLine.characterRange)
+
+        let (view, _) = composer(filled + "(@PLUME-48) end", width: width, title: title)
+        let chip = try chip(in: view)
+        let closing = NSRange(location: NSMaxRange(chip.range), length: 1)
+        #expect(tokenLines(NSRange(location: chip.range.location - 1, length: chip.range.length + 2), in: view).count == 1)
+        #expect(try segmentMaxX(closing, in: view) <= columnEnd(of: view) + 0.5)
+        #expect(chip.rects.count == 1)
+        #expect(chip.rects.allSatisfy { $0.maxX <= columnEnd(of: view) + 0.5 })
+    }
+
+    @Test func textGluedBeforeAChipComesOffItsFreshLineRoom() throws {
+        func room(_ text: String) throws -> ComposerReferenceTitleFit.Room {
+            let (view, _) = composer(text, width: 600, title: "Short")
+            let chip = try #require(view.referenceChips.first)
+            return try #require(ComposerReferenceTitleFit.room(for: chip, in: view, metrics: metrics))
+        }
+        let spaced = try room("See x @PLUME-48 now")
+        let glued = try room("See x (@PLUME-48) now")
+        let parenthesis = MarkdownComposerStyler.titleWidth("(", font: metrics.body)
+        let closer = MarkdownComposerStyler.titleWidth(")", font: metrics.body)
+        #expect(abs((spaced.onFreshLine - glued.onFreshLine) - (parenthesis + metrics.chipPadding + closer)) <= 2)
+    }
+
+    @Test func aTabBeforeAChipLeavesTheRoomLayoutGivesIt() throws {
+        let (view, _) = composer("a\t@PLUME-48 now", width: 1200, title: "Short")
+        let chip = try chip(in: view)
+        let fitted = try #require(view.referenceChips.first)
+        let room = try #require(ComposerReferenceTitleFit.room(for: fitted, in: view, metrics: metrics))
+        let leading = chip.brandRect?.minX ?? chip.iconRect.minX
+        let expected = columnEnd(of: view) - leading
+            - ReferenceChipMetrics(fontSize: metrics.fontSize).triggerKern(brand: fitted.brand) - metrics.chipPadding - 1
+        #expect(abs(room.onLine - floor(expected)) <= 1)
     }
 }
