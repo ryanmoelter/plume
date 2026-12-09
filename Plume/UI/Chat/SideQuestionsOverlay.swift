@@ -110,6 +110,7 @@ private struct SideQuestionRow: View, ThemedView {
                     // would indent the answer from the question above it.
                     .padding(.horizontal, -dimensions.horizontalEdgePadding)
                     .textSelection(.enabled)
+                    .environment(\.markdownSourceTrust, .local)
                 footer(copying: answer, label: "Copy response as markdown", at: exchange.answeredAt)
             }
         case .failed(let message):

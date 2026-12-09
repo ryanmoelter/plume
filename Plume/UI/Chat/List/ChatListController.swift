@@ -1733,6 +1733,9 @@ struct ChatListItemEnvironment {
     var repliesSentToParent: Set<String> = []
     /// Set only on a piece whose text joins the transcript's selection.
     var selectionSpan: ChatSelectionSpan?
+    /// A transcript is the user's own conversation, so its media may load
+    /// local files.
+    var sourceTrust: MarkdownSourceTrust = .local
 }
 
 struct ChatListItemRoot<Content: View>: View {
@@ -1755,6 +1758,7 @@ struct ChatListItemRoot<Content: View>: View {
             .environment(\.chatProposalBoard, environment.proposalBoard)
             .environment(\.chatRepliesSentToParent, environment.repliesSentToParent)
             .environment(\.chatSelectionSpan, environment.selectionSpan)
+            .environment(\.markdownSourceTrust, environment.sourceTrust)
             .chatLinkHandling(directory: environment.linkDirectory)
             .plumeTheme(bodySize: environment.chatFontSize)
             .coordinateSpace(.named(ChatSelectionGeometry.rowSpace))
