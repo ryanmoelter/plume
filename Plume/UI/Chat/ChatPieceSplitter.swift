@@ -34,11 +34,11 @@ enum ChatPieceSplitter {
                 lastMessageID: lastMessageID
             )
             let messageHiddenToolUseIDs = isLast ? hiddenToolUseIDs : []
-            if let toggle = turns.toggles[message.id] {
+            if let toggle = turns.toggle(before: message.id) {
                 result.append(turnTogglePiece(toggle, previous: previousMessageKind, dimensions: dimensions))
                 previousMessageKind = .toolCall
             }
-            let member = turns.members[message.id]
+            let member = turns.member(message.id)
             // The working indicator attaches to the newest message, so that
             // message is built even with every block of its own hidden.
             if member?.isHidden == true, !(isLast && Self.activity(for: status) != nil) { continue }

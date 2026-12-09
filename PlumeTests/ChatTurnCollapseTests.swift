@@ -8,6 +8,8 @@ import Testing
 /// default off.
 @MainActor
 struct ChatTurnCollapseTests {
+    private typealias Toggle = ChatTurnCollapse.Toggle
+
     private let dimensions = Dimensions(bodySize: 13)
     private let start = Date(timeIntervalSinceReferenceDate: 1_000)
 
@@ -137,10 +139,39 @@ struct ChatTurnCollapseTests {
         let messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
             message("a1", .assistant, [.markdown("Starting"), toolCall("t1")], at: 1),
-            message("u2", .user, [.injected(.interrupted, text: "[Request interrupted by user]")], at: 4)
+            message("u2", .user, [.injected(.interrupted, text: "[Request interrupted by user]")], at: 4),
+            message("u3", .user, [.markdown("Try again")], at: 9)
         ]
         let result = pieces(messages)
-        #expect(result.map(\.id) == ["u1/0/0", "u1/turn", "u2/0"])
+        #expect(result.map(\.id) == ["u1/0/0", "u1/turn", "u2/0", "u3/0/0"])
+    }
+
+    /// The reader is watching the work the interruption cut short.
+    @Test func anInterruptionFinishesTheTurnWithoutFoldingIt() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.markdown("Starting"), toolCall("t1")], at: 1),
+            message("u2", .user, [.injected(.interrupted, text: "[Request interrupted by user]")], at: 4)
+        ]
+        for status in [TaskStatus.interrupted, .working] {
+            let plan = ChatTurnCollapse.plan(for: messages, status: status, policy: .init())
+            #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: true, duration: 1))
+            #expect(plan.member("a1")?.hiddenBlocks.isEmpty == true)
+        }
+    }
+
+    /// "Fixed it." ended the work the user asked for, and a background task
+    /// woke the agent after it, so both replies stay.
+    @Test func eachReplyBeforeAWakeUpStaysVisible() {
+        let messages = [
+            message("u1", .user, [.markdown("Fix the build")], at: 0),
+            message("a1", .assistant, [.thinking("hm"), toolCall("t1")], at: 1),
+            message("a2", .assistant, [.markdown("Fixed it.")], at: 5),
+            injected("note", .taskNotification, at: 60),
+            message("a3", .assistant, [toolCall("t2"), .markdown("The build passed.")], at: 61),
+            message("u2", .user, [.markdown("Thanks")], at: 90)
+        ]
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a2/0/0", "note/0", "a3/1/0", "u2/0/0"])
     }
 
     @Test func aTurnWithNothingToHideGetsNoRow() {
@@ -177,6 +208,26 @@ struct ChatTurnCollapseTests {
         ]
         let plan = ChatTurnCollapse.plan(for: steered, status: .working, policy: .init())
         #expect(plan.toggles["a1"]?.isExpanded == false)
+    }
+
+    /// The transcript holds the reply to a slash command whose row the
+    /// optimistic one never matched, so that row no longer finishes the turn.
+    @Test func anOptimisticRowTheTranscriptRepliedPastOpensNoTurn() {
+        let command = [
+            message("u2", .user, [.injected(.slashCommand(name: "/review"), text: "<command-name>/review</command-name>")], at: 120),
+            message("a4", .assistant, [toolCall("t4")], at: 125)
+        ]
+        let stale = Array(conversation.prefix(4)) + command + [
+            message("plume.optimistic.sent.x", .user, [.markdown("/review")], at: 119)
+        ]
+        let plan = ChatTurnCollapse.plan(for: stale, status: .working, policy: .init())
+        #expect(plan.toggle(before: "a4") == nil)
+        #expect(plan.member("plume.optimistic.sent.x")?.turnKey == "u2")
+        #expect(ChatTurnCollapse.turnKey(containing: "plume.optimistic.sent.x", in: stale) == "u2")
+
+        var fresh = stale
+        fresh[fresh.count - 1] = message("plume.optimistic.sent.x", .user, [.markdown("Next")], at: 130)
+        #expect(ChatTurnCollapse.plan(for: fresh, status: .working, policy: .init()).toggle(before: "a4")?.isExpanded == false)
     }
 
     @Test func aTurnParkedOnAQuestionStaysOpen() {
@@ -280,7 +331,7 @@ struct ChatTurnCollapseTests {
     @Test func aHiddenNewestMessageStillCarriesTheIndicator() {
         let messages = Array(conversation.prefix(3))
         var plan = ChatTurnCollapse.Plan()
-        plan.members["a2"] = .init(turnKey: "u1", hiddenBlocks: [0], isHidden: true)
+        plan.newest.members["a2"] = .init(turnKey: "u1", hiddenBlocks: [0], isHidden: true)
         let result = ChatPieceSplitter.pieces(for: messages, status: .working, hiddenToolUseIDs: [], turns: plan, dimensions: dimensions)
         #expect(result.last?.id == ChatPieceSplitter.workingID)
         #expect(result.last?.messageID == "a2")
@@ -289,7 +340,6 @@ struct ChatTurnCollapseTests {
         #expect(!idle.contains { $0.messageID == "a2" })
     }
 
-    private typealias Toggle = ChatTurnCollapse.Toggle
 
     @Test func settingOffCollapsesNothing() {
         let result = pieces(conversation, policy: .init(collapsesFinishedTurns: false))
@@ -329,6 +379,41 @@ struct ChatTurnCollapseTests {
 
     // MARK: - Cache
 
+    /// Streams the newest turn, changes status, sends, interrupts, edits an
+    /// earlier turn and toggles one, checking each step against a fresh plan.
+    @Test func theCachedPlanMatchesAFreshOne() {
+        let cache = ChatTurnCollapse.PlanCache()
+        var messages = Array(conversation.prefix(2))
+        var steps: [([ChatMessage], TaskStatus, ChatTurnCollapse.Policy)] = []
+        steps.append((messages, .working, .init()))
+        messages[1].isLive = true
+        steps.append((messages, .working, .init()))
+        messages[1].blocks.append(.markdown("More"))
+        messages[1].isLive = false
+        steps.append((messages, .working, .init()))
+        messages += [conversation[2], conversation[3]]
+        steps.append((messages, .working, .init()))
+        steps.append((messages, .awaitingReply, .init()))
+        messages.append(message("plume.optimistic.sent.x", .user, [.markdown("Thanks")], at: 199))
+        steps.append((messages, .working, .init()))
+        messages.removeLast()
+        messages += [conversation[4], conversation[5]]
+        steps.append((messages, .working, .init()))
+        messages.append(message("i", .user, [.injected(.interrupted, text: "[Request interrupted by user]")], at: 210))
+        steps.append((messages, .interrupted, .init()))
+        messages[2].blocks.append(.markdown("Edited"))
+        steps.append((messages, .interrupted, .init()))
+        steps.append((messages, .interrupted, .init(overrides: ["u1": true])))
+        steps.append((messages, .interrupted, .init(collapsesFinishedTurns: false)))
+        steps.append((messages, .interrupted, .disabled))
+        steps.append((messages, .awaitingReply, .init()))
+
+        for (messages, status, policy) in steps {
+            #expect(cache.plan(for: messages, status: status, policy: policy)
+                == ChatTurnCollapse.plan(for: messages, status: status, policy: policy))
+        }
+    }
+
     @Test func theCacheRebuildsTheSameAsAFreshSplit() {
         let cache = ChatPieceCache()
         for policy in [ChatTurnCollapse.Policy(), .init(overrides: ["u1": true]), .init()] {
@@ -337,4 +422,9 @@ struct ChatTurnCollapseTests {
             #expect(cached == pieces(conversation, policy: policy))
         }
     }
+}
+
+private extension ChatTurnCollapse.Plan {
+    var members: [String: ChatTurnCollapse.Member] { earlier.members.merging(newest.members) { $1 } }
+    var toggles: [String: ChatTurnCollapse.Toggle] { earlier.toggles.merging(newest.toggles) { $1 } }
 }

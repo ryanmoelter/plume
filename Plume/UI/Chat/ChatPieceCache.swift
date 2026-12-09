@@ -90,6 +90,8 @@ final class ChatPieceCache {
 
     var lastBuiltPieces: [ChatPiece] { lastBuild?.pieces ?? [] }
 
+    let turnPlans = ChatTurnCollapse.PlanCache()
+
     /// Every chip-shaped target the last build's links named.
     private(set) var referenceTargets: Set<ReferenceTarget> = []
 

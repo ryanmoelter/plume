@@ -274,8 +274,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let isExpanded, _) = row.content
         else { return }
         commands.hold(pieceID: id, overridingFollow: true)
+        // The overrides changing rebuilds the pieces.
         turnExpansion.setExpanded(!isExpanded, turn: key)
-        rebuildPieces()
     }
 
     private var turnExpansion: ChatTurnExpansion {
@@ -326,7 +326,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let policy = turnPolicy
         var turns = ChatTurnCollapse.Plan.empty
         let split = { (status: TaskStatus) in
-            turns = ChatTurnCollapse.plan(for: merged, status: status, policy: policy)
+            turns = cache.turnPlans.plan(for: merged, status: status, policy: policy)
             return cache.pieces(
                 for: merged,
                 status: status,
@@ -345,7 +345,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             )
         }
         var rebuilt = split(status)
-        builtUserRows = Dictionary(merged.lazy.filter { $0.role == .user }.map { ($0.id, $0) }) { first, _ in first }
+        builtUserRows = userRows(of: merged)
         if let tabID { store.want(cache.referenceTargets, owner: tabID, mount: chipMount) }
         // A title arriving grows a finished message without anything new
         // being written, so it shows at once rather than revealing again.
@@ -364,6 +364,15 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         showRevealedPieces()
         outline = cache.outline
         pinSentPrompt()
+    }
+
+    /// The user rows `ChatListMotion.handoffs` may pair. Every one only
+    /// while an optimistic row is showing, since only its departure pairs
+    /// anything; otherwise just the optimistic rows, to know when one is.
+    private func userRows(of merged: [ChatMessage]) -> [String: ChatMessage] {
+        let canHandOff = !shownOptimisticRows.isEmpty
+        let rows = merged.lazy.filter { $0.role == .user && (canHandOff || OptimisticRow.isOptimistic(messageID: $0.id)) }
+        return Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
     }
 
     /// Hands the list every piece the reveal has reached, and asks the reveal
