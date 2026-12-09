@@ -1,0 +1,66 @@
+import Foundation
+
+/// What simctl lists, read off the main actor for the device picker and device tabs.
+nonisolated enum SimulatorCatalog {
+    enum Listing: Sendable {
+        /// No Xcode with simctl is selected.
+        case unavailable
+        case failed(String)
+        case listed(developerDirectory: String, simulators: [Simulator])
+    }
+
+    static func list(environment: any SimulatorEnvironment & Sendable = LiveSimulatorEnvironment()) async -> Listing {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: listNow(environment: environment))
+            }
+        }
+    }
+
+    private static func listNow(environment: SimulatorEnvironment) -> Listing {
+        guard let developerDirectory = environment.developerDirectory() else { return .unavailable }
+        do {
+            let simulators = try environment.simulators(timeout: LiveSimulatorEnvironment.listTimeout, developerDirectory: developerDirectory)
+            return .listed(developerDirectory: developerDirectory, simulators: simulators)
+        } catch {
+            return .failed(Devices.describe(error))
+        }
+    }
+
+    struct Group: Equatable, Sendable {
+        /// Nil for simulators that are neither phone, tablet nor watch.
+        var form: SimulatorForm?
+        var simulators: [Simulator]
+    }
+
+    /// Booted simulators first, then the rest by form, each in simctl's preferred order: phones,
+    /// tablets, watches, newest runtime first.
+    static func pickerGroups(_ simulators: [Simulator]) -> (booted: [Simulator], available: [Group]) {
+        let sorted = simulators.sorted(by: SimctlDeviceList.preferred)
+        let rest = sorted.filter { !$0.isUp }
+        let forms: [SimulatorForm?] = SimulatorForm.allCases + [nil]
+        let available = forms.compactMap { form -> Group? in
+            let matching = rest.filter { $0.form == form }
+            return matching.isEmpty ? nil : Group(form: form, simulators: matching)
+        }
+        return (sorted.filter(\.isUp), available)
+    }
+}
+
+extension SimulatorForm {
+    nonisolated var groupTitle: String {
+        switch self {
+        case .phone: "iPhone"
+        case .tablet: "iPad"
+        case .watch: "Apple Watch"
+        }
+    }
+
+    nonisolated var symbol: String {
+        switch self {
+        case .phone: "iphone"
+        case .tablet: "ipad"
+        case .watch: "applewatch"
+        }
+    }
+}

@@ -320,6 +320,9 @@ enum AccessibilityID {
     static let devicePickerPhysicalRow = "device-picker-physical-row"
     static let devicePickerRunningRow = "device-picker-running-row"
     static let devicePickerAvailableRow = "device-picker-available-row"
+    /// Labelled with the simulator's UDID.
+    static let devicePickerSimulatorRow = "device-picker-simulator-row"
+    static let simulatorBootButton = "simulator-boot-button"
     static let devicePickerRetryButton = "device-picker-retry-button"
     static let devicePickerPairWifiButton = "device-picker-pair-wifi-button"
     static let wirelessPairingModePicker = "wireless-pairing-mode-picker"

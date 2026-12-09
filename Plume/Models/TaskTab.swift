@@ -181,7 +181,7 @@ final class TaskTab {
     }
 
     var isEmulatorTab: Bool {
-        kind == .device && deviceTarget?.isPhysical == false
+        kind == .device && deviceTarget?.isEmulator == true
     }
 
     var isRemoteDeviceTab: Bool {
