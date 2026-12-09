@@ -648,6 +648,53 @@ struct MarkdownMediaTests {
         #expect(RemoteMediaLocation("images/a.png") == nil)
     }
 
+    @Test func protocolRelativeSourcesAreHTTPS() {
+        #expect(RemoteMediaLocation("//example.com/a.png") == .remote(URL(string: "https://example.com/a.png")!))
+        #expect(RemoteMediaPolicy.decision(for: Self.image("//example.com/a.png"), trust: .local) == .askFirst(host: "example.com"))
+        #expect(RemoteMediaPolicy.decision(for: Self.image("//avatars.githubusercontent.com/u/1"), trust: .forge) == .load)
+    }
+
+    @Test func angleBracketDestinationsMayHoldSpaces() {
+        #expect(MarkdownBlock.parse("![Shot](</tmp/my shots/a b.png>)") == [.media([Self.image("/tmp/my shots/a b.png", alt: "Shot")])])
+    }
+
+    @MainActor
+    @Test func localPathsLoadLiterallyThenDecoded() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-local-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let png = try #require(FakeRemoteMediaFetcher.png(width: 20, height: 20, label: "x"))
+        for name in ["a b.png", "c%20d.png", "e#f.png"] {
+            try png.write(to: directory.appending(path: name))
+        }
+        let fetcher = FakeRemoteMediaFetcher(directory: directory)
+
+        func loadedFile(_ source: String, trusted: Bool = true) async -> String? {
+            let entry = await RemoteMediaStore.resolve(MarkdownMedia(source: source, kind: .image), fetcher: fetcher, allowsLocalFiles: trusted).entry
+            return entry.file?.lastPathComponent
+        }
+        let base = directory.path
+        let bracketed = MarkdownBlock.parse("![](<\(base)/a b.png>)")
+        #expect(bracketed == [.media([Self.image("\(base)/a b.png")])])
+        #expect(await loadedFile("\(base)/a b.png") == "a b.png")
+        #expect(await loadedFile("\(base)/a%20b.png") == "a b.png")
+        #expect(await loadedFile("\(base)/c%20d.png") == "c%20d.png")
+        #expect(await loadedFile("\(base)/e%23f.png") == "e#f.png")
+        #expect(await loadedFile("\(base)/a%20b.png", trusted: false) == nil)
+        #expect(RemoteMediaPolicy.decision(for: Self.image("\(base)/a%20b.png"), trust: .forge) == .refuse)
+    }
+
+    @Test func bothLinkedImageFormsAreOneMediaRun() {
+        let blocks = MarkdownBlock.parse(
+            #"[<img src="https://e.com/ci.svg" alt="CI">](https://e.com/ci) [![Docs](https://e.com/docs.svg)](https://e.com/docs)"#
+        )
+        var ci = Self.image("https://e.com/ci.svg", alt: "CI")
+        ci.link = "https://e.com/ci"
+        var docs = Self.image("https://e.com/docs.svg", alt: "Docs")
+        docs.link = "https://e.com/docs"
+        #expect(blocks == [.media([ci, docs])])
+    }
+
     // MARK: - Fake fetcher
 
     @Test func fakeFetcherDrawsImagesAndVideosAndFails() async throws {

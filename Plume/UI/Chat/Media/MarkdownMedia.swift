@@ -272,6 +272,12 @@ nonisolated enum MarkdownHTML {
                 found.append(Match(range: match.range, media: media))
             }
         }
+        for match in bracketedImgTag.matches(in: text, range: whole) {
+            if var media = imgTagMedia(ns.substring(with: match.range(at: 1))) {
+                media.link = ns.substring(with: match.range(at: 2))
+                found.append(Match(range: match.range, media: media))
+            }
+        }
         for match in linkedImgTag.matches(in: text, range: whole) {
             if var media = imgTagMedia(ns.substring(with: match.range(at: 2))) {
                 media.link = attributes(in: ns.substring(with: match.range(at: 1)))["href"]
@@ -345,7 +351,9 @@ nonisolated enum MarkdownHTML {
         guard let match = markdownImagePattern.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
             return nil
         }
-        let source = ns.substring(with: match.range(at: 2))
+        // A `<…>` destination may hold spaces; a bare one may not.
+        let destination = match.range(at: 2).location != NSNotFound ? match.range(at: 2) : match.range(at: 3)
+        let source = ns.substring(with: destination)
         return MarkdownMedia(
             source: source,
             alt: ns.substring(with: match.range(at: 1)),
@@ -448,8 +456,9 @@ nonisolated enum MarkdownHTML {
     private static let imgTag = regex(#"<img\b[^>]*>"#)
     private static let videoTag = regex(#"<video\b[^>]*?/>|<video\b[^>]*>[\s\S]*?</video>|<video\b[^>]*>"#)
     private static let sourceTag = regex(#"<source\b[^>]*>"#)
-    private static let markdownImagePattern = regex(#"!\[([^\]]*)\]\(\s*<?([^\s)>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"#, [])
+    private static let markdownImagePattern = regex(#"!\[([^\]]*)\]\(\s*(?:<([^<>\n]+)>|([^\s)>]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"#, [])
     private static let linkedImage = regex(#"\[\s*(!\[[^\]]*\]\([^)]*\))\s*\]\(\s*<?([^\s)>]+)>?[^)]*\)"#, [])
+    private static let bracketedImgTag = regex(#"\[\s*(<img\b[^>]*>)\s*\]\(\s*<?([^\s)>]+)>?[^)]*\)"#)
     private static let linkedImgTag = regex(#"(<a\b[^>]*>)\s*(<img\b[^>]*>)\s*</a\s*>"#)
     private static let bareURLLine = regex(#"^[ \t]*(https?://\S+)[ \t]*$"#, [.caseInsensitive, .anchorsMatchLines])
     private static let attribute = regex(#"([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, [])

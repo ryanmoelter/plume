@@ -59,10 +59,15 @@ nonisolated enum RemoteMediaLocation: Equatable {
     case file(URL)
 
     /// `http(s)` loads over the network, `file://`, an absolute path and
-    /// `~/` load from disk. Any other scheme, and a relative path, which has
+    /// `~/` load from disk. A protocol-relative `//host/path` is `https`, as
+    /// GitHub reads it. Any other scheme, and a relative path, which has
     /// nothing to be relative to, are refused.
     init?(_ source: String) {
         let trimmed = source.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("//") {
+            self.init("https:" + trimmed)
+            return
+        }
         if trimmed.hasPrefix("/") {
             self = .file(URL(fileURLWithPath: trimmed))
             return
@@ -96,6 +101,21 @@ nonisolated enum RemoteMediaLocation: Equatable {
     static func isAutomountPath(_ url: URL) -> Bool {
         let path = url.standardized.path.lowercased()
         return ["/net", "/network", "/home", "/volumes"].contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    /// The regular file a local `source` names. A raw path is read literally
+    /// first, and percent-decoded only when nothing is there, since a file
+    /// name may itself contain `%20`. A `file://` URL is already decoded.
+    static func existingFile(_ url: URL, source: String) -> URL? {
+        if isRegularFile(url) { return url }
+        let trimmed = source.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("/") || trimmed.hasPrefix("~/"),
+              trimmed.range(of: "%[0-9A-Fa-f]{2}", options: .regularExpression) != nil,
+              let decoded = trimmed.removingPercentEncoding,
+              case let .file(decodedURL)? = RemoteMediaLocation(decoded),
+              isRegularFile(decodedURL)
+        else { return nil }
+        return decodedURL
     }
 
     /// Whether `url` itself is a regular file, not following a final symlink,
@@ -750,8 +770,8 @@ enum RemoteMediaStore {
         case nil:
             return failed
         case let .file(url):
-            guard allowsLocalFiles, RemoteMediaLocation.isRegularFile(url) else { return failed }
-            return await resolveFile(url, mimeType: nil)
+            guard allowsLocalFiles, let file = RemoteMediaLocation.existingFile(url, source: media.source) else { return failed }
+            return await resolveFile(file, mimeType: nil)
         case let .remote(url):
             do {
                 let fetched = try await fetcher.fetch(url, videoByteLimit: videoByteLimit)

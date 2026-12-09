@@ -33,6 +33,7 @@ struct MarkdownMediaGroup: View {
 struct MarkdownMediaView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.markdownSourceTrust) private var trust
+    @Environment(\.openURL) private var openURL
 
     let media: MarkdownMedia
     var defaultWidth: CGFloat?
@@ -289,10 +290,11 @@ struct MarkdownMediaView: View, ThemedView {
         }
     }
 
-    /// A linked image follows its link, as it does on GitHub.
+    /// A linked image follows its link, as it does on GitHub, through the
+    /// same handler as a link in the markdown's text.
     private func openImage(_ file: URL) {
         if let link = media.link {
-            RemoteMediaOpener.openInBrowser(link)
+            URL(string: link).map { openURL($0) }
         } else {
             RemoteMediaOpener.openImage(file)
         }
