@@ -17,10 +17,11 @@ The frameworks are private, so `SimulatorFrameworks` `dlopen`s them from the sel
 ## Picker and session
 
 - The picker's iOS Simulators section shows whether or not an Android SDK is found, and hides when no Xcode with simctl is selected. Booted simulators come first, with Show; the rest follow by form (iPhone, iPad, Apple Watch, other), newest runtime first, with Boot.
-- **Show** connects at once. **Boot** goes through `SimulatorPool.acquire` with a lease owned by the device tab, so it obeys the simulator and total caps and records the boot in `booted.json`. A cap refusal shows in the tab.
-- A tab showing a booted simulator also takes a lease, best effort, so Plume's grace shutdown leaves it alone while it is shown. When another owner holds it, the tab shows it without a lease; it never takes one over. `DeviceLeaseCoordinator` renews the tab's lease every minute with a 10-minute TTL, so a crash leaves it to expire. Change Device releases it, and so does closing or archiving the tab. A simulator Plume booted then shuts down after the usual five-minute grace; one booted by hand never does.
+- **Show** connects at once. A simulator that is Booting, by hand or for another claim, lists under Booted with Show; the tab shows Booting and polls simctl once a second, for up to three minutes, then connects. **Boot** goes through `SimulatorPool.acquire` with a lease owned by the device tab, so it obeys the simulator and total caps and records the boot in `booted.json`. A cap refusal shows in the tab.
+- A tab showing a booted simulator also takes a lease, best effort, so Plume's grace shutdown leaves it alone while it is shown. When another owner holds it, the tab shows it without a lease; it never takes one over. `DeviceLeaseCoordinator` renews the tab's lease every minute with a 10-minute TTL, so a crash leaves it to expire. Change Device releases it, and so does closing or archiving the tab. A simulator Plume booted then shuts down after the usual five-minute grace; one booted by hand never does. Whether or not the tab holds a lease, the app's sweep holds every simulator a live device tab shows (`shownUntil` in `booted.json`), so a shown simulator is never shut down for idling. `docs/device-leases.md` has the details.
 - A shut-down simulator shows "isn't booted" with a Boot button, not an error. The surface's `plumeID` value reads `notBooted` in that state.
 - Closing the tab stops capture and input and never shuts the simulator down.
+- A simulator shut down while a tab shows it ends the frame stream within a second (`SimulatorDisplayConnection` checks the device state on its timer), and so does an input that finds it gone. The tab then shows the lost connection with Reconnect.
 
 ## Frames (measured)
 
@@ -43,7 +44,7 @@ The frameworks are private, so `SimulatorFrameworks` `dlopen`s them from the sel
 
 - `plume devices claim --kind=simulator [<udid>]` from a Plume tab leases the simulator to that tab and asks the tab's app (`PLUME_SOCKET`) to show it in a device tab, as an Android claim does (`devices.show` with `kind: "simulator"` and a `udid`). To reach a debug build, run that build's own tool (`<app>/Contents/Helpers/plume`) with `PLUME_SOCKET` set to the build's socket and `PLUME_TAB_ID` set to a tab ID from the control server's `tasks` command.
 - In the picker, each simulator row is `device-picker-simulator-row`, labelled with its UDID. The Boot button in a tab is `simulator-boot-button`.
-- `device-surface` reports the session state as its value: `streaming` once frames flow. A `click` or `pointerDrag` at a point inside its frame (`describe` gives the frame) reaches `DeviceSurfaceView` as a real mouse-down, drags and mouse-up, so it taps and swipes the simulator.
+- `device-surface` reports the session state as its value: `streaming` once frames flow. A device surface streams only while its window reads visible, and every window reads occluded while the login session is locked. To stream there, launch the debug build with `PLUME_DEVICE_IGNORE_OCCLUSION=1` (`open --env PLUME_DEVICE_IGNORE_OCCLUSION=1 <app>`, or set it on the binary). The control server's `screenshot` still captures real pixels while locked. The override is `#if DEBUG` and covers Android device tabs too. A `click` or `pointerDrag` at a point inside its frame (`describe` gives the frame) reaches `DeviceSurfaceView` as a real mouse-down, drags and mouse-up, so it taps and swipes the simulator.
 
 ## Attribution
 

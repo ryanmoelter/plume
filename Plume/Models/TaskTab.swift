@@ -78,7 +78,8 @@ final class TaskTab {
 
     var devicePlatformRaw: String? = nil
 
-    /// The AVD id of an emulator, the adb serial of a physical device, or a remote device's reservation id.
+    /// The AVD id of an emulator, the adb serial of a physical device, a remote device's reservation
+    /// id, or a simulator's UDID.
     var deviceIdentifier: String? = nil
 
     /// The Google Cloud project a remote device was reserved in.
