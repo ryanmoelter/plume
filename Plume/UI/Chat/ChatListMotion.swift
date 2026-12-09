@@ -25,7 +25,8 @@ enum ChatListMotion {
     /// names, then with the earliest new row carrying its text, and only
     /// ever with a row the user sent: a task notification arriving in the
     /// same build grows in on its own. The pieces of a pair match by
-    /// position within the row.
+    /// position within the row, and a new piece past the old row's last
+    /// grows in like any arrival.
     static func handoffs(
         previous: [ChatPiece],
         current: [ChatPiece],
@@ -64,8 +65,8 @@ enum ChatListMotion {
         for (old, new) in pairs {
             let oldPieces = previous.filter { $0.messageID == old }.map(\.id)
             let newPieces = current.filter { $0.messageID == new }.map(\.id)
-            for (index, id) in newPieces.enumerated() {
-                handoffs[id] = oldPieces[min(index, oldPieces.count - 1)]
+            for (id, oldID) in zip(newPieces, oldPieces) {
+                handoffs[id] = oldID
             }
         }
         return handoffs
