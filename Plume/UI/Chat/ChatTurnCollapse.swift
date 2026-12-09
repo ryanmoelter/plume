@@ -2,11 +2,14 @@ import Foundation
 
 /// Folds a finished turn's work behind one "Worked for 1m 34s" row.
 ///
-/// A turn is the run of assistant and notice messages after a user message.
-/// Its work is everything the agent did on the way to its reply: thinking,
-/// tool calls, subagents and the text between them. Collapsed, the turn shows
-/// the toggle row and then only what the reader still needs: the final reply,
-/// notices, and the questions and plans the user answered.
+/// A turn is everything between one message the user sent
+/// (`ChatMessage.isSentByUser`) and the next. Its work is everything the
+/// agent did on the way to its reply: thinking, tool calls, subagents and the
+/// text between them. Collapsed, the turn shows the toggle row and then only
+/// what the reader still needs: the final reply, notices, the questions and
+/// plans the user answered, and the lines the transcript records under the
+/// user's role without the user sending them, such as a skill's body or a
+/// background task reporting back.
 ///
 /// The toggle row is a piece of its own, and the work stays ordinary pieces
 /// after it that a collapsed turn simply never builds. So a collapsed turn
@@ -60,18 +63,17 @@ enum ChatTurnCollapse {
     ///
     /// A turn is finished once nothing will write to it again. Only a
     /// finished turn gets a toggle row. While the task works or waits on the
-    /// user, the turn no transcript message follows is still being written,
-    /// unless all of it predates `workStartedAt`: then the work under way is
-    /// a new prompt's, sent and not yet in the transcript.
+    /// user, the last turn is still being written unless a message the user
+    /// sent follows it, an optimistic row included: the work under way then
+    /// belongs to that message.
     ///
-    /// A finished turn starts collapsed once a later user message follows
-    /// it, a sent one not yet in the transcript included. So the newest turn
-    /// stays open while the reader reads its reply, and folds away as the
-    /// next prompt is sent, while the send scroll moves the reader off it.
+    /// A finished turn starts collapsed once a later message the user sent
+    /// follows it. So the newest turn stays open while the reader reads its
+    /// reply, and folds away as the next prompt is sent, while the send
+    /// scroll moves the reader off it.
     static func plan(
         for messages: [ChatMessage],
         status: TaskStatus,
-        workStartedAt: Date? = nil,
         policy: Policy
     ) -> Plan {
         guard policy.isEnabled else { return .empty }
@@ -81,12 +83,8 @@ enum ChatTurnCollapse {
             let opener = messages[run.lowerBound - 1]
             let key = opener.id
             let work = messages[run]
-            let isTrailing = !messages[run.upperBound...].contains {
-                $0.role == .user && !OptimisticRow.isOptimistic(messageID: $0.id)
-            }
-            let isFinished = !work.contains(where: \.isLive)
-                && !(isActive && isTrailing && !predates(work, workStartedAt))
             let isFollowedByUser = run.upperBound < messages.count
+            let isFinished = !work.contains(where: \.isLive) && !(isActive && !isFollowedByUser)
             let defaultExpanded = !(policy.collapsesFinishedTurns && isFollowedByUser)
             let isExpanded = !isFinished || (policy.overrides[key] ?? defaultExpanded)
             let hidden = hiddenBlocks(in: work)
@@ -112,12 +110,12 @@ enum ChatTurnCollapse {
     }
 
     /// The turn a message's work belongs to, for a caller that must expand
-    /// it before showing the message. Nil for a user message, which no turn
-    /// hides.
+    /// it before showing the message. Nil for a message the user sent, which
+    /// no turn hides.
     static func turnKey(containing messageID: String, in messages: [ChatMessage]) -> String? {
         guard let index = messages.firstIndex(where: { $0.id == messageID }),
-              messages[index].role != .user else { return nil }
-        guard let opener = messages[..<index].last(where: { $0.role == .user }) else { return nil }
+              !messages[index].isSentByUser else { return nil }
+        guard let opener = messages[..<index].last(where: \.isSentByUser) else { return nil }
         return opener.id
     }
 
@@ -143,31 +141,26 @@ enum ChatTurnCollapse {
         return remainder == 0 ? "\(hours)h" : "\(hours)h \(remainder)m"
     }
 
-    /// From the message that opened the turn to the last message in it.
-    /// Nil where either end has no time.
+    /// From the message that opened the turn to the last of the agent's
+    /// messages in it. A line the user did not send, such as a background
+    /// task reporting back after the reply, is not the agent working. Nil
+    /// where either end has no time.
     static func duration(from opener: ChatMessage, through work: ArraySlice<ChatMessage>) -> TimeInterval? {
-        guard let start = opener.timestamp, let end = work.compactMap(\.timestamp).max() else { return nil }
+        guard let start = opener.timestamp,
+              let end = work.lazy.filter({ $0.role != .user }).compactMap(\.timestamp).max()
+        else { return nil }
         return max(0, end.timeIntervalSince(start))
     }
 
-    private static func predates(_ work: ArraySlice<ChatMessage>, _ start: Date?) -> Bool {
-        guard let start, let last = work.compactMap(\.timestamp).max() else { return false }
-        return last < start
-    }
-
-    /// Each run of assistant and notice messages that follows a user message.
+    /// Each run of messages between a message the user sent and the next.
     private static func workRuns(in messages: [ChatMessage]) -> [Range<Int>] {
         var runs: [Range<Int>] = []
-        var start: Int?
-        for (index, message) in messages.enumerated() {
-            if message.role == .user {
-                if let open = start { runs.append(open..<index) }
-                start = nil
-            } else if start == nil, index > 0, messages[index - 1].role == .user {
-                start = index
-            }
+        var opener: Int?
+        for (index, message) in messages.enumerated() where message.isSentByUser {
+            if let opener, opener + 1 < index { runs.append(opener + 1..<index) }
+            opener = index
         }
-        if let open = start { runs.append(open..<messages.count) }
+        if let opener, opener + 1 < messages.count { runs.append(opener + 1..<messages.count) }
         return runs
     }
 
@@ -175,9 +168,11 @@ enum ChatTurnCollapse {
     /// that hide none.
     ///
     /// Kept: the final reply (the last assistant message's closing run of
-    /// text and images), every notice, and every question or plan, which
-    /// was the user's turn to answer. A turn that ends without text, such
-    /// as one interrupted mid-call, keeps no reply.
+    /// text and images), every notice, every question or plan, which was
+    /// the user's turn to answer, and every user-role line. Those draw as
+    /// one-line markers, and some are the output of a command the user ran,
+    /// which the user asked to see. A turn that ends without text, such as
+    /// one interrupted mid-call, keeps no reply.
     static func hiddenBlocks(in work: ArraySlice<ChatMessage>) -> [String: IndexSet] {
         let finalID = work.last(where: { $0.role == .assistant })?.id
         var result: [String: IndexSet] = [:]

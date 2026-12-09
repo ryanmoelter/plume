@@ -39,7 +39,9 @@ enum ChatPieceSplitter {
                 previousMessageKind = .toolCall
             }
             let member = turns.members[message.id]
-            if member?.isHidden == true { continue }
+            // The working indicator attaches to the newest message, so that
+            // message is built even with every block of its own hidden.
+            if member?.isHidden == true, !(isLast && Self.activity(for: status) != nil) { continue }
             let key = MessageSplitKey(
                 message: message,
                 needsInput: isLast && status.wantsAttention,

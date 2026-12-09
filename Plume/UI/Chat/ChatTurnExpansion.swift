@@ -3,8 +3,9 @@ import Foundation
 /// The turns the reader expanded or collapsed by hand, overriding
 /// `ChatTurnCollapse`'s default. Kept per tab in memory, like the reading
 /// position, so a turn opened before a task switch is still open after it;
-/// never persisted. Observable, so a change made from outside the list,
-/// such as a search revealing a match, rebuilds it.
+/// never persisted. Observable, so a change made from outside the list
+/// rebuilds it. `ChatListCommands.reveal(pieceID:turnKey:)` makes one, for
+/// a future caller such as search; nothing calls it yet.
 @MainActor
 @Observable
 final class ChatTurnExpansion {
