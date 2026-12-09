@@ -5,8 +5,9 @@ import Testing
 
 /// Runs `URLSessionMediaFetcher` against stubbed responses: the token goes
 /// only to GitHub attachment URLs, redirects are judged against the request
-/// that started the load, a refused token is replaced once, and a download
-/// stops at its cap.
+/// that started the load, a refused token is replaced once and only by a
+/// different one, `gh` is asked at most once a minute, and a download stops
+/// at its cap.
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct RemoteMediaFetcherTests {
     private static let attachment = URL(string: "https://github.com/user-attachments/assets/0f1e2d3c")!
@@ -98,26 +99,69 @@ struct RemoteMediaFetcherTests {
         #expect(StubURLProtocol.requests.count == 2)
     }
 
+    @Test func anUnchangedTokenIsNotRetried() async throws {
+        let tokens = StubTokens(["same", "same"])
+        let (fetcher, directory) = Self.fetcher(tokens: tokens)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        StubURLProtocol.reset { _ in .status(404) }
+
+        await #expect(throws: RemoteMediaHTTPError.self) {
+            try await fetcher.fetch(Self.attachment, videoByteLimit: RemoteMediaLimits.automaticVideoBytes)
+        }
+        #expect(StubURLProtocol.requests.count == 1)
+        #expect(tokens.invalidated == ["same"])
+    }
+
+    @Test func aFailedLookupIsNotRepeatedForAMinute() async {
+        let lookups = TokenLookups(answer: nil)
+        let token = GitHubAuthToken(lookUp: { lookups.run() }, now: { lookups.now })
+
+        #expect(await token.value() == nil)
+        #expect(await token.value() == nil)
+        #expect(lookups.count == 1)
+        lookups.advance(GitHubAuthToken.lookupLifetime + 1)
+        _ = await token.value()
+        #expect(lookups.count == 2)
+    }
+
+    @Test func aRefusedTokenIsReadAgainAtMostOnceAMinute() async {
+        let lookups = TokenLookups(answer: "token")
+        let token = GitHubAuthToken(lookUp: { lookups.run() }, now: { lookups.now })
+
+        #expect(await token.value() == "token")
+        await token.invalidate("token")
+        #expect(await token.value() == "token")
+        #expect(lookups.count == 1)
+
+        lookups.advance(GitHubAuthToken.lookupLifetime + 1)
+        await token.invalidate("token")
+        #expect(await token.value() == "token")
+        #expect(lookups.count == 2)
+        await token.invalidate("token")
+        _ = await token.value()
+        #expect(lookups.count == 2)
+    }
+
     @Test func aDeclaredSizePastTheCapStopsTheDownload() async throws {
         let (fetcher, directory) = Self.fetcher(imageByteLimit: 1000)
         defer { try? FileManager.default.removeItem(at: directory) }
-        StubURLProtocol.reset { _ in .ok(Data(count: 5000), mimeType: "image/png", declaresLength: true) }
+        StubURLProtocol.reset { _ in .ok(Data(count: 5000), mimeType: "image/png", declaresLength: true, finishes: false) }
 
         await #expect(throws: RemoteMediaTooLarge.self) {
             try await fetcher.fetch(Self.attachment, videoByteLimit: RemoteMediaLimits.automaticVideoBytes)
         }
-        #expect(StubURLProtocol.stoppedEarly)
+        #expect(await StubURLProtocol.waitForStop())
     }
 
     @Test func streamedBytesPastTheCapStopTheDownload() async throws {
         let (fetcher, directory) = Self.fetcher(imageByteLimit: 1000)
         defer { try? FileManager.default.removeItem(at: directory) }
-        StubURLProtocol.reset { _ in .ok(Data(count: 5000), mimeType: "image/png", declaresLength: false) }
+        StubURLProtocol.reset { _ in .ok(Data(count: 5000), mimeType: "image/png", declaresLength: false, finishes: false) }
 
         await #expect(throws: RemoteMediaTooLarge.self) {
             try await fetcher.fetch(Self.attachment, videoByteLimit: RemoteMediaLimits.automaticVideoBytes)
         }
-        #expect(StubURLProtocol.stoppedEarly)
+        #expect(await StubURLProtocol.waitForStop())
     }
 
     @Test func aLargeVideoWaitsForAClick() async throws {
@@ -143,8 +187,9 @@ struct RemoteMediaFetcherTests {
         task.cancel()
         await #expect(throws: (any Error).self) { try await task.value }
 
-        let running = Task { try await fetcher.fetch(Self.attachment, videoByteLimit: RemoteMediaLimits.automaticVideoBytes) }
-        while StubURLProtocol.requests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let second = URL(string: "https://github.com/user-attachments/assets/second")!
+        let running = Task { try await fetcher.fetch(second, videoByteLimit: RemoteMediaLimits.automaticVideoBytes) }
+        while !StubURLProtocol.requests.contains(where: { $0.url == second }) { try await Task.sleep(for: .milliseconds(10)) }
         running.cancel()
         await #expect(throws: (any Error).self) { try await running.value }
     }
@@ -169,9 +214,32 @@ nonisolated final class StubTokens: GitHubTokenProviding, @unchecked Sendable {
     }
 }
 
+nonisolated final class TokenLookups: @unchecked Sendable {
+    private let lock = NSLock()
+    private let answer: String?
+    private var lookups = 0
+    private var clock = Date(timeIntervalSinceReferenceDate: 0)
+
+    init(answer: String?) { self.answer = answer }
+
+    var count: Int { lock.withLock { lookups } }
+    var now: Date { lock.withLock { clock } }
+
+    func advance(_ seconds: TimeInterval) { lock.withLock { clock += seconds } }
+
+    func run() -> String? {
+        lock.withLock {
+            lookups += 1
+            return answer
+        }
+    }
+}
+
 nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     enum Reply {
-        case ok(Data, mimeType: String, declaresLength: Bool = true, declaredLength: Int? = nil)
+        /// `finishes` false holds the load open after the body, so only the
+        /// session stopping it ends it.
+        case ok(Data, mimeType: String, declaresLength: Bool = true, declaredLength: Int? = nil, finishes: Bool = true)
         case status(Int)
         case redirect(to: URL)
         case hang
@@ -203,6 +271,16 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     /// Whether the session stopped a load before this stub finished it.
     static var stoppedEarly: Bool { lock.withLock { stopped } }
 
+    /// Whether the session stops a load within a generous timeout, since
+    /// `stopLoading` can arrive after the fetch has already thrown.
+    static func waitForStop() async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !stoppedEarly, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return stoppedEarly
+    }
+
     private var finished = false
     private var cancelled = false
 
@@ -216,7 +294,7 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         }
         let url = request.url!
         switch reply {
-        case let .ok(data, mimeType, declaresLength, declaredLength):
+        case let .ok(data, mimeType, declaresLength, declaredLength, finishes):
             var headers = ["Content-Type": mimeType]
             if declaresLength { headers["Content-Length"] = String(declaredLength ?? data.count) }
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
@@ -231,7 +309,7 @@ nonisolated final class StubURLProtocol: URLProtocol, @unchecked Sendable {
                     offset = end
                     usleep(20_000)
                 }
-                finish()
+                if finishes { finish() }
             }
         case let .status(code):
             let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: [:])!

@@ -264,35 +264,63 @@ nonisolated protocol GitHubTokenProviding: Sendable {
     func invalidate(_ token: String) async
 }
 
-/// The user's `gh` token for github.com, kept only in memory. A failed
-/// lookup is asked again next time, so signing in to `gh` mid-session works.
+/// The user's `gh` token for github.com, kept only in memory.
+///
+/// A lookup's answer stands for `lookupLifetime`, found or not, so being
+/// signed out of `gh` doesn't run it for every attachment, and signing in
+/// mid-session works within a minute.
 actor GitHubAuthToken: GitHubTokenProviding {
     static let shared = GitHubAuthToken()
+    static let lookupLifetime: TimeInterval = 60
 
+    private let lookUp: @Sendable () async -> String?
+    private let now: @Sendable () -> Date
     private var token: String?
+    private var lookedUp: Date?
     private var lookup: Task<String?, Never>?
+
+    init(
+        lookUp: @escaping @Sendable () async -> String? = GitHubAuthToken.ghToken,
+        now: @escaping @Sendable () -> Date = Date.init
+    ) {
+        self.lookUp = lookUp
+        self.now = now
+    }
 
     func value() async -> String? {
         if let token { return token }
         if let lookup { return await lookup.value }
-        let task = Task<String?, Never> {
-            guard let data = try? await GHCommand.run(
-                arguments: ["auth", "token", "--hostname", "github.com"],
-                in: NSHomeDirectory(),
-                timeout: .seconds(10)
-            ) else { return nil }
-            let token = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            return token.isEmpty ? nil : token
-        }
+        if isFresh { return nil }
+        let task = Task { await lookUp() }
         lookup = task
         let found = await task.value
         lookup = nil
         token = found
+        lookedUp = now()
         return found
     }
 
+    /// Ignored while the token is fresh: GitHub refuses a good token for a
+    /// repository the user can't see, and each such attachment must not run
+    /// `gh` again.
     func invalidate(_ token: String) {
-        if self.token == token { self.token = nil }
+        guard self.token == token, !isFresh else { return }
+        self.token = nil
+        lookedUp = nil
+    }
+
+    private var isFresh: Bool {
+        lookedUp.map { now().timeIntervalSince($0) < Self.lookupLifetime } ?? false
+    }
+
+    nonisolated static func ghToken() async -> String? {
+        guard let data = try? await GHCommand.run(
+            arguments: ["auth", "token", "--hostname", "github.com"],
+            in: NSHomeDirectory(),
+            timeout: .seconds(10)
+        ) else { return nil }
+        let token = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
     }
 }
 
@@ -491,9 +519,9 @@ nonisolated final class URLSessionMediaFetcher: RemoteMediaFetching {
         RemoteMediaDiskCache.cachedFile(for: url, in: directory).map { RemoteMediaFile(file: $0) }
     }
 
-    /// A token GitHub refuses is dropped and the fetch tried once more with
-    /// a fresh one, so a rotated token doesn't fail every attachment until
-    /// relaunch.
+    /// A token GitHub refuses is dropped and the fetch tried once more if a
+    /// fresh lookup finds a different one, so a rotated token doesn't fail
+    /// every attachment until relaunch.
     func fetch(_ url: URL, videoByteLimit: Int64) async throws -> RemoteMediaFile {
         if let cached = cachedFile(for: url) { return cached }
         let caps = RemoteMediaLimits.Caps(image: imageByteLimit, video: videoByteLimit)
@@ -506,9 +534,10 @@ nonisolated final class URLSessionMediaFetcher: RemoteMediaFetching {
                 return try await download(request, caps: caps, for: url)
             } catch let error as RemoteMediaHTTPError where [401, 403, 404].contains(error.status) && token != nil && !retried {
                 retried = true
-                await tokens.invalidate(token!)
-                token = await tokens.value()
-                if token == nil { throw error }
+                let refused = token!
+                await tokens.invalidate(refused)
+                guard let fresh = await tokens.value(), fresh != refused else { throw error }
+                token = fresh
             }
         }
     }
