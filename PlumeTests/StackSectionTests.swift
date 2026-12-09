@@ -22,8 +22,13 @@ private let tree: StackBranches = [
     "h": entry("g", "g1"),
 ]
 
-private func snapshot(current: String, needsRestack: Set<String> = [], behindTrunk: Set<String> = []) -> StackSnapshot {
-    StackSnapshot(trunk: "main", current: current, branches: tree, needsRestack: needsRestack, behindTrunk: behindTrunk)
+private func snapshot(
+    current: String,
+    needsRestack: Set<String> = [],
+    behindTrunk: Set<String> = [],
+    pushed: Set<String> = Set(tree.keys)
+) -> StackSnapshot {
+    StackSnapshot(trunk: "main", current: current, branches: tree, needsRestack: needsRestack, behindTrunk: behindTrunk, pushed: pushed)
 }
 
 @MainActor
@@ -70,6 +75,18 @@ struct StackFactsTests {
         #expect(facts.rows.first { $0.name == "c" }?.url == URL(string: "https://github.com/o/r/pull/7"))
         #expect(facts.count == 8)
         #expect(facts.needsRestackCount == 2)
+    }
+
+    @Test func anUnpushedBranchShowsNoPullRequestEvenWhenTheForgeNamesOne() throws {
+        let stale = PullRequest(number: 3, state: .merged, isDraft: false, url: "https://github.com/fork/r/pull/3")
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d", pushed: ["a"]),
+            pullRequests: ["a": stale, "d": stale],
+            forge: .github
+        ))
+        #expect(facts.rows.first { $0.name == "a" }?.pullRequest == stale)
+        #expect(facts.rows.first { $0.name == "d" }?.pullRequest == nil)
+        #expect(facts.rows.first { $0.name == "d" }?.url == nil)
     }
 
     @Test func noSnapshotOrAnUntrackedBranchMeansNoSection() {
@@ -134,6 +151,7 @@ struct StackSnapshotLoaderTests {
                 "d1": ["c1", "b1", "a1", "m1"],
                 "l1": ["m1"],
             ],
+            origin: ["a": (0, 0), "b": (1, 0)],
             current: current
         )
     }
@@ -159,6 +177,7 @@ struct StackSnapshotLoaderTests {
         #expect(Set(snapshot.branches.keys) == ["a", "b", "c", "d"])
         #expect(snapshot.needsRestack == ["c", "d"])
         #expect(snapshot.behindTrunk == ["a"])
+        #expect(snapshot.pushed == ["a", "b"])
         #expect(try String(contentsOfFile: "\(directory)/branches.json", encoding: .utf8) == before)
     }
 
@@ -196,6 +215,10 @@ struct StackSnapshotLoaderTests {
         #expect(snapshot.current == "two")
         #expect(Set(snapshot.branches.keys) == ["one", "two"])
         #expect(snapshot.needsRestack.isEmpty)
+        #expect(snapshot.pushed.isEmpty)
+
+        try repo.git("push", "-q", "origin", "one")
+        #expect(StackSnapshotLoader.load(directory: repo.work, configuration: ProjectsConfiguration()).snapshot?.pushed == ["one"])
     }
 }
 
@@ -224,6 +247,34 @@ struct StackStoreTests {
         #expect(pullRequests["c"]?.state == .merged)
         #expect(pullRequests["e"] == nil)
         #expect(await client.server.settled == Set(tree.keys))
+        store.reset()
+    }
+
+    @Test func onlyPushedBranchesAreLookedUp() async {
+        var load = Self.load
+        load.snapshot?.pushed = ["a", "b"]
+        let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
+        let store = StackStore(load: { [load] _, _ in load }, client: { _, _ in client })
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: true)
+        await store.settle()
+
+        #expect(await client.server.settled == ["a", "b"])
+        #expect(store.pullRequests(for: "/repo").map { Set($0.keys) } == ["a", "b"])
+        store.reset()
+    }
+
+    @Test func withNothingPushedTheForgeIsNeverAsked() async {
+        var load = Self.load
+        load.snapshot?.pushed = []
+        let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
+        let store = StackStore(load: { [load] _, _ in load }, client: { _, _ in client })
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: true)
+        await store.settle()
+
+        #expect(await client.server.settled.isEmpty)
+        #expect(store.pullRequests(for: "/repo") == [:])
         store.reset()
     }
 

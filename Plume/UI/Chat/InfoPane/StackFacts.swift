@@ -88,7 +88,7 @@ extension InfoPaneFacts {
                 distance: distances[name] ?? .max,
                 needsRestack: snapshot.needsRestack.contains(name),
                 isBehindTrunk: snapshot.behindTrunk.contains(name),
-                pullRequest: pullRequests?[name]
+                pullRequest: snapshot.pushed.contains(name) ? pullRequests?[name] : nil
             )
         }
         let shownForge = forge.flatMap { $0 == .none ? nil : $0 } ?? .github

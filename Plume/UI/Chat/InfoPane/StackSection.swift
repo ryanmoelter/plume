@@ -17,6 +17,10 @@ final class StackFoldExpansion {
     func expand(_ fold: String, for tabID: UUID) {
         expanded[tabID, default: []].insert(fold)
     }
+
+    func forget(tabID: UUID) {
+        expanded[tabID] = nil
+    }
 }
 
 /// The stack the tab's branch belongs to, as an indented tree. Clicking a

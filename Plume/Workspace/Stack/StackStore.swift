@@ -41,6 +41,9 @@ final class StackStore {
     private var snapshots: [String: StackSnapshot] = [:]
     private var pullRequestMaps: [String: [String: PullRequest]] = [:]
     private var forges: [String: ForgeKind] = [:]
+    /// Each checkout's `<common-dir>/stack`, once a read has found it. Kept
+    /// past a watch, so a remount of a checkout with no stacks runs no git.
+    @ObservationIgnored private var stateDirectories: [String: String] = [:]
 
     @ObservationIgnored private var loading: Set<String> = []
     @ObservationIgnored private var reloadRequested: Set<String> = []
@@ -112,7 +115,7 @@ final class StackStore {
             return
         }
         watches[directory] = Watch(refCount: 1, fetchesPullRequests: fetchesPullRequests)
-        refresh(directory)
+        refreshIfStackMayExist(directory)
         startPollingIfNeeded()
     }
 
@@ -122,6 +125,7 @@ final class StackStore {
         if existing.refCount <= 0 {
             existing.watcher?.stop()
             pending.removeValue(forKey: directory)?.cancel()
+            reloadRequested.remove(directory)
             watches.removeValue(forKey: directory)
         } else {
             watches[directory] = existing
@@ -137,20 +141,35 @@ final class StackStore {
         if fetches { fetchPullRequests(directory) }
     }
 
-    /// A checkout's `GitState` changed: a branch switch, a commit or a fetch.
+    /// A checkout's `GitState` changed: its branch, upstream, ahead/behind
+    /// counts or dirtiness. An amend or reset that changes none of those goes
+    /// unseen until the poll.
     func gitStateDidChange(for directory: String) {
         guard watches[directory] != nil else { return }
         scheduleRefresh(directory)
     }
 
     private func scheduleRefresh(_ directory: String) {
+        guard watches[directory] != nil else { return }
         pending[directory]?.cancel()
         pending[directory] = Task { [debounce = Self.debounce] in
             try? await Task.sleep(for: debounce)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, watches[directory] != nil else { return }
             pending[directory] = nil
-            refresh(directory)
+            refreshIfStackMayExist(directory)
         }
+    }
+
+    /// Skips the git read while a known state directory is missing and there
+    /// is no stack to clear. Checking for the directory runs no git, so a
+    /// repository that starts using stacks is still noticed on the next poll.
+    private func refreshIfStackMayExist(_ directory: String) {
+        if let stateDirectory = stateDirectories[directory],
+           snapshots[directory] == nil,
+           !FileManager.default.fileExists(atPath: stateDirectory) {
+            return
+        }
+        refresh(directory)
     }
 
     private func refresh(_ directory: String) {
@@ -163,13 +182,15 @@ final class StackStore {
         track { [self] in
             let result = await load(directory, configuration)
             loading.remove(directory)
+            let reloads = reloadRequested.remove(directory) != nil
             guard watches[directory] != nil else { return }
             apply(result, for: directory)
-            if reloadRequested.remove(directory) != nil { refresh(directory) }
+            if reloads { refresh(directory) }
         }
     }
 
     private func apply(_ result: StackLoad, for directory: String) {
+        if let stateDirectory = result.stateDirectory { stateDirectories[directory] = stateDirectory }
         watches[directory]?.originURL = result.originURL
         watches[directory]?.forge = result.forge
         if forges[directory] != result.forge { forges[directory] = result.forge }
@@ -182,7 +203,7 @@ final class StackStore {
             watches[directory]?.fetchedMembers = nil
             return
         }
-        if watches[directory]?.fetchedMembers != Self.members(of: snapshot) { fetchPullRequests(directory) }
+        if watches[directory]?.fetchedMembers != Self.lookedUp(in: snapshot) { fetchPullRequests(directory) }
     }
 
     /// Created only once the directory exists, so a repository that never
@@ -201,8 +222,12 @@ final class StackStore {
               !fetching.contains(directory),
               let client = client(watch.forge, watch.originURL)
         else { return }
-        let members = Self.members(of: snapshot)
+        let members = Self.lookedUp(in: snapshot)
         watches[directory]?.fetchedMembers = members
+        guard !members.isEmpty else {
+            if pullRequestMaps[directory] != [:] { pullRequestMaps[directory] = [:] }
+            return
+        }
         fetching.insert(directory)
         track { [self] in
             let result = try? await client.fetchPullRequests(forBranches: members, in: directory)
@@ -212,12 +237,12 @@ final class StackStore {
             guard let result else { return }
             let map = result.compactMapValues(\.self)
             if pullRequestMaps[directory] != map { pullRequestMaps[directory] = map }
-            if let latest = snapshots[directory], Self.members(of: latest) != members { fetchPullRequests(directory) }
+            if let latest = snapshots[directory], Self.lookedUp(in: latest) != members { fetchPullRequests(directory) }
         }
     }
 
-    private static func members(of snapshot: StackSnapshot) -> [String] {
-        snapshot.branches.keys.sorted(by: StackJSON.codePointPrecedes)
+    private static func lookedUp(in snapshot: StackSnapshot) -> [String] {
+        snapshot.pushed.intersection(snapshot.branches.keys).sorted(by: StackJSON.codePointPrecedes)
     }
 
     private func startPollingIfNeeded() {
@@ -225,7 +250,7 @@ final class StackStore {
             pollTimer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    for directory in self.watches.keys { self.refresh(directory) }
+                    for directory in self.watches.keys { self.refreshIfStackMayExist(directory) }
                 }
             }
         }
@@ -276,6 +301,7 @@ final class StackStore {
         snapshots.removeAll()
         pullRequestMaps.removeAll()
         forges.removeAll()
+        stateDirectories.removeAll()
         loading.removeAll()
         reloadRequested.removeAll()
         fetching.removeAll()
