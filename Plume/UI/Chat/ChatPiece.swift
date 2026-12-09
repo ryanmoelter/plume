@@ -14,10 +14,11 @@ struct ChatPiece: Identifiable, Equatable {
     /// kind: `<message>/<block>` for a whole block, one component deeper for a
     /// markdown block within it, one deeper again for a segment of a split
     /// one. Every component is an `Int`, so no shorter path can collide with a
-    /// longer one — except a collapsible agent message's `<message>/<block>/toggle`
-    /// and a sent message's `<message>/<block>/recipient`, whose last
-    /// components no index can equal. A duplicate here is a hang
-    /// rather than a visible glitch, so `ChatPieceSplitterTests` asserts it.
+    /// longer one — except a collapsible agent message's
+    /// `<message>/<block>/toggle`, a sent message's
+    /// `<message>/<block>/recipient` and a turn's `<message>/turn`, whose last
+    /// components no index can equal. A duplicate here is a hang rather than
+    /// a visible glitch, so `ChatPieceSplitterTests` asserts it.
     var id: String
     var messageID: String
     var role: ChatMessage.Role
@@ -55,6 +56,9 @@ struct ChatPiece: Identifiable, Equatable {
     var agentMessageKey: String?
     /// Set on the last piece a collapsed agent message shows.
     var collapsedTail: CollapsedTail?
+    /// Set on every piece of a turn's work and on its toggle row: the key
+    /// `ChatTurnCollapse` keeps the turn's state under.
+    var turnKey: String?
     /// How many leading characters draw in the accent color: a slash
     /// command's name.
     var accentedPrefix = 0
@@ -80,6 +84,8 @@ struct ChatPiece: Identifiable, Equatable {
         case agentPeer(AgentPeerLink)
         /// "Show more" or "Hide message", closing a collapsible agent message.
         case agentMessageToggle(isExpanded: Bool)
+        /// "Worked for 1m 34s", opening a finished turn whose work it folds.
+        case turnToggle(isExpanded: Bool, duration: TimeInterval?)
         case notice(ChatNotice)
         case image(ChatImage)
         case working
@@ -135,6 +141,7 @@ struct ChatPiece: Identifiable, Equatable {
         case .slashCommandPrompt: "slashCommandPrompt"
         case .agentPeer: "agentPeer"
         case .agentMessageToggle: "agentMessageToggle"
+        case .turnToggle: "turnToggle"
         case .notice: "notice"
         case .image: "image"
         case .working: "working"

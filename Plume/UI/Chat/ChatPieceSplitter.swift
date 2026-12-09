@@ -14,6 +14,7 @@ enum ChatPieceSplitter {
         status: TaskStatus,
         hiddenToolUseIDs: Set<String>,
         expandedAgentMessages: Set<String> = [],
+        turns: ChatTurnCollapse.Plan = .empty,
         dimensions: Dimensions,
         parse: (String) -> [MarkdownBlock.Parsed] = MarkdownBlock.parseWithSources,
         memo: (any ChatPieceSplitMemo)? = nil
@@ -33,6 +34,12 @@ enum ChatPieceSplitter {
                 lastMessageID: lastMessageID
             )
             let messageHiddenToolUseIDs = isLast ? hiddenToolUseIDs : []
+            if let toggle = turns.toggles[message.id] {
+                result.append(turnTogglePiece(toggle, previous: previousMessageKind, dimensions: dimensions))
+                previousMessageKind = .toolCall
+            }
+            let member = turns.members[message.id]
+            if member?.isHidden == true { continue }
             let key = MessageSplitKey(
                 message: message,
                 needsInput: isLast && status.wantsAttention,
@@ -43,6 +50,8 @@ enum ChatPieceSplitter {
                     ? expandedAgentMessages
                     : Self.agentMessageKeys(of: message, in: expandedAgentMessages),
                 followsSlashCommand: previousMessage?.slashCommandText != nil,
+                turnKey: member?.turnKey,
+                hiddenBlocks: member?.hiddenBlocks ?? [],
                 dimensions: dimensions
             )
             if let reused = memo?.split(for: key) {
@@ -59,7 +68,7 @@ enum ChatPieceSplitter {
             // over draws nothing here and must not count as either.
             if !group.isEmpty {
                 previousMessageKind = ChatBlockSpacing.lastRenderedKind(
-                    message.blocks,
+                    key.shownBlocks,
                     hiddenToolUseIDs: messageHiddenToolUseIDs
                 ) ?? previousMessageKind
             }
@@ -101,7 +110,18 @@ enum ChatPieceSplitter {
         /// Whether the message above ran a slash command, whose expanded
         /// prompt this message may be.
         let followsSlashCommand: Bool
+        /// The turn whose work this message is, if any.
+        var turnKey: String?
+        /// The blocks a collapsed turn leaves out of this message.
+        var hiddenBlocks = IndexSet()
         let dimensions: Dimensions
+
+        /// The message's blocks less those its collapsed turn hides.
+        var shownBlocks: [ChatBlock] {
+            hiddenBlocks.isEmpty
+                ? message.blocks
+                : message.blocks.enumerated().filter { !hiddenBlocks.contains($0.offset) }.map(\.element)
+        }
     }
 
     /// One message's finished pieces, and the spacing kind it leaves for the
@@ -126,6 +146,9 @@ enum ChatPieceSplitter {
         let previousMessageKind: ChatBlockSpacing.Kind?
         let expandedAgentMessages: Set<String>
         let followsSlashCommand: Bool
+        let turnKey: String?
+        let hiddenBlocks: IndexSet
+        let shownBlocks: [ChatBlock]
         let dimensions: Dimensions
 
         init(_ key: MessageSplitKey) {
@@ -136,6 +159,9 @@ enum ChatPieceSplitter {
             previousMessageKind = key.previousMessageKind
             expandedAgentMessages = key.expandedAgentMessages
             followsSlashCommand = key.followsSlashCommand
+            turnKey = key.turnKey
+            hiddenBlocks = key.hiddenBlocks
+            shownBlocks = key.shownBlocks
             dimensions = key.dimensions
         }
 
@@ -201,7 +227,7 @@ enum ChatPieceSplitter {
         /// not from whether either message is calls throughout.
         var leadingInset: CGFloat {
             let current = ChatBlockSpacing.firstRenderedKind(
-                message.blocks,
+                shownBlocks,
                 hiddenToolUseIDs: hiddenToolUseIDs
             ) ?? .other
             return ChatBlockSpacing.rowTopInset(
@@ -226,7 +252,8 @@ enum ChatPieceSplitter {
             // A block that draws nothing takes no item and does not space
             // what follows it — an empty lazy item is exactly the kind of
             // near-zero height the ceiling exists to keep away from.
-            guard ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs)
+            guard !context.hiddenBlocks.contains(blockIndex),
+                  ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs)
             else { continue }
             let isNote = context.isNote(block)
             let leading = if result.isEmpty {
@@ -281,6 +308,11 @@ enum ChatPieceSplitter {
             result[index].timestamp = message.timestamp
         }
 
+        if let turnKey = context.turnKey {
+            for index in result.indices where !result[index].content.isActivityIndicator {
+                result[index].turnKey = turnKey
+            }
+        }
         return result
     }
 
@@ -650,6 +682,27 @@ enum ChatPieceSplitter {
     /// The row closing a collapsible agent message, under either label, so
     /// the list keeps one row and moves it rather than swapping two.
     static func agentMessageToggleID(_ key: String) -> String { "\(key)/toggle" }
+
+    /// The row opening a finished turn. It stands apart from the user's
+    /// message above and spaces what follows it like a tool row, so the
+    /// turn's calls pack under it when it opens.
+    private static func turnTogglePiece(
+        _ toggle: ChatTurnCollapse.Toggle,
+        previous: ChatBlockSpacing.Kind?,
+        dimensions: Dimensions
+    ) -> ChatPiece {
+        let id = ChatTurnCollapse.toggleID(toggle.turnKey)
+        var piece = ChatPiece(
+            id: id,
+            messageID: id,
+            role: .assistant,
+            content: .turnToggle(isExpanded: toggle.isExpanded, duration: toggle.duration),
+            wash: .none,
+            topInset: ChatBlockSpacing.rowTopInset(previous: previous, current: .toolCall, dimensions: dimensions)
+        )
+        piece.turnKey = toggle.turnKey
+        return piece
+    }
 
     /// The recipient row closing a run of messages sent to one agent, named
     /// by the run's first message.

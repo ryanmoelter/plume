@@ -34,6 +34,7 @@ final class AppSettings {
         /// only row heights, so an existing preference still reads.
         static let animateChatMotion = "animateRowHeight"
         static let animateCharacterReveal = "animateCharacterReveal"
+        static let collapsesFinishedTurns = "collapsesFinishedTurns"
         /// Written alongside `accentTintRaw` for older builds, which read only
         /// this key. It wins over `accentTintRaw` unless it still holds
         /// `extendedAccentSentinel`, since an older build may have changed it.
@@ -196,6 +197,9 @@ final class AppSettings {
         self.animateCharacterReveal = defaults.object(forKey: Key.animateCharacterReveal) == nil
             ? true
             : defaults.bool(forKey: Key.animateCharacterReveal)
+        self.collapsesFinishedTurns = defaults.object(forKey: Key.collapsesFinishedTurns) == nil
+            ? true
+            : defaults.bool(forKey: Key.collapsesFinishedTurns)
         let storedTint = defaults.string(forKey: Key.accentTintRaw).map(Self.accentTint(rawValue:))
         let storedSlot = defaults.object(forKey: Key.accentPaletteSlot) as? Int
         if let storedTint, storedTint?.isExtended == true, storedSlot == Self.extendedAccentSentinel {
@@ -596,6 +600,15 @@ final class AppSettings {
     var animateCharacterReveal: Bool {
         didSet {
             defaults.set(animateCharacterReveal, forKey: Key.animateCharacterReveal)
+        }
+    }
+
+    /// Whether a finished turn folds its work behind a "Worked for" row
+    /// once the next turn starts. Off, every turn starts expanded, and its
+    /// row still folds it by hand.
+    var collapsesFinishedTurns: Bool {
+        didSet {
+            defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
         }
     }
 

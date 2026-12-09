@@ -65,6 +65,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// The agent messages the reader has opened past their preview. View
     /// state only: every message starts collapsed again in a new view.
     @State private var expandedAgentMessages: Set<String> = []
+    /// Only for a list with no tab; a tab's turns are kept per tab.
+    @State private var untabbedTurns = ChatTurnExpansion()
 
     /// The ids the last rebuild produced, so the next one can name what
     /// arrived. See `ChatListMotion`.
@@ -201,6 +203,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             redoContext: redoContext,
             onOpenPlan: onOpenPlan,
             onToggleAgentMessage: toggleAgentMessage,
+            onToggleTurn: toggleTurn,
             onVisiblePieceIDs: { visiblePieceIDs = $0 },
             onDetachedChange: { jumpButton.isDetached = $0 }
         )
@@ -208,6 +211,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         .onChange(of: status) { rebuildPieces() }
         .onChange(of: pendingToolUseIDs) { rebuildPieces() }
         .onChange(of: rebuildRequest) { rebuildPieces() }
+        .onChange(of: turnExpansion.overrides) { rebuildPieces() }
+        .onChange(of: settings.collapsesFinishedTurns) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
         .onChange(of: dimensions.contentWidth) { rebuildPieces() }
         .onChange(of: referenceRevision) { rebuildPieces() }
@@ -258,6 +263,28 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         rebuildPieces()
     }
 
+    /// Holds the reader on the toggle row, which both directions leave in
+    /// place: the turn's work opens and closes below it.
+    private func toggleTurn(_ key: String) {
+        let id = ChatTurnCollapse.toggleID(key)
+        guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let isExpanded, _) = row.content
+        else { return }
+        commands.hold(pieceID: id, overridingFollow: true)
+        turnExpansion.setExpanded(!isExpanded, turn: key)
+        rebuildPieces()
+    }
+
+    private var turnExpansion: ChatTurnExpansion {
+        tabID.map(ChatTurnExpansion.forTab) ?? untabbedTurns
+    }
+
+    private var turnPolicy: ChatTurnCollapse.Policy {
+        ChatTurnCollapse.Policy(
+            collapsesFinishedTurns: settings.collapsesFinishedTurns,
+            overrides: turnExpansion.overrides
+        )
+    }
+
     private func scheduleStreamRebuild() {
         guard pendingStreamRebuild == nil else { return }
         pendingStreamRebuild = Task { @MainActor in
@@ -292,12 +319,17 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
         let revision = referenceRevision
+        let policy = turnPolicy
+        let workStartedAt = tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) }
+        var turns = ChatTurnCollapse.Plan.empty
         let split = { (status: TaskStatus) in
-            cache.pieces(
+            turns = ChatTurnCollapse.plan(for: merged, status: status, workStartedAt: workStartedAt, policy: policy)
+            return cache.pieces(
                 for: merged,
                 status: status,
                 hiddenToolUseIDs: pendingToolUseIDs,
                 expandedAgentMessages: expandedAgentMessages,
+                turns: turns,
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
@@ -313,7 +345,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         if let tabID { store.want(cache.referenceTargets, owner: tabID, mount: chipMount) }
         // A title arriving grows a finished message without anything new
         // being written, so it shows at once rather than revealing again.
-        let settling = revision == builtReferenceRevision ? [] : Set(merged.lazy.filter { !$0.isLive }.map(\.id))
+        var settling = revision == builtReferenceRevision ? [] : Set(merged.lazy.filter { !$0.isLive }.map(\.id))
+        // Folding a turn changes its messages' lengths without anything new
+        // being written.
+        settling.formUnion(turns.finishedMessageIDs)
         builtReferenceRevision = revision
         // Before the pieces reach the list, so a new message's rows mount
         // with its reveal already in place.

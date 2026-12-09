@@ -26,6 +26,9 @@ struct ChatPieceView: View, ThemedView {
     /// Collapses or expands the agent message keyed by the argument. Nil
     /// leaves every agent message as the splitter laid it out.
     var onToggleAgentMessage: ((String) -> Void)? = nil
+    /// Folds or unfolds the turn keyed by the argument. Nil leaves every
+    /// turn as the splitter laid it out.
+    var onToggleTurn: ((String) -> Void)? = nil
 
     @State private var isHovered = false
     @Environment(\.chatRevealModel) private var revealModel
@@ -168,6 +171,8 @@ struct ChatPieceView: View, ThemedView {
             AgentPeerRow(link: link)
         case let .agentMessageToggle(isExpanded):
             AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
+        case let .turnToggle(isExpanded, duration):
+            ChatTurnToggleRow(isExpanded: isExpanded, duration: duration, key: piece.turnKey ?? piece.id, toggle: turnToggle)
         case let .notice(notice):
             ChatNoticeRow(notice: notice)
         case let .image(image):
@@ -184,6 +189,11 @@ struct ChatPieceView: View, ThemedView {
     private var agentMessageToggle: (() -> Void)? {
         guard let key = piece.agentMessageKey, let onToggleAgentMessage else { return nil }
         return { onToggleAgentMessage(key) }
+    }
+
+    private var turnToggle: (() -> Void)? {
+        guard let key = piece.turnKey, let onToggleTurn else { return nil }
+        return { onToggleTurn(key) }
     }
 
     /// Where this piece sits along its message's reveal. Nil for the
