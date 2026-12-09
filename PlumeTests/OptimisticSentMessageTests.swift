@@ -72,6 +72,11 @@ struct OptimisticSentMessageTests {
         #expect(OptimisticSentMessage.unsettled(remaining, in: oneArrived + [user("u3", "yes")]).isEmpty)
     }
 
+    @Test func aRowReadBeforeTheMessageWasRecordedStillSettlesItByUUID() {
+        let message = sent("also this", uuid: "s1", earlier: ["att-1"])
+        #expect(OptimisticSentMessage.unsettled([message], in: [user("att-1", "also this", sentID: "s1")]).isEmpty)
+    }
+
     @Test func anEarlierRowWithTheSameTextNeverSettlesIt() {
         let message = sent("yes", earlier: ["u1"])
         #expect(OptimisticSentMessage.unsettled([message], in: [user("u1", "yes")]).map(\.id) == [message.id])
