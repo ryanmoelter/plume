@@ -37,6 +37,15 @@ struct ChatWorkingIndicatorHostedTests {
         ChatPieceCache.forTab(tabID).lastBuiltPieces.contains { $0.id == ChatPieceSplitter.workingID }
     }
 
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
+    }
+
     @Test(arguments: [true, false])
     func theTurnEndingClearsTheWorkingIndicator(deltaJustBefore: Bool) async throws {
         let tabID = UUID()
@@ -67,17 +76,30 @@ struct ChatWorkingIndicatorHostedTests {
         let content = NSHostingView(rootView: Host(tabID: tabID, messages: [prompt], commands: ChatListCommands()))
         window.contentView = content
         content.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(showsWorking(tabID))
+        let shown = await eventually { showsWorking(tabID) }
+        #expect(shown)
 
         // Shows each reply whole, so no reveal holds the indicator on purpose.
         ChatRevealModel.shared(for: tabID).screensDidSleep()
-        if deltaJustBefore { session.handle(try textDelta("Done")) }
-        // Its own update pass, so the delta schedules a rebuild before the
-        // status changes, the way the stream's last delta precedes `result`.
-        try await Task.sleep(for: .milliseconds(20))
+        if deltaJustBefore {
+            session.handle(try textDelta("Done"))
+            // Runs the delta's update pass now, so its batched rebuild is
+            // scheduled before the status changes, as the stream's last delta
+            // precedes `result`. No wait here: the flip must land inside the
+            // batch window.
+            content.layoutSubtreeIfNeeded()
+        }
         StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID, notifiable: false)
-        try await Task.sleep(for: .milliseconds(300))
+        let cleared = await eventually { !showsWorking(tabID) }
+        #expect(cleared)
+
+        // A stale batched rebuild lands after the batch window and would bring
+        // the indicator back.
+        let deadline = ContinuousClock.now + .milliseconds(400)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            #expect(!showsWorking(tabID))
+        }
 
         #expect(ChatRevealModel.shared(for: tabID).unsettledTargets.isEmpty)
         let stillWorking = showsWorking(tabID)
