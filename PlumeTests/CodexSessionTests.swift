@@ -620,6 +620,49 @@ struct CodexSessionTests {
         #expect(session.sentMessages.isEmpty)
     }
 
+    /// The turn can complete before the steer's reply arrives, and its
+    /// retirement has to find the steer already listed.
+    @Test func aTurnCompletingDuringTheSteerRetiresIt() async throws {
+        let (session, client, sent) = makeSession()
+        defer {
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+        }
+        var cursor = try await startedTurn(session, client: client, sent: sent)
+
+        let steered = Task { await session.steer(text: "also this") }
+        try await waitUntil { sent().contains { requestMethod(in: $0) == "turn/steer" } }
+        #expect(session.sentMessages.map(\.text) == ["start", "also this"])
+        client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
+        try await waitUntil { session.sentMessages.isEmpty }
+        try await answer("turn/steer", result: .object([:]), client: client, sent: sent, cursor: &cursor)
+
+        #expect(await steered.value)
+        #expect(session.sentMessages.isEmpty)
+    }
+
+    @Test func aRefusedSteerRemovesOnlyItsOwnRow() async throws {
+        let (session, client, sent) = makeSession()
+        defer {
+            session.stop()
+            session.itemStore.forget(tabID: session.tabID)
+        }
+        _ = try await startedTurn(session, client: client, sent: sent)
+
+        let steered = Task { await session.steer(text: "also this") }
+        try await waitUntil { sent().contains { requestMethod(in: $0) == "turn/steer" } }
+        #expect(session.sentMessages.map(\.text) == ["start", "also this"])
+        let request = try #require(sent().last { requestMethod(in: $0) == "turn/steer" })
+        let error = try JSONEncoder().encode(JSONValue.object([
+            "id": try #require(decodedObject(request)?["id"]),
+            "error": .object(["code": .number(-32000), "message": .string("turn cannot be steered")])
+        ]))
+        client.receive(String(decoding: error, as: UTF8.self))
+
+        #expect(!(await steered.value))
+        #expect(session.sentMessages.map(\.text) == ["start"])
+    }
+
     @Test func aSteerWithoutAnAddressableTurnIsRetainedByTheCaller() async {
         let (session, _, _) = makeSession()
         #expect(!session.canSteer)

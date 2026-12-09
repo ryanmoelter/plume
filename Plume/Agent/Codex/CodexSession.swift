@@ -698,11 +698,14 @@ final class CodexSession: AgentSession, SideQuestionSession {
         let normalized = blocks.normalized
         guard normalized.hasContent, canSteer else { return false }
         hasUserSubmitted = true
-        // Before the request, which the transcript's copy can beat back.
+        // Listed before the request, so a `turn/completed` that beats the
+        // reply retires it with the turn. An exit drops it either way.
         let sent = recordingSent(normalized, turnID: currentTurnID, steersTurn: true)
-        guard await steerTurn(with: normalized) else { return false }
-        // An exit during the request has already dropped every sent message.
-        if let sent, !hasExited { sentMessages.append(sent) }
+        if let sent { sentMessages.append(sent) }
+        guard await steerTurn(with: normalized) else {
+            if let sent { sentMessages.removeAll { $0.id == sent.id } }
+            return false
+        }
         return true
     }
 
