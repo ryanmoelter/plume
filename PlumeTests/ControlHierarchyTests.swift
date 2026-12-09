@@ -7,7 +7,8 @@ import Testing
 /// Hosts real views in an `NSWindow` and checks what the control server sees:
 /// `plumeID` registers a hosted SwiftUI control with a real frame, the text
 /// dump names text and disabled controls and skips hidden views, a
-/// substring resolves to a rect inside its text view, and a synthetic hover
+/// substring resolves to a rect inside its text view, a synthetic click fires
+/// a SwiftUI tap gesture, and a synthetic hover
 /// reaches a `plumeHover` region and draws the overlay cursor. None of it
 /// activates the app.
 ///
@@ -129,6 +130,24 @@ struct ControlHierarchyTests {
         #expect(TextSpanLocator.locate("absent", occurrence: 0, in: [textView]) == nil)
 
         await SyntheticClick.perform(at: CGPoint(x: first.rectInWindow.midX, y: first.rectInWindow.midY), in: window)
+        #expect(wasActive || !NSApp.isActive)
+    }
+
+    @Test func aClickFiresATapGestureInAHostedView() async throws {
+        let taps = Hovered()
+        let host = NSHostingView(rootView:
+            VStack(spacing: 0) {
+                Color.red.frame(width: 200, height: 50).onTapGesture { taps.log.append("top") }
+                Color.blue.frame(width: 200, height: 50).onTapGesture { taps.log.append("bottom") }
+            }
+        )
+        let window = makeWindow(content: host, size: CGSize(width: 200, height: 100))
+        defer { window.close() }
+        try await settle(window)
+        let wasActive = NSApp.isActive
+
+        await SyntheticClick.perform(at: CGPoint(x: 100, y: 25), in: window)
+        #expect(taps.log == ["bottom"])
         #expect(wasActive || !NSApp.isActive)
     }
 
