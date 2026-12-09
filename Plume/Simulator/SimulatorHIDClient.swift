@@ -29,7 +29,6 @@ nonisolated enum SimulatorKeyPhase: Sendable, Hashable {
 }
 
 nonisolated enum SimulatorButton: Sendable, Hashable {
-    case home
     /// Sleep/wake, which a Face ID iPhone calls the side button.
     case power
     case volumeUp
@@ -122,27 +121,22 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         }
     }
 
-    /// Holding `.power` down invokes Siri on a Face ID iPhone, as on hardware. `.home` relaunches
-    /// SpringBoard, which leaves an app but does nothing while SpringBoard is frontmost (Search, a
-    /// later home page); `swipeHome()` covers those.
-    func button(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) {
-        if button == .home {
-            // Blocks on CoreSimulator, so it stays off the input queue.
-            guard phase == .down else { return }
-            let device = device
-            DispatchQueue.global(qos: .userInitiated).async { try? device.launchSpringBoard() }
-            return
-        }
-        queue.async { [self] in sendButton(button, phase) }
-    }
-
+    /// A down and an up, never one alone: holding `.power` down invokes Siri on a Face ID iPhone,
+    /// as on hardware.
     func press(_ button: SimulatorButton) {
-        guard button != .home else { return self.button(.home, .down) }
         queue.async { [self] in
             sendButton(button, .down)
             usleep(Self.pressDuration)
             sendButton(button, .up)
         }
+    }
+
+    /// Relaunches SpringBoard, which leaves an app but does nothing while SpringBoard is frontmost
+    /// (Search, a later home page); `swipeHome()` covers those.
+    func launchSpringBoard() {
+        // Blocks on CoreSimulator, so it stays off the input queue.
+        let device = device
+        DispatchQueue.global(qos: .userInitiated).async { try? device.launchSpringBoard() }
     }
 
     /// The home indicator swipe on a device without a home button.
@@ -202,7 +196,6 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// chrome.json) sent to the digitizer.
     private func sendButton(_ button: SimulatorButton, _ phase: SimulatorKeyPhase) {
         let message: UnsafeMutableRawPointer? = switch button {
-        case .home: nil
         case .power: consumerMessage(usage: 0x30, phase)
         case .volumeUp: consumerMessage(usage: 0xE9, phase)
         case .volumeDown: consumerMessage(usage: 0xEA, phase)

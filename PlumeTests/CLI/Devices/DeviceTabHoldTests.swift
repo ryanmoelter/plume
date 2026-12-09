@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct DeviceTabHoldTests {
-    @Test func aDeviceTabKeepsItsEmulatorHeldWithoutAWindow() throws {
+    @Test func aDeviceTabKeepsItsDeviceHeldWithoutAWindow() throws {
         let container = try ModelContainer(
             for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
             configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
@@ -17,8 +17,10 @@ struct DeviceTabHoldTests {
         let task = TaskStore.createTask(in: context, siblings: [])
         let tab = TaskStore.addTab(to: task, kind: .device, in: context)
         tab.setDevice(.emulator(avdID: "Phone"), displayName: "Phone")
-        #expect(handler.shownEmulatorAVDs() == ["Phone"])
+        let simulatorTab = TaskStore.addTab(to: task, kind: .device, in: context)
+        simulatorTab.setDevice(.simulator(udid: "A1B2"), displayName: "iPhone 17")
+        #expect(handler.shownDevices() == ShownDevices(emulatorAVDs: ["Phone"], simulatorUDIDs: ["A1B2"]))
         task.isArchived = true
-        #expect(handler.shownEmulatorAVDs().isEmpty)
+        #expect(handler.shownDevices() == ShownDevices())
     }
 }

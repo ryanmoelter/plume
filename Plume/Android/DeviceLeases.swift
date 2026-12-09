@@ -333,20 +333,21 @@ final class DeviceLeaseCoordinator {
     /// Also sweeps simulators, so one Plume booted shuts down on time after its grace period.
     func reapExpired() {
         mutate { registry, app, now in registry.dropExpired(app: app, now: now) }
+        let shown = CLICommandHandler.shared.shownDevices()
         if tracksEmulators, appSocket != nil {
             let store = store
-            let shown = CLICommandHandler.shared.shownEmulatorAVDs()
+            let shownEmulators = shown.emulatorAVDs
             let limits = bootLimits
             bootQueue.async {
                 let pool = Self.emulatorPool(store: store, limits: limits)
                 guard pool.hasTrackedBoots() else { return }
-                do { try pool.sweepBoots(showing: shown) }
+                do { try pool.sweepBoots(showing: shownEmulators) }
                 catch { EmulatorLog.error("emulator leases: \(error)") }
             }
         }
         // A claim mid-boot when its tab closed writes its lease after `tabForgotten` ran.
         let forgotten = forgottenTabs.filter(isForgotten)
-        let shownSimulators = CLICommandHandler.shared.shownSimulatorUDIDs()
+        let shownSimulators = shown.simulatorUDIDs
         onSimulators { pool, app in
             if !forgotten.isEmpty {
                 try pool.releaseLeases { lease in lease.owner.app == app && (lease.owner.tabID.map(forgotten.contains) ?? false) }
@@ -385,7 +386,7 @@ final class DeviceLeaseCoordinator {
     func admitEmulatorBoot(avd: String, tabID: UUID) async throws -> UUID? {
         guard let app = appSocket else { return nil }
         let (store, limits) = (store, bootLimits)
-        let shown = CLICommandHandler.shared.shownEmulatorAVDs()
+        let shown = CLICommandHandler.shared.shownDevices().emulatorAVDs
         return try await withCheckedThrowingContinuation { continuation in
             bootQueue.async {
                 continuation.resume(with: Result {
@@ -426,7 +427,7 @@ final class DeviceLeaseCoordinator {
             device.inUse = true
             return device
         }
-        let shown = CLICommandHandler.shared.shownEmulatorAVDs()
+        let shown = CLICommandHandler.shared.shownDevices().emulatorAVDs
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             bootQueue.async {
                 continuation.resume(with: Result {
