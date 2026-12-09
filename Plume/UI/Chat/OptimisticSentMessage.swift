@@ -52,11 +52,14 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
     }
 
     /// Whether the transport named `row` as this message's copy.
+    /// A uuid match ignores `earlierRowIDs`: a message sent into a running
+    /// turn is recorded only once the CLI takes it in, by which time its row
+    /// may already have been read.
     func isNamed(by row: ChatMessage) -> Bool {
-        guard row.role == .user, !earlierRowIDs.contains(row.id) else { return false }
+        guard row.role == .user else { return false }
         if let transcriptID, row.id == transcriptID || row.sentID == transcriptID { return true }
-        if let turnID, row.id.hasPrefix(CodexItemStore.messageID(itemID: "", turnID: turnID)) { return true }
-        return false
+        guard let turnID, !earlierRowIDs.contains(row.id) else { return false }
+        return row.id.hasPrefix(CodexItemStore.messageID(itemID: "", turnID: turnID))
     }
 
     /// Whether `row` reads as this message, for a line the transport did not
