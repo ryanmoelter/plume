@@ -28,6 +28,39 @@ PLUME-317 ported Ryan's Python `stack` tool (`dotfiles/cli-tools/src/stack`, ver
 - `absorb` (`StackAbsorb.swift`, the Python tool has none) diffs the index with `--unified=1` and blames each hunk's old side at `HEAD`. A hunk goes to the newest stack commit among the lines it removes, or among its context lines when it only adds. Every old-side line must be unchanged since that commit, and the hunk must apply to that commit's tree, or the hunk stays staged. The stack is the current branch's path down to trunk, which must be linear and restacked. The rewrite never touches the index or the working tree. It replays each commit from the oldest target up with `merge-tree`, applies each fixup through a scratch `GIT_INDEX_FILE`, and keeps authorship like a rebase. It checks that the final tree equals `HEAD` plus the absorbed hunks before moving any ref. Branches forking off a rewritten one are restacked only when the tree is clean.
 - `split --hunks` (`StackSplitHunks.swift`, the Python tool has none) numbers the hunks of `git diff HEAD --unified=1 --binary` plus each untracked file, diffed with `--no-index` against `/dev/null`. A binary or mode change is one whole-file unit. `--map` builds each new branch's tree by applying its hunks to the previous one through a scratch index, and commits it with `commit-tree`. Nothing moves until every tree builds. Then it creates the branches, points `HEAD` at the top one with `symbolic-ref` and resets only the index, so the working tree keeps the hunks left out. Both it and `absorb` refuse while a rebase, merge, cherry-pick or revert is in progress. The CLI decodes git output as UTF-8, so a file whose diff isn't UTF-8 can't be carried: `absorb` leaves it staged and `split --hunks` refuses to assign it.
 
+## In the app
+
+The info pane's Stack section shows the stack holding a chat tab's branch (PLUME-225). It reads state only: it never writes `branches.json` and runs nothing that moves a branch.
+
+- `StackSnapshotLoader` (`Plume/Workspace/Stack/`) reads the state with `StackContext.loadState()`, so a prune the CLI would flush stays in memory. It takes the trunk from Settings ▸ Projects as `detect` does, but builds the `StackContext` itself, with no socket client and no `fzf` lookup.
+- `StackStore` keeps one snapshot per watched checkout. It reads again when the checkout's `GitState` changes, when the state directory changes, and every 60 seconds for parents moved from another checkout. The state directory is watched only once it exists.
+- Pull requests come from one lookup for the whole stack through the app's `ForgeClient`, not `StackForge`. `StackForge` runs `gh` through `/usr/bin/env`, which a Finder-launched app cannot find; `GHCommand` runs it through a login shell. The lookup follows `showsPullRequestStatus` and `PullRequestStore`'s poll interval, and a failed lookup keeps the last answer.
+- The rows run depth first (`StackGraph.depthFirst`), unlike `list`'s breadth-first order, so they read as an indented tree. A run of two or more branches more than two hops from the current branch (`StackGraph.distances`) folds into one "N more" row.
+
+### Driving it offline
+
+`PLUME_STACK_FIXTURE=<scenario>` swaps the forge for `FakeStackForgeClient`. `mixed` (also an empty value) gives branches open, draft, merged, closed and no pull request in turn, in code-point order of first lookup, numbered from #101. `none` gives none, and `failing` fails every lookup with an approximation of `gh`'s offline error. `PLUME_STACK_FIXTURE_PRS=a=open,b=draft,c=merged,d=closed,e=none` fixes named branches, and `PLUME_STACK_FIXTURE_DELAY=<seconds>` slows every lookup. The git side is a real repository:
+
+```
+R=$TMPDIR/stack-fixture && rm -rf "$R" && git init -q -b main "$R" && cd "$R"
+git -c commit.gpgsign=false commit -q --allow-empty -m root
+for b in one two three four five; do git checkout -q -b $b && git -c commit.gpgsign=false commit -q --allow-empty -m $b; done
+git checkout -q -b side one && git -c commit.gpgsign=false commit -q --allow-empty -m side
+B() { git rev-parse "$1"; }
+mkdir -p .git/stack && cat > .git/stack/branches.json <<JSON
+{"version":2,"branches":{
+ "one":{"parent":"main","base":"$(B main)"},
+ "two":{"parent":"one","base":"$(B one)"},
+ "three":{"parent":"two","base":"$(B two)"},
+ "four":{"parent":"three","base":"$(B three)"},
+ "five":{"parent":"four","base":"$(B four)"},
+ "side":{"parent":"one","base":"$(B one)"}}}
+JSON
+git checkout -q two
+```
+
+Point a chat tab at the repository and check out a branch there. To show a restack marker, commit on a parent (`git checkout one && git commit --allow-empty -m more`); every branch above it then needs a restack. Committing on `main` marks `one` as behind the trunk.
+
 ## Python to Swift
 
 | Python | Swift |
