@@ -265,6 +265,32 @@ struct OptimisticSentMessageTests {
         #expect(alreadyRead?.liveAnchorID == nil)
     }
 
+    /// A settles while the reply streaming at B's send is still unread, so
+    /// B moves below A's copy but keeps waiting on that reply. Wherever the
+    /// reply lands, B sits after the later of the two.
+    @Test func aRowKeepsItsLiveAnchorAfterAnEarlierCopySettles() throws {
+        let a = sent("one", uuid: "s1", after: "a1")
+        let b = sent("two", uuid: "s2", after: "a1", live: "a2")
+        let settled = [user("u1", "go"), assistant("a1", "working"), user("s1", "one")]
+
+        let remaining = try #require(OptimisticSentMessage.unsettled([a, b], in: settled).first)
+
+        #expect(remaining.anchorID == "s1")
+        #expect(remaining.liveAnchorID == "a2")
+        let streaming = OptimisticChatReconciler.messages(transcript: settled, pending: nil, sent: [remaining])
+        let live = ChatStreamHandoff.LiveMessage(id: "a2", text: "Done.")
+        #expect(ChatStreamHandoff.merge(streaming, live: live).map(\.id) == ["u1", "a1", "s1", "a2", b.id])
+
+        let below = settled + [assistant("a2", "Done.")]
+        #expect(OptimisticChatReconciler.messages(transcript: below, pending: nil, sent: [remaining]).map(\.id)
+            == ["u1", "a1", "s1", "a2", b.id])
+
+        let above = [user("u1", "go"), assistant("a1", "working"), assistant("a2", "Done."), user("s1", "one"), assistant("a3", "more")]
+        #expect(OptimisticSentMessage.unsettled([remaining], in: above) == [remaining])
+        #expect(OptimisticChatReconciler.messages(transcript: above, pending: nil, sent: [remaining]).map(\.id)
+            == ["u1", "a1", "a2", "s1", b.id, "a3"])
+    }
+
     @Test func thePendingFirstMessageStaysAboveARowAnchoredOnTheLastRow() {
         let message = sent("second", after: "a1")
         let pending = OptimisticFirstMessage(text: "first")

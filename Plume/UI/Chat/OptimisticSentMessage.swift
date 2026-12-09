@@ -35,7 +35,8 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
     /// that was empty, which leaves the row at the end.
     var anchorID: String?
     /// The reply streaming when the message was sent, which the transcript
-    /// did not hold yet.
+    /// did not hold yet. Kept once a copy moves `anchorID`, since the reply
+    /// can still land below that copy.
     var liveAnchorID: String?
 
     init(
@@ -72,11 +73,11 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
         )
     }
 
-    /// Where the row goes in a transcript whose ids map to these positions.
-    /// Nil appends it at the end: the transcript was empty, or no longer
-    /// holds the anchor.
+    /// Where the row goes in a transcript whose ids map to these positions:
+    /// after the later of its anchors the transcript holds. Nil appends it
+    /// at the end: the transcript was empty, or holds neither anchor.
     func anchorPosition(in positions: [String: Int]) -> Int? {
-        liveAnchorID.flatMap { positions[$0] } ?? anchorID.flatMap { positions[$0] }
+        [liveAnchorID, anchorID].compactMap { $0.flatMap { positions[$0] } }.max()
     }
 
     /// Whether the transport named `row` as this message's copy.
@@ -149,7 +150,6 @@ nonisolated struct OptimisticSentMessage: Identifiable, Equatable {
             // An anchor the transcript no longer holds already appends.
             if let latestCopy, position.map({ $0 < latestCopy.position }) ?? (message.anchorID == nil) {
                 message.anchorID = latestCopy.id
-                message.liveAnchorID = nil
             }
             return message
         }
