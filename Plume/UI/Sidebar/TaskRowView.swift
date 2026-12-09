@@ -707,16 +707,19 @@ struct TaskRowView: View {
             if let heldDevices = header.heldDevices {
                 deviceLeaseIcon(heldDevices, label: header.label, font: nil)
             }
-            Spacer(minLength: 4)
-            StatusBadge(
-                status: header.status,
-                isUnread: header.isUnread,
-                showsElapsed: false,
-                scalesDotWithFont: true,
-                changeKey: wipeKey
-            )
-                .imageScale(.small)
-                .frame(width: Self.badgeColumnWidth)
+            let hasBadge = !StatusBadge.isBlank(status: header.status, isUnread: header.isUnread)
+            Spacer(minLength: hasBadge ? 4 : 0)
+            if hasBadge {
+                StatusBadge(
+                    status: header.status,
+                    isUnread: header.isUnread,
+                    showsElapsed: false,
+                    scalesDotWithFont: true,
+                    changeKey: wipeKey
+                )
+                    .imageScale(.small)
+                    .frame(width: Self.badgeColumnWidth)
+            }
         }
     }
 
