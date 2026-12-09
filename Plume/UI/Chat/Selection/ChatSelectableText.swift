@@ -111,7 +111,8 @@ struct ChatSelectableText: Equatable {
         case let .codeBlock(language, code):
             MermaidDocument.isMermaidFence(language: language) ? [] : [Self.code(language, code)]
         case let .table(header, _, rows): tableFragments(header: header, rows: rows)
-        case .rule: []
+        case let .details(summary, _, _): [inline(summary, at: 0, .paragraph)]
+        case .rule, .media: []
         }
     }
 

@@ -95,6 +95,14 @@ struct MarkdownBlockView: View, ThemedView {
             Rectangle()
                 .fill(colors.divider)
                 .frame(height: 1)
+
+        case let .media(items):
+            MarkdownMediaGroup(items: items)
+                .listItemPadding(vertical: false)
+
+        case let .details(summary, blocks, isOpen):
+            MarkdownDetailsView(summary: summary, blocks: blocks, isOpen: isOpen, isAgentVoice: isAgentVoice)
+                .listItemPadding(vertical: false)
         }
     }
 
@@ -167,10 +175,7 @@ struct MarkdownBlockView: View, ThemedView {
         isFirstRow: Bool,
         fill: Color
     ) -> some View {
-        InlineMarkdownText(source: text)
-            .font(font)
-            .lineSpacing(prose.body.lineSpacing)
-            .fixedSize(horizontal: false, vertical: true)
+        tableCellContent(text, font: font)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             // Fills the width and height `TableLayout` hands down, which is
@@ -194,6 +199,22 @@ struct MarkdownBlockView: View, ThemedView {
                 }
             }
     }
+
+    /// A cell of only images draws them, at a fixed width unless they carry
+    /// their own size, so `TableLayout` can measure the column.
+    @ViewBuilder
+    private func tableCellContent(_ text: String, font: Font) -> some View {
+        if let media = MarkdownHTML.mediaOnly(text) {
+            MarkdownMediaGroup(items: media, defaultWidth: Self.tableMediaWidth)
+        } else {
+            InlineMarkdownText(source: text)
+                .font(font)
+                .lineSpacing(prose.body.lineSpacing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private static let tableMediaWidth: CGFloat = 200
 
     /// A column's alignment, defaulting to leading for a ragged delimiter row.
     private func alignment(

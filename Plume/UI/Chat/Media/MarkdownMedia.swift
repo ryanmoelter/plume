@@ -1,0 +1,355 @@
+import Foundation
+
+/// An image or video a markdown document references: an `<img>` or
+/// `<video>` tag, a `![alt](url)`, or a bare attachment URL on a line of its
+/// own, which is how GitHub embeds an uploaded video.
+nonisolated struct MarkdownMedia: Hashable, Sendable {
+    enum Kind: Hashable, Sendable {
+        case image
+        case video
+        /// A bare GitHub attachment URL, which names images and videos alike.
+        /// The response's content type decides.
+        case unknown
+    }
+
+    /// The URL or path as written.
+    var source: String
+    var alt: String = ""
+    /// Points, from the tag's attributes. A percentage is ignored.
+    var width: CGFloat?
+    var height: CGFloat?
+    var kind: Kind
+
+    /// How a driver tells one media view from another: the alt text, or the
+    /// URL's last path component when there is none.
+    var label: String {
+        if !alt.isEmpty { return alt }
+        let trimmed = source.split(separator: "?").first.map(String.init) ?? source
+        return trimmed.split(separator: "/").last.map(String.init) ?? source
+    }
+
+    /// The tallest an image without its own size draws, so a phone
+    /// screenshot doesn't take over the column.
+    static let defaultMaxHeight: CGFloat = 360
+    /// Before anything has loaded and with no size attributes to go on.
+    static let placeholderSize = CGSize(width: 320, height: 180)
+
+    /// The size to draw at, before the column caps its width.
+    ///
+    /// Size attributes win, as they do on GitHub. One attribute alone takes
+    /// the other from the loaded media's aspect ratio. With neither, the
+    /// media draws at its natural size, capped at `defaultMaxHeight`.
+    func displaySize(natural: CGSize?, maxHeight: CGFloat = defaultMaxHeight) -> CGSize {
+        let aspect = natural.flatMap { $0.width > 0 && $0.height > 0 ? $0.width / $0.height : nil }
+        switch (width, height) {
+        case let (width?, height?):
+            return CGSize(width: width, height: height)
+        case let (width?, nil):
+            return CGSize(width: width, height: aspect.map { width / $0 } ?? width * 0.75)
+        case let (nil, height?):
+            return CGSize(width: aspect.map { height * $0 } ?? height * 4 / 3, height: height)
+        case (nil, nil):
+            guard let natural, let aspect else { return Self.placeholderSize }
+            guard natural.height > maxHeight else { return natural }
+            return CGSize(width: maxHeight * aspect, height: maxHeight)
+        }
+    }
+
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm"]
+
+    var hasVideoExtension: Bool {
+        Self.hasVideoExtension(source)
+    }
+
+    static func hasVideoExtension(_ source: String) -> Bool {
+        let path = source.split(separator: "?").first.map(String.init) ?? source
+        return videoExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    /// Whether `url` is an upload GitHub stores for an issue or pull request:
+    /// `/user-attachments/…`, or the legacy `/<owner>/<repo>/assets/…`.
+    static func isGitHubAttachment(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "github.com",
+              url.port == nil || url.port == 443,
+              url.user == nil, url.password == nil
+        else { return false }
+        let components = url.path.split(separator: "/", omittingEmptySubsequences: false)
+        // A leading slash makes the first component empty.
+        if components.count >= 3, components[1] == "user-attachments" { return true }
+        return components.count >= 5 && components[3] == "assets" && !components[1].isEmpty && !components[2].isEmpty
+    }
+}
+
+/// The little HTML GitHub's markdown carries in practice: media tags, the
+/// filler around them, and `<details>`. Not a general HTML parser.
+nonisolated enum MarkdownHTML {
+    enum Segment: Equatable {
+        case text(String)
+        /// `source` is the run's text as written, from its first media to
+        /// its last.
+        case media([MarkdownMedia], source: String)
+    }
+
+    /// A paragraph cut into prose and runs of media, in source order, or nil
+    /// when it references no media.
+    ///
+    /// Media separated only by whitespace, `<br>` or wrapper tags form one
+    /// run, so a row of screenshots stays one row.
+    static func segments(ofParagraph text: String) -> [Segment]? {
+        guard mightHoldMedia(text) else { return nil }
+        let matches = mediaMatches(in: text)
+        guard !matches.isEmpty else { return nil }
+        let ns = text as NSString
+        var segments: [Segment] = []
+        var run: [MarkdownMedia] = []
+        var runStart = 0
+        var cursor = 0
+
+        func flushRun() {
+            if !run.isEmpty {
+                let source = ns.substring(with: NSRange(location: runStart, length: cursor - runStart))
+                segments.append(.media(run, source: source))
+            }
+            run = []
+        }
+
+        for match in matches {
+            let gap = ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            let prose = proseText(gap)
+            if !prose.isEmpty {
+                flushRun()
+                segments.append(.text(prose))
+            }
+            if run.isEmpty { runStart = match.range.location }
+            run.append(match.media)
+            cursor = NSMaxRange(match.range)
+        }
+        let tail = proseText(ns.substring(from: cursor))
+        flushRun()
+        if !tail.isEmpty { segments.append(.text(tail)) }
+        return segments
+    }
+
+    /// The media in a table cell that holds nothing else, or nil.
+    static func mediaOnly(_ text: String) -> [MarkdownMedia]? {
+        guard let segments = segments(ofParagraph: text), segments.count == 1,
+              case let .media(items, _) = segments[0] else { return nil }
+        return items
+    }
+
+    /// Cheap enough to run on every table cell before the regexes do.
+    private static func mightHoldMedia(_ text: String) -> Bool {
+        text.contains("<") || text.contains("![") || text.contains("://")
+    }
+
+    // MARK: - Details
+
+    /// The opening `<details>` tag at the start of `trimmed`: whether it
+    /// carries `open`, and the text after it.
+    static func detailsOpening(_ trimmed: String) -> (isOpen: Bool, rest: String)? {
+        let ns = trimmed as NSString
+        guard let match = detailsOpenTag.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        let attributes = ns.substring(with: match.range(at: 1))
+        let isOpen = attributes.range(of: #"(^|\s)open(\s|=|$)"#, options: [.regularExpression, .caseInsensitive]) != nil
+        return (isOpen, ns.substring(from: NSMaxRange(match.range)))
+    }
+
+    /// A line holding only a closing tag no block owns, which GitHub hides.
+    static func isStrayClosingTag(_ trimmed: String) -> Bool {
+        trimmed.range(of: #"^</(details|summary)>$"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Each `<details>` and `</details>` tag in `line`, in order.
+    static func detailsTags(in line: String) -> [(range: NSRange, isOpening: Bool)] {
+        let ns = line as NSString
+        return detailsAnyTag.matches(in: line, range: NSRange(location: 0, length: ns.length)).map {
+            ($0.range, ns.substring(with: $0.range).hasPrefix("</") == false)
+        }
+    }
+
+    /// A `<summary>` starting `text`: its inner HTML and what follows it, or
+    /// nil when `text` does not open with one or never closes it.
+    static func summary(openingAt text: String) -> (inner: String, rest: String)? {
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        guard let open = summaryOpenTag.firstMatch(in: text, range: whole),
+              let close = summaryCloseTag.firstMatch(
+                in: text,
+                range: NSRange(location: NSMaxRange(open.range), length: ns.length - NSMaxRange(open.range))
+              )
+        else { return nil }
+        let innerRange = NSRange(location: NSMaxRange(open.range), length: close.range.location - NSMaxRange(open.range))
+        return (ns.substring(with: innerRange), ns.substring(from: NSMaxRange(close.range)))
+    }
+
+    /// A summary's label: its tags stripped, entities decoded, and its lines
+    /// joined. Inline markdown stays.
+    static func summaryLabel(_ html: String) -> String {
+        let stripped = html.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+        return decodeEntities(stripped)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    // MARK: - Media matching
+
+    private struct Match {
+        let range: NSRange
+        let media: MarkdownMedia
+    }
+
+    private static func mediaMatches(in text: String) -> [Match] {
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let code = codeSpans.matches(in: text, range: whole).map(\.range)
+        var found: [Match] = []
+
+        for match in linkedImage.matches(in: text, range: whole) {
+            if let media = markdownImage(ns.substring(with: match.range(at: 1))) {
+                found.append(Match(range: match.range, media: media))
+            }
+        }
+        for match in markdownImagePattern.matches(in: text, range: whole) {
+            if let media = markdownImage(ns.substring(with: match.range)) {
+                found.append(Match(range: match.range, media: media))
+            }
+        }
+        for match in imgTag.matches(in: text, range: whole) {
+            let attributes = attributes(in: ns.substring(with: match.range))
+            guard let source = attributes["src"], !source.isEmpty else { continue }
+            found.append(Match(range: match.range, media: MarkdownMedia(
+                source: source,
+                alt: attributes["alt"] ?? "",
+                width: dimension(attributes["width"]),
+                height: dimension(attributes["height"]),
+                kind: MarkdownMedia.hasVideoExtension(source) ? .video : .image
+            )))
+        }
+        for match in videoTag.matches(in: text, range: whole) {
+            let tag = ns.substring(with: match.range)
+            let attributes = attributes(in: tag)
+            let source = attributes["src"] ?? sourceTagSource(in: tag)
+            guard let source, !source.isEmpty else { continue }
+            found.append(Match(range: match.range, media: MarkdownMedia(
+                source: source,
+                alt: attributes["title"] ?? attributes["alt"] ?? "",
+                width: dimension(attributes["width"]),
+                height: dimension(attributes["height"]),
+                kind: .video
+            )))
+        }
+        for match in bareURLLine.matches(in: text, range: whole) {
+            let source = ns.substring(with: match.range(at: 1))
+            guard let kind = bareURLKind(source) else { continue }
+            found.append(Match(range: match.range(at: 1), media: MarkdownMedia(source: source, kind: kind)))
+        }
+
+        // Earliest first, and the longer of two that start together, so a
+        // linked image beats the image inside it.
+        let ordered = found
+            .filter { candidate in !code.contains { NSIntersectionRange($0, candidate.range).length > 0 } }
+            .sorted { ($0.range.location, -$0.range.length) < ($1.range.location, -$1.range.length) }
+        var accepted: [Match] = []
+        for match in ordered {
+            if let last = accepted.last, match.range.location < NSMaxRange(last.range) { continue }
+            accepted.append(match)
+        }
+        return accepted
+    }
+
+    /// Only an attachment or an obvious video file: any other bare URL is a
+    /// link, as GitHub renders it.
+    private static func bareURLKind(_ source: String) -> MarkdownMedia.Kind? {
+        guard let url = URL(string: source) else { return nil }
+        if MarkdownMedia.hasVideoExtension(source) { return .video }
+        return MarkdownMedia.isGitHubAttachment(url) ? .unknown : nil
+    }
+
+    private static func markdownImage(_ text: String) -> MarkdownMedia? {
+        let ns = text as NSString
+        guard let match = markdownImagePattern.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        let source = ns.substring(with: match.range(at: 2))
+        return MarkdownMedia(
+            source: source,
+            alt: ns.substring(with: match.range(at: 1)),
+            kind: MarkdownMedia.hasVideoExtension(source) ? .video : .image
+        )
+    }
+
+    private static func sourceTagSource(in videoTag: String) -> String? {
+        let ns = videoTag as NSString
+        guard let match = sourceTag.firstMatch(in: videoTag, range: NSRange(location: 0, length: ns.length)) else {
+            return nil
+        }
+        return attributes(in: ns.substring(with: match.range))["src"]
+    }
+
+    /// A tag's attributes, names lowercased, values entity-decoded.
+    static func attributes(in tag: String) -> [String: String] {
+        let ns = tag as NSString
+        var result: [String: String] = [:]
+        for match in attribute.matches(in: tag, range: NSRange(location: 0, length: ns.length)) {
+            let name = ns.substring(with: match.range(at: 1)).lowercased()
+            let value = (2...4).lazy
+                .map { match.range(at: $0) }
+                .first { $0.location != NSNotFound }
+                .map { ns.substring(with: $0) } ?? ""
+            if result[name] == nil { result[name] = decodeEntities(value) }
+        }
+        return result
+    }
+
+    static func dimension(_ value: String?) -> CGFloat? {
+        guard var value = value?.trimmingCharacters(in: .whitespaces), !value.hasSuffix("%") else { return nil }
+        if value.lowercased().hasSuffix("px") { value = String(value.dropLast(2)) }
+        guard let number = Double(value), number > 0 else { return nil }
+        return CGFloat(number)
+    }
+
+    /// Prose between media, less the wrappers and breaks that only arranged
+    /// the media.
+    private static func proseText(_ gap: String) -> String {
+        var text = gap.replacingOccurrences(of: filler.pattern, with: " ", options: [.regularExpression, .caseInsensitive])
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text
+    }
+
+    private static func decodeEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        return text
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&nbsp;", with: " ")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    // MARK: - Patterns
+
+    private static func regex(_ pattern: String, _ options: NSRegularExpression.Options = [.caseInsensitive]) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern, options: options)
+    }
+
+    private static let codeSpans = regex(#"(`+)[\s\S]*?(?<!`)\1(?!`)"#, [])
+    private static let imgTag = regex(#"<img\b[^>]*>"#)
+    private static let videoTag = regex(#"<video\b[^>]*?/>|<video\b[^>]*>[\s\S]*?</video>|<video\b[^>]*>"#)
+    private static let sourceTag = regex(#"<source\b[^>]*>"#)
+    private static let markdownImagePattern = regex(#"!\[([^\]]*)\]\(\s*<?([^\s)>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"#, [])
+    private static let linkedImage = regex(#"\[\s*(!\[[^\]]*\]\([^)]*\))\s*\]\([^)]*\)"#, [])
+    private static let bareURLLine = regex(#"^[ \t]*(https?://\S+)[ \t]*$"#, [.caseInsensitive, .anchorsMatchLines])
+    private static let attribute = regex(#"([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, [])
+    /// Wrappers and breaks that only arrange media: GitHub's own `<picture>`,
+    /// a link or a centered `<p>` around an image, a `<br>` between two.
+    private static let filler = regex(#"</?(?:br|p|div|center|span|sub|sup|a|picture|source)\b[^>]*>"#)
+    private static let detailsOpenTag = regex(#"^<details((?:\s[^>]*)?)>"#)
+    private static let detailsAnyTag = regex(#"</?details(?:\s[^>]*)?>"#)
+    private static let summaryOpenTag = regex(#"^\s*<summary(?:\s[^>]*)?>"#)
+    private static let summaryCloseTag = regex(#"</summary\s*>"#)
+}

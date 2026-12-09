@@ -40,7 +40,24 @@ enum MarkdownSource {
             table(header: header, alignments: alignments, rows: rows)
         case .rule:
             "---"
+        case let .media(items):
+            items.map(markdown(of:)).joined(separator: "\n")
+        case let .details(summary, blocks, isOpen):
+            ([isOpen ? "<details open>" : "<details>", "<summary>\(summary)</summary>", ""]
+                + [blocks.map(markdown(of:)).joined(separator: "\n\n"), "</details>"])
+                .joined(separator: "\n")
         }
+    }
+
+    /// An image with a size, which markdown can't say, goes back to `<img>`.
+    /// A video goes back to its bare URL, GitHub's own form.
+    static func markdown(of media: MarkdownMedia) -> String {
+        if media.kind != .image { return media.source }
+        guard media.width != nil || media.height != nil else { return "![\(media.alt)](\(media.source))" }
+        let size = [("width", media.width), ("height", media.height)]
+            .compactMap { name, value in value.map { " \(name)=\"\(Int($0))\"" } }
+            .joined()
+        return "<img alt=\"\(media.alt)\" src=\"\(media.source)\"\(size) />"
     }
 
     static func markdown(of segment: CodeSegment) -> String {
