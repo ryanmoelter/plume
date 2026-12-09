@@ -21,7 +21,7 @@ struct MarkdownBlockView: View, ThemedView {
 
     var body: some View {
         content
-            .textSelection(.enabled)
+            .markdownTextSelection()
     }
 
     /// The scale this view's prose renders in.
@@ -382,7 +382,7 @@ struct ListSegmentView: View, ThemedView {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .textSelection(.enabled)
+        .markdownTextSelection()
         .listItemPadding(vertical: false)
     }
 
@@ -407,6 +407,11 @@ struct ListSegmentView: View, ThemedView {
 }
 
 extension EnvironmentValues {
+    /// False where markdown must not become SwiftUI-selectable: a
+    /// `<details>` body in the transcript, whose own selection needs the
+    /// mouse-up that SwiftUI's tracking loop would swallow.
+    @Entry var markdownTextSelectable = true
+
     /// Levels added to every heading, so a document nested under a title of
     /// its own keeps its headings below that title.
     @Entry var markdownHeadingDemotion = 0
@@ -486,7 +491,7 @@ struct CodeSegmentView: View, ThemedView {
                 code
             }
         }
-        .textSelection(.enabled)
+        .markdownTextSelection()
         .plumeHover { isHovered = $0 }
         .listItemPadding(bleed: true, vertical: false, enabled: bleeds)
     }
@@ -608,6 +613,26 @@ struct CodeBlockCopyButton: View, ThemedView {
         Task {
             try? await Task.sleep(for: .seconds(1.2))
             didCopy = false
+        }
+    }
+}
+
+extension View {
+    /// `.textSelection(.enabled)`, unless `markdownTextSelectable` is off.
+    func markdownTextSelection() -> some View {
+        modifier(MarkdownTextSelection())
+    }
+}
+
+private struct MarkdownTextSelection: ViewModifier {
+    @Environment(\.markdownTextSelectable) private var isSelectable
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isSelectable {
+            content.textSelection(.enabled)
+        } else {
+            content
         }
     }
 }

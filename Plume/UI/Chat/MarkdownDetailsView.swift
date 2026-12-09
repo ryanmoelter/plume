@@ -52,6 +52,7 @@ struct MarkdownDetailsView: View, ThemedView {
         } else {
             stack
                 .environment(\.chatSelectionSpan, nil)
+                .environment(\.markdownTextSelectable, false)
                 .textSelection(.disabled)
         }
     }
