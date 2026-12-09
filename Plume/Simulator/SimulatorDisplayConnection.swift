@@ -11,8 +11,6 @@ import ObjectiveC
 nonisolated struct SimulatorFrame: @unchecked Sendable {
     let surface: IOSurfaceRef
     let pixelSize: CGSize
-    /// Changes whenever the guest draws into the surface.
-    let seed: UInt32
 }
 
 /// Captures a booted simulator's main screen through SimulatorKit's screen callbacks, which fire
@@ -77,30 +75,15 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         }
     }
 
-    /// Stops when the stream's consumer stops iterating.
-    func frames() -> AsyncThrowingStream<SimulatorFrame, Error> {
-        let (stream, continuation) = AsyncThrowingStream<SimulatorFrame, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        do {
-            try start(onFrame: { continuation.yield($0) }, onEnded: { continuation.finish(throwing: $0) })
-        } catch {
-            continuation.finish(throwing: error)
-            return stream
-        }
-        continuation.onTermination = { [weak self] _ in self?.stop() }
-        return stream
-    }
-
-    /// Sends the current screen again, as for a view that just attached.
-    func requestFrame() {
-        queue.async { [self] in
-            source = nil
-            capture()
-        }
-    }
-
-    /// Unregisters every screen callback. No frame is delivered after this returns.
+    /// Unregisters every screen callback on the display queue, without waiting for it, so a caller
+    /// on any thread never blocks. A frame the queue is already delivering may still arrive; none
+    /// follows the unregistering.
     func stop() {
-        onQueue { stopOnQueue() }
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            stopOnQueue()
+        } else {
+            queue.async { [self] in stopOnQueue() }
+        }
     }
 
     // MARK: - On queue
@@ -227,7 +210,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         let height = IOSurfaceGetHeight(surface)
         guard width > 0, height > 0 else { return }
         deliveredFrame = true
-        onFrame(SimulatorFrame(surface: surface, pixelSize: CGSize(width: width, height: height), seed: IOSurfaceGetSeed(surface)))
+        onFrame(SimulatorFrame(surface: surface, pixelSize: CGSize(width: width, height: height)))
     }
 
     /// Ends the display once the simulator leaves Booted. Right after a boot the descriptors can

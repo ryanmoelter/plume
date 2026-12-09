@@ -26,7 +26,7 @@ The frameworks are private, so `SimulatorFrameworks` `dlopen`s them from the sel
 ## Frames (measured)
 
 - `SimulatorDisplayConnection` registers SimulatorKit's screen callbacks on the main display's port. They fire when the guest renders, so an idle screen sends one frame and then nothing.
-- A frame is the simulator's live framebuffer IOSurface, not a copy. The session wraps it in a `CVPixelBuffer` (`CVPixelBufferCreateWithIOSurface`, no copy) to own it, and the view sets the surface as layer contents. The guest keeps drawing into that surface, and the display connection hands back the same IOSurface object for up to a second, so when the surface is unchanged `DeviceSurfaceView` calls the layer's private `setContentsChanged`, as WebKit does for an IOSurface drawn in place, rather than setting the same `contents` again.
+- A frame is the simulator's live framebuffer IOSurface, not a copy. The session wraps it in a `CVPixelBuffer` (`CVPixelBufferCreateWithIOSurface`, no copy) to own it, reusing the wrapper while the display hands back the same IOSurface, and the view sets the surface as layer contents. The guest keeps drawing into that surface, and the display connection hands back the same IOSurface object for up to a second, so when the surface is unchanged `DeviceSurfaceView` calls the layer's private `setContentsChanged`, as WebKit does for an IOSurface drawn in place, rather than setting the same `contents` again.
 - The framebuffer stays portrait (1206 × 2622 for an iPhone 17), and its pixel size is the touch space. Rotation is not supported yet.
 - Streaming follows the session's sinks, as for an emulator: a hidden tab or occluded window stops the callbacks, and a new stream gets the current screen at once.
 
