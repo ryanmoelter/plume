@@ -93,6 +93,33 @@ struct WTGitIntegrationTests {
         #expect((ctx.console as? BufferConsole)?.stdout.contains("main") == true)
     }
 
+    /// A bare repository under another name is its own root, whether its
+    /// worktrees are its siblings or live elsewhere, and from the worktree or
+    /// the repository itself.
+    @Test(arguments: [("proj/repo.git", "proj/main"), ("repos/C.git", "elsewhere/main")])
+    func detectFindsABareRepositoryUnderAnyName(repository: String, worktree: String) throws {
+        let tmp = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: tmp) }
+        let source = try makeScratchRepository(in: tmp, name: "source")
+        let bare = "\(tmp)/\(repository)"
+        try FileManager.default.createDirectory(
+            atPath: (bare as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+        )
+        try runGit(["clone", "-q", "--bare", source, bare], in: tmp)
+        try runGit(["worktree", "add", "-q", "\(tmp)/\(worktree)", "main"], in: bare)
+
+        for directory in ["\(tmp)/\(worktree)", bare] {
+            let ctx = try detect(from: directory)
+            #expect(ctx.layout == .bare)
+            #expect(ctx.root == bare)
+            #expect(ctx.repoDir == bare)
+            #expect(ctx.mainName == "")
+            #expect(ctx.newWorktreesDirectory == (bare as NSString).deletingLastPathComponent)
+            #expect(ctx.listWorktreeNames() == ["main"])
+            #expect(ctx.protected.isEmpty)
+        }
+    }
+
     /// A submodule's common dir is `<super>/.git/modules/<name>`, whose
     /// parent is no checkout.
     @Test func detectInASubmoduleFindsItsCheckout() throws {

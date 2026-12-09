@@ -68,12 +68,23 @@ struct WTDiscoveryTests {
         #expect(ctx.listWorktreeNames() == ["repo", "det"])
     }
 
-    /// The bare layout registers `.bare` as a worktree, but it holds no
-    /// checkout.
-    @Test func theBareRepositoryIsExcluded() {
-        let ctx = context([("/repo/.bare", "main"), ("/repo/a", "ryanm/a")], layout: .bare, mainName: "")
+    /// git registers a bare repository as a worktree, but it holds no
+    /// checkout, whatever its folder is called.
+    @Test(arguments: ["/repo/.bare", "/repo/repo.git"])
+    func theBareRepositoryIsExcluded(bare: String) {
+        let ctx = context([(bare, nil), ("/repo/a", "ryanm/a")], layout: .bare, mainName: "")
+        let git = ctx.git as? FakeWorktreeGit
+        git?.entries[0].isBare = true
         #expect(ctx.listWorktreeNames() == ["a"])
-        #expect(!ctx.worktreeExists(".bare"))
+        #expect(!ctx.worktreeExists((bare as NSString).lastPathComponent))
+    }
+
+    @Test func theBareMarkerIsParsed() {
+        let text = "worktree /repo/repo.git\nbare\n\n" + porcelain([("/repo/a", nil)])
+        #expect(WorktreePorcelain.entries(from: text) == [
+            WorktreeEntry(path: "/repo/repo.git", branch: nil, isBare: true),
+            WorktreeEntry(path: "/repo/a", branch: nil),
+        ])
     }
 
     /// The hidden-name filter applies to linked worktrees only: a repository

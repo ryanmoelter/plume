@@ -66,7 +66,7 @@ nonisolated enum ImportValidator {
         }
         return ImportWorkspacePlan(
             kind: isWorktree ? .worktree : .directory,
-            repoPath: ProjectRoot.repositoryDirectory(forRoot: facts.projectRoot),
+            repoPath: facts.repositoryDirectory,
             branchName: resolvedBranch,
             isValidated: true
         )

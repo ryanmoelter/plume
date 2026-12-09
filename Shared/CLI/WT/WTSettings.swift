@@ -37,14 +37,12 @@ nonisolated enum WTSettings {
         return originHead.hasPrefix("origin/") ? String(originHead.dropFirst("origin/".count)) : originHead
     }
 
-    /// The configured names plus `.bare` in the bare layout, or the main
-    /// worktree's name in the standard one.
+    /// The configured names plus the main worktree's name in the standard
+    /// layout. A bare repository needs no name here: the registry never
+    /// lists it as a worktree.
     static func protectedWorktrees(configured: [String]?, layout: WorktreeLayout, mainName: String) -> [String] {
         var protected = configured ?? []
-        switch layout {
-        case .bare: protected.append(".bare")
-        case .standard: if !mainName.isEmpty { protected.append(mainName) }
-        }
+        if layout == .standard, !mainName.isEmpty { protected.append(mainName) }
         return protected
     }
 
