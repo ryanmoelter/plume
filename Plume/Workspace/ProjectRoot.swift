@@ -2,7 +2,8 @@ import Foundation
 
 /// The key Settings ▸ Projects stores a repository's settings under: the one
 /// `plume wt` looks up, through the same `WorktreeContext.locate`. That is
-/// the main worktree, or the folder holding `.bare`, from any checkout.
+/// the main worktree, the folder holding `.bare`, or another bare repository
+/// itself, from any checkout (`BareRepository`).
 ///
 /// Not `CheckoutFacts.projectRoot`, whose standardizing strips `/private`
 /// from paths git reports with it.
@@ -13,23 +14,23 @@ nonisolated enum ProjectRoot {
         try? WorktreeContext.locate(git: ProcessWorktreeGit(workingDirectory: path)).root
     }
 
-    /// Where git runs repository-wide commands for `root`: its `.bare` in the
-    /// bare layout, where the root itself is no repository, else `root`.
-    /// This is what a tab records as its `repoPath`.
+    /// Where git runs repository-wide commands for `root`: the bare
+    /// repository when `root` is a container for one, else `root` itself,
+    /// which a bare repository keyed by its own folder also is. This is what
+    /// a tab records as its `repoPath`.
     static func repositoryDirectory(forRoot root: String) -> String {
-        let bare = (root as NSString).appendingPathComponent(".bare")
-        return FileManager.default.fileExists(atPath: bare) ? bare : root
+        BareRepository.repository(inContainer: root) ?? root
     }
 
     /// The inverse of `repositoryDirectory(forRoot:)`, with no git call.
     static func root(forRepositoryDirectory repository: String) -> String {
-        isBareLayoutRepository(repository) ? (repository as NSString).deletingLastPathComponent : repository
+        isBareLayoutRepository(repository) ? BareRepository.projectRoot(of: repository) : repository
     }
 
-    /// Whether `repository` is the bare layout's `.bare`, whose worktrees
-    /// belong beside it in the project folder, never inside it.
+    /// Whether `repository` is bare, so its worktrees belong beside it,
+    /// never inside it.
     static func isBareLayoutRepository(_ repository: String) -> Bool {
-        (repository as NSString).lastPathComponent == ".bare"
+        BareRepository.isBareLayout(repository)
     }
 }
 

@@ -4,6 +4,8 @@ import Foundation
 nonisolated struct WorktreeEntry: Equatable, Sendable {
     var path: String
     var branch: String?
+    /// A bare repository's own record, which has no files to work in.
+    var isBare = false
 }
 
 /// A worktree with a branch checked out, for callers that act on the branch.
@@ -14,7 +16,7 @@ nonisolated struct WorktreeRecord: Equatable, Sendable {
 
 /// Parses `git worktree list --porcelain`: blank-line-separated records of
 /// `worktree <path>`, `HEAD <sha>`, then `branch refs/heads/<name>` or
-/// `detached`.
+/// `detached`. A bare repository's own record carries `bare` instead.
 nonisolated enum WorktreePorcelain {
     /// Every worktree, main first, detached ones included. A record is
     /// flushed when the next `worktree` line starts rather than on its
@@ -29,6 +31,8 @@ nonisolated enum WorktreePorcelain {
                 current = WorktreeEntry(path: String(line.dropFirst("worktree ".count)), branch: nil)
             } else if line.hasPrefix("branch refs/heads/") {
                 current?.branch = String(line.dropFirst("branch refs/heads/".count))
+            } else if line == "bare" {
+                current?.isBare = true
             }
         }
         if let current { entries.append(current) }
@@ -49,7 +53,7 @@ nonisolated enum WorktreePorcelain {
 /// terminal, so those failures carry no message.
 nonisolated protocol WorktreeGit: AnyObject {
     /// The `git -C` anchor for repository-wide calls, set once the layout is
-    /// known: the main worktree, or the `.bare` directory.
+    /// known: the main worktree, or the bare repository.
     var repoDir: String? { get set }
 
     // Bootstrap, from the working directory.

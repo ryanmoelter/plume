@@ -177,12 +177,19 @@ private nonisolated final class PipeDrain: @unchecked Sendable {
 /// showing those names says nothing about which project the task is in.
 nonisolated struct CheckoutFacts: Sendable, Equatable {
     /// The original clone's working directory — the same value for every
-    /// worktree of a repository.
+    /// worktree of a repository. For a bare repository, `BareRepository`'s
+    /// project root.
     let projectRoot: String
     /// This checkout's own directory.
     let checkoutRoot: String
+    /// Nil unless the repository is bare.
+    var bareRepository: String? = nil
 
     var isWorktree: Bool { projectRoot != checkoutRoot }
+
+    /// Where git runs repository-wide commands: what a tab records as its
+    /// `repoPath`.
+    var repositoryDirectory: String { bareRepository ?? projectRoot }
 
     var projectName: String? {
         let name = URL(fileURLWithPath: projectRoot).lastPathComponent
@@ -193,12 +200,19 @@ nonisolated struct CheckoutFacts: Sendable, Equatable {
     ///
     /// `--git-common-dir` is the original clone's `.git` from inside any
     /// worktree, which is what makes one call answer both questions. A bare
-    /// repository has no toplevel and yields nothing.
+    /// repository has no toplevel and yields nothing, though its worktrees do.
     static func parsing(_ output: String) -> CheckoutFacts? {
         let lines = output.split(separator: "\n").map(String.init)
         guard lines.count >= 2 else { return nil }
         let commonDirectory = URL(fileURLWithPath: lines[0]).standardizedFileURL
         let checkoutRoot = URL(fileURLWithPath: lines[1]).standardizedFileURL
+        if BareRepository.isBareLayout(commonDirectory.path) {
+            return CheckoutFacts(
+                projectRoot: BareRepository.projectRoot(of: commonDirectory.path),
+                checkoutRoot: checkoutRoot.path,
+                bareRepository: commonDirectory.path
+            )
+        }
         return CheckoutFacts(
             projectRoot: commonDirectory.deletingLastPathComponent().path,
             checkoutRoot: checkoutRoot.path
@@ -220,7 +234,8 @@ nonisolated struct GitWorktree: Hashable, Sendable {
     let path: String
     /// nil when the worktree has a detached HEAD.
     let branch: String?
-    /// The repository's own checkout, which `git` always lists first.
+    /// The repository's own checkout, which `git` always lists first. A bare
+    /// repository has none, so none of its worktrees is main.
     let isMain: Bool
 }
 
@@ -229,7 +244,14 @@ nonisolated extension GitRunner {
         guard let output = try? run(["worktree", "list", "--porcelain"], in: repository) else {
             return []
         }
-        return output.components(separatedBy: "\n\n").enumerated().compactMap { index, record in
+        return parseWorktreeList(output)
+    }
+
+    /// Parses `git worktree list --porcelain`. The first record is main
+    /// unless it is bare; a bare record has no files to work in, so it is
+    /// dropped.
+    static func parseWorktreeList(_ output: String) -> [GitWorktree] {
+        output.components(separatedBy: "\n\n").enumerated().compactMap { index, record in
             var path: String?
             var branch: String?
             var isBare = false
@@ -242,7 +264,6 @@ nonisolated extension GitRunner {
                     isBare = true
                 }
             }
-            // A bare repository lists itself first, but has no files to work in.
             guard let path, !isBare else { return nil }
             return GitWorktree(path: path, branch: branch, isMain: index == 0)
         }

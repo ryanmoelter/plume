@@ -54,8 +54,8 @@ struct WTDerivedSettingsTests {
         #expect(WTSettings.protectedWorktrees(configured: nil, layout: .standard, mainName: "repo") == ["repo"])
     }
 
-    @Test func theBareRepositoryIsAlwaysProtected() {
-        #expect(WTSettings.protectedWorktrees(configured: ["keep"], layout: .bare, mainName: "") == ["keep", ".bare"])
+    @Test func theBareLayoutProtectsOnlyWhatIsConfigured() {
+        #expect(WTSettings.protectedWorktrees(configured: ["keep"], layout: .bare, mainName: "") == ["keep"])
     }
 
     @Test func colorNeedsATerminalAndNoNOCOLOR() {
