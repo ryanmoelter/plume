@@ -25,7 +25,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     /// surface and re-resolve only this often, or when a descriptor reports a surface change.
     private static let sourceMaxAge: TimeInterval = 1
     private static let otherDisplayRecheckInterval: TimeInterval = 0.1
-    private static let rewireInterval: DispatchTimeInterval = .seconds(1)
+    private static let checkInterval: DispatchTimeInterval = .seconds(1)
 
     private struct Source {
         let descriptor: NSObject
@@ -43,6 +43,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     private var callbackIDs: [ObjectIdentifier: NSUUID] = [:]
     private var source: Source?
     private var onFrame: (@Sendable (SimulatorFrame) -> Void)?
+    private var onEnded: (@Sendable (any Error) -> Void)?
     private var deliveredFrame = false
 
     init(device: SimulatorDevice) {
@@ -53,7 +54,12 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     deinit { stopOnQueue() }
 
     /// Delivers the current screen at once, then each frame the guest renders, on a private queue.
-    func start(onFrame: @escaping @Sendable (SimulatorFrame) -> Void) throws {
+    /// The display sends nothing once the simulator leaves Booted, so `onEnded` reports that, and
+    /// no frame is delivered after it.
+    func start(
+        onFrame: @escaping @Sendable (SimulatorFrame) -> Void,
+        onEnded: @escaping @Sendable (any Error) -> Void = { _ in }
+    ) throws {
         try onQueue {
             guard device.isBooted else {
                 throw SimulatorNativeError("\(device.name) isn't booted (state: \(device.stateString))")
@@ -64,9 +70,10 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             stopOnQueue()
             self.io = io
             self.onFrame = onFrame
+            self.onEnded = onEnded
             nativeSizes = device.nativeScreenSizes
             try wireUp()
-            scheduleRewireUntilFirstFrame()
+            scheduleCheck()
         }
     }
 
@@ -74,7 +81,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     func frames() -> AsyncThrowingStream<SimulatorFrame, Error> {
         let (stream, continuation) = AsyncThrowingStream<SimulatorFrame, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
         do {
-            try start { continuation.yield($0) }
+            try start(onFrame: { continuation.yield($0) }, onEnded: { continuation.finish(throwing: $0) })
         } catch {
             continuation.finish(throwing: error)
             return stream
@@ -108,6 +115,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         source = nil
         io = nil
         onFrame = nil
+        onEnded = nil
         deliveredFrame = false
     }
 
@@ -222,13 +230,20 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
         onFrame(SimulatorFrame(surface: surface, pixelSize: CGSize(width: width, height: height), seed: IOSurfaceGetSeed(surface)))
     }
 
-    /// Right after a boot the descriptors can exist before their surfaces do, and callbacks
-    /// registered on them never fire, so wiring is retried until a frame arrives.
-    private func scheduleRewireUntilFirstFrame() {
-        queue.asyncAfter(deadline: .now() + Self.rewireInterval) { [weak self] in
-            guard let self, onFrame != nil, !deliveredFrame else { return }
-            try? wireUp()
-            scheduleRewireUntilFirstFrame()
+    /// Ends the display once the simulator leaves Booted. Right after a boot the descriptors can
+    /// exist before their surfaces do, and callbacks registered on them never fire, so until a
+    /// frame arrives this also rewires.
+    private func scheduleCheck() {
+        queue.asyncAfter(deadline: .now() + Self.checkInterval) { [weak self] in
+            guard let self, onFrame != nil else { return }
+            guard device.isBooted else {
+                let onEnded = onEnded
+                stopOnQueue()
+                onEnded?(SimulatorNativeError("\(device.name) is no longer booted (\(device.stateString))."))
+                return
+            }
+            if !deliveredFrame { try? wireUp() }
+            scheduleCheck()
         }
     }
 }

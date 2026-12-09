@@ -84,15 +84,18 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
 
     private let device: SimulatorDevice
     private let functions: Functions
+    private let onDeviceGone: @Sendable () -> Void
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-hid", qos: .userInteractive)
     private var client: NSObject?
     private var completion: AnyObject?
     private var needsReconnect = false
     private var closed = false
 
-    /// Fails when the device isn't booted or this Xcode lacks the Indigo entry points.
-    init(device: SimulatorDevice) throws {
+    /// Fails when the device isn't booted or this Xcode lacks the Indigo entry points. A send that
+    /// finds the device no longer booted calls `onDeviceGone`, on a private queue.
+    init(device: SimulatorDevice, onDeviceGone: @escaping @Sendable () -> Void = {}) throws {
         self.device = device
+        self.onDeviceGone = onDeviceGone
         functions = try Functions()
         client = try Self.makeClient(for: device)
     }
@@ -225,6 +228,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         if needsReconnect || client == nil {
             client = try? Self.makeClient(for: device)
             needsReconnect = client == nil
+            if client == nil, !device.isBooted { onDeviceGone() }
         }
         return client
     }
@@ -233,7 +237,9 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         if let completion { return completion }
         // Not awaited: waiting would add the guest's round trip to every send.
         let block: @convention(block) (NSError?) -> Void = { [weak self] error in
-            if error != nil { self?.needsReconnect = true }
+            guard let self, error != nil else { return }
+            needsReconnect = true
+            if !device.isBooted { onDeviceGone() }
         }
         completion = block as AnyObject
         return block as AnyObject
