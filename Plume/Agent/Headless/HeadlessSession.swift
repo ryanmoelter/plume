@@ -651,6 +651,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// merged, for a process that could not take the line.
     @discardableResult
     private func startTurn(carrying messages: [QueuedMessage], requeueAtFront: Bool = true) -> Bool {
+        // The previous turn's reply may still be unread, and `beginTurn` forgets it.
+        let liveMessageID = streamingMessageID
         beginTurn()
         let turn = outgoing(messages)
         // The CLI writes the prompt row under this uuid, which is how a fork learns it.
@@ -664,7 +666,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if !turn.wire.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") {
             forkCutPoint.promptSent(uuid)
         }
-        recordSent(turn, uuid: uuid)
+        recordSent(turn, uuid: uuid, liveMessageID: liveMessageID)
         turnHostMessages += HostMessageTally(turn.hosts)
         onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
@@ -762,11 +764,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Only a turn carrying what the user wrote gets a row: a host message
     /// alone renders as an event, which a prose row would only stand in for
     /// badly.
-    private func recordSent(_ turn: OutgoingTurn, uuid: String) {
+    private func recordSent(_ turn: OutgoingTurn, uuid: String, liveMessageID: String?) {
         guard turn.userBlocks != nil else { return }
         guard let sent = OptimisticSentMessage.recording(
             turn.display, tabID: tabID, transcript: transcriptMessages, transcriptID: uuid,
-            liveMessageID: streamingMessageID
+            liveMessageID: liveMessageID
         ) else { return }
         sentMessages.append(sent)
     }
@@ -1365,7 +1367,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             // `sendNow` wrote is in front of the model from here, and its
             // chip becomes a row until the transcript writes the line.
             if !deliveringMessages.isEmpty {
-                for message in deliveringMessages { recordSent(message.turn, uuid: message.id) }
+                for message in deliveringMessages {
+                    recordSent(message.turn, uuid: message.id, liveMessageID: streamingMessageID)
+                }
                 deliveringMessages = []
             }
             if !isWorking || heldResult != nil { beginUnpromptedTurn() }

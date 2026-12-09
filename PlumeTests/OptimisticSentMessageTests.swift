@@ -594,6 +594,20 @@ struct HeadlessSentMessageTests {
         #expect(session.sentMessages.map(\.text) == ["later"])
     }
 
+    /// The queued message starts its turn the moment the last one ends,
+    /// before the transcript has read that turn's reply.
+    @Test func aQueuedFollowUpWaitsOnTheReplyStillUnread() throws {
+        let (session, _) = makeSession()
+        try handle(#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"reply"}}}"#, in: session)
+        try handle(Self.mainAssistant, in: session)
+        session.submit(blocks: [.text("later")])
+
+        try handle(Self.result, in: session)
+
+        #expect(session.sentMessages.map(\.text) == ["later"])
+        #expect(session.sentMessages.first?.liveAnchorID == "reply")
+    }
+
     @Test func aRestartedSessionInheritsNoSentMessages() {
         let (previous, _) = makeSession()
         previous.submit(blocks: [.text("hello")])
