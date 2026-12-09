@@ -105,7 +105,7 @@ nonisolated struct FakeGitHubScenarioTests {
         let names = Set(FakeGitHubScenario.all.map(\.name))
         #expect(names.isSuperset(of: [
             "rich", "minimal", "checks-failing", "conflicts", "merged", "closed", "draft",
-            "large", "no-clone", "loading", "error", "read-only", "reviewed",
+            "large", "no-clone", "loading", "error", "read-only", "reviewed", "media",
         ]))
         #expect(names.count == FakeGitHubScenario.all.count)
     }
