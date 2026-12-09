@@ -4,9 +4,9 @@ How Plume's release notes read. It comes from comparing agent drafts with the no
 
 ## Shape
 
-- One `### New` list. There is no `### Fixes` section.
-- The last bullet in `### New` is `Misc fixes`. It collects small fixes and polish as sub-bullets. It can carry a short qualifier, like `Misc fixes (Codex mostly)`.
-- End with `### Recently`: the five headline items from the last few releases, each one line, newest first. A patch release that follows several patches can add a recap section, like `### 0.16.x recap`.
+- One bullet list right under the version heading, with no `###` subsections such as New or Fixes.
+- The last bullet is `Misc fixes`. It collects small fixes and polish as sub-bullets. It can carry a short qualifier, like `Misc fixes (Codex mostly)`.
+- No `### Recently` list and no recap section. The update window shows every section the install skipped, so each section covers only its own release.
 - Nest up to three levels when a group needs it.
 
 ## Order and grouping

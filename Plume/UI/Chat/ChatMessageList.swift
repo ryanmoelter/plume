@@ -77,6 +77,12 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @State private var pendingStreamRebuild: Task<Void, Never>?
     private static var streamRebuildInterval: Duration { .milliseconds(100) }
 
+    /// Bumped by deferred work to rebuild through `onChange`, which runs with
+    /// the current `messages` and `status`. A closure calling `rebuildPieces`
+    /// itself rebuilds from the copy of this view it captured, so a turn that
+    /// ended in the meantime would come back as still working.
+    @State private var rebuildRequest = 0
+
     /// The pieces that grow into place. Only replaced when a rebuild actually
     /// brings some, so a piece has time to mount and read it — an id left
     /// here after the row has measured itself does nothing.
@@ -198,6 +204,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         .onChange(of: messages, initial: true) { rebuildPieces() }
         .onChange(of: status) { rebuildPieces() }
         .onChange(of: pendingToolUseIDs) { rebuildPieces() }
+        .onChange(of: rebuildRequest) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
         .onChange(of: dimensions.contentWidth) { rebuildPieces() }
         .onChange(of: referenceRevision) { rebuildPieces() }
@@ -254,7 +261,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             try? await Task.sleep(for: Self.streamRebuildInterval)
             pendingStreamRebuild = nil
             guard !Task.isCancelled else { return }
-            rebuildPieces()
+            rebuildRequest += 1
         }
     }
 
@@ -337,7 +344,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         shownPieces = shown
         thresholds.merge(heldTurnTargets) { min($0, $1) }
         revealModel?.watch(thresholds) {
-            if heldTurnTargets.isEmpty { showRevealedPieces() } else { rebuildPieces() }
+            if heldTurnTargets.isEmpty { showRevealedPieces() } else { rebuildRequest += 1 }
         }
     }
 
