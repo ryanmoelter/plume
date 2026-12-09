@@ -248,7 +248,10 @@ nonisolated enum MarkdownBlock: Equatable {
         startingAt index: Int,
         in lines: [String]
     ) -> (block: MarkdownBlock, end: Int, remainder: String?)? {
-        guard let opening = MarkdownHTML.detailsOpening(lines[index].trimmingCharacters(in: .whitespaces)) else {
+        // Only leading whitespace goes, so everything after the tag is an
+        // exact suffix of the source line and the closing line's kept
+        // prefix measures true.
+        guard let opening = MarkdownHTML.detailsOpening(String(lines[index].drop { $0 == " " || $0 == "\t" })) else {
             return nil
         }
         var summary: String?
