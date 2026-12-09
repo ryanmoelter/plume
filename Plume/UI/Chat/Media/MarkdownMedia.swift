@@ -379,8 +379,15 @@ nonisolated enum MarkdownHTML {
     static func dimension(_ value: String?) -> CGFloat? {
         guard var value = value?.trimmingCharacters(in: .whitespaces), !value.hasSuffix("%") else { return nil }
         if value.lowercased().hasSuffix("px") { value = String(value.dropLast(2)) }
-        guard let number = Double(value), number > 0 else { return nil }
-        return CGFloat(number)
+        return Double(value).flatMap { validDimension(CGFloat($0)) }
+    }
+
+    /// The largest size attribute Plume honors. Anything larger, and any
+    /// value that isn't a finite positive number, reads as absent.
+    static let maxDimension: CGFloat = 8192
+
+    static func validDimension(_ value: CGFloat) -> CGFloat? {
+        value.isFinite && (1...maxDimension).contains(value) ? value : nil
     }
 
     /// The text between two media, or at either end of the paragraph, as

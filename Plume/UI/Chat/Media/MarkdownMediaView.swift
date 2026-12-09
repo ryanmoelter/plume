@@ -401,7 +401,7 @@ struct FittedMediaLayout: Layout {
     }
 
     func fitted(to available: CGFloat?) -> CGSize {
-        guard size.width > 0, size.height > 0 else { return .zero }
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return .zero }
         guard let available, available.isFinite, available < size.width else { return size }
         let width = max(available, 0)
         return CGSize(width: width, height: size.height * width / size.width)

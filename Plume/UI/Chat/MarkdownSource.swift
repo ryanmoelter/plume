@@ -43,7 +43,7 @@ enum MarkdownSource {
         case let .media(items):
             items.map(markdown(of:)).joined(separator: "\n")
         case let .details(summary, blocks, isOpen):
-            ([isOpen ? "<details open>" : "<details>", "<summary>\(summary)</summary>", ""]
+            ([isOpen ? "<details open>" : "<details>", "<summary>\(escapeHTML(summary))</summary>", ""]
                 + [blocks.map(markdown(of:)).joined(separator: "\n\n"), "</details>"])
                 .joined(separator: "\n")
         }
@@ -57,13 +57,13 @@ enum MarkdownSource {
         case .unknown:
             return media.source
         case .video:
-            if media.width == nil, media.height == nil, media.link == nil, rereadsAsVideo(media.source) {
+            if size(of: media.width) == nil, size(of: media.height) == nil, media.link == nil, rereadsAsVideo(media.source) {
                 return media.source
             }
             let tag = "<video\(attributes([("src", media.source), ("title", media.alt.isEmpty ? nil : media.alt)], size: media))></video>"
             return linked(tag, to: media.link, html: true)
         case .image:
-            guard media.width != nil || media.height != nil else {
+            guard size(of: media.width) != nil || size(of: media.height) != nil else {
                 return linked("![\(media.alt)](\(media.source))", to: media.link, html: false)
             }
             let tag = "<img\(attributes([("alt", media.alt), ("src", media.source)], size: media)) />"
@@ -76,8 +76,14 @@ enum MarkdownSource {
     }
 
     private static func attributes(_ pairs: [(String, String?)], size media: MarkdownMedia) -> String {
-        let all = pairs + [("width", media.width.map { "\(Int($0))" }), ("height", media.height.map { "\(Int($0))" })]
+        let all = pairs + [("width", size(of: media.width)), ("height", size(of: media.height))]
         return all.compactMap { name, value in value.map { " \(name)=\"\(escapeAttribute($0))\"" } }.joined()
+    }
+
+    /// Total over any value, since a `MarkdownMedia` can be built with one
+    /// the parser would have refused.
+    private static func size(of dimension: CGFloat?) -> String? {
+        dimension.flatMap(MarkdownHTML.validDimension).map { String(Int($0.rounded())) }
     }
 
     private static func linked(_ media: String, to link: String?, html: Bool) -> String {
@@ -86,9 +92,12 @@ enum MarkdownSource {
     }
 
     static func escapeAttribute(_ value: String) -> String {
+        escapeHTML(value).replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    static func escapeHTML(_ value: String) -> String {
         value
             .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
     }

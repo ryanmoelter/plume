@@ -348,6 +348,43 @@ struct MarkdownMediaTests {
 
     // MARK: - Sizes
 
+    @Test(arguments: [
+        ("640", 640), ("640.5", 640.5), ("1", 1), ("8192", 8192), ("8192.1", nil), ("0", nil), ("-5", nil),
+        ("inf", nil), ("nan", nil), ("1e20", nil),
+    ] as [(String, CGFloat?)])
+    func sizeAttributesOutsideTheRangeReadAsAbsent(value: String, expected: CGFloat?) {
+        #expect(MarkdownHTML.dimension(value) == expected)
+        let blocks = MarkdownBlock.parse(#"<img src="https://e.com/a.png" width="\#(value)">"#)
+        #expect(blocks == [.media([Self.image("https://e.com/a.png", width: expected)])])
+    }
+
+    @MainActor
+    @Test func sourceNeverTrapsOnAnInvalidSize() {
+        for value in [CGFloat.infinity, -.infinity, .nan, 1e20, -5, 0] {
+            let media = Self.image("https://e.com/a.png", alt: "A", width: value, height: 300)
+            #expect(MarkdownSource.markdown(of: .media([media])) == #"<img alt="A" src="https://e.com/a.png" height="300" />"#)
+            let bare = Self.image("https://e.com/a.png", alt: "A", width: value)
+            #expect(MarkdownSource.markdown(of: .media([bare])) == "![A](https://e.com/a.png)")
+        }
+        let fractional = Self.image("https://e.com/a.png", alt: "A", width: 640.5)
+        #expect(MarkdownSource.markdown(of: .media([fractional])) == #"<img alt="A" src="https://e.com/a.png" width="641" />"#)
+    }
+
+    @Test func fittedLayoutOfAnInfiniteSizeIsEmpty() {
+        #expect(FittedMediaLayout(size: CGSize(width: CGFloat.infinity, height: 100)).fitted(to: 400) == .zero)
+        #expect(FittedMediaLayout(size: CGSize(width: 100, height: CGFloat.nan)).fitted(to: 400) == .zero)
+    }
+
+    @MainActor
+    @Test func anEscapedSummaryRoundTripsAsText() {
+        let blocks = MarkdownBlock.parse("<details>\n<summary>Fix &lt;details&gt; &amp; more</summary>\n\nBody\n</details>")
+        let details = MarkdownBlock.details(summary: "Fix <details> & more", blocks: [.paragraph("Body")], isOpen: false)
+        #expect(blocks == [details])
+        let written = MarkdownSource.markdown(of: details)
+        #expect(written.contains("<summary>Fix &lt;details&gt; &amp; more</summary>"))
+        #expect(MarkdownBlock.parse(written) == [details])
+    }
+
     @Test func displaySizeHonorsAttributes() {
         let both = MarkdownMedia(source: "x", width: 200, height: 100, kind: .image)
         #expect(both.displaySize(natural: CGSize(width: 1000, height: 1000)) == CGSize(width: 200, height: 100))
