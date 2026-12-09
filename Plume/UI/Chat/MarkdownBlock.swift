@@ -135,13 +135,18 @@ nonisolated enum MarkdownBlock: Equatable {
             }
 
             if let details = details(startingAt: index, in: lines) {
-                append(details.block, from: index, to: details.end)
                 // Text after `</details>` on its closing line starts the next
-                // block rather than vanishing.
+                // block rather than vanishing, and so is no part of this
+                // block's source.
                 if let remainder = details.remainder {
+                    let closing = lines[details.end - 1] as NSString
+                    let kept = closing.substring(to: closing.length - (remainder as NSString).length)
+                    let source = (lines[index..<(details.end - 1)] + [kept]).joined(separator: "\n")
+                    blocks.append(Parsed(block: details.block, source: source))
                     lines[details.end - 1] = remainder
                     index = details.end - 1
                 } else {
+                    append(details.block, from: index, to: details.end)
                     index = details.end
                 }
                 continue
