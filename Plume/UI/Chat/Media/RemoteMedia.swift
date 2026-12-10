@@ -573,11 +573,24 @@ nonisolated final class MediaDownloader: NSObject, URLSessionDataDelegate, @unch
         }
     }
 
+    /// Where one download stands, read and written only under `lock`, so a
+    /// cancel knows whether a transfer will answer the continuation for it.
+    nonisolated private final class Progress: @unchecked Sendable {
+        enum Phase {
+            case waiting
+            case cancelledBeforeStart
+            case started
+        }
+
+        var phase = Phase.waiting
+    }
+
     private let lock = NSLock()
+    /// Only transfers that have started and not yet completed.
     private var transfers: [Int: Transfer] = [:]
-    /// Tasks cancelled before their transfer registered.
-    private var cancelledEarly: Set<Int> = []
     private var session: URLSession!
+
+    var liveTransfers: Int { lock.withLock { transfers.count } }
 
     init(configuration: URLSessionConfiguration = .ephemeral) {
         super.init()
@@ -593,16 +606,18 @@ nonisolated final class MediaDownloader: NSObject, URLSessionDataDelegate, @unch
         else { throw RemoteMediaError(message: "could not create a download file") }
         let task = session.dataTask(with: request)
         let id = task.taskIdentifier
+        let progress = Progress()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                // A cancel before registration finds no transfer to finish,
-                // so the continuation is answered here.
-                let registered = lock.withLock {
-                    if cancelledEarly.remove(id) != nil { return false }
+                // A cancel before the start finds no transfer to finish, so
+                // the continuation is answered here.
+                let started = lock.withLock {
+                    guard progress.phase == .waiting else { return false }
+                    progress.phase = .started
                     transfers[id] = Transfer(file: file, handle: handle, caps: caps, continuation: continuation)
                     return true
                 }
-                guard registered else {
+                guard started else {
                     try? handle.close()
                     try? FileManager.default.removeItem(at: file)
                     continuation.resume(throwing: CancellationError())
@@ -612,7 +627,7 @@ nonisolated final class MediaDownloader: NSObject, URLSessionDataDelegate, @unch
             }
         } onCancel: {
             lock.withLock {
-                if transfers[id] == nil { cancelledEarly.insert(id) }
+                if progress.phase == .waiting { progress.phase = .cancelledBeforeStart }
             }
             task.cancel()
         }
@@ -787,9 +802,19 @@ enum RemoteMediaStore {
     private static func recordUse(_ file: URL, now: Date) {
         guard file.path.hasPrefix(cacheDirectoryPath) else { return }
         if let touched = liveFiles[file.path], now.timeIntervalSince(touched) < touchInterval { return }
-        if liveFiles.count >= 4096 { liveFiles.removeAll(keepingCapacity: true) }
-        liveFiles[file.path] = now
+        record(file.path, at: now, in: &liveFiles)
         Task.detached(priority: .background) { RemoteMediaDiskCache.touch(file) }
+    }
+
+    nonisolated static let maxLiveFiles = 4096
+
+    /// Records a use of `path`, making room by forgetting the entry used
+    /// longest ago.
+    nonisolated static func record(_ path: String, at now: Date, in live: inout [String: Date], limit: Int = maxLiveFiles) {
+        if live[path] == nil, live.count >= limit, let oldest = live.min(by: { $0.value < $1.value })?.key {
+            live[oldest] = nil
+        }
+        live[path] = now
     }
 
     /// Loads `media` regardless of `RemoteMediaPolicy`; the caller has

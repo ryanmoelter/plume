@@ -193,6 +193,26 @@ struct RemoteMediaFetcherTests {
         running.cancel()
         await #expect(throws: (any Error).self) { try await running.value }
     }
+
+    @Test func downloadsLeaveNoStateBehindHoweverTheyEnd() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        let downloader = MediaDownloader(configuration: configuration)
+        StubURLProtocol.reset { _ in .ok(Self.png, mimeType: "image/png") }
+        let request = URLRequest(url: Self.attachment)
+
+        let early = Task { try await downloader.download(request, caps: RemoteMediaLimits.Caps()) }
+        early.cancel()
+        await #expect(throws: (any Error).self) { try await early.value }
+
+        for _ in 0..<10 {
+            let finished = Task { try await downloader.download(request, caps: RemoteMediaLimits.Caps()) }
+            let (file, _) = try await finished.value
+            finished.cancel()
+            try? FileManager.default.removeItem(at: file)
+        }
+        #expect(downloader.liveTransfers == 0)
+    }
 }
 
 nonisolated final class StubTokens: GitHubTokenProviding, @unchecked Sendable {

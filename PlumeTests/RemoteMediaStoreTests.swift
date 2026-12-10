@@ -70,6 +70,18 @@ struct RemoteMediaStoreTests {
         }
     }
 
+    @Test func aFullLiveSetForgetsTheLongestUnused() {
+        let start = Date(timeIntervalSince1970: 0)
+        var live: [String: Date] = [:]
+        for (offset, path) in ["b", "a", "c"].enumerated() {
+            RemoteMediaStore.record(path, at: start.addingTimeInterval(Double(offset)), in: &live, limit: 3)
+        }
+        RemoteMediaStore.record("a", at: start.addingTimeInterval(10), in: &live, limit: 3)
+        #expect(live.count == 3)
+        RemoteMediaStore.record("d", at: start.addingTimeInterval(11), in: &live, limit: 3)
+        #expect(Set(live.keys) == ["a", "c", "d"])
+    }
+
     @Test func evictionRequestsWhileAScanRunsCoalesceIntoOneRerun() async throws {
         let scans = ScanCounter()
         let gate = DispatchSemaphore(value: 0)
