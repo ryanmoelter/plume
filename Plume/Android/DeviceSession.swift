@@ -305,12 +305,17 @@ final class DeviceSession {
     static let simulatorBootPolls = 180
     /// How long a tab waits on a simulator shutting down before it gives up, polling once a second.
     static let simulatorShutdownPolls = 60
+    /// How many lists that name other simulators but not this one a tab reads before failing.
+    static let simulatorMissingReads = 3
 
-    /// A shut-down simulator shows Boot rather than an error, since booting it is one click. One
-    /// that is booting, by hand or for another claim, is waited on, and so is one shutting down,
-    /// which simctl can't boot until it is down.
-    private func locateSimulator(_ udid: String) async {
-        var (bootPolls, shutdownPolls) = (0, 0)
+    /// A shut-down simulator shows Boot rather than an error, since booting it is one click, unless
+    /// `bootsIfDown` and the first read finds it down. One that is booting, by hand or for another
+    /// claim, is waited on, and so is one shutting down, which simctl can't boot until it is down.
+    /// A cold CoreSimulatorService lists nothing at all, so an empty list is read again rather than
+    /// taken to mean the simulator is gone.
+    private func locateSimulator(_ udid: String, bootsIfDown: Bool = false) async {
+        var (bootPolls, shutdownPolls, missingReads) = (0, 0, 0)
+        var isFirstRead = true
         while !Task.isCancelled {
             let listing = await simulatorCatalog()
             guard !Task.isCancelled, target == .simulator(udid: udid) else { return }
@@ -323,9 +328,14 @@ final class DeviceSession {
                 return
             case .listed(let developerDirectory, let simulators):
                 guard let simulator = simulators.first(where: { $0.udid == udid }) else {
-                    state = .failed("No available simulator has the UDID \(udid). It may have been deleted, or its runtime removed.")
-                    return
+                    if simulators.isEmpty { bootPolls += 1 } else { missingReads += 1 }
+                    guard bootPolls <= Self.simulatorBootPolls, missingReads < Self.simulatorMissingReads else {
+                        state = .failed("No available simulator has the UDID \(udid). It may have been deleted, or its runtime removed.")
+                        return
+                    }
+                    break
                 }
+                defer { isFirstRead = false }
                 if simulator.form != simulatorForm { simulatorForm = simulator.form }
                 if simulator.isBooted {
                     connect(to: .simulator(udid: udid, developerDirectory: developerDirectory, form: simulator.form))
@@ -345,6 +355,9 @@ final class DeviceSession {
                     }
                     bootPolls += 1
                     if state != .booting { state = .booting }
+                } else if bootsIfDown && isFirstRead {
+                    bootSimulator(udid)
+                    return
                 } else {
                     state = .notRunning
                     return
@@ -354,15 +367,14 @@ final class DeviceSession {
         }
     }
 
-    /// Shows a simulator the picker listed, booting it first when it is down.
+    /// Shows a simulator the picker listed, booting it first when it is down. The picker's list may
+    /// be stale, so the simulator's state is read again before choosing, and a booted simulator is
+    /// never booted, which would lease it.
     func show(_ simulator: Simulator) {
         choose(.simulator(udid: simulator.udid), displayName: simulator.name)
         simulatorForm = simulator.form
-        if simulator.isUp || simulator.isShuttingDown {
-            locate()
-        } else {
-            bootChosenDevice()
-        }
+        state = .locating
+        runWork { [weak self] in await self?.locateSimulator(simulator.udid, bootsIfDown: true) }
     }
 
     private func bootSimulator(_ udid: String) {

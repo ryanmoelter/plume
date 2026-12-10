@@ -361,8 +361,56 @@ struct SimulatorSessionTests {
         #expect(reads.count == 2)
     }
 
+    /// A cold CoreSimulatorService lists no simulators at all for its first reads.
+    @Test func anEmptyListIsReadAgainRatherThanFailing() async {
+        let reads = ReadCounter()
+        let session = DeviceSession(
+            tabID: UUID(),
+            target: .simulator(udid: udid),
+            displayName: "iPhone 17",
+            makeConnection: { _ in FakeConnection() },
+            simulatorCatalog: { [udid] in
+                defer { reads.count += 1 }
+                let listed = reads.count < 2 ? [] : [Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")]
+                return .listed(developerDirectory: "/Xcode", simulators: listed)
+            },
+            simulatorBootSleep: { _ in await Task.yield() }
+        )
+        session.start()
+        await waitUntil { session.state == .connected }
+        #expect(session.state == .connected)
+        #expect(reads.count == 3)
+    }
+
+    @Test func showingASimulatorTheStaleListCalledShutDownConnectsToIt() async {
+        let reads = ReadCounter()
+        let session = session(states: ["Booted"], reads: reads)
+        session.show(Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Shutdown"))
+        await waitUntil { session.state == .connected }
+        #expect(session.state == .connected)
+        #expect(reads.count == 1)
+    }
+
+    /// The test host never starts the lease coordinator, so the boot it reaches refuses.
+    @Test func showingASimulatorTheStaleListCalledBootedBootsIt() async {
+        let reads = ReadCounter()
+        let session = session(states: ["Shutdown"], reads: reads)
+        session.show(Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Booted"))
+        await waitUntil { if case .failed = session.state { true } else { false } }
+        #expect(session.state == .failed("Plume's command-line server isn't running, so it can't boot a simulator within the device caps."))
+        #expect(reads.count == 1)
+    }
+
     @Test func aMissingSimulatorOrXcodeFails() async {
-        let missing = session(listing: .listed(developerDirectory: "/Xcode", simulators: []))
+        let other = Simulator(udid: "other", name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        let missing = DeviceSession(
+            tabID: UUID(),
+            target: .simulator(udid: udid),
+            displayName: "iPhone 17",
+            makeConnection: { _ in FakeConnection() },
+            simulatorCatalog: { .listed(developerDirectory: "/Xcode", simulators: [other]) },
+            simulatorBootSleep: { _ in await Task.yield() }
+        )
         missing.start()
         await waitUntil { if case .failed = missing.state { true } else { false } }
         guard case .failed = missing.state else { Issue.record("state \(missing.state)"); return }

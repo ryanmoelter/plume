@@ -539,7 +539,7 @@ final class DeviceLeaseCoordinator {
     /// A forgotten tab gets the shared queue, so its queue isn't recreated after `tabForgotten`
     /// dropped it.
     private func simulatorQueue(for tabID: UUID) -> DispatchQueue {
-        if forgottenTabs.contains(tabID) { return simulatorQueue }
+        if isForgotten(tabID) { return simulatorQueue }
         if let queue = tabSimulatorQueues[tabID] { return queue }
         let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-tab", qos: .utility)
         tabSimulatorQueues[tabID] = queue
