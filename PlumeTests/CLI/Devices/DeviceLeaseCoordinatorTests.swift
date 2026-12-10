@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Plume
 
@@ -479,13 +480,78 @@ struct DeviceLeaseCoordinatorSimulatorTests {
     func coordinator(
         store: DeviceRegistryStore,
         isTabLive: Bool = true,
-        trackers: @escaping @Sendable (DeviceRegistryStore, String) -> [any BootTracker] = { _, _ in [] }
+        trackers: @escaping @Sendable (DeviceRegistryStore, String) -> [any BootTracker] = { _, _ in [] },
+        bootLimits: DeviceLimits? = nil
     ) -> DeviceLeaseCoordinator {
         let pool = SimulatorPool(store: store, environment: env, limits: DeviceLimits(), warn: { _ in }, log: { _ in })
         return DeviceLeaseCoordinator(
             store: store, leases: DeviceLeaseStore(), effects: .init(isTabLive: { _ in isTabLive }), appSocket: me, simulators: pool,
-            simulatorBootTrackers: trackers
+            simulatorBootTrackers: trackers, bootLimits: bootLimits
         )
+    }
+
+    /// Starts a boot of `first` whose simctl boot waits on `gate`, then, once it is waiting, Change
+    /// Device and a boot of `second` from the same tab. Returns both tasks once the second boot is
+    /// queued behind the first.
+    private func overlappingBoots(
+        _ coordinator: DeviceLeaseCoordinator, tab: UUID, first: String, second: String, gate: DispatchSemaphore
+    ) async -> (first: Task<Void, any Error>, second: Task<Void, any Error>) {
+        let firstBootStarted = OSAllocatedUnfairLock(initialState: false)
+        let env = env
+        env.duringBoot = {
+            guard env.booted.count == 1 else { return }
+            firstBootStarted.withLock { $0 = true }
+            gate.wait()
+        }
+        let firstBoot = Task { try await coordinator.bootSimulator(first, tabID: tab) }
+        while !firstBootStarted.withLock({ $0 }) { await Task.yield() }
+        coordinator.abandonSimulatorBoot(tabID: tab)
+        let secondBoot = Task { try await coordinator.bootSimulator(second, tabID: tab) }
+        while !coordinator.isBootingSimulator(tabID: tab) { await Task.yield() }
+        return (firstBoot, secondBoot)
+    }
+
+    @Test func aTabsNextBootWaitsForItsLastToEndItsLease() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store, bootLimits: DeviceLimits(maxSimulators: 1))
+        let tab = UUID()
+        let (first, second) = (env.add(1), env.add(2))
+        let gate = DispatchSemaphore(value: 0)
+        let boots = await overlappingBoots(coordinator, tab: tab, first: first, second: second, gate: gate)
+        let atSecondBoot = OSAllocatedUnfairLock<(firstLeased: Bool, shutDown: [String])?>(initialState: nil)
+        let env = env
+        env.duringBoot = {
+            let seen = ((try? store.loadSimulators().leases[first]) != nil, env.shutDown)
+            atSecondBoot.withLock { $0 = seen }
+        }
+        gate.signal()
+        try await boots.first.value
+        try await boots.second.value
+
+        #expect(atSecondBoot.withLock { $0?.firstLeased } == false)
+        #expect(atSecondBoot.withLock { $0?.shutDown } == [first])
+        #expect(env.booted == [first, second])
+        #expect(try store.loadSimulators().leases.isEmpty)
+        #expect(try store.loadBoots()[.simulator, second]?.shownUntil != nil)
+    }
+
+    @Test func bootingTheSameSimulatorAgainShowsItForTheNewerBoot() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
+        let tab = UUID()
+        let udid = env.add(1)
+        let gate = DispatchSemaphore(value: 0)
+        let boots = await overlappingBoots(coordinator, tab: tab, first: udid, second: udid, gate: gate)
+        gate.signal()
+        try await boots.first.value
+        try await boots.second.value
+
+        #expect(env.booted == [udid])
+        #expect(try store.loadSimulators().leases.isEmpty)
+        let row = try store.loadBoots()[.simulator, udid]
+        #expect(row?.shownUntil != nil)
+        #expect(row?.idleSince == nil)
+        #expect(!coordinator.isBootingSimulator(tabID: tab))
     }
 
     @Test func aTabsBootHandsTheSimulatorToTheShownHoldSoAnAgentCanClaimIt() async throws {
