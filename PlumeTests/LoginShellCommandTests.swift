@@ -125,4 +125,83 @@ struct LoginShellCommandTests {
         let environment = LoginShellCommand.childEnvironment(overrides: ["PATH": "/opt/bin"], helpersDirectory: helpers)
         #expect(environment["PATH"] == "/opt/bin")
     }
+
+    // MARK: - Replaying
+
+    @Test func theReplayingShellIsThePreludeQuotedForSh() {
+        let prelude = LoginShellCommand.replayingPrelude(shell: "/bin/zsh", injectsIntegration: true)
+        #expect(LoginShellCommand.replayingLoginShell(shell: "/bin/zsh") == "/bin/sh -c \(shellQuoted(prelude))")
+    }
+
+    @Test func thePreludePrintsDeletesAndUnsetsTheCopyBeforeExec() throws {
+        let prelude = LoginShellCommand.replayingPrelude(shell: "/bin/zsh", injectsIntegration: true)
+        let cat = try #require(prelude.range(of: #"cat -- "$PLUME_RESTORE_HISTORY""#))
+        let remove = try #require(prelude.range(of: #"rm -f -- "$PLUME_RESTORE_HISTORY""#))
+        let unset = try #require(prelude.range(of: "unset PLUME_RESTORE_HISTORY;"))
+        let exec = try #require(prelude.range(of: "exec "))
+        #expect(cat.lowerBound < remove.lowerBound)
+        #expect(remove.lowerBound < unset.lowerBound)
+        #expect(unset.lowerBound < exec.lowerBound)
+    }
+
+    @Test func zshGetsItsIntegrationDirectory() {
+        let prelude = LoginShellCommand.replayingPrelude(shell: "/opt/homebrew/bin/zsh", injectsIntegration: true)
+        #expect(prelude.contains(#"export ZDOTDIR="$GHOSTTY_RESOURCES_DIR/shell-integration/zsh""#))
+        #expect(prelude.contains(#"export GHOSTTY_ZSH_ZDOTDIR="$ZDOTDIR""#))
+        #expect(prelude.hasSuffix("exec '/opt/homebrew/bin/zsh' -li"))
+    }
+
+    @Test func bashGetsItsIntegrationInPOSIXMode() {
+        let prelude = LoginShellCommand.replayingPrelude(shell: "/opt/homebrew/bin/bash", injectsIntegration: true)
+        #expect(prelude.contains(#"export GHOSTTY_BASH_INJECT=1 ENV="$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash""#))
+        #expect(prelude.contains(#"export GHOSTTY_BASH_ENV="$ENV""#))
+        #expect(prelude.contains("GHOSTTY_BASH_UNEXPORT_HISTFILE=1"))
+        #expect(prelude.contains("exec '/opt/homebrew/bin/bash' --posix -li"))
+    }
+
+    @Test(arguments: [
+        ("/bin/bash", true), ("/opt/homebrew/bin/fish", true), ("/bin/zsh", false), ("/opt/homebrew/bin/bash", false),
+    ])
+    func noIntegrationStartsThePlainLoginShell(shell: String, injects: Bool) {
+        let prelude = LoginShellCommand.replayingPrelude(shell: shell, injectsIntegration: injects)
+        #expect(!prelude.contains("GHOSTTY"))
+        #expect(prelude.hasSuffix("exec \(shellQuoted(shell)) -li"))
+    }
+
+    @Test(arguments: [nil, ""])
+    func theReplayingShellFallsBackToZsh(shell: String?) {
+        #expect(LoginShellCommand.replayingPrelude(shell: shell, injectsIntegration: false).hasSuffix("exec '/bin/zsh' -li"))
+    }
+
+    /// Runs the command, since only a shell can say whether the quoting holds.
+    @Test func aShellPathWithSpacesAndQuotesSurvives() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "a dir's \"shell\" \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let shell = directory.appending(path: "sh")
+        try FileManager.default.createSymbolicLink(at: shell, withDestinationURL: URL(fileURLWithPath: "/bin/sh"))
+        let copy = directory.appending(path: "replay $(touch pwned).txt")
+        try "replayed\n".write(to: copy, atomically: true, encoding: .utf8)
+
+        let process = Process()
+        let output = Pipe()
+        let input = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", LoginShellCommand.replayingLoginShell(shell: shell.path)]
+        process.environment = ["HOME": directory.path, "PATH": "/usr/bin:/bin", LoginShellCommand.restoreHistoryEnvironmentKey: copy.path]
+        process.currentDirectoryURL = directory
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        input.fileHandleForWriting.write(Data("echo PROBE:$0\nexit\n".utf8))
+        try input.fileHandleForWriting.close()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+
+        #expect(text.hasPrefix("replayed\n"))
+        #expect(text.contains("PROBE:\(shell.path)"))
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "pwned").path))
+    }
 }

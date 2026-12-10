@@ -162,6 +162,10 @@ nonisolated enum LoginShellCommand {
         shell: String? = ProcessInfo.processInfo.environment["SHELL"],
         injectsIntegration: Bool = true
     ) -> String {
+        "/bin/sh -c \(shellQuoted(replayingPrelude(shell: shell, injectsIntegration: injectsIntegration)))"
+    }
+
+    static func replayingPrelude(shell: String?, injectsIntegration: Bool) -> String {
         let resolvedShell = shell?.isEmpty == false ? shell! : "/bin/zsh"
         let quotedShell = shellQuoted(resolvedShell)
         let key = restoreHistoryEnvironmentKey
@@ -183,6 +187,6 @@ nonisolated enum LoginShellCommand {
         default:
             script += "exec \(quotedShell) -li"
         }
-        return "/bin/sh -c \(shellQuoted(script))"
+        return script
     }
 }

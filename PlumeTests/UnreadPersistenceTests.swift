@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Plume
 
@@ -421,5 +422,81 @@ struct UnreadPersistenceTests {
         TaskStore.forgetTab(chat)
 
         #expect(chat.unreadMessageID == nil)
+    }
+
+    // MARK: - Terminal marks
+
+    @Test func aTerminalMarkIsStoredAndClearedOnTheTab() {
+        let store = UnreadStore()
+        let terminal = TaskTab(kind: .terminal, orderIndex: 0)
+        let chat = chatTab()
+        let tabs = [terminal.id: terminal, chat.id: chat]
+        persistence(store).install { tabs[$0] }
+
+        store.markUnread([terminal.id, chat.id])
+        #expect(terminal.terminalUnread)
+        #expect(!chat.terminalUnread)
+
+        store.markRead([terminal.id])
+        #expect(!terminal.terminalUnread)
+    }
+
+    @Test func aTerminalMarkComesBackAtLaunchWithNothingToConfirm() {
+        let store = UnreadStore()
+        let terminal = TaskTab(kind: .terminal, orderIndex: 0)
+        terminal.terminalUnread = true
+        let agent = chatTab()
+        agent.terminalUnread = true
+
+        persistence(store).restore([terminal, agent])
+
+        #expect(store.isUnread(tabID: terminal.id))
+        #expect(!store.isUnread(tabID: agent.id))
+        #expect(!agent.terminalUnread)
+    }
+
+    @Test func forgettingATerminalTabKeepsItsStoredMarkForUnarchive() throws {
+        let context = ModelContext(try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        ))
+        let task = TaskStore.createTask(in: context, siblings: [], firstTab: .terminal)
+        let terminal = task.tabs[0]
+        terminal.terminalUnread = true
+        UnreadStore.shared.restoreTerminalMark(tabID: terminal.id)
+        defer { UnreadStore.shared.forget(tabID: terminal.id) }
+
+        TaskStore.archive(task)
+        #expect(!UnreadStore.shared.isUnread(tabID: terminal.id))
+        #expect(terminal.terminalUnread)
+
+        TaskStore.unarchive(task)
+        #expect(UnreadStore.shared.isUnread(tabID: terminal.id))
+    }
+
+    @Test func aTerminalMarkIsSavedWithoutWaitingForAnotherWrite() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "unread-\(UUID().uuidString).store")
+        defer {
+            for suffix in ["", "-shm", "-wal"] {
+                try? FileManager.default.removeItem(at: URL(fileURLWithPath: url.path + suffix))
+            }
+        }
+        let schema = Schema([TaskGroup.self, WorkTask.self, TaskTab.self])
+        let tabID: UUID
+        do {
+            let context = ModelContext(try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)]))
+            let task = TaskStore.createTask(in: context, siblings: [], firstTab: .terminal)
+            let terminal = task.tabs[0]
+            tabID = terminal.id
+            try context.save()
+            let store = UnreadStore()
+            persistence(store).install { $0 == terminal.id ? terminal : nil }
+
+            store.markUnread([terminal.id])
+        }
+
+        let reopened = ModelContext(try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, url: url)]))
+        let tabs = try reopened.fetch(FetchDescriptor<TaskTab>())
+        #expect(tabs.first { $0.id == tabID }?.terminalUnread == true)
     }
 }
