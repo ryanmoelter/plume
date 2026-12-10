@@ -149,13 +149,18 @@ final class TerminalSession {
         state.attachedPlatformView?.foregroundPid
     }
 
-    /// The whole screen, scrollback included, as plain text. Nil before the
+    /// The screen as plain text: scrollback plus the active area, or only the
+    /// alternate screen while a full-screen program shows one. Nil before the
     /// surface has a size.
     func screenText() -> String? {
-        guard let surface = state.surface, let grid = state.surfaceSize, grid.columns > 0 else { return nil }
+        guard let surface = state.surface, let grid = state.surfaceSize, grid.columns > 0, grid.rows > 0 else {
+            return nil
+        }
         let columns = Int(grid.columns)
-        let rows = max(Int(state.scrollbar?.total ?? 0), Int(grid.rows))
-        guard rows > 0 else { return nil }
+        // The published scrollbar trails new output by a main-queue turn. A
+        // range past the grid reads as empty, so overshooting keeps the
+        // newest lines at no cost.
+        let rows = Int(state.scrollbar?.total ?? 0) + max(Int(grid.rows), 1000)
         return surface.readCells(0 ... rows * columns - 1, columns: columns)?.text
     }
 
