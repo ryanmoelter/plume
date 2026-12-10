@@ -412,6 +412,9 @@ extension EnvironmentValues {
     /// mouse-up that SwiftUI's tracking loop would swallow.
     @Entry var markdownTextSelectable = true
 
+    /// True inside the chat transcript, whose selection owns prose there.
+    @Entry var markdownIsInTranscript = false
+
     /// Levels added to every heading, so a document nested under a title of
     /// its own keeps its headings below that title.
     @Entry var markdownHeadingDemotion = 0

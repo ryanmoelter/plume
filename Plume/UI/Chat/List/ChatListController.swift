@@ -1759,6 +1759,7 @@ struct ChatListItemRoot<Content: View>: View {
             .environment(\.chatRepliesSentToParent, environment.repliesSentToParent)
             .environment(\.chatSelectionSpan, environment.selectionSpan)
             .environment(\.markdownSourceTrust, environment.sourceTrust)
+            .environment(\.markdownIsInTranscript, true)
             .chatLinkHandling(directory: environment.linkDirectory)
             .plumeTheme(bodySize: environment.chatFontSize)
             .coordinateSpace(.named(ChatSelectionGeometry.rowSpace))

@@ -191,6 +191,47 @@ struct MarkdownMediaTests {
         #expect(blocks == [.details(summary: "Details", blocks: [.paragraph("Body")], isOpen: false)])
     }
 
+    @Test(arguments: ["<summary></summary>", "<summary> </summary>", #"<summary><img src="https://e.com/a.png"></summary>"#])
+    func anEmptySummaryReadsDetails(_ summary: String) {
+        let blocks = MarkdownBlock.parse("<details>\n\(summary)\nBody\n</details>")
+        #expect(blocks == [.details(summary: "Details", blocks: [.paragraph("Body")], isOpen: false)])
+    }
+
+    @Test func aNestedEmptySummaryReadsDetails() {
+        let blocks = MarkdownBlock.parse("<details><summary>Outer</summary>\n<details><summary></summary>\nInner\n</details>\n</details>")
+        #expect(blocks == [.details(
+            summary: "Outer",
+            blocks: [.details(summary: "Details", blocks: [.paragraph("Inner")], isOpen: false)],
+            isOpen: false
+        )])
+    }
+
+    @MainActor
+    @Test func detailsBodiesAreSelectableOnlyOutsideTheTranscript() {
+        #expect(!MarkdownDetailsView.bodyIsSelectable(inTranscript: true))
+        #expect(MarkdownDetailsView.bodyIsSelectable(inTranscript: false))
+        #expect(!EnvironmentValues().markdownIsInTranscript)
+    }
+
+    @MainActor
+    @Test func aHostedChatRowIsInTheTranscript() {
+        final class Seen { var isInTranscript: Bool? }
+        struct Probe: View {
+            @Environment(\.markdownIsInTranscript) private var isInTranscript
+            let seen: Seen
+            var body: some View {
+                seen.isInTranscript = isInTranscript
+                return Color.clear.frame(width: 10, height: 10)
+            }
+        }
+        let seen = Seen()
+        let root = ChatListItemRoot(state: ChatListItemState(), width: 100, environment: ChatListItemEnvironment(chatFontSize: 13)) { _ in
+            Probe(seen: seen)
+        }
+        _ = NSHostingController(rootView: root).sizeThatFits(in: CGSize(width: 100, height: CGFloat.infinity))
+        #expect(seen.isInTranscript == true)
+    }
+
     @Test func unterminatedDetailsRunsToTheEnd() {
         let blocks = MarkdownBlock.parse("<details>\n<summary>Open</summary>\n\n# Title\n\nText")
         #expect(blocks == [.details(

@@ -9,7 +9,7 @@ import SwiftUI
 /// selectable text.
 struct MarkdownDetailsView: View, ThemedView {
     @Environment(\.theme) var theme
-    @Environment(\.chatSelectionSpan) private var span
+    @Environment(\.markdownIsInTranscript) private var isInTranscript
 
     let summary: String
     let blocks: [MarkdownBlock]
@@ -47,7 +47,7 @@ struct MarkdownDetailsView: View, ThemedView {
         let stack = MarkdownView(blocks: blocks, isAgentVoice: isAgentVoice)
             .environment(\.chatItemIsNested, true)
             .environment(\.chatReveal, nil)
-        if span == nil {
+        if Self.bodyIsSelectable(inTranscript: isInTranscript) {
             stack
         } else {
             stack
@@ -55,6 +55,13 @@ struct MarkdownDetailsView: View, ThemedView {
                 .environment(\.markdownTextSelectable, false)
                 .textSelection(.disabled)
         }
+    }
+
+    /// Decided by where the view is, never by whether the summary joined
+    /// the selection: an empty one doesn't, and its body must still stay
+    /// out of SwiftUI's selection in the transcript.
+    static func bodyIsSelectable(inTranscript: Bool) -> Bool {
+        !inTranscript
     }
 
     private var prose: Typography {

@@ -285,7 +285,7 @@ nonisolated enum MarkdownBlock: Equatable {
             summaryText = lines[summaryStart]
         }
         if let found = self.summary(startingAt: summaryStart, line: summaryText, in: lines) {
-            summary = found.label
+            summary = found.label.isEmpty ? nil : found.label
             firstBodyLine = found.rest
             cursor = found.line
         }
