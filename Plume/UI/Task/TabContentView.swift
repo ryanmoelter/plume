@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import SwiftData
 import SwiftUI
 
 /// Hosts every tab's terminal at once, showing each pane's selected tab.
@@ -372,22 +373,31 @@ private struct TerminalTabHost: View {
                 Color.clear
             }
         }
-        .onAppear {
+        .task {
             guard session == nil else { return }
             // Options are read once at creation, so this places a new tab and
             // never moves a live one.
             // A tab opened to run a command already has its surface.
-            let existing = SurfaceManager.shared.existingSession(for: tab.id)
-            guard TerminalHistoryStore.recordsHistory(kind: tab.kind, hasExistingSession: existing != nil) else {
-                session = existing ?? SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: nil))
+            if let existing = SurfaceManager.shared.existingSession(for: tab.id) {
+                session = existing
                 return
             }
-            let created = SurfaceManager.shared.session(
-                for: tab.id,
-                options: shellOptions(replaying: TerminalHistoryStore.shared.replayCopy(for: tab.id))
-            )
-            created.recordsHistory = true
-            session = created
+            guard TerminalHistoryStore.recordsHistory(kind: tab.kind, hasExistingSession: false) else {
+                session = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: nil))
+                return
+            }
+            let replayCopy = await TerminalHistoryStore.shared.replayCopy(for: tab.id)
+            // The wait lets a closed tab, or another mount of this one, get
+            // here first.
+            if let existing = SurfaceManager.shared.existingSession(for: tab.id) {
+                session = existing
+            } else if !Task.isCancelled, !tab.isDeleted {
+                let created = SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: replayCopy))
+                created.recordsHistory = true
+                session = created
+                return
+            }
+            if let replayCopy { try? FileManager.default.removeItem(at: replayCopy) }
         }
     }
 
