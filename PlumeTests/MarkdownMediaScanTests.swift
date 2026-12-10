@@ -180,6 +180,41 @@ struct MarkdownMediaScanTests {
             == [.media([Self.image("https://e.com/a.png", alt: "a", link: "https://e.com/b)c")])])
     }
 
+    // MARK: - Escapes
+
+    @Test func anEscapedImageStaysProse() {
+        let text = #"\![a](https://e.com/a.png)"#
+        #expect(MarkdownHTML.segments(ofParagraph: text) == nil)
+        #expect(MarkdownBlock.parse(text) == [.paragraph(text)])
+    }
+
+    @Test func anEscapedBackslashLeavesTheImage() {
+        #expect(MarkdownHTML.segments(ofParagraph: #"\\![a](https://e.com/a.png)"#) == [
+            .text(#"\\"#),
+            .media([Self.image("https://e.com/a.png", alt: "a")], source: "![a](https://e.com/a.png)"),
+        ])
+    }
+
+    @Test func anEscapedLinkBracketLeavesTheImageUnlinked() {
+        #expect(MarkdownHTML.segments(ofParagraph: #"\[![a](https://e.com/a.png)](https://e.com/page)"#) == [
+            .text(#"\["#),
+            .media([Self.image("https://e.com/a.png", alt: "a")], source: "![a](https://e.com/a.png)"),
+            .text("](https://e.com/page)"),
+        ])
+    }
+
+    @Test(arguments: [(1, 0), (2, 1), (3, 0), (4, 1)])
+    func backslashesBeforeAnImgTag(_ backslashes: Int, _ count: Int) {
+        #expect(Self.mediaCount(String(repeating: #"\"#, count: backslashes) + "<img src=https://e.com/a.png>") == count)
+    }
+
+    @Test func anEscapedImageBesideARealOne() {
+        #expect(MarkdownHTML.segments(ofParagraph: #"\![a](https://e.com/a.png) ![b](https://e.com/b.png)"#) == [
+            .text(#"\![a](https://e.com/a.png)"#),
+            .media([Self.image("https://e.com/b.png", alt: "b")], source: "![b](https://e.com/b.png)"),
+        ])
+    }
+
     @Test func nestingAtTheLimitStillParses() {
         let depth = MarkdownTextScanner.maxDestinationNesting
         let source = "x" + String(repeating: "(", count: depth) + String(repeating: ")", count: depth)

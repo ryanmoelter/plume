@@ -381,11 +381,11 @@ nonisolated enum MarkdownHTML {
         func candidates(at index: Int, limit: Int) -> [Candidate] {
             var found: [Candidate] = []
             switch text.units[index] {
-            case .exclamation:
+            case .exclamation where !isEscaped(index):
                 found.append(contentsOf: [markdownImage(at: index, limit: limit)].compactMap { $0 })
-            case .openBracket:
+            case .openBracket where !isEscaped(index):
                 found.append(contentsOf: [linkedImage(at: index, limit: limit), bracketedImgTag(at: index, limit: limit)].compactMap { $0 })
-            case .lessThan:
+            case .lessThan where !isEscaped(index):
                 found.append(contentsOf: [linkedImgTag(at: index), imgTag(at: index), video(at: index)].compactMap { $0 })
             default:
                 break
@@ -394,6 +394,14 @@ nonisolated enum MarkdownHTML {
                 found.append((end, MarkdownMedia(source: text.string(index ..< end), kind: kind)))
             }
             return found.filter { $0.end <= limit }
+        }
+
+        /// Whether an odd run of backslashes ends just before `index`. Asked
+        /// only at an opener, which no run reaches past, so it stays linear.
+        private func isEscaped(_ index: Int) -> Bool {
+            var position = index - 1
+            while text[position] == .backslash { position -= 1 }
+            return (index - 1 - position) % 2 == 1
         }
 
         /// `![alt](destination "title")`.
