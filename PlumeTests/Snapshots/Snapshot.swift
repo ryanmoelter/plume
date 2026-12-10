@@ -63,22 +63,27 @@ enum Snapshot {
 
     /// Status and chat colors (`ChatRole`, `ThemeChrome`) read the shared
     /// runtime's theme, which the test host loaded from the developer's
-    /// ghostty config. No test may rely on that config, so replacing it for
-    /// the rest of the run is safe.
-    static func pinRuntimeTheme() {
-        guard GhosttyRuntime.shared.resolvedThemeDefinitions != themeDefinitions else { return }
-        GhosttyRuntime.shared.adopt(themeDefinitions)
+    /// ghostty config. Rendering is synchronous on the main actor, so no
+    /// other test sees the swap.
+    static func withPinnedRuntimeTheme<T>(_ body: () -> T) -> T {
+        let runtime = GhosttyRuntime.shared
+        let previous = runtime.resolvedThemeDefinitions
+        guard previous != themeDefinitions else { return body() }
+        runtime.adopt(themeDefinitions)
+        defer { runtime.adopt(previous) }
+        return body()
     }
 
     /// `width` pins the view to that width; nil lets it take its ideal size.
     static func render(_ view: some View, width: CGFloat?, appearance: SnapshotAppearance) -> CGImage? {
-        pinRuntimeTheme()
         let root = SnapshotRoot(appearance: appearance, width: width, content: view)
         let renderer = ImageRenderer(content: root)
         renderer.scale = scale
         renderer.isOpaque = true
         var image: CGImage?
-        appearance.nsAppearance.performAsCurrentDrawingAppearance { image = renderer.cgImage }
+        withPinnedRuntimeTheme {
+            appearance.nsAppearance.performAsCurrentDrawingAppearance { image = renderer.cgImage }
+        }
         return image
     }
 
@@ -86,7 +91,6 @@ enum Snapshot {
     /// controls backed by them. The view is laid out at `size` with no
     /// window, and drawn into a bitmap at `scale` whatever the screen's.
     static func render(_ view: NSView, size: CGSize, appearance: SnapshotAppearance) -> CGImage? {
-        pinRuntimeTheme()
         view.appearance = appearance.nsAppearance
         view.frame = CGRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()
@@ -101,15 +105,17 @@ enum Snapshot {
             colorSpaceName: .deviceRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        ) else { return nil }
+        ), let bitmap = bitmap.retagging(with: .sRGB) else { return nil }
         bitmap.size = size
-        appearance.nsAppearance.performAsCurrentDrawingAppearance {
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            NSColor(appearance.background).setFill()
-            CGRect(origin: .zero, size: size).fill()
-            NSGraphicsContext.restoreGraphicsState()
-            view.cacheDisplay(in: view.bounds, to: bitmap)
+        withPinnedRuntimeTheme {
+            appearance.nsAppearance.performAsCurrentDrawingAppearance {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+                NSColor(appearance.background).setFill()
+                CGRect(origin: .zero, size: size).fill()
+                NSGraphicsContext.restoreGraphicsState()
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+            }
         }
         return bitmap.cgImage
     }
@@ -119,7 +125,7 @@ enum Snapshot {
     /// collapses under a pinned frame.
     static func hostingView(_ view: some View, width: CGFloat, appearance: SnapshotAppearance) -> (NSView, CGSize) {
         let root = SnapshotRoot(appearance: appearance, width: width, content: view)
-        let size = NSHostingController(rootView: root).sizeThatFits(in: CGSize(width: width, height: 10_000))
+        let size = NSHostingController(rootView: root).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         return (host, CGSize(width: width, height: size.height.rounded(.up)))
@@ -193,7 +199,15 @@ func expectHostedSnapshot(
 ) {
     for appearance in appearances {
         let (host, size) = Snapshot.hostingView(view, width: width, appearance: appearance)
+        guard size.height < 4_000 else {
+            Issue.record("\(name) measures \(size.height) pt tall; give it a fixed or ideal height.", sourceLocation: sourceLocation)
+            continue
+        }
         let image = Snapshot.render(host, size: size, appearance: appearance)
+        if let image, WindowCapture.isUniform(image) {
+            Issue.record("\(name) rendered as one flat color (\(WindowCapture.displayState)). cacheDisplay draws nothing while the session is locked.", sourceLocation: sourceLocation)
+            continue
+        }
         SnapshotComparison.check(image, name: name, appearance: appearance, tolerance: tolerance, filePath: filePath, sourceLocation: sourceLocation)
     }
 }
@@ -258,7 +272,7 @@ enum SnapshotComparison {
         }
         let allowed = Int((Double(actual.width * actual.height) * tolerance.fraction).rounded(.down))
         guard result.differing > allowed else { return }
-        let artifacts = writeArtifacts(suite: suite, fileName: fileName, actual: actual, diff: result.diff)
+        let artifacts = writeArtifacts(suite: suite, fileName: fileName, actual: actual, diff: result.diff())
         Issue.record(
             "\(fileName) differs from its reference in \(result.differing) px (\(allowed) allowed). \(systemNote)Images are in \(artifacts.path).",
             sourceLocation: sourceLocation
@@ -358,27 +372,26 @@ struct RGBAImage {
 
     /// Nil when the sizes differ. The diff paints differing pixels red over
     /// a faded copy of the reference.
-    func compare(to other: RGBAImage, perChannel: Int) -> (differing: Int, diff: RGBAImage)? {
+    func compare(to other: RGBAImage, perChannel: Int) -> (differing: Int, diff: () -> RGBAImage)? {
         guard width == other.width, height == other.height else { return nil }
-        var differing = 0
-        var diff = [UInt8](repeating: 0, count: pixels.count)
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            var differs = false
-            for channel in 0..<4 where abs(Int(pixels[index + channel]) - Int(other.pixels[index + channel])) > perChannel {
-                differs = true
-                break
-            }
-            if differs {
-                differing += 1
-                diff[index] = 255
-                diff[index + 3] = 255
-            } else {
-                for channel in 0..<3 {
-                    diff[index + channel] = UInt8(255 - (255 - Int(pixels[index + channel])) / 4)
-                }
-                diff[index + 3] = 255
-            }
+        func differs(_ index: Int) -> Bool {
+            (0..<4).contains { abs(Int(pixels[index + $0]) - Int(other.pixels[index + $0])) > perChannel }
         }
-        return (differing, RGBAImage(width: width, height: height, pixels: diff))
+        let differing = stride(from: 0, to: pixels.count, by: 4).count(where: differs)
+        let diff = {
+            var diff = [UInt8](repeating: 255, count: pixels.count)
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                if differs(index) {
+                    diff[index + 1] = 0
+                    diff[index + 2] = 0
+                } else {
+                    for channel in 0..<3 {
+                        diff[index + channel] = UInt8(255 - (255 - Int(pixels[index + channel])) / 4)
+                    }
+                }
+            }
+            return RGBAImage(width: width, height: height, pixels: diff)
+        }
+        return (differing, diff)
     }
 }

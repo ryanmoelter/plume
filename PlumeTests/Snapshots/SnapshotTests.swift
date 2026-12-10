@@ -51,8 +51,10 @@ struct SnapshotTests {
 
     @Test func theThemeComesFromTheBundleNotTheSystemAccent() throws {
         _ = try #require(Snapshot.themeDefinitions)
-        let selection = Snapshot.fixedTheme(.light).colors.selection
-        #expect(selection != .accentColor)
+        let accent = SidebarTint.extended(.blueberry, bright: false)
+        let unbundled = Palette(colorScheme: .light, definitions: nil, accent: accent).selection
+        #expect(unbundled == .accentColor, "without definitions the accent falls back to the system's")
+        #expect(Snapshot.fixedTheme(.light).colors.selection != unbundled)
     }
 
     @Test func theHostedPathRendersAtTwiceThePointSize() throws {
