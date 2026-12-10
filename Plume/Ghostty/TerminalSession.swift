@@ -149,6 +149,16 @@ final class TerminalSession {
         state.attachedPlatformView?.foregroundPid
     }
 
+    /// The whole screen, scrollback included, as plain text. Nil before the
+    /// surface has a size.
+    func screenText() -> String? {
+        guard let surface = state.surface, let grid = state.surfaceSize, grid.columns > 0 else { return nil }
+        let columns = Int(grid.columns)
+        let rows = max(Int(state.scrollbar?.total ?? 0), Int(grid.rows))
+        guard rows > 0 else { return nil }
+        return surface.readCells(0 ... rows * columns - 1, columns: columns)?.text
+    }
+
     /// Sends text and then presses Enter, for a composer outside the
     /// terminal.
     ///
