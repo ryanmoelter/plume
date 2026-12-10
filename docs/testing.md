@@ -33,6 +33,55 @@ Some tests depend on the machine that runs them, so a fresh clone fails them for
 - **`RealPlanCorpusTests` needs at least one non-empty `*.md` plan in `~/.claude/plans`.** It skips empty files, but its `#require` fails on a machine with no plans.
 - **`RealTranscriptCorpusTests` parses every Claude Code transcript on the machine**, so its run time and coverage vary with your history.
 
+## Snapshot tests
+
+A snapshot test renders a view to a PNG and compares it with a reference checked in under `PlumeTests/Snapshots/References/`. The helper is `PlumeTests/Snapshots/Snapshot.swift`; `SidebarSnapshotTests` is the example.
+
+```swift
+@MainActor
+struct MyViewSnapshotTests {
+    @Test func compactRow() {
+        expectSnapshot(of: MyView(model: .sample), named: "compactRow", width: 240)
+    }
+}
+```
+
+Each call renders the view in light and dark and compares each with its own reference, named `<TestFile>.<name>.<light|dark>.png`. The synchronized group copies every reference into the test bundle's root, so the test file name keeps the names unique.
+
+- **`expectSnapshot`** renders with SwiftUI's `ImageRenderer`. It needs no window, so it works with the display asleep. It cannot draw AppKit-backed content, which it replaces with a yellow fill and a red prohibition sign.
+- **`expectHostedSnapshot`** hosts the view in a windowless `NSHostingView`, measured with `NSHostingController.sizeThatFits`, and draws it with `cacheDisplay`. Use it when `ImageRenderer` draws the placeholder: buttons, menus and other controls. `cacheDisplay` draws nothing while the session is locked, so the hosted path fails with the display state rather than a diff when it gets a blank image.
+
+### Recording and updating references
+
+Run the suite with `TEST_RUNNER_PLUME_RECORD_SNAPSHOTS=1`. xcodebuild passes the variable to the test host without the prefix.
+
+```
+TEST_RUNNER_PLUME_RECORD_SNAPSHOTS=1 xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests/SidebarSnapshotTests
+```
+
+In record mode every snapshot writes its reference and fails, so a run with the variable left on can never pass. Run again without it to confirm the references match, look at the new PNGs, and commit them. Recording also writes `SnapshotReferencesRecordedOn.txt` with the macOS version. A missing reference fails the test and never writes one outside record mode.
+
+### Reading a failure
+
+A failed snapshot writes `<name>.actual.png` and `<name>.diff.png` to `$TMPDIR/PlumeSnapshotFailures/<TestFile>/` and attaches both to the result bundle. The diff paints differing pixels red over a faded reference. The failure message gives the directory, the differing pixel count, and the macOS versions when they differ from the recording.
+
+### What keeps a snapshot deterministic
+
+The helper pins everything it can reach:
+
+- Scale is 2× whatever the screen's, and the background is a fixed opaque color per appearance.
+- Appearance is set through both the SwiftUI color scheme and `NSAppearance.performAsCurrentDrawingAppearance`, so dynamic `NSColor`s resolve to the snapshot's appearance, not the system's. `appearsActive` is always true.
+- The theme is Plume's bundled Lum theme with a fixed accent, installed directly. The helper never uses `plumeTheme`, which reads the developer's ghostty config and settings. `ChatRole` and `ThemeChrome` colors read the shared `GhosttyRuntime`'s theme, so the helper swaps Lum in for each render and restores the developer's theme after it.
+- Locale is `en_US_POSIX`, time zone UTC, calendar Gregorian, dynamic type `.large`, and animations are off.
+
+A test must pin the rest itself:
+
+- **Never let the view read `AppSettings.shared`.** It reads the developer's own settings. Pass a scratch `AppSettings(defaults:domainName:)`, and a scratch store or poller in place of any `.shared` default, as `quotaRow` does. Pass an explicit color where a view falls back to the settings' accent, such as `sidebarRow(washTint:)`. `LinearIssueGlyph` reads the shared settings, so don't snapshot it yet.
+- **Use fixed dates.** Give stores a fixed `now`. Leave out anything that ticks off the clock (`TimelineView`, `ElapsedLabel`, `WorkingEllipsis`, the `.working` badge), since its frame depends on when the test runs.
+- **Pass explicit font sizes.** A size taken from `NSFont.preferredFont` follows the developer's text settings.
+
+System fonts and SF Symbols rasterize the same on every Mac with the same macOS version. A different macOS release can move text antialiasing, and the default tolerance absorbs only small differences: 6/255 per channel, and 0.05% of pixels. A one-point shift of a 10 pt glyph fails (`SnapshotTests` checks this). If every diff after a macOS update is text edges, re-record and commit the new references with the updated `SnapshotReferencesRecordedOn.txt`. System accessibility settings (Increase Contrast, Reduce Transparency) can't be overridden from SwiftUI. Record with them off.
+
 ## Writing tests
 
 - **Tests that run `git commit` must set `commit.gpgsign false` on the scratch repo.** A signing config that prompts an external agent is unreachable from a test host: the commit hangs ~60s, then fails with exit 128. `WorkspaceProvisionerTests.makeRepository` does this.
