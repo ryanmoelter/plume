@@ -214,11 +214,23 @@ struct SimulatorPickerGroupTests {
             simulator("iPhone 17"),
             simulator("iPad Air", state: "Booted"),
             simulator("iPhone 16e", state: "Booting"),
-            simulator("Vision Pro", runtime: "visionOS 3.0"),
+            simulator("Prototype"),
         ])
         #expect(groups.booted.map(\.name) == ["iPhone 16e", "iPad Air"])
         #expect(groups.available.map(\.form) == [.phone, .tablet, .watch, nil])
         #expect(groups.available[0].simulators.map(\.runtime) == ["iOS 27.0", "iOS 26.2"])
+    }
+
+    @Test func onlySimulatorsATabCanDriveAreListed() {
+        let groups = SimulatorCatalog.pickerGroups([
+            simulator("iPhone 17"),
+            simulator("iPad Pro"),
+            simulator("Apple Watch Ultra", runtime: "watchOS 26.2"),
+            simulator("Apple TV 4K", runtime: "tvOS 26.0"),
+            simulator("Apple Vision Pro", runtime: "xrOS 26.0", state: "Booted"),
+        ])
+        #expect(groups.booted.isEmpty)
+        #expect(groups.available.flatMap(\.simulators).map(\.name) == ["iPhone 17", "iPad Pro", "Apple Watch Ultra"])
     }
 }
 
