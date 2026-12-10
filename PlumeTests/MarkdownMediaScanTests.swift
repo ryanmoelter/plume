@@ -116,10 +116,19 @@ struct MarkdownMediaScanTests {
     }
 
     /// Linear time reads about 4 between n and 4n; quadratic reads about 16.
-    @Test func scanningScalesLinearly() {
-        let unit = "``![<video [![a](<a <img x [<img y ![a](b![a](<details <summary "
+    /// The first pair straddles the tag cap and the second nears the
+    /// paragraph cap. An even count keeps the backtick runs paired, so the
+    /// trailing image sits outside code.
+    @Test(arguments: [(36, 144), (76, 304)])
+    func scanningScalesLinearly(_ small: Int, _ large: Int) {
+        let unit = #"``![<video [![a](<a <img x [<img y ![a](b![a](<details <summary <img alt=" <a title='> \\\![a](b) "#
+        let tail = #"<img alt="q > r" src="https://e.com/a.png">"#
         func duration(_ repeats: Int) -> Duration {
-            let text = String(repeating: unit, count: repeats)
+            let text = String(repeating: unit, count: repeats) + tail
+            #expect(text.utf16.count < MarkdownHTML.maxScannedLength)
+            let segments = MarkdownHTML.segments(ofParagraph: text)
+            #expect(segments?.last == .media([Self.image("https://e.com/a.png", alt: "q > r")], source: tail))
+            #expect(Self.mediaCount(text) == 1)
             let clock = ContinuousClock()
             return (0..<5).map { _ in
                 clock.measure {
@@ -129,9 +138,7 @@ struct MarkdownMediaScanTests {
                 }
             }.min()!
         }
-        let small = duration(110)
-        let large = duration(440)
-        let ratio = large / small
+        let ratio = duration(large) / duration(small)
         #expect(ratio < 8, "ratio \(ratio)")
     }
 
@@ -196,6 +203,65 @@ struct MarkdownMediaScanTests {
             == [.media([Self.image(#"https://e.com/a.png?x=1&y=2&z=\&"#, alt: "<b> &foo;")])])
         #expect(MarkdownBlock.parse(#"<a href="https://e.com/p?x&amp;y"><img src=https://e.com/a.png></a>"#)
             == [.media([Self.image("https://e.com/a.png", link: "https://e.com/p?x&y")])])
+    }
+
+    // MARK: - Quoted attribute values
+
+    @Test(arguments: [
+        #"<img alt="a > b" src="https://e.com/a.png">"#,
+        #"<img alt='a > b' src=https://e.com/a.png>"#,
+        #"<img alt = "a > b" src='https://e.com/a.png'>"#,
+    ])
+    func aQuotedGreaterThanStaysInTheTag(_ tag: String) {
+        #expect(MarkdownBlock.parse(tag) == [.media([Self.image("https://e.com/a.png", alt: "a > b")])])
+    }
+
+    @Test func oppositeQuotesInsideAValue() {
+        #expect(MarkdownBlock.parse(#"<img alt="it's > x" src='https://e.com/"a".png'>"#)
+            == [.media([Self.image(#"https://e.com/"a".png"#, alt: "it's > x")])])
+    }
+
+    @Test func aQuotedGreaterThanInWrappers() {
+        #expect(MarkdownBlock.parse(#"<a href="https://e.com/p?a>b"><img src="https://e.com/a.png" alt='x > y'></a>"#)
+            == [.media([Self.image("https://e.com/a.png", alt: "x > y", link: "https://e.com/p?a>b")])])
+        #expect(MarkdownHTML.segments(ofParagraph: #"<p title="a > b"><img src=https://e.com/a.png></p>"#)?.count == 1)
+    }
+
+    @Test func aQuotedGreaterThanInVideoTags() {
+        let video = MarkdownMedia(source: "https://e.com/v.mp4", alt: "a > b", kind: .video)
+        #expect(MarkdownBlock.parse(#"<video title="a > b" src="https://e.com/v.mp4"></video>"#) == [.media([video])])
+        let sourced = #"<video title="a > b"><source type='video/mp4; x>y' src="https://e.com/v.mp4"></video>"#
+        #expect(MarkdownBlock.parse(sourced) == [.media([video])])
+    }
+
+    @MainActor
+    @Test func aQuotedGreaterThanInDetailsAndSummary() {
+        let blocks = MarkdownBlock.parse("<details title=\"open > x\">\n<summary title='a > b'>Label</summary>\n\nBody\n</details>")
+        #expect(blocks == [.details(summary: "Label", blocks: [.paragraph("Body")], isOpen: false)])
+        #expect(MarkdownHTML.summaryLabel(#"<b title="a > b">Bold</b> text"#) == "Bold text")
+    }
+
+    @Test func aTagNeverHoldsAnotherLessThanEvenQuoted() {
+        #expect(Self.mediaCount(#"<img alt="<b>" src=https://e.com/a.png>"#) == 0)
+        #expect(MarkdownHTML.segments(ofParagraph: #"<img alt="oops <img src=https://e.com/a.png>"#) == [
+            .text(#"<img alt="oops"#),
+            .media([Self.image("https://e.com/a.png")], source: "<img src=https://e.com/a.png>"),
+        ])
+    }
+
+    @Test func anUnterminatedQuoteIsNotATag() {
+        #expect(Self.mediaCount(#"<img src="https://e.com/a.png>"#) == 0)
+        #expect(Self.mediaCount(#"<img src=https://e.com/a.png alt='x>"#) == 0)
+    }
+
+    @Test func aQuotedValueAtTheTagCap() {
+        let head = #"<img src=https://e.com/a.png alt=""#
+        let tail = #"">"#
+        func tag(_ length: Int) -> String {
+            head + String(repeating: ">", count: length - head.utf16.count - tail.utf16.count) + tail
+        }
+        #expect(Self.mediaCount(tag(MarkdownTextScanner.maxTagLength)) == 1)
+        #expect(Self.mediaCount(tag(MarkdownTextScanner.maxTagLength + 1)) == 0)
     }
 
     // MARK: - Escapes

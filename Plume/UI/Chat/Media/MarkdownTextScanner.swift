@@ -4,9 +4,10 @@ import Foundation
 /// constant time from a table built once, so a scan over hostile text stays
 /// linear in its length.
 ///
-/// A tag here is `<`, a name, and everything to the next `>`, at most
-/// `maxTagLength` long and holding no other `<`. That last rule keeps tags
-/// from overlapping, so no text is ever read as part of two tags.
+/// A tag here is `<`, a name, and everything to the next `>` outside a
+/// quoted attribute value, at most `maxTagLength` long and holding no other
+/// `<`, quoted or not. That last rule keeps tags from overlapping, so no text
+/// is ever read as part of two tags.
 nonisolated final class MarkdownTextScanner {
     static let maxTagLength = 4096
     static let maxDestinationLength = 2048
@@ -33,6 +34,7 @@ nonisolated final class MarkdownTextScanner {
     private var nextTables: [UInt16: [Int]] = [:]
     private var previousTables: [UInt16: [Int]] = [:]
     private var nonWhitespaceTable: [Int]?
+    private var tagCloseTable: [Int]?
 
     /// The first index at or after `index` holding `unit`, or nil.
     func next(_ unit: UInt16, from index: Int) -> Int? {
@@ -84,6 +86,37 @@ nonisolated final class MarkdownTextScanner {
         return nonWhitespaceTable![max(index, 0)]
     }
 
+    /// The first `>` at or after `index` outside a quoted attribute value,
+    /// or nil. A quote opens a value only straight after `=` and any
+    /// whitespace, so an apostrophe in prose or an unquoted value opens
+    /// nothing, and a value whose quote never closes has no `>` after it.
+    func tagClose(from index: Int) -> Int? {
+        guard index < units.count else { return nil }
+        if tagCloseTable == nil {
+            var opensValue = [Bool](repeating: false, count: units.count)
+            var lastNonWhitespace: UInt16?
+            for position in units.indices {
+                let unit = units[position]
+                opensValue[position] = (unit == .doubleQuote || unit == .singleQuote) && lastNonWhitespace == .equals
+                if !Self.isWhitespace(unit) { lastNonWhitespace = unit }
+            }
+            var built = [Int](repeating: units.count, count: units.count + 1)
+            for position in stride(from: units.count - 1, through: 0, by: -1) {
+                let unit = units[position]
+                if unit == .greaterThan {
+                    built[position] = position
+                } else if opensValue[position] {
+                    built[position] = next(unit, from: position + 1).map { built[$0 + 1] } ?? units.count
+                } else {
+                    built[position] = built[position + 1]
+                }
+            }
+            tagCloseTable = built
+        }
+        let found = tagCloseTable![max(index, 0)]
+        return found < units.count ? found : nil
+    }
+
     // MARK: - Matching
 
     /// Whether `lowercased`, ASCII only, appears at `index`, ignoring case.
@@ -106,7 +139,7 @@ nonisolated final class MarkdownTextScanner {
     /// The end, one past `>`, of a tag whose `<` is at `start` and whose name
     /// ends at `nameEnd`, or nil when it has no `>` within the tag bounds.
     func tagEnd(start: Int, nameEnd: Int) -> Int? {
-        guard let close = next(.greaterThan, from: nameEnd), close - start < Self.maxTagLength else { return nil }
+        guard let close = tagClose(from: nameEnd), close - start < Self.maxTagLength else { return nil }
         if let nested = next(.lessThan, from: start + 1), nested < close { return nil }
         return close + 1
     }

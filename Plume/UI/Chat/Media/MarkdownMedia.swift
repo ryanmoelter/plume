@@ -300,7 +300,7 @@ nonisolated enum MarkdownHTML {
         guard let unit = scan[nameEnd] else { return nil }
         if unit == .greaterThan { return nameEnd + 1 }
         guard MarkdownTextScanner.isWhitespace(unit),
-              let close = scan.next(.greaterThan, from: nameEnd),
+              let close = scan.tagClose(from: nameEnd),
               close - start < MarkdownTextScanner.maxTagLength
         else { return nil }
         return close + 1
@@ -735,12 +735,12 @@ nonisolated enum MarkdownHTML {
         return start
     }
 
-    /// The `<` of a tag whose `>` is the last unit before `upper`.
+    /// The last `<` before `upper`, when the unit before `upper` is `>`.
+    /// Callers check that a tag there really ends at `upper`.
     private static func lastTagStart(in scan: MarkdownTextScanner, lower: Int, upper: Int) -> Int? {
         guard upper > lower, scan.units[upper - 1] == .greaterThan,
               let start = scan.previous(.lessThan, before: upper - 1), start >= lower
         else { return nil }
-        if let close = scan.previous(.greaterThan, before: upper - 1), close > start { return nil }
         return start
     }
 
