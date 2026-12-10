@@ -28,16 +28,20 @@ nonisolated struct TerminalResult: Encodable, Equatable {
 enum ControlTerminalCommands {
     static func read(_ params: TerminalParams, in context: ModelContext) throws -> TerminalResult {
         let session = try session(params, in: context)
-        return result(for: session, text: session.screenText())
+        guard let text = session.screenText() else {
+            throw ControlError.notFound("a sized surface for tab \(session.id)")
+        }
+        return result(for: session, text: text)
     }
 
     static func paste(_ params: TerminalParams, in context: ModelContext) throws -> TerminalResult {
         guard let text = params.text else { throw ControlError.badParams("terminal.paste needs text") }
         let session = try session(params, in: context)
-        if params.enter == true {
-            session.submit(text: text)
-        } else {
-            session.state.paste(text: text)
+        if !text.isEmpty, !session.state.paste(text: text) {
+            throw ControlError.notFound("a surface for tab \(session.id)")
+        }
+        if params.enter == true, !session.state.sendKey(.enter) {
+            throw ControlError.notFound("a surface for tab \(session.id)")
         }
         return result(for: session, text: nil)
     }

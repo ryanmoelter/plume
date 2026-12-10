@@ -31,6 +31,8 @@ A comparable macOS app built on libghostty restores terminal output like this:
 
 ## What the pinned wrapper allows
 
+**Superseded for capture.** Plume now pins `libghostty-spm` 2.2.2026120701, whose public `TerminalSurface.readCells(_:columns:viewport:)` reads any cell range, scrollback included, as plain text. `TerminalSession.screenText()` uses it, and `docs/ghostty-pin.md` records the pin. The rest of this section describes the old pin.
+
 Package `libghostty-spm` 1.5.2 (revision `4a92e01`), wrapping Ghostty 1.3.1 plus the package's own patches. Paths are relative to the package checkout, `SourcePackages/checkouts/libghostty-spm` under DerivedData. The header is at `SourcePackages/artifacts/libghostty-spm/libghostty/GhosttyKit.xcframework/macos-arm64_x86_64/Headers/libghostty/ghostty.h`.
 
 ### The C functions exist and work on a PTY surface
@@ -111,6 +113,19 @@ Reasons and rules:
    - Accept the loss.
 
    The user decides.
+
+**Gate result, measured on the 2.2.2026120701 pin.** The probe pasted into each tab printed whether the zsh hooks loaded (`_ghostty_precmd` defined, `_ghostty_integration_loaded` set) or, for bash, how many `ghostty` functions exist and what `PROMPT_COMMAND` holds. `GHOSTTY_SHELL_FEATURES` stays set in every case, so it proves nothing about the hooks.
+
+| Surface command | zsh hooks | bash hooks |
+|---|---|---|
+| `$SHELL -li` (today) | loaded | loaded (Homebrew bash 5.3; injected as `bash --posix`) |
+| `/bin/sh -c '…; exec $SHELL -li'` | **lost** | **lost** |
+| `/bin/zsh -f -c '…; exec /bin/zsh -li'` | loaded | — |
+| `bash --noprofile --norc -c '…; exec bash -li'` | — | **lost** |
+| `/bin/sh` prelude that sets the package's documented injection variables before `exec` | loaded | loaded |
+
+- The package's integration scripts are its own (MIT), and each documents an environment contract for "hosts that spawn the shell themselves": `ZDOTDIR=$GHOSTTY_RESOURCES_DIR/shell-integration/zsh` plus `GHOSTTY_ZSH_ZDOTDIR` for zsh, and `GHOSTTY_BASH_INJECT=1`, `ENV=…/bash/ghostty.bash`, `GHOSTTY_BASH_ENV` and `bash --posix` for bash.
+- A `zsh -f` prelude works for zsh alone: libghostty sees `zsh` and sets the injection variables, and `-f` stops the prelude reading the `.zshenv` that would undo them, so the `exec`'d login shell inherits them.
 
 The prelude's support for shells follows the shell it `exec`s. It must be tested with zsh, the default, and with bash. fish and nushell are untested and best-effort.
 
