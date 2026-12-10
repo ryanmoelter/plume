@@ -52,7 +52,7 @@ struct DevicePickerView: View {
             }
         }
         .task { await load(refresh: false) }
-        .task { simulators = await SimulatorCatalog.list() }
+        .task { await loadSimulators() }
         .task {
             await remoteCatalog.loadIfNeeded()
             await remoteCatalog.loadModels()
@@ -71,7 +71,7 @@ struct DevicePickerView: View {
                 ForEach(searched, id: \.self) { path in
                     Text(path).font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
-                Button("Look Again") { Task { await load(refresh: true) } }
+                Button("Look Again", action: lookAgain)
                     .plumeID(AccessibilityID.devicePickerRetryButton)
             }
         case .found(let sdk):
@@ -94,7 +94,7 @@ struct DevicePickerView: View {
         case .failed(let message):
             section("iOS Simulators") {
                 placeholder(message)
-                Button("Try Again") { Task { simulators = await SimulatorCatalog.list() } }
+                Button("Try Again") { Task { await loadSimulators() } }
                     .plumeID(AccessibilityID.devicePickerRetryButton, label: "simulators")
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
@@ -410,6 +410,15 @@ struct DevicePickerView: View {
             if let menu { menu() }
         }
         .padding(10)
+    }
+
+    private func lookAgain() {
+        Task { await load(refresh: true) }
+        Task { await loadSimulators() }
+    }
+
+    private func loadSimulators() async {
+        simulators = await SimulatorCatalog.list()
     }
 
     private func load(refresh: Bool) async {
