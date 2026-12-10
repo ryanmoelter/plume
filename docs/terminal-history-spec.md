@@ -2,6 +2,18 @@
 
 This spec covers storing a terminal tab's output and showing it again when the tab comes back after a relaunch or an unarchive. It is the research step for PLUME-15. An implementer works from this file alone.
 
+**Status: implemented** in `TerminalHistorySanitizer`, `TerminalHistoryStore` and `LoginShellCommand.replayingLoginShell`. The user's answers to the open decisions at the end:
+
+1. No wrapper change. Capture reads plain text through the public `readCells` of the 2.2.2026120701 pin.
+2. Plain text only. The sanitizer still keeps SGR and OSC 8, so colors can follow without changing the store.
+3. The prelude sets the package's documented injection variables itself (the gate result below). `GhosttyShellIntegrationContractTests` guards them. A `shell-integration` other than `detect` in the user's ghostty config turns this off.
+4. Agent tabs are excluded.
+5. A dim "Restored · <date>" line follows the restored output. The date is the checkpoint's capture time.
+6. Settings ▸ General ▸ Terminals has the toggle, on by default. Turning it off deletes every checkpoint.
+7. Busy-shell skipping and prompt trimming are a follow-up. Capture runs anyway, so each relaunch adds one old prompt line.
+
+The terminal unread mark persists on `TaskTab.terminalUnread`, through `UnreadStore.onMarkChanged`.
+
 **Provenance.** This spec was written clean-room with respect to cmux (GPL). A researcher studied cmux's source and docs to learn how it *behaves*. The researcher then deleted the copy and wrote this spec from notes, without the source open. The prior-art section describes behaviour only, in our own words, and has no cmux code, identifiers, file names or comments. Plume's design below rests on its own reasons. Where its choices match cmux's behaviour, the reason is given alongside, and its limits and constants are Plume's own. The wrapper section quotes `libghostty-spm` (MIT), which is Plume's own dependency. Never open the cmux source while implementing this.
 
 Confidence tags: **[confident]** means read in code or the header. **[likely]** means inferred from code or docs but not run. **[guess]** means not checked; verify before relying on it.
