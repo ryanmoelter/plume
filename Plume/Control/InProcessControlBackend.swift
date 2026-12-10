@@ -164,6 +164,25 @@ final class InProcessControlBackend: ControlBackend {
         )
     }
 
+    func scroll(_ params: ScrollParams) async throws -> ClickResult {
+        let events = try params.gesture()
+        let rect: CGRect
+        let window: NSWindow
+        switch try params.aim() {
+        case .point(let x, let y):
+            window = try self.window(for: params.windowNumber)
+            rect = CGRect(x: x, y: y, width: 0, height: 0)
+        case .target(let target):
+            window = try self.window(for: params.windowNumber, target: target)
+            guard let frame = try frame(of: target) else { throw ControlError.badParams("scroll needs a control, or x and y") }
+            rect = frame
+        }
+        let point = WindowGeometry.appKitPoint(fromTopLeft: CGPoint(x: rect.midX, y: rect.midY), contentHeight: contentHeight(of: window))
+        let view = SyntheticClick.hitView(at: point, in: window)
+        try await SyntheticScroll.perform(events, at: point, in: window)
+        return ClickResult(rect: Rect(rect), windowNumber: window.windowNumber, view: view.map { String(describing: type(of: $0)) })
+    }
+
     // MARK: Pointer
 
     func hover(_ params: HoverParams) async throws -> HoverResult {

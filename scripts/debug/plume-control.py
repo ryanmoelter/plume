@@ -6,7 +6,7 @@
                      <command> [key=value ...] [--json '{...}']
 
 Commands: list, describe, invoke, setValue, readText, clickSpan, click,
-pointerDrag, hover, clear, drag, screenshot, recordStart, recordStop,
+pointerDrag, scroll, hover, clear, drag, screenshot, recordStart, recordStop,
 hierarchy, key, menu, windowSize, selection, selectText, tasks, selectTask,
 appendTurn, resize, scrollChat, injectUsage, scrollTo.
 Values parse as JSON when they can, so `target='{"id":"composer-field"}'`

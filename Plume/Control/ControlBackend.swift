@@ -14,6 +14,7 @@ protocol ControlBackend {
     func clickSpan(_ params: ClickSpanParams) async throws -> ClickResult
     func click(_ params: ClickParams) async throws -> ClickResult
     func pointerDrag(_ params: PointerDragParams) async throws -> ClickResult
+    func scroll(_ params: ScrollParams) async throws -> ClickResult
     func screenshot(_ params: ScreenshotParams) throws -> ScreenshotResult
     func recordStart(_ params: RecordStartParams) throws -> RecordStartResult
     func recordStop() async throws -> RecordStopResult
@@ -71,6 +72,7 @@ enum ControlDispatcher {
             case .clickSpan(let params): result = .click(try await backend.clickSpan(params))
             case .click(let params): result = .click(try await backend.click(params))
             case .pointerDrag(let params): result = .click(try await backend.pointerDrag(params))
+            case .scroll(let params): result = .click(try await backend.scroll(params))
             case .screenshot(let params): result = .screenshot(try backend.screenshot(params))
             case .recordStart(let params): result = .recordStart(try backend.recordStart(params))
             case .recordStop: result = .recordStop(try await backend.recordStop())
