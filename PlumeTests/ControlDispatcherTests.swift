@@ -38,15 +38,17 @@ struct ControlDispatcherTests {
             #"{"id":"25","command":"menu.pick","item":"Copy"}"#,
             #"{"id":"26","command":"menu.close"}"#,
             #"{"id":"27","command":"menu.screenshot"}"#,
+            #"{"id":"28","command":"scroll","x":1,"y":2,"dy":-40,"kind":"wheel"}"#,
         ]
         for line in lines {
             let response = await ControlDispatcher.handle(line: line, backend: backend)
             #expect(response.ok, "\(line) → \(response.error ?? "")")
         }
-        #expect(backend.calls == ["list", "describe", "invoke", "setValue", "readText", "clickSpan", "click", "screenshot", "hierarchy", "hover", "clear", "selection", "selectText", "recordStart", "recordStop", "tasks", "selectTask", "appendTurn", "resize", "scrollTo", "injectUsage", "sidebar.width", "menu.open", "menu.items", "menu.pick", "menu.close", "menu.screenshot"])
+        #expect(backend.calls == ["list", "describe", "invoke", "setValue", "readText", "clickSpan", "click", "screenshot", "hierarchy", "hover", "clear", "selection", "selectText", "recordStart", "recordStop", "tasks", "selectTask", "appendTurn", "resize", "scrollTo", "injectUsage", "sidebar.width", "menu.open", "menu.items", "menu.pick", "menu.close", "menu.screenshot", "scroll"])
         #expect(backend.lastValue == "v")
         #expect(backend.lastSelectTask == SelectTaskParams(task: "Task 1", from: "Task 2", repeatCount: 3))
         #expect(backend.lastAppendTurn == AppendTurnParams(repeatCount: 4, reply: false))
+        #expect(backend.lastScroll == ScrollParams(x: 1, y: 2, dy: -40, kind: "wheel"))
     }
 
     @Test func backendErrorsBecomeErrorResponsesOnTheSameID() async {
@@ -83,6 +85,7 @@ final class FakeControlBackend: ControlBackend {
     var lastSelectTask: SelectTaskParams?
     var lastAppendTurn: AppendTurnParams?
     var lastResize: ResizeParams?
+    var lastScroll: ScrollParams?
 
     private func record(_ name: String) throws {
         calls.append(name)
@@ -126,6 +129,12 @@ final class FakeControlBackend: ControlBackend {
 
     func pointerDrag(_ params: PointerDragParams) async throws -> ClickResult {
         try record("pointerDrag")
+        return ClickResult(rect: Rect(.zero), windowNumber: 0)
+    }
+
+    func scroll(_ params: ScrollParams) async throws -> ClickResult {
+        try record("scroll")
+        lastScroll = params
         return ClickResult(rect: Rect(.zero), windowNumber: 0)
     }
 
