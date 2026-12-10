@@ -129,7 +129,14 @@ nonisolated enum TerminalHistorySanitizer {
             case "[": return controlSequence(from: next)
             case "]": return operatingSystemCommand(from: next)
             case "P", "X", "^", "_": return stringSequence(from: next).next
-            default: return next
+            default:
+                // An intermediate, such as the `(` that designates a
+                // character set, is followed by one final byte.
+                var index = index
+                while index < scalars.endIndex, (0x20...0x2F).contains(scalars[index].value) {
+                    index = scalars.index(after: index)
+                }
+                return index < scalars.endIndex ? scalars.index(after: index) : index
             }
         }
 
