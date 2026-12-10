@@ -677,8 +677,21 @@ struct MarkdownMediaTests {
             return
         }
         #expect(image.size == CGSize(width: 40, height: 20))
+        #expect(image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width == 80)
         #expect(file == stored)
         #expect(!isAnimated)
+
+        let wide = MarkdownMedia(source: stored.path, width: 4000, kind: .image)
+        let large = try #require(RemoteMediaStore.decodedImage(stored, for: wide))
+        guard case let .image(raster, _, _) = large.entry else {
+            Issue.record("expected an image, got \(large.entry)")
+            return
+        }
+        #expect(raster.size == CGSize(width: 40, height: 20))
+        let pixels = raster.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #expect(pixels?.width == 4096)
+        #expect(pixels?.height == 2048)
+        #expect(large.cost >= 4096 * 2048 * 4)
     }
 
     @Test func locationsRefuseOtherSchemes() {

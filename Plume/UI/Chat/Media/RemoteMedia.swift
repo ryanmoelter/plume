@@ -910,7 +910,7 @@ enum RemoteMediaStore {
             guard case let .file(url)? = RemoteMediaLocation(media.source) else { return nil }
             let current = RemoteMediaLocation.existingFile(url, source: media.source).flatMap(LocalFileStamp.init)
             guard current != stamp else { return nil }
-            return await resolveLocal(url, source: media.source)
+            return await resolveLocal(url, media: media)
         }.value
         guard let resolved else { return nil }
         remember(resolved, for: media, generation: generation)
@@ -1013,7 +1013,7 @@ enum RemoteMediaStore {
         let generation = nextGeneration()
         let resolved = await Task.detached(priority: .userInitiated) { () -> Resolved? in
             guard let file = fetcher.cachedFile(for: url) else { return nil }
-            return await resolveFile(file.file, mimeType: file.mimeType)
+            return await resolveFile(file.file, mimeType: file.mimeType, for: media)
         }.value
         guard let resolved, resolved.entry.file != nil else { return nil }
         remember(resolved, for: media, generation: generation)
@@ -1051,11 +1051,11 @@ enum RemoteMediaStore {
             return failed
         case let .file(url):
             guard allowsLocalFiles else { return failed }
-            return await resolveLocal(url, source: media.source)
+            return await resolveLocal(url, media: media)
         case let .remote(url):
             do {
                 let fetched = try await fetcher.fetch(url, videoByteLimit: videoByteLimit)
-                var resolved = await resolveFile(fetched.file, mimeType: fetched.mimeType)
+                var resolved = await resolveFile(fetched.file, mimeType: fetched.mimeType, for: media)
                 resolved.wroteFile = fetched.isNew
                 return resolved
             } catch let tooLarge as RemoteMediaTooLarge where tooLarge.isVideo && videoByteLimit < RemoteMediaLimits.videoBytes {
@@ -1069,17 +1069,18 @@ enum RemoteMediaStore {
 
     /// The stamp is read before decoding, so a write during the decode
     /// leaves it stale and the next mount reads the file again.
-    private nonisolated static func resolveLocal(_ url: URL, source: String) async -> Resolved {
-        guard let file = RemoteMediaLocation.existingFile(url, source: source) else {
+    private nonisolated static func resolveLocal(_ url: URL, media: MarkdownMedia) async -> Resolved {
+        guard let file = RemoteMediaLocation.existingFile(url, source: media.source) else {
             return Resolved(entry: .failed, cost: 1, freshness: .local(nil))
         }
         let stamp = LocalFileStamp(file)
-        var resolved = await resolveFile(file, mimeType: nil)
+        var resolved = await resolveFile(file, mimeType: nil, for: media)
         resolved.freshness = .local(stamp)
         return resolved
     }
 
-    nonisolated static func resolveFile(_ file: URL, mimeType: String?) async -> Resolved {
+    /// `media` sizes an SVG's raster; without it the SVG's own size does.
+    nonisolated static func resolveFile(_ file: URL, mimeType: String?, for media: MarkdownMedia? = nil) async -> Resolved {
         let failed = Resolved(entry: .failed, cost: 1)
         let fileExtension = file.pathExtension.lowercased()
         if MarkdownMedia.unplayableVideoExtensions.contains(fileExtension) { return failed }
@@ -1088,7 +1089,7 @@ enum RemoteMediaStore {
         if isVideo {
             return Resolved(entry: .video(file, naturalSize: await videoSize(file)), cost: 1)
         }
-        return decodedImage(file) ?? failed
+        return decodedImage(file, for: media) ?? failed
     }
 
     /// Points at 2x, so a Retina capture draws at the size it was taken.
@@ -1097,11 +1098,11 @@ enum RemoteMediaStore {
     /// `RemoteMediaLimits.maxImagePixels` is refused undecoded. A GIF or PNG
     /// with several frames loads whole so it can animate, within the
     /// animation budget; anything else is downsampled.
-    nonisolated static func decodedImage(_ file: URL) -> Resolved? {
+    nonisolated static func decodedImage(_ file: URL, for media: MarkdownMedia? = nil) -> Resolved? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let type = (CGImageSourceGetType(source) as String?).flatMap(UTType.init),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        else { return decodedSVG(file) }
+        else { return decodedSVG(file, for: media) }
         let pixelWidth = (properties[kCGImagePropertyPixelWidth] as? Int) ?? 0
         let pixelHeight = (properties[kCGImagePropertyPixelHeight] as? Int) ?? 0
         let budget = RemoteMediaLimits.budget(frames: CGImageSourceGetCount(source), width: pixelWidth, height: pixelHeight)
@@ -1128,16 +1129,56 @@ enum RemoteMediaStore {
         )
     }
 
-    /// SVG draws at its own size in points; it has no pixels to halve.
-    private nonisolated static func decodedSVG(_ file: URL) -> Resolved? {
+    /// The longest side, in pixels, of an SVG's raster.
+    nonisolated static let maxSVGPixels: CGFloat = 4096
+
+    /// SVG draws at its own size in points; it has no pixels to halve. It is
+    /// rasterized once, here, off the main thread, at twice the size it
+    /// draws, so SwiftUI draws a bitmap instead of rendering the vector on
+    /// every frame. Nothing bounds how long rasterizing takes; off the main
+    /// thread that only slows the load.
+    private nonisolated static func decodedSVG(_ file: URL, for media: MarkdownMedia?) -> Resolved? {
         guard file.pathExtension.lowercased() == "svg" || RemoteMediaDiskCache.looksLikeSVG(file),
               let data = try? Data(contentsOf: file, options: .mappedIfSafe),
               data.count <= Int(RemoteMediaLimits.imageBytes),
-              let image = NSImage(data: data),
-              image.size.width > 0, image.size.height > 0,
-              image.size.width * image.size.height <= CGFloat(RemoteMediaLimits.maxImagePixels)
+              let vector = NSImage(data: data),
+              vector.size.width > 0, vector.size.height > 0,
+              vector.size.width * vector.size.height <= CGFloat(RemoteMediaLimits.maxImagePixels)
         else { return nil }
-        return Resolved(entry: .image(image, file: file, isAnimated: false), cost: data.count)
+        let natural = vector.size
+        let display = media?.displaySize(natural: natural) ?? natural
+        guard let raster = rasterized(vector, pixels: svgRasterPixels(for: display)) else { return nil }
+        let image = NSImage(cgImage: raster, size: natural)
+        return Resolved(entry: .image(image, file: file, isAnimated: false), cost: raster.bytesPerRow * raster.height)
+    }
+
+    nonisolated static func svgRasterPixels(for display: CGSize) -> CGSize {
+        var width = display.width * 2, height = display.height * 2
+        let longest = max(width, height)
+        if longest > maxSVGPixels {
+            width *= maxSVGPixels / longest
+            height *= maxSVGPixels / longest
+        }
+        return CGSize(width: max(1, width.rounded()), height: max(1, height.rounded()))
+    }
+
+    private nonisolated static func rasterized(_ image: NSImage, pixels: CGSize) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil,
+                  width: Int(pixels.width),
+                  height: Int(pixels.height),
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: CGRect(origin: .zero, size: pixels))
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
     }
 
     /// The video's display size in points, at 2x like an image.
