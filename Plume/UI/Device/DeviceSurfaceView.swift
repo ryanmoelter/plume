@@ -286,6 +286,9 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         installKeyUpMonitor()
+        if let session, session.isSimulator {
+            session.send(SimulatorPressedKeys.capsLockSync(modifierFlags: NSEvent.modifierFlags))
+        }
         return true
     }
 

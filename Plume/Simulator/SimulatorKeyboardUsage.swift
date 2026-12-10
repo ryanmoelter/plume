@@ -1,5 +1,10 @@
 import Foundation
 
+nonisolated struct SimulatorKeyEvent: Equatable, Sendable {
+    let usage: UInt32
+    let phase: SimulatorKeyPhase
+}
+
 nonisolated struct SimulatorKeyStroke: Equatable, Sendable {
     /// USB HID keyboard page (0x07) usage.
     let usage: UInt32
@@ -10,6 +15,9 @@ nonisolated struct SimulatorKeyStroke: Equatable, Sendable {
 /// layout. The guest applies its own layout to the usage, as with a real USB keyboard.
 nonisolated enum SimulatorKeyboardUsage {
     static let leftShift: UInt32 = 0xE1
+    static let capsLock: UInt32 = 0x39
+    /// The longest paste typed, so touches and buttons queued behind one wait seconds, not minutes.
+    static let pasteLimit = 4_096
 
     /// `keyCode` is an `NSEvent.keyCode` (a Carbon `kVK_` virtual key code).
     static func usage(forMacKeyCode keyCode: UInt16) -> UInt32? {
@@ -20,6 +28,22 @@ nonisolated enum SimulatorKeyboardUsage {
         if let usage = unshifted[character] { return SimulatorKeyStroke(usage: usage, shift: false) }
         if let usage = shifted[character] { return SimulatorKeyStroke(usage: usage, shift: true) }
         return nil
+    }
+
+    /// The keys that type the first `limit` characters of `text`, skipping those without a US key.
+    /// Caps Lock would flip each letter's case, so a guest with it on has it turned off for the text
+    /// and back on after.
+    static func keyEvents(typing text: String, capsLockOn: Bool, limit: Int = pasteLimit) -> [SimulatorKeyEvent] {
+        let capsToggle = [SimulatorKeyEvent(usage: capsLock, phase: .down), SimulatorKeyEvent(usage: capsLock, phase: .up)]
+        var events = capsLockOn ? capsToggle : []
+        for stroke in text.prefix(limit).compactMap(keyStroke(for:)) {
+            if stroke.shift { events.append(SimulatorKeyEvent(usage: leftShift, phase: .down)) }
+            events.append(SimulatorKeyEvent(usage: stroke.usage, phase: .down))
+            events.append(SimulatorKeyEvent(usage: stroke.usage, phase: .up))
+            if stroke.shift { events.append(SimulatorKeyEvent(usage: leftShift, phase: .up)) }
+        }
+        if capsLockOn { events += capsToggle }
+        return events
     }
 
     private static let unshifted: [Character: UInt32] = {
@@ -61,9 +85,15 @@ nonisolated enum SimulatorKeyboardUsage {
         // Caps Lock, F1–F12
         0x39: 0x39, 0x7A: 0x3A, 0x78: 0x3B, 0x63: 0x3C, 0x76: 0x3D, 0x60: 0x3E, 0x61: 0x3F,
         0x62: 0x40, 0x64: 0x41, 0x65: 0x42, 0x6D: 0x43, 0x67: 0x44, 0x6F: 0x45,
-        // Home, Page Up, Forward Delete, End, Page Down, arrows, keypad Enter
+        // Home, Page Up, Forward Delete, End, Page Down, arrows
         0x73: 0x4A, 0x74: 0x4B, 0x75: 0x4C, 0x77: 0x4D, 0x79: 0x4E,
-        0x7C: 0x4F, 0x7B: 0x50, 0x7D: 0x51, 0x7E: 0x52, 0x4C: 0x58,
+        0x7C: 0x4F, 0x7B: 0x50, 0x7D: 0x51, 0x7E: 0x52,
+        // Keypad Clear, / * - + Enter, 1–9, 0, decimal point, =
+        0x47: 0x53, 0x4B: 0x54, 0x43: 0x55, 0x4E: 0x56, 0x45: 0x57, 0x4C: 0x58,
+        0x53: 0x59, 0x54: 0x5A, 0x55: 0x5B, 0x56: 0x5C, 0x57: 0x5D, 0x58: 0x5E, 0x59: 0x5F,
+        0x5B: 0x60, 0x5C: 0x61, 0x52: 0x62, 0x41: 0x63, 0x51: 0x67,
+        // The ISO key beside 1 (§), which HID calls Non-US \ and |
+        0x0A: 0x64,
         // Control, Shift, Option, Command, then their right-hand keys
         0x3B: 0xE0, 0x38: 0xE1, 0x3A: 0xE2, 0x37: 0xE3,
         0x3E: 0xE4, 0x3C: 0xE5, 0x3D: 0xE6, 0x36: 0xE7,

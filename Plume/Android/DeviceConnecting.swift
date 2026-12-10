@@ -142,6 +142,8 @@ nonisolated enum DeviceInput: Sendable, Hashable {
     case androidKey(AndroidKeyInput)
     /// A USB HID keyboard page (0x07) usage.
     case simulatorKey(usage: UInt32, phase: DeviceKeyPhase)
+    /// Brings the simulator's Caps Lock to `on`, toggling it only when it differs.
+    case simulatorCapsLock(on: Bool)
 }
 
 nonisolated enum DeviceButton: Sendable, Hashable {

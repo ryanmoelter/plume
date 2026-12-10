@@ -135,6 +135,8 @@ nonisolated final class SimulatorDeviceConnection: DeviceConnecting, @unchecked 
             hid.rotateDigitalCrown(by: Double(dy) / Double(WheelAccumulator.unitsPerNotch) * Self.crownDeltaPerNotch)
         case .simulatorKey(let usage, let phase):
             hid.key(phase == .down ? .down : .up, usage: usage)
+        case .simulatorCapsLock(let on):
+            hid.setCapsLock(on)
         case .emulatorKey, .androidKey:
             break
         }
