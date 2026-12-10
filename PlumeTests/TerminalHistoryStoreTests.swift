@@ -81,7 +81,7 @@ struct TerminalHistoryDiskTests {
         #expect(FileManager.default.fileExists(atPath: disk.file(for: tab).path))
     }
 
-    @Test func aReplayCopyEndsWithADatedMarkerAndLeavesTheCheckpoint() throws {
+    @Test func aReplayCopyEndsWithADatedMarkerAndLeavesTheCheckpoint() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let disk = disk()
         disk.write(screen: "hello", tabID: tab)
@@ -89,14 +89,14 @@ struct TerminalHistoryDiskTests {
         let captured = Date(timeIntervalSince1970: 1_800_000_000)
         try FileManager.default.setAttributes([.modificationDate: captured], ofItemAtPath: disk.file(for: tab).path)
 
-        let copy = try #require(disk.makeReplayCopy(tabID: tab))
+        let copy = try #require(await disk.makeReplayCopy(tabID: tab))
 
         #expect(copy.deletingLastPathComponent().standardizedFileURL == disk.replayDirectory.standardizedFileURL)
         #expect(contents(copy) == "\u{1B}[0mhello\u{1B}[0m\n" + TerminalHistoryDisk.replayFooter(capturedAt: captured))
         #expect(permissions(copy) == 0o600)
         #expect(permissions(disk.replayDirectory) == 0o700)
         #expect(FileManager.default.fileExists(atPath: disk.file(for: tab).path))
-        #expect(disk.makeReplayCopy(tabID: tab) != copy)
+        #expect(await disk.makeReplayCopy(tabID: tab) != copy)
     }
 
     @Test func theMarkerIsDimAndClosesStyleAndLinks() {
@@ -105,12 +105,12 @@ struct TerminalHistoryDiskTests {
         #expect(footer.hasSuffix("\u{1B}[0m\n"))
     }
 
-    @Test func noCheckpointMeansNoReplayCopy() {
+    @Test func noCheckpointMeansNoReplayCopy() async {
         defer { try? FileManager.default.removeItem(at: directory) }
-        #expect(disk().makeReplayCopy(tabID: tab) == nil)
+        #expect(await disk().makeReplayCopy(tabID: tab) == nil)
     }
 
-    @Test func theSweepEmptiesReplayAndDropsOrphansAndOldFiles() throws {
+    @Test func theSweepEmptiesReplayAndDropsOrphansAndOldFiles() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let now = Date()
         let disk = disk(now: now)
@@ -121,15 +121,30 @@ struct TerminalHistoryDiskTests {
             [.modificationDate: now.addingTimeInterval(-31 * 24 * 60 * 60)],
             ofItemAtPath: disk.file(for: stale).path
         )
-        let copy = try #require(disk.makeReplayCopy(tabID: kept))
+        let copy = try #require(await disk.makeReplayCopy(tabID: kept))
 
         disk.sweep(keeping: [kept, stale])
-        #expect(!FileManager.default.fileExists(atPath: copy.path))
         disk.waitForWrites(timeout: 5)
 
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
         #expect(FileManager.default.fileExists(atPath: disk.file(for: kept).path))
         #expect(!FileManager.default.fileExists(atPath: disk.file(for: orphan).path))
         #expect(!FileManager.default.fileExists(atPath: disk.file(for: stale).path))
+    }
+
+    @Test func aReplayCopyWaitsForQueuedChanges() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = disk()
+        let other = UUID()
+        disk.write(screen: "old", tabID: tab)
+        disk.write(screen: "new", tabID: tab)
+        disk.write(screen: "gone", tabID: other)
+        disk.delete(tabID: other)
+
+        let copy = try #require(await disk.makeReplayCopy(tabID: tab))
+
+        #expect(contents(copy)?.hasPrefix("\u{1B}[0mnew\u{1B}[0m\n") == true)
+        #expect(await disk.makeReplayCopy(tabID: other) == nil)
     }
 
     @Test func aSweepWithoutKnownTabsKeepsOrphans() {
@@ -144,12 +159,12 @@ struct TerminalHistoryDiskTests {
         #expect(FileManager.default.fileExists(atPath: disk.file(for: tab).path))
     }
 
-    @Test func deleteAllRemovesEverything() {
+    @Test func deleteAllRemovesEverything() async {
         defer { try? FileManager.default.removeItem(at: directory) }
         let disk = disk()
         disk.write(screen: "x", tabID: tab)
         disk.waitForWrites(timeout: 5)
-        _ = disk.makeReplayCopy(tabID: tab)
+        _ = await disk.makeReplayCopy(tabID: tab)
 
         disk.deleteAll()
         disk.waitForWrites(timeout: 5)
@@ -167,7 +182,7 @@ struct TerminalHistoryStoreTests {
         #expect(!TerminalHistoryStore.recordsHistory(kind: .agent, hasExistingSession: true))
     }
 
-    @Test func turnedOffMakesNoReplayCopy() throws {
+    @Test func turnedOffMakesNoReplayCopy() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "terminal-history-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let disk = TerminalHistoryDisk(directory: directory)
@@ -177,8 +192,8 @@ struct TerminalHistoryStoreTests {
         let store = TerminalHistoryStore(disk: disk)
 
         store.isEnabled = { false }
-        #expect(store.replayCopy(for: tab) == nil)
+        #expect(await store.replayCopy(for: tab) == nil)
         store.isEnabled = { true }
-        #expect(store.replayCopy(for: tab) != nil)
+        #expect(await store.replayCopy(for: tab) != nil)
     }
 }

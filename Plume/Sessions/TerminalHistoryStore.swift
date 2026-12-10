@@ -66,9 +66,15 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
     /// checkpoint itself survives a crash right after launch. The copy ends
     /// with a dim line dated by the checkpoint's capture.
     ///
-    /// Reads on the caller's thread: an atomic write replaces the checkpoint
-    /// whole, so the read sees one version or the other.
-    func makeReplayCopy(tabID: UUID) -> URL? {
+    /// Runs on the queue, after every capture, delete and sweep queued before
+    /// it, so a tab never replays a checkpoint that is about to change.
+    func makeReplayCopy(tabID: UUID) async -> URL? {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in continuation.resume(returning: copyForReplay(tabID: tabID)) }
+        }
+    }
+
+    private func copyForReplay(tabID: UUID) -> URL? {
         let source = file(for: tabID)
         guard let data = try? Data(contentsOf: source), !data.isEmpty,
               let captured = (try? FileManager.default.attributesOfItem(atPath: source.path))?[.modificationDate] as? Date
@@ -95,12 +101,11 @@ nonisolated final class TerminalHistoryDisk: @unchecked Sendable {
             + "\u{1B}[2m\(marker)\(TerminalHistorySanitizer.reset)\n"
     }
 
-    /// Empties `replay/` before returning, so it runs before any tab makes a
-    /// copy. Then, on the queue, deletes checkpoints older than `maxAge` and,
+    /// Empties `replay/`, then deletes checkpoints older than `maxAge` and,
     /// when `keeping` is known, those of tabs no longer in it.
     func sweep(keeping tabIDs: Set<UUID>?) {
-        try? FileManager.default.removeItem(at: replayDirectory)
         queue.async { [self] in
+            try? FileManager.default.removeItem(at: replayDirectory)
             let files = (try? FileManager.default.contentsOfDirectory(
                 at: directory,
                 includingPropertiesForKeys: [.contentModificationDateKey]
@@ -194,9 +199,9 @@ final class TerminalHistoryStore {
         }
     }
 
-    func replayCopy(for tabID: UUID) -> URL? {
-        guard isEnabled() else { return nil }
-        return disk?.makeReplayCopy(tabID: tabID)
+    func replayCopy(for tabID: UUID) async -> URL? {
+        guard isEnabled(), let disk else { return nil }
+        return await disk.makeReplayCopy(tabID: tabID)
     }
 
     /// For a tab about to lose its terminal for any reason. Closing for good
