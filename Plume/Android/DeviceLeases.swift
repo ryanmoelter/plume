@@ -584,11 +584,11 @@ final class DeviceLeaseCoordinator {
         }
     }
 
-    /// Runs `work` off the main actor, on `queue` or the simulators' own: it takes the lock and may
-    /// wait on simctl, which mustn't hold up the registry work.
-    private func onSimulators(on queue: DispatchQueue? = nil, _ work: @escaping @Sendable (SimulatorPool, _ app: String) throws -> Void) {
+    /// Runs `work` off the main actor, on the simulators' own queue: it takes the lock and may wait
+    /// on simctl, which mustn't hold up the registry work.
+    private func onSimulators(_ work: @escaping @Sendable (SimulatorPool, _ app: String) throws -> Void) {
         guard let simulators, let app = appSocket else { return }
-        (queue ?? simulatorQueue).async {
+        simulatorQueue.async {
             do {
                 try work(simulators, app)
             } catch {

@@ -102,8 +102,8 @@ struct DevicePickerView: View {
         case .listed(_, let list):
             let groups = SimulatorCatalog.pickerGroups(list)
             section("iOS Simulators") {
-                if list.isEmpty {
-                    placeholder("No simulators exist. Create one in Xcode's Devices and Simulators window.")
+                if groups.booted.isEmpty && groups.available.isEmpty {
+                    placeholder("No iPhone, iPad or Apple Watch simulators exist. Create one in Xcode's Devices and Simulators window.")
                 }
                 if !groups.booted.isEmpty {
                     subheading("Booted")
