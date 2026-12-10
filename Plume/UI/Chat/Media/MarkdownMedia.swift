@@ -111,6 +111,10 @@ nonisolated struct MarkdownMedia: Hashable, Sendable {
 
 /// The little HTML GitHub's markdown carries in practice: media tags, the
 /// filler around them, and `<details>`. Not a general HTML parser.
+///
+/// Every scan here runs on the main actor as the chat parses, so each is
+/// written by hand over `MarkdownTextScanner` to stay linear in its input:
+/// a backtracking regex over hostile text can take seconds.
 nonisolated enum MarkdownHTML {
     enum Segment: Equatable {
         case text(String)
@@ -119,13 +123,17 @@ nonisolated enum MarkdownHTML {
         case media([MarkdownMedia], source: String)
     }
 
+    /// Longer text, in UTF-16 units, is never scanned for media or details
+    /// tags and renders as plain text.
+    static let maxScannedLength = 32 * 1024
+
     /// A paragraph cut into prose and runs of media, in source order, or nil
     /// when it references no media.
     ///
     /// Media separated only by whitespace, `<br>` or wrapper tags form one
     /// run, so a row of screenshots stays one row.
     static func segments(ofParagraph text: String) -> [Segment]? {
-        guard mightHoldMedia(text) else { return nil }
+        guard mightHoldMedia(text), text.utf16.count <= maxScannedLength else { return nil }
         let matches = mediaMatches(in: text)
         guard !matches.isEmpty else { return nil }
         let ns = text as NSString
@@ -186,7 +194,7 @@ nonisolated enum MarkdownHTML {
         return cache
     }()
 
-    /// Cheap enough to run on every table cell before the regexes do.
+    /// Cheap enough to run on every table cell before a scan does.
     private static func mightHoldMedia(_ text: String) -> Bool {
         text.contains("<") || text.contains("![") || text.contains("://")
     }
@@ -196,13 +204,12 @@ nonisolated enum MarkdownHTML {
     /// The opening `<details>` tag at the start of `trimmed`: whether it
     /// carries `open`, and the text after it.
     static func detailsOpening(_ trimmed: String) -> (isOpen: Bool, rest: String)? {
-        let ns = trimmed as NSString
-        guard let match = detailsOpenTag.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) else {
-            return nil
-        }
-        let attributes = ns.substring(with: match.range(at: 1))
+        guard trimmed.utf16.first == .lessThan else { return nil }
+        let scan = MarkdownTextScanner(trimmed)
+        guard scan.matches("<details", at: 0), let end = openingTagEnd(in: scan, at: 0, nameEnd: 8) else { return nil }
+        let attributes = scan.string(8 ..< end - 1)
         let isOpen = attributes.range(of: #"(^|\s)open(\s|=|$)"#, options: [.regularExpression, .caseInsensitive]) != nil
-        return (isOpen, ns.substring(from: NSMaxRange(match.range)))
+        return (isOpen, scan.string(end ..< scan.count))
     }
 
     /// A line holding only a closing tag no block owns, which GitHub hides.
@@ -213,117 +220,324 @@ nonisolated enum MarkdownHTML {
     /// Each `<details>` and `</details>` tag in `line`, in order, less any
     /// inside inline code.
     static func detailsTags(in line: String) -> [(range: NSRange, isOpening: Bool)] {
-        let ns = line as NSString
-        return outsideCode(detailsAnyTag, in: line).map {
-            ($0, ns.substring(with: $0).hasPrefix("</") == false)
+        guard line.utf16.count <= maxScannedLength, line.utf16.contains(.lessThan) else { return [] }
+        let scan = MarkdownTextScanner(line)
+        let code = CodeSpans(scan.codeSpans())
+        var tags: [(range: NSRange, isOpening: Bool)] = []
+        var index = scan.next(.lessThan, from: 0)
+        while let start = index {
+            let isClosing = scan[start + 1] == .slash
+            let nameStart = start + (isClosing ? 2 : 1)
+            guard scan.matches("details", at: nameStart),
+                  let end = openingTagEnd(in: scan, at: start, nameEnd: nameStart + 7)
+            else {
+                index = scan.next(.lessThan, from: start + 1)
+                continue
+            }
+            if !code.touches(start ..< end) {
+                tags.append((NSRange(location: start, length: end - start), !isClosing))
+            }
+            index = scan.next(.lessThan, from: end)
         }
-    }
-
-    /// The ranges `pattern` matches in `text` that don't touch a code span.
-    private static func outsideCode(_ pattern: NSRegularExpression, in text: String) -> [NSRange] {
-        let whole = NSRange(location: 0, length: (text as NSString).length)
-        let matches = pattern.matches(in: text, range: whole).map(\.range)
-        guard !matches.isEmpty, text.contains("`") else { return matches }
-        let code = codeSpans.matches(in: text, range: whole).map(\.range)
-        return matches.filter { match in !code.contains { NSIntersectionRange($0, match).length > 0 } }
+        return tags
     }
 
     /// The text after a `<summary>` tag opening `text`, or nil when `text`
     /// doesn't open with one.
     static func summaryOpening(_ text: String) -> String? {
-        let ns = text as NSString
-        guard let open = summaryOpenTag.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
-            return nil
-        }
-        return ns.substring(from: NSMaxRange(open.range))
+        guard text.contains("<") else { return nil }
+        let scan = MarkdownTextScanner(text)
+        let start = scan.skipWhitespace(from: 0)
+        guard scan.matches("<summary", at: start),
+              let end = openingTagEnd(in: scan, at: start, nameEnd: start + 8)
+        else { return nil }
+        return scan.string(end ..< scan.count)
     }
 
     /// The first `</summary>` tag in `line`.
     static func summaryClose(in line: String) -> NSRange? {
-        summaryCloseTag.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length))?.range
+        guard line.utf16.count <= maxScannedLength, line.contains("<") else { return nil }
+        let scan = MarkdownTextScanner(line)
+        var index = scan.next(.lessThan, from: 0)
+        while let start = index {
+            if scan.matches("</summary", at: start) {
+                let close = scan.skipWhitespace(from: start + 9)
+                if scan[close] == .greaterThan { return NSRange(location: start, length: close + 1 - start) }
+            }
+            index = scan.next(.lessThan, from: start + 1)
+        }
+        return nil
     }
 
     /// A summary's label: its tags stripped, entities decoded, and its lines
-    /// joined. Inline markdown stays.
+    /// joined. Inline markdown stays. Empty for a summary too long to scan.
     static func summaryLabel(_ html: String) -> String {
-        let stripped = html.replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
-        return decodeEntities(stripped)
+        guard html.utf16.count <= maxScannedLength else { return "" }
+        let scan = MarkdownTextScanner(html)
+        var stripped: [UInt16] = []
+        stripped.reserveCapacity(scan.count)
+        var index = 0
+        while index < scan.count {
+            if scan.units[index] == .lessThan, scan[index + 1] != .greaterThan,
+               let end = scan.tagEnd(start: index, nameEnd: index + 1) {
+                stripped.append(.space)
+                index = end
+            } else {
+                stripped.append(scan.units[index])
+                index += 1
+            }
+        }
+        return decodeEntities(String(decoding: stripped, as: UTF16.self))
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
     }
 
+    /// The end of `<name>` or `<name …>`, whose name ends at `nameEnd`.
+    /// Unlike `MarkdownTextScanner.tagEnd`, the attributes may hold `<`, as
+    /// a `<details>` or `<summary>` tag's always could.
+    private static func openingTagEnd(in scan: MarkdownTextScanner, at start: Int, nameEnd: Int) -> Int? {
+        guard let unit = scan[nameEnd] else { return nil }
+        if unit == .greaterThan { return nameEnd + 1 }
+        guard MarkdownTextScanner.isWhitespace(unit),
+              let close = scan.next(.greaterThan, from: nameEnd),
+              close - start < MarkdownTextScanner.maxTagLength
+        else { return nil }
+        return close + 1
+    }
+
     // MARK: - Media matching
 
-    private struct Match {
+    nonisolated private struct Match {
         let range: NSRange
         let media: MarkdownMedia
     }
 
+    private typealias Candidate = (end: Int, media: MarkdownMedia)
+
+    /// Code spans in order, asked about ranges that only move forward.
+    nonisolated private struct CodeSpans {
+        let spans: [Range<Int>]
+        private var cursor = 0
+
+        init(_ spans: [Range<Int>]) {
+            self.spans = spans
+        }
+
+        /// The span holding `index`, or else where the next one starts.
+        mutating func locate(_ index: Int) -> (inside: Range<Int>?, nextStart: Int) {
+            while cursor < spans.count, spans[cursor].upperBound <= index { cursor += 1 }
+            guard cursor < spans.count else { return (nil, .max) }
+            let span = spans[cursor]
+            return span.contains(index) ? (span, span.lowerBound) : (nil, span.lowerBound)
+        }
+
+        /// For ranges in any order; a binary search.
+        func touches(_ range: Range<Int>) -> Bool {
+            var low = 0, high = spans.count
+            while low < high {
+                let middle = (low + high) / 2
+                if spans[middle].upperBound <= range.lowerBound { low = middle + 1 } else { high = middle }
+            }
+            return low < spans.count && spans[low].lowerBound < range.upperBound
+        }
+    }
+
+    /// Left to right, taking at each position the longest media that starts
+    /// there and touches no code span, then jumping past it. A linked image
+    /// beats the image inside it, and no text is read as two media.
     private static func mediaMatches(in text: String) -> [Match] {
-        let ns = text as NSString
-        let whole = NSRange(location: 0, length: ns.length)
-        let code = codeSpans.matches(in: text, range: whole).map(\.range)
-        var found: [Match] = []
-
-        for match in linkedImage.matches(in: text, range: whole) {
-            if var media = markdownImage(ns.substring(with: match.range(at: 1))) {
-                media.link = ns.substring(with: match.range(at: 2))
-                found.append(Match(range: match.range, media: media))
-            }
-        }
-        for match in bracketedImgTag.matches(in: text, range: whole) {
-            if var media = imgTagMedia(ns.substring(with: match.range(at: 1))) {
-                media.link = ns.substring(with: match.range(at: 2))
-                found.append(Match(range: match.range, media: media))
-            }
-        }
-        for match in linkedImgTag.matches(in: text, range: whole) {
-            if var media = imgTagMedia(ns.substring(with: match.range(at: 2))) {
-                media.link = attributes(in: ns.substring(with: match.range(at: 1)))["href"]
-                found.append(Match(range: match.range, media: media))
-            }
-        }
-        for match in markdownImagePattern.matches(in: text, range: whole) {
-            if let media = markdownImage(ns.substring(with: match.range)) {
-                found.append(Match(range: match.range, media: media))
-            }
-        }
-        for match in imgTag.matches(in: text, range: whole) {
-            if let media = imgTagMedia(ns.substring(with: match.range)) {
-                found.append(Match(range: match.range, media: media))
-            }
-        }
-        for match in videoTag.matches(in: text, range: whole) {
-            let tag = ns.substring(with: match.range)
-            let attributes = attributes(in: tag)
-            let source = attributes["src"] ?? sourceTagSource(in: tag)
-            guard let source, !source.isEmpty else { continue }
-            found.append(Match(range: match.range, media: MarkdownMedia(
-                source: source,
-                alt: attributes["title"] ?? attributes["alt"] ?? "",
-                width: dimension(attributes["width"]),
-                height: dimension(attributes["height"]),
-                kind: .video
-            )))
-        }
-        for match in bareURLLine.matches(in: text, range: whole) {
-            let source = ns.substring(with: match.range(at: 1))
-            guard let kind = bareURLKind(source) else { continue }
-            found.append(Match(range: match.range(at: 1), media: MarkdownMedia(source: source, kind: kind)))
-        }
-
-        // Earliest first, and the longer of two that start together, so a
-        // linked image beats the image inside it.
-        let ordered = found
-            .filter { candidate in !code.contains { NSIntersectionRange($0, candidate.range).length > 0 } }
-            .sorted { ($0.range.location, -$0.range.length) < ($1.range.location, -$1.range.length) }
+        let scan = MediaScan(MarkdownTextScanner(text))
+        var code = CodeSpans(scan.text.codeSpans())
         var accepted: [Match] = []
-        for match in ordered {
-            if let last = accepted.last, match.range.location < NSMaxRange(last.range) { continue }
-            accepted.append(match)
+        var index = 0
+        while index < scan.text.count {
+            let (inside, nextCode) = code.locate(index)
+            if let inside {
+                index = inside.upperBound
+                continue
+            }
+            if let best = scan.candidates(at: index, limit: nextCode).max(by: { $0.end < $1.end }) {
+                accepted.append(Match(range: NSRange(location: index, length: best.end - index), media: best.media))
+                index = best.end
+            } else {
+                index += 1
+            }
         }
         return accepted
+    }
+
+    nonisolated private final class MediaScan {
+        let text: MarkdownTextScanner
+        private lazy var bareURLs: [Int: Int] = bareURLLines()
+        private lazy var videoClosers: [Int] = positions { self.text.matches("</video>", at: $0) }
+        private lazy var sourceTags: [Int] = positions { self.text.matches("<source", at: $0) && self.text.endsWord(at: $0 + 7) }
+
+        init(_ text: MarkdownTextScanner) {
+            self.text = text
+        }
+
+        /// Every media that starts at `index` and ends by `limit`.
+        func candidates(at index: Int, limit: Int) -> [Candidate] {
+            var found: [Candidate] = []
+            switch text.units[index] {
+            case .exclamation:
+                found.append(contentsOf: [markdownImage(at: index, limit: limit)].compactMap { $0 })
+            case .openBracket:
+                found.append(contentsOf: [linkedImage(at: index, limit: limit), bracketedImgTag(at: index, limit: limit)].compactMap { $0 })
+            case .lessThan:
+                found.append(contentsOf: [linkedImgTag(at: index), imgTag(at: index), video(at: index)].compactMap { $0 })
+            default:
+                break
+            }
+            if let end = bareURLs[index], let kind = MarkdownHTML.bareURLKind(text.string(index ..< end)) {
+                found.append((end, MarkdownMedia(source: text.string(index ..< end), kind: kind)))
+            }
+            return found.filter { $0.end <= limit }
+        }
+
+        /// `![alt](destination "title")`.
+        private func markdownImage(at index: Int, limit: Int) -> Candidate? {
+            guard text[index] == .exclamation, text[index + 1] == .openBracket,
+                  let altEnd = text.next(.closeBracket, from: index + 2),
+                  altEnd - index < MarkdownTextScanner.maxTagLength,
+                  text[altEnd + 1] == .openParen,
+                  let tail = text.linkTail(at: altEnd + 2), tail.end <= limit
+            else { return nil }
+            return (tail.end, MarkdownMedia(
+                source: tail.source,
+                alt: text.string(index + 2 ..< altEnd),
+                kind: MarkdownMedia.hasVideoExtension(tail.source) ? .video : .image
+            ))
+        }
+
+        /// `[![alt](src)](link)`.
+        private func linkedImage(at index: Int, limit: Int) -> Candidate? {
+            guard let image = markdownImage(at: text.skipWhitespace(from: index + 1), limit: limit) else { return nil }
+            return linked(image, limit: limit)
+        }
+
+        /// `[<img …>](link)`.
+        private func bracketedImgTag(at index: Int, limit: Int) -> Candidate? {
+            guard let image = imgTag(at: text.skipWhitespace(from: index + 1)), image.end <= limit else { return nil }
+            return linked(image, limit: limit)
+        }
+
+        /// `image` followed by `](link)`.
+        private func linked(_ image: Candidate, limit: Int) -> Candidate? {
+            let close = text.skipWhitespace(from: image.end)
+            guard text[close] == .closeBracket, text[close + 1] == .openParen,
+                  let link = text.linkTail(at: close + 2), link.end <= limit
+            else { return nil }
+            var media = image.media
+            media.link = link.source
+            return (link.end, media)
+        }
+
+        /// `<a …><img …></a>`.
+        private func linkedImgTag(at index: Int) -> Candidate? {
+            guard let anchor = text.tag(at: index, named: ["a"]),
+                  let image = imgTag(at: text.skipWhitespace(from: anchor.end))
+            else { return nil }
+            let close = text.skipWhitespace(from: image.end)
+            guard text.matches("</a", at: close) else { return nil }
+            let end = text.skipWhitespace(from: close + 3)
+            guard text[end] == .greaterThan else { return nil }
+            var media = image.media
+            media.link = MarkdownHTML.attributes(in: text.string(index ..< anchor.end))["href"]
+            return (end + 1, media)
+        }
+
+        private func imgTag(at index: Int) -> Candidate? {
+            guard let tag = text.tag(at: index, named: ["img"]),
+                  let media = MarkdownHTML.imgTagMedia(text.string(index ..< tag.end))
+            else { return nil }
+            return (tag.end, media)
+        }
+
+        /// `<video …/>`, `<video …>…</video>`, or an opening tag alone. The
+        /// source is the tag's `src`, or else the first `<source>` inside.
+        private func video(at index: Int) -> Candidate? {
+            guard let opening = text.tag(at: index, named: ["video"]) else { return nil }
+            let attributes = MarkdownHTML.attributes(in: text.string(index ..< opening.end))
+            var end = opening.end
+            var source = attributes["src"]
+            if text[opening.end - 2] != .slash, let closer = Self.first(in: videoClosers, atOrAfter: opening.end) {
+                end = closer + 8
+                if source == nil, let tag = Self.first(in: sourceTags, atOrAfter: opening.end), tag < closer {
+                    source = sourceTagSource(at: tag)
+                }
+            }
+            guard let source, !source.isEmpty else { return nil }
+            return (end, MarkdownMedia(
+                source: source,
+                alt: attributes["title"] ?? attributes["alt"] ?? "",
+                width: MarkdownHTML.dimension(attributes["width"]),
+                height: MarkdownHTML.dimension(attributes["height"]),
+                kind: .video
+            ))
+        }
+
+        /// Remembered, since every video before one `<source>` asks for it.
+        private var sourceTagSources: [Int: String?] = [:]
+
+        private func sourceTagSource(at index: Int) -> String? {
+            if let known = sourceTagSources[index] { return known }
+            let source = text.tag(at: index, named: ["source"]).flatMap {
+                MarkdownHTML.attributes(in: text.string(index ..< $0.end))["src"]
+            }
+            sourceTagSources[index] = source
+            return source
+        }
+
+        /// Each `<` position passing `test`, in order.
+        private func positions(where test: (Int) -> Bool) -> [Int] {
+            var found: [Int] = []
+            var index = text.next(.lessThan, from: 0)
+            while let position = index {
+                if test(position) { found.append(position) }
+                index = text.next(.lessThan, from: position + 1)
+            }
+            return found
+        }
+
+        private static func first(in sorted: [Int], atOrAfter index: Int) -> Int? {
+            var low = 0, high = sorted.count
+            while low < high {
+                let middle = (low + high) / 2
+                if sorted[middle] < index { low = middle + 1 } else { high = middle }
+            }
+            return low < sorted.count ? sorted[low] : nil
+        }
+
+        /// The `http(s)` URL on each line that holds nothing else but spaces
+        /// and tabs, by where it starts.
+        private func bareURLLines() -> [Int: Int] {
+            var found: [Int: Int] = [:]
+            var lineStart = 0
+            while lineStart < text.count {
+                var index = lineStart
+                while text[index] == .space || text[index] == .tab { index += 1 }
+                let start = index
+                let schemeEnd = text.matches("https://", at: start) ? start + 8 : text.matches("http://", at: start) ? start + 7 : nil
+                var end = start
+                if let schemeEnd {
+                    end = schemeEnd
+                    while let unit = text[end], !MarkdownTextScanner.isWhitespace(unit) { end += 1 }
+                }
+                index = end
+                while text[index] == .space || text[index] == .tab { index += 1 }
+                let lineEnds = text[index].map(Self.isLineBreak) ?? true
+                if let schemeEnd, end > schemeEnd, lineEnds { found[start] = end }
+                while let unit = text[index], !Self.isLineBreak(unit) { index += 1 }
+                lineStart = index + 1
+            }
+            return found
+        }
+
+        private static func isLineBreak(_ unit: UInt16) -> Bool {
+            unit == .newline || unit == .carriageReturn || unit == 0x85 || unit == 0x2028 || unit == 0x2029
+        }
     }
 
     /// Only an attachment or an obvious video file: any other bare URL is a
@@ -346,40 +560,71 @@ nonisolated enum MarkdownHTML {
         )
     }
 
-    private static func markdownImage(_ text: String) -> MarkdownMedia? {
-        let ns = text as NSString
-        guard let match = markdownImagePattern.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
-            return nil
-        }
-        // A `<…>` destination may hold spaces; a bare one may not.
-        let destination = match.range(at: 2).location != NSNotFound ? match.range(at: 2) : match.range(at: 3)
-        let source = ns.substring(with: destination)
-        return MarkdownMedia(
-            source: source,
-            alt: ns.substring(with: match.range(at: 1)),
-            kind: MarkdownMedia.hasVideoExtension(source) ? .video : .image
-        )
-    }
-
-    private static func sourceTagSource(in videoTag: String) -> String? {
-        let ns = videoTag as NSString
-        guard let match = sourceTag.firstMatch(in: videoTag, range: NSRange(location: 0, length: ns.length)) else {
-            return nil
-        }
-        return attributes(in: ns.substring(with: match.range))["src"]
-    }
-
-    /// A tag's attributes, names lowercased, values entity-decoded.
+    /// A tag's `name=value` attributes, names lowercased, values
+    /// entity-decoded. The first of a repeated name wins.
     static func attributes(in tag: String) -> [String: String] {
-        let ns = tag as NSString
+        let units = Array(tag.utf16)
         var result: [String: String] = [:]
-        for match in attribute.matches(in: tag, range: NSRange(location: 0, length: ns.length)) {
-            let name = ns.substring(with: match.range(at: 1)).lowercased()
-            let value = (2...4).lazy
-                .map { match.range(at: $0) }
-                .first { $0.location != NSNotFound }
-                .map { ns.substring(with: $0) } ?? ""
-            if result[name] == nil { result[name] = decodeEntities(value) }
+        var index = 0
+        if units.first == .lessThan {
+            index = 1
+            while index < units.count, !MarkdownTextScanner.isWhitespace(units[index]),
+                  units[index] != .greaterThan, units[index] != .slash {
+                index += 1
+            }
+        }
+        func skipWhitespace(_ from: Int) -> Int {
+            var position = from
+            while position < units.count, MarkdownTextScanner.isWhitespace(units[position]) { position += 1 }
+            return position
+        }
+        while index < units.count {
+            let unit = units[index]
+            if unit == .doubleQuote || unit == .singleQuote {
+                index = (units[(index + 1)...].firstIndex(of: unit) ?? units.count) + 1
+                continue
+            }
+            guard MarkdownTextScanner.isASCIILetter(unit) else {
+                index += 1
+                continue
+            }
+            let nameStart = index
+            while index < units.count,
+                  MarkdownTextScanner.isASCIILetter(units[index]) || (0x30...0x39).contains(units[index]) || units[index] == 0x2D {
+                index += 1
+            }
+            let name = String(decoding: units[nameStart ..< index], as: UTF16.self).lowercased()
+            var position = skipWhitespace(index)
+            guard position < units.count, units[position] == .equals else {
+                index = position
+                continue
+            }
+            position = skipWhitespace(position + 1)
+            guard position < units.count else { break }
+            let valueRange: Range<Int>
+            if units[position] == .doubleQuote || units[position] == .singleQuote {
+                guard let close = units[(position + 1)...].firstIndex(of: units[position]) else {
+                    index = position + 1
+                    continue
+                }
+                valueRange = position + 1 ..< close
+                index = close + 1
+            } else {
+                var end = position
+                while end < units.count, !MarkdownTextScanner.isWhitespace(units[end]),
+                      ![.doubleQuote, .singleQuote, .greaterThan].contains(units[end]) {
+                    end += 1
+                }
+                guard end > position else {
+                    index = position
+                    continue
+                }
+                valueRange = position ..< end
+                index = end
+            }
+            if result[name] == nil {
+                result[name] = decodeEntities(String(decoding: units[valueRange], as: UTF16.self))
+            }
         }
         return result
     }
@@ -398,6 +643,13 @@ nonisolated enum MarkdownHTML {
         value.isFinite && (1...maxDimension).contains(value) ? value : nil
     }
 
+    // MARK: - Prose between media
+
+    /// Wrappers and breaks that only arrange media: GitHub's own `<picture>`,
+    /// a link or a centered `<p>` around an image, a `<br>` between two.
+    private static let fillerNames = ["br", "p", "div", "center", "span", "sub", "sup", "a", "picture", "source"]
+    private static let blockWrapperNames = ["p", "div", "center"]
+
     /// The text between two media, or at either end of the paragraph, as
     /// prose: empty when it is only the wrappers and breaks that arranged
     /// the media, and otherwise the text less those wrappers at its edges.
@@ -407,32 +659,91 @@ nonisolated enum MarkdownHTML {
     /// wrapper at the paragraph's own ends. Prose keeps its own `<a>`,
     /// `<sub>` and the rest, as a paragraph without media does.
     private static func proseText(_ gap: String, follows: Bool, precedesMedia: Bool) -> String {
-        let stripped = NSMutableString(string: gap)
-        for range in outsideCode(filler, in: gap).reversed() {
-            stripped.replaceCharacters(in: range, with: "")
-        }
-        if (stripped as String).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "" }
+        let scan = MarkdownTextScanner(gap)
+        if isOnlyFiller(scan) { return "" }
 
-        var text = gap.trimmingCharacters(in: .whitespacesAndNewlines)
-        while true {
-            let before = text
-            if follows {
-                text = strip(edgeAfterMedia, from: text)
-            } else {
-                text = strip(leadingBlockWrapper, from: text)
-            }
-            if precedesMedia {
-                text = strip(edgeBeforeMedia, from: text)
-            } else {
-                text = strip(trailingBlockWrapper, from: text)
-            }
-            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text == before { return text }
+        var lower = 0, upper = scan.count
+        func trim() {
+            while lower < upper, MarkdownTextScanner.isWhitespace(scan.units[lower]) { lower += 1 }
+            while upper > lower, MarkdownTextScanner.isWhitespace(scan.units[upper - 1]) { upper -= 1 }
         }
+        trim()
+        while true {
+            let before = (lower, upper)
+            if follows {
+                lower = edgeAfterMedia(in: scan, at: lower, upper: upper) ?? lower
+            } else if let tag = scan.tag(at: lower, named: blockWrapperNames), tag.end <= upper {
+                lower = tag.end
+            }
+            trim()
+            if precedesMedia {
+                upper = edgeBeforeMedia(in: scan, lower: lower, upper: upper) ?? upper
+            } else {
+                upper = trailingBlockWrapper(in: scan, lower: lower, upper: upper) ?? upper
+            }
+            trim()
+            if (lower, upper) == before { break }
+        }
+        return scan.string(lower ..< upper).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func strip(_ pattern: NSRegularExpression, from text: String) -> String {
-        pattern.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+    /// Whether `scan` is only whitespace and filler tags outside code.
+    private static func isOnlyFiller(_ scan: MarkdownTextScanner) -> Bool {
+        let code = CodeSpans(scan.codeSpans())
+        var index = 0
+        while index < scan.count {
+            let unit = scan.units[index]
+            if unit == .lessThan, let tag = scan.tag(at: index, named: fillerNames, closing: .allowed) {
+                if code.touches(index ..< tag.end) { return false }
+                index = tag.end
+                continue
+            }
+            if !MarkdownTextScanner.isWhitespace(unit) { return false }
+            index += 1
+        }
+        return true
+    }
+
+    /// Past a `<br>` or a closing filler tag at `lower`.
+    private static func edgeAfterMedia(in scan: MarkdownTextScanner, at lower: Int, upper: Int) -> Int? {
+        if let tag = scan.tag(at: lower, named: ["br"]), tag.end <= upper { return tag.end }
+        guard let end = closingTagEnd(in: scan, at: lower, names: fillerNames), end <= upper else { return nil }
+        return end
+    }
+
+    /// Where an opening filler tag ending at `upper` starts.
+    private static func edgeBeforeMedia(in scan: MarkdownTextScanner, lower: Int, upper: Int) -> Int? {
+        guard let start = lastTagStart(in: scan, lower: lower, upper: upper),
+              scan.tag(at: start, named: fillerNames)?.end == upper
+        else { return nil }
+        return start
+    }
+
+    /// Where a closing block wrapper ending at `upper` starts.
+    private static func trailingBlockWrapper(in scan: MarkdownTextScanner, lower: Int, upper: Int) -> Int? {
+        guard let start = lastTagStart(in: scan, lower: lower, upper: upper),
+              closingTagEnd(in: scan, at: start, names: blockWrapperNames) == upper
+        else { return nil }
+        return start
+    }
+
+    /// The `<` of a tag whose `>` is the last unit before `upper`.
+    private static func lastTagStart(in scan: MarkdownTextScanner, lower: Int, upper: Int) -> Int? {
+        guard upper > lower, scan.units[upper - 1] == .greaterThan,
+              let start = scan.previous(.lessThan, before: upper - 1), start >= lower
+        else { return nil }
+        if let close = scan.previous(.greaterThan, before: upper - 1), close > start { return nil }
+        return start
+    }
+
+    /// The end of `</name>` at `start`, with whitespace allowed before `>`.
+    private static func closingTagEnd(in scan: MarkdownTextScanner, at start: Int, names: [String]) -> Int? {
+        guard scan[start] == .lessThan, scan[start + 1] == .slash else { return nil }
+        for name in names where scan.matches(name, at: start + 2) {
+            let close = scan.skipWhitespace(from: start + 2 + name.utf16.count)
+            if scan[close] == .greaterThan { return close + 1 }
+        }
+        return nil
     }
 
     private static func decodeEntities(_ text: String) -> String {
@@ -445,33 +756,4 @@ nonisolated enum MarkdownHTML {
             .replacingOccurrences(of: "&nbsp;", with: " ")
             .replacingOccurrences(of: "&amp;", with: "&")
     }
-
-    // MARK: - Patterns
-
-    private static func regex(_ pattern: String, _ options: NSRegularExpression.Options = [.caseInsensitive]) -> NSRegularExpression {
-        try! NSRegularExpression(pattern: pattern, options: options)
-    }
-
-    private static let codeSpans = regex(#"(`+)[\s\S]*?(?<!`)\1(?!`)"#, [])
-    private static let imgTag = regex(#"<img\b[^>]*>"#)
-    private static let videoTag = regex(#"<video\b[^>]*?/>|<video\b[^>]*>[\s\S]*?</video>|<video\b[^>]*>"#)
-    private static let sourceTag = regex(#"<source\b[^>]*>"#)
-    private static let markdownImagePattern = regex(#"!\[([^\]]*)\]\(\s*(?:<([^<>\n]+)>|([^\s)>]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"#, [])
-    private static let linkedImage = regex(#"\[\s*(!\[[^\]]*\]\([^)]*\))\s*\]\(\s*<?([^\s)>]+)>?[^)]*\)"#, [])
-    private static let bracketedImgTag = regex(#"\[\s*(<img\b[^>]*>)\s*\]\(\s*<?([^\s)>]+)>?[^)]*\)"#)
-    private static let linkedImgTag = regex(#"(<a\b[^>]*>)\s*(<img\b[^>]*>)\s*</a\s*>"#)
-    private static let bareURLLine = regex(#"^[ \t]*(https?://\S+)[ \t]*$"#, [.caseInsensitive, .anchorsMatchLines])
-    private static let attribute = regex(#"([a-zA-Z][a-zA-Z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, [])
-    /// Wrappers and breaks that only arrange media: GitHub's own `<picture>`,
-    /// a link or a centered `<p>` around an image, a `<br>` between two.
-    private static let filler = regex(#"</?(?:br|p|div|center|span|sub|sup|a|picture|source)\b[^>]*>"#)
-    private static let fillerNames = "br|p|div|center|span|sub|sup|a|picture|source"
-    private static let edgeAfterMedia = regex(#"^\s*(?:<br\b[^>]*>|</(?:"# + fillerNames + #")\s*>)"#)
-    private static let edgeBeforeMedia = regex(#"(?:<br\b[^>]*>|<(?:"# + fillerNames + #")\b[^>]*>)\s*$"#)
-    private static let leadingBlockWrapper = regex(#"^\s*<(?:p|div|center)\b[^>]*>"#)
-    private static let trailingBlockWrapper = regex(#"</(?:p|div|center)\s*>\s*$"#)
-    private static let detailsOpenTag = regex(#"^<details((?:\s[^>]*)?)>"#)
-    private static let detailsAnyTag = regex(#"</?details(?:\s[^>]*)?>"#)
-    private static let summaryOpenTag = regex(#"^\s*<summary(?:\s[^>]*)?>"#)
-    private static let summaryCloseTag = regex(#"</summary\s*>"#)
 }
