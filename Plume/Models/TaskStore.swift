@@ -701,6 +701,7 @@ enum TaskStore {
     static func unarchive(_ task: WorkTask) {
         task.isArchived = false
         task.archivedAt = nil
+        UnreadPersistence().restoreTerminalMarks(task.tabs)
         for tab in task.tabs where tab.kind == .agent {
             StatusEngine.shared.restore(tabID: tab.id, taskID: task.id, lastStatus: tab.lastStatus)
             // Seeded before any watch below, so a fallback read racing in
@@ -749,9 +750,10 @@ enum TaskStore {
             among: (try? context.fetch(FetchDescriptor<WorkTask>())) ?? [],
             directories: .shared
         )
-        forgetTabs(of: task)
+        forgetTabs(of: task, capturingHistory: false)
         for tab in task.tabs {
             ChildSessionIndex.shared.forget(tab)
+            TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
         }
         // The row that took these watches is going away with the task, and a
         // deleted row is not guaranteed to run its own teardown. Another
@@ -813,6 +815,9 @@ enum TaskStore {
                         deleteBranch: deleteBranch
                     )
                 } catch {
+                    // The task stays, so its tabs keep the marks the teardown
+                    // above cleared from memory.
+                    UnreadPersistence().restoreTerminalMarks(task.tabs)
                     onError(error.localizedDescription)
                     return
                 }
@@ -826,12 +831,12 @@ enum TaskStore {
     /// Forgets every tab of a task that closes as a whole. A child whose
     /// parent is in another task closes as `closeTab` closes it; a parent
     /// closing with it drops its notes anyway.
-    private static func forgetTabs(of task: WorkTask) {
+    private static func forgetTabs(of task: WorkTask, capturingHistory: Bool = true) {
         for tab in task.tabs {
             if let parent = openParent(of: tab), parent.task?.id != task.id {
                 ChildSessionCoordinator.shared.childClosing(tab)
             }
-            forgetTab(tab)
+            forgetTab(tab, capturingHistory: capturingHistory)
         }
     }
 
@@ -839,8 +844,15 @@ enum TaskStore {
     /// in-memory store keyed by tab id. Closing one tab, archiving its task and
     /// deleting its task all go through here, so none can drift into forgetting
     /// less than the others.
-    static func forgetTab(_ tab: TaskTab) {
+    ///
+    /// A terminal's output is captured first, since archiving keeps it and a
+    /// failed worktree removal keeps the task. A caller that deletes the tab
+    /// for good passes false and deletes the history itself.
+    static func forgetTab(_ tab: TaskTab, capturingHistory: Bool = true) {
         let tabID = tab.id
+        if capturingHistory {
+            TerminalHistoryStore.shared.captureBeforeClosing(SurfaceManager.shared.existingSession(for: tabID))
+        }
         if let taskID = tab.task?.id {
             StatusEngine.shared.forget(tabID: tabID, taskID: taskID)
         }
@@ -891,7 +903,8 @@ enum TaskStore {
     static func closeTab(_ tab: TaskTab, in context: ModelContext) {
         guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
-        forgetTab(tab)
+        forgetTab(tab, capturingHistory: false)
+        TerminalHistoryStore.shared.deleteHistory(tabID: tab.id)
         ChildSessionIndex.shared.forget(tab)
         guard let task = tab.task else {
             context.delete(tab)

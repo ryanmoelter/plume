@@ -1,8 +1,10 @@
 import Foundation
+import SwiftData
 
 /// Stores chat tabs' unread marks on `TaskTab.unreadMessageID`, and brings
 /// them back at launch for `UnreadStore` to confirm against each tab's
-/// transcript. Terminal tabs keep theirs in memory only.
+/// transcript. Terminal tabs store theirs on `TaskTab.terminalUnread`, and
+/// come back as they were, with nothing to confirm against.
 @MainActor
 struct UnreadPersistence {
     var unread: UnreadStore = .shared
@@ -20,6 +22,13 @@ struct UnreadPersistence {
                   messageID == nil || Self.persists(tab)
             else { return }
             tab.unreadMessageID = messageID
+        }
+        // Saved at once: a bell or a glance at the tab may be the only change
+        // before a quit, and nothing else would flush it.
+        unread.onMarkChanged = { tabID, isUnread in
+            guard let tab = tab(tabID), tab.kind == .terminal, tab.terminalUnread != isUnread else { return }
+            tab.terminalUnread = isUnread
+            try? tab.modelContext?.save()
         }
         transcripts.onLatestMessageChanged = { [unread] tabID, messageID in
             guard let tab = tab(tabID), Self.persists(tab), tab.provider == .claudeCode else { return }
@@ -50,6 +59,7 @@ struct UnreadPersistence {
     func restore(_ tabs: some Sequence<TaskTab>) -> [Task<Void, Never>] {
         var cacheReads: [Task<Void, Never>] = []
         for tab in tabs {
+            restoreTerminalMark(tab)
             guard let messageID = tab.unreadMessageID else { continue }
             guard Self.persists(tab) else {
                 tab.unreadMessageID = nil
@@ -75,6 +85,21 @@ struct UnreadPersistence {
             }
         }
         return cacheReads
+    }
+
+    /// For tabs whose in-memory marks were dropped while their rows stayed:
+    /// an archived task coming back, or one whose worktree removal failed.
+    func restoreTerminalMarks(_ tabs: some Sequence<TaskTab>) {
+        for tab in tabs { restoreTerminalMark(tab) }
+    }
+
+    private func restoreTerminalMark(_ tab: TaskTab) {
+        guard tab.terminalUnread else { return }
+        if tab.kind == .terminal {
+            unread.restoreTerminalMark(tabID: tab.id)
+        } else {
+            tab.terminalUnread = false
+        }
     }
 
     private func cachedLatestItem(of tab: TaskTab) -> Task<String?, Never>? {

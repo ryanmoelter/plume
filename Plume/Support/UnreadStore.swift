@@ -15,8 +15,9 @@ import Observation
 /// reports what to store, and `restore(tabID:messageID:)` brings a stored mark
 /// back. A restored mark is kept only while the tab's latest message is still
 /// that one: the transcript is the source of truth, so a conversation that
-/// moved on while Plume was closed reads as read. Other tabs' marks stay in
-/// memory, like `BellStore`.
+/// moved on while Plume was closed reads as read. A terminal tab's mark
+/// survives through `onMarkChanged` and `restoreTerminalMark(tabID:)`, with
+/// nothing to confirm it against.
 @MainActor
 @Observable
 final class UnreadStore {
@@ -31,6 +32,10 @@ final class UnreadStore {
 
     /// The message ID to store for a tab's mark, or nil to clear it.
     @ObservationIgnored var onStoredMarkChanged: ((UUID, String?) -> Void)?
+    /// Whether a tab is unread, each time that changes. For marks with no
+    /// message, which a nil from `onStoredMarkChanged` cannot tell apart from
+    /// a cleared mark.
+    @ObservationIgnored var onMarkChanged: ((UUID, Bool) -> Void)?
     @ObservationIgnored private var latestMessageIDs: [UUID: String] = [:]
     /// Stored marks waiting for the tab's transcript to confirm them.
     @ObservationIgnored private var pendingRestores: [UUID: String] = [:]
@@ -117,6 +122,11 @@ final class UnreadStore {
         }
     }
 
+    /// Brings back a terminal tab's mark, which has no transcript to confirm.
+    func restoreTerminalMark(tabID: UUID) {
+        unreadTabs.insert(tabID)
+    }
+
     func isAwaitingRestore(tabID: UUID) -> Bool {
         pendingRestores[tabID] != nil
     }
@@ -156,6 +166,7 @@ final class UnreadStore {
         let wasPending = pendingRestores.removeValue(forKey: tabID) != nil
         let changed = unread ? unreadTabs.insert(tabID).inserted : unreadTabs.remove(tabID) != nil
         guard changed || wasPending else { return }
+        if changed { onMarkChanged?(tabID, unread) }
         restoredMarks.removeValue(forKey: tabID)
         onStoredMarkChanged?(tabID, unread ? latestMessageIDs[tabID] : nil)
         if unread, latestMessageIDs[tabID] == nil, latestMessageLookups.insert(tabID).inserted {

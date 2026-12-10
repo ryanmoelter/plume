@@ -7,6 +7,7 @@ struct GeneralSettingsPane: View {
     @State private var appleIntelligenceTurnedOff = TaskTitleSummarizer.shared.isModelTurnedOff
 
     private static let taskTitlesCaption = "Uses Apple Intelligence securely on this Mac"
+    private static let terminalOutputCaption = "Saved only on this Mac. Turning this off deletes saved output."
 
     var body: some View {
         Form {
@@ -45,6 +46,24 @@ struct GeneralSettingsPane: View {
                 .disabled(appleIntelligenceTurnedOff)
             } header: {
                 Text("Task titles")
+            }
+
+            Section {
+                Toggle(isOn: $settings.restoresTerminalOutput) {
+                    Text("Show a terminal's earlier output after Plume restarts")
+                    Text(Self.terminalOutputCaption)
+                        .plumeID(AccessibilityID.settingsRestoreTerminalOutputCaption, value: Self.terminalOutputCaption)
+                }
+                .plumeID(
+                    AccessibilityID.settingsRestoreTerminalOutputToggle,
+                    value: settings.restoresTerminalOutput ? "on" : "off",
+                    invoke: { settings.restoresTerminalOutput.toggle() }
+                )
+                .onChange(of: settings.restoresTerminalOutput) { _, restores in
+                    if !restores { TerminalHistoryStore.shared.deleteAll() }
+                }
+            } header: {
+                Text("Terminals")
             }
 
             Section {

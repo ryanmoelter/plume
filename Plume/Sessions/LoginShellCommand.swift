@@ -145,4 +145,44 @@ nonisolated enum LoginShellCommand {
         let resolvedShell = shell?.isEmpty == false ? shell! : "/bin/zsh"
         return "\(resolvedShell) -li"
     }
+
+    /// Names the replay copy `replayingLoginShell` prints and deletes.
+    static let restoreHistoryEnvironmentKey = "PLUME_RESTORE_HISTORY"
+
+    /// `loginShell`, after printing a tab's saved output as output before the
+    /// first prompt.
+    ///
+    /// Ghostty injects its shell integration only when the surface's command
+    /// is zsh or bash, and here it is `/bin/sh`. So the prelude sets the
+    /// variables the package's integration scripts document for hosts that
+    /// start the shell themselves, which `GhosttyShellIntegrationContractTests`
+    /// guards. `injectsIntegration` is false when the user's ghostty config
+    /// turns detection off. `/bin/bash` gets none, as from Ghostty itself.
+    static func replayingLoginShell(
+        shell: String? = ProcessInfo.processInfo.environment["SHELL"],
+        injectsIntegration: Bool = true
+    ) -> String {
+        let resolvedShell = shell?.isEmpty == false ? shell! : "/bin/zsh"
+        let quotedShell = shellQuoted(resolvedShell)
+        let key = restoreHistoryEnvironmentKey
+        var script = #"cat -- "$\#(key)" 2>/dev/null; rm -f -- "$\#(key)"; unset \#(key); "#
+        let integration = "$GHOSTTY_RESOURCES_DIR/shell-integration"
+        switch URL(fileURLWithPath: resolvedShell).lastPathComponent {
+        case "zsh" where injectsIntegration:
+            script += #"if [ -n "${GHOSTTY_RESOURCES_DIR:-}" ]; then "#
+                + #"if [ -n "${ZDOTDIR+x}" ]; then export GHOSTTY_ZSH_ZDOTDIR="$ZDOTDIR"; fi; "#
+                + #"export ZDOTDIR="\#(integration)/zsh"; fi; "#
+                + "exec \(quotedShell) -li"
+        case "bash" where injectsIntegration && resolvedShell != "/bin/bash":
+            script += #"if [ -n "${GHOSTTY_RESOURCES_DIR:-}" ]; then "#
+                + #"if [ -n "${ENV+x}" ]; then export GHOSTTY_BASH_ENV="$ENV"; fi; "#
+                + #"if [ -z "${HISTFILE+x}" ]; then export HISTFILE="$HOME/.bash_history" GHOSTTY_BASH_UNEXPORT_HISTFILE=1; fi; "#
+                + #"export GHOSTTY_BASH_INJECT=1 ENV="\#(integration)/bash/ghostty.bash"; "#
+                + "exec \(quotedShell) --posix -li; fi; "
+                + "exec \(quotedShell) -li"
+        default:
+            script += "exec \(quotedShell) -li"
+        }
+        return "/bin/sh -c \(shellQuoted(script))"
+    }
 }

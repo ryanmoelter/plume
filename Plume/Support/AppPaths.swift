@@ -104,6 +104,11 @@ nonisolated enum AppPaths {
             .appending(path: parentTabID.uuidString)
     }
 
+    /// Terminal tabs' saved output. `TerminalHistoryDisk` owns the files.
+    static var terminalHistoryDirectory: URL {
+        applicationSupport.appending(path: "terminal-history", directoryHint: .isDirectory)
+    }
+
     /// The debug control server's sockets, one per running instance.
     static var controlDirectory: URL {
         applicationSupport.appending(path: "control")

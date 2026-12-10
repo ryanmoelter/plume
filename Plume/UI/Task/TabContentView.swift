@@ -377,14 +377,31 @@ private struct TerminalTabHost: View {
             // Options are read once at creation, so this places a new tab and
             // never moves a live one.
             // A tab opened to run a command already has its surface.
-            session = SurfaceManager.shared.existingSession(for: tab.id) ?? SurfaceManager.shared.session(
+            let existing = SurfaceManager.shared.existingSession(for: tab.id)
+            guard TerminalHistoryStore.recordsHistory(kind: tab.kind, hasExistingSession: existing != nil) else {
+                session = existing ?? SurfaceManager.shared.session(for: tab.id, options: shellOptions(replaying: nil))
+                return
+            }
+            let created = SurfaceManager.shared.session(
                 for: tab.id,
-                options: TerminalSurfaceOptions(
-                    workingDirectory: TabDirectoryStore.shared.startingDirectory(for: tab, in: task),
-                    envVars: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id),
-                    command: LoginShellCommand.loginShell()
-                )
+                options: shellOptions(replaying: TerminalHistoryStore.shared.replayCopy(for: tab.id))
             )
+            created.recordsHistory = true
+            session = created
         }
+    }
+
+    private func shellOptions(replaying replayCopy: URL?) -> TerminalSurfaceOptions {
+        var environment = LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)
+        var command = LoginShellCommand.loginShell()
+        if let replayCopy {
+            environment[LoginShellCommand.restoreHistoryEnvironmentKey] = replayCopy.path
+            command = LoginShellCommand.replayingLoginShell(injectsIntegration: GhosttyRuntime.shared.detectsShellIntegration)
+        }
+        return TerminalSurfaceOptions(
+            workingDirectory: TabDirectoryStore.shared.startingDirectory(for: tab, in: task),
+            envVars: environment,
+            command: command
+        )
     }
 }

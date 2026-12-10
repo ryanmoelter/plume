@@ -50,6 +50,9 @@ struct PlumeApp: App {
             CLICommandHandler.shared.modelContext = modelContainer.mainContext
             GitConfigSettingsImport.runOnce(modelContext: modelContainer.mainContext)
             RemoteReservationLedger.sweepAtLaunch()
+            // Before any view: the sweep empties the replay copies a tab's
+            // view makes.
+            TerminalHistoryStore.shared.start(keeping: Self.allTabIDs(in: modelContainer.mainContext))
             if let socket = CLIServer.shared.socketPath {
                 DeviceLeaseCoordinator.shared.start(appSocket: socket, liveTabIDs: Self.liveTabIDs(in: modelContainer.mainContext))
             }
@@ -72,6 +75,15 @@ struct PlumeApp: App {
         return Set(tasks.filter { !$0.isArchived }.flatMap { $0.tabs.map(\.id) })
     }
 
+    /// Every tab, archived ones included, or nil when the store can't vouch
+    /// for that: one just moved aside and started empty still has its tabs.
+    private static func allTabIDs(in context: ModelContext) -> Set<UUID>? {
+        guard !storeWasMovedAside, let tabs = try? context.fetch(FetchDescriptor<TaskTab>()) else { return nil }
+        return Set(tabs.map(\.id))
+    }
+
+    private static var storeWasMovedAside = false
+
     /// Opens the store, and on failure moves it aside and starts empty rather
     /// than leaving an installed app that cannot launch. Losing the data beats
     /// having no way in; the moved-aside file keeps it recoverable by hand.
@@ -87,6 +99,7 @@ struct PlumeApp: App {
         }
 
         archiveStore()
+        storeWasMovedAside = true
 
         do {
             return try ModelContainer(for: schema, configurations: [configuration])
