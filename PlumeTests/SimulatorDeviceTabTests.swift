@@ -104,6 +104,15 @@ struct SimulatorPressedKeysTests {
         #expect(keys.holds(keyCode: rightShift))
     }
 
+    @Test func capsLockFollowsTheMacRatherThanToggling() {
+        var keys = SimulatorPressedKeys()
+        let capsLock: UInt16 = 0x39
+        #expect(keys.inputs(type: .flagsChanged, keyCode: capsLock, modifierFlags: .capsLock, isRepeat: false) == [.simulatorCapsLock(on: true)])
+        #expect(keys.inputs(type: .flagsChanged, keyCode: capsLock, modifierFlags: [], isRepeat: false) == [.simulatorCapsLock(on: false)])
+        #expect(!keys.holds(keyCode: capsLock))
+        #expect(keys.releaseAll() == [])
+    }
+
     @Test func releasingAllLiftsEveryHeldKey() {
         var keys = SimulatorPressedKeys()
         _ = keys.inputs(type: .flagsChanged, keyCode: leftShift, modifierFlags: .shift, isRepeat: false)

@@ -38,10 +38,8 @@ nonisolated struct SimulatorPressedKeys {
             return [.simulatorKey(usage: usage, phase: .up)]
         case .flagsChanged:
             guard Self.modifierKeyCodes.contains(keyCode) else { return nil }
-            // Each press of Caps Lock toggles it, and AppKit reports only the toggle.
-            if keyCode == Self.capsLockKeyCode {
-                return [.simulatorKey(usage: usage, phase: .down), .simulatorKey(usage: usage, phase: .up)]
-            }
+            // AppKit reports only Caps Lock's new state, so the guest follows the Mac's rather than toggling blind.
+            if keyCode == Self.capsLockKeyCode { return [Self.capsLockSync(modifierFlags: modifierFlags)] }
             // The flags say which side is down, so a release after `releaseAll` never reads as a press.
             guard let key = AndroidModifierKey(macKeyCode: keyCode) else { return nil }
             let isDown = AndroidModifierKey.held(in: modifierFlags).contains(key)
@@ -53,6 +51,11 @@ nonisolated struct SimulatorPressedKeys {
             held[keyCode] = nil
             return [.simulatorKey(usage: usage, phase: .up)]
         }
+    }
+
+    /// Brings the guest's Caps Lock to the Mac's, which may have changed while another view had focus.
+    static func capsLockSync(modifierFlags: NSEvent.ModifierFlags) -> DeviceInput {
+        .simulatorCapsLock(on: modifierFlags.contains(.capsLock))
     }
 
     mutating func releaseAll() -> [DeviceInput] {

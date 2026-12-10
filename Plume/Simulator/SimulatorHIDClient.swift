@@ -88,6 +88,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     private var client: NSObject?
     private var completion: AnyObject?
     private var needsReconnect = false
+    private var isCapsLockOn = false
     private var closed = false
 
     /// Fails when the device isn't booted or this Xcode lacks the Indigo entry points. A send that
@@ -108,16 +109,27 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         queue.async { [self] in sendKey(phase, usage: usage) }
     }
 
-    /// Types characters that have a US-keyboard key, skipping the rest.
+    /// Types characters that have a US-keyboard key, skipping the rest, up to
+    /// `SimulatorKeyboardUsage.pasteLimit` characters.
     func type(_ text: String) {
-        let strokes = text.compactMap(SimulatorKeyboardUsage.keyStroke(for:))
         queue.async { [self] in
-            for stroke in strokes {
-                if stroke.shift { sendKey(.down, usage: SimulatorKeyboardUsage.leftShift) }
-                sendKey(.down, usage: stroke.usage)
-                sendKey(.up, usage: stroke.usage)
-                if stroke.shift { sendKey(.up, usage: SimulatorKeyboardUsage.leftShift) }
+            if !text.dropFirst(SimulatorKeyboardUsage.pasteLimit).isEmpty {
+                EmulatorLog.info("simulator \(device.name): typing only the first \(SimulatorKeyboardUsage.pasteLimit) characters of a paste")
             }
+            for event in SimulatorKeyboardUsage.keyEvents(typing: text, capsLockOn: isCapsLockOn) {
+                sendKey(event.phase, usage: event.usage)
+            }
+        }
+    }
+
+    /// Toggles the guest's Caps Lock when it differs from `on`. The guest's state is assumed off
+    /// when the client starts, since a key can only toggle it, never read it.
+    func setCapsLock(_ on: Bool) {
+        queue.async { [self] in
+            guard on != isCapsLockOn else { return }
+            sendKey(.down, usage: SimulatorKeyboardUsage.capsLock)
+            sendKey(.up, usage: SimulatorKeyboardUsage.capsLock)
+            isCapsLockOn = on
         }
     }
 

@@ -66,6 +66,47 @@ struct SimulatorKeyboardUsageTests {
         #expect(SimulatorKeyboardUsage.usage(forMacKeyCode: 0x3F) == nil) // Fn
     }
 
+    /// Keypad usages are 0x53–0x63 in HID's own order, plus keypad = at 0x67.
+    @Test func keypadKeysMapToTheKeypadUsages() {
+        let keypad: [UInt16: UInt32] = [
+            0x47: 0x53, 0x4B: 0x54, 0x43: 0x55, 0x4E: 0x56, 0x45: 0x57, 0x4C: 0x58,
+            0x53: 0x59, 0x54: 0x5A, 0x55: 0x5B, 0x56: 0x5C, 0x57: 0x5D,
+            0x58: 0x5E, 0x59: 0x5F, 0x5B: 0x60, 0x5C: 0x61, 0x52: 0x62,
+            0x41: 0x63, 0x51: 0x67,
+        ]
+        for (keyCode, usage) in keypad {
+            #expect(SimulatorKeyboardUsage.usage(forMacKeyCode: keyCode) == usage)
+        }
+    }
+
+    @Test func theISOSectionKeyIsTheNonUSBackslash() {
+        #expect(SimulatorKeyboardUsage.usage(forMacKeyCode: 0x0A) == 0x64)
+    }
+
+    @Test func typingPressesShiftAroundShiftedCharacters() {
+        let a: UInt32 = 0x04
+        let shift = SimulatorKeyboardUsage.leftShift
+        #expect(SimulatorKeyboardUsage.keyEvents(typing: "aA", capsLockOn: false) == [
+            SimulatorKeyEvent(usage: a, phase: .down), SimulatorKeyEvent(usage: a, phase: .up),
+            SimulatorKeyEvent(usage: shift, phase: .down), SimulatorKeyEvent(usage: a, phase: .down),
+            SimulatorKeyEvent(usage: a, phase: .up), SimulatorKeyEvent(usage: shift, phase: .up),
+        ])
+    }
+
+    @Test func typingStopsAtTheLimit() {
+        #expect(SimulatorKeyboardUsage.keyEvents(typing: "abc", capsLockOn: false, limit: 2).map(\.usage) == [0x04, 0x04, 0x05, 0x05])
+    }
+
+    @Test func typingWithCapsLockOnTurnsItOffForTheTextAndBackOnAfter() {
+        let a: UInt32 = 0x04
+        let caps = SimulatorKeyboardUsage.capsLock
+        #expect(SimulatorKeyboardUsage.keyEvents(typing: "a", capsLockOn: true) == [
+            SimulatorKeyEvent(usage: caps, phase: .down), SimulatorKeyEvent(usage: caps, phase: .up),
+            SimulatorKeyEvent(usage: a, phase: .down), SimulatorKeyEvent(usage: a, phase: .up),
+            SimulatorKeyEvent(usage: caps, phase: .down), SimulatorKeyEvent(usage: caps, phase: .up),
+        ])
+    }
+
     @Test func macLetterKeysAgreeWithTypedLetters() {
         let ansiLetterKeyCodes: [Character: UInt16] = [
             "a": 0x00, "s": 0x01, "d": 0x02, "f": 0x03, "h": 0x04, "g": 0x05, "z": 0x06, "x": 0x07, "c": 0x08,
