@@ -65,7 +65,8 @@ struct SidebarSnapshotTests {
             ),
             at: Self.now
         )
-        expectHostedSnapshot(of: SidebarQuotaRow(quota: quota, settings: settings), named: "quotaRow", width: 240)
+        let poller = ClaudeUsagePoller(store: quota, settings: settings, fetch: { _ in .failed }, canPoll: false)
+        expectHostedSnapshot(of: SidebarQuotaRow(quota: quota, settings: settings, poller: poller), named: "quotaRow", width: 240)
         #expect(quota.now == Self.now, "the row's ticker moved the clock mid-snapshot")
     }
 
