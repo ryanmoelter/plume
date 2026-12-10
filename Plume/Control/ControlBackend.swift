@@ -113,6 +113,10 @@ enum ControlDispatcher {
                 result = .childSessionList(
                     try ControlChildSessionCommands.list(params, in: try ControlTabCommands.frontmostContext())
                 )
+            case .readTerminal(let params):
+                result = .terminal(try ControlTerminalCommands.read(params, in: try ControlTabCommands.frontmostContext()))
+            case .pasteTerminal(let params):
+                result = .terminal(try ControlTerminalCommands.paste(params, in: try ControlTabCommands.frontmostContext()))
             case .startChildSession(let params):
                 result = .childSession(
                     try await ControlChildSessionCommands.start(params, in: try ControlTabCommands.frontmostContext())
