@@ -1,6 +1,8 @@
 #if DEBUG
 import AppKit
 import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 import CoreText
 import Foundation
 
@@ -8,7 +10,8 @@ import Foundation
 /// fixtures render images and videos with no network and no token.
 ///
 /// The URL says what to make. A last path component containing `video`, or a
-/// video extension, makes a short mp4; anything else a PNG labeled with that
+/// video extension, makes a short mp4; one containing `gif` an animated GIF;
+/// one containing `svg` an SVG; anything else a PNG labeled with that
 /// component. `w` and `h` query items set the pixel size, and a component
 /// containing `missing` fails like a 404, and a video named with `large` is
 /// 120 MB to the size cap, so it waits for a click. `PLUME_PR_FAKE_DELAY_MS`
@@ -62,6 +65,19 @@ nonisolated struct FakeRemoteMediaFetcher: RemoteMediaFetching {
             let file = try RemoteMediaDiskCache.store(movie, for: url, fileExtension: "mp4", in: directory)
             return RemoteMediaFile(file: file, mimeType: "video/mp4", isNew: true)
         }
+        if name.lowercased().contains("gif") {
+            guard let gif = Self.animatedGIF(width: size.width, height: size.height, label: name) else {
+                throw RemoteMediaError(message: "could not draw a fake GIF")
+            }
+            try gif.write(to: temporary)
+            let file = try RemoteMediaDiskCache.store(temporary, for: url, fileExtension: "gif", in: directory)
+            return RemoteMediaFile(file: file, mimeType: "image/gif", isNew: true)
+        }
+        if name.lowercased().contains("svg") {
+            try Data(Self.svg(width: size.width, height: size.height, label: name).utf8).write(to: temporary)
+            let file = try RemoteMediaDiskCache.store(temporary, for: url, fileExtension: "svg", in: directory)
+            return RemoteMediaFile(file: file, mimeType: "image/svg+xml", isNew: true)
+        }
         guard let png = Self.png(width: size.width, height: size.height, label: name) else {
             throw RemoteMediaError(message: "could not draw a fake image")
         }
@@ -78,12 +94,50 @@ nonisolated struct FakeRemoteMediaFetcher: RemoteMediaFetching {
     }
 
     static func png(width: Int, height: Int, label: String) -> Data? {
+        guard let image = picture(width: width, height: height, label: label, hue: hue(for: label)) else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+
+    /// Eight frames cycling through hues, looping forever.
+    static func animatedGIF(width: Int, height: Int, label: String) -> Data? {
+        let frames = 8
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, frames, nil) else { return nil }
+        CGImageDestinationSetProperties(destination, [
+            kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0],
+        ] as CFDictionary)
+        let base = hue(for: label)
+        for frame in 0..<frames {
+            let hue = (base + CGFloat(frame) / CGFloat(frames)).truncatingRemainder(dividingBy: 1)
+            guard let image = picture(width: width, height: height, label: "\(label) \(frame + 1)/\(frames)", hue: hue) else { return nil }
+            CGImageDestinationAddImage(destination, image, [
+                kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.25],
+            ] as CFDictionary)
+        }
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
+    }
+
+    static func svg(width: Int, height: Int, label: String) -> String {
+        let color = NSColor(hue: hue(for: label), saturation: 0.45, brightness: 0.85, alpha: 1).usingColorSpace(.sRGB)!
+        let hex = String(format: "#%02X%02X%02X", Int(color.redComponent * 255), Int(color.greenComponent * 255), Int(color.blueComponent * 255))
+        let fontSize = max(14, min(width, height) / 10)
+        return """
+        <svg xmlns="http://www.w3.org/2000/svg" width="\(width)" height="\(height)" viewBox="0 0 \(width) \(height)">
+        <rect width="\(width)" height="\(height)" fill="\(hex)"/>
+        <circle cx="\(width / 2)" cy="\(height / 2)" r="\(min(width, height) / 3)" fill="none" stroke="white" stroke-width="\(max(2, min(width, height) / 50))"/>
+        <text x="24" y="\(24 + fontSize)" font-family="Helvetica" font-weight="bold" font-size="\(fontSize)" fill="white">\(label) \(width)×\(height)</text>
+        </svg>
+        """
+    }
+
+    private static func picture(width: Int, height: Int, label: String, hue: CGFloat) -> CGImage? {
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        let color = NSColor(hue: hue(for: label), saturation: 0.45, brightness: 0.85, alpha: 1)
+        let color = NSColor(hue: hue, saturation: 0.45, brightness: 0.85, alpha: 1)
         context.setFillColor(color.cgColor)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.setStrokeColor(NSColor.white.withAlphaComponent(0.6).cgColor)
@@ -98,9 +152,7 @@ nonisolated struct FakeRemoteMediaFetcher: RemoteMediaFetching {
         let framesetter = CTFramesetterCreateWithAttributedString(attributed)
         let path = CGPath(rect: CGRect(x: 24, y: 24, width: width - 48, height: height - 48), transform: nil)
         CTFrameDraw(CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil), context)
-
-        guard let image = context.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        return context.makeImage()
     }
 
     /// One second of frames sweeping through hues.

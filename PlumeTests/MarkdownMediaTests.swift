@@ -802,6 +802,33 @@ struct MarkdownMediaTests {
         }
     }
 
+    @Test func fakeFetcherDrawsAnimatedGIFsAndSVGs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-fake-media-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fetcher = FakeRemoteMediaFetcher(directory: directory)
+        let assets = "https://github.com/user-attachments/assets"
+
+        let gif = await RemoteMediaStore.resolve(
+            MarkdownMedia(source: "\(assets)/typing-gif?w=120&h=60", kind: .image), fetcher: fetcher, allowsLocalFiles: false
+        ).entry
+        guard case let .image(_, gifFile, isAnimated) = gif else {
+            Issue.record("expected an image, got \(gif)")
+            return
+        }
+        #expect(isAnimated)
+        #expect(gifFile.pathExtension == "gif")
+
+        let svg = await RemoteMediaStore.resolve(
+            MarkdownMedia(source: "\(assets)/flow-svg?w=300&h=150", kind: .image), fetcher: fetcher, allowsLocalFiles: false
+        ).entry
+        guard case let .image(drawn, svgFile, _) = svg else {
+            Issue.record("expected an image, got \(svg)")
+            return
+        }
+        #expect(svgFile.pathExtension == "svg")
+        #expect(drawn.size == CGSize(width: 300, height: 150))
+    }
+
     @Test func animatedGIFLoadsWholeAndLocalFilesNeedTrust() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plume-gif-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1068,6 +1095,7 @@ struct MarkdownMediaTests {
         #expect(FakeGitHubScenario.named("media") != nil)
         walk(MarkdownBlock.parse(FakeGitHubScenario.mediaBody))
         #expect(Set(kinds).isSuperset(of: ["image", "video", "unknown", "media-table", "details", "details-open"]))
+        #expect(FakeGitHubScenario.mediaBody.contains("-gif?") && FakeGitHubScenario.mediaBody.contains("-svg?"))
         #expect(kinds.filter { $0.hasPrefix("details") }.count >= 3)
     }
 
