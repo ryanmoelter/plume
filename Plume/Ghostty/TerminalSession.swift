@@ -56,6 +56,10 @@ final class TerminalSession {
     @ObservationIgnored var onBell: (() -> Void)?
     @ObservationIgnored var onDesktopNotification: ((DesktopNotification) -> Void)?
 
+    /// Set once, by the view that started this session's shell.
+    /// `TerminalHistoryStore.recordsHistory` decides it.
+    @ObservationIgnored var recordsHistory = false
+
     /// The platform view presenting this session, held strongly.
     ///
     /// The view owns the Ghostty surface, which owns the PTY child, and

@@ -57,6 +57,10 @@ final class SurfaceManager {
         sessions[id]
     }
 
+    var recordingSessions: [TerminalSession] {
+        sessions.values.filter(\.recordsHistory)
+    }
+
     var activeSessionCount: Int {
         sessions.count
     }

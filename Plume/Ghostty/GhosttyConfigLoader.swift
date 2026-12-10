@@ -112,6 +112,15 @@ enum GhosttyConfigLoader {
             .map(unquoted)
     }
 
+    /// The `shell-integration` ghostty would end up using, last-wins like
+    /// `resolvedFontFamily`. Nil when unset, which means `detect`.
+    static func resolvedShellIntegration(in expanded: ExpandedConfig) -> String? {
+        expanded.lines
+            .compactMap { directiveValue(in: $0.content, key: "shell-integration") }
+            .last
+            .map(unquoted)
+    }
+
     /// The `font-style` ghostty would end up using, last-wins like
     /// `resolvedFontFamily`.
     ///

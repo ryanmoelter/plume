@@ -23,6 +23,7 @@ final class AppSettings {
         static let escapeInterruptsTurn = "escapeInterruptsTurn"
         static let autoContinuesStoppedReplies = "autoContinuesStoppedReplies"
         static let summarizesTaskTitles = "summarizesTaskTitles"
+        static let restoresTerminalOutput = "restoresTerminalOutput"
         static let keepsPlumeShortcutsOnMac = "keepsPlumeShortcutsOnMac"
         static let recentRemoteDeviceModels = "recentRemoteDeviceModels"
         static let queuedMessageDeliveryRaw = "queuedMessageDeliveryRaw"
@@ -181,6 +182,9 @@ final class AppSettings {
         self.summarizesTaskTitles = defaults.object(forKey: Key.summarizesTaskTitles) == nil
             ? true
             : defaults.bool(forKey: Key.summarizesTaskTitles)
+        self.restoresTerminalOutput = defaults.object(forKey: Key.restoresTerminalOutput) == nil
+            ? true
+            : defaults.bool(forKey: Key.restoresTerminalOutput)
         self.keepsPlumeShortcutsOnMac = defaults.object(forKey: Key.keepsPlumeShortcutsOnMac) == nil
             ? true
             : defaults.bool(forKey: Key.keepsPlumeShortcutsOnMac)
@@ -535,6 +539,14 @@ final class AppSettings {
     var summarizesTaskTitles: Bool {
         didSet {
             defaults.set(summarizesTaskTitles, forKey: Key.summarizesTaskTitles)
+        }
+    }
+
+    /// Whether terminal tabs save their output and show it again after a
+    /// relaunch (`TerminalHistoryStore`).
+    var restoresTerminalOutput: Bool {
+        didSet {
+            defaults.set(restoresTerminalOutput, forKey: Key.restoresTerminalOutput)
         }
     }
 
