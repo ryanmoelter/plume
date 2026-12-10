@@ -950,6 +950,33 @@ struct MarkdownMediaTests {
         #expect(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path)) == ["shown", "recent"])
     }
 
+    @Test func evictionSkipsAnEntryStoredBetweenItsScanAndItsDelete() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-evict-race-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = try #require(URL(string: "https://github.com/user-attachments/assets/a"))
+        func download(_ text: String) throws -> URL {
+            let file = directory.appending(path: "download-\(UUID().uuidString)")
+            try Data(text.utf8).write(to: file)
+            return file
+        }
+        func age(_ file: URL) throws {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-86400)], ofItemAtPath: file.path)
+        }
+
+        try age(try RemoteMediaDiskCache.store(try download("old"), for: url, fileExtension: "png", in: directory))
+        var restored: URL?
+        RemoteMediaDiskCache.evict(in: directory, limit: 0) { _ in
+            restored = try? RemoteMediaDiskCache.store(try download("new"), for: url, fileExtension: "gif", in: directory)
+        }
+        let file = try #require(restored)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "new")
+
+        try age(file)
+        RemoteMediaDiskCache.evict(in: directory, limit: 0)
+        #expect(RemoteMediaDiskCache.cachedFile(for: url, in: directory) == nil)
+    }
+
     @MainActor
     @Test func mediaScenarioCoversEveryShape() {
         var kinds: [String] = []

@@ -351,42 +351,71 @@ nonisolated enum RemoteMediaDiskCache {
         SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Serializes every change to a key folder with eviction's decision to
+    /// delete it, so eviction never removes an entry stored or used after
+    /// its scan.
+    private static let lock = NSLock()
+
     /// One folder per URL holding one `media.<ext>`. A hit counts as a use
     /// for eviction.
     static func cachedFile(for url: URL, in directory: URL = directory) -> URL? {
         let folder = directory.appending(path: key(for: url), directoryHint: .isDirectory)
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        guard let file = files.first(where: {
-            $0.lastPathComponent.hasPrefix("media.") && allowedExtensions.contains($0.pathExtension)
-        }) else { return nil }
-        touch(file)
-        return file
+        return lock.withLock {
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            guard let file = files.first(where: {
+                $0.lastPathComponent.hasPrefix("media.") && allowedExtensions.contains($0.pathExtension)
+            }) else { return nil }
+            markUsed(file)
+            return file
+        }
     }
 
     static func touch(_ file: URL) {
+        lock.withLock { markUsed(file) }
+    }
+
+    private static func markUsed(_ file: URL) {
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
     }
 
-    /// Moves `temporary` into the cache. It lands under a unique name first
-    /// and is renamed over the old file, so a reader never sees half of one.
+    /// Where downloads wait before they are published into a key folder.
+    /// Eviction never counts or deletes a dot folder as an entry.
+    static func stagingFolder(in directory: URL) -> URL {
+        directory.appending(path: ".staging", directoryHint: .isDirectory)
+    }
+
+    /// Moves `temporary` into the cache. It is staged outside every key
+    /// folder, then renamed into place over the old file, so a reader never
+    /// sees half of one.
     static func store(_ temporary: URL, for url: URL, fileExtension: String, in directory: URL = directory) throws -> URL {
         guard allowedExtensions.contains(fileExtension) else {
             throw RemoteMediaError(message: "unsupported media type \(fileExtension)")
         }
+        let staging = stagingFolder(in: directory)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let staged = staging.appending(path: UUID().uuidString)
+        try FileManager.default.moveItem(at: temporary, to: staged)
         let folder = directory.appending(path: key(for: url), directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let staging = folder.appending(path: ".staging-\(UUID().uuidString)")
-        try FileManager.default.moveItem(at: temporary, to: staging)
         let destination = folder.appending(path: "media.\(fileExtension)")
-        guard rename(staging.path, destination.path) == 0 else {
-            try? FileManager.default.removeItem(at: staging)
-            throw RemoteMediaError(message: "could not store media: errno \(errno)")
+        return try lock.withLock {
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            } catch {
+                try? FileManager.default.removeItem(at: staged)
+                throw error
+            }
+            guard rename(staged.path, destination.path) == 0 else {
+                let code = errno
+                try? FileManager.default.removeItem(at: staged)
+                throw RemoteMediaError(message: "could not store media: errno \(code)")
+            }
+            markUsed(destination)
+            let others = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            for other in others where other.lastPathComponent != destination.lastPathComponent {
+                try? FileManager.default.removeItem(at: other)
+            }
+            return destination
         }
-        let others = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for other in others where other.lastPathComponent != destination.lastPathComponent && !other.lastPathComponent.hasPrefix(".") {
-            try? FileManager.default.removeItem(at: other)
-        }
-        return destination
     }
 
     /// The extension for bytes the response called `mimeType`, or nil for
@@ -426,31 +455,58 @@ nonisolated enum RemoteMediaDiskCache {
     /// Removes the least recently used entries until the cache fits `limit`.
     /// An entry in `protected`, a folder name, or used within `recentUse`
     /// stays whatever its size.
+    ///
+    /// The scan runs unlocked. Each deletion re-reads its entry under the
+    /// lock first and skips one used since the scan. `beforeDelete` runs
+    /// between the two, for tests.
     static func evict(
         in directory: URL = directory,
         limit: Int64 = sizeLimit,
         protected: Set<String> = [],
-        now: Date = Date()
+        now: Date = Date(),
+        beforeDelete: (URL) -> Void = { _ in }
     ) {
-        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        removeAbandonedStaging(in: directory, now: now)
         let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        var entries: [(folder: URL, size: Int64, used: Date)] = folders.map { folder in
-            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
-            var size: Int64 = 0
-            var used = Date.distantPast
-            for file in files {
-                let values = try? file.resourceValues(forKeys: Set(keys))
-                size += Int64(values?.fileSize ?? 0)
-                used = max(used, values?.contentModificationDate ?? .distantPast)
-            }
-            return (folder, size, used)
-        }
-        var total = entries.reduce(0) { $0 + $1.size }
-        entries.sort { $0.used < $1.used }
+        var entries = folders
+            .filter { !$0.lastPathComponent.hasPrefix(".") }
+            .map { folder in (folder: folder, usage: usage(of: folder)) }
+        var total = entries.reduce(0) { $0 + $1.usage.size }
+        entries.sort { $0.usage.used < $1.usage.used }
         for entry in entries where total > limit {
-            if protected.contains(entry.folder.lastPathComponent) || now.timeIntervalSince(entry.used) < recentUse { continue }
-            try? FileManager.default.removeItem(at: entry.folder)
-            total -= entry.size
+            if protected.contains(entry.folder.lastPathComponent) || now.timeIntervalSince(entry.usage.used) < recentUse { continue }
+            beforeDelete(entry.folder)
+            let deleted = lock.withLock {
+                guard usage(of: entry.folder).used == entry.usage.used else { return false }
+                try? FileManager.default.removeItem(at: entry.folder)
+                return true
+            }
+            if deleted { total -= entry.usage.size }
+        }
+    }
+
+    private static func usage(of folder: URL) -> (size: Int64, used: Date) {
+        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
+        var size: Int64 = 0
+        var used = Date.distantPast
+        for file in files {
+            let values = try? file.resourceValues(forKeys: Set(keys))
+            size += Int64(values?.fileSize ?? 0)
+            used = max(used, values?.contentModificationDate ?? .distantPast)
+        }
+        return (size, used)
+    }
+
+    /// Staged downloads a crash left behind. A live one is seconds old.
+    private static func removeAbandonedStaging(in directory: URL, now: Date) {
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        let staged = (try? FileManager.default.contentsOfDirectory(
+            at: stagingFolder(in: directory), includingPropertiesForKeys: keys
+        )) ?? []
+        for file in staged {
+            let modified = (try? file.resourceValues(forKeys: Set(keys)))?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(modified) > recentUse { try? FileManager.default.removeItem(at: file) }
         }
     }
 }
