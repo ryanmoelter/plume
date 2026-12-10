@@ -36,18 +36,25 @@ struct MarkdownMediaLoadState {
         /// Only what an earlier load left, for media waiting on consent.
         case loadCached
         case load(allowsLargeVideo: Bool)
+        /// A local file drawn from the cache, read again if it changed.
+        case revalidate(LocalFileStamp?)
     }
 
     let source: String
     private(set) var entry: RemoteMediaStore.Entry?
+    private(set) var freshness: RemoteMediaStore.Freshness
     private(set) var consented = false
     private(set) var allowsLargeVideo = false
+    /// Moves with every change, so a result from work started before one is
+    /// dropped instead of replacing what came after it.
+    private(set) var generation = 0
 
     /// `cached` is the store's entry when the view appears, so media loaded
     /// before draws at once.
-    init(source: String, cached: RemoteMediaStore.Entry?) {
+    init(source: String, cached: RemoteMediaStore.Entry?, freshness: RemoteMediaStore.Freshness = .settled) {
         self.source = source
         entry = cached
+        self.freshness = freshness
     }
 
     /// The entry comes before consent, so media the user already asked for
@@ -66,7 +73,9 @@ struct MarkdownMediaLoadState {
         switch phase(decision) {
         case .blocked: return .loadCached
         case .loading: return mayLoad(decision) ? .load(allowsLargeVideo: allowsLargeVideo) : .none
-        case .loaded: return .none
+        case .loaded:
+            if case let .local(stamp) = freshness, mayLoad(decision) { return .revalidate(stamp) }
+            return .none
         }
     }
 
@@ -92,6 +101,7 @@ struct MarkdownMediaLoadState {
 
     mutating func consent() {
         consented = true
+        generation += 1
     }
 
     /// Playing is consent too: a large video cached from an earlier load
@@ -99,10 +109,22 @@ struct MarkdownMediaLoadState {
     mutating func playLargeVideo() {
         consented = true
         allowsLargeVideo = true
+        generation += 1
     }
 
-    mutating func finish(_ entry: RemoteMediaStore.Entry) {
+    /// `generation` is the state's own when the work producing `entry` began.
+    mutating func finish(_ entry: RemoteMediaStore.Entry, startedAt generation: Int) {
+        guard generation == self.generation else { return }
         self.entry = entry
+        freshness = .settled
+        self.generation += 1
+    }
+
+    /// The local file still matches what is drawn.
+    mutating func confirmFresh(startedAt generation: Int) {
+        guard generation == self.generation else { return }
+        freshness = .settled
+        self.generation += 1
     }
 }
 
@@ -129,7 +151,12 @@ struct MarkdownMediaView: View, ThemedView {
     init(media: MarkdownMedia, defaultWidth: CGFloat? = nil) {
         self.media = media
         self.defaultWidth = defaultWidth
-        _state = State(initialValue: MarkdownMediaLoadState(source: media.source, cached: RemoteMediaStore.cached(media)))
+        let cached = RemoteMediaStore.cachedEntry(media)
+        _state = State(initialValue: MarkdownMediaLoadState(
+            source: media.source,
+            cached: cached?.entry,
+            freshness: cached?.freshness ?? .settled
+        ))
     }
 
     private struct LoadKey: Equatable {
@@ -144,15 +171,25 @@ struct MarkdownMediaView: View, ThemedView {
             .animation(.easeOut(duration: 0.2), value: current.stateValue(decision))
             .task(id: LoadKey(media: media, trust: trust, work: current.work(decision))) {
                 let media = media
+                let generation = current.generation
                 let entry: RemoteMediaStore.Entry?
                 switch current.work(decision) {
                 case .none: return
                 case .loadCached: entry = await RemoteMediaStore.loadCached(media)
                 case let .load(allowsLargeVideo):
                     entry = await RemoteMediaStore.load(media, trust: trust, allowsLargeVideo: allowsLargeVideo)
+                case let .revalidate(stamp):
+                    let changed = await RemoteMediaStore.revalidate(media, against: stamp)
+                    guard !Task.isCancelled else { return }
+                    if let changed {
+                        update { $0.finish(changed.entry, startedAt: generation) }
+                    } else {
+                        update { $0.confirmFresh(startedAt: generation) }
+                    }
+                    return
                 }
                 guard let entry, !Task.isCancelled else { return }
-                update { $0.finish(entry) }
+                update { $0.finish(entry, startedAt: generation) }
             }
     }
 

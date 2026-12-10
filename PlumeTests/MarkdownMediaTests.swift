@@ -852,7 +852,7 @@ struct MarkdownMediaTests {
         state.playLargeVideo()
         #expect(state.stateValue(decision) == "loading")
         #expect(state.work(decision) == .load(allowsLargeVideo: true))
-        state.finish(.video(URL(fileURLWithPath: "/tmp/big.mp4"), naturalSize: nil))
+        state.finish(.video(URL(fileURLWithPath: "/tmp/big.mp4"), naturalSize: nil), startedAt: state.generation)
         #expect(state.stateValue(decision) == "video")
     }
 
@@ -871,6 +871,65 @@ struct MarkdownMediaTests {
         let remounted = MarkdownMediaLoadState(source: media.source, cached: RemoteMediaStore.cached(media, now: later))
         #expect(remounted.stateValue(.load) == "loading")
         #expect(remounted.work(.load) == .load(allowsLargeVideo: false))
+    }
+
+    /// Each mount draws what the store cached, then checks the file behind
+    /// it: a rewrite, corruption, deletion and a file reappearing all show.
+    @MainActor
+    @Test func aCachedLocalImageIsCheckedOnEveryMount() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plume-local-media-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "shot.png")
+        let small = try #require(FakeRemoteMediaFetcher.png(width: 20, height: 20, label: "a"))
+        let large = try #require(FakeRemoteMediaFetcher.png(width: 40, height: 40, label: "b"))
+        try small.write(to: file)
+        let media = MarkdownMedia(source: file.path, kind: .image)
+
+        func mount() async -> MarkdownMediaLoadState {
+            let cached = RemoteMediaStore.cachedEntry(media)
+            var state = MarkdownMediaLoadState(source: media.source, cached: cached?.entry, freshness: cached?.freshness ?? .settled)
+            let generation = state.generation
+            switch state.work(.load) {
+            case let .revalidate(stamp):
+                if let changed = await RemoteMediaStore.revalidate(media, against: stamp) {
+                    state.finish(changed.entry, startedAt: generation)
+                } else {
+                    state.confirmFresh(startedAt: generation)
+                }
+            case .load:
+                state.finish(await RemoteMediaStore.load(media, trust: .local), startedAt: generation)
+            case .none, .loadCached:
+                break
+            }
+            #expect(state.work(.load) == .none)
+            return state
+        }
+        func width(_ state: MarkdownMediaLoadState) -> CGFloat? {
+            if case let .loaded(.image(image, _, _)) = state.phase(.load) { image.size.width } else { nil }
+        }
+
+        #expect(width(await mount()) == 10)
+        #expect(width(await mount()) == 10)
+        try large.write(to: file)
+        #expect(width(await mount()) == 20)
+        try Data("not an image".utf8).write(to: file)
+        #expect(await mount().stateValue(.load) == "failed")
+        try FileManager.default.removeItem(at: file)
+        #expect(await mount().stateValue(.load) == "failed")
+        try small.write(to: file)
+        #expect(width(await mount()) == 10)
+    }
+
+    @MainActor
+    @Test func anOlderResultNeverReplacesANewerOne() {
+        var state = MarkdownMediaLoadState(source: "/tmp/a.png", cached: .failed, freshness: .local(nil))
+        let started = state.generation
+        state.finish(.video(URL(fileURLWithPath: "/tmp/new.mp4"), naturalSize: nil), startedAt: started)
+        state.finish(.failed, startedAt: started)
+        state.confirmFresh(startedAt: started)
+        #expect(state.stateValue(.load) == "video")
+        #expect(state.freshness == .settled)
     }
 
     @MainActor

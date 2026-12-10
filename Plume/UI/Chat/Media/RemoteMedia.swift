@@ -130,6 +130,28 @@ nonisolated enum RemoteMediaLocation: Equatable {
     }
 }
 
+/// Which file a local path held, when it last changed and how long it was.
+/// A rewrite that keeps all of them, the same inode included, reads as
+/// unchanged.
+nonisolated struct LocalFileStamp: Equatable, Sendable {
+    let device: Int64
+    let inode: UInt64
+    let modifiedSeconds: Int
+    let modifiedNanoseconds: Int
+    let size: Int64
+
+    /// Not following a final symlink, like `RemoteMediaLocation.isRegularFile`.
+    init?(_ file: URL) {
+        var status = stat()
+        guard lstat(file.standardized.path, &status) == 0 else { return nil }
+        device = Int64(status.st_dev)
+        inode = UInt64(status.st_ino)
+        modifiedSeconds = Int(status.st_mtimespec.tv_sec)
+        modifiedNanoseconds = Int(status.st_mtimespec.tv_nsec)
+        size = Int64(status.st_size)
+    }
+}
+
 /// What media loads on its own, what waits for a click, and which requests
 /// carry the user's GitHub token.
 nonisolated enum RemoteMediaPolicy {
@@ -781,12 +803,26 @@ enum RemoteMediaStore {
         }
     }
 
+    /// Whether an entry can go stale behind Plume's back.
+    nonisolated enum Freshness: Equatable, Sendable {
+        case settled
+        /// A local file, decoded when it read as `stamp`, or nil when there
+        /// was no readable file. A view checks it again on every mount.
+        case local(LocalFileStamp?)
+    }
+
     struct Resolved {
         let entry: Entry
         /// Decoded bytes, for the memory cache's cost.
         let cost: Int
         /// Whether resolving it wrote a new file to the disk cache.
         var wroteFile = false
+        var freshness = Freshness.settled
+    }
+
+    struct Cached {
+        let entry: Entry
+        let freshness: Freshness
     }
 
     /// A failure is retried once it is this old, so a remount after a
@@ -800,11 +836,17 @@ enum RemoteMediaStore {
 
     private final class Box {
         let entry: Entry
+        let freshness: Freshness
         let stored: Date
+        /// When the load that produced it started, so a slower, older load
+        /// never replaces it.
+        let generation: Int
 
-        init(entry: Entry, stored: Date) {
+        init(entry: Entry, freshness: Freshness, stored: Date, generation: Int) {
             self.entry = entry
+            self.freshness = freshness
             self.stored = stored
+            self.generation = generation
         }
     }
 
@@ -818,11 +860,13 @@ enum RemoteMediaStore {
     /// nil, so it never caches a failure.
     private final class Flight {
         let task: Task<Resolved?, Never>
+        let generation: Int
         var waiters = 0
         var completed = false
 
-        init(task: Task<Resolved?, Never>) {
+        init(task: Task<Resolved?, Never>, generation: Int) {
             self.task = task
+            self.generation = generation
         }
     }
 
@@ -836,15 +880,41 @@ enum RemoteMediaStore {
     /// leaves alone, and when each was last touched on disk.
     private static var liveFiles: [String: Date] = [:]
     static var fetcher: any RemoteMediaFetching = defaultFetcher()
+    private static var latestGeneration = 0
+
+    private static func nextGeneration() -> Int {
+        latestGeneration += 1
+        return latestGeneration
+    }
 
     static func cached(_ media: MarkdownMedia, now: Date = Date()) -> Entry? {
+        cachedEntry(media, now: now)?.entry
+    }
+
+    /// What a view mounting now draws first, and whether it must check it.
+    static func cachedEntry(_ media: MarkdownMedia, now: Date = Date()) -> Cached? {
         guard let box = cache.object(forKey: media.source as NSString) else { return nil }
         if case .failed = box.entry, now.timeIntervalSince(box.stored) > failureLifetime {
             cache.removeObject(forKey: media.source as NSString)
             return nil
         }
         if let file = box.entry.file { recordUse(file, now: now) }
-        return box.entry
+        return Cached(entry: box.entry, freshness: box.freshness)
+    }
+
+    /// Reads a local file again if it no longer matches `stamp`, off the main
+    /// thread. Nil when it still matches.
+    static func revalidate(_ media: MarkdownMedia, against stamp: LocalFileStamp?) async -> Cached? {
+        let generation = nextGeneration()
+        let resolved = await Task.detached(priority: .userInitiated) { () -> Resolved? in
+            guard case let .file(url)? = RemoteMediaLocation(media.source) else { return nil }
+            let current = RemoteMediaLocation.existingFile(url, source: media.source).flatMap(LocalFileStamp.init)
+            guard current != stamp else { return nil }
+            return await resolveLocal(url, source: media.source)
+        }.value
+        guard let resolved else { return nil }
+        remember(resolved, for: media, generation: generation)
+        return Cached(entry: resolved.entry, freshness: resolved.freshness)
     }
 
     /// The folder names eviction must keep.
@@ -890,7 +960,7 @@ enum RemoteMediaStore {
             flight = Flight(task: Task.detached(priority: .userInitiated) {
                 let resolved = await resolve(media, fetcher: fetcher, allowsLocalFiles: trust == .local, videoByteLimit: limit)
                 return Task.isCancelled ? nil : resolved
-            })
+            }, generation: nextGeneration())
             inFlight[key] = flight
         }
         flight.waiters += 1
@@ -920,7 +990,7 @@ enum RemoteMediaStore {
         guard !flight.completed else { return }
         flight.completed = true
         guard let resolved else { return }
-        remember(resolved, for: media)
+        remember(resolved, for: media, generation: flight.generation)
         if resolved.wroteFile { eviction.request(protected: protectedFolders) }
     }
 
@@ -940,17 +1010,21 @@ enum RemoteMediaStore {
         if let cached = cached(media) { return cached }
         guard case let .remote(url)? = RemoteMediaLocation(media.source) else { return nil }
         let fetcher = fetcher
+        let generation = nextGeneration()
         let resolved = await Task.detached(priority: .userInitiated) { () -> Resolved? in
             guard let file = fetcher.cachedFile(for: url) else { return nil }
             return await resolveFile(file.file, mimeType: file.mimeType)
         }.value
         guard let resolved, resolved.entry.file != nil else { return nil }
-        remember(resolved, for: media)
+        remember(resolved, for: media, generation: generation)
         return resolved.entry
     }
 
-    private static func remember(_ resolved: Resolved, for media: MarkdownMedia) {
-        cache.setObject(Box(entry: resolved.entry, stored: Date()), forKey: media.source as NSString, cost: resolved.cost)
+    private static func remember(_ resolved: Resolved, for media: MarkdownMedia, generation: Int) {
+        let key = media.source as NSString
+        if let existing = cache.object(forKey: key), existing.generation > generation { return }
+        let box = Box(entry: resolved.entry, freshness: resolved.freshness, stored: Date(), generation: generation)
+        cache.setObject(box, forKey: key, cost: resolved.cost)
         if let file = resolved.entry.file { recordUse(file, now: Date()) }
     }
 
@@ -976,8 +1050,8 @@ enum RemoteMediaStore {
         case nil:
             return failed
         case let .file(url):
-            guard allowsLocalFiles, let file = RemoteMediaLocation.existingFile(url, source: media.source) else { return failed }
-            return await resolveFile(file, mimeType: nil)
+            guard allowsLocalFiles else { return failed }
+            return await resolveLocal(url, source: media.source)
         case let .remote(url):
             do {
                 let fetched = try await fetcher.fetch(url, videoByteLimit: videoByteLimit)
@@ -991,6 +1065,18 @@ enum RemoteMediaStore {
                 return failed
             }
         }
+    }
+
+    /// The stamp is read before decoding, so a write during the decode
+    /// leaves it stale and the next mount reads the file again.
+    private nonisolated static func resolveLocal(_ url: URL, source: String) async -> Resolved {
+        guard let file = RemoteMediaLocation.existingFile(url, source: source) else {
+            return Resolved(entry: .failed, cost: 1, freshness: .local(nil))
+        }
+        let stamp = LocalFileStamp(file)
+        var resolved = await resolveFile(file, mimeType: nil)
+        resolved.freshness = .local(stamp)
+        return resolved
     }
 
     nonisolated static func resolveFile(_ file: URL, mimeType: String?) async -> Resolved {
