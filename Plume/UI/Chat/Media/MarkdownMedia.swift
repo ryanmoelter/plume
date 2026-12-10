@@ -287,7 +287,7 @@ nonisolated enum MarkdownHTML {
                 index += 1
             }
         }
-        return decodeEntities(String(decoding: stripped, as: UTF16.self))
+        return MarkdownTextDecoder.decode(stripped, stripped.indices, backslashEscapes: false)
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
@@ -631,7 +631,7 @@ nonisolated enum MarkdownHTML {
                 index = end
             }
             if result[name] == nil {
-                result[name] = decodeEntities(String(decoding: units[valueRange], as: UTF16.self))
+                result[name] = MarkdownTextDecoder.decode(units, valueRange, backslashEscapes: false)
             }
         }
         return result
@@ -752,16 +752,5 @@ nonisolated enum MarkdownHTML {
             if scan[close] == .greaterThan { return close + 1 }
         }
         return nil
-    }
-
-    private static func decodeEntities(_ text: String) -> String {
-        guard text.contains("&") else { return text }
-        return text
-            .replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
     }
 }

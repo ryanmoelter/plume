@@ -147,6 +147,15 @@ struct MarkdownMediaScanTests {
         (#"![a](https://e.com/a.png "Title (1)")"#, "https://e.com/a.png"),
         ("![a](https://e.com/a.png 'Title')", "https://e.com/a.png"),
         ("![a](https://e.com/a.png (Title))", "https://e.com/a.png"),
+        ("![a](https://e.com/a.png?x=1&amp;y=2)", "https://e.com/a.png?x=1&y=2"),
+        ("![a](https://e.com/a.png?x=1&#38;y=2&#x26;z=3)", "https://e.com/a.png?x=1&y=2&z=3"),
+        (#"![a](https://e.com/a.png?x=\&amp;)"#, "https://e.com/a.png?x=&amp;"),
+        ("![a](https://e.com/a.png?x=&amp;amp;)", "https://e.com/a.png?x=&amp;"),
+        ("![a](https://e.com/a&#41;b&#40;.png)", "https://e.com/a)b(.png"),
+        ("![a](<https://e.com/a&lt;b&gt;.png>)", "https://e.com/a<b>.png"),
+        ("![a](https://e.com/a.png?x=&foo;&amp)", "https://e.com/a.png?x=&foo;&amp"),
+        ("![a](<https://e.com/a&nbsp;b.png>)", "https://e.com/a\u{A0}b.png"),
+        ("![a](https://e.com/a&#0;&#xD800;&#x110000;.png)", "https://e.com/a\u{FFFD}\u{FFFD}\u{FFFD}.png"),
     ])
     func destinations(_ markdown: String, _ source: String) {
         #expect(MarkdownBlock.parse(markdown) == [.media([Self.image(source, alt: "a")])])
@@ -178,6 +187,15 @@ struct MarkdownMediaScanTests {
             == [.media([Self.image("https://e.com/a.png", link: "https://e.com/my page")])])
         #expect(MarkdownBlock.parse(#"[![a](https://e.com/a.png)](https://e.com/b\)c "t")"#)
             == [.media([Self.image("https://e.com/a.png", alt: "a", link: "https://e.com/b)c")])])
+        #expect(MarkdownBlock.parse("[![a](https://e.com/a.png?x&amp;y)](https://e.com/p?x=1&amp;y=2)")
+            == [.media([Self.image("https://e.com/a.png?x&y", alt: "a", link: "https://e.com/p?x=1&y=2")])])
+    }
+
+    @Test func attributeValuesDecodeReferencesButNotBackslashes() {
+        #expect(MarkdownBlock.parse(#"<img src="https://e.com/a.png?x=1&#38;y=2&amp;z=\&amp;" alt="&lt;b&gt; &foo;">"#)
+            == [.media([Self.image(#"https://e.com/a.png?x=1&y=2&z=\&"#, alt: "<b> &foo;")])])
+        #expect(MarkdownBlock.parse(#"<a href="https://e.com/p?x&amp;y"><img src=https://e.com/a.png></a>"#)
+            == [.media([Self.image("https://e.com/a.png", link: "https://e.com/p?x&y")])])
     }
 
     // MARK: - Escapes

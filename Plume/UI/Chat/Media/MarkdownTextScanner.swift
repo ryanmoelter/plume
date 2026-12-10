@@ -178,7 +178,7 @@ nonisolated final class MarkdownTextScanner {
 
     /// A CommonMark link destination and optional title starting just after
     /// `(`, through the closing `)`: the destination with its backslash
-    /// escapes removed, and the index past `)`.
+    /// escapes and character references decoded, and the index past `)`.
     ///
     /// The destination is `<…>`, which may hold spaces, or a bare run with
     /// balanced parentheses. Remembered by position, since several images can
@@ -193,29 +193,25 @@ nonisolated final class MarkdownTextScanner {
     private func scanLinkTail(at start: Int) -> (source: String, end: Int)? {
         var index = skipWhitespace(from: start)
         guard let first = self[index] else { return nil }
-        var source: [UInt16] = []
         let limit = index + Self.maxDestinationLength
+        let destination: Range<Int>
         if first == .lessThan {
             index += 1
+            let destinationStart = index
             while true {
                 guard index < limit, let unit = self[index] else { return nil }
                 if unit == .greaterThan { break }
                 if unit == .lessThan || unit == .newline || unit == .carriageReturn { return nil }
-                if unit == .backslash, let escaped = self[index + 1], Self.isASCIIPunctuation(escaped) {
-                    source.append(escaped)
-                    index += 2
-                    continue
-                }
-                source.append(unit)
-                index += 1
+                index += isEscape(at: index) ? 2 : 1
             }
+            destination = destinationStart ..< index
             index += 1
         } else {
+            let destinationStart = index
             var depth = 0
             while let unit = self[index], !Self.isWhitespace(unit), unit >= 0x20, unit != 0x7F {
                 guard index < limit else { return nil }
-                if unit == .backslash, let escaped = self[index + 1], Self.isASCIIPunctuation(escaped) {
-                    source.append(escaped)
+                if isEscape(at: index) {
                     index += 2
                     continue
                 }
@@ -226,11 +222,12 @@ nonisolated final class MarkdownTextScanner {
                     if depth == 0 { break }
                     depth -= 1
                 }
-                source.append(unit)
                 index += 1
             }
             guard depth == 0 else { return nil }
+            destination = destinationStart ..< index
         }
+        let source = MarkdownTextDecoder.decode(units, destination, backslashEscapes: true)
         guard !source.isEmpty else { return nil }
 
         let titleStart = skipWhitespace(from: index)
@@ -246,7 +243,11 @@ nonisolated final class MarkdownTextScanner {
         }
         index = skipWhitespace(from: index)
         guard self[index] == .closeParen else { return nil }
-        return (String(decoding: source, as: UTF16.self), index + 1)
+        return (source, index + 1)
+    }
+
+    private func isEscape(at index: Int) -> Bool {
+        self[index] == .backslash && self[index + 1].map(Self.isASCIIPunctuation) == true
     }
 
     private static func titleCloser(_ opener: UInt16) -> UInt16? {
@@ -292,10 +293,13 @@ nonisolated extension UInt16 {
     static let space: UInt16 = 0x20
     static let exclamation: UInt16 = 0x21
     static let doubleQuote: UInt16 = 0x22
+    static let hash: UInt16 = 0x23
+    static let ampersand: UInt16 = 0x26
     static let singleQuote: UInt16 = 0x27
     static let openParen: UInt16 = 0x28
     static let closeParen: UInt16 = 0x29
     static let slash: UInt16 = 0x2F
+    static let semicolon: UInt16 = 0x3B
     static let lessThan: UInt16 = 0x3C
     static let equals: UInt16 = 0x3D
     static let greaterThan: UInt16 = 0x3E
