@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// This app's device leases, by the tab that owns them, for the sidebar.
 @MainActor
@@ -110,9 +111,11 @@ final class DeviceLeaseCoordinator {
     /// Tabs forgotten this run. Effects never touch one, and a lease that appears for one later,
     /// from a `plume` that was booting an emulator when its tab closed, is dropped.
     private var forgottenTabs: Set<UUID> = []
-    /// The simulator each device tab last asked to boot. A boot that finishes after its tab moved
-    /// on, through Change Device mid-boot, starts the simulator's grace rather than marking it shown.
-    private var wantedSimulators: [UUID: String] = [:]
+    /// Each device tab's latest simulator boot. A boot that finishes after its tab moved on starts
+    /// the simulator's grace rather than marking it shown.
+    private var simulatorBoots: [UUID: SimulatorBootAttempt] = [:]
+    /// Nil reads the caps from Settings.
+    private let limitsOverride: DeviceLimits?
     /// Covers only the moment between a tab's boot finishing and its lease ending.
     nonisolated static let simulatorBootLeaseTTL: TimeInterval = 600
 
@@ -124,6 +127,7 @@ final class DeviceLeaseCoordinator {
         simulators: SimulatorPool? = nil,
         simulatorBootTrackers: @escaping @Sendable (DeviceRegistryStore, _ app: String) -> [any BootTracker] = { _, _ in [] },
         tracksEmulators: Bool = false,
+        bootLimits: DeviceLimits? = nil,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.store = store
@@ -133,6 +137,7 @@ final class DeviceLeaseCoordinator {
         self.simulatorBootTrackers = simulatorBootTrackers
         self.tracksEmulators = tracksEmulators
         self.appSocket = appSocket
+        self.limitsOverride = bootLimits
         self.now = now
     }
 
@@ -201,7 +206,7 @@ final class DeviceLeaseCoordinator {
             }
         }
         mutate { registry, app, _ in registry.forget(tabID: tabID, app: app) }
-        wantedSimulators[tabID] = nil
+        abandonSimulatorBoot(tabID: tabID)
         tabSimulatorQueues[tabID] = nil
         onSimulators { pool, app in
             try pool.releaseLeases { $0.owner == .tab(id: tabID, app: app) }
@@ -359,7 +364,7 @@ final class DeviceLeaseCoordinator {
     }
 
     private var bootLimits: DeviceLimits {
-        DeviceLimits(
+        limitsOverride ?? DeviceLimits(
             maxSimulators: AppSettings.shared.maxConcurrentSimulators,
             maxEmulators: AppSettings.shared.maxConcurrentEmulators,
             maxVMs: AppSettings.shared.maxConcurrentVMs,
@@ -466,45 +471,59 @@ final class DeviceLeaseCoordinator {
 
     /// Boots `udid` for a device tab through the pool, so the caps, eviction and boot tracking
     /// apply as for any claim. The tab holds a lease only until the boot finishes; then it holds
-    /// the simulator through the shown hold, as for an emulator, so an agent can claim it. Another
-    /// owner's lease refuses the boot.
+    /// the simulator through the shown hold, so an agent can claim it. Another owner's lease
+    /// refuses the boot.
+    ///
+    /// The boot and the lease's hand-off run as one block on the tab's queue, so a tab's next boot
+    /// never runs while this one still holds its lease.
     func bootSimulator(_ udid: String, tabID: UUID) async throws {
         guard let simulators, let app = appSocket else {
             throw CLIFailure("Plume's command-line server isn't running, so it can't boot a simulator within the device caps.")
         }
-        wantedSimulators[tabID] = udid
+        let attempt = SimulatorBootAttempt()
+        simulatorBoots[tabID]?.end()
+        simulatorBoots[tabID] = attempt
+        defer { if simulatorBoots[tabID] === attempt { simulatorBoots[tabID] = nil } }
         let (limits, trackers) = (bootLimits, simulatorBootTrackers)
         let owner = DeviceLeaseOwner.tab(id: tabID, app: app)
-        try await Self.offMain(on: simulatorQueue(for: tabID)) {
-            let pool = SimulatorPool(
-                store: simulators.store,
-                environment: simulators.environment,
-                limits: limits,
-                otherKinds: trackers(simulators.store, app),
-                warn: simulators.warn,
-                log: simulators.log
-            )
-            _ = try pool.acquire(
-                claimant: DeviceClaimant(owner: owner),
-                ttl: Self.simulatorBootLeaseTTL,
-                udid: udid,
-                filter: SimulatorFilter(),
-                onlyApp: app
-            )
-        }
-        let showing = !Task.isCancelled && !isForgotten(tabID) && wantedSimulators[tabID] == udid
-        if wantedSimulators[tabID] == udid { wantedSimulators[tabID] = nil }
-        // The boot succeeded, so a failed write only logs; the lease then lapses with its TTL.
-        try await Self.offMain(on: simulatorQueue(for: tabID)) {
-            do { try simulators.endBootLease(udid, owner: owner, showing: showing) }
-            catch { EmulatorLog.error("simulator leases: couldn't end \(udid)'s boot lease: \(error)") }
+        let queue = simulatorQueue(for: tabID)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                queue.async {
+                    continuation.resume(with: Result {
+                        let pool = SimulatorPool(
+                            store: simulators.store,
+                            environment: simulators.environment,
+                            limits: limits,
+                            otherKinds: trackers(simulators.store, app),
+                            warn: simulators.warn,
+                            log: simulators.log
+                        )
+                        _ = try pool.acquire(
+                            claimant: DeviceClaimant(owner: owner),
+                            ttl: Self.simulatorBootLeaseTTL,
+                            udid: udid,
+                            filter: SimulatorFilter(),
+                            onlyApp: app
+                        )
+                        // The boot succeeded, so a failed write only logs; the lease then lapses with its TTL.
+                        do { try simulators.endBootLease(udid, owner: owner, showing: attempt.isActive) }
+                        catch { EmulatorLog.error("simulator leases: couldn't end \(udid)'s boot lease: \(error)") }
+                    })
+                }
+            }
+        } onCancel: {
+            attempt.end()
         }
     }
 
     /// Change Device mid-boot: the boot still finishes, but starts the simulator's grace.
     func abandonSimulatorBoot(tabID: UUID) {
-        wantedSimulators[tabID] = nil
+        simulatorBoots.removeValue(forKey: tabID)?.end()
     }
+
+    /// Whether a boot from `tabID` is queued or running.
+    func isBootingSimulator(tabID: UUID) -> Bool { simulatorBoots[tabID] != nil }
 
     func showSimulator(_ udid: String) async {
         guard let simulators, appSocket != nil else { return }
@@ -533,16 +552,6 @@ final class DeviceLeaseCoordinator {
         case SimulatorPoolError.busy(let udid, let pending): "\(udid) is \(pending.action == .boot ? "booting" : "shutting down") for another claim."
         case SimulatorPoolError.exhausted: "No simulator is free."
         default: Devices.describe(error)
-        }
-    }
-
-    private nonisolated static func offMain<T: Sendable>(
-        on queue: DispatchQueue = .global(qos: .userInitiated), _ work: @escaping @Sendable () throws -> T
-    ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                continuation.resume(with: Result(catching: work))
-            }
         }
     }
 
@@ -835,4 +844,14 @@ nonisolated extension DeviceRegistry {
         pending = pending.filter { !(isMine($0.value.owner, app) && $0.key.hasPrefix(Self.pendingClaimPrefix)) }
         return self != before
     }
+}
+
+/// One device tab's boot of a simulator. A later boot on the tab, Change Device, the tab closing
+/// or the boot's task being cancelled ends it, which its worker reads once the boot finishes.
+private nonisolated final class SimulatorBootAttempt: Sendable {
+    private let active = OSAllocatedUnfairLock(initialState: true)
+
+    var isActive: Bool { active.withLock { $0 } }
+
+    func end() { active.withLock { $0 = false } }
 }
