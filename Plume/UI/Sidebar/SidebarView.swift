@@ -320,6 +320,11 @@ struct SidebarView: View {
         DispatchQueue.main.async { isListFocused = true }
     }
 
+    private func selectIssues() {
+        selection = .issues
+        isListFocused = true
+    }
+
     private var pinnedRows: some View {
         VStack(alignment: .leading, spacing: 0) {
             SidebarSearchField(model: search)
@@ -338,6 +343,10 @@ struct SidebarView: View {
                         .transition(.sidebarSearchSwap)
                 }
             }
+
+            SidebarIssuesRow(isSelected: selection == .issues, onSelect: selectIssues)
+                .sidebarRow(isSelected: selection == .issues)
+                .onTapGesture(perform: selectIssues)
         }
         .animation(.easeOut(duration: 0.15), value: search.isActive)
         .sidebarSelectionWashHost(holdsSelection: selection == .home || selection == .reviews)
@@ -422,8 +431,7 @@ struct SidebarView: View {
         }
     }
 
-    /// Every task in the order the sidebar shows them, which is what the
-    /// arrow keys walk after Home.
+    /// Every task in the order the sidebar shows them, after the pinned rows.
     private var navigableTasks: [WorkTask] {
         groups.flatMap(tasksFor) + ungroupedTasks
     }

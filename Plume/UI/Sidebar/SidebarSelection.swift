@@ -1,10 +1,10 @@
 import Foundation
 
-/// What the sidebar has selected: the Home overview, the Reviews surface, or
-/// one task.
+/// What the sidebar has selected: a pinned destination or a task.
 nonisolated enum SidebarSelection: Hashable {
     case home
     case reviews
+    case issues
     case task(UUID)
 
     var taskID: UUID? {

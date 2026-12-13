@@ -33,9 +33,9 @@ struct SidebarKeyboardNavigationTests {
         #expect(SidebarKeyboardNavigation.destination(from: UUID(), in: ordered, offset: 1) == a)
     }
 
-    @Test func upFromTheFirstTaskLandsOnHome() {
+    @Test func upFromTheFirstTaskLandsOnIssues() {
         let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: false)
-        #expect(SidebarKeyboardNavigation.destination(from: .task(a), in: entries, offset: -1) == .home)
+        #expect(SidebarKeyboardNavigation.destination(from: .task(a), in: entries, offset: -1) == .issues)
     }
 
     @Test func upFromHomeStaysPut() {
@@ -43,9 +43,10 @@ struct SidebarKeyboardNavigationTests {
         #expect(SidebarKeyboardNavigation.destination(from: .home, in: entries, offset: -1) == nil)
     }
 
-    @Test func downFromHomeLandsOnTheFirstTask() {
+    @Test func downFromHomeLandsOnIssuesWhileReviewsIsHidden() {
         let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: false)
-        #expect(SidebarKeyboardNavigation.destination(from: .home, in: entries, offset: 1) == .task(a))
+        #expect(SidebarKeyboardNavigation.destination(from: .home, in: entries, offset: 1) == .issues)
+        #expect(SidebarKeyboardNavigation.destination(from: .issues, in: entries, offset: 1) == .task(a))
     }
 
     @Test func nothingSelectedSelectsHome() {
@@ -53,11 +54,11 @@ struct SidebarKeyboardNavigationTests {
         #expect(SidebarKeyboardNavigation.destination(from: nil, in: entries, offset: 1) == .home)
     }
 
-    @Test func reviewsSitsBetweenHomeAndTheFirstTaskWhileItShows() {
+    @Test func reviewsSitsBetweenHomeAndIssuesWhileItShows() {
         let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: true)
-        #expect(entries == [.home, .reviews, .task(a), .task(b), .task(c)])
+        #expect(entries == [.home, .reviews, .issues, .task(a), .task(b), .task(c)])
         #expect(SidebarKeyboardNavigation.destination(from: .home, in: entries, offset: 1) == .reviews)
-        #expect(SidebarKeyboardNavigation.destination(from: .task(a), in: entries, offset: -1) == .reviews)
+        #expect(SidebarKeyboardNavigation.destination(from: .issues, in: entries, offset: -1) == .reviews)
     }
 
     @Test func aHiddenReviewsEntryIsSkipped() {
@@ -72,7 +73,7 @@ struct SidebarKeyboardNavigationTests {
     }
 
     @Test func homeLeadsEvenWithNoTasks() {
-        #expect(SidebarKeyboardNavigation.entries(taskIDs: [], showsReviews: false) == [.home])
+        #expect(SidebarKeyboardNavigation.entries(taskIDs: [], showsReviews: false) == [.home, .issues])
     }
 
     @Test func anEmptySidebarHasNowhereToGo() {

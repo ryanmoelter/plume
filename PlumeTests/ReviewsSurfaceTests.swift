@@ -133,7 +133,7 @@ struct ReviewsSurfaceTests {
         #expect(all.contains { $0.id == surface.id })
 
         let entries = SidebarKeyboardNavigation.entries(taskIDs: TaskStore.listed(all).map(\.id), showsReviews: true)
-        #expect(entries == [.home, .reviews, .task(task.id)])
+        #expect(entries == [.home, .reviews, .issues, .task(task.id)])
     }
 
     @Test func theSurfaceIsNeverArchived() throws {

@@ -7,6 +7,7 @@ struct MainWindow: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
     @State private var selection: SidebarSelection?
+    @State private var issues = IssuesState()
     @State private var statusPersistence: StatusPersistence?
     @State private var statusNotifier: StatusNotifier?
     @State private var archiveShown = false
@@ -195,7 +196,7 @@ struct MainWindow: View {
         switch selection {
         case .task(let taskID): tasks.first { $0.id == taskID }
         case .reviews: tasks.first(where: \.isReviewsSurface) ?? TaskStore.existingReviewsSurface(in: context)
-        case .home, nil: nil
+        case .home, .issues, nil: nil
         }
     }
 
@@ -230,6 +231,15 @@ struct MainWindow: View {
         choose(.home)
     }
 
+    private func startSession(_ issue: LinearIssue) {
+        Task {
+            await DraftStore.shared.waitForLoad()
+            guard selection == .issues else { return }
+            HomeComposerTab.shared.compose(mentioning: issue)
+            choose(.home)
+        }
+    }
+
     fileprivate func newTerminalTask() {
         let group = selectedWorkTask?.group
         let siblings = TaskStore.listed(tasks).filter { $0.group?.id == group?.id }
@@ -250,6 +260,8 @@ struct MainWindow: View {
             TaskDetailView(task: task, showsAgentProviders: showsAgentProviders)
         } else if selection == .home {
             HomeView(tasks: navigableTasks, open: open(taskID:tabID:), select: selectStartedFromHome)
+        } else if selection == .issues {
+            IssuesView(state: issues, startSession: startSession)
         } else {
             ContentUnavailableView(
                 "No Task Selected",

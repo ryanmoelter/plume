@@ -162,6 +162,10 @@ final class MentionResolver {
 }
 
 extension ResolvedMention {
+    nonisolated init(_ issue: LinearIssue) {
+        self.init(target: issue.url, title: issue.title, state: .linear(issue.stateType, progress: issue.startedProgress, colorHex: issue.stateColor))
+    }
+
     nonisolated init(_ issue: MentionCandidate.LinearIssue) {
         self.init(target: issue.url, title: issue.title, state: .linear(issue.stateType, progress: issue.startedProgress, colorHex: issue.stateColor))
     }

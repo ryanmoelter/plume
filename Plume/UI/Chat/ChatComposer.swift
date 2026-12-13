@@ -463,6 +463,7 @@ struct ChatComposer: View, ThemedView {
                     onCaretChange: { location in
                         caretLocation = location
                         let text = drafts.draft(forTab: tab.id)
+                        handOff?.rememberCaret(location, text)
                         updateCommandCompletion(text: text, caretLocation: location)
                         updateMentions(text: text, caretLocation: location)
                     },
@@ -623,10 +624,7 @@ struct ChatComposer: View, ThemedView {
             }
             let draft = drafts.draft(forTab: tab.id)
             hasSendableText = sendableText(draft)
-            // A composer mounting with an existing draft — returning from
-            // another task — should pick up editing where it left off,
-            // rather than at offset 0.
-            pendingCaretLocation = (draft as NSString).length
+            pendingCaretLocation = handOff?.recallCaret(draft) ?? draft.utf16.count
         }
     }
 

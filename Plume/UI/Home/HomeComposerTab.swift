@@ -37,6 +37,7 @@ final class HomeComposerTab {
     /// The settings' defaults the tab last took, which tell a choice the user
     /// made in the composer apart from one the settings made.
     private var followedDefaults: LaunchDefaults
+    private var lastCaret: (location: Int, text: String)?
 
     init(id: UUID, settings: AppSettings = .shared, model: HomeComposerModel = HomeComposerModel()) {
         self.model = model
@@ -79,6 +80,36 @@ final class HomeComposerTab {
 
     var hasDraft: Bool { DraftStore.shared.hasDraft(forTab: tab.id) }
 
+    func compose(mentioning issue: LinearIssue, drafts: DraftStore = .shared, mentions: MentionResolver = .shared) {
+        let text = drafts.draft(forTab: tab.id)
+        let location = caretLocation(in: text) ?? text.utf16.count
+        let identifier = issue.identifier.uppercased()
+        let kind = MentionReference.Kind.linear(identifier: identifier)
+        let existingTarget = mentions.cachedResolution(of: kind, tabID: tab.id)?.target
+        let token: String
+        // A plain mention shares its resolution with every occurrence of the same identifier.
+        if let existingTarget, existingTarget != issue.url,
+           MentionReference.references(in: text).contains(where: { $0.kind == kind }) {
+            token = MentionInsertion.link(label: identifier, target: issue.url)
+        } else {
+            token = MentionReference.token(for: kind)
+            mentions.remember(ResolvedMention(issue), for: kind, tabID: tab.id)
+        }
+        let edit = MentionInsertion.inserting(token, at: location, in: text)
+        drafts.setDraft(edit.text, forTab: tab.id)
+        rememberCaret(edit.caretLocation, in: edit.text)
+        compose(from: nil)
+    }
+
+    func caretLocation(in text: String) -> Int? {
+        guard let lastCaret, lastCaret.text == text else { return nil }
+        return lastCaret.location
+    }
+
+    func rememberCaret(_ location: Int, in text: String) {
+        lastCaret = (location, text)
+    }
+
     func setDirectory(_ path: String?) {
         guard tab.workingDirectoryPath != path else { return }
         tab.workingDirectoryPath = path
@@ -95,6 +126,7 @@ final class HomeComposerTab {
         tab.effort = nil
         tab.isEffortUserChosen = false
         tab.permissionModeRaw = nil
+        lastCaret = nil
     }
 }
 
