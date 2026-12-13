@@ -1,4 +1,3 @@
-import AppKit
 import Observation
 import SwiftUI
 
@@ -27,6 +26,7 @@ final class StackFoldExpansion {
 enum StackGraphLayout {
     static let symbol = "square.stack.3d.up"
     static let restackSymbol = "arrow.triangle.2.circlepath"
+    static let lookupFailedSymbol = "wifi.exclamationmark"
     static let behindTrunkSymbol = "arrow.down.to.line"
     static let laneWidth: CGFloat = 10
     static let nodeDiameter: CGFloat = 6
@@ -100,12 +100,20 @@ struct PullRequestStackGroup: View, ThemedView {
                         .foregroundStyle(colors.attention)
                         .help(StackGraphLayout.restackHelp(count: stack.needsRestackCount))
                 }
+                if stack.pullRequestsFailed {
+                    Image(systemName: StackGraphLayout.lookupFailedSymbol)
+                        .help("Couldn't load \(stack.forge.requestNoun) status for this stack, so a branch may have one it doesn't show")
+                }
                 Spacer(minLength: 0)
             }
             .emphasis(.subtle)
         }
         .buttonStyle(InfoPaneRowButtonStyle())
-        .plumeID(AccessibilityID.infoPaneStackToggle, value: isExpanded ? "expanded" : "collapsed", invoke: toggle)
+        .plumeID(
+            AccessibilityID.infoPaneStackToggle,
+            value: ([isExpanded ? "expanded" : "collapsed"] + (stack.pullRequestsFailed ? ["lookup-failed"] : [])).joined(separator: " "),
+            invoke: toggle
+        )
     }
 
     private var graph: some View {
@@ -114,7 +122,7 @@ struct PullRequestStackGroup: View, ThemedView {
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 0) {
                     self.row(row)
-                    if case .branch(let branch) = row.kind, branch.isCurrent { checksRow }
+                    if case .branch(let branch) = row.kind, branch.isCurrent { checksRow(under: branch) }
                 }
                 .transformAnchorPreference(key: StackGraphAnchors.self, value: .bounds) { anchors, block in
                     anchors[row.id, default: StackGraphAnchors.Entry()].block = block
@@ -150,9 +158,11 @@ struct PullRequestStackGroup: View, ThemedView {
         }
     }
 
+    /// Only under the pull request the checks belong to.
     @ViewBuilder
-    private var checksRow: some View {
-        if let item = branchItem, let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
+    private func checksRow(under branch: InfoPaneFacts.StackFacts.Row) -> some View {
+        if let item = branchItem, item.url != nil, item.url == branch.url,
+           let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
             PullRequestChecksRow(
                 item: item,
                 summary: summary,
@@ -385,31 +395,8 @@ private struct StackBranchRow: View, ThemedView {
         }
     }
 
-    private var forgeName: String { forge == .gitlab ? "GitLab" : "GitHub" }
-
     private func menuEntries(url: URL) -> [RowMenu.Entry] {
-        var entries: [RowMenu.Entry] = []
-        let reference = forge == .github ? PullRequestReference(parsing: url.absoluteString) : nil
-        let showsPlume = reference != nil && AppSettings.shared.labsReviewEnabled
-        if let reference, showsPlume {
-            entries.append(.action("Open in Plume", AccessibilityID.infoPaneLinkedPullRequestOpenInPlumeButton, isEnabled: PullRequestOpening.shared.isAvailable) {
-                PullRequestOpening.shared.open(reference)
-            })
-        }
-        entries.append(.action("Open on \(forgeName)", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: true) {
-            ChatLinkOpener.open(.web(url), directory: linkDirectory, allowsPlume: false)
-        })
-        entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: true) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        })
-        if showsPlume {
-            entries.append(.action("Always Open PRs In…", AccessibilityID.infoPaneLinkedPullRequestAlwaysOpenInButton, isEnabled: true) {
-                UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
-                openSettings()
-            })
-        }
-        return entries
+        PullRequestMenuEntries.opening(url: url, reference: nil, forge: forge, directory: linkDirectory, openSettings: openSettings)
     }
 
     private var stateWord: String? {
