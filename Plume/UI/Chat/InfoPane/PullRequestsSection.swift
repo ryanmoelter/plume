@@ -158,6 +158,8 @@ struct PullRequestsSection: View, ThemedView {
     let items: [InfoPanePullRequestItem]
     var branchForge: ForgeKind? = nil
     var stack: InfoPaneFacts.StackFacts? = nil
+    /// False while PR status is off, which shows a stack but no pins.
+    var canPin = true
     let tabID: UUID
     let actions: InfoPanePullRequestActions
     @Binding var showsPinned: Bool
@@ -315,7 +317,7 @@ struct PullRequestsSection: View, ThemedView {
             accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsToggle,
             accessibilityValue: groups.isEmpty ? "empty" : nil,
             suppressesWash: isHoveringAdd,
-            reservesTrailingControl: true,
+            reservesTrailingControl: canPin,
             action: action
         ) {
             if groups.isGrouped { InfoPaneHeaderCount(count: groups.headerCount) }
@@ -325,7 +327,9 @@ struct PullRequestsSection: View, ThemedView {
                     .help(StackGraphLayout.restackHelp(count: restackCount))
             }
         }
-        .overlay(alignment: .trailing) { addButton }
+        .overlay(alignment: .trailing) {
+            if canPin { addButton }
+        }
     }
 
     private var addButton: some View {
@@ -340,6 +344,53 @@ struct PullRequestsSection: View, ThemedView {
         .padding(-OverlaidControlWash.inset)
     }
 
+}
+
+/// The open and copy actions every pull request row's menu offers.
+enum PullRequestMenuEntries {
+    static func forgeName(_ forge: ForgeKind?) -> String {
+        forge == .gitlab ? "GitLab" : "GitHub"
+    }
+
+    /// Plume's review opens GitHub pull requests only. A row with no
+    /// reference, such as the branch's own, is parsed from its URL.
+    static func plumeReference(url: URL?, reference: PullRequestReference?, forge: ForgeKind?) -> PullRequestReference? {
+        guard forge != .gitlab else { return nil }
+        if let reference { return reference.forge == .github ? reference : nil }
+        return url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
+    }
+
+    static func opening(
+        url: URL?,
+        reference: PullRequestReference?,
+        forge: ForgeKind?,
+        directory: URL?,
+        openSettings: OpenSettingsAction
+    ) -> [RowMenu.Entry] {
+        let plumeReference = plumeReference(url: url, reference: reference, forge: forge)
+        let showsPlume = plumeReference != nil && AppSettings.shared.labsReviewEnabled
+        var entries: [RowMenu.Entry] = []
+        if let plumeReference, showsPlume {
+            entries.append(.action("Open in Plume", AccessibilityID.infoPaneLinkedPullRequestOpenInPlumeButton, isEnabled: PullRequestOpening.shared.isAvailable) {
+                PullRequestOpening.shared.open(plumeReference)
+            })
+        }
+        entries.append(.action("Open on \(forgeName(forge))", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: url != nil) {
+            if let url { ChatLinkOpener.open(.web(url), directory: directory, allowsPlume: false) }
+        })
+        entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: url != nil) {
+            guard let url else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        })
+        if showsPlume {
+            entries.append(.action("Always Open PRs In…", AccessibilityID.infoPaneLinkedPullRequestAlwaysOpenInButton, isEnabled: true) {
+                UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
+                openSettings()
+            })
+        }
+        return entries
+    }
 }
 
 /// Clicking opens the pull request. The open mark tops the trailing edge
@@ -442,31 +493,11 @@ private struct PullRequestRow: View, ThemedView {
     private var titleEmphasis: Emphasis { item.role == .mentioned ? .secondary : .primary }
 
     private var help: String {
-        PullRequestRowContent.tooltip(item.summary, number: item.number, forgeName: forgeName)
-    }
-
-    private var forgeName: String {
-        item.forge == .gitlab ? "GitLab" : "GitHub"
+        PullRequestRowContent.tooltip(item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge))
     }
 
     private func open() {
         if let url = item.url { ChatLinkOpener.open(.web(url), directory: linkDirectory) }
-    }
-
-    /// The branch's own row carries no reference, only a URL.
-    private var plumeReference: PullRequestReference? {
-        guard item.forge != .gitlab else { return nil }
-        if let reference = item.reference { return reference.forge == .github ? reference : nil }
-        return item.url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
-    }
-
-    private func openInBrowser() {
-        if let url = item.url { ChatLinkOpener.open(.web(url), directory: linkDirectory, allowsPlume: false) }
-    }
-
-    private func openProjectsSettings() {
-        UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
-        openSettings()
     }
 
     private var actionsMenu: some View {
@@ -487,19 +518,12 @@ private struct PullRequestRow: View, ThemedView {
         .background { RowMenuItemRegistrations(entries: menuEntries, label: label) }
     }
 
-    private func copyURL() {
-        guard let url = item.url else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-    }
-
     private var menuItems: some View { RowMenuItems(entries: menuEntries) }
 
     /// The branch's own pull request keeps a pinned one's menu, with Unpin
     /// greyed out since the branch, not a pin, puts it here.
     private var menuEntries: [RowMenu.Entry] {
         let reference = item.reference
-        let hasURL = item.url != nil
         var entries: [RowMenu.Entry] = []
         if item.role == .mentioned, let reference {
             entries.append(.action("Pin to Conversation", AccessibilityID.infoPaneLinkedPullRequestPinButton, isEnabled: true) {
@@ -507,16 +531,13 @@ private struct PullRequestRow: View, ThemedView {
             })
             entries.append(.divider)
         }
-        if let reference = plumeReference, AppSettings.shared.labsReviewEnabled {
-            entries.append(.action("Open in Plume", AccessibilityID.infoPaneLinkedPullRequestOpenInPlumeButton, isEnabled: PullRequestOpening.shared.isAvailable) {
-                PullRequestOpening.shared.open(reference)
-            })
-        }
-        entries.append(.action("Open on \(forgeName)", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: hasURL, perform: openInBrowser))
-        entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: hasURL, perform: copyURL))
-        if plumeReference != nil, AppSettings.shared.labsReviewEnabled {
-            entries.append(.action("Always Open PRs In…", AccessibilityID.infoPaneLinkedPullRequestAlwaysOpenInButton, isEnabled: true, perform: openProjectsSettings))
-        }
+        entries += PullRequestMenuEntries.opening(
+            url: item.url,
+            reference: reference,
+            forge: item.forge,
+            directory: linkDirectory,
+            openSettings: openSettings
+        )
         if item.role != .mentioned {
             entries.append(.divider)
             entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {

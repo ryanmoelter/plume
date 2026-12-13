@@ -220,20 +220,12 @@ final class PullRequestStore {
         guard !directories.isEmpty else { return }
 
         let origin = facts[repository]?.originURL
-        let selectedClient: ForgeClient
-        switch ForgeKind.resolving(originURL: origin, override: forgeOverride(repository)) {
-        case .github:
-            selectedClient = client ?? GitHubForgeClient.shared
-        case .gitlab:
-            guard let host = GitLabQuery.hostname(originURL: origin), let project = GitLabQuery.fullPath(originURL: origin) else {
-                for directory in directories.keys { publish(.forgeUnsupported, for: directory) }
-                return
-            }
-            selectedClient = client ?? GitLabForgeClient(host: host, project: project)
-        case .none:
+        let kind = ForgeKind.resolving(originURL: origin, override: forgeOverride(repository))
+        guard let forgeClient = Self.forgeClient(kind: kind, originURL: origin) else {
             for directory in directories.keys { publish(.forgeUnsupported, for: directory) }
             return
         }
+        let selectedClient: ForgeClient = client ?? forgeClient
 
         let trunk = facts[repository]?.defaultBranch
         var fetchable: [String: String] = [:]
@@ -347,4 +339,22 @@ final class PullRequestStore {
         states[directory] = state
     }
 #endif
+}
+
+extension PullRequestStore {
+    /// The client for a repository's forge, or nil when it has none, or a
+    /// GitLab origin names no host and project.
+    static func forgeClient(kind: ForgeKind, originURL: String?) -> (any ForgeClient)? {
+        switch kind {
+        case .github:
+            return GitHubForgeClient.shared
+        case .gitlab:
+            guard let host = GitLabQuery.hostname(originURL: originURL),
+                  let project = GitLabQuery.fullPath(originURL: originURL)
+            else { return nil }
+            return GitLabForgeClient(host: host, project: project)
+        case .none:
+            return nil
+        }
+    }
 }
