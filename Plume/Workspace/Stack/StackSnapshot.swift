@@ -64,7 +64,7 @@ nonisolated enum StackSnapshotLoader {
         context.quiet = true
         guard let all = try? context.loadState(), all[current] != nil else { return nil }
         let stack = StackGraph.stack(all, of: current)
-        let cascaded = (try? context.cascadedNeedsRestack(stack)) ?? [:]
+        let cascaded = cascadedNeedsRestack(stack, context: context)
         let behind = StackGraph.roots(stack).filter { (try? context.behindTrunk(stack, $0)) == true }
         let pushed = pushedBranches(git: git).intersection(stack.keys)
         return StackSnapshot(
@@ -75,6 +75,17 @@ nonisolated enum StackSnapshotLoader {
             behindTrunk: Set(behind),
             pushed: pushed
         )
+    }
+
+    /// `StackContext.cascadedNeedsRestack`, except that a branch git can't
+    /// read loses only its own marker rather than the whole stack's.
+    private static func cascadedNeedsRestack(_ stack: StackBranches, context: StackContext) -> [String: Bool] {
+        var result: [String: Bool] = [:]
+        for branch in StackGraph.topologicalOrder(stack) {
+            let parentMoves = stack[branch].flatMap { result[$0.parent] } ?? false
+            result[branch] = parentMoves || (try? context.needsRestack(stack, branch)) == true
+        }
+        return result
     }
 
     /// Local branches whose configured upstream is the same branch on a
