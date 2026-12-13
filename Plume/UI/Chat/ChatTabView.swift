@@ -400,6 +400,7 @@ struct ChatTabView: View, ThemedView {
                 snapshot: StackStore.shared.snapshot(for: gitDirectory),
                 pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
                 currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
+                pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
                 forge: StackStore.shared.forge(for: gitDirectory)
             ),
             linear: InfoPaneFacts.linear(

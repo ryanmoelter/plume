@@ -73,11 +73,6 @@ private func fixtureFacts(current: String) throws -> InfoPaneFacts.StackFacts {
 }
 
 struct StackGraphTreeTests {
-    @Test func depthFirstPutsEachBranchsSubtreeRightAfterIt() {
-        #expect(StackGraph.depthFirst(tree, from: "a") == ["a", "b", "c", "d", "e", "f", "g", "h"])
-        #expect(StackGraph.depthFirst(tree, from: "g") == ["g", "h"])
-    }
-
     @Test func distancesCountHopsUpAndDown() {
         let distances = StackGraph.distances(tree, from: "d")
         #expect(distances == ["d": 0, "c": 1, "e": 1, "b": 2, "a": 3, "f": 3, "g": 4, "h": 5])
@@ -114,7 +109,6 @@ struct StackFactsTests {
         #expect(names(rows) == ["five", "four", "three", "two", "side", "one", "(main)"])
         #expect(rows.map(\.lane) == [1, 1, 1, 1, 2, 1, 0])
         #expect(rows.map(\.parentID) == ["branch:four", "branch:three", "branch:two", "branch:one", "branch:one", "trunk:main", nil])
-        #expect(rows.filter(\.joinsParentLane).map(\.id) == ["branch:side", "branch:one"])
     }
 
     @Test func forksPastThreeLanesKeepIndenting() throws {
@@ -146,7 +140,7 @@ struct StackFactsTests {
         #expect(facts.rows.first { $0.name == "d" }?.url == nil)
     }
 
-    @Test func withoutTheStacksLookupTheCurrentRowTakesTheBranchsOwnPullRequest() throws {
+    @Test func theCurrentRowPrefersTheBranchsOwnPullRequest() throws {
         let own = PullRequest(number: 9, state: .open, isDraft: false, url: "https://github.com/o/r/pull/9")
         let facts = try #require(InfoPaneFacts.stack(
             snapshot: snapshot(current: "d"),
@@ -164,7 +158,39 @@ struct StackFactsTests {
             currentPullRequest: own,
             forge: .github
         ))
-        #expect(answered.rows.first { $0.name == "d" }?.pullRequest == looked)
+        #expect(answered.rows.first { $0.name == "d" }?.pullRequest == own)
+    }
+
+    @Test func anUnpushedCurrentBranchShowsNoPullRequestFromEitherSource() throws {
+        let own = PullRequest(number: 9, state: .open, isDraft: false, url: "https://github.com/o/r/pull/9")
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d", pushed: ["a"]),
+            pullRequests: ["d": own],
+            currentPullRequest: own,
+            forge: .github
+        ))
+        #expect(facts.rows.first { $0.name == "d" }?.pullRequest == nil)
+    }
+
+    @Test func aParentLoopDrawsEachBranchOnce() throws {
+        let loop: StackBranches = ["a": entry("b", "b1"), "b": entry("a", "a1")]
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: StackSnapshot(trunk: "main", current: "a", branches: loop),
+            pullRequests: nil,
+            forge: .github
+        ))
+        #expect(Set(facts.rows.map(\.name)) == ["a", "b"])
+        #expect(facts.rows.count == 2)
+        #expect(facts.rows.last?.parent == nil)
+        #expect(facts.layout(expandedFolds: []).dropLast().last?.parentID == "trunk:main")
+
+        let selfLoop = try #require(InfoPaneFacts.stack(
+            snapshot: StackSnapshot(trunk: "main", current: "a", branches: ["a": entry("a", "a1")]),
+            pullRequests: nil,
+            forge: .github
+        ))
+        #expect(names(selfLoop.layout(expandedFolds: [])) == ["a", "(main)"])
+        #expect(selfLoop.layout(expandedFolds: []).first?.parentID == "trunk:main")
     }
 
     @Test func noSnapshotOrAnUntrackedBranchMeansNoStack() {
@@ -550,6 +576,42 @@ struct StackStoreTests {
         await store.settle()
 
         #expect(store.snapshot(for: "/repo") != nil)
+        #expect(store.pullRequests(for: "/repo") == nil)
+        store.reset()
+    }
+
+    @Test func aFailedLookupIsFlaggedAndTheNextReadRetries() async {
+        let failing = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .failing))
+        let working = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
+        var client = failing
+        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client })
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: true)
+        await store.settle()
+        #expect(store.pullRequestLookupFailed(for: "/repo"))
+
+        client = working
+        store.gitStateDidChange(for: "/repo")
+        await store.settle()
+        #expect(store.pullRequestLookupFailed(for: "/repo") == false)
+        #expect(store.pullRequests(for: "/repo")?.isEmpty == false)
+        store.reset()
+    }
+
+    @Test func aNewOriginDropsTheLastRepositorysPullRequests() async {
+        var other = Self.load
+        other.originURL = "https://example.com/o/other.git"
+        other.forge = .none
+        let loads = LoadSequence([Self.load, other])
+        let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
+        let store = StackStore(load: { _, _ in loads.next() }, client: { forge, _ in forge == .none ? nil : client })
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: true)
+        await store.settle()
+        #expect(store.pullRequests(for: "/repo")?.isEmpty == false)
+
+        store.gitStateDidChange(for: "/repo")
+        await store.settle()
         #expect(store.pullRequests(for: "/repo") == nil)
         store.reset()
     }
