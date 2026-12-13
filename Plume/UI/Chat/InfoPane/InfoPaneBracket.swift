@@ -259,7 +259,7 @@ struct InfoPaneSubgroupHeader: View {
 }
 
 /// Room for the bracket's stub.
-private struct InfoPaneHeaderIcon: View {
+struct InfoPaneHeaderIcon: View {
     var body: some View {
         InfoPaneIcon { Color.clear.frame(height: 0) }
     }

@@ -75,26 +75,51 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     }
 }
 
-/// The section's rows split into Pinned, Edited (the branch's own), and
-/// Mentioned, each its own labeled subsection.
+/// The section's rows split into Stack, Pinned, Edited (the branch's own),
+/// and Mentioned, each its own labeled subsection. A branch in a stack shows
+/// its own pull request as the stack's current row, so Stack replaces Edited.
 struct InfoPanePullRequestGroups: Equatable {
+    let stack: InfoPaneFacts.StackFacts?
+    /// The branch's own, whose checks follow its row wherever it is drawn.
+    let branch: InfoPanePullRequestItem?
     let pinned: [InfoPanePullRequestItem]
     let edited: [InfoPanePullRequestItem]
+    /// Leaves out any the stack already shows.
     let mentioned: [InfoPanePullRequestItem]
 
-    init(_ items: [InfoPanePullRequestItem]) {
+    init(_ items: [InfoPanePullRequestItem], stack: InfoPaneFacts.StackFacts? = nil) {
+        self.stack = stack
+        let stackURLs = stack?.pullRequestURLs ?? []
+        func inStack(_ item: InfoPanePullRequestItem) -> Bool {
+            guard let reference = item.reference else { return false }
+            return stackURLs.contains { reference.matches(url: $0) }
+        }
+        branch = items.first { $0.role == .branch }
         pinned = items.filter { $0.role == .pinned }
-        edited = items.filter { $0.role == .branch }
-        mentioned = items.filter { $0.role == .mentioned }
+        edited = stack == nil ? items.filter { $0.role == .branch } : []
+        mentioned = items.filter { $0.role == .mentioned && !inStack($0) }
+        pinnedOutsideStackCount = pinned.count { !inStack($0) }
     }
+
+    private let pinnedOutsideStackCount: Int
 
     /// A lone row has no header to hold a subsection label, for either
     /// pinned or edited. A lone mentioned pull request still forms its own
-    /// labeled group, the precedent this keeps.
+    /// labeled group, the precedent this keeps, and so does a stack.
     var isGrouped: Bool {
         let total = pinned.count + edited.count + mentioned.count
-        return total > 1 || (total == 1 && mentioned.count == 1)
+        return stack != nil || total > 1 || (total == 1 && mentioned.count == 1)
     }
+
+    /// What the tab owns or the user added: each pull request in the stack,
+    /// or the branch's own, plus pinned ones. Mentioned ones never count.
+    /// Nil rather than zero, so an empty count draws nothing.
+    var headerCount: Int? {
+        let owned = stack.map { $0.pullRequestURLs.count + pinnedOutsideStackCount } ?? edited.count + pinned.count
+        return owned > 0 ? owned : nil
+    }
+
+    var isEmpty: Bool { stack == nil && pinned.isEmpty && edited.isEmpty && mentioned.isEmpty }
 }
 
 /// Open, then draft, then unknown, then closed, then merged.
@@ -125,13 +150,15 @@ private extension InfoPanePullRequestItem.Role {
     }
 }
 
-/// The branch's pull request, then pull requests pinned to the task, then
-/// ones the conversation names.
+/// The branch's stack or its own pull request, then pull requests pinned to
+/// the task, then ones the conversation names.
 struct PullRequestsSection: View, ThemedView {
     @Environment(\.theme) var theme
 
     let items: [InfoPanePullRequestItem]
     var branchForge: ForgeKind? = nil
+    var stack: InfoPaneFacts.StackFacts? = nil
+    let tabID: UUID
     let actions: InfoPanePullRequestActions
     @Binding var showsPinned: Bool
     @Binding var showsEdited: Bool
@@ -146,7 +173,7 @@ struct PullRequestsSection: View, ThemedView {
 
     private var sectionForge: ForgeKind? {
         let forges = Set(items.compactMap(\.forge))
-        return forges.isEmpty ? branchForge : forges.count == 1 ? forges.first : nil
+        return forges.isEmpty ? branchForge ?? stack?.forge : forges.count == 1 ? forges.first : nil
     }
 
     private var sectionTitle: String {
@@ -159,15 +186,17 @@ struct PullRequestsSection: View, ThemedView {
 
     private var linkedReferences: [PullRequestReference] { items.compactMap(\.reference) }
 
+    private var groups: InfoPanePullRequestGroups { InfoPanePullRequestGroups(items, stack: stack) }
+
     var body: some View {
         InfoPaneGroup(
-            isGrouped: InfoPanePullRequestGroups(items).isGrouped,
+            isGrouped: groups.isGrouped,
             expand: { settings.infoPaneLinkedPullRequestsExpanded = true }
         ) {
             if let only = items.first {
                 row(only, isLone: true)
             } else {
-                header(count: nil, isExpanded: false) { showsPinPopover = true }
+                header(groups, isExpanded: false) { showsPinPopover = true }
             }
         } grouped: {
             grouped
@@ -189,13 +218,21 @@ struct PullRequestsSection: View, ThemedView {
 
     private var grouped: some View {
         let isExpanded = settings.infoPaneLinkedPullRequestsExpanded
-        let groups = InfoPanePullRequestGroups(items)
+        let groups = self.groups
         return InfoPaneBracketedSection(isExpanded: isExpanded) {
-            header(count: items.count, isExpanded: isExpanded) {
+            header(groups, isExpanded: isExpanded) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneLinkedPullRequestsExpanded.toggle() }
             }
         } rows: {
             if isExpanded {
+                if let stack = groups.stack {
+                    PullRequestStackGroup(
+                        stack: stack,
+                        tabID: tabID,
+                        branchItem: groups.branch,
+                        checksPopoverItemID: $checksPopoverItemID
+                    )
+                }
                 if !groups.pinned.isEmpty {
                     collapsibleGroup(
                         title: "Pinned",
@@ -269,18 +306,25 @@ struct PullRequestsSection: View, ThemedView {
         }
     }
 
-    private func header(count: Int?, isExpanded: Bool, action: @escaping () -> Void) -> some View {
-        InfoPaneSectionHeader(
+    private func header(_ groups: InfoPanePullRequestGroups, isExpanded: Bool, action: @escaping () -> Void) -> some View {
+        let restackCount = groups.stack?.needsRestackCount ?? 0
+        return InfoPaneSectionHeader(
             title: sectionTitle,
             icon: sectionForge.flatMap(\.markImageName).map(InfoPaneSectionIcon.brand) ?? .symbol("arrow.triangle.pull"),
-            count: count,
             isExpanded: isExpanded,
             accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsToggle,
-            accessibilityValue: count == nil ? "empty" : nil,
+            accessibilityValue: groups.isEmpty ? "empty" : nil,
             suppressesWash: isHoveringAdd,
             reservesTrailingControl: true,
             action: action
-        )
+        ) {
+            if groups.isGrouped { InfoPaneHeaderCount(count: groups.headerCount) }
+            if !isExpanded, restackCount > 0 {
+                Image(systemName: StackGraphLayout.restackSymbol)
+                    .foregroundStyle(colors.attention)
+                    .help(StackGraphLayout.restackHelp(count: restackCount))
+            }
+        }
         .overlay(alignment: .trailing) { addButton }
     }
 
@@ -492,7 +536,7 @@ private struct PullRequestRow: View, ThemedView {
 
 /// A pull request's checks under its row, folded to the rollup. Clicking
 /// lists them one per line in a popover.
-private struct PullRequestChecksRow: View, ThemedView {
+struct PullRequestChecksRow: View, ThemedView {
     @Environment(\.theme) var theme
 
     let item: InfoPanePullRequestItem

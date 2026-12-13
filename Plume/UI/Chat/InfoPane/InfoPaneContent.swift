@@ -97,13 +97,13 @@ struct InfoPaneContent: View, ThemedView {
             PullRequestsSection(
                 items: InfoPanePullRequestItem.items(branch: facts.pullRequest, linked: facts.linkedPullRequests),
                 branchForge: facts.pullRequest?.forge,
+                stack: facts.stack,
+                tabID: facts.tabID,
                 actions: pullRequestActions,
                 showsPinned: $showsPinnedPullRequests,
                 showsEdited: $showsEditedPullRequests,
                 showsMentioned: $showsMentionedPullRequests
             )
-        case .stack:
-            if let stack = facts.stack { StackSection(stack: stack, tabID: facts.tabID) }
         case .linearIssues:
             LinearIssuesSection(
                 linear: facts.linear,
@@ -541,15 +541,8 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                 Text("\(facts.artifacts.count)")
             }
             .emphasis(.secondary)
-        case .stack:
-            HStack(spacing: 2) {
-                Image(systemName: StackSection.symbol)
-                Text("\(facts.stack?.count ?? 0)")
-            }
-            .emphasis(.secondary)
-            .help("Branches in this branch's stack")
         case .pullRequests:
-            if let pullRequest = facts.pullRequest {
+            if let pullRequest = facts.pullRequest, pullRequest.hasPullRequest {
                 PullRequestChip(
                     state: pullRequest.state,
                     emphasis: .secondary,
@@ -560,6 +553,10 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                     fontSize: typography.caption.size,
                     imageScale: .medium
                 )
+            } else if facts.stack != nil {
+                Image(systemName: StackGraphLayout.symbol)
+                    .emphasis(.secondary)
+                    .help("This branch is in a stack")
             }
         case .branch:
             Image(systemName: "tree")

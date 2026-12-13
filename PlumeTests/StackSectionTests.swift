@@ -1,17 +1,30 @@
+import CoreGraphics
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 @testable import Plume
 
-/// The Stack section's pure parts: the tree order and distances the graph
-/// gives it, the rows built from a snapshot, folding far branches, the
-/// read-only loader, the store, and the fake forge.
+/// The stack's pure parts: the tree order and distances the graph gives it,
+/// the rows and lanes built from a snapshot, folding far branches, its place
+/// in the pull request section, the read-only loader, the store, and the
+/// fake forge.
 ///
-/// The tree used throughout, children sorted by name:
+/// The tree used throughout, children sorted by name, and how
+/// `plume stack list` draws it, the last child continuing its parent's lane:
 ///
-///     a ─ b ─ c ─ d ─ e
-///     │    └─ f
-///     └─ g ─ h
+///     a ─ b ─ c ─ d ─ e        │ ● h
+///     │    └─ f                │ ● g
+///     └─ g ─ h                 │ │ ● f
+///                              │ │ │ ● e
+///                              │ │ │ ● d
+///                              │ │ │ ● c
+///                              │ │ ├─╯
+///                              │ │ ● b
+///                              │ ├─╯
+///                              │ ● a
+///                              ├─╯
+///                              ● main
 private let tree: StackBranches = [
     "a": entry("main", "m"),
     "b": entry("a", "a1"),
@@ -33,13 +46,30 @@ private func snapshot(
 }
 
 @MainActor
-private func names(_ items: [InfoPaneFacts.StackFacts.Item]) -> [String] {
-    items.map {
-        switch $0 {
+private func names(_ rows: [InfoPaneFacts.StackFacts.GraphRow]) -> [String] {
+    rows.map {
+        switch $0.kind {
         case .branch(let row): row.name
         case .fold(let rows): "[" + rows.map(\.name).joined(separator: ",") + "]"
+        case .trunk(let name): "(\(name))"
         }
     }
+}
+
+/// `docs/stack-port.md`'s fixture: `side` forks off `one`.
+private let fixture: StackBranches = [
+    "one": entry("main", "m"),
+    "two": entry("one", "o1"),
+    "three": entry("two", "t1"),
+    "four": entry("three", "t2"),
+    "five": entry("four", "f1"),
+    "side": entry("one", "o1"),
+]
+
+@MainActor
+private func fixtureFacts(current: String) throws -> InfoPaneFacts.StackFacts {
+    let snapshot = StackSnapshot(trunk: "main", current: current, branches: fixture, pushed: Set(fixture.keys))
+    return try #require(InfoPaneFacts.stack(snapshot: snapshot, pullRequests: nil, forge: .github))
 }
 
 struct StackGraphTreeTests {
@@ -60,22 +90,48 @@ struct StackGraphTreeTests {
 
 @MainActor
 struct StackFactsTests {
-    @Test func rowsRunRootFirstWithDepthsAndMarkers() throws {
+    @Test func rowsRunNewestFirstOnTheirLanesWithMarkers() throws {
         let pullRequest = PullRequest(number: 7, state: .open, isDraft: true, url: "https://github.com/o/r/pull/7")
         let facts = try #require(InfoPaneFacts.stack(
             snapshot: snapshot(current: "d", needsRestack: ["d", "e"], behindTrunk: ["a"]),
             pullRequests: ["c": pullRequest],
             forge: .github
         ))
-        #expect(facts.rows.map(\.name) == ["a", "b", "c", "d", "e", "f", "g", "h"])
-        #expect(facts.rows.map(\.depth) == [0, 1, 2, 3, 4, 2, 1, 2])
+        #expect(facts.rows.map(\.name) == ["h", "g", "f", "e", "d", "c", "b", "a"])
+        #expect(facts.rows.map(\.lane) == [1, 1, 2, 3, 3, 3, 2, 1])
+        #expect(facts.rows.map(\.parent) == ["g", "a", "b", "d", "c", "b", "a", nil])
         #expect(facts.rows.filter(\.isCurrent).map(\.name) == ["d"])
-        #expect(facts.rows.filter(\.needsRestack).map(\.name) == ["d", "e"])
+        #expect(facts.rows.filter(\.needsRestack).map(\.name) == ["e", "d"])
         #expect(facts.rows.filter(\.isBehindTrunk).map(\.name) == ["a"])
         #expect(facts.rows.first { $0.name == "c" }?.pullRequest == pullRequest)
         #expect(facts.rows.first { $0.name == "c" }?.url == URL(string: "https://github.com/o/r/pull/7"))
         #expect(facts.count == 8)
         #expect(facts.needsRestackCount == 2)
+    }
+
+    @Test func theFixtureMatchesTheCommandLinesLayout() throws {
+        let rows = try fixtureFacts(current: "two").layout(expandedFolds: [])
+        #expect(names(rows) == ["five", "four", "three", "two", "side", "one", "(main)"])
+        #expect(rows.map(\.lane) == [1, 1, 1, 1, 2, 1, 0])
+        #expect(rows.map(\.parentID) == ["branch:four", "branch:three", "branch:two", "branch:one", "branch:one", "trunk:main", nil])
+        #expect(rows.filter(\.joinsParentLane).map(\.id) == ["branch:side", "branch:one"])
+    }
+
+    @Test func forksPastThreeLanesKeepIndenting() throws {
+        let deep: StackBranches = [
+            "a": entry("main", "m"),
+            "b": entry("a", "a1"), "z": entry("a", "a1"),
+            "c": entry("b", "b1"), "y": entry("b", "b1"),
+            "d": entry("c", "c1"), "x": entry("c", "c1"),
+            "e": entry("d", "d1"), "w": entry("d", "d1"),
+        ]
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: StackSnapshot(trunk: "main", current: "e", branches: deep),
+            pullRequests: nil,
+            forge: .github
+        ))
+        #expect(facts.rows.map(\.name) == ["z", "y", "x", "w", "e", "d", "c", "b", "a"])
+        #expect(facts.rows.map(\.lane) == [1, 2, 3, 4, 5, 4, 3, 2, 1])
     }
 
     @Test func anUnpushedBranchShowsNoPullRequestEvenWhenTheForgeNamesOne() throws {
@@ -90,7 +146,28 @@ struct StackFactsTests {
         #expect(facts.rows.first { $0.name == "d" }?.url == nil)
     }
 
-    @Test func noSnapshotOrAnUntrackedBranchMeansNoSection() {
+    @Test func withoutTheStacksLookupTheCurrentRowTakesTheBranchsOwnPullRequest() throws {
+        let own = PullRequest(number: 9, state: .open, isDraft: false, url: "https://github.com/o/r/pull/9")
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d"),
+            pullRequests: nil,
+            currentPullRequest: own,
+            forge: .github
+        ))
+        #expect(facts.rows.first { $0.name == "d" }?.pullRequest == own)
+        #expect(facts.rows.filter { $0.pullRequest != nil }.map(\.name) == ["d"])
+
+        let looked = PullRequest(number: 4, state: .open, isDraft: false, url: "https://github.com/o/r/pull/4")
+        let answered = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d"),
+            pullRequests: ["d": looked],
+            currentPullRequest: own,
+            forge: .github
+        ))
+        #expect(answered.rows.first { $0.name == "d" }?.pullRequest == looked)
+    }
+
+    @Test func noSnapshotOrAnUntrackedBranchMeansNoStack() {
         #expect(InfoPaneFacts.stack(snapshot: nil, pullRequests: nil, forge: nil) == nil)
         let untracked = StackSnapshot(trunk: "main", current: "zzz", branches: tree)
         #expect(InfoPaneFacts.stack(snapshot: untracked, pullRequests: nil, forge: nil) == nil)
@@ -101,21 +178,32 @@ struct StackFactsTests {
         #expect(try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "a"), pullRequests: nil, forge: .gitlab)).forge == .gitlab)
     }
 
-    @Test func farRunsBelowFoldAndALoneFarRowShows() throws {
+    @Test func aFarRunOnOneLaneFoldsAndAFoldNeverCrossesAFork() throws {
         let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: nil, forge: .github))
-        // a is three hops up but alone in its run; f, g and h are 3–5 hops away.
-        #expect(names(facts.items(expandedFolds: [])) == ["a", "b", "c", "d", "e", "[f,g,h]"])
+        // g and h are 4–5 hops away on lane 1; f (3 hops) and a (3 hops) are alone on their lanes.
+        let rows = facts.layout(expandedFolds: [])
+        #expect(names(rows) == ["[h,g]", "f", "e", "d", "c", "b", "a", "(main)"])
+        #expect(rows.map(\.lane) == [1, 2, 3, 3, 3, 2, 1, 0])
+        #expect(rows.first?.id == "fold:h")
+        #expect(rows.first?.parentID == "branch:a")
     }
 
-    @Test func fromTheRootTheDeepEndFolds() throws {
+    @Test func aBranchStackedOnAFoldHangsFromIt() throws {
         let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "a"), pullRequests: nil, forge: .github))
-        #expect(names(facts.items(expandedFolds: [])) == ["a", "b", "c", "[d,e]", "f", "g", "h"])
+        let rows = facts.layout(expandedFolds: [])
+        #expect(names(rows) == ["h", "g", "f", "[e,d]", "c", "b", "a", "(main)"])
+        #expect(rows.first { $0.id == "fold:e" }?.parentID == "branch:c")
     }
 
-    @Test func siblingsShowAndRunsAboveAndBelowFoldApart() throws {
-        let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "f"), pullRequests: nil, forge: .github))
-        // c is f's sibling, two hops away.
-        #expect(names(facts.items(expandedFolds: [])) == ["a", "b", "c", "[d,e]", "f", "[g,h]"])
+    @Test func foldsFollowTheFixturesCurrentBranch() throws {
+        #expect(names(try fixtureFacts(current: "one").layout(expandedFolds: []))
+            == ["[five,four]", "three", "two", "side", "one", "(main)"])
+        #expect(names(try fixtureFacts(current: "five").layout(expandedFolds: []))
+            == ["five", "four", "three", "two", "side", "one", "(main)"])
+        let fromSide = try fixtureFacts(current: "side").layout(expandedFolds: [])
+        #expect(names(fromSide) == ["[five,four,three]", "two", "side", "one", "(main)"])
+        #expect(fromSide.first { $0.id == "branch:two" }?.parentID == "branch:one")
+        #expect(fromSide.first?.parentID == "branch:two")
     }
 
     @Test func aFoldCarriesTheMarkersOfTheRowsItHides() throws {
@@ -124,35 +212,113 @@ struct StackFactsTests {
             pullRequests: nil,
             forge: .github
         ))
-        let items = facts.items(expandedFolds: [])
-        let fold = try #require(items.last)
-        #expect(names([fold]) == ["[f,g,h]"])
+        let rows = facts.layout(expandedFolds: [])
+        let fold = try #require(rows.first)
+        #expect(names([fold]) == ["[h,g]"])
         #expect(fold.needsRestack)
         #expect(!fold.isBehindTrunk)
         // a stays out of any fold, so its own row carries the marker.
-        #expect(items.first?.isBehindTrunk == true)
+        #expect(rows.first { $0.id == "branch:a" }?.isBehindTrunk == true)
 
         let quiet = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: nil, forge: .github))
-        #expect(quiet.items(expandedFolds: []).last?.needsRestack == false)
+        #expect(quiet.layout(expandedFolds: []).first?.needsRestack == false)
     }
 
     @Test func anExpandedFoldShowsItsRows() throws {
         let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "f"), pullRequests: nil, forge: .github))
-        #expect(names(facts.items(expandedFolds: ["g"])) == ["a", "b", "c", "[d,e]", "f", "g", "h"])
-        #expect(names(facts.items(expandedFolds: ["d", "g"])) == ["a", "b", "c", "d", "e", "f", "g", "h"])
+        #expect(names(facts.layout(expandedFolds: [])) == ["[h,g]", "f", "[e,d]", "c", "b", "a", "(main)"])
+        #expect(names(facts.layout(expandedFolds: ["h"])) == ["h", "g", "f", "[e,d]", "c", "b", "a", "(main)"])
+        #expect(names(facts.layout(expandedFolds: ["h", "e"])) == ["h", "g", "f", "e", "d", "c", "b", "a", "(main)"])
     }
 
-    @Test func theSectionFollowsPullRequestsAndShowsWhenCollapsed() throws {
+    @Test func pullRequestsCountOnceEach() throws {
+        let shared = PullRequest(number: 5, state: .open, isDraft: false, url: "https://github.com/o/r/pull/5")
+        let other = PullRequest(number: 6, state: .merged, isDraft: false, url: "https://github.com/o/r/pull/6")
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "a"),
+            pullRequests: ["a": shared, "b": shared, "e": other],
+            forge: .github
+        ))
+        #expect(facts.pullRequestURLs.sorted() == ["https://github.com/o/r/pull/5", "https://github.com/o/r/pull/6"])
+    }
+
+    @Test func aForksLineBendsAcrossItsRowsBottomEdge() {
+        let edge = StackGraphLayout.edge(from: CGPoint(x: 20, y: 10), to: CGPoint(x: 10, y: 40), joinY: 22)
+        #expect(edge.currentPoint == CGPoint(x: 10, y: 40))
+        let bounds = edge.boundingRect
+        #expect(bounds.minX == 10 && bounds.maxX == 20)
+        #expect(bounds.minY == 10 && bounds.maxY == 40)
+
+        let straight = StackGraphLayout.edge(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 10, y: 40), joinY: 22)
+        #expect(straight.boundingRect == CGRect(x: 10, y: 10, width: 0, height: 30))
+    }
+
+    @Test func theStackLivesInThePullRequestSectionEvenWithNoPullRequest() throws {
         var facts = InfoPaneFacts(tabID: UUID())
         facts.branch = InfoPaneFacts.Branch(name: "d", isWorktree: false, ahead: nil, behind: nil, isDirty: false)
         facts.stack = InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: nil, forge: .github)
-        facts.canPinPullRequests = true
         facts.planTitle = "Plan"
-        #expect(facts.sections == [.pullRequests, .stack, .plan, .branch])
-        #expect(facts.collapsedSections == [.stack, .plan])
+        #expect(facts.sections == [.pullRequests, .plan, .branch])
+        #expect(facts.collapsedSections == [.pullRequests, .plan])
 
-        facts.canPinPullRequests = false
-        #expect(facts.sections == [.stack, .plan, .branch])
+        facts.stack = nil
+        #expect(facts.sections == [.plan, .branch])
+        #expect(facts.collapsedSections == [.plan])
+    }
+}
+
+@MainActor
+struct StackPullRequestGroupTests {
+    private let stackPullRequest = PullRequest(number: 5, state: .open, isDraft: false, url: "https://github.com/o/r/pull/5")
+
+    private func stack() throws -> InfoPaneFacts.StackFacts {
+        try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d"),
+            pullRequests: ["d": stackPullRequest, "c": stackPullRequest, "b": PullRequest(number: 6, state: .open, isDraft: false, url: "https://github.com/o/r/pull/6")],
+            forge: .github
+        ))
+    }
+
+    private func items(pinned: [Int], mentioned: [Int]) -> [InfoPanePullRequestItem] {
+        let branch = InfoPaneFacts.PullRequestFacts(state: .pullRequest(stackPullRequest), checkRollup: CheckRollup.none, forge: .github)
+        let linked = pinned.map { InfoPaneFacts.LinkedPullRequestFacts(reference: PullRequestReference(owner: "o", repo: "r", number: $0), role: .pinned) }
+            + mentioned.map { InfoPaneFacts.LinkedPullRequestFacts(reference: PullRequestReference(owner: "o", repo: "r", number: $0), role: .mentioned) }
+        return InfoPanePullRequestItem.items(branch: branch, linked: linked)
+    }
+
+    @Test func theStackTakesEditedsPlaceAndAlwaysGroups() throws {
+        let groups = InfoPanePullRequestGroups(items(pinned: [], mentioned: []), stack: try stack())
+        #expect(groups.edited.isEmpty)
+        #expect(groups.branch?.number == 5)
+        #expect(groups.isGrouped)
+        #expect(!groups.isEmpty)
+    }
+
+    @Test func aMentionTheStackShowsDropsAndAPinStays() throws {
+        let groups = InfoPanePullRequestGroups(items(pinned: [6, 7], mentioned: [6, 8]), stack: try stack())
+        #expect(groups.pinned.map(\.number) == [6, 7])
+        #expect(groups.mentioned.map(\.number) == [8])
+    }
+
+    @Test func theHeaderCountsStackAndPinnedPullRequestsOnceAndNoMentions() throws {
+        // #5 and #6 from the stack, #7 pinned; the pin of #6 and mention #8 add nothing.
+        let groups = InfoPanePullRequestGroups(items(pinned: [6, 7], mentioned: [8]), stack: try stack())
+        #expect(groups.headerCount == 3)
+
+        let withoutStack = InfoPanePullRequestGroups(items(pinned: [7], mentioned: [8, 9]))
+        #expect(withoutStack.headerCount == 2)
+        #expect(InfoPanePullRequestGroups(InfoPanePullRequestItem.items(
+            branch: nil,
+            linked: [.init(reference: PullRequestReference(owner: "o", repo: "r", number: 8), role: .mentioned)]
+        )).headerCount == nil)
+    }
+
+    @Test func aStackWithNoPullRequestShowsNoCountButIsNotEmpty() throws {
+        let bare = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: nil, forge: .github))
+        let groups = InfoPanePullRequestGroups([], stack: bare)
+        #expect(groups.headerCount == nil)
+        #expect(!groups.isEmpty)
+        #expect(InfoPanePullRequestGroups([]).isEmpty)
     }
 }
 

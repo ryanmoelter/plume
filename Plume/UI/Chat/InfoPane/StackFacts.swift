@@ -1,13 +1,17 @@
 import Foundation
 
 extension InfoPaneFacts {
-    /// The stack holding the tab's branch, root first, each branch followed
-    /// by the branches stacked on it.
+    /// The stack holding the tab's branch, in the order `plume stack list`
+    /// draws it: each branch below the branches stacked on it, the child
+    /// that continues the chain on its parent's lane and every other child
+    /// one lane right.
     struct StackFacts: Equatable {
         struct Row: Equatable, Identifiable {
             let name: String
-            /// 0 for the root.
-            let depth: Int
+            /// 1 for the root; the trunk sits on lane 0.
+            let lane: Int
+            /// Nil for the root, which stacks on the trunk.
+            let parent: String?
             /// Hops through parent and child links from the current branch.
             let distance: Int
             var needsRestack = false
@@ -19,92 +23,151 @@ extension InfoPaneFacts {
             var url: URL? { pullRequest?.url.flatMap(URL.init(string:)) }
         }
 
-        enum Item: Equatable, Identifiable {
-            case branch(Row)
-            /// A run of rows far from the current branch, drawn as one row
-            /// until it is expanded. Keyed by its first branch.
-            case fold([Row])
+        /// One drawn row, top to bottom. Every row but the trunk hangs from
+        /// the row its line runs down to.
+        struct GraphRow: Equatable, Identifiable {
+            enum Kind: Equatable {
+                case branch(Row)
+                /// A run of branches far from the current one, top first,
+                /// drawn as one row until it is expanded.
+                case fold([Row])
+                case trunk(String)
+            }
+
+            let kind: Kind
+            let lane: Int
+            /// Nil for the trunk.
+            let parentID: String?
+            let parentLane: Int?
 
             var id: String {
-                switch self {
-                case .branch(let row): row.name
+                switch kind {
+                case .branch(let row): "branch:\(row.name)"
                 case .fold(let rows): "fold:\(rows.first?.name ?? "")"
+                case .trunk(let name): "trunk:\(name)"
                 }
             }
 
-            /// For a fold, whether any branch inside it needs a restack, so
-            /// the fold row can carry the marker its rows would.
-            var needsRestack: Bool {
-                switch self {
-                case .branch(let row): row.needsRestack
-                case .fold(let rows): rows.contains { $0.needsRestack }
+            /// A fork's lowest row, whose line bends into its parent's lane.
+            var joinsParentLane: Bool { parentLane.map { $0 != lane } ?? false }
+
+            var rows: [Row] {
+                switch kind {
+                case .branch(let row): [row]
+                case .fold(let rows): rows
+                case .trunk: []
                 }
             }
 
-            var isBehindTrunk: Bool {
-                switch self {
-                case .branch(let row): row.isBehindTrunk
-                case .fold(let rows): rows.contains { $0.isBehindTrunk }
-                }
-            }
+            var needsRestack: Bool { rows.contains { $0.needsRestack } }
+            var isBehindTrunk: Bool { rows.contains { $0.isBehindTrunk } }
         }
 
         /// Rows farther than this from the current branch start folded.
         static let foldDistance = 2
 
         let trunk: String
+        /// Top to bottom, as drawn.
         let rows: [Row]
         var forge: ForgeKind = .github
 
         var count: Int { rows.count }
         var needsRestackCount: Int { rows.count { $0.needsRestack } }
 
-        /// A run of one far row shows as itself: a fold row would take the
-        /// same room and hide its name.
-        func items(expandedFolds: Set<String>) -> [Item] {
-            var items: [Item] = []
+        /// Each pull request once, folded branches included.
+        var pullRequestURLs: [String] {
+            var seen: Set<String> = []
+            return rows.compactMap { $0.pullRequest?.url }.filter { seen.insert($0).inserted }
+        }
+
+        /// Folds runs of two or more far branches that follow one another on
+        /// one lane, each the parent of the one above it. A run of one shows
+        /// as itself: a fold row would take the same room and hide its name.
+        /// A fold never spans a fork, so the lines around it stay where the
+        /// unfolded rows would put them.
+        func layout(expandedFolds: Set<String>) -> [GraphRow] {
+            var groups: [[Row]] = []
             var run: [Row] = []
             func flush() {
-                if run.count > 1, let first = run.first, !expandedFolds.contains(first.name) {
-                    items.append(.fold(run))
+                if run.count > 1, !expandedFolds.contains(run[0].name) {
+                    groups.append(run)
                 } else {
-                    items += run.map(Item.branch)
+                    groups += run.map { [$0] }
                 }
                 run.removeAll()
             }
             for row in rows {
-                if row.distance > Self.foldDistance {
+                let isFar = row.distance > Self.foldDistance
+                if isFar, let last = run.last, last.parent == row.name, last.lane == row.lane {
                     run.append(row)
                 } else {
                     flush()
-                    items.append(.branch(row))
+                    if isFar { run = [row] } else { groups.append([row]) }
                 }
             }
             flush()
-            return items
+
+            let trunkRow = GraphRow(kind: .trunk(trunk), lane: 0, parentID: nil, parentLane: nil)
+            let lanes = Dictionary(rows.map { ($0.name, $0.lane) }, uniquingKeysWith: { first, _ in first })
+            let graphRows = groups.map { group in
+                GraphRow(kind: group.count == 1 ? .branch(group[0]) : .fold(group), lane: group[0].lane, parentID: nil, parentLane: nil)
+            }
+            var rowIDs: [String: String] = [:]
+            for graphRow in graphRows {
+                for row in graphRow.rows { rowIDs[row.name] = graphRow.id }
+            }
+            return graphRows.map { graphRow in
+                let parent = graphRow.rows.last?.parent
+                return GraphRow(
+                    kind: graphRow.kind,
+                    lane: graphRow.lane,
+                    parentID: parent.flatMap { rowIDs[$0] } ?? trunkRow.id,
+                    parentLane: parent.flatMap { lanes[$0] } ?? trunkRow.lane
+                )
+            } + [trunkRow]
+        }
+
+        /// `plume stack list`'s order and lanes (`GraphRenderer.emitSubtree`):
+        /// the last child's subtree on the branch's own lane, then every
+        /// other child's one lane right, then the branch.
+        static func graphOrder(_ branches: StackBranches, root: String) -> [(name: String, lane: Int)] {
+            var order: [(name: String, lane: Int)] = []
+            func emit(_ branch: String, lane: Int) {
+                let children = StackGraph.children(branches, of: branch)
+                if let spine = children.last { emit(spine, lane: lane) }
+                for child in children.dropLast() { emit(child, lane: lane + 1) }
+                order.append((branch, lane))
+            }
+            emit(root, lane: 1)
+            return order
         }
     }
 
     /// Nil when the branch is in no stack. `pullRequests` is nil while the
-    /// forge has not answered, or PR status is off.
+    /// forge has not answered, or PR status is off. `currentPullRequest`, the
+    /// branch's own from `PullRequestStore`, fills the current row when the
+    /// stack's lookup has no answer for it.
     static func stack(
         snapshot: StackSnapshot?,
         pullRequests: [String: PullRequest]?,
+        currentPullRequest: PullRequest? = nil,
         forge: ForgeKind?
     ) -> StackFacts? {
         guard let snapshot, snapshot.branches[snapshot.current] != nil else { return nil }
         let branches = snapshot.branches
         let root = StackGraph.root(branches, of: snapshot.current)
-        let depths = StackGraph.depths(branches)
         let distances = StackGraph.distances(branches, from: snapshot.current)
-        let rows = StackGraph.depthFirst(branches, from: root).map { name in
-            StackFacts.Row(
+        let rows = StackFacts.graphOrder(branches, root: root).map { name, lane in
+            let parent = branches[name]?.parent
+            let looked = snapshot.pushed.contains(name) ? pullRequests?[name] : nil
+            return StackFacts.Row(
                 name: name,
-                depth: (depths[name] ?? 1) - 1,
+                lane: lane,
+                parent: parent.flatMap { branches[$0] != nil ? $0 : nil },
                 distance: distances[name] ?? .max,
                 needsRestack: snapshot.needsRestack.contains(name),
                 isBehindTrunk: snapshot.behindTrunk.contains(name),
-                pullRequest: snapshot.pushed.contains(name) ? pullRequests?[name] : nil
+                pullRequest: name == snapshot.current ? looked ?? currentPullRequest : looked
             )
         }
         let shownForge = forge.flatMap { $0 == .none ? nil : $0 } ?? .github

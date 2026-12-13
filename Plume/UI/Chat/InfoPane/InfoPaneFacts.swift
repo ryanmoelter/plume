@@ -158,10 +158,9 @@ struct InfoPaneFacts: Equatable {
         if !liveSubagents.isEmpty || !completedSubagents.isEmpty { sections.append(.subagents) }
         if !workflows.isEmpty { sections.append(.workflows) }
         if !backgroundTasks.isEmpty { sections.append(.backgroundTasks) }
-        if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests {
+        if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests || stack != nil {
             sections.append(.pullRequests)
         }
-        if stack != nil { sections.append(.stack) }
         if linear != nil { sections.append(.linearIssues) }
         if planTitle != nil { sections.append(.plan) }
         if !artifacts.isEmpty { sections.append(.artifacts) }
@@ -183,9 +182,9 @@ struct InfoPaneFacts: Equatable {
             case .branch: branch?.isWorktree == true
             case .linearIssues: (linear?.workingCount ?? 0) > 0
             case .remoteControl: remoteControl == .on
-            case .pullRequests: pullRequest?.hasPullRequest == true
+            case .pullRequests: pullRequest?.hasPullRequest == true || stack != nil
             case .folder, .sideChat, .parentSession: false
-            case .backgroundTasks, .plan, .artifacts, .stack: true
+            case .backgroundTasks, .plan, .artifacts: true
             }
         }
     }
@@ -409,9 +408,9 @@ enum InfoPaneSection: Equatable {
     case remoteControl
     case folder
     case branch
-    /// The branch's own pull request, then pinned and mentioned ones.
+    /// The branch's stack or its own pull request, then pinned and
+    /// mentioned ones.
     case pullRequests
-    case stack
 }
 
 enum InfoPaneLayout {

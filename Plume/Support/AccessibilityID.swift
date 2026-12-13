@@ -562,6 +562,7 @@ enum AccessibilityID {
     static let infoPaneStackToggle = "info-pane-stack-toggle"
     static let infoPaneStackRow = "info-pane-stack-row"
     static let infoPaneStackFoldRow = "info-pane-stack-fold-row"
+    static let infoPaneStackTrunkRow = "info-pane-stack-trunk-row"
     static let infoPaneFoldersToggle = "info-pane-folders-toggle"
     static let infoPaneFoldersAddMenu = "info-pane-folders-add-menu"
     static let infoPaneToolsToggle = "info-pane-tools-toggle"

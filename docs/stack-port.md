@@ -30,12 +30,16 @@ PLUME-317 ported Ryan's Python `stack` tool (`dotfiles/cli-tools/src/stack`, ver
 
 ## In the app
 
-The info pane's Stack section shows the stack holding a chat tab's branch (PLUME-225). It reads state only: it never writes `branches.json` and runs nothing that moves a branch.
+The info pane shows the stack holding a chat tab's branch as a Stack subgroup of its Pull requests section (PLUME-225). It reads state only: it never writes `branches.json` and runs nothing that moves a branch.
 
 - `StackSnapshotLoader` (`Plume/Workspace/Stack/`) reads the state with `StackContext.loadState()`, so a prune the CLI would flush stays in memory. It takes the trunk from Settings ▸ Projects as `detect` does, but builds the `StackContext` itself, with no socket client and no `fzf` lookup.
 - `StackStore` keeps one snapshot per watched checkout. It reads again when the checkout's `GitState` changes, when the state directory changes, and every 60 seconds for parents moved from another checkout. The state directory is watched only once it exists, and while it is missing the store skips the git read, checking only for the directory. While a rebase holds HEAD detached, as during `restack`, it keeps the last stack rather than clearing it.
 - Pull requests come from one lookup for the stack's pushed branches (an upstream or an `origin/<branch>`) through the app's `ForgeClient`, not `StackForge`. `StackForge` runs `gh` through `/usr/bin/env`, which a Finder-launched app cannot find; `GHCommand` runs it through a login shell. The lookup follows `showsPullRequestStatus` and `PullRequestStore`'s poll interval, and a failed lookup keeps the last answer. A branch never pushed is never looked up, because the forge matches by head branch name and could return someone else's pull request.
-- The rows run depth first (`StackGraph.depthFirst`), unlike `list`'s breadth-first order, so they read as an indented tree. A run of two or more branches more than two hops from the current branch (`StackGraph.distances`) folds into one "N more" row.
+- The rows follow `list`'s graph (`GraphRenderer.emitSubtree`): each branch below the branches stacked on it, its last child continuing its lane and every other child one lane right, and the trunk as a muted node at the bottom. `StackFacts.graphOrder` builds the order and lanes; `StackFacts.layout(expandedFolds:)` turns them into drawn rows, each naming the row it hangs from. A branch's name indents with its lane, so a linear chain reads as one aligned column.
+- Lines are one overlay behind the rows (`StackGraphLines`), drawn between the nodes' centers from anchor preferences, so they span rows of any height, such as the current branch's checks row. A fork's line runs down its own lane and bends into its parent's lane across the bottom edge of the fork's row, where `list` prints `├─╯`; there is no separate join row.
+- A run of two or more branches more than two hops from the current branch (`StackGraph.distances`) folds into one "N more" row, but only while the run stays on one lane with each branch the parent of the one above it. A fold never spans a fork. Lines through a fold row are dashed.
+- Stack replaces the Edited subgroup when the branch is in a stack, since the branch's own pull request is the current row. The order is Stack, Pinned, Mentioned. A mention of a pull request the stack shows is left out of Mentioned, while a pin stays. When the stack's lookup has no answer for the current branch, its row takes the branch's own pull request from `PullRequestStore`.
+- The section header counts each pull request in the stack once, folded ones included, plus pinned ones, and never mentioned ones. The Linear header follows the same rule and counts only working issues.
 
 ### Driving it offline
 
