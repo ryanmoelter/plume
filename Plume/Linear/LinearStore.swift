@@ -746,12 +746,17 @@ final class LinearStore: LinearActivitySink {
         if let browserFixture { return try await perform(browserFixture) }
 #endif
         if let error = blocker(orgID: orgID) { throw error }
-        guard let browser = client(for: orgID) as? any LinearIssueBrowsing else {
-            throw LinearError.failed("This client cannot browse Linear issues.")
-        }
         let generation = generation(orgID: orgID)
         await ensureLoaded(orgID: orgID)
+        // A deferred Keychain lookup could submit this viewer's draft under a replacement key.
+        let key = await Task.detached(priority: .userInitiated) { [secrets = accounts.secrets] in
+            secrets.read(account: orgID)
+        }.value
         guard isCurrent(generation, orgID: orgID) else { throw CancellationError() }
+        let client = accounts.clientFactory({ key }, { [book = rateLimits] in book.record($0, orgID: orgID) })
+        guard let browser = client as? any LinearIssueBrowsing else {
+            throw LinearError.failed("This client cannot browse Linear issues.")
+        }
         do {
             let response = try await perform(browser)
             guard isCurrent(generation, orgID: orgID) else { throw CancellationError() }

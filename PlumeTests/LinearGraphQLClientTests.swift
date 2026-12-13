@@ -134,6 +134,45 @@ struct LinearGraphQLClientTests {
         #expect(request["query"]?.contains(LinearQuery.jsonString(text)) == true)
     }
 
+    @MainActor
+    @Test func pendingCommentCannotUseAReplacementKey() async throws {
+        let authorization = Mutex<String?>(nil)
+        LinearStubProtocol.handler = { request in
+            let key = request.value(forHTTPHeaderField: "Authorization")
+            if request.httpBodyStreamData().contains("commentCreate") {
+                authorization.withLock { $0 = key }
+                return .init(status: 200, headers: [:], body: Data("""
+                    {"data":{"commentCreate":{"success":true,"comment":{
+                    "id":"c","createdAt":"2026-11-13T12:00:00Z","body":"Draft"}}}}
+                    """.utf8))
+            }
+            let empty = #"{"nodes":[],"pageInfo":{"hasNextPage":false}}"#
+            return .init(status: 200, headers: [:], body: Data("""
+                {"data":{"viewer":{"id":"\(key ?? "")","name":"\(key ?? "")"},
+                "organization":{"id":"o","name":"Studio","urlKey":"studio"},
+                "teams":\(empty),"workflowStates":\(empty)}}
+                """.utf8))
+        }
+        let session = makeSession()
+        let accounts = LinearAccounts(
+            defaults: LinearTestFixtures.scratchDefaults(), secrets: InMemorySecretStore()
+        ) { key, limit in
+            LinearGraphQLClient(apiKey: key, session: session, onRateLimit: limit)
+        }
+        try await accounts.add(apiKey: "original")
+        let store = LinearStore(accounts: accounts, cacheDirectory: nil)
+        store.browserFixture = nil
+
+        await #expect(throws: CancellationError.self) {
+            try await store.browserRequest(orgID: "o") { client in
+                try await accounts.add(apiKey: "replacement")
+                return try await client.comment(issueID: "i", body: "Draft")
+            }
+        }
+        await store.settle()
+        #expect(authorization.withLock { $0 } == "original")
+    }
+
     @Test func writePermissionFailureDoesNotRejectTheKey() async {
         LinearStubProtocol.handler = { _ in .init(status: 403, headers: [:], body: Data()) }
         await #expect(throws: LinearError.failed("Linear denied this change. Check the API key’s write permissions and team access.")) {
