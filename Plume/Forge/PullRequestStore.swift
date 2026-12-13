@@ -32,6 +32,9 @@ final class PullRequestStore {
     @ObservationIgnored private var watches: [String: Watch] = [:]
     /// What the rows read, written only when the answer actually changes.
     private var states: [String: PullRequestFetchState] = [:]
+    /// The branch each published pull request was looked up for. A branch
+    /// switch keeps the old answer until the new lookup lands.
+    private var pullRequestBranches: [String: String] = [:]
     /// Every resolution and fetch in flight, so a test can await the work a
     /// synchronous call kicked off.
     private var work: [Int: Task<Void, Never>] = [:]
@@ -71,6 +74,10 @@ final class PullRequestStore {
     func state(for directory: String?) -> PullRequestFetchState? {
         guard let directory else { return nil }
         return states[directory]
+    }
+
+    func pullRequestBranch(for directory: String?) -> String? {
+        directory.flatMap { pullRequestBranches[$0] }
     }
 
     /// Which forge the directory's origin points at, once its repository has
@@ -131,6 +138,7 @@ final class PullRequestStore {
 #else
             states.removeValue(forKey: directory)
 #endif
+            pullRequestBranches.removeValue(forKey: directory)
         } else {
             watches[directory] = existing
         }
@@ -261,6 +269,7 @@ final class PullRequestStore {
                 case .success(let byBranch):
                     if let pullRequest = byBranch[branch] ?? nil {
                         publish(.pullRequest(pullRequest), for: directory)
+                        if pullRequestBranches[directory] != branch { pullRequestBranches[directory] = branch }
                     } else {
                         publish(.noPR, for: directory)
                     }
@@ -303,6 +312,7 @@ final class PullRequestStore {
     func forget(directory: String) {
         watches.removeValue(forKey: directory)
         states.removeValue(forKey: directory)
+        pullRequestBranches.removeValue(forKey: directory)
         if watches.isEmpty {
             pollTimer?.invalidate()
             pollTimer = nil
@@ -316,6 +326,7 @@ final class PullRequestStore {
         scheduled.removeAll()
         watches.removeAll()
         states.removeAll()
+        pullRequestBranches.removeAll()
         facts.removeAll()
         inFlight.removeAll()
 #if DEBUG

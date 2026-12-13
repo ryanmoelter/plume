@@ -141,18 +141,21 @@ extension InfoPaneFacts {
 
     /// Nil when the branch is in no stack. `pullRequests` is nil while the
     /// forge has not answered, or PR status is off. `currentPullRequest`, the
-    /// branch's own from `PullRequestStore`, wins on the current row, since
-    /// its checks are what the row's checks row shows.
+    /// branch's own from `PullRequestStore`, wins on the current row while it
+    /// was looked up for `currentPullRequestBranch`, since its checks are what
+    /// the row's checks row shows.
     static func stack(
         snapshot: StackSnapshot?,
         pullRequests: [String: PullRequest]?,
         currentPullRequest: PullRequest? = nil,
+        currentPullRequestBranch: String? = nil,
         pullRequestsFailed: Bool = false,
         forge: ForgeKind?
     ) -> StackFacts? {
         guard let snapshot, snapshot.branches[snapshot.current] != nil else { return nil }
         let branches = snapshot.branches
         let root = StackGraph.root(branches, of: snapshot.current)
+        let ownPullRequest = currentPullRequestBranch == snapshot.current ? currentPullRequest : nil
         let distances = StackGraph.distances(branches, from: snapshot.current)
         let rows = StackFacts.graphOrder(branches, root: root).map { name, lane in
             // A parent loop leaves the root a tracked parent; it still draws on the trunk.
@@ -166,7 +169,7 @@ extension InfoPaneFacts {
                 distance: distances[name] ?? .max,
                 needsRestack: snapshot.needsRestack.contains(name),
                 isBehindTrunk: snapshot.behindTrunk.contains(name),
-                pullRequest: name == snapshot.current && isPushed ? currentPullRequest ?? looked : looked
+                pullRequest: name == snapshot.current && isPushed ? ownPullRequest ?? looked : looked
             )
         }
         let shownForge = forge.flatMap { $0 == .none ? nil : $0 } ?? .github

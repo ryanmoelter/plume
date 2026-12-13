@@ -273,6 +273,13 @@ extension InfoPaneFacts {
 }
 
 extension InfoPaneFacts {
+    /// The pull request the section shows for the branch itself: the stack's
+    /// current row when there is a stack, since it replaces the branch row.
+    static func shownBranchPullRequestURL(_ branch: PullRequestFacts?, stack: StackFacts?) -> URL? {
+        guard let stack else { return branch?.url }
+        return stack.rows.first(where: \.isCurrent)?.url
+    }
+
     /// Pinned first, then mentioned. Leaves out the branch's own pull
     /// request, which leads the section on its own.
     static func linkedPullRequests(
