@@ -180,6 +180,29 @@ struct HomeComposerTabTests {
         #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "Use \(markup) [DROID-1](\(issue.url)) first")
     }
 
+    @Test(arguments: [#"Read @"My "#, #"Read @"My Notes.md""#])
+    func startingFromAnIssuePreservesAQuotedFileMention(_ beforeCaret: String) {
+        let home = HomeComposerTab(id: UUID())
+        let drafts = DraftStore()
+        let mentions = resolver()
+        let issue = makeIssue(in: "selected")
+        let text = #"Read @"My Notes.md" first"#
+        drafts.setDraft(text, forTab: home.tab.id)
+        home.rememberCaret(beforeCaret.utf16.count, in: text)
+        mentions.remember(
+            ResolvedMention(target: "My Notes.md", title: nil, state: .file(isDirectory: false)),
+            for: .file(path: "My Notes.md", isDirectory: false),
+            tabID: home.tab.id
+        )
+
+        home.compose(mentioning: issue, drafts: drafts, mentions: mentions)
+
+        let draft = drafts.draft(forTab: home.tab.id)
+        #expect(draft == #"Read @"My Notes.md" @DROID-1 first"#)
+        #expect(home.caretLocation(in: draft) == #"Read @"My Notes.md" @DROID-1 "#.utf16.count)
+        #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "Read [My Notes.md](<My Notes.md>) [DROID-1](\(issue.url)) first")
+    }
+
     @Test(arguments: ["", "\n```\nNext paragraph"])
     func startingFromAnIssueInsertsOnItsOwnLineBeforeACodeBlock(_ suffix: String) {
         let home = HomeComposerTab(id: UUID())

@@ -59,11 +59,15 @@ nonisolated enum MentionInsertion {
             )
         }
 
-        let inlineRange = spans.first {
+        let mentionRange = MentionReference.references(in: text, markup: MentionMarkup(spans: spans)).first {
+            $0.range.location < location && location <= NSMaxRange($0.range)
+        }?.range
+        let inlineRange = mentionRange ?? spans.first {
             ($0.style == .inlineCode || $0.style == .link) && containsCaret(location, in: $0.range)
         }?.range ?? MarkdownHighlighter.bareLinkRanges(in: text).first { containsCaret(location, in: $0.range) }?.range
         let insertionLocation = inlineRange.map(NSMaxRange) ?? location
-        let prefix = MentionQuery.isBoundary(before: insertionLocation, in: ns) ? "" : " "
+        let needsLeadingSpace = mentionRange != nil || !MentionQuery.isBoundary(before: insertionLocation, in: ns)
+        let prefix = needsLeadingSpace ? " " : ""
         let followingWord = (insertionLocation..<ns.length).lazy.map { ns.character(at: $0) }.prefix { !isWhitespace($0) }
         let followedByPunctuation = !followingWord.isEmpty && followingWord.allSatisfy { closesWord($0) || $0 == period }
         let followedBySpace = insertionLocation < ns.length && ns.character(at: insertionLocation) == space
