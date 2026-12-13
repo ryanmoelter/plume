@@ -154,7 +154,7 @@ nonisolated enum LinearQuery {
         let organization: Organization
     }
 
-    private struct PageInfo: Decodable {
+    struct PageInfo: Decodable {
         let hasNextPage: Bool
         let endCursor: String?
         var next: String? { hasNextPage ? endCursor : nil }
@@ -202,7 +202,7 @@ nonisolated enum LinearQuery {
         let workflowStates: States
     }
 
-    private struct IssueNode: Decodable {
+    struct IssueNode: Decodable {
         struct State: Decodable {
             let id: String
             let name: String
@@ -340,6 +340,13 @@ nonisolated enum LinearQuery {
             if let alias = alias(of: error), allowedAliases.contains(alias) { continue }
             throw LinearError.failed(error.message ?? "Linear returned an error.")
         }
+    }
+
+    static func decodePayload<Payload: Decodable>(_ type: Payload.Type, from data: Data) throws -> Payload {
+        let envelope = try decodeEnvelope(type, from: data)
+        try check(envelope.errors, now: Date())
+        guard let payload = envelope.data else { throw LinearError.failed("Linear returned no data.") }
+        return payload
     }
 
     static func decodeViewer(_ data: Data, now: Date = Date()) throws -> LinearAccount {
@@ -516,9 +523,10 @@ nonisolated struct LinearGraphQLClient: LinearClient {
 
     /// A non-2xx response is decoded too when it carries GraphQL errors, so
     /// their codes and messages win over the bare status.
-    private func send<Result>(
+    func send<Result>(
         _ query: String,
         cursor: String? = nil,
+        isMutation: Bool = false,
         decode: (Data) throws -> Result
     ) async throws -> Result {
         guard let key = apiKey(), !key.isEmpty else { throw LinearError.unauthorized }
@@ -541,6 +549,10 @@ nonisolated struct LinearGraphQLClient: LinearClient {
             throw LinearError.failed("Linear sent no HTTP response.")
         }
         if let rateLimit = Self.rateLimit(from: http) { onRateLimit(rateLimit) }
+        // A read-only key still works for sync after a rejected edit.
+        if isMutation && http.statusCode == 403 {
+            throw LinearError.failed("Linear denied this change. Check the API key’s write permissions and team access.")
+        }
         do {
             if (200..<300).contains(http.statusCode) { return try decode(data) }
             guard LinearQuery.hasErrors(data) else { throw Self.statusError(http, message: nil) }

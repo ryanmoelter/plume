@@ -44,6 +44,103 @@ struct LinearGraphQLClientTests {
         return URLSession(configuration: configuration)
     }
 
+    private let browserFields = """
+        "id":"i","identifier":"APP-1","title":"Restore windows","url":"https://linear.app/studio/issue/APP-1",
+        "updatedAt":"2026-11-12T12:00:00Z","state":{"id":"s","name":"Done","type":"completed","color":"#445566"},
+        "priority":2,"cycle":{"number":7},"project":{"name":"Desktop"},"description":"Full **markdown**"
+        """
+
+    @Test(arguments: LinearBrowserFilter.allCases)
+    func issueBrowserPaginatesByFilter(_ filter: LinearBrowserFilter) async throws {
+        let calls = Mutex<[String]>([])
+        LinearStubProtocol.handler = { request in
+            let body = request.httpBodyStreamData()
+            let first = calls.withLock { calls in
+                calls.append(body)
+                return calls.count == 1
+            }
+            let row = "{\(browserFields),\"team\":{\"id\":\"app\",\"key\":\"APP\"}}"
+            let nodes = first ? row : row + "," + row.replacingOccurrences(of: "\"i\"", with: "\"j\"")
+            return .init(status: 200, headers: [:], body: Data("""
+                {"data":{"issues":{"nodes":[\(nodes)],"pageInfo":{"hasNextPage":\(first),"endCursor":"next"}}}}
+                """.utf8))
+        }
+        let results = try await client().issues(filter: filter)
+        #expect(results.map(\.id) == ["i", "j"])
+        #expect(results.first?.cycle == "Cycle 7")
+        #expect(results.first?.issue.stateType == .completed)
+        let bodies = calls.withLock { $0 }
+        #expect(bodies.count == 2)
+        let expected = filter == .currentCycle ? "cycle: { isActive:" : "assignee: { isMe:"
+        #expect(bodies.allSatisfy { $0.contains(expected) })
+        #expect(bodies.last?.contains("\"cursor\":\"next\"") == true)
+    }
+
+    @Test func issueBrowserLoadsDetailsAndOlderComments() async throws {
+        let calls = Mutex<[String]>([])
+        LinearStubProtocol.handler = { request in
+            let body = request.httpBodyStreamData()
+            let first = calls.withLock { calls in
+                calls.append(body)
+                return calls.count == 1
+            }
+            let end = #""pageInfo":{"hasNextPage":false}"#
+            let day = first ? "12" : "11"
+            return .init(status: 200, headers: [:], body: Data("""
+                {"data":{"issue":{\(browserFields),
+                "team":{"id":"app","key":"APP","states":{"nodes":[],\(end)},
+                "members":{"nodes":[{"id":"alex","name":"Alex"}],\(end)}},
+                "labels":{"nodes":[{"name":"Bug"}],\(end)},
+                "attachments":{"nodes":[{"title":"Notes","url":"https://example.com"}],\(end)},
+                "comments":{"nodes":[{"id":"\(day)","createdAt":"2026-11-\(day)T12:00:00Z","body":"Test"}],
+                "pageInfo":{"hasNextPage":\(first),"endCursor":"older"}}}}}
+                """.utf8))
+        }
+        let detail = try await client().detail(issueID: "i")
+        #expect(detail.description == "Full **markdown**")
+        #expect(detail.labels == ["Bug"])
+        #expect(detail.links.map(\.title) == ["Notes"])
+        #expect(detail.comments.map(\.id) == ["11", "12"])
+        #expect(detail.users.map(\.name) == ["Alex"])
+        let requests = calls.withLock { $0 }
+        #expect(requests.count == 2)
+        #expect(requests.last?.contains("older") == true)
+    }
+
+    @Test func issueBrowserUsesTheServerResponseAfterEdits() async throws {
+        let calls = Mutex<[String]>([])
+        LinearStubProtocol.handler = { request in
+            let body = request.httpBodyStreamData()
+            calls.withLock { $0.append(body) }
+            let result = body.contains("commentCreate") ? """
+                {"data":{"commentCreate":{"success":true,"comment":{
+                "id":"c","createdAt":"2026-11-13T12:00:00Z","body":"Accepted","user":{"id":"a","name":"Alex"}}}}}
+                """ : """
+                {"data":{"issueUpdate":{"success":true,"issue":{\(browserFields),"team":{"id":"app","key":"APP"}}}}}
+                """
+            return .init(status: 200, headers: [:], body: Data(result.utf8))
+        }
+        let model = try await client().update(issueID: "i", change: .assignee(nil))
+        #expect(model.assigneeID == nil)
+        #expect(model.priority == 2)
+        let text = "A \"quote\"\nthen a newline."
+        let comment = try await client().comment(issueID: "i", body: text)
+        #expect(comment.body == "Accepted")
+        #expect(comment.author == "Alex")
+        let bodies = calls.withLock { $0 }
+        #expect(bodies.first?.contains("assigneeId: null") == true)
+        let last = try #require(bodies.last)
+        let request = try JSONDecoder().decode([String: String].self, from: Data(last.utf8))
+        #expect(request["query"]?.contains(LinearQuery.jsonString(text)) == true)
+    }
+
+    @Test func writePermissionFailureDoesNotRejectTheKey() async {
+        LinearStubProtocol.handler = { _ in .init(status: 403, headers: [:], body: Data()) }
+        await #expect(throws: LinearError.failed("Linear denied this change. Check the API key’s write permissions and team access.")) {
+            try await client().update(issueID: "i", change: .priority(1))
+        }
+    }
+
     private func client(
         key: String? = "lin_api_key",
         onRateLimit: @escaping @Sendable (LinearRateLimit) -> Void = { _ in }

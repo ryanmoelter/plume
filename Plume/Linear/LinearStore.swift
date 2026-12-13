@@ -85,6 +85,25 @@ final class LinearStore: LinearActivitySink {
 
     let accounts: LinearAccounts
 
+#if DEBUG
+    var browserFixture = LinearBrowserFixture.fromEnvironment()
+#endif
+
+    var isBrowserFixture: Bool {
+#if DEBUG
+        browserFixture != nil
+#else
+        false
+#endif
+    }
+
+    var browserAccounts: [LinearAccount] {
+#if DEBUG
+        if let browserFixture { return [browserFixture.account] }
+#endif
+        return accounts.accounts
+    }
+
     /// What rows read. Each box is written only when its value changes, and
     /// is kept once made so a view observing it never loses it.
     @ObservationIgnored private var stateBoxes: [String: LinearStateBox] = [:]
@@ -713,6 +732,39 @@ final class LinearStore: LinearActivitySink {
         let client = accounts.makeClient(orgID: orgID) { book.record($0, orgID: orgID) }
         clients[orgID] = client
         return client
+    }
+
+    func browserRequest<Result: Sendable>(
+        orgID: String,
+        snapshots: (Result) -> [LinearIssueSnapshot] = { _ in [] },
+        perform: (any LinearIssueBrowsing) async throws -> Result
+    ) async throws -> Result {
+        guard browserAccounts.contains(where: { $0.orgID == orgID }) else {
+            throw LinearError.failed("This Linear workspace is no longer connected.")
+        }
+#if DEBUG
+        if let browserFixture { return try await perform(browserFixture) }
+#endif
+        if let error = blocker(orgID: orgID) { throw error }
+        guard let browser = client(for: orgID) as? any LinearIssueBrowsing else {
+            throw LinearError.failed("This client cannot browse Linear issues.")
+        }
+        let generation = generation(orgID: orgID)
+        await ensureLoaded(orgID: orgID)
+        guard isCurrent(generation, orgID: orgID) else { throw CancellationError() }
+        do {
+            let response = try await perform(browser)
+            guard isCurrent(generation, orgID: orgID) else { throw CancellationError() }
+            mergeSearchHits(snapshots(response), orgID: orgID)
+            return response
+        } catch {
+            guard isCurrent(generation, orgID: orgID) else { throw CancellationError() }
+            switch error as? LinearError {
+            case .unauthorized, .rateLimited: record(error, orgID: orgID)
+            default: break
+            }
+            throw error
+        }
     }
 
     // MARK: - Catalogs
