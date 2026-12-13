@@ -107,7 +107,7 @@ struct LinearIssuesSection: View, ThemedView {
             }
         } accessory: {
             if linear.workingCount > 0 {
-                InfoPaneHeaderCount(count: linear.workingCount)
+                InfoPaneHeaderCount(count: linear.workingCount, accessibilityID: AccessibilityID.infoPaneLinearCount)
             }
         }
         .overlay(alignment: .trailing) {

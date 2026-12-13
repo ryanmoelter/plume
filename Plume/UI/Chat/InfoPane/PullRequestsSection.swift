@@ -174,8 +174,13 @@ struct PullRequestsSection: View, ThemedView {
     @State private var checksPopoverItemID: String?
 
     private var sectionForge: ForgeKind? {
-        let forges = Set(items.compactMap(\.forge))
-        return forges.isEmpty ? branchForge ?? stack?.forge : forges.count == 1 ? forges.first : nil
+        Self.sectionForge(itemForges: items.compactMap(\.forge), branchForge: branchForge, stackForge: stack?.forge)
+    }
+
+    /// Nil, for the neutral title, when the rows span more than one forge.
+    static func sectionForge(itemForges: [ForgeKind], branchForge: ForgeKind?, stackForge: ForgeKind?) -> ForgeKind? {
+        let forges = Set(itemForges + [stackForge].compactMap(\.self))
+        return forges.isEmpty ? branchForge : forges.count == 1 ? forges.first : nil
     }
 
     private var sectionTitle: String {
@@ -320,7 +325,9 @@ struct PullRequestsSection: View, ThemedView {
             reservesTrailingControl: canPin,
             action: action
         ) {
-            if groups.isGrouped { InfoPaneHeaderCount(count: groups.headerCount) }
+            if groups.isGrouped {
+                InfoPaneHeaderCount(count: groups.headerCount, accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsCount)
+            }
             if !isExpanded, restackCount > 0 {
                 Image(systemName: StackGraphLayout.restackSymbol)
                     .foregroundStyle(colors.attention)

@@ -345,6 +345,14 @@ private struct StackBranchRow: View, ThemedView {
                 .help(help)
                 .plumeID(AccessibilityID.infoPaneStackRow, label: row.name, value: value, invoke: open)
                 .background { RowMenuItemRegistrations(entries: menuEntries(url: url), label: row.name) }
+                .background {
+                    // The row's invoke opens the pull request, so its context menu needs a target of its own.
+                    Color.clear.plumeID(
+                        AccessibilityID.infoPaneStackRowMenu,
+                        label: row.name,
+                        invoke: { RowMenu.popUp(menuEntries(url: url)) }
+                    )
+                }
         } else {
             content(opens: false)
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
