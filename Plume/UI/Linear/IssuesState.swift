@@ -136,35 +136,47 @@ final class IssuesState {
         detail = nil
         detailError = nil
         saveError = nil
-        guard let key else { return }
         do {
-            let result = try await store.browserDetail(orgID: key.account.id, issueID: key.issue)
-            guard !Task.isCancelled else { return }
-            detail = result
-            replaceRow(result.row)
+            while let key {
+                let result = try await store.browserDetail(orgID: key.account.id, issueID: key.issue)
+                guard !Task.isCancelled, self.key == key else { return }
+                if reconcile(result.row) {
+                    detail = result
+                    return
+                }
+            }
         } catch {
             if !Task.isCancelled { detailError = error.localizedDescription }
         }
     }
 
-    private func replaceRow(_ row: LinearBrowserIssue) {
-        if let index = rows.firstIndex(where: { $0.id == row.id }) {
-            rows[index] = row
+    /// Returns false when a reassignment moved the selected issue out of the list.
+    private func reconcile(_ row: LinearBrowserIssue) -> Bool {
+        guard let index = rows.firstIndex(where: { $0.id == selectedID }) else {
+            selectedID = nil
+            showDetail = false
+            return false
         }
+        // For legacy accounts, the server-filtered list identifies the viewer.
+        let viewerID = account?.viewerID ?? rows[index].assigneeID
+        if filter == .assignedToMe, row.assigneeID == nil || row.assigneeID != viewerID {
+            rows.remove(at: index)
+            selectedID = rows.first?.id
+            if selectedID == nil { showDetail = false }
+            return false
+        }
+        rows[index] = row
+        return true
     }
 
     func update(_ change: LinearBrowserChange) {
         save { key in
             let row = try await self.store.browserUpdate(orgID: key.account.id, issueID: key.issue, change: change)
-            guard !Task.isCancelled else { return }
-            if self.filter == .assignedToMe, self.detail?.row.assigneeID != row.assigneeID {
-                self.rows.removeAll { $0.id == row.id }
-                self.selectedID = self.rows.first?.id
-                if self.selectedID == nil { self.showDetail = false }
-                await self.fetchDetail()
-            } else {
+            guard !Task.isCancelled, self.key == key else { return }
+            if self.reconcile(row) {
                 self.detail?.row = row
-                self.replaceRow(row)
+            } else {
+                await self.fetchDetail()
             }
         }
     }

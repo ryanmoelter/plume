@@ -63,7 +63,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
     private var remoteComment: String?
     private var nextID = 1
 
-    init(scenario: String, failure: String? = nil, delay: UInt64 = 0, remoteComment: String? = nil, viewerID: String = "alex") {
+    init(scenario: String, failure: String? = nil, delay: UInt64 = 0, remoteComment: String? = nil, viewerID: String? = "alex") {
         account = LinearAccount(
             orgID: "sample", orgName: "Studio", urlKey: "studio", viewerName: "Alex Chen", viewerID: viewerID
         )

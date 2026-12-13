@@ -78,6 +78,33 @@ struct IssuesStateTests {
         #expect(state.detailError == nil)
     }
 
+    @Test(arguments: [true, false])
+    func remoteReassignmentRemovesStaleRowsOnDetailAndUpdate(legacy: Bool) async throws {
+        let store = LinearStore(cacheDirectory: nil)
+        let fixture = LinearBrowserFixture(scenario: "standard", viewerID: legacy ? nil : "alex")
+        store.browserFixture = fixture
+        let state = IssuesState(store: store)
+        state.configure(state.accounts)
+        state.choose(.assignedToMe)
+        await state.request?.value
+
+        _ = try await fixture.update(issueID: "APP-120", change: .assignee("maya"))
+        _ = try await fixture.update(issueID: "APP-123", change: .assignee(nil))
+        state.select("APP-120")
+        await state.request?.value
+        #expect(state.rows.map(\.id) == ["APP-119"])
+        #expect(state.selectedID == "APP-119")
+        #expect(state.detail?.row.id == "APP-119")
+
+        _ = try await fixture.update(issueID: "APP-119", change: .assignee("sam"))
+        state.update(.priority(1))
+        await state.request?.value
+        #expect(state.rows.isEmpty)
+        #expect(state.selectedID == nil)
+        #expect(state.detail == nil)
+        #expect(!state.showDetail)
+    }
+
     @Test func editsReachBothPanesAndReassignmentRemovesMyIssue() async {
         let state = await makeState()
         state.update(.priority(1))
