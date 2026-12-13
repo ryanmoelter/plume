@@ -152,6 +152,14 @@ final class StackStore {
         scheduleRefresh(directory)
     }
 
+    /// The first git state for a watched checkout. It usually adds nothing to
+    /// the read `watch` started, unless that read found no repository and
+    /// one has since been made.
+    func gitStateAppeared(for directory: String) {
+        guard notRepositories.contains(directory) else { return }
+        gitStateDidChange(for: directory)
+    }
+
     private func scheduleRefresh(_ directory: String) {
         guard watches[directory] != nil else { return }
         pending[directory]?.cancel()
@@ -167,12 +175,16 @@ final class StackStore {
     /// known state directory is missing and there is no stack to clear.
     /// Checking for the directory runs no git, so a repository that starts
     /// using stacks is still noticed on the next poll.
-    private func refreshIfStackMayExist(_ directory: String) {
+    private func refreshIfStackMayExist(_ directory: String, retriesFailedLookup: Bool = false) {
         if notRepositories.contains(directory) { return }
-        refresh(directory, unlessMissing: snapshots[directory] == nil ? stateDirectories[directory] : nil)
+        refresh(
+            directory,
+            unlessMissing: snapshots[directory] == nil ? stateDirectories[directory] : nil,
+            retriesFailedLookup: retriesFailedLookup
+        )
     }
 
-    private func refresh(_ directory: String, unlessMissing stateDirectory: String? = nil) {
+    private func refresh(_ directory: String, unlessMissing stateDirectory: String? = nil, retriesFailedLookup: Bool = false) {
         guard !loading.contains(directory) else {
             reloadRequested.insert(directory)
             return
@@ -189,7 +201,7 @@ final class StackStore {
             loading.remove(directory)
             let reloads = reloadRequested.remove(directory) != nil
             guard watches[directory] != nil else { return }
-            apply(result, for: directory)
+            apply(result, for: directory, retriesFailedLookup: retriesFailedLookup)
             if reloads { refresh(directory) }
         }
     }
@@ -198,7 +210,9 @@ final class StackStore {
         await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: path) }.value
     }
 
-    private func apply(_ result: StackLoad, for directory: String) {
+    /// A failed lookup is retried only when `retriesFailedLookup`, so a forge
+    /// that is down isn't asked again on every debounced git change.
+    private func apply(_ result: StackLoad, for directory: String, retriesFailedLookup: Bool = false) {
         if let stateDirectory = result.stateDirectory {
             stateDirectories[directory] = stateDirectory
         } else {
@@ -228,7 +242,10 @@ final class StackStore {
             setLookupFailed(false, for: directory)
             return
         }
-        if watches[directory]?.fetchedMembers != Self.lookedUp(in: snapshot) { fetchPullRequests(directory) }
+        if watches[directory]?.fetchedMembers != Self.lookedUp(in: snapshot),
+           retriesFailedLookup || !lookupFailures.contains(directory) {
+            fetchPullRequests(directory)
+        }
     }
 
     /// Created only once the directory exists, so a repository that never
@@ -270,11 +287,12 @@ final class StackStore {
                 setLookupFailed(false, for: directory)
                 let map = result.compactMapValues(\.self)
                 if pullRequestMaps[directory] != map { pullRequestMaps[directory] = map }
+                if let latest = snapshots[directory], Self.lookedUp(in: latest) != members { fetchPullRequests(directory) }
             } else {
-                // Keeps the last answer, and leaves the members unfetched so the next read retries.
+                // Keeps the last answer on screen, and unfetched so the next poll retries.
+                watches[directory]?.fetchedMembers = nil
                 setLookupFailed(true, for: directory)
             }
-            if let latest = snapshots[directory], Self.lookedUp(in: latest) != members { fetchPullRequests(directory) }
         }
     }
 
@@ -295,20 +313,22 @@ final class StackStore {
     private func startPollingIfNeeded() {
         if pollTimer == nil {
             pollTimer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    for directory in self.watches.keys { self.refreshIfStackMayExist(directory) }
-                }
+                Task { @MainActor in self?.pollStacks() }
             }
         }
         if forgePollTimer == nil {
             forgePollTimer = Timer.scheduledTimer(withTimeInterval: Self.forgePollInterval, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self else { return }
-                    for directory in self.watches.keys { self.fetchPullRequests(directory) }
-                }
+                Task { @MainActor in self?.pollForges() }
             }
         }
+    }
+
+    func pollStacks() {
+        for directory in watches.keys { refreshIfStackMayExist(directory, retriesFailedLookup: true) }
+    }
+
+    func pollForges() {
+        for directory in watches.keys { fetchPullRequests(directory) }
     }
 
     private func stopPolling() {

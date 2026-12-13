@@ -29,9 +29,12 @@ private struct StackWatch: ViewModifier {
                         StackStore.shared.watch(directory, fetchesPullRequests: fetchesPullRequests)
                     }
                     watched = key.directory
-                } else if let directory = key.directory, old.gitState != nil {
-                    // The first state after mounting adds nothing to the read `watch` started.
-                    StackStore.shared.gitStateDidChange(for: directory)
+                } else if let directory = key.directory {
+                    if old.gitState != nil {
+                        StackStore.shared.gitStateDidChange(for: directory)
+                    } else if key.gitState != nil {
+                        StackStore.shared.gitStateAppeared(for: directory)
+                    }
                 }
             }
             .onChange(of: fetchesPullRequests) { _, fetches in
