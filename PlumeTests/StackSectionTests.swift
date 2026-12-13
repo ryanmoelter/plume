@@ -146,6 +146,7 @@ struct StackFactsTests {
             snapshot: snapshot(current: "d"),
             pullRequests: nil,
             currentPullRequest: own,
+            currentPullRequestBranch: "d",
             forge: .github
         ))
         #expect(facts.rows.first { $0.name == "d" }?.pullRequest == own)
@@ -156,9 +157,23 @@ struct StackFactsTests {
             snapshot: snapshot(current: "d"),
             pullRequests: ["d": looked],
             currentPullRequest: own,
+            currentPullRequestBranch: "d",
             forge: .github
         ))
         #expect(answered.rows.first { $0.name == "d" }?.pullRequest == own)
+    }
+
+    @Test func anotherBranchsPullRequestNeverShowsOnTheCurrentRow() throws {
+        let previous = PullRequest(number: 9, state: .open, isDraft: false, url: "https://github.com/o/r/pull/9")
+        let looked = PullRequest(number: 4, state: .open, isDraft: false, url: "https://github.com/o/r/pull/4")
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d"),
+            pullRequests: ["d": looked],
+            currentPullRequest: previous,
+            currentPullRequestBranch: "c",
+            forge: .github
+        ))
+        #expect(facts.rows.first { $0.name == "d" }?.pullRequest == looked)
     }
 
     @Test func anUnpushedCurrentBranchShowsNoPullRequestFromEitherSource() throws {
@@ -167,9 +182,32 @@ struct StackFactsTests {
             snapshot: snapshot(current: "d", pushed: ["a"]),
             pullRequests: ["d": own],
             currentPullRequest: own,
+            currentPullRequestBranch: "d",
             forge: .github
         ))
         #expect(facts.rows.first { $0.name == "d" }?.pullRequest == nil)
+    }
+
+    @Test func aPinOfTheBranchsPullRequestStaysWhileTheStackShowsIt() throws {
+        let own = PullRequest(number: 1, state: .open, isDraft: false, url: "https://github.com/a/b/pull/1")
+        let branch = InfoPaneFacts.pullRequest(state: .pullRequest(own)) { $0.checkRollup(ignoredWhenPending: []) }
+        let unpushed = InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d", pushed: ["a"]),
+            pullRequests: nil,
+            currentPullRequest: own,
+            currentPullRequestBranch: "d",
+            forge: .github
+        )
+        let pushed = InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d"),
+            pullRequests: nil,
+            currentPullRequest: own,
+            currentPullRequestBranch: "d",
+            forge: .github
+        )
+        #expect(InfoPaneFacts.shownBranchPullRequestURL(branch, stack: unpushed) == nil)
+        #expect(InfoPaneFacts.shownBranchPullRequestURL(branch, stack: pushed) == URL(string: "https://github.com/a/b/pull/1"))
+        #expect(InfoPaneFacts.shownBranchPullRequestURL(branch, stack: nil) == URL(string: "https://github.com/a/b/pull/1"))
     }
 
     @Test func aParentLoopDrawsEachBranchOnce() throws {
@@ -337,6 +375,12 @@ struct StackPullRequestGroupTests {
             branch: nil,
             linked: [.init(reference: PullRequestReference(owner: "o", repo: "r", number: 8), role: .mentioned)]
         )).headerCount == nil)
+    }
+
+    @Test func aGitLabStackBesideAGitHubPinReadsNeutral() {
+        #expect(PullRequestsSection.sectionForge(itemForges: [.github], branchForge: nil, stackForge: .gitlab) == nil)
+        #expect(PullRequestsSection.sectionForge(itemForges: [], branchForge: nil, stackForge: .gitlab) == .gitlab)
+        #expect(PullRequestsSection.sectionForge(itemForges: [.gitlab], branchForge: nil, stackForge: .gitlab) == .gitlab)
     }
 
     @Test func aStackWithNoPullRequestShowsNoCountButIsNotEmpty() throws {
@@ -580,21 +624,46 @@ struct StackStoreTests {
         store.reset()
     }
 
-    @Test func aFailedLookupIsFlaggedAndTheNextReadRetries() async {
-        let failing = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .failing))
-        let working = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
-        var client = failing
+    @Test func aFailedLookupIsFlaggedKeepsItsAnswerAndOnlyAPollRetries() async throws {
+        let client = SwitchableForgeClient()
         let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client })
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()
-        #expect(store.pullRequestLookupFailed(for: "/repo"))
+        let answer = try #require(store.pullRequests(for: "/repo"))
 
-        client = working
-        store.gitStateDidChange(for: "/repo")
+        await client.setFails(true)
+        store.pollForges()
         await store.settle()
+        #expect(store.pullRequestLookupFailed(for: "/repo"))
+        #expect(store.pullRequests(for: "/repo") == answer)
+        let callsWhenFailing = await client.calls
+
+        for _ in 0..<3 {
+            store.gitStateDidChange(for: "/repo")
+            await store.settle()
+        }
+        #expect(await client.calls == callsWhenFailing)
+
+        await client.setFails(false)
+        store.pollStacks()
+        await store.settle()
+        #expect(await client.calls == callsWhenFailing + 1)
         #expect(store.pullRequestLookupFailed(for: "/repo") == false)
-        #expect(store.pullRequests(for: "/repo")?.isEmpty == false)
+        store.reset()
+    }
+
+    @Test func aFolderThatBecomesARepositoryIsReadOnItsFirstGitState() async {
+        let loads = LoadSequence([StackLoad(), Self.load])
+        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in nil })
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: false)
+        await store.settle()
+        #expect(store.snapshot(for: "/repo") == nil)
+
+        store.gitStateAppeared(for: "/repo")
+        await store.settle()
+        #expect(store.snapshot(for: "/repo") == Self.load.snapshot)
         store.reset()
     }
 
@@ -664,6 +733,23 @@ struct FakeStackForgeTests {
         #expect(client?.delay == .milliseconds(500))
         #expect(await client?.server.scenario == .mixed)
         #expect(await client?.server.overrides == ["a": .draft])
+    }
+}
+
+/// Answers every branch with an open pull request until told to fail.
+private actor SwitchableForgeClient: ForgeClient {
+    struct Down: Error {}
+    private(set) var calls = 0
+    private var fails = false
+
+    func setFails(_ fails: Bool) {
+        self.fails = fails
+    }
+
+    func fetchPullRequests(forBranches branches: [String], in repository: String) async throws -> [String: PullRequest?] {
+        calls += 1
+        if fails { throw Down() }
+        return Dictionary(uniqueKeysWithValues: branches.map { ($0, FakeStackForgeServer.pullRequest(number: 101, assignment: .open)) })
     }
 }
 
