@@ -18,7 +18,7 @@ final class IssuesState {
     var showDetail = false
 
     private struct DraftKey: Hashable {
-        let workspace: String
+        let account: LinearAccount
         let issue: String
     }
 
@@ -38,8 +38,8 @@ final class IssuesState {
     }
 
     private var key: DraftKey? {
-        guard let account, let selectedID else { return nil }
-        return DraftKey(workspace: account.id, issue: selectedID)
+        guard let account, accounts.contains(account), let selectedID else { return nil }
+        return DraftKey(account: account, issue: selectedID)
     }
 
     var draft: String {
@@ -50,18 +50,22 @@ final class IssuesState {
         }
     }
 
-    func configure(_ accounts: [LinearAccount]) {
-        drafts = drafts.filter { key, _ in accounts.contains { $0.id == key.workspace } }
-        if let account, accounts.contains(account) {
-            if !saving && !loading { reload() }
-        } else {
-            account = accounts.first
+    func discardDisconnectedAccounts(_ accounts: [LinearAccount]) {
+        drafts = drafts.filter { key, _ in accounts.contains(key.account) }
+        if let account, !accounts.contains(account) {
+            self.account = nil
             reset()
         }
     }
 
+    func configure(_ accounts: [LinearAccount]) {
+        discardDisconnectedAccounts(accounts)
+        if account == nil { account = accounts.first }
+        if !saving && !loading { reload() }
+    }
+
     func choose(_ account: LinearAccount) {
-        guard !saving, self.account != account else { return }
+        guard !saving, accounts.contains(account), self.account != account else { return }
         self.account = account
         reset()
     }
@@ -92,7 +96,7 @@ final class IssuesState {
         loading = true
         listError = nil
         request = Task {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, accounts.contains(account) else { return }
             do {
                 let results = try await store.browserIssues(orgID: account.id, filter: filter)
                 guard !Task.isCancelled else { return }
@@ -134,7 +138,7 @@ final class IssuesState {
         saveError = nil
         guard let key else { return }
         do {
-            let result = try await store.browserDetail(orgID: key.workspace, issueID: key.issue)
+            let result = try await store.browserDetail(orgID: key.account.id, issueID: key.issue)
             guard !Task.isCancelled else { return }
             detail = result
             replaceRow(result.row)
@@ -151,7 +155,7 @@ final class IssuesState {
 
     func update(_ change: LinearBrowserChange) {
         save { key in
-            let row = try await self.store.browserUpdate(orgID: key.workspace, issueID: key.issue, change: change)
+            let row = try await self.store.browserUpdate(orgID: key.account.id, issueID: key.issue, change: change)
             guard !Task.isCancelled else { return }
             if self.filter == .assignedToMe, self.detail?.row.assigneeID != row.assigneeID {
                 self.rows.removeAll { $0.id == row.id }
@@ -169,7 +173,7 @@ final class IssuesState {
         let body = draft
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         save { key in
-            let comment = try await self.store.browserComment(orgID: key.workspace, issueID: key.issue, body: body)
+            let comment = try await self.store.browserComment(orgID: key.account.id, issueID: key.issue, body: body)
             guard !Task.isCancelled else { return }
             self.detail?.comments.append(comment)
             if self.drafts[key] == body { self.drafts[key] = nil }
@@ -181,6 +185,7 @@ final class IssuesState {
         saving = true
         saveError = nil
         request = Task {
+            guard !Task.isCancelled, self.key == key else { return }
             do {
                 try await action(key)
             } catch {

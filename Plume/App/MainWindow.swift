@@ -46,6 +46,9 @@ struct MainWindow: View {
             detail(showsAgentProviders: showsAgentProviders)
                 .background { SwitchTransitionDetailAnchor() }
         }
+        .onChange(of: issues.accounts) { _, accounts in
+            if selection != .issues { issues.discardDisconnectedAccounts(accounts) }
+        }
         .environment(\.openTaskTab) { open(taskID: $0, tabID: $1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
             columnWidths.window = newWidth

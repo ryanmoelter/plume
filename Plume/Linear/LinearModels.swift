@@ -136,6 +136,8 @@ nonisolated struct LinearAccount: Sendable, Equatable, Hashable, Codable, Identi
     /// The workspace's URL slug, `plume-term` in `linear.app/plume-term/…`.
     let urlKey: String
     let viewerName: String
+    /// Accounts saved before Plume requested the viewer ID acquire it on the next key change.
+    var viewerID: String? = nil
 
     var id: String { orgID }
 }

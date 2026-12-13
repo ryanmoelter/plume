@@ -25,7 +25,7 @@ nonisolated enum LinearIssueLookup: Sendable, Equatable {
 nonisolated enum LinearQuery {
     static let chunkSize = 50
 
-    static let viewerQuery = "query { viewer { name displayName } organization { id name urlKey } }"
+    static let viewerQuery = "query { viewer { id name displayName } organization { id name urlKey } }"
 
     static let maxCatalogPages = 20
 
@@ -148,7 +148,7 @@ nonisolated enum LinearQuery {
     }
 
     private struct ViewerPayload: Decodable {
-        struct Viewer: Decodable { let name: String?; let displayName: String? }
+        struct Viewer: Decodable { let id: String?; let name: String?; let displayName: String? }
         struct Organization: Decodable { let id: String; let name: String; let urlKey: String }
         let viewer: Viewer
         let organization: Organization
@@ -358,7 +358,8 @@ nonisolated enum LinearQuery {
             orgID: payload.organization.id,
             orgName: payload.organization.name,
             urlKey: payload.organization.urlKey,
-            viewerName: name
+            viewerName: name,
+            viewerID: payload.viewer.id
         )
     }
 

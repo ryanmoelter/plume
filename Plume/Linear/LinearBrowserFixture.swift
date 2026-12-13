@@ -2,7 +2,7 @@
 import Foundation
 
 actor LinearBrowserFixture: LinearIssueBrowsing {
-    nonisolated let account = LinearAccount(orgID: "sample", orgName: "Studio", urlKey: "studio", viewerName: "Alex Chen")
+    nonisolated let account: LinearAccount
 
     nonisolated static func fromEnvironment() -> LinearBrowserFixture? {
         let env = ProcessInfo.processInfo.environment
@@ -63,7 +63,10 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
     private var remoteComment: String?
     private var nextID = 1
 
-    init(scenario: String, failure: String? = nil, delay: UInt64 = 0, remoteComment: String? = nil) {
+    init(scenario: String, failure: String? = nil, delay: UInt64 = 0, remoteComment: String? = nil, viewerID: String = "alex") {
+        account = LinearAccount(
+            orgID: "sample", orgName: "Studio", urlKey: "studio", viewerName: "Alex Chen", viewerID: viewerID
+        )
         self.failure = scenario == "error" ? "list" : failure
         self.delay = delay
         self.remoteComment = remoteComment

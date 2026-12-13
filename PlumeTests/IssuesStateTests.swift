@@ -27,12 +27,43 @@ struct IssuesStateTests {
         state.configure(state.accounts)
         await state.request?.value
         #expect(state.draft == "Keep this")
-        state.configure([])
+        state.discardDisconnectedAccounts([])
+        #expect(state.account == nil)
         #expect(state.rows.isEmpty)
         #expect(state.detail == nil)
         state.configure(state.accounts)
         await state.request?.value
         #expect(state.draft.isEmpty)
+    }
+
+    @Test func replacingViewerWithSameNameClearsDraftAndCancelsPendingPost() async {
+        let store = LinearStore(cacheDirectory: nil)
+        let original = LinearBrowserFixture(scenario: "standard")
+        store.browserFixture = original
+        let state = IssuesState(store: store)
+        state.configure(state.accounts)
+        await state.request?.value
+        state.draft = "Private draft"
+        state.post()
+        let pending = state.request
+
+        store.browserFixture = LinearBrowserFixture(scenario: "standard", viewerID: "another-alex")
+        #expect(state.draft.isEmpty)
+        state.configure(state.accounts)
+        #expect(state.detail == nil)
+        #expect(state.rows.isEmpty)
+        await pending?.value
+        await state.request?.value
+        #expect(state.detail?.row.id == "APP-123")
+        #expect(state.detail?.comments.count == 1)
+        #expect(state.draft.isEmpty)
+        #expect(!state.saving)
+
+        store.browserFixture = original
+        state.configure(state.accounts)
+        await state.request?.value
+        #expect(state.draft.isEmpty)
+        #expect(state.detail?.comments.count == 1)
     }
 
     @Test func changingFilterSupersedesPendingDetail() async {

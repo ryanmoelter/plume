@@ -27,7 +27,7 @@ struct IssuesView: View {
                     Button("Open Integrations Settings", action: connect)
                         .plumeID("issues-connect", invoke: connect)
                 }
-            } else {
+            } else if let account = state.account, state.accounts.contains(account) {
                 GeometryReader { geometry in
                     let compact = geometry.size.width < 660
                     HStack(spacing: 0) {
@@ -40,6 +40,8 @@ struct IssuesView: View {
                         }
                     }
                 }
+            } else {
+                ProgressView()
             }
         }
         .onChange(of: state.accounts, initial: true) { _, accounts in state.configure(accounts) }
