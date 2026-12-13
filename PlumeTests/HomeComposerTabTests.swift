@@ -162,6 +162,43 @@ struct HomeComposerTabTests {
         #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "🪶 Fix [DROID-1](\(issue.url)) after release")
     }
 
+    @Test(arguments: ["[the docs](https://example.com)", "https://example.com", "`tool --flag`"])
+    func startingFromAnIssueInsertsAfterInlineMarkup(_ markup: String) {
+        let home = HomeComposerTab(id: UUID())
+        let drafts = DraftStore()
+        let mentions = resolver()
+        let issue = makeIssue(in: "selected")
+        let text = "Use \(markup) first"
+        drafts.setDraft(text, forTab: home.tab.id)
+        home.rememberCaret("Use ".utf16.count + markup.utf16.count / 2, in: text)
+
+        home.compose(mentioning: issue, drafts: drafts, mentions: mentions)
+
+        let draft = drafts.draft(forTab: home.tab.id)
+        #expect(draft == "Use \(markup) @DROID-1 first")
+        #expect(home.caretLocation(in: draft) == "Use \(markup) @DROID-1 ".utf16.count)
+        #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "Use \(markup) [DROID-1](\(issue.url)) first")
+    }
+
+    @Test(arguments: ["", "\n```\nNext paragraph"])
+    func startingFromAnIssueInsertsOnItsOwnLineBeforeACodeBlock(_ suffix: String) {
+        let home = HomeComposerTab(id: UUID())
+        let drafts = DraftStore()
+        let mentions = resolver()
+        let issue = makeIssue(in: "selected")
+        let code = "```sh\ntool --flag" + suffix
+        let text = "Run this\n" + code
+        drafts.setDraft(text, forTab: home.tab.id)
+        home.rememberCaret("Run this\n```sh\ntool".utf16.count, in: text)
+
+        home.compose(mentioning: issue, drafts: drafts, mentions: mentions)
+
+        let draft = drafts.draft(forTab: home.tab.id)
+        #expect(draft == "Run this\n@DROID-1 \n" + code)
+        #expect(home.caretLocation(in: draft) == "Run this\n@DROID-1 ".utf16.count)
+        #expect(mentions.expandingReferences(in: draft, tabID: home.tab.id) == "Run this\n[DROID-1](\(issue.url)) \n" + code)
+    }
+
     @Test func startingFromAnotherWorkspacePreservesAnExistingMentionWithTheSameIdentifier() {
         let home = HomeComposerTab(id: UUID())
         let drafts = DraftStore()
