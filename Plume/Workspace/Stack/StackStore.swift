@@ -40,10 +40,12 @@ final class StackStore {
     /// stack at once rather than after the next read.
     private var snapshots: [String: StackSnapshot] = [:]
     private var pullRequestMaps: [String: [String: PullRequest]] = [:]
-    /// Checkouts whose last pull request lookup failed.
-    private var lookupFailures: Set<String> = []
-    /// The origin each checkout's pull requests were looked up against.
-    @ObservationIgnored private var lookupOrigins: [String: String] = [:]
+    /// The repository each checkout's last pull request lookup failed against.
+    private var lookupFailures: [String: ForgeIdentity] = [:]
+    /// The repository each checkout's shown pull requests came from.
+    @ObservationIgnored private var lookupIdentities: [String: ForgeIdentity] = [:]
+    /// Each checkout's repository, as its last read found it.
+    private var identities: [String: ForgeIdentity] = [:]
     private var forges: [String: ForgeKind] = [:]
     /// Each checkout's `<common-dir>/stack`, once a read has found it. Kept
     /// past a watch, so a remount of a checkout with no stacks runs no git.
@@ -54,6 +56,8 @@ final class StackStore {
 
     @ObservationIgnored private var loading: Set<String> = []
     @ObservationIgnored private var reloadRequested: Set<String> = []
+    /// Queued reloads that came from a poll, which retries a failed lookup.
+    @ObservationIgnored private var retryRequested: Set<String> = []
     @ObservationIgnored private var fetching: Set<String> = []
     @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var work: [Int: Task<Void, Never>] = [:]
@@ -96,7 +100,16 @@ final class StackStore {
     }
 
     func pullRequestLookupFailed(for directory: String?) -> Bool {
-        directory.map { lookupFailures.contains($0) } ?? false
+        directory.map { lookupFailures[$0] != nil } ?? false
+    }
+
+    /// The repository the checkout's stack belongs to. Nil under the stack
+    /// fixture, so no live pull request ever matches its fake answers.
+    func lookupIdentity(for directory: String?) -> ForgeIdentity? {
+#if DEBUG
+        if FakeStackForgeClient.shared != nil { return nil }
+#endif
+        return directory.flatMap { identities[$0] }
     }
 
     func forge(for directory: String?) -> ForgeKind? {
@@ -128,6 +141,7 @@ final class StackStore {
             existing.watcher?.stop()
             pending.removeValue(forKey: directory)?.cancel()
             reloadRequested.remove(directory)
+            retryRequested.remove(directory)
             watches.removeValue(forKey: directory)
         } else {
             watches[directory] = existing
@@ -140,7 +154,7 @@ final class StackStore {
         watch.fetchesPullRequests = fetches
         watch.fetchedMembers = nil
         watches[directory] = watch
-        if fetches { fetchPullRequests(directory) } else { setLookupFailed(false, for: directory) }
+        if fetches { fetchPullRequests(directory) } else { clearLookupFailure(for: directory) }
     }
 
     /// A checkout's `GitState` changed: its branch, upstream, ahead/behind
@@ -187,6 +201,7 @@ final class StackStore {
     private func refresh(_ directory: String, unlessMissing stateDirectory: String? = nil, retriesFailedLookup: Bool = false) {
         guard !loading.contains(directory) else {
             reloadRequested.insert(directory)
+            if retriesFailedLookup { retryRequested.insert(directory) }
             return
         }
         loading.insert(directory)
@@ -194,16 +209,25 @@ final class StackStore {
         track { [self] in
             if let stateDirectory, await !Self.exists(stateDirectory) {
                 loading.remove(directory)
-                if reloadRequested.remove(directory) != nil, watches[directory] != nil { refresh(directory) }
+                reloadIfRequested(directory)
                 return
             }
             let result = await load(directory, configuration)
             loading.remove(directory)
-            let reloads = reloadRequested.remove(directory) != nil
-            guard watches[directory] != nil else { return }
+            guard watches[directory] != nil else {
+                reloadRequested.remove(directory)
+                retryRequested.remove(directory)
+                return
+            }
             apply(result, for: directory, retriesFailedLookup: retriesFailedLookup)
-            if reloads { refresh(directory) }
+            reloadIfRequested(directory)
         }
+    }
+
+    private func reloadIfRequested(_ directory: String) {
+        let retries = retryRequested.remove(directory) != nil
+        guard reloadRequested.remove(directory) != nil, watches[directory] != nil else { return }
+        refresh(directory, retriesFailedLookup: retries)
     }
 
     nonisolated private static func exists(_ path: String) async -> Bool {
@@ -218,12 +242,15 @@ final class StackStore {
         } else {
             notRepositories.insert(directory)
         }
-        if !result.isRebasing, let origin = lookupOrigins[directory], origin != Self.identity(result.forge, result.originURL) {
-            // Another repository's pull requests say nothing about this one.
-            lookupOrigins[directory] = nil
-            watches[directory]?.fetchedMembers = nil
-            if pullRequestMaps[directory] != nil { pullRequestMaps[directory] = nil }
-            setLookupFailed(false, for: directory)
+        let identity = ForgeIdentity(originURL: result.originURL, forge: result.forge)
+        if !result.isRebasing {
+            // Another repository's pull requests, or its failure, say nothing about this one.
+            if let lookedUp = lookupIdentities[directory], lookedUp != identity {
+                lookupIdentities[directory] = nil
+                if pullRequestMaps[directory] != nil { pullRequestMaps[directory] = nil }
+            }
+            if let failed = lookupFailures[directory], failed != identity { lookupFailures[directory] = nil }
+            if identities[directory] != identity { identities[directory] = identity }
         }
         if watches[directory]?.originURL != result.originURL || watches[directory]?.forge != result.forge {
             watches[directory]?.fetchedMembers = nil
@@ -239,11 +266,11 @@ final class StackStore {
         guard let snapshot = result.snapshot else {
             if pullRequestMaps[directory] != nil { pullRequestMaps[directory] = nil }
             watches[directory]?.fetchedMembers = nil
-            setLookupFailed(false, for: directory)
+            clearLookupFailure(for: directory)
             return
         }
         if watches[directory]?.fetchedMembers != Self.lookedUp(in: snapshot),
-           retriesFailedLookup || !lookupFailures.contains(directory) {
+           retriesFailedLookup || lookupFailures[directory] == nil {
             fetchPullRequests(directory)
         }
     }
@@ -268,7 +295,7 @@ final class StackStore {
         guard !members.isEmpty else {
             watches[directory]?.fetchedMembers = members
             if pullRequestMaps[directory] != [:] { pullRequestMaps[directory] = [:] }
-            setLookupFailed(false, for: directory)
+            clearLookupFailure(for: directory)
             return
         }
         fetching.insert(directory)
@@ -282,28 +309,22 @@ final class StackStore {
                 return
             }
             if let result {
-                lookupOrigins[directory] = Self.identity(forge, originURL)
+                lookupIdentities[directory] = ForgeIdentity(originURL: originURL, forge: forge)
                 watches[directory]?.fetchedMembers = members
-                setLookupFailed(false, for: directory)
+                clearLookupFailure(for: directory)
                 let map = result.compactMapValues(\.self)
                 if pullRequestMaps[directory] != map { pullRequestMaps[directory] = map }
                 if let latest = snapshots[directory], Self.lookedUp(in: latest) != members { fetchPullRequests(directory) }
             } else {
                 // Keeps the last answer on screen, and unfetched so the next poll retries.
                 watches[directory]?.fetchedMembers = nil
-                setLookupFailed(true, for: directory)
+                lookupFailures[directory] = ForgeIdentity(originURL: originURL, forge: forge)
             }
         }
     }
 
-    private func setLookupFailed(_ failed: Bool, for directory: String) {
-        if lookupFailures.contains(directory) != failed {
-            if failed { lookupFailures.insert(directory) } else { lookupFailures.remove(directory) }
-        }
-    }
-
-    private static func identity(_ forge: ForgeKind, _ originURL: String?) -> String {
-        "\(forge.rawValue) \(originURL ?? "")"
+    private func clearLookupFailure(for directory: String) {
+        if lookupFailures[directory] != nil { lookupFailures[directory] = nil }
     }
 
     private static func lookedUp(in snapshot: StackSnapshot) -> [String] {
@@ -369,7 +390,9 @@ final class StackStore {
         snapshots.removeAll()
         pullRequestMaps.removeAll()
         lookupFailures.removeAll()
-        lookupOrigins.removeAll()
+        lookupIdentities.removeAll()
+        identities.removeAll()
+        retryRequested.removeAll()
         forges.removeAll()
         stateDirectories.removeAll()
         notRepositories.removeAll()

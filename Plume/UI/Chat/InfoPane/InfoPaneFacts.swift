@@ -151,6 +151,16 @@ struct InfoPaneFacts: Equatable {
     /// Nil before a session exists, since there is no bridge to attach to.
     var remoteControl: RemoteControlStatus?
 
+    /// What the collapsed pane's pull request chip shows: the stack's current
+    /// row's pull request when there is a stack, since that is what the
+    /// section shows for the branch.
+    var collapsedPullRequest: PullRequestFacts? {
+        guard let stack else { return pullRequest }
+        guard let shown = stack.rows.first(where: \.isCurrent)?.pullRequest else { return nil }
+        if let pullRequest, case .pullRequest(shown) = pullRequest.state { return pullRequest }
+        return PullRequestFacts(state: .pullRequest(shown), checkRollup: nil, forge: stack.forge)
+    }
+
     var sections: [InfoPaneSection] {
         var sections: [InfoPaneSection] = []
         if parentSession != nil { sections.append(.parentSession) }

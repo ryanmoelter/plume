@@ -141,21 +141,23 @@ extension InfoPaneFacts {
 
     /// Nil when the branch is in no stack. `pullRequests` is nil while the
     /// forge has not answered, or PR status is off. `currentPullRequest`, the
-    /// branch's own from `PullRequestStore`, wins on the current row while it
-    /// was looked up for `currentPullRequestBranch`, since its checks are what
-    /// the row's checks row shows.
+    /// branch's own from `PullRequestStore`, wins on the current row while
+    /// its source is the current branch in the stack's `repository`, since its
+    /// checks are what the row's checks row shows.
     static func stack(
         snapshot: StackSnapshot?,
         pullRequests: [String: PullRequest]?,
         currentPullRequest: PullRequest? = nil,
-        currentPullRequestBranch: String? = nil,
+        currentPullRequestSource: PullRequestSource? = nil,
+        repository: ForgeIdentity? = nil,
         pullRequestsFailed: Bool = false,
         forge: ForgeKind?
     ) -> StackFacts? {
         guard let snapshot, snapshot.branches[snapshot.current] != nil else { return nil }
         let branches = snapshot.branches
         let root = StackGraph.root(branches, of: snapshot.current)
-        let ownPullRequest = currentPullRequestBranch == snapshot.current ? currentPullRequest : nil
+        let ownSource = repository.map { PullRequestSource(branch: snapshot.current, repository: $0) }
+        let ownPullRequest = ownSource != nil && currentPullRequestSource == ownSource ? currentPullRequest : nil
         let distances = StackGraph.distances(branches, from: snapshot.current)
         let rows = StackFacts.graphOrder(branches, root: root).map { name, lane in
             // A parent loop leaves the root a tracked parent; it still draws on the trunk.

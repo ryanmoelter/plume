@@ -371,7 +371,8 @@ struct ChatTabView: View, ThemedView {
             snapshot: StackStore.shared.snapshot(for: gitDirectory),
             pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
             currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
-            currentPullRequestBranch: PullRequestStore.shared.pullRequestBranch(for: gitDirectory),
+            currentPullRequestSource: PullRequestStore.shared.pullRequestSource(for: gitDirectory),
+            repository: StackStore.shared.lookupIdentity(for: gitDirectory),
             pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
             forge: StackStore.shared.forge(for: gitDirectory)
         )

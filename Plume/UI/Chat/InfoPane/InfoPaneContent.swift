@@ -543,7 +543,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             }
             .emphasis(.secondary)
         case .pullRequests:
-            if let pullRequest = facts.pullRequest, pullRequest.hasPullRequest {
+            if let pullRequest = facts.collapsedPullRequest, pullRequest.hasPullRequest {
                 PullRequestChip(
                     state: pullRequest.state,
                     emphasis: .secondary,

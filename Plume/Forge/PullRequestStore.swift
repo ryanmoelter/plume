@@ -32,9 +32,9 @@ final class PullRequestStore {
     @ObservationIgnored private var watches: [String: Watch] = [:]
     /// What the rows read, written only when the answer actually changes.
     private var states: [String: PullRequestFetchState] = [:]
-    /// The branch each published pull request was looked up for. A branch
-    /// switch keeps the old answer until the new lookup lands.
-    private var pullRequestBranches: [String: String] = [:]
+    /// What each published pull request was looked up for. A branch switch
+    /// or a new origin keeps the old answer until the new lookup lands.
+    private var pullRequestSources: [String: PullRequestSource] = [:]
     /// Every resolution and fetch in flight, so a test can await the work a
     /// synchronous call kicked off.
     private var work: [Int: Task<Void, Never>] = [:]
@@ -76,8 +76,8 @@ final class PullRequestStore {
         return states[directory]
     }
 
-    func pullRequestBranch(for directory: String?) -> String? {
-        directory.flatMap { pullRequestBranches[$0] }
+    func pullRequestSource(for directory: String?) -> PullRequestSource? {
+        directory.flatMap { pullRequestSources[$0] }
     }
 
     /// Which forge the directory's origin points at, once its repository has
@@ -138,7 +138,7 @@ final class PullRequestStore {
 #else
             states.removeValue(forKey: directory)
 #endif
-            pullRequestBranches.removeValue(forKey: directory)
+            pullRequestSources.removeValue(forKey: directory)
         } else {
             watches[directory] = existing
         }
@@ -269,7 +269,8 @@ final class PullRequestStore {
                 case .success(let byBranch):
                     if let pullRequest = byBranch[branch] ?? nil {
                         publish(.pullRequest(pullRequest), for: directory)
-                        if pullRequestBranches[directory] != branch { pullRequestBranches[directory] = branch }
+                        let source = PullRequestSource(branch: branch, repository: ForgeIdentity(originURL: origin, forge: kind))
+                        if pullRequestSources[directory] != source { pullRequestSources[directory] = source }
                     } else {
                         publish(.noPR, for: directory)
                     }
@@ -312,7 +313,7 @@ final class PullRequestStore {
     func forget(directory: String) {
         watches.removeValue(forKey: directory)
         states.removeValue(forKey: directory)
-        pullRequestBranches.removeValue(forKey: directory)
+        pullRequestSources.removeValue(forKey: directory)
         if watches.isEmpty {
             pollTimer?.invalidate()
             pollTimer = nil
@@ -326,7 +327,7 @@ final class PullRequestStore {
         scheduled.removeAll()
         watches.removeAll()
         states.removeAll()
-        pullRequestBranches.removeAll()
+        pullRequestSources.removeAll()
         facts.removeAll()
         inFlight.removeAll()
 #if DEBUG
@@ -368,4 +369,16 @@ extension PullRequestStore {
             return nil
         }
     }
+}
+
+/// The repository a pull request lookup asked.
+nonisolated struct ForgeIdentity: Equatable, Sendable {
+    var originURL: String?
+    var forge: ForgeKind
+}
+
+/// The branch and repository a pull request was looked up for.
+nonisolated struct PullRequestSource: Equatable, Sendable {
+    var branch: String
+    var repository: ForgeIdentity
 }

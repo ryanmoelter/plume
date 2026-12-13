@@ -85,6 +85,12 @@ struct StackGraphTreeTests {
 
 @MainActor
 struct StackFactsTests {
+    static let repository = ForgeIdentity(originURL: "git@github.com:o/r.git", forge: .github)
+
+    static func source(_ branch: String, repository: ForgeIdentity = repository) -> PullRequestSource {
+        PullRequestSource(branch: branch, repository: repository)
+    }
+
     @Test func rowsRunNewestFirstOnTheirLanesWithMarkers() throws {
         let pullRequest = PullRequest(number: 7, state: .open, isDraft: true, url: "https://github.com/o/r/pull/7")
         let facts = try #require(InfoPaneFacts.stack(
@@ -146,7 +152,8 @@ struct StackFactsTests {
             snapshot: snapshot(current: "d"),
             pullRequests: nil,
             currentPullRequest: own,
-            currentPullRequestBranch: "d",
+            currentPullRequestSource: Self.source("d"),
+            repository: Self.repository,
             forge: .github
         ))
         #expect(facts.rows.first { $0.name == "d" }?.pullRequest == own)
@@ -157,7 +164,8 @@ struct StackFactsTests {
             snapshot: snapshot(current: "d"),
             pullRequests: ["d": looked],
             currentPullRequest: own,
-            currentPullRequestBranch: "d",
+            currentPullRequestSource: Self.source("d"),
+            repository: Self.repository,
             forge: .github
         ))
         #expect(answered.rows.first { $0.name == "d" }?.pullRequest == own)
@@ -170,10 +178,34 @@ struct StackFactsTests {
             snapshot: snapshot(current: "d"),
             pullRequests: ["d": looked],
             currentPullRequest: previous,
-            currentPullRequestBranch: "c",
+            currentPullRequestSource: Self.source("c"),
+            repository: Self.repository,
             forge: .github
         ))
         #expect(facts.rows.first { $0.name == "d" }?.pullRequest == looked)
+    }
+
+    @Test func anotherRepositorysPullRequestNeverShowsOnTheCurrentRow() throws {
+        let previous = PullRequest(number: 9, state: .open, isDraft: false, url: "https://github.com/old/r/pull/9")
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d"),
+            pullRequests: nil,
+            currentPullRequest: previous,
+            currentPullRequestSource: Self.source("d", repository: ForgeIdentity(originURL: "git@github.com:old/r.git", forge: .github)),
+            repository: Self.repository,
+            forge: .github
+        ))
+        #expect(facts.rows.first { $0.name == "d" }?.pullRequest == nil)
+
+        let unknown = try #require(InfoPaneFacts.stack(
+            snapshot: snapshot(current: "d"),
+            pullRequests: nil,
+            currentPullRequest: previous,
+            currentPullRequestSource: Self.source("d"),
+            repository: nil,
+            forge: .github
+        ))
+        #expect(unknown.rows.first { $0.name == "d" }?.pullRequest == nil)
     }
 
     @Test func anUnpushedCurrentBranchShowsNoPullRequestFromEitherSource() throws {
@@ -182,7 +214,8 @@ struct StackFactsTests {
             snapshot: snapshot(current: "d", pushed: ["a"]),
             pullRequests: ["d": own],
             currentPullRequest: own,
-            currentPullRequestBranch: "d",
+            currentPullRequestSource: Self.source("d"),
+            repository: Self.repository,
             forge: .github
         ))
         #expect(facts.rows.first { $0.name == "d" }?.pullRequest == nil)
@@ -195,14 +228,16 @@ struct StackFactsTests {
             snapshot: snapshot(current: "d", pushed: ["a"]),
             pullRequests: nil,
             currentPullRequest: own,
-            currentPullRequestBranch: "d",
+            currentPullRequestSource: Self.source("d"),
+            repository: Self.repository,
             forge: .github
         )
         let pushed = InfoPaneFacts.stack(
             snapshot: snapshot(current: "d"),
             pullRequests: nil,
             currentPullRequest: own,
-            currentPullRequestBranch: "d",
+            currentPullRequestSource: Self.source("d"),
+            repository: Self.repository,
             forge: .github
         )
         #expect(InfoPaneFacts.shownBranchPullRequestURL(branch, stack: unpushed) == nil)
@@ -348,6 +383,37 @@ struct StackPullRequestGroupTests {
         let linked = pinned.map { InfoPaneFacts.LinkedPullRequestFacts(reference: PullRequestReference(owner: "o", repo: "r", number: $0), role: .pinned) }
             + mentioned.map { InfoPaneFacts.LinkedPullRequestFacts(reference: PullRequestReference(owner: "o", repo: "r", number: $0), role: .mentioned) }
         return InfoPanePullRequestItem.items(branch: branch, linked: linked)
+    }
+
+    /// Builds the section the way `ChatTabView` does, from pin references
+    /// through `linkedPullRequests`. Pins of another repository's #12 and
+    /// #13 sit outside the stack, so they add 2 to its count.
+    @Test func pinsBesideAStackShowAndCountThroughTheTabsPath() throws {
+        let stack = try stack()
+        let branch = InfoPaneFacts.PullRequestFacts(state: .pullRequest(stackPullRequest), checkRollup: CheckRollup.none, forge: .github)
+        let pins = [12, 13].map { PullRequestReference(owner: "plume", repo: "greeter", number: $0) }
+        let linked = InfoPaneFacts.linkedPullRequests(
+            pinned: pins,
+            mentioned: [],
+            branchPullRequestURL: InfoPaneFacts.shownBranchPullRequestURL(branch, stack: stack),
+            detail: { _ in nil }
+        )
+        let groups = InfoPanePullRequestGroups(InfoPanePullRequestItem.items(branch: branch, linked: linked), stack: stack)
+        #expect(groups.pinned.map(\.number) == [12, 13])
+        #expect(groups.headerCount == stack.pullRequestURLs.count + 2)
+    }
+
+    @Test func theCollapsedChipFollowsTheStacksCurrentRow() throws {
+        let own = PullRequest(number: 9, state: .open, isDraft: false, url: "https://github.com/o/r/pull/9")
+        var facts = InfoPaneFacts(tabID: UUID())
+        facts.pullRequest = InfoPaneFacts.PullRequestFacts(state: .pullRequest(own), checkRollup: CheckRollup.none, forge: .github)
+        #expect(facts.collapsedPullRequest == facts.pullRequest)
+
+        facts.stack = InfoPaneFacts.stack(snapshot: snapshot(current: "d", pushed: ["a"]), pullRequests: nil, forge: .github)
+        #expect(facts.collapsedPullRequest == nil)
+
+        facts.stack = try stack()
+        #expect(facts.collapsedPullRequest?.state == .pullRequest(stackPullRequest))
     }
 
     @Test func theStackTakesEditedsPlaceAndAlwaysGroups() throws {
@@ -664,6 +730,28 @@ struct StackStoreTests {
         store.gitStateAppeared(for: "/repo")
         await store.settle()
         #expect(store.snapshot(for: "/repo") == Self.load.snapshot)
+        store.reset()
+    }
+
+    @Test func aNewOriginForgetsTheLastOnesFailureAndLooksUpAtOnce() async {
+        var other = Self.load
+        other.originURL = "git@github.com:o/other.git"
+        let loads = LoadSequence([Self.load, other])
+        let client = SwitchableForgeClient()
+        await client.setFails(true)
+        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in client })
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: true)
+        await store.settle()
+        #expect(store.pullRequestLookupFailed(for: "/repo"))
+        let calls = await client.calls
+
+        await client.setFails(false)
+        store.gitStateDidChange(for: "/repo")
+        await store.settle()
+        #expect(await client.calls == calls + 1)
+        #expect(store.pullRequestLookupFailed(for: "/repo") == false)
+        #expect(store.lookupIdentity(for: "/repo") == ForgeIdentity(originURL: other.originURL, forge: .github))
         store.reset()
     }
 
