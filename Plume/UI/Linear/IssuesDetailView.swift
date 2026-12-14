@@ -18,10 +18,10 @@ struct IssuesDetailView: View {
                     .plumeID("issues-error", label: "Save", value: error)
             }
             GeometryReader { geometry in
-                let compact = geometry.size.width < 540
-                let margin: CGFloat = compact ? 16 : 24
+                let stacked = geometry.size.width < 500
+                let narrow = geometry.size.width < 600
                 ScrollView {
-                    HStack(alignment: .top, spacing: 32) {
+                    HStack(alignment: .top, spacing: narrow ? 16 : 32) {
                         VStack(alignment: .leading, spacing: 18) {
                             Text(issue.title)
                                 .font(.title.bold())
@@ -32,18 +32,18 @@ struct IssuesDetailView: View {
                                     .plumeID("issues-description", value: description)
                             }
                             if !detail.links.isEmpty { links }
-                            if compact { properties }
+                            if stacked { properties }
                             Divider().padding(.top, 8)
                             IssueActivityView(detail: detail)
                             composer
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        if !compact {
+                        if !stacked {
                             properties
                                 .frame(width: min(290, geometry.size.width * 0.3), alignment: .leading)
                         }
                     }
-                    .padding(margin)
+                    .padding(narrow ? 16 : 24)
                     .frame(maxWidth: 1150)
                     .frame(maxWidth: .infinity)
                 }
