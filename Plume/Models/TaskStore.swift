@@ -341,13 +341,28 @@ enum TaskStore {
             ? existingTab(in: context, matching: matches)
             : task.orderedLiveTabs.first(where: matches)
         let tab = existing ?? addTab(to: task, kind: .issue, selecting: false, in: context)
-        if tab.issueTarget?.identifier != target.identifier { tab.issueTarget = target }
+        if tab.issueTarget?.identifier != target.identifier {
+            var updated = target
+            if let prior = tab.issueTarget?.lastStatus, prior.updatedAt > (updated.lastStatus?.updatedAt ?? .distantPast) {
+                updated.lastStatus = prior
+            }
+            tab.issueTarget = updated
+        } else if let status = target.lastStatus {
+            rememberIssueTabStatus(status, in: tab)
+        }
         if let owner = tab.task, owner.isIssuesSurface {
             showBesideQueue(tab, in: owner)
         } else if let owner = tab.task {
             selectTab(tab, in: owner)
         }
         return tab
+    }
+
+    static func rememberIssueTabStatus(_ status: IssueTabTarget.Status, in tab: TaskTab) {
+        guard var target = tab.issueTarget else { return }
+        if let prior = target.lastStatus, prior.updatedAt > status.updatedAt || prior.matchesAppearance(of: status) { return }
+        target.lastStatus = status
+        tab.issueTarget = target
     }
 
     /// The surface's own tab first, then the oldest task's, so the same

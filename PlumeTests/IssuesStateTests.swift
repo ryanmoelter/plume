@@ -171,6 +171,29 @@ struct IssuesStateTests {
         #expect(state.rows.first == session.detail?.row)
     }
 
+    @Test func tabStatusUsesTheOpeningRowThenTracksWorkflowChanges() async throws {
+        let state = await makeState()
+        let account = try #require(state.account)
+        let row = try #require(state.rows.first)
+        let target = state.tabTarget(for: row, in: account)
+        #expect(state.tabStatus(for: target)?.type == .started)
+
+        let session = try await open(state, row.id)
+        session.update(.state("done"))
+        await session.request?.value
+        #expect(state.tabStatus(for: target)?.type == .completed)
+
+        let related = try #require(session.detail?.related.first)
+        let relatedTarget = state.tabTarget(for: related, in: account)
+        #expect(state.tabStatus(for: relatedTarget)?.type == related.issue.stateType)
+        let otherWorkspace = IssueTabTarget(orgID: "different", issueID: row.id, identifier: row.issue.identifier)
+        #expect(state.tabStatus(for: otherWorkspace) == nil)
+
+        session.update(.state("canceled"))
+        await session.request?.value
+        #expect(state.tabStatus(for: target)?.type == .canceled)
+    }
+
     @Test func movingBetweenCyclesUpdatesTheCachedListWithoutClosingTheIssue() async throws {
         let state = await makeState()
         let session = try await open(state)

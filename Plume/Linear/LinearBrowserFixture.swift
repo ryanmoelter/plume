@@ -23,7 +23,8 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
     private static let states = [
         LinearWorkflowState(id: "todo", name: "To Do", type: .unstarted, color: "#a3a3a3", position: 0),
         LinearWorkflowState(id: "started", name: "In Progress", type: .started, color: "#e2b340", position: 1),
-        LinearWorkflowState(id: "done", name: "Done", type: .completed, color: "#6475cb", position: 2)
+        LinearWorkflowState(id: "done", name: "Done", type: .completed, color: "#6475cb", position: 2),
+        LinearWorkflowState(id: "canceled", name: "Canceled", type: .canceled, color: "#95999C", position: 3)
     ]
 
     private static let start = Date(timeIntervalSince1970: 1_798_000_000)

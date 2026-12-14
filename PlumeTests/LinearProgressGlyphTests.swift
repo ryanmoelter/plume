@@ -75,4 +75,33 @@ struct LinearProgressGlyphTests {
         #expect(metrics.wedgeRadius > 0)
         #expect(abs(ringInnerRadius - metrics.wedgeRadius - metrics.strokeWidth) < 0.0001)
     }
+
+    @MainActor
+    @Test(arguments: [12.0, 16.0, 22.0])
+    func nativeMenuImagesShareTheRequestedBox(points: Double) throws {
+        let side = CGFloat(points)
+        for glyph in [StatusGlyph.symbol("checkmark.circle.fill"), .symbol("xmark.circle.fill"), .linearProgress(.half)] {
+            let image = try #require(glyph.menuImage(side: side, color: .systemGreen))
+            #expect(image.size == NSSize(width: side, height: side))
+            #expect(!image.isSymbolImage)
+        }
+    }
+
+    @MainActor
+    @Test func swiftUIImageScaleAppliesToTheProgressGlyph() {
+        func width(_ glyph: StatusGlyph, _ scale: Image.Scale) -> CGFloat {
+            let view = StatusGlyphView(glyph).imageScale(scale).font(.system(size: 14)).fixedSize()
+            return NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 100, height: 100)).width
+        }
+        let progress = StatusGlyph.linearProgress(.half)
+        let circle = StatusGlyph.symbol("circle")
+        #expect(width(progress, .small) == width(circle, .small))
+        #expect(width(progress, .large) == width(circle, .large))
+        #expect(width(progress, .large) > width(progress, .small))
+    }
+
+    @Test func terminalStatesUseTheSharedCheckmarkAndCrossGlyphs() {
+        #expect(LinearIssueGlyph.glyph(for: .completed, progress: .half) == .symbol("checkmark.circle.fill"))
+        #expect(LinearIssueGlyph.glyph(for: .canceled, progress: .half) == .symbol("xmark.circle.fill"))
+    }
 }

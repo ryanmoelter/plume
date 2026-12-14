@@ -233,7 +233,7 @@ private struct IssueTabHost: View {
     }
 
     private func open(_ account: LinearAccount, _ row: LinearBrowserIssue) {
-        openTab?(IssueTabTarget(orgID: account.orgID, issueID: row.id, identifier: row.issue.identifier))
+        openTab?(state.tabTarget(for: row, in: account))
     }
 }
 

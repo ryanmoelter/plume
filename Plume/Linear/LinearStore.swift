@@ -132,6 +132,7 @@ final class LinearStore: LinearActivitySink {
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var catalogInFlight: Set<String> = []
     @ObservationIgnored private var caches: [String: LinearSyncCache] = [:]
+    private var tabIssueCacheRevision = 0
     @ObservationIgnored private var cacheLoads: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var syncInFlight: Set<String> = []
     @ObservationIgnored private var syncFailures: [String: Int] = [:]
@@ -193,7 +194,21 @@ final class LinearStore: LinearActivitySink {
               let cache = caches[account.orgID], let id = cache.issueID(identifier: identifier),
               let issue = cache.issue(identifier: identifier)
         else { return nil }
-        return IssueTabTarget(orgID: account.orgID, issueID: id, identifier: issue.identifier)
+        var target = IssueTabTarget(orgID: account.orgID, issueID: id, identifier: issue.identifier)
+        target.lastStatus = tabIssueStatus(for: target)
+        return target
+    }
+
+    func tabIssueStatus(for target: IssueTabTarget) -> IssueTabTarget.Status? {
+        _ = tabIssueCacheRevision
+        guard let cache = caches[target.orgID], let row = cache.issues[target.issueID],
+              let issue = cache.issue(id: target.issueID) else { return nil }
+        let issueWithProgress = issue.resolvingProgress(in: catalogs[target.orgID].map { [$0] } ?? [])
+        return IssueTabTarget.Status(issueWithProgress, updatedAt: row.updatedAt)
+    }
+
+    func loadTabIssueCache(orgID: String) async {
+        await ensureLoaded(orgID: orgID)
     }
 
     func accountStatus(orgID: String) -> LinearAccountStatus {
@@ -625,6 +640,7 @@ final class LinearStore: LinearActivitySink {
                     }
                 }
                 saveIssues(orgID: orgID)
+                tabIssueCacheRevision &+= 1
             case .failure(let error):
                 record(error, orgID: orgID)
                 for identifier in identifiers {
@@ -883,6 +899,7 @@ final class LinearStore: LinearActivitySink {
     }
 
     private func republishWanted(orgID: String) {
+        tabIssueCacheRevision &+= 1
         for identifier in wantedIdentifiers(targeting: orgID) { _ = publishFromCache(identifier) }
     }
 

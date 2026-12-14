@@ -447,10 +447,12 @@ private struct TabChip: View {
                 Image(systemName: tab.reviewTarget == .local ? "plus.forwardslash.minus" : "arrow.triangle.pull")
                     .font(.caption)
                     .accessibilityHidden(true)
-            case .issueQueue, .issue:
-                Image(systemName: tab.kind == .issueQueue ? "checklist" : "circle.dashed")
+            case .issueQueue:
+                Image(systemName: "checklist")
                     .font(.caption)
                     .accessibilityHidden(true)
+            case .issue:
+                IssueTabStatusIcon(tab: tab, label: controlLabel)
             case .reviewQueue:
                 Image(systemName: ReviewQueueTabView.symbol)
                     .font(.caption)
@@ -764,6 +766,34 @@ private struct TabChip: View {
     private var chipValue: String? {
         if isSelected { return "selected" }
         return isInOtherPane ? "shown" : nil
+    }
+}
+
+private struct IssueTabStatusIcon: View {
+    @Environment(IssuesState.self) private var issues: IssuesState?
+    let tab: TaskTab
+    let label: String
+
+    var body: some View {
+        let target = AppSettings.shared.labsIssuesEnabled ? tab.issueTarget : nil
+        let state = target.flatMap { issues?.tabStatus(for: $0) }
+        Group {
+            if let state {
+                LinearIssueGlyph(stateType: state.type, progress: state.progress, colorHex: state.color, changeKey: target)
+                    .help(state.name)
+            } else {
+                Image(systemName: "circle.dashed")
+            }
+        }
+        .font(.caption)
+        .accessibilityHidden(true)
+        .plumeID("issue-tab-status-icon", label: label, value: state?.name)
+        .task(id: target) {
+            if let target { await issues?.loadTabIssueCache(for: target) }
+        }
+        .onChange(of: state, initial: true) { _, state in
+            if let state { TaskStore.rememberIssueTabStatus(state, in: tab) }
+        }
     }
 }
 

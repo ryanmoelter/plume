@@ -73,6 +73,26 @@ struct IssuesSurfaceTests {
         #expect(task.liveTabs.count == 3)
     }
 
+    @Test(arguments: [true, false])
+    func issueTabRetainsItsLastStatusAcrossRestoration(inSurface: Bool) throws {
+        let context = try makeContext()
+        let task = inSurface ? TaskStore.issuesSurface(in: context)
+            : TaskStore.createTask(in: context, siblings: [], firstTab: .issueQueue)
+        let issue = TaskStore.openIssueTab(for: target, in: task, context: context)
+        let done = LinearIssue(
+            identifier: target.identifier, title: "Example", url: "https://linear.app/studio/issue/APP-42",
+            stateName: "Done", stateType: .completed, stateColor: "#6475cb", assigneeName: nil, teamKey: "APP"
+        )
+        let status = IssueTabTarget.Status(done, updatedAt: Date(timeIntervalSince1970: 1))
+        TaskStore.rememberIssueTabStatus(status, in: issue)
+        try context.save()
+
+        let reopened = ModelContext(context.container)
+        let restored = try #require(TaskStore.existingTab(in: reopened) { $0.id == issue.id })
+        #expect(restored.issueTarget?.lastStatus == status)
+        #expect(restored.displayTitle == target.identifier)
+    }
+
     @Test func disablingIssuesRemovesItFromNavigation() {
         let id = UUID()
         let route = SidebarSelection.task(id).normalized(reviewsSurfaceID: nil, issuesSurfaceID: id)
