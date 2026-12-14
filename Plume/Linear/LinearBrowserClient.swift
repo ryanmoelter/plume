@@ -8,8 +8,54 @@ nonisolated extension LinearGraphQLClient {
 
     private struct Name: Decodable {
         let name: String
-        let color: String?
-        let icon: String?
+    }
+
+    private struct Label: Decodable {
+        let id: String
+        let name: String
+        let color: String
+        let parent: Name?
+
+        var option: LinearBrowserOption {
+            LinearBrowserOption(id: id, name: name, color: color, group: parent?.name)
+        }
+    }
+
+    private struct Cycle: Decodable {
+        let id: String
+        let number: Int
+        let name: String?
+        let isActive: Bool
+
+        var option: LinearBrowserOption {
+            LinearBrowserOption(id: id, name: name ?? "Cycle \(number)")
+        }
+    }
+
+    private struct EstimateSettings: Decodable {
+        struct Parent: Decodable { let id: String }
+        let issueEstimationType: String
+        let issueEstimationAllowZero: Bool
+        let issueEstimationExtended: Bool
+        let inheritIssueEstimation: Bool
+        let parent: Parent?
+    }
+
+    private struct ParentResponse: Decodable {
+        let team: EstimateSettings
+    }
+
+    private func estimateChoices(_ settings: EstimateSettings) async throws -> [LinearBrowserEstimate] {
+        var current = settings
+        var seen: Set<String> = []
+        while current.inheritIssueEstimation, let id = current.parent?.id, seen.insert(id).inserted {
+            let query = "query { team(id: \(LinearQuery.jsonString(id))) { \(Self.estimateFields) } }"
+            current = try await request(ParentResponse.self, query).team
+        }
+        return LinearBrowserEstimate.choices(
+            type: current.issueEstimationType, extended: current.issueEstimationExtended,
+            allowZero: current.issueEstimationAllowZero
+        )
     }
 
     private struct Relation: Decodable {
@@ -28,19 +74,36 @@ nonisolated extension LinearGraphQLClient {
         let fromAssignee: User?
         let toAssignee: User?
         let toPriority: Int?
+        let fromCycle: Cycle?
+        let toCycle: Cycle?
+        let fromProject: Name?
+        let toProject: Name?
+        let fromEstimate: Double?
+        let toEstimate: Double?
+        let fromDueDate: String?
+        let toDueDate: String?
         let toTitle: String?
         let updatedDescription: Bool?
         let addedLabels: [Name]?
         let removedLabels: [Name]?
         let relationChanges: [RelationChange]?
 
-        var activity: LinearBrowserActivity {
+        func activity(estimates: [LinearBrowserEstimate]) -> LinearBrowserActivity {
             var changes: [String] = []
             if let toState {
                 let previous = fromState.map { " from \($0.name)" } ?? ""
                 changes.append("moved\(previous) to \(toState.name)")
             }
             if let toPriority { changes.append("set priority to \(LinearPriority.title(toPriority))") }
+            if let toCycle { changes.append("moved to \(toCycle.option.name)") }
+            else if fromCycle != nil { changes.append("removed the cycle") }
+            if let toProject { changes.append("moved to \(toProject.name)") }
+            else if fromProject != nil { changes.append("removed the project") }
+            if let toEstimate {
+                changes.append("set estimate to \(LinearBrowserEstimate.name(toEstimate, in: estimates))")
+            } else if fromEstimate != nil { changes.append("removed the estimate") }
+            if let toDueDate { changes.append("set due date to \(toDueDate)") }
+            else if fromDueDate != nil { changes.append("removed the due date") }
             if let toAssignee {
                 changes.append("assigned this to \(toAssignee.displayName ?? toAssignee.name ?? toAssignee.id)")
             } else if fromAssignee != nil {
@@ -66,11 +129,11 @@ nonisolated extension LinearGraphQLClient {
 
     private struct Row: Decodable {
         struct Fields: Decodable {
-            struct Cycle: Decodable { let number: Int; let name: String? }
             let priority: Int
             let estimate: Double?
             let cycle: Cycle?
-            let project: Name?
+            let project: LinearBrowserOption?
+            let labelIds: [String]
         }
 
         let node: LinearQuery.IssueNode
@@ -81,7 +144,8 @@ nonisolated extension LinearGraphQLClient {
             let fields = try Fields(from: decoder)
             value = LinearBrowserIssue(
                 snapshot: node.snapshot, priority: fields.priority, estimate: fields.estimate,
-                cycle: fields.cycle.map { $0.name ?? "Cycle \($0.number)" }, project: fields.project?.name
+                cycleOption: fields.cycle?.option, inCurrentCycle: fields.cycle?.isActive == true,
+                projectOption: fields.project, labelIDs: fields.labelIds
             )
         }
     }
@@ -108,11 +172,15 @@ nonisolated extension LinearGraphQLClient {
             struct Team: Decodable {
                 let members: Page<LinearQuery.IssueNode.Assignee>?
                 let states: Page<LinearWorkflowState>?
+                let cyclesEnabled: Bool
+                let cycles: Page<Cycle>?
+                let projects: Page<LinearBrowserOption>?
+                let labels: Page<Label>?
             }
             let createdAt: Date
             let creator: LinearQuery.IssueNode.Assignee?
-            let project: Name?
-            let labels: Page<Name>?
+            let settings: EstimateSettings
+            let labels: Page<Label>?
             let attachments: Page<LinearBrowserLink>?
             let comments: Page<Comment>?
             let history: Page<History>?
@@ -123,13 +191,15 @@ nonisolated extension LinearGraphQLClient {
 
         let row: Row
         let info: Info
+        let issueLabels: Page<Label>?
 
-        enum Keys: CodingKey { case issue }
+        enum Keys: CodingKey { case issue, issueLabels }
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: Keys.self)
             row = try container.decode(Row.self, forKey: .issue)
             info = try container.decode(Info.self, forKey: .issue)
+            issueLabels = try container.decodeIfPresent(Page<Label>.self, forKey: .issueLabels)
         }
     }
 
@@ -143,11 +213,21 @@ nonisolated extension LinearGraphQLClient {
         let commentCreate: Create
     }
 
-    private static let rowFields = "\(LinearQuery.issueFields) priority estimate cycle { number name } project { name }"
+    private static let cycleFields = "id number name isActive"
+    private static let projectFields = "id name color icon"
+    private static let labelFields = "id name color parent { name }"
+    private static let estimateFields = """
+        issueEstimationType issueEstimationAllowZero issueEstimationExtended inheritIssueEstimation parent { id }
+        """
+    private static let rowFields = """
+        \(LinearQuery.issueFields) priority estimate labelIds cycle { \(cycleFields) } project { \(projectFields) }
+        """
     private static let historyFields = """
         id createdAt actor { id displayName name }
         fromState { name } toState { name } toPriority
         fromAssignee { id } toAssignee { id displayName name }
+        fromCycle { \(cycleFields) } toCycle { \(cycleFields) } fromProject { name } toProject { name }
+        fromEstimate toEstimate fromDueDate toDueDate
         toTitle updatedDescription addedLabels { name } removedLabels { name } relationChanges { identifier }
         """
     private static let commentFields = "id createdAt body user { id name displayName }"
@@ -188,22 +268,27 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
 
     nonisolated func detail(issueID: String) async throws -> LinearBrowserDetail {
         var pages = DetailPages()
+        var teamID: String?
         var response: DetailResponse
         repeat {
             try Task.checkCancellation()
             let query = """
                 query {
+                  \(pages.workspaceLabels.field("issueLabels", Self.labelFields, filter: "isGroup: { eq: false }, team: { null: true }"))
                   issue(id: \(LinearQuery.jsonString(issueID))) {
                     \(Self.rowFields)
-                    createdAt creator { id displayName name } project { icon color }
-                    \(pages.labels.field("labels", "name color"))
+                    createdAt creator { id displayName name } settings: team { \(Self.estimateFields) }
+                    \(pages.labels.field("labels", Self.labelFields))
                     \(pages.history.field("history", Self.historyFields, first: 25))
                     \(pages.relations.field("relations", "target: relatedIssue { \(Self.rowFields) }", first: 25))
                     \(pages.inverseRelations.field("inverseRelations", "target: issue { \(Self.rowFields) }", first: 25))
                     \(pages.attachments.field("attachments", "title url"))
                     \(pages.comments.field("comments", Self.commentFields))
                     team {
-                      id
+                      id cyclesEnabled
+                      \(pages.cycles.field("cycles", Self.cycleFields, filter: "or: [{ isActive: { eq: true } }, { isFuture: { eq: true } }]"))
+                      \(pages.projects.field("projects", Self.projectFields))
+                      \(pages.teamLabels.field("labels", Self.labelFields, filter: "isGroup: { eq: false }"))
                       \(pages.states.field("states", "id name type color position"))
                       \(pages.members.field("members", "id name displayName"))
                     }
@@ -211,6 +296,11 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
                 }
                 """
             response = try await request(DetailResponse.self, query)
+            if let teamID, teamID != response.row.node.team.id {
+                throw LinearError.failed("The issue moved to another team. Reload to see its properties.")
+            }
+            teamID = response.row.node.team.id
+            pages.workspaceLabels.append(response.issueLabels)
             pages.append(response.info)
         } while pages.hasMore
         let creator = response.info.creator
@@ -221,20 +311,25 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
         var seen: Set<String> = [response.row.value.id]
         let related = (pages.relations.nodes + pages.inverseRelations.nodes).map(\.target.value)
             .filter { !$0.snapshot.isTrashed && seen.insert($0.id).inserted }
-        var labelColors: [String: String] = [:]
-        for label in pages.labels.nodes { labelColors[label.name] = label.color }
+        let estimates = try await estimateChoices(response.info.settings)
+        var seenLabels: Set<String> = []
+        let labels = (pages.labels.nodes + pages.teamLabels.nodes + pages.workspaceLabels.nodes)
+            .filter { seenLabels.insert($0.id).inserted }.map(\.option)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return LinearBrowserDetail(
             row: response.row.value,
             description: response.row.node.description,
-            labels: pages.labels.nodes.map(\.name),
+            availableLabels: labels,
+            estimates: estimates,
+            cycles: response.info.team.cyclesEnabled ? pages.cycles.nodes.sorted { $0.number < $1.number }.map(\.option) : [],
+            projects: pages.projects.nodes.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
             links: pages.attachments.nodes,
             comments: pages.comments.nodes.map(\.value).sorted { $0.createdAt < $1.createdAt },
             states: pages.states.nodes.sorted { ($0.position ?? 0) < ($1.position ?? 0) },
             users: pages.members.nodes.map { LinearUser(id: $0.id, name: $0.displayName ?? $0.name ?? $0.id) }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
-            activity: [created] + pages.history.nodes.map(\.activity),
-            related: related, projectIcon: response.info.project?.icon, projectColor: response.info.project?.color,
-            labelColors: labelColors
+            activity: [created] + pages.history.nodes.map { $0.activity(estimates: estimates) },
+            related: related
         )
     }
 
@@ -243,6 +338,18 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
         case .state(let id): "stateId: \(LinearQuery.jsonString(id))"
         case .priority(let priority): "priority: \(priority)"
         case .assignee(let id): "assigneeId: \(id.map(LinearQuery.jsonString) ?? "null")"
+        case .cycle(let id): "cycleId: \(id.map(LinearQuery.jsonString) ?? "null")"
+        case .project(let id): "projectId: \(id.map(LinearQuery.jsonString) ?? "null")"
+        case .estimate(nil): "estimate: null"
+        case .estimate(let value?):
+            if let points = Int(exactly: value), (0...64).contains(points) {
+                "estimate: \(points)"
+            } else {
+                throw LinearError.failed("Invalid estimate.")
+            }
+        case .addLabel(let id): "addedLabelIds: [\(LinearQuery.jsonString(id))]"
+        case .removeLabel(let id): "removedLabelIds: [\(LinearQuery.jsonString(id))]"
+        case .dueDate(let date): "dueDate: \(date.map(LinearQuery.jsonString) ?? "null")"
         }
         let query = """
             mutation {
@@ -277,10 +384,11 @@ nonisolated extension LinearGraphQLClient {
 
         private var finished = false
 
-        func field(_ name: String, _ fields: String, first: Int = 100) -> String {
+        func field(_ name: String, _ fields: String, first: Int = 100, filter: String? = nil) -> String {
             if finished { return "" }
             let after = cursor.map { ", after: \(LinearQuery.jsonString($0))" } ?? ""
-            return "\(name)(first: \(first)\(after)) { nodes { \(fields) } pageInfo { hasNextPage endCursor } }"
+            let predicate = filter.map { ", filter: { \($0) }" } ?? ""
+            return "\(name)(first: \(first)\(after)\(predicate)) { nodes { \(fields) } pageInfo { hasNextPage endCursor } }"
         }
 
         mutating func append(_ page: Page<Node>?) {
@@ -295,7 +403,11 @@ nonisolated extension LinearGraphQLClient {
         var history = Connection<History>()
         var relations = Connection<Relation>()
         var inverseRelations = Connection<Relation>()
-        var labels = Connection<Name>()
+        var labels = Connection<Label>()
+        var workspaceLabels = Connection<Label>()
+        var teamLabels = Connection<Label>()
+        var cycles = Connection<Cycle>()
+        var projects = Connection<LinearBrowserOption>()
         var attachments = Connection<LinearBrowserLink>()
         var comments = Connection<Comment>()
         var states = Connection<LinearWorkflowState>()
@@ -303,6 +415,8 @@ nonisolated extension LinearGraphQLClient {
 
         var hasMore: Bool {
             labels.cursor != nil || attachments.cursor != nil || comments.cursor != nil
+                || workspaceLabels.cursor != nil || teamLabels.cursor != nil
+                || cycles.cursor != nil || projects.cursor != nil
                 || states.cursor != nil || members.cursor != nil
                 || history.cursor != nil || relations.cursor != nil || inverseRelations.cursor != nil
         }
@@ -312,6 +426,9 @@ nonisolated extension LinearGraphQLClient {
             relations.append(info.relations)
             inverseRelations.append(info.inverseRelations)
             labels.append(info.labels)
+            teamLabels.append(info.team.labels)
+            cycles.append(info.team.cycles)
+            projects.append(info.team.projects)
             attachments.append(info.attachments)
             comments.append(info.comments)
             states.append(info.team.states)

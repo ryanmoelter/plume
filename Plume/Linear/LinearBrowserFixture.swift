@@ -27,14 +27,32 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
     ]
 
     private static let start = Date(timeIntervalSince1970: 1_798_000_000)
+    private static let cycles = [
+        LinearBrowserOption(id: "c24", name: "Cycle 24"),
+        LinearBrowserOption(id: "c25", name: "Cycle 25")
+    ]
+    private static let projects = [
+        LinearBrowserOption(id: "integrations", name: "Integrations", color: "#F2994A", icon: "Cpu"),
+        LinearBrowserOption(id: "desktop", name: "Desktop", color: "#4765D6", icon: "Monitor")
+    ]
+    private static let labels = [
+        LinearBrowserOption(id: "bug", name: "Bug", color: "#E34850"),
+        LinearBrowserOption(id: "mac", name: "macOS", color: "#4765D6", group: "Platform"),
+        LinearBrowserOption(id: "design", name: "Design", color: "#42A280")
+    ]
+    private let estimates: [LinearBrowserEstimate]
 
     private struct Issue {
         let number: Int
         let title: String
-        let inCycle: Bool
         var priority: Int
         var state: LinearWorkflowState
         var assignee: LinearUser?
+        var cycle: LinearBrowserOption? = cycles[0]
+        var project: LinearBrowserOption? = projects[0]
+        var estimate: Double? = 3
+        var dueDate: String? = "2026-12-30"
+        var labelIDs: [String] = []
         var updatedAt = start
         var comments: [LinearBrowserComment] = []
         var history: [LinearBrowserActivity] = []
@@ -44,15 +62,15 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
             let issue = LinearIssue(
                 identifier: key, title: title, url: "https://linear.app/studio/issue/\(key)",
                 stateName: state.name, stateType: state.type, stateColor: state.color, statePosition: state.position,
-                assigneeName: assignee?.name, teamKey: "APP", dueDate: inCycle ? "2026-12-30" : nil
+                assigneeName: assignee?.name, teamKey: "APP", dueDate: dueDate
             )
             let snapshot = LinearIssueSnapshot(
                 id: key, updatedAt: updatedAt, archivedAt: nil, isTrashed: false,
                 state: state, assignee: assignee, teamID: "app", issue: issue
             )
             return LinearBrowserIssue(
-                snapshot: snapshot, priority: priority, estimate: inCycle ? 3 : nil,
-                cycle: inCycle ? "Cycle 24" : nil, project: inCycle ? "Integrations" : nil
+                snapshot: snapshot, priority: priority, estimate: estimate,
+                cycleOption: cycle, inCurrentCycle: cycle?.id == "c24", projectOption: project, labelIDs: labelIDs
             )
         }
     }
@@ -72,20 +90,25 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         self.delay = delay
         self.remoteComment = remoteComment
         readOnly = scenario == "read-only"
+        estimates = LinearBrowserEstimate.choices(
+            type: scenario == "no-estimates" ? "notUsed" : scenario == "fibonacci" ? "fibonacci" : "tShirt",
+            extended: scenario != "fibonacci", allowZero: scenario != "fibonacci"
+        )
         let issues = [
-            Issue(number: 123, title: "Restore the last window size on launch", inCycle: true, priority: 2,
-                  state: Self.states[1], assignee: Self.users[0], comments: [
+            Issue(number: 123, title: "Restore the last window size on launch", priority: 2,
+                  state: Self.states[1], assignee: Self.users[0], labelIDs: ["bug", "mac"], comments: [
                     LinearBrowserComment(id: "initial", author: Self.users[1].name,
-                                         body: "This also happens after disconnecting a display.", createdAt: Self.start)
+                                         body: "This also happens after disconnecting a display. See https://example.com/video",
+                                         createdAt: Self.start)
                   ]),
-            Issue(number: 122, title: "Support keyboard navigation in search", inCycle: true, priority: 3,
+            Issue(number: 122, title: "Support keyboard navigation in search", priority: 3,
                   state: Self.states[0], assignee: Self.users[1]),
-            Issue(number: 121, title: "Refresh the onboarding screenshots", inCycle: true, priority: 0,
+            Issue(number: 121, title: "Refresh the onboarding screenshots", priority: 0,
                   state: Self.states[0], assignee: nil),
-            Issue(number: 120, title: "Fix duplicate notifications", inCycle: true, priority: 1,
+            Issue(number: 120, title: "Fix duplicate notifications", priority: 1,
                   state: Self.states[2], assignee: Self.users[0]),
-            Issue(number: 119, title: "Add a compact sidebar layout", inCycle: false, priority: 4,
-                  state: Self.states[0], assignee: Self.users[0])
+            Issue(number: 119, title: "Add a compact sidebar layout", priority: 4,
+                  state: Self.states[0], assignee: Self.users[0], cycle: nil, project: nil, estimate: nil, dueDate: nil)
         ]
         records = scenario == "empty" ? [:] : Dictionary(uniqueKeysWithValues: issues.map { ($0.row.id, $0) })
     }
@@ -108,7 +131,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         try await check("list")
         return records.values.filter {
             switch filter {
-            case .currentCycle: $0.inCycle
+            case .currentCycle: $0.row.inCurrentCycle
             case .assignedToMe: $0.assignee == Self.users[0]
             }
         }.sorted { ($0.updatedAt, $0.number) > ($1.updatedAt, $1.number) }.map(\.row)
@@ -144,13 +167,13 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
 
                 - Restore the last window frame.
                 - Keep the title bar on a connected display.
+
+                See the [window layout guide](https://example.com/layout).
                 """ : nil,
-            labels: rich ? ["Bug", "macOS"] : [],
+            availableLabels: Self.labels, estimates: estimates, cycles: Self.cycles, projects: Self.projects,
             links: rich ? [LinearBrowserLink(title: "Design notes", url: "https://example.com/design")] : [],
             comments: issue.comments, states: Self.states, users: Self.users,
-            activity: activity + issue.history, related: related.compactMap { records[$0]?.row },
-            projectIcon: issue.inCycle ? "Cpu" : nil, projectColor: issue.inCycle ? "#F2994A" : nil,
-            labelColors: rich ? ["Bug": "#E34850", "macOS": "#4765D6"] : [:]
+            activity: activity + issue.history, related: related.compactMap { records[$0]?.row }
         )
     }
 
@@ -172,6 +195,41 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
             guard id == nil || user != nil else { throw LinearError.failed("Invalid assignee.") }
             action = user.map { "assigned this to \($0.name)" } ?? "removed the assignee"
             issue.assignee = user
+        case .estimate(let value):
+            let choice = estimates.first { $0.value == value }
+            guard !estimates.isEmpty, value == nil || choice != nil else { throw LinearError.failed("Invalid estimate.") }
+            action = choice.map { "set estimate to \($0.name)" } ?? "removed the estimate"
+            issue.estimate = value
+        case .cycle(let id):
+            let cycle = Self.cycles.first { $0.id == id }
+            guard id == nil || cycle != nil else { throw LinearError.failed("Invalid cycle.") }
+            action = cycle.map { "moved to \($0.name)" } ?? "removed the cycle"
+            issue.cycle = cycle
+        case .project(let id):
+            let project = Self.projects.first { $0.id == id }
+            guard id == nil || project != nil else { throw LinearError.failed("Invalid project.") }
+            action = project.map { "moved to \($0.name)" } ?? "removed the project"
+            issue.project = project
+        case .addLabel(let id), .removeLabel(let id):
+            guard let label = Self.labels.first(where: { $0.id == id }) else { throw LinearError.failed("Invalid label.") }
+            if case .addLabel = change {
+                guard !issue.labelIDs.contains(id) else { return issue.row }
+                issue.labelIDs.append(id)
+                action = "added \(label.name)"
+            } else {
+                guard issue.labelIDs.contains(id) else { return issue.row }
+                issue.labelIDs.removeAll { $0 == id }
+                action = "removed \(label.name)"
+            }
+        case .dueDate(let date):
+            if let date {
+                let format = Date.ISO8601FormatStyle().year().month().day()
+                guard let day = try? format.parse(date), format.format(day) == date else {
+                    throw LinearError.failed("Invalid due date.")
+                }
+            }
+            action = date.map { "set due date to \($0)" } ?? "removed the due date"
+            issue.dueDate = date
         }
         issue.updatedAt = Self.start.addingTimeInterval(Double(nextID))
         issue.history.append(LinearBrowserActivity(

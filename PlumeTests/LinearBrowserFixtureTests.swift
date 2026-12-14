@@ -44,10 +44,71 @@ struct LinearBrowserFixtureTests {
         #expect(second.comments.last?.body == "Reopened")
     }
 
+    @Test func teamEstimateScalesRespectZeroAndExtensions() async throws {
+        let standard = try await LinearBrowserFixture(scenario: "standard").detail(issueID: "APP-123")
+        #expect(standard.estimates.map(\.name) == ["0", "XS", "S", "M", "L", "XL", "XXL", "XXXL"])
+        #expect(standard.estimates.map(\.value) == [0, 1, 2, 3, 5, 8, 13, 21])
+        #expect(standard.estimateName == "M")
+        let fibonacci = LinearBrowserFixture(scenario: "fibonacci")
+        let numeric = try await fibonacci.detail(issueID: "APP-123")
+        #expect(numeric.estimates.map(\.name) == ["1", "2", "3", "5", "8"])
+        #expect(numeric.estimateName == "3")
+        for value in [0.0, 13.0] {
+            await #expect(throws: LinearError.self) { try await fibonacci.update(issueID: "APP-123", change: .estimate(value)) }
+        }
+        let disabled = LinearBrowserFixture(scenario: "no-estimates")
+        let detail = try await disabled.detail(issueID: "APP-123")
+        #expect(detail.estimates.isEmpty)
+        await #expect(throws: LinearError.self) { try await disabled.update(issueID: "APP-123", change: .estimate(2)) }
+        let linear = LinearBrowserEstimate.choices(type: "linear", extended: true, allowZero: false)
+        #expect(linear.map(\.value) == [1, 2, 3, 4, 5, 6, 7])
+    }
+
+    @Test func editsAndClearsKeepPropertiesIndependent() async throws {
+        let fixture = LinearBrowserFixture(scenario: "standard")
+        let id = "APP-123"
+        var detail = try await fixture.detail(issueID: id)
+        detail.row = try await fixture.update(issueID: id, change: .estimate(0))
+        #expect(detail.estimateName == "0")
+        detail.row = try await fixture.update(issueID: id, change: .project("desktop"))
+        #expect(detail.projectIcon == "Monitor")
+        #expect(detail.projectColor == "#4765D6")
+        detail.row = try await fixture.update(issueID: id, change: .cycle("c25"))
+        #expect(!detail.row.inCurrentCycle)
+        #expect(detail.row.cycle == "Cycle 25")
+        let current = try await fixture.issues(filter: .currentCycle)
+        #expect(!current.contains { $0.id == id })
+        detail.row = try await fixture.update(issueID: id, change: .addLabel("design"))
+        detail.row = try await fixture.update(issueID: id, change: .removeLabel("bug"))
+        #expect(detail.selectedLabels.map(\.id) == ["mac", "design"])
+        detail.row = try await fixture.update(issueID: id, change: .dueDate("2028-02-29"))
+        let reloaded = try await fixture.detail(issueID: id)
+        #expect(reloaded.row == detail.row)
+        #expect(reloaded.row.issue.dueDate == "2028-02-29")
+        #expect(reloaded.activity.suffix(6).map(\.action) == [
+            "set estimate to 0", "moved to Desktop", "moved to Cycle 25",
+            "added Design", "removed Bug", "set due date to 2028-02-29"
+        ])
+        for change in [LinearBrowserChange.estimate(nil), .cycle(nil), .project(nil), .dueDate(nil)] {
+            _ = try await fixture.update(issueID: id, change: change)
+        }
+        let cleared = try await fixture.detail(issueID: id)
+        #expect(cleared.estimateName == nil)
+        #expect(cleared.row.cycleID == nil)
+        #expect(cleared.projectIcon == nil)
+        #expect(cleared.row.projectID == nil)
+        #expect(cleared.row.issue.dueDate == nil)
+        #expect(cleared.row.labelIDs == ["mac", "design"])
+    }
+
     @Test func invalidChangesLeaveTheIssueIntact() async throws {
         let fixture = LinearBrowserFixture(scenario: "standard")
         let first = try await fixture.detail(issueID: "APP-123")
-        for change in [LinearBrowserChange.state("missing"), .assignee("missing"), .priority(5)] {
+        let invalid: [LinearBrowserChange] = [
+            .state("missing"), .assignee("missing"), .priority(5), .project("missing"), .cycle("missing"),
+            .estimate(4), .addLabel("missing"), .removeLabel("missing"), .dueDate("2027-02-29")
+        ]
+        for change in invalid {
             await #expect(throws: LinearError.self) { try await fixture.update(issueID: "APP-123", change: change) }
         }
         await #expect(throws: LinearError.self) { try await fixture.detail(issueID: "missing") }

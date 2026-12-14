@@ -66,11 +66,15 @@ Linear limits `searchIssues` to 30 requests per minute, apart from the general b
 
 Issues reads the selected workspace directly. Current Cycle asks for issues whose cycle is active across the workspace’s teams. Assigned to Me asks for the API key owner’s issues, including completed work outside the cache’s retention window. Both lists exclude archived and trashed issues. Plume requests 100 issues per page, newest update first, and deduplicates by issue ID.
 
-An issue tab loads the full description, labels, attachments, comments, change history, and the owning team’s workflow states and members. The activity timeline combines issue creation, changes and comments by date. Plume reads both directions of issue relations and deduplicates related issues by ID. Each connection has its own cursor. Further requests skip connections that have returned their final page.
+An issue tab loads the full description, labels, attachments, comments, change history, and the owning team’s workflow states, members, projects, and current and future cycles. The activity timeline combines issue creation, changes and comments by date. Plume reads both directions of issue relations and deduplicates related issues by ID. Each connection has its own cursor. Further requests skip connections that have returned their final page.
+
+Plume uses the team’s [estimate settings](https://linear.app/docs/issue-property#estimates), following the parent if the team inherits them. T-shirt sizes map to Fibonacci points. Zero and the two extended values appear only when the team enables them. Clearing an estimate sends null. A team with estimates disabled offers no estimate choices.
+
+The label menu combines team and workspace labels by ID. It includes child labels with their group names and excludes groups themselves. Plume sends only the ID to add or remove, so a concurrent change to another label survives. Due dates use Linear’s calendar day (`YYYY-MM-DD`) without a time zone. The returned cycle’s `isActive` determines Current Cycle membership, including when Linear assigns a cycle automatically.
 
 Plume sends each change by issue ID to the selected workspace. It merges detail and update responses into the sync cache and shows new comments after Linear accepts them. The cache stores the description summary only. Comments and full descriptions stay in memory.
 
-Read access is enough to browse. To edit a status, priority or assignee, or post a comment, use a key that permits the operation on that team. An HTTP 403 on a write leaves sync and reads available.
+Read access is enough to browse. To edit properties or post a comment, use a key that permits the operation on that team. An HTTP 403 on a write leaves sync and reads available.
 
 ### Offline scenarios
 
@@ -83,6 +87,7 @@ open -g -n --env PLUME_LABS_ISSUES=1 --env PLUME_ISSUES_FIXTURE=standard /path/t
 The fixture replaces the browser’s client only. Other Linear features still use their configured accounts. The sample workspace starts fresh at launch. Changes persist across reads within that run.
 
 - `standard` includes APP-123 with a timeline, related issues, a project, comments, labels and a link, an unassigned issue, another team member’s issue, a completed issue, and assigned work outside the cycle.
+- `standard` uses extended T-shirt sizes and allows zero. `fibonacci` uses five numeric values. `no-estimates` disables estimates. APP-123 starts in Cycle 24. Move it to Cycle 25 to see it leave Current Cycle.
 - `empty` returns no issues. `error` fails the list request. `read-only` rejects writes.
 - `PLUME_ISSUES_FAIL=list|detail|update|comment` fails one operation. `PLUME_ISSUES_DELAY_MS=500` delays each operation.
 - `PLUME_ISSUES_REMOTE_COMMENT="Please review"` adds another member’s comment after the first detail read. Refresh to see it.

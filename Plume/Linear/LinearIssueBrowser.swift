@@ -9,14 +9,60 @@ nonisolated enum LinearBrowserChange: Equatable, Sendable {
     case state(String)
     case priority(Int)
     case assignee(String?)
+    case estimate(Double?)
+    case cycle(String?)
+    case project(String?)
+    case addLabel(String)
+    case removeLabel(String)
+    case dueDate(String?)
+}
+
+nonisolated struct LinearBrowserOption: Identifiable, Equatable, Sendable, Decodable {
+    let id: String
+    let name: String
+    var color: String?
+    var icon: String?
+    var group: String?
+}
+
+nonisolated struct LinearBrowserEstimate: Equatable, Sendable {
+    let value: Double
+    let name: String
+
+    static func choices(type: String, extended: Bool, allowZero: Bool) -> [Self] {
+        let values: [Int]
+        switch type {
+        case "tShirt", "fibonacci": values = [1, 2, 3, 5, 8, 13, 21]
+        case "linear": values = [1, 2, 3, 4, 5, 6, 7]
+        case "exponential": values = [1, 2, 4, 8, 16, 32, 64]
+        default: return []
+        }
+        let sizes = ["XS", "S", "M", "L", "XL", "XXL", "XXXL"]
+        var choices = allowZero ? [Self(value: 0, name: "0")] : []
+        for (index, value) in values.prefix(extended ? 7 : 5).enumerated() {
+            choices.append(Self(value: Double(value), name: type == "tShirt" ? sizes[index] : String(value)))
+        }
+        return choices
+    }
+
+    static func name(_ value: Double, in choices: [Self]) -> String {
+        choices.first { $0.value == value }?.name ?? value.formatted()
+    }
 }
 
 nonisolated struct LinearBrowserIssue: Identifiable, Equatable, Sendable {
     let snapshot: LinearIssueSnapshot
     let priority: Int
     let estimate: Double?
-    let cycle: String?
-    let project: String?
+    let cycleOption: LinearBrowserOption?
+    let inCurrentCycle: Bool
+    let projectOption: LinearBrowserOption?
+    let labelIDs: [String]
+
+    var cycle: String? { cycleOption?.name }
+    var cycleID: String? { cycleOption?.id }
+    var project: String? { projectOption?.name }
+    var projectID: String? { projectOption?.id }
 
     var id: String { snapshot.id }
     var issue: LinearIssue { snapshot.issue }
@@ -28,16 +74,22 @@ nonisolated struct LinearBrowserIssue: Identifiable, Equatable, Sendable {
 nonisolated struct LinearBrowserDetail: Equatable, Sendable {
     var row: LinearBrowserIssue
     let description: String?
-    let labels: [String]
+    let availableLabels: [LinearBrowserOption]
+    let estimates: [LinearBrowserEstimate]
+    let cycles: [LinearBrowserOption]
+    let projects: [LinearBrowserOption]
     let links: [LinearBrowserLink]
     var comments: [LinearBrowserComment]
     let states: [LinearWorkflowState]
     let users: [LinearUser]
     let activity: [LinearBrowserActivity]
     let related: [LinearBrowserIssue]
-    let projectIcon: String?
-    let projectColor: String?
-    let labelColors: [String: String]
+    var projectIcon: String? { row.projectOption?.icon }
+    var projectColor: String? { row.projectOption?.color }
+    var estimateName: String? { row.estimate.map { LinearBrowserEstimate.name($0, in: estimates) } }
+    var selectedLabels: [LinearBrowserOption] {
+        row.labelIDs.compactMap { id in availableLabels.first { $0.id == id } }
+    }
 }
 
 nonisolated struct LinearBrowserActivity: Identifiable, Equatable, Sendable {
