@@ -1,28 +1,56 @@
 import Foundation
 import Observation
 
+enum IssueSort: String, CaseIterable {
+    case updated = "Recently Updated"
+    case priority = "Priority"
+    case status = "Status"
+    case identifier = "Identifier"
+
+    private static let workflow: [LinearStateType] = [.triage, .backlog, .unstarted, .started, .completed, .canceled, .duplicate]
+
+    func precedes(_ a: LinearBrowserIssue, _ b: LinearBrowserIssue) -> Bool {
+        switch self {
+        case .priority where a.priority != b.priority:
+            return (a.priority == 0 ? 0 : 5 - a.priority) < (b.priority == 0 ? 0 : 5 - b.priority)
+        case .status:
+            let lhs = Self.workflow.firstIndex(of: a.issue.stateType) ?? Self.workflow.count
+            let rhs = Self.workflow.firstIndex(of: b.issue.stateType) ?? Self.workflow.count
+            if lhs != rhs { return lhs < rhs }
+            if a.issue.stateName != b.issue.stateName { return a.issue.stateName < b.issue.stateName }
+        case .updated where a.updatedAt != b.updatedAt:
+            return a.updatedAt < b.updatedAt
+        default: break
+        }
+        return a.issue.identifier.localizedStandardCompare(b.issue.identifier) == .orderedAscending
+    }
+}
+
 @MainActor
 @Observable
 final class IssuesState {
     private let store: LinearStore
     private(set) var account: LinearAccount?
     private(set) var filter = LinearBrowserFilter.currentCycle
-    private(set) var rows: [LinearBrowserIssue] = []
-    private(set) var selectedID: String?
-    private(set) var detail: LinearBrowserDetail?
     private(set) var listError: String?
-    private(set) var detailError: String?
-    private(set) var saveError: String?
     private(set) var loading = false
-    private(set) var saving = false
-    var showDetail = false
+    var sort = IssueSort.updated {
+        didSet { descending = sort == .updated || sort == .priority }
+    }
+    var descending = true
 
-    private struct DraftKey: Hashable {
+    private struct ListKey: Hashable {
         let account: LinearAccount
-        let issue: String
+        let filter: LinearBrowserFilter
     }
 
-    private var drafts: [DraftKey: String] = [:]
+    private struct DetailKey: Hashable {
+        let account: LinearAccount
+        let id: String
+    }
+
+    private var lists: [ListKey: [LinearBrowserIssue]] = [:]
+    private var details: [DetailKey: IssueDetailState] = [:]
     @ObservationIgnored private(set) var request: Task<Void, Never>?
 
     init(store: LinearStore = .shared) {
@@ -30,180 +58,212 @@ final class IssuesState {
     }
 
     var accounts: [LinearAccount] { store.browserAccounts }
-    var isFixture: Bool { store.isBrowserFixture }
+
+    var rows: [LinearBrowserIssue] {
+        guard let account, let rows = lists[ListKey(account: account, filter: filter)] else { return [] }
+        let sort = sort
+        let descending = descending
+        return rows.sorted { descending ? sort.precedes($1, $0) : sort.precedes($0, $1) }
+    }
+
     var listValue: String {
+        guard let account else { return "no accounts" }
         if loading { return "loading" }
         if listError != nil { return "failed" }
-        return "\(filter.title) · \(rows.count)"
-    }
-
-    private var key: DraftKey? {
-        guard let account, accounts.contains(account), let selectedID else { return nil }
-        return DraftKey(account: account, issue: selectedID)
-    }
-
-    var draft: String {
-        get { key.flatMap { drafts[$0] } ?? "" }
-        set {
-            guard let key else { return }
-            drafts[key] = newValue.isEmpty ? nil : newValue
-        }
+        return "\(filter.title) · \(lists[ListKey(account: account, filter: filter)]?.count ?? 0)"
     }
 
     func discardDisconnectedAccounts(_ accounts: [LinearAccount]) {
-        drafts = drafts.filter { key, _ in accounts.contains(key.account) }
+        lists = lists.filter { accounts.contains($0.key.account) }
+        for (key, session) in details where !accounts.contains(key.account) {
+            session.disconnect()
+            details[key] = nil
+        }
         if let account, !accounts.contains(account) {
+            request?.cancel()
             self.account = nil
-            reset()
+            loading = false
+            listError = nil
+        }
+    }
+
+    func keepOpen(_ targets: [IssueTabTarget]) {
+        details = details.filter { key, _ in
+            targets.contains { $0.orgID == key.account.id && $0.issueID == key.id }
         }
     }
 
     func configure(_ accounts: [LinearAccount]) {
         discardDisconnectedAccounts(accounts)
         if account == nil { account = accounts.first }
-        if !saving && !loading { reload() }
+        if !loading { reload() }
     }
 
     func choose(_ account: LinearAccount) {
-        guard !saving, accounts.contains(account), self.account != account else { return }
+        guard accounts.contains(account), self.account != account else { return }
         self.account = account
-        reset()
+        reload()
     }
 
     func choose(_ filter: LinearBrowserFilter) {
-        guard !saving, self.filter != filter else { return }
+        guard self.filter != filter else { return }
         self.filter = filter
-        reset()
-    }
-
-    private func reset() {
-        request?.cancel()
-        loading = false
-        saving = false
-        rows = []
-        selectedID = nil
-        showDetail = false
-        detail = nil
-        listError = nil
-        detailError = nil
-        saveError = nil
         reload()
     }
 
     func reload() {
-        guard let account, !saving else { return }
+        guard let account else { return }
+        let key = ListKey(account: account, filter: filter)
         request?.cancel()
         loading = true
         listError = nil
         request = Task {
-            guard !Task.isCancelled, accounts.contains(account) else { return }
             do {
-                let results = try await store.browserIssues(orgID: account.id, filter: filter)
-                guard !Task.isCancelled else { return }
-                rows = results
-                loading = false
-                selectedID = results.first { $0.id == selectedID }?.id ?? results.first?.id
-                if selectedID == nil { showDetail = false }
-                await fetchDetail()
+                let results = try await store.browserIssues(orgID: account.id, filter: key.filter)
+                guard !Task.isCancelled, accounts.contains(account) else { return }
+                lists[key] = results
+                for row in results {
+                    details[DetailKey(account: account, id: row.id)]?.accept(row)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                loading = false
                 listError = error.localizedDescription
-                if selectedID != nil && detail == nil { await fetchDetail() }
             }
+            loading = false
         }
     }
 
-    func select(_ id: String) {
-        guard !saving, rows.contains(where: { $0.id == id }) else { return }
-        showDetail = true
-        guard selectedID != id else { return }
-        selectedID = id
-        retryDetail()
+    func session(for account: LinearAccount, issueID: String) -> IssueDetailState? {
+        details[DetailKey(account: account, id: issueID)]
     }
 
-    func retryDetail() {
+    @discardableResult
+    func open(_ account: LinearAccount, issueID: String) -> IssueDetailState {
+        let key = DetailKey(account: account, id: issueID)
+        if let existing = details[key] {
+            existing.reload()
+            return existing
+        }
+        let session = IssueDetailState(store: store, account: account, issueID: issueID) { [weak self] row in
+            self?.reconcile(row, in: account)
+        }
+        details[key] = session
+        session.reload()
+        return session
+    }
+
+    private func reconcile(_ row: LinearBrowserIssue, in account: LinearAccount) {
+        for (key, rows) in lists where key.account == account {
+            let index = rows.firstIndex { $0.id == row.id }
+            if let index, rows[index].updatedAt > row.updatedAt { continue }
+            // Older accounts lack a viewer ID. Their server-filtered rows identify the viewer.
+            let viewerID = account.viewerID ?? rows.first?.assigneeID
+            if key.filter == .assignedToMe, row.assigneeID == nil || row.assigneeID != viewerID {
+                if let index { lists[key]?.remove(at: index) }
+            } else if let index {
+                if rows[index] != row { lists[key]?[index] = row }
+            } else if key.filter == .assignedToMe {
+                lists[key]?.append(row)
+            }
+        }
+        // An in-flight list may have captured membership before a reassignment.
+        if loading, self.account == account { reload() }
+    }
+}
+
+@MainActor
+@Observable
+final class IssueDetailState {
+    private let store: LinearStore
+    let account: LinearAccount
+    private let issueID: String
+    private let reconcile: (LinearBrowserIssue) -> Void
+    private(set) var detail: LinearBrowserDetail?
+    private(set) var detailError: String?
+    private(set) var saveError: String?
+    private(set) var loading = false
+    private(set) var saving = false
+    var draft = ""
+    @ObservationIgnored private(set) var request: Task<Void, Never>?
+
+    init(store: LinearStore, account: LinearAccount, issueID: String, reconcile: @escaping (LinearBrowserIssue) -> Void) {
+        self.store = store
+        self.account = account
+        self.issueID = issueID
+        self.reconcile = reconcile
+    }
+
+    var isFixture: Bool { store.isBrowserFixture }
+    private var connected: Bool { store.browserAccounts.contains(account) }
+
+    func disconnect() {
         request?.cancel()
-        loading = false
         detail = nil
-        detailError = nil
-        saveError = nil
-        request = Task { await fetchDetail() }
+        draft = ""
     }
 
-    private func fetchDetail() async {
-        guard !Task.isCancelled else { return }
-        detail = nil
+    func accept(_ row: LinearBrowserIssue) {
+        if let current = detail?.row, row.updatedAt > current.updatedAt { detail?.row = row }
+    }
+
+    func reload() {
+        guard !saving, !loading, connected else { return }
+        request?.cancel()
+        loading = detail == nil
         detailError = nil
-        saveError = nil
+        request = Task { await fetch() }
+    }
+
+    private func fetch() async {
+        defer { loading = false }
         do {
-            while let key {
-                let result = try await store.browserDetail(orgID: key.account.id, issueID: key.issue)
-                guard !Task.isCancelled, self.key == key else { return }
-                if reconcile(result.row) {
-                    detail = result
-                    return
-                }
-            }
+            let result = try await store.browserDetail(orgID: account.id, issueID: issueID)
+            guard !Task.isCancelled, connected else { return }
+            if let current = detail?.row, current.updatedAt > result.row.updatedAt { return }
+            detailError = nil
+            detail = result
+            reconcile(result.row)
         } catch {
-            if !Task.isCancelled { detailError = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            detailError = error.localizedDescription
         }
-    }
-
-    /// Returns false when a reassignment moved the selected issue out of the list.
-    private func reconcile(_ row: LinearBrowserIssue) -> Bool {
-        guard let index = rows.firstIndex(where: { $0.id == selectedID }) else {
-            selectedID = nil
-            showDetail = false
-            return false
-        }
-        // For legacy accounts, the server-filtered list identifies the viewer.
-        let viewerID = account?.viewerID ?? rows[index].assigneeID
-        if filter == .assignedToMe, row.assigneeID == nil || row.assigneeID != viewerID {
-            rows.remove(at: index)
-            selectedID = rows.first?.id
-            if selectedID == nil { showDetail = false }
-            return false
-        }
-        rows[index] = row
-        return true
     }
 
     func update(_ change: LinearBrowserChange) {
-        save { key in
-            let row = try await self.store.browserUpdate(orgID: key.account.id, issueID: key.issue, change: change)
-            guard !Task.isCancelled, self.key == key else { return }
-            if self.reconcile(row) {
-                self.detail?.row = row
-            } else {
-                await self.fetchDetail()
-            }
+        save {
+            let row = try await self.store.browserUpdate(orgID: self.account.id, issueID: self.issueID, change: change)
+            guard !Task.isCancelled, self.connected else { return }
+            self.detail?.row = row
+            self.reconcile(row)
         }
     }
 
     func post() {
         let body = draft
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        save { key in
-            let comment = try await self.store.browserComment(orgID: key.account.id, issueID: key.issue, body: body)
-            guard !Task.isCancelled else { return }
+        save {
+            let comment = try await self.store.browserComment(orgID: self.account.id, issueID: self.issueID, body: body)
+            guard !Task.isCancelled, self.connected else { return }
             self.detail?.comments.append(comment)
-            if self.drafts[key] == body { self.drafts[key] = nil }
+            if self.draft == body { self.draft = "" }
         }
     }
 
-    private func save(_ action: @escaping (DraftKey) async throws -> Void) {
-        guard let key, detail != nil, !saving, !loading else { return }
+    private func save(_ action: @escaping () async throws -> Void) {
+        guard detail != nil, !saving, connected else { return }
+        request?.cancel()
         saving = true
         saveError = nil
         request = Task {
-            guard !Task.isCancelled, self.key == key else { return }
+            guard !Task.isCancelled, connected else { return }
             do {
-                try await action(key)
+                try await action()
             } catch {
                 if !Task.isCancelled { saveError = error.localizedDescription }
             }
-            if !Task.isCancelled { saving = false }
+            guard !Task.isCancelled else { return }
+            saving = false
+            if saveError == nil { await fetch() }
         }
     }
 }

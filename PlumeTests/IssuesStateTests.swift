@@ -14,72 +14,88 @@ struct IssuesStateTests {
         return state
     }
 
-    @Test func keepsDraftsByIssueAcrossNavigationAndRefresh() async {
+    private func open(_ state: IssuesState, _ id: String = "APP-123") async throws -> IssueDetailState {
+        let account = try #require(state.account)
+        let session = state.open(account, issueID: id)
+        await session.request?.value
+        return session
+    }
+
+    @Test func navigationKeepsVisibleContentAndDraftsUntilLastTabCloses() async throws {
         let state = await makeState()
-        #expect(state.detail?.row.id == "APP-123")
-        state.draft = "Keep this"
-        state.select("APP-122")
-        await state.request?.value
-        #expect(state.draft.isEmpty)
-        state.draft = "Different comment"
-        state.select("APP-123")
-        await state.request?.value
-        state.configure(state.accounts)
-        await state.request?.value
-        #expect(state.draft == "Keep this")
+        let account = try #require(state.account)
+        let first = try await open(state)
+        let before = try #require(first.detail)
+        first.draft = "Keep this"
+        let other = try await open(state, "APP-122")
+        #expect(other.draft.isEmpty)
+        other.draft = "Different comment"
+        let reopened = state.open(account, issueID: "APP-123")
+        #expect(reopened === first)
+        #expect(reopened.detail == before)
+        #expect(reopened.draft == "Keep this")
+        await reopened.request?.value
+        #expect(other.draft == "Different comment")
+        state.keepOpen([IssueTabTarget(orgID: account.id, issueID: "APP-123", identifier: "APP-123")])
+        #expect(state.session(for: account, issueID: "APP-123") === first)
+        #expect(state.session(for: account, issueID: "APP-122") == nil)
         state.discardDisconnectedAccounts([])
         #expect(state.account == nil)
         #expect(state.rows.isEmpty)
-        #expect(state.detail == nil)
-        state.configure(state.accounts)
-        await state.request?.value
-        #expect(state.draft.isEmpty)
+        #expect(first.detail == nil)
+        #expect(first.draft.isEmpty)
     }
 
-    @Test func replacingViewerWithSameNameClearsDraftAndCancelsPendingPost() async {
+    @Test func replacingViewerWithSameNameClearsDraftAndCancelsPendingPost() async throws {
         let store = LinearStore(cacheDirectory: nil)
         let original = LinearBrowserFixture(scenario: "standard")
         store.browserFixture = original
         let state = IssuesState(store: store)
         state.configure(state.accounts)
         await state.request?.value
-        state.draft = "Private draft"
-        state.post()
-        let pending = state.request
+        let first = try await open(state)
+        first.draft = "Private draft"
+        first.post()
+        let pending = first.request
 
         store.browserFixture = LinearBrowserFixture(scenario: "standard", viewerID: "another-alex")
-        #expect(state.draft.isEmpty)
         state.configure(state.accounts)
-        #expect(state.detail == nil)
+        #expect(first.draft.isEmpty)
+        #expect(first.detail == nil)
         #expect(state.rows.isEmpty)
         await pending?.value
         await state.request?.value
-        #expect(state.detail?.row.id == "APP-123")
-        #expect(state.detail?.comments.count == 1)
-        #expect(state.draft.isEmpty)
-        #expect(!state.saving)
+        let second = try await open(state)
+        #expect(second.detail?.row.id == "APP-123")
+        #expect(second.detail?.comments.count == 1)
+        #expect(second.draft.isEmpty)
+        #expect(!second.saving)
 
         store.browserFixture = original
         state.configure(state.accounts)
         await state.request?.value
-        #expect(state.draft.isEmpty)
-        #expect(state.detail?.comments.count == 1)
+        let restored = try await open(state)
+        #expect(restored.draft.isEmpty)
+        #expect(restored.detail?.comments.count == 1)
     }
 
-    @Test func changingFilterSupersedesPendingDetail() async {
+    @Test func filterSwitchSupersedesPendingListAndShowsCachedRowsImmediately() async {
         let state = await makeState()
-        state.select("APP-122")
-        let old = state.request
+        let cycle = state.rows
         state.choose(.assignedToMe)
+        let old = state.request
+        state.choose(.currentCycle)
+        #expect(state.rows == cycle)
         await state.request?.value
         await old?.value
+        #expect(state.rows == cycle)
+        state.choose(.assignedToMe)
+        await state.request?.value
         #expect(state.rows.map(\.id) == ["APP-123", "APP-120", "APP-119"])
-        #expect(state.detail?.row.id == "APP-123")
-        #expect(state.detailError == nil)
     }
 
     @Test(arguments: [true, false])
-    func remoteReassignmentRemovesStaleRowsOnDetailAndUpdate(legacy: Bool) async throws {
+    func remoteReassignmentRemovesRowsButKeepsTabsOpen(legacy: Bool) async throws {
         let store = LinearStore(cacheDirectory: nil)
         let fixture = LinearBrowserFixture(scenario: "standard", viewerID: legacy ? nil : "alex")
         store.browserFixture = fixture
@@ -90,80 +106,105 @@ struct IssuesStateTests {
 
         _ = try await fixture.update(issueID: "APP-120", change: .assignee("maya"))
         _ = try await fixture.update(issueID: "APP-123", change: .assignee(nil))
-        state.select("APP-120")
-        await state.request?.value
+        let tab = try await open(state, "APP-120")
+        _ = try await open(state, "APP-123")
         #expect(state.rows.map(\.id) == ["APP-119"])
-        #expect(state.selectedID == "APP-119")
-        #expect(state.detail?.row.id == "APP-119")
+        #expect(tab.detail?.row.id == "APP-120")
 
+        let last = try await open(state, "APP-119")
         _ = try await fixture.update(issueID: "APP-119", change: .assignee("sam"))
-        state.update(.priority(1))
-        await state.request?.value
+        last.update(.priority(1))
+        await last.request?.value
         #expect(state.rows.isEmpty)
-        #expect(state.selectedID == nil)
-        #expect(state.detail == nil)
-        #expect(!state.showDetail)
+        #expect(last.detail?.row.assigneeID == "sam")
     }
 
-    @Test func editsReachBothPanesAndReassignmentRemovesMyIssue() async {
+    @Test func editsReachBothCachedListsAndSurvivePendingRefresh() async throws {
         let state = await makeState()
-        state.update(.priority(1))
-        await state.request?.value
-        state.update(.state("done"))
-        await state.request?.value
-        #expect(state.detail?.row.priority == 1)
-        #expect(state.detail?.row.issue.stateType == .completed)
-        #expect(state.rows.first == state.detail?.row)
+        let session = try await open(state)
         state.choose(.assignedToMe)
         await state.request?.value
-        state.update(.assignee("maya"))
-        await state.request?.value
+        session.reload()
+        let refresh = session.request
+        session.update(.priority(1))
+        await session.request?.value
+        await refresh?.value
+        session.update(.state("done"))
+        await session.request?.value
+        #expect(session.detail?.row.priority == 1)
+        #expect(session.detail?.row.issue.stateType == .completed)
+        #expect(state.rows.first == session.detail?.row)
+        session.update(.assignee("maya"))
+        await session.request?.value
         #expect(state.rows.map(\.id) == ["APP-120", "APP-119"])
-        #expect(state.detail?.row.id == "APP-120")
+        state.choose(.currentCycle)
+        #expect(state.rows.first == session.detail?.row)
+        await state.request?.value
+        #expect(state.rows.first == session.detail?.row)
     }
 
-    @Test func postClearsOnlyAfterSuccessAndCannotSubmitTwice() async {
+    @Test func sortUsesWorkflowOrderUrgencyAndReversibleDirection() async throws {
         let state = await makeState()
-        state.draft = "   "
-        state.post()
-        #expect(!state.saving)
-        state.draft = "I can reproduce this."
-        state.post()
-        state.post()
-        await state.request?.value
-        #expect(state.draft.isEmpty)
-        #expect(state.detail?.comments.count == 2)
-        #expect(state.detail?.comments.last?.body == "I can reproduce this.")
-        state.reload()
-        await state.request?.value
-        #expect(state.detail?.comments.count == 2)
+        state.sort = .priority
+        #expect(state.rows.map(\.id) == ["APP-120", "APP-123", "APP-122", "APP-121"])
+        state.descending.toggle()
+        #expect(state.rows.map(\.id) == ["APP-121", "APP-122", "APP-123", "APP-120"])
+        state.sort = .status
+        #expect(state.rows.map(\.id) == ["APP-121", "APP-122", "APP-123", "APP-120"])
+        state.sort = .identifier
+        #expect(state.rows.map(\.id) == ["APP-120", "APP-121", "APP-122", "APP-123"])
+        state.sort = .updated
+        let session = try await open(state, "APP-121")
+        session.update(.priority(1))
+        await session.request?.value
+        #expect(state.rows.first?.id == "APP-121")
     }
 
-    @Test func failedChangesKeepIssueAndDraft() async {
+    @Test func postClearsOnlyAfterSuccessAndCannotSubmitTwice() async throws {
+        let state = await makeState()
+        let session = try await open(state)
+        session.draft = "   "
+        session.post()
+        #expect(!session.saving)
+        session.draft = "I can reproduce this."
+        session.post()
+        session.post()
+        await session.request?.value
+        #expect(session.draft.isEmpty)
+        #expect(session.detail?.comments.count == 2)
+        #expect(session.detail?.comments.last?.body == "I can reproduce this.")
+        session.reload()
+        await session.request?.value
+        #expect(session.detail?.comments.count == 2)
+    }
+
+    @Test func failedChangesKeepIssueAndDraft() async throws {
         let state = await makeState("read-only")
-        let before = state.detail
-        state.update(.priority(4))
-        await state.request?.value
-        #expect(state.saveError != nil)
-        state.draft = "Retry me"
-        state.post()
-        await state.request?.value
-        #expect(state.saveError != nil)
-        #expect(state.draft == "Retry me")
-        #expect(state.detail == before)
-        #expect(!state.saving)
+        let session = try await open(state)
+        let before = session.detail
+        session.update(.priority(4))
+        await session.request?.value
+        #expect(session.saveError != nil)
+        session.draft = "Retry me"
+        session.post()
+        await session.request?.value
+        #expect(session.saveError != nil)
+        #expect(session.draft == "Retry me")
+        #expect(session.detail == before)
+        #expect(!session.saving)
     }
 
-    @Test func distinguishesEmptyListFromFailedListAndFailedDetail() async {
+    @Test func distinguishesEmptyListFromFailedListAndFailedDetail() async throws {
         let empty = await makeState("empty")
         #expect(empty.rows.isEmpty)
         #expect(empty.listError == nil)
         let failed = await makeState("error")
         #expect(failed.listError != nil)
         let missing = await makeState(failure: "detail")
-        #expect(missing.detailError != nil)
+        let session = try await open(missing)
+        #expect(session.detailError != nil)
         #expect(!missing.rows.isEmpty)
-        #expect(missing.detail == nil)
+        #expect(session.detail == nil)
     }
 }
 #endif
