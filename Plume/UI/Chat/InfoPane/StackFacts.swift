@@ -23,8 +23,8 @@ extension InfoPaneFacts {
             var url: URL? { pullRequest?.url.flatMap(URL.init(string:)) }
         }
 
-        /// One drawn row, top to bottom. Every row but the trunk hangs from
-        /// the row its line runs down to.
+        /// One drawn row, top to bottom, hanging from the row its line runs
+        /// down to.
         struct GraphRow: Equatable, Identifiable {
             enum Kind: Equatable {
                 case branch(Row)
@@ -38,7 +38,8 @@ extension InfoPaneFacts {
 
             let kind: Kind
             let lane: Int
-            /// Nil for the trunk.
+            /// Nil for the trunk, and for a fold header with no branch stacked
+            /// on its run.
             let parentID: String?
 
             var id: String {
@@ -129,7 +130,10 @@ extension InfoPaneFacts {
                 case .fold(let rows):
                     graphRows.append(GraphRow(kind: .fold(rows), lane: rows[0].lane, parentID: nil))
                 case .opened(let rows):
-                    let header = GraphRow(kind: .foldHeader(rows), lane: rows[0].lane, parentID: "branch:\(rows[0].name)")
+                    // With nothing stacked on the run, a line down from the header would lead nowhere.
+                    let top = rows[0].name
+                    let hasChild = self.rows.contains { $0.parent == top }
+                    let header = GraphRow(kind: .foldHeader(rows), lane: rows[0].lane, parentID: hasChild ? "branch:\(top)" : nil)
                     headers[rows[0].name] = header.id
                     graphRows.append(header)
                     graphRows += rows.map { GraphRow(kind: .branch($0), lane: $0.lane, parentID: nil) }

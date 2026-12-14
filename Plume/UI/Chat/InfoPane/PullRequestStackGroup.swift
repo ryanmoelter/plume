@@ -336,8 +336,9 @@ private struct StackNode<Glyph: View>: View {
     }
 }
 
-/// One branch of the stack: its pull request's state as its node on its lane,
-/// the name, and markers for what needs doing.
+/// One branch of the stack, on two lines like the other pull request rows:
+/// its pull request's state as its node on its lane, the name and markers
+/// for what needs doing, then the pull request's number under it.
 private struct StackBranchRow: View {
     @Environment(\.chatLinkDirectory) private var linkDirectory
     @Environment(\.openSettings) private var openSettings
@@ -347,23 +348,17 @@ private struct StackBranchRow: View {
     let trunk: String
     let forge: ForgeKind
 
+    @State private var isHoveringMenu = false
+
     var body: some View {
         if let url = row.url {
             let open = { ChatLinkOpener.open(.web(url), directory: linkDirectory) }
             Button(action: open) { content(opens: true) }
-                .buttonStyle(InfoPaneRowButtonStyle())
+                .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: isHoveringMenu))
                 .contextMenu { RowMenuItems(entries: menuEntries(url: url)) }
                 .help(help)
                 .plumeID(AccessibilityID.infoPaneStackRow, label: row.name, value: value, invoke: open)
-                .background { RowMenuItemRegistrations(entries: menuEntries(url: url), label: row.name) }
-                .background {
-                    // The row's invoke opens the pull request, so its context menu needs a target of its own.
-                    Color.clear.plumeID(
-                        AccessibilityID.infoPaneStackRowMenu,
-                        label: row.name,
-                        invoke: { RowMenu.popUp(menuEntries(url: url)) }
-                    )
-                }
+                .overlay(alignment: .bottomTrailing) { actionsMenu(url: url) }
         } else {
             content(opens: false)
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
@@ -375,33 +370,55 @@ private struct StackBranchRow: View {
     }
 
     private func content(opens: Bool) -> some View {
-        HStack(spacing: InfoPaneLayout.columnSpacing) {
+        HStack(alignment: .stackRowFirstLine, spacing: InfoPaneLayout.columnSpacing) {
             StackNode(graphRow: graphRow) { glyph }
-            Text(row.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .fontWeight(row.isCurrent ? .semibold : nil)
-                .emphasis(row.isCurrent ? .primary : .secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(row.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .fontWeight(row.isCurrent ? .semibold : nil)
+                        .emphasis(row.isCurrent ? .primary : .secondary)
+                    if row.needsRestack {
+                        Image(systemName: StackGraphLayout.restackSymbol)
+                            .emphasis(.subtle)
+                            .help(StackGraphLayout.restackRowHelp)
+                    }
+                    if row.isBehindTrunk {
+                        Image(systemName: StackGraphLayout.behindTrunkSymbol)
+                            .emphasis(.subtle)
+                            .help("Behind \(trunk)")
+                    }
+                }
+                .alignmentGuide(.stackRowFirstLine) { $0[VerticalAlignment.center] }
+                Text(row.pullRequest.map { forge.requestNumberLabel($0.number) } ?? "No \(forge.requestNoun)")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .emphasis(row.pullRequest == nil ? .disabled : .subtle)
+            }
             Spacer(minLength: 4)
-            if row.needsRestack {
-                Image(systemName: StackGraphLayout.restackSymbol)
-                    .emphasis(.subtle)
-                    .help(StackGraphLayout.restackRowHelp)
-            }
-            if row.isBehindTrunk {
-                Image(systemName: StackGraphLayout.behindTrunkSymbol)
-                    .emphasis(.subtle)
-                    .help("Behind \(trunk)")
-            }
-            if let pullRequest = row.pullRequest {
-                Text(forge.requestNumberLabel(pullRequest.number))
-                    .emphasis(.subtle)
-                    .fixedSize()
-            }
             LinkOpenIcon()
                 .frame(width: InfoPaneLayout.iconColumnWidth)
                 .opacity(opens ? 1 : 0)
         }
+    }
+
+    private func actionsMenu(url: URL) -> some View {
+        let entries = menuEntries(url: url)
+        return Menu { RowMenuItems(entries: entries) } label: {
+            RowMenuLabel(isHovering: isHoveringMenu)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .foregroundStyle(Emphasis.subtle.textHierarchy)
+        .plumeHover { isHoveringMenu = $0 }
+        .padding(-OverlaidControlWash.inset)
+        .padding(.bottom, InfoPaneLayout.rowVerticalPadding)
+        .help("\(forge.requestNoun.capitalized) Actions")
+        .plumeID(AccessibilityID.infoPaneStackRowMenu, label: row.name, invoke: { RowMenu.popUp(entries) })
+        .background { RowMenuItemRegistrations(entries: entries, label: row.name) }
     }
 
     @ViewBuilder
@@ -451,4 +468,15 @@ private struct StackBranchRow: View {
         words.append("lane=\(graphRow.lane)")
         return words.joined(separator: " ")
     }
+}
+
+private extension VerticalAlignment {
+    /// The middle of a stack row's first line, where its node and open mark sit.
+    enum StackRowFirstLine: AlignmentID {
+        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat {
+            dimensions[VerticalAlignment.center]
+        }
+    }
+
+    static let stackRowFirstLine = VerticalAlignment(StackRowFirstLine.self)
 }

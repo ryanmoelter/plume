@@ -333,8 +333,32 @@ struct StackFactsTests {
             == ["^[h,g]", "h", "g", "f", "^[e,d]", "e", "d", "c", "b", "a", "(main)"])
         let rows = facts.layout(openedBranches: ["g"])
         #expect(rows.first?.id == "fold-header:h")
-        #expect(rows.first?.parentID == "branch:h")
         #expect(rows.first?.lane == 1)
+    }
+
+    /// `h` is the newest branch, so nothing runs into its header from above,
+    /// while `x3` stacks on `x2` and its line passes through `x2`'s header.
+    @Test func aFoldHeaderLinesDownOnlyWhenABranchStacksOnItsRun() throws {
+        let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "f"), pullRequests: nil, forge: .github))
+        let newest = try #require(facts.layout(openedBranches: ["g"]).first { $0.id == "fold-header:h" })
+        #expect(newest.parentID == nil)
+
+        let chain: StackBranches = [
+            "x1": entry("main", "m"),
+            "x2": entry("x1", "a"),
+            "x3": entry("x2", "b"),
+            "x4": entry("x3", "c"),
+            "x5": entry("x4", "d"),
+        ]
+        let stacked = try #require(InfoPaneFacts.stack(
+            snapshot: StackSnapshot(trunk: "main", current: "x5", branches: chain),
+            pullRequests: nil,
+            forge: .github
+        ))
+        let rows = stacked.layout(openedBranches: ["x1"])
+        #expect(names(rows) == ["x5", "x4", "x3", "^[x2,x1]", "x2", "x1", "(main)"])
+        #expect(rows.first { $0.id == "fold-header:x2" }?.parentID == "branch:x2")
+        #expect(rows.first { $0.id == "branch:x3" }?.parentID == "fold-header:x2")
     }
 
     /// From `x5`, `x2` and `x1` fold; `x3` above them and `f`, forked off
