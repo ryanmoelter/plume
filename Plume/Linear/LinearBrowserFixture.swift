@@ -37,6 +37,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         var assignee: LinearUser?
         var updatedAt = start
         var comments: [LinearBrowserComment] = []
+        var history: [LinearBrowserActivity] = []
 
         var row: LinearBrowserIssue {
             let key = "APP-\(number)"
@@ -51,7 +52,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
             )
             return LinearBrowserIssue(
                 snapshot: snapshot, priority: priority, estimate: inCycle ? 3 : nil,
-                cycle: inCycle ? "Cycle 24" : nil, project: inCycle ? "Desktop polish" : nil
+                cycle: inCycle ? "Cycle 24" : nil, project: inCycle ? "Integrations" : nil
             )
         }
     }
@@ -121,6 +122,19 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
             _ = try appendComment(issueID: issueID, body: remoteComment, author: Self.users[1])
         }
         let rich = issue.number == 123
+        var activity = [
+            LinearBrowserActivity(
+                id: "created", author: Self.users[0].name, action: "created this issue",
+                createdAt: Self.start.addingTimeInterval(-86_400)
+            )
+        ]
+        if rich {
+            activity.append(LinearBrowserActivity(
+                id: "started", author: Self.users[0].name, action: "moved from To Do to In Progress",
+                createdAt: Self.start.addingTimeInterval(-3_600)
+            ))
+        }
+        let related = rich ? ["APP-122", "APP-121"] : ["APP-122", "APP-121"].contains(issueID) ? ["APP-123"] : []
         return LinearBrowserDetail(
             row: issue.row,
             description: rich ? """
@@ -133,26 +147,36 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
                 """ : nil,
             labels: rich ? ["Bug", "macOS"] : [],
             links: rich ? [LinearBrowserLink(title: "Design notes", url: "https://example.com/design")] : [],
-            comments: issue.comments, states: Self.states, users: Self.users
+            comments: issue.comments, states: Self.states, users: Self.users,
+            activity: activity + issue.history, related: related.compactMap { records[$0]?.row },
+            projectIcon: issue.inCycle ? "Cpu" : nil, projectColor: issue.inCycle ? "#F2994A" : nil,
+            labelColors: rich ? ["Bug": "#E34850", "macOS": "#4765D6"] : [:]
         )
     }
 
     func update(issueID: String, change: LinearBrowserChange) async throws -> LinearBrowserIssue {
         try await check("update")
         var issue = try record(issueID)
+        let action: String
         switch change {
         case .state(let id):
             guard let state = Self.states.first(where: { $0.id == id }) else { throw LinearError.failed("Invalid state.") }
+            action = "moved from \(issue.state.name) to \(state.name)"
             issue.state = state
         case .priority(let priority):
             guard (0...4).contains(priority) else { throw LinearError.failed("Invalid priority.") }
+            action = "set priority to \(LinearPriority.title(priority))"
             issue.priority = priority
         case .assignee(let id):
             let user = Self.users.first { $0.id == id }
             guard id == nil || user != nil else { throw LinearError.failed("Invalid assignee.") }
+            action = user.map { "assigned this to \($0.name)" } ?? "removed the assignee"
             issue.assignee = user
         }
         issue.updatedAt = Self.start.addingTimeInterval(Double(nextID))
+        issue.history.append(LinearBrowserActivity(
+            id: "history-\(nextID)", author: account.viewerName, action: action, createdAt: issue.updatedAt
+        ))
         nextID += 1
         records[issueID] = issue
         return issue.row

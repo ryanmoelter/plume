@@ -27,6 +27,13 @@ struct LinearBrowserFixtureTests {
         #expect(detail.row.issue.assigneeName == "Sam Ellis")
         #expect(detail.row.priority == 1)
         #expect(detail.comments.last == comment)
+        #expect(detail.activity.suffix(4).map(\.action) == [
+            "moved from In Progress to Done", "set priority to Urgent", "removed the assignee", "assigned this to Sam Ellis"
+        ])
+        #expect(detail.projectIcon == "Cpu")
+        #expect(detail.related.map(\.id) == ["APP-122", "APP-121"])
+        let related = try await fixture.detail(issueID: "APP-122")
+        #expect(related.related.first == detail.row)
     }
 
     @Test func aRemoteCommentArrivesOnTheNextRead() async throws {

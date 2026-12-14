@@ -6,7 +6,63 @@ nonisolated extension LinearGraphQLClient {
         let pageInfo: LinearQuery.PageInfo
     }
 
-    private struct Name: Decodable { let name: String }
+    private struct Name: Decodable {
+        let name: String
+        let color: String?
+        let icon: String?
+    }
+
+    private struct Relation: Decodable {
+        let target: Row
+    }
+
+    private struct History: Decodable {
+        typealias User = LinearQuery.IssueNode.Assignee
+        struct RelationChange: Decodable { let identifier: String }
+
+        let id: String
+        let createdAt: Date
+        let actor: User?
+        let fromState: Name?
+        let toState: Name?
+        let fromAssignee: User?
+        let toAssignee: User?
+        let toPriority: Int?
+        let toTitle: String?
+        let updatedDescription: Bool?
+        let addedLabels: [Name]?
+        let removedLabels: [Name]?
+        let relationChanges: [RelationChange]?
+
+        var activity: LinearBrowserActivity {
+            var changes: [String] = []
+            if let toState {
+                let previous = fromState.map { " from \($0.name)" } ?? ""
+                changes.append("moved\(previous) to \(toState.name)")
+            }
+            if let toPriority { changes.append("set priority to \(LinearPriority.title(toPriority))") }
+            if let toAssignee {
+                changes.append("assigned this to \(toAssignee.displayName ?? toAssignee.name ?? toAssignee.id)")
+            } else if fromAssignee != nil {
+                changes.append("removed the assignee")
+            }
+            if let toTitle { changes.append("changed the title to “\(toTitle)”") }
+            if updatedDescription == true { changes.append("updated the description") }
+            if let addedLabels, !addedLabels.isEmpty {
+                changes.append("added \(addedLabels.map(\.name).joined(separator: ", "))")
+            }
+            if let removedLabels, !removedLabels.isEmpty {
+                changes.append("removed \(removedLabels.map(\.name).joined(separator: ", "))")
+            }
+            if let relationChanges, !relationChanges.isEmpty {
+                changes.append("changed links to \(relationChanges.map(\.identifier).joined(separator: ", "))")
+            }
+            return LinearBrowserActivity(
+                id: id, author: actor?.displayName ?? actor?.name ?? "Unknown author",
+                action: changes.isEmpty ? "updated this issue" : changes.joined(separator: " · "), createdAt: createdAt
+            )
+        }
+    }
 
     private struct Row: Decodable {
         struct Fields: Decodable {
@@ -50,12 +106,18 @@ nonisolated extension LinearGraphQLClient {
     private struct DetailResponse: Decodable {
         struct Info: Decodable {
             struct Team: Decodable {
-                let members: Page<LinearQuery.IssueNode.Assignee>
-                let states: Page<LinearWorkflowState>
+                let members: Page<LinearQuery.IssueNode.Assignee>?
+                let states: Page<LinearWorkflowState>?
             }
-            let labels: Page<Name>
-            let attachments: Page<LinearBrowserLink>
-            let comments: Page<Comment>
+            let createdAt: Date
+            let creator: LinearQuery.IssueNode.Assignee?
+            let project: Name?
+            let labels: Page<Name>?
+            let attachments: Page<LinearBrowserLink>?
+            let comments: Page<Comment>?
+            let history: Page<History>?
+            let relations: Page<Relation>?
+            let inverseRelations: Page<Relation>?
             let team: Team
         }
 
@@ -82,6 +144,12 @@ nonisolated extension LinearGraphQLClient {
     }
 
     private static let rowFields = "\(LinearQuery.issueFields) priority estimate cycle { number name } project { name }"
+    private static let historyFields = """
+        id createdAt actor { id displayName name }
+        fromState { name } toState { name } toPriority
+        fromAssignee { id } toAssignee { id displayName name }
+        toTitle updatedDescription addedLabels { name } removedLabels { name } relationChanges { identifier }
+        """
     private static let commentFields = "id createdAt body user { id name displayName }"
 
     private func request<Response: Decodable>(
@@ -127,10 +195,15 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
                 query {
                   issue(id: \(LinearQuery.jsonString(issueID))) {
                     \(Self.rowFields)
-                    \(pages.labels.field("labels", "name"))
+                    createdAt creator { id displayName name } project { icon color }
+                    \(pages.labels.field("labels", "name color"))
+                    \(pages.history.field("history", Self.historyFields, first: 25))
+                    \(pages.relations.field("relations", "target: relatedIssue { \(Self.rowFields) }", first: 25))
+                    \(pages.inverseRelations.field("inverseRelations", "target: issue { \(Self.rowFields) }", first: 25))
                     \(pages.attachments.field("attachments", "title url"))
                     \(pages.comments.field("comments", Self.commentFields))
                     team {
+                      id
                       \(pages.states.field("states", "id name type color position"))
                       \(pages.members.field("members", "id name displayName"))
                     }
@@ -140,6 +213,16 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
             response = try await request(DetailResponse.self, query)
             pages.append(response.info)
         } while pages.hasMore
+        let creator = response.info.creator
+        let created = LinearBrowserActivity(
+            id: "created", author: creator?.displayName ?? creator?.name ?? "Unknown author",
+            action: "created this issue", createdAt: response.info.createdAt
+        )
+        var seen: Set<String> = [response.row.value.id]
+        let related = (pages.relations.nodes + pages.inverseRelations.nodes).map(\.target.value)
+            .filter { !$0.snapshot.isTrashed && seen.insert($0.id).inserted }
+        var labelColors: [String: String] = [:]
+        for label in pages.labels.nodes { labelColors[label.name] = label.color }
         return LinearBrowserDetail(
             row: response.row.value,
             description: response.row.node.description,
@@ -148,7 +231,10 @@ extension LinearGraphQLClient: LinearIssueBrowsing {
             comments: pages.comments.nodes.map(\.value).sorted { $0.createdAt < $1.createdAt },
             states: pages.states.nodes.sorted { ($0.position ?? 0) < ($1.position ?? 0) },
             users: pages.members.nodes.map { LinearUser(id: $0.id, name: $0.displayName ?? $0.name ?? $0.id) }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending },
+            activity: [created] + pages.history.nodes.map(\.activity),
+            related: related, projectIcon: response.info.project?.icon, projectColor: response.info.project?.color,
+            labelColors: labelColors
         )
     }
 
@@ -189,19 +275,26 @@ nonisolated extension LinearGraphQLClient {
         var nodes: [Node] = []
         var cursor: String?
 
-        func field(_ name: String, _ fields: String) -> String {
+        private var finished = false
+
+        func field(_ name: String, _ fields: String, first: Int = 100) -> String {
+            if finished { return "" }
             let after = cursor.map { ", after: \(LinearQuery.jsonString($0))" } ?? ""
-            return "\(name)(first: 100\(after)) { nodes { \(fields) } pageInfo { hasNextPage endCursor } }"
+            return "\(name)(first: \(first)\(after)) { nodes { \(fields) } pageInfo { hasNextPage endCursor } }"
         }
 
-        mutating func append(_ page: Page<Node>) {
-            guard nodes.isEmpty || cursor != nil else { return }
+        mutating func append(_ page: Page<Node>?) {
+            guard let page, !finished else { return }
             nodes.append(contentsOf: page.nodes)
             cursor = page.pageInfo.next
+            finished = cursor == nil
         }
     }
 
     private struct DetailPages {
+        var history = Connection<History>()
+        var relations = Connection<Relation>()
+        var inverseRelations = Connection<Relation>()
         var labels = Connection<Name>()
         var attachments = Connection<LinearBrowserLink>()
         var comments = Connection<Comment>()
@@ -211,9 +304,13 @@ nonisolated extension LinearGraphQLClient {
         var hasMore: Bool {
             labels.cursor != nil || attachments.cursor != nil || comments.cursor != nil
                 || states.cursor != nil || members.cursor != nil
+                || history.cursor != nil || relations.cursor != nil || inverseRelations.cursor != nil
         }
 
         mutating func append(_ info: DetailResponse.Info) {
+            history.append(info.history)
+            relations.append(info.relations)
+            inverseRelations.append(info.inverseRelations)
             labels.append(info.labels)
             attachments.append(info.attachments)
             comments.append(info.comments)

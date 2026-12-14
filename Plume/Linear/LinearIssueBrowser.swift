@@ -33,6 +33,26 @@ nonisolated struct LinearBrowserDetail: Equatable, Sendable {
     var comments: [LinearBrowserComment]
     let states: [LinearWorkflowState]
     let users: [LinearUser]
+    let activity: [LinearBrowserActivity]
+    let related: [LinearBrowserIssue]
+    let projectIcon: String?
+    let projectColor: String?
+    let labelColors: [String: String]
+}
+
+nonisolated struct LinearBrowserActivity: Identifiable, Equatable, Sendable {
+    let id: String
+    let author: String
+    let action: String
+    let createdAt: Date
+}
+
+nonisolated enum LinearPriority {
+    static let names = ["No priority", "Urgent", "High", "Medium", "Low"]
+
+    static func title(_ priority: Int) -> String {
+        names.indices.contains(priority) ? names[priority] : "Unknown"
+    }
 }
 
 nonisolated struct LinearBrowserLink: Decodable, Equatable, Sendable {

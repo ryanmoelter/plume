@@ -47,7 +47,7 @@ struct LinearGraphQLClientTests {
     private let browserFields = """
         "id":"i","identifier":"APP-1","title":"Restore windows","url":"https://linear.app/studio/issue/APP-1",
         "updatedAt":"2026-11-12T12:00:00Z","state":{"id":"s","name":"Done","type":"completed","color":"#445566"},
-        "priority":2,"cycle":{"number":7},"project":{"name":"Desktop"},"description":"Full **markdown**"
+        "priority":2,"cycle":{"number":7},"project":{"name":"Desktop","icon":"Cpu","color":"#abc123"},"description":"Full **markdown**"
         """
 
     @Test(arguments: LinearBrowserFilter.allCases)
@@ -86,11 +86,26 @@ struct LinearGraphQLClientTests {
             }
             let end = #""pageInfo":{"hasNextPage":false}"#
             let day = first ? "12" : "11"
+            let related = browserFields.replacingOccurrences(of: #""id":"i""#, with: #""id":"j""#)
+            let other = browserFields.replacingOccurrences(of: #""id":"i""#, with: #""id":"k""#)
+            let team = #""team":{"id":"app","key":"APP"}"#
+            let action = first ? """
+                "actor":{"id":"alex","displayName":"Alex"},"fromState":{"name":"To Do"},"toState":{"name":"Done"},
+                "toPriority":1,"toAssignee":{"id":"sam","name":"Sam"}
+                """ : #""fromAssignee":{"id":"alex"}"#
+            let relations = first ? """
+                "relations":{"nodes":[{"target":{\(related),\(team)}}],\(end)},
+                "inverseRelations":{"nodes":[{"target":{\(related),\(team)}},{"target":{\(other),\(team)}}],\(end)},
+                """ : ""
             return .init(status: 200, headers: [:], body: Data("""
                 {"data":{"issue":{\(browserFields),
                 "team":{"id":"app","key":"APP","states":{"nodes":[],\(end)},
                 "members":{"nodes":[{"id":"alex","name":"Alex"}],\(end)}},
-                "labels":{"nodes":[{"name":"Bug"}],\(end)},
+                "createdAt":"2026-11-10T12:00:00Z","creator":{"id":"m","name":"Maya"},
+                \(relations)
+                "history":{"nodes":[{"id":"h\(day)","createdAt":"2026-11-\(day)T09:00:00Z",\(action)}],
+                "pageInfo":{"hasNextPage":\(first),"endCursor":"next-history"}},
+                "labels":{"nodes":[{"name":"Bug","color":"#ffaabb"}],\(end)},
                 "attachments":{"nodes":[{"title":"Notes","url":"https://example.com"}],\(end)},
                 "comments":{"nodes":[{"id":"\(day)","createdAt":"2026-11-\(day)T12:00:00Z","body":"Test"}],
                 "pageInfo":{"hasNextPage":\(first),"endCursor":"older"}}}}}
@@ -99,12 +114,24 @@ struct LinearGraphQLClientTests {
         let detail = try await client().detail(issueID: "i")
         #expect(detail.description == "Full **markdown**")
         #expect(detail.labels == ["Bug"])
+        #expect(detail.projectIcon == "Cpu")
+        #expect(detail.projectColor == "#abc123")
+        #expect(detail.labelColors == ["Bug": "#ffaabb"])
+        #expect(detail.related.map(\.id) == ["j", "k"])
+        #expect(detail.activity.map(\.author) == ["Maya", "Alex", "Unknown author"])
+        #expect(detail.activity.map(\.action) == [
+            "created this issue", "moved from To Do to Done · set priority to Urgent · assigned this to Sam", "removed the assignee"
+        ])
         #expect(detail.links.map(\.title) == ["Notes"])
         #expect(detail.comments.map(\.id) == ["11", "12"])
         #expect(detail.users.map(\.name) == ["Alex"])
         let requests = calls.withLock { $0 }
         #expect(requests.count == 2)
         #expect(requests.last?.contains("older") == true)
+        #expect(requests.first?.contains("target: relatedIssue") == true)
+        #expect(requests.first?.contains("target: issue") == true)
+        #expect(requests.last?.contains("next-history") == true)
+        #expect(requests.last?.contains("inverseRelations(") == false)
     }
 
     @Test func issueBrowserUsesTheServerResponseAfterEdits() async throws {
