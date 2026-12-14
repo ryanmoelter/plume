@@ -291,7 +291,7 @@ struct IssuesMenu: View {
         .menuStyle(.borderlessButton)
         .accessibilityLabel(title)
         .accessibilityValue(value)
-        .plumeID(id, label: title, value: value, invoke: { RowMenu.popUp(entries) })
+        .plumeID(id, label: title, value: value)
         .plumeMenuItems(id + "-item", items, label: { $0.title }, invoke: { select($0.id) })
         .disabled(items.isEmpty)
     }
