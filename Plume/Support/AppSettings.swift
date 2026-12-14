@@ -68,6 +68,7 @@ final class AppSettings {
         static let infoPaneLinkedPullRequestsExpanded = "infoPaneLinkedPullRequestsExpanded"
         static let infoPaneFoldersExpanded = "infoPaneFoldersExpanded"
         static let infoPaneStackExpanded = "infoPaneStackExpanded"
+        static let openedStackFolds = "openedStackFolds"
         /// The retired Settings ▸ Integrations list, read only to migrate it.
         static let legacyIgnoredPendingChecks = "ignoredPendingChecks"
         static let notifiesOnTurnEnd = "notifiesOnTurnEnd"
@@ -277,6 +278,8 @@ final class AppSettings {
         self.infoPaneStackExpanded = defaults.object(forKey: Key.infoPaneStackExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneStackExpanded)
+        self.openedStackFolds = (defaults.array(forKey: Key.openedStackFolds) as? [[String: String]] ?? [])
+            .compactMap(OpenedStackFold.init(plist:))
 
         // Unset reads as false, which is the wanted default.
         self.notifiesOnTurnEnd = defaults.bool(forKey: Key.notifiesOnTurnEnd)
@@ -843,6 +846,32 @@ final class AppSettings {
         }
     }
 
+    nonisolated static let openedStackFoldLimit = 200
+
+    /// Branches in stack folds the user opened, oldest first. One flat list,
+    /// so the oldest across every repository goes first past the limit.
+    private(set) var openedStackFolds: [OpenedStackFold] {
+        didSet {
+            defaults.set(openedStackFolds.map(\.plist), forKey: Key.openedStackFolds)
+        }
+    }
+
+    func openedStackBranches(in commonDirectory: String) -> Set<String> {
+        Set(openedStackFolds.filter { $0.commonDirectory == commonDirectory }.map(\.branch))
+    }
+
+    func openStackFold(_ branches: [String], in commonDirectory: String) {
+        let added = branches.map { OpenedStackFold(commonDirectory: commonDirectory, branch: $0) }
+        var folds = openedStackFolds.filter { !added.contains($0) } + added
+        folds.removeFirst(max(0, folds.count - Self.openedStackFoldLimit))
+        openedStackFolds = folds
+    }
+
+    func closeStackFold(_ branches: [String], in commonDirectory: String) {
+        let removed = Set(branches)
+        openedStackFolds.removeAll { $0.commonDirectory == commonDirectory && removed.contains($0.branch) }
+    }
+
     /// How much say Plume has over system sleep. `auto` holds the Mac awake
     /// only while `KeepAwakeCoordinator` finds a reason.
     var keepAwakeMode: KeepAwakeMode {
@@ -1201,3 +1230,19 @@ enum QueuedMessageDelivery: String, CaseIterable {
     case afterToolCall
 }
 
+nonisolated struct OpenedStackFold: Equatable, Sendable {
+    let commonDirectory: String
+    let branch: String
+
+    var plist: [String: String] { ["commonDirectory": commonDirectory, "branch": branch] }
+
+    init(commonDirectory: String, branch: String) {
+        self.commonDirectory = commonDirectory
+        self.branch = branch
+    }
+
+    init?(plist: [String: String]) {
+        guard let commonDirectory = plist["commonDirectory"], let branch = plist["branch"] else { return nil }
+        self.init(commonDirectory: commonDirectory, branch: branch)
+    }
+}

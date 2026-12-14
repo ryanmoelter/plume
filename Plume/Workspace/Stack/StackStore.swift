@@ -52,6 +52,8 @@ final class StackStore {
     @ObservationIgnored private var stateDirectories: [String: String] = [:]
     /// Checkouts the last read found outside any repository. The poll skips
     /// them; a new watch or a `GitState` change reads again.
+    /// Set in the same pass as the snapshot, so a view reading both sees both.
+    @ObservationIgnored private var commonDirectories: [String: String] = [:]
     @ObservationIgnored private var notRepositories: Set<String> = []
 
     @ObservationIgnored private var loading: Set<String> = []
@@ -110,6 +112,10 @@ final class StackStore {
         if FakeStackForgeClient.shared != nil { return nil }
 #endif
         return directory.flatMap { identities[$0] }
+    }
+
+    func commonDirectory(for directory: String?) -> String? {
+        directory.flatMap { commonDirectories[$0] }
     }
 
     func forge(for directory: String?) -> ForgeKind? {
@@ -239,6 +245,7 @@ final class StackStore {
     private func apply(_ result: StackLoad, for directory: String, retriesFailedLookup: Bool = false) {
         if let stateDirectory = result.stateDirectory {
             stateDirectories[directory] = stateDirectory
+            commonDirectories[directory] = result.commonDirectory
         } else {
             notRepositories.insert(directory)
         }
@@ -395,6 +402,7 @@ final class StackStore {
         retryRequested.removeAll()
         forges.removeAll()
         stateDirectories.removeAll()
+        commonDirectories.removeAll()
         notRepositories.removeAll()
         loading.removeAll()
         reloadRequested.removeAll()

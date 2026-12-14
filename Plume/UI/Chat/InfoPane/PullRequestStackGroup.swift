@@ -1,48 +1,58 @@
-import Observation
+import AppKit
 import SwiftUI
-
-/// Which folded runs of a tab's stack the user has opened. Per tab and in
-/// memory: a fold is a reading aid, not a preference.
-@MainActor
-@Observable
-final class StackFoldExpansion {
-    static let shared = StackFoldExpansion()
-
-    private var expanded: [UUID: Set<String>] = [:]
-
-    func expandedFolds(for tabID: UUID) -> Set<String> {
-        expanded[tabID] ?? []
-    }
-
-    func expand(_ fold: String, for tabID: UUID) {
-        expanded[tabID, default: []].insert(fold)
-    }
-
-    func forget(tabID: UUID) {
-        expanded[tabID] = nil
-    }
-}
 
 enum StackGraphLayout {
     static let symbol = "square.stack.3d.up"
-    static let restackSymbol = "arrow.triangle.2.circlepath"
+    static let restackSymbol = firstAvailableSymbol(restackSymbolCandidates)
+    static let restackSymbolCandidates = [
+        "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90",
+        "clock.arrow.trianglehead.counterclockwise.rotate.90",
+        "arrow.triangle.2.circlepath",
+    ]
+    static let restackRowHelp = "Needs restack"
     static let lookupFailedSymbol = "wifi.exclamationmark"
     static let behindTrunkSymbol = "arrow.down.to.line"
-    static let laneWidth: CGFloat = 10
-    static let nodeDiameter: CGFloat = 6
-    static let currentNodeDiameter: CGFloat = 8
+    /// Lane 1 is the pane's icon column, so a linear stack keeps its glyphs
+    /// where every other row has its icon.
+    static let laneWidth = InfoPaneLayout.iconColumnWidth
+    static let trunkNodeDiameter: CGFloat = 5
+    /// Between a node and the lines touching it.
+    static let nodeGap: CGFloat = 2
     /// How far above and below a row's bottom edge a fork's line bends into
     /// its parent's lane.
     static let joinRise: CGFloat = 5
+
+    /// The space before a row's node. The trunk shares lane 1's column, its
+    /// dot at the column's leading edge, so it never pushes lane 1 right.
+    static func nodeLeading(lane: Int) -> CGFloat {
+        CGFloat(max(lane - 1, 0)) * laneWidth
+    }
+
+    static func labelLeading(lane: Int) -> CGFloat {
+        nodeLeading(lane: lane) + laneWidth + InfoPaneLayout.columnSpacing
+    }
+
+    static func firstAvailableSymbol(_ names: [String]) -> String {
+        names.first { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil } ?? names.last ?? ""
+    }
 
     static func restackHelp(count: Int) -> String {
         count == 1 ? "1 branch needs a restack" : "\(count) branches need a restack"
     }
 
-    /// One line from `child` down to `parent`. A fork's line runs down its
-    /// own lane, bends into its parent's lane across `joinY`, the bottom of
-    /// the fork's row, and runs on down to the parent, so a second fork
-    /// below it still has its lane to itself.
+    /// One line from the bottom of `child`'s node down to the top of
+    /// `parent`'s, stopping `nodeGap` short of each.
+    static func edge(fromNode child: CGRect, toNode parent: CGRect, joinY: CGFloat) -> Path {
+        edge(
+            from: CGPoint(x: child.midX, y: child.maxY + nodeGap),
+            to: CGPoint(x: parent.midX, y: parent.minY - nodeGap),
+            joinY: joinY
+        )
+    }
+
+    /// A fork's line runs down its own lane, bends into its parent's lane
+    /// across `joinY`, the bottom of the fork's row, and runs on down to the
+    /// parent, so a second fork below it still has its lane to itself.
     static func edge(from child: CGPoint, to parent: CGPoint, joinY: CGFloat) -> Path {
         Path { path in
             path.move(to: child)
@@ -63,18 +73,17 @@ enum StackGraphLayout {
 
 /// The tab branch's stack inside the pull request section, drawn the way
 /// `plume stack list` draws it: newest branches on top, a line through the
-/// branches, each fork one lane right, and the trunk at the bottom.
+/// branches' pull request glyphs, each fork one lane right, and the trunk at
+/// the bottom.
 struct PullRequestStackGroup: View, ThemedView {
     @Environment(\.theme) var theme
 
     let stack: InfoPaneFacts.StackFacts
-    let tabID: UUID
     /// The branch's own pull request, whose checks follow the current row.
     let branchItem: InfoPanePullRequestItem?
     @Binding var checksPopoverItemID: String?
 
     @State private var settings = AppSettings.shared
-    @State private var folds = StackFoldExpansion.shared
 
     var body: some View {
         let isExpanded = settings.infoPaneStackExpanded
@@ -87,6 +96,8 @@ struct PullRequestStackGroup: View, ThemedView {
         }
     }
 
+    private var foldScope: String { stack.commonDirectory ?? "" }
+
     private func header(isExpanded: Bool) -> some View {
         let toggle = {
             withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneStackExpanded.toggle() }
@@ -94,10 +105,11 @@ struct PullRequestStackGroup: View, ThemedView {
         return Button(action: toggle) {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneHeaderIcon()
-                InfoPaneHeaderTitle(title: "Stack", count: stack.count)
+                Text("Stack")
+                Image(systemName: StackGraphLayout.symbol)
+                InfoPaneHeaderCount(count: stack.count)
                 if !isExpanded, stack.needsRestackCount > 0 {
                     Image(systemName: StackGraphLayout.restackSymbol)
-                        .foregroundStyle(colors.attention)
                         .help(StackGraphLayout.restackHelp(count: stack.needsRestackCount))
                 }
                 if stack.pullRequestsFailed {
@@ -117,19 +129,23 @@ struct PullRequestStackGroup: View, ThemedView {
     }
 
     private var graph: some View {
-        let rows = stack.layout(expandedFolds: folds.expandedFolds(for: tabID))
+        let rows = stack.layout(openedBranches: settings.openedStackBranches(in: foldScope))
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 0) {
                     self.row(row)
-                    if case .branch(let branch) = row.kind, branch.isCurrent { checksRow(under: branch) }
+                    if case .branch(let branch) = row.kind, branch.isCurrent {
+                        checksRow(under: branch)
+                            .padding(.leading, StackGraphLayout.nodeLeading(lane: row.lane))
+                    }
                 }
                 .transformAnchorPreference(key: StackGraphAnchors.self, value: .bounds) { anchors, block in
                     anchors[row.id, default: StackGraphAnchors.Entry()].block = block
                 }
             }
         }
-        .backgroundPreferenceValue(StackGraphAnchors.self) { anchors in
+        // Above the rows, so a hover wash never hides a line.
+        .overlayPreferenceValue(StackGraphAnchors.self) { anchors in
             StackGraphLines(rows: rows, anchors: anchors, color: colors.surface(.disabled))
         }
         .transformPreference(StackGraphAnchors.self) { $0 = [:] }
@@ -142,10 +158,15 @@ struct PullRequestStackGroup: View, ThemedView {
             StackBranchRow(row: branch, graphRow: row, trunk: stack.trunk, forge: stack.forge)
         case .fold(let branches):
             foldRow(branches, graphRow: row)
+        case .foldHeader(let branches):
+            foldHeaderRow(branches, graphRow: row)
         case .trunk(let name):
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Color.clear.frame(height: 0) }
-                StackLaneCell(graphRow: row, node: .trunk)
+                StackNode(graphRow: row) {
+                    Circle()
+                        .fill(colors.surface(.disabled))
+                        .frame(width: StackGraphLayout.trunkNodeDiameter, height: StackGraphLayout.trunkNodeDiameter)
+                }
                 Text(name)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -153,6 +174,7 @@ struct PullRequestStackGroup: View, ThemedView {
                 Spacer(minLength: 4)
             }
             .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+            .contentShape(Rectangle())
             .help("\(name), the trunk this stack is based on")
             .plumeID(AccessibilityID.infoPaneStackTrunkRow, label: name, value: "lane=\(row.lane)")
         }
@@ -184,23 +206,24 @@ struct PullRequestStackGroup: View, ThemedView {
         let first = rows.first?.name ?? ""
         let needsRestack = graphRow.needsRestack
         let isBehindTrunk = graphRow.isBehindTrunk
-        let expand = {
-            withAnimation(InfoPaneLayout.sectionAnimation) { folds.expand(first, for: tabID) }
+        let open = {
+            withAnimation(InfoPaneLayout.sectionAnimation) { settings.openStackFold(rows.map(\.name), in: foldScope) }
         }
         let value = [String(rows.count)]
             + (needsRestack ? ["restack"] : [])
             + (isBehindTrunk ? ["behind"] : [])
             + ["lane=\(graphRow.lane)"]
-        return Button(action: expand) {
+        return Button(action: open) {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Image(systemName: "ellipsis").foregroundStyle(colors.selection) }
-                StackLaneCell(graphRow: graphRow, node: .fold)
+                StackNode(graphRow: graphRow) {
+                    Image(systemName: "ellipsis").foregroundStyle(colors.selection)
+                }
                 Text("\(rows.count) more")
                     .emphasis(.subtle)
                 Spacer(minLength: 4)
                 if needsRestack {
                     Image(systemName: StackGraphLayout.restackSymbol)
-                        .foregroundStyle(colors.attention)
+                        .emphasis(.subtle)
                         .help(StackGraphLayout.restackHelp(count: rows.count { $0.needsRestack }))
                 }
                 if isBehindTrunk {
@@ -215,12 +238,36 @@ struct PullRequestStackGroup: View, ThemedView {
         }
         .buttonStyle(InfoPaneRowButtonStyle())
         .help(rows.map(\.name).joined(separator: "\n"))
-        .plumeID(AccessibilityID.infoPaneStackFoldRow, label: first, value: value.joined(separator: " "), invoke: expand)
+        .plumeID(AccessibilityID.infoPaneStackFoldRow, label: first, value: value.joined(separator: " "), invoke: open)
+    }
+
+    private func foldHeaderRow(_ rows: [InfoPaneFacts.StackFacts.Row], graphRow: InfoPaneFacts.StackFacts.GraphRow) -> some View {
+        let fold = {
+            withAnimation(InfoPaneLayout.sectionAnimation) { settings.closeStackFold(rows.map(\.name), in: foldScope) }
+        }
+        return Button(action: fold) {
+            HStack(spacing: InfoPaneLayout.columnSpacing) {
+                StackNode(graphRow: graphRow) {
+                    Image(systemName: "chevron.up").foregroundStyle(colors.selection)
+                }
+                Text("Hide \(rows.count)")
+                    .emphasis(.subtle)
+                Spacer(minLength: 4)
+            }
+        }
+        .buttonStyle(InfoPaneRowButtonStyle())
+        .help("Fold \(rows.map(\.name).joined(separator: ", ")) again")
+        .plumeID(
+            AccessibilityID.infoPaneStackFoldRow,
+            label: rows.first?.name ?? "",
+            value: "open \(rows.count) lane=\(graphRow.lane)",
+            invoke: fold
+        )
     }
 }
 
-/// The node of each row and the bounds of the row with anything under it,
-/// such as the current branch's checks.
+/// The bounds of each row's node glyph, and of the row with anything under
+/// it, such as the current branch's checks.
 private struct StackGraphAnchors: PreferenceKey {
     struct Entry {
         var node: Anchor<CGRect>?
@@ -236,8 +283,8 @@ private struct StackGraphAnchors: PreferenceKey {
     }
 }
 
-/// The lines between the nodes, drawn behind the rows so the nodes cover
-/// their ends. Lines through a fold row are dashed, for the branches it hides.
+/// The lines between the nodes, each stopping short of the glyphs it joins.
+/// Lines into or out of a fold row are dashed, for the branches it hides.
 private struct StackGraphLines: View {
     let rows: [InfoPaneFacts.StackFacts.GraphRow]
     let anchors: [String: StackGraphAnchors.Entry]
@@ -264,13 +311,7 @@ private struct StackGraphLines: View {
                   let parentNode = anchors[parentID]?.node,
                   let block = anchors[row.id]?.block
             else { continue }
-            let child = proxy[node]
-            let parent = proxy[parentNode]
-            let edge = StackGraphLayout.edge(
-                from: CGPoint(x: child.midX, y: child.midY),
-                to: CGPoint(x: parent.midX, y: parent.midY),
-                joinY: proxy[block].maxY
-            )
+            let edge = StackGraphLayout.edge(fromNode: proxy[node], toNode: proxy[parentNode], joinY: proxy[block].maxY)
             if folds.contains(row.id) || folds.contains(parentID) {
                 dashed.addPath(edge)
             } else {
@@ -281,53 +322,23 @@ private struct StackGraphLines: View {
     }
 }
 
-/// The lanes left of a row's name: empty up to the row's own lane, then its
-/// node, whose center the lines run between.
-private struct StackLaneCell: View, ThemedView {
-    @Environment(\.theme) var theme
-
-    enum Node {
-        case branch(isCurrent: Bool)
-        case fold
-        case trunk
-    }
-
+/// A row's node on its lane: empty lanes before it, then its glyph in a
+/// lane-wide column. The trunk's dot sits at the column's leading edge.
+private struct StackNode<Glyph: View>: View {
     let graphRow: InfoPaneFacts.StackFacts.GraphRow
-    let node: Node
+    @ViewBuilder let glyph: Glyph
 
     var body: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: CGFloat(graphRow.lane) * StackGraphLayout.laneWidth, height: 1)
-            dot
-                .frame(width: StackGraphLayout.laneWidth, height: StackGraphLayout.laneWidth)
-                .anchorPreference(key: StackGraphAnchors.self, value: .bounds) { [graphRow.id: StackGraphAnchors.Entry(node: $0)] }
-        }
-    }
-
-    @ViewBuilder
-    private var dot: some View {
-        switch node {
-        case .branch(let isCurrent):
-            Circle()
-                .fill(isCurrent ? colors.selection : colors.surface(.subtle))
-                .frame(
-                    width: isCurrent ? StackGraphLayout.currentNodeDiameter : StackGraphLayout.nodeDiameter,
-                    height: isCurrent ? StackGraphLayout.currentNodeDiameter : StackGraphLayout.nodeDiameter
-                )
-        case .trunk:
-            Circle()
-                .fill(colors.surface(.disabled))
-                .frame(width: StackGraphLayout.nodeDiameter, height: StackGraphLayout.nodeDiameter)
-        case .fold:
-            Color.clear
-        }
+        glyph
+            .anchorPreference(key: StackGraphAnchors.self, value: .bounds) { [graphRow.id: StackGraphAnchors.Entry(node: $0)] }
+            .frame(width: StackGraphLayout.laneWidth, alignment: graphRow.lane == 0 ? .leading : .center)
+            .padding(.leading, StackGraphLayout.nodeLeading(lane: graphRow.lane))
     }
 }
 
-/// One branch of the stack: its pull request's state in the icon column, its
-/// node on its lane, the name, and markers for what needs doing.
-private struct StackBranchRow: View, ThemedView {
-    @Environment(\.theme) var theme
+/// One branch of the stack: its pull request's state as its node on its lane,
+/// the name, and markers for what needs doing.
+private struct StackBranchRow: View {
     @Environment(\.chatLinkDirectory) private var linkDirectory
     @Environment(\.openSettings) private var openSettings
 
@@ -356,6 +367,7 @@ private struct StackBranchRow: View, ThemedView {
         } else {
             content(opens: false)
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                .contentShape(Rectangle())
                 .help(help)
                 .plumeID(AccessibilityID.infoPaneStackRow, label: row.name, value: value)
                 .disabled(true)
@@ -364,8 +376,7 @@ private struct StackBranchRow: View, ThemedView {
 
     private func content(opens: Bool) -> some View {
         HStack(spacing: InfoPaneLayout.columnSpacing) {
-            InfoPaneIcon { glyph }
-            StackLaneCell(graphRow: graphRow, node: .branch(isCurrent: row.isCurrent))
+            StackNode(graphRow: graphRow) { glyph }
             Text(row.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -374,8 +385,8 @@ private struct StackBranchRow: View, ThemedView {
             Spacer(minLength: 4)
             if row.needsRestack {
                 Image(systemName: StackGraphLayout.restackSymbol)
-                    .foregroundStyle(colors.attention)
-                    .help("Needs a restack: a branch below it moved. Run plume stack restack to rebase it.")
+                    .emphasis(.subtle)
+                    .help(StackGraphLayout.restackRowHelp)
             }
             if row.isBehindTrunk {
                 Image(systemName: StackGraphLayout.behindTrunkSymbol)

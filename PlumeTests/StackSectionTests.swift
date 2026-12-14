@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -51,6 +52,7 @@ private func names(_ rows: [InfoPaneFacts.StackFacts.GraphRow]) -> [String] {
         switch $0.kind {
         case .branch(let row): row.name
         case .fold(let rows): "[" + rows.map(\.name).joined(separator: ",") + "]"
+        case .foldHeader(let rows): "^[" + rows.map(\.name).joined(separator: ",") + "]"
         case .trunk(let name): "(\(name))"
         }
     }
@@ -111,7 +113,7 @@ struct StackFactsTests {
     }
 
     @Test func theFixtureMatchesTheCommandLinesLayout() throws {
-        let rows = try fixtureFacts(current: "two").layout(expandedFolds: [])
+        let rows = try fixtureFacts(current: "two").layout(openedBranches: [])
         #expect(names(rows) == ["five", "four", "three", "two", "side", "one", "(main)"])
         #expect(rows.map(\.lane) == [1, 1, 1, 1, 2, 1, 0])
         #expect(rows.map(\.parentID) == ["branch:four", "branch:three", "branch:two", "branch:one", "branch:one", "trunk:main", nil])
@@ -255,15 +257,15 @@ struct StackFactsTests {
         #expect(Set(facts.rows.map(\.name)) == ["a", "b"])
         #expect(facts.rows.count == 2)
         #expect(facts.rows.last?.parent == nil)
-        #expect(facts.layout(expandedFolds: []).dropLast().last?.parentID == "trunk:main")
+        #expect(facts.layout(openedBranches: []).dropLast().last?.parentID == "trunk:main")
 
         let selfLoop = try #require(InfoPaneFacts.stack(
             snapshot: StackSnapshot(trunk: "main", current: "a", branches: ["a": entry("a", "a1")]),
             pullRequests: nil,
             forge: .github
         ))
-        #expect(names(selfLoop.layout(expandedFolds: [])) == ["a", "(main)"])
-        #expect(selfLoop.layout(expandedFolds: []).first?.parentID == "trunk:main")
+        #expect(names(selfLoop.layout(openedBranches: [])) == ["a", "(main)"])
+        #expect(selfLoop.layout(openedBranches: []).first?.parentID == "trunk:main")
     }
 
     @Test func noSnapshotOrAnUntrackedBranchMeansNoStack() {
@@ -280,7 +282,7 @@ struct StackFactsTests {
     @Test func aFarRunOnOneLaneFoldsAndAFoldNeverCrossesAFork() throws {
         let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: nil, forge: .github))
         // g and h are 4–5 hops away on lane 1; f (3 hops) and a (3 hops) are alone on their lanes.
-        let rows = facts.layout(expandedFolds: [])
+        let rows = facts.layout(openedBranches: [])
         #expect(names(rows) == ["[h,g]", "f", "e", "d", "c", "b", "a", "(main)"])
         #expect(rows.map(\.lane) == [1, 2, 3, 3, 3, 2, 1, 0])
         #expect(rows.first?.id == "fold:h")
@@ -289,17 +291,17 @@ struct StackFactsTests {
 
     @Test func aBranchStackedOnAFoldHangsFromIt() throws {
         let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "a"), pullRequests: nil, forge: .github))
-        let rows = facts.layout(expandedFolds: [])
+        let rows = facts.layout(openedBranches: [])
         #expect(names(rows) == ["h", "g", "f", "[e,d]", "c", "b", "a", "(main)"])
         #expect(rows.first { $0.id == "fold:e" }?.parentID == "branch:c")
     }
 
     @Test func foldsFollowTheFixturesCurrentBranch() throws {
-        #expect(names(try fixtureFacts(current: "one").layout(expandedFolds: []))
+        #expect(names(try fixtureFacts(current: "one").layout(openedBranches: []))
             == ["[five,four]", "three", "two", "side", "one", "(main)"])
-        #expect(names(try fixtureFacts(current: "five").layout(expandedFolds: []))
+        #expect(names(try fixtureFacts(current: "five").layout(openedBranches: []))
             == ["five", "four", "three", "two", "side", "one", "(main)"])
-        let fromSide = try fixtureFacts(current: "side").layout(expandedFolds: [])
+        let fromSide = try fixtureFacts(current: "side").layout(openedBranches: [])
         #expect(names(fromSide) == ["[five,four,three]", "two", "side", "one", "(main)"])
         #expect(fromSide.first { $0.id == "branch:two" }?.parentID == "branch:one")
         #expect(fromSide.first?.parentID == "branch:two")
@@ -311,7 +313,7 @@ struct StackFactsTests {
             pullRequests: nil,
             forge: .github
         ))
-        let rows = facts.layout(expandedFolds: [])
+        let rows = facts.layout(openedBranches: [])
         let fold = try #require(rows.first)
         #expect(names([fold]) == ["[h,g]"])
         #expect(fold.needsRestack)
@@ -320,14 +322,88 @@ struct StackFactsTests {
         #expect(rows.first { $0.id == "branch:a" }?.isBehindTrunk == true)
 
         let quiet = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: nil, forge: .github))
-        #expect(quiet.layout(expandedFolds: []).first?.needsRestack == false)
+        #expect(quiet.layout(openedBranches: []).first?.needsRestack == false)
     }
 
     @Test func anExpandedFoldShowsItsRows() throws {
         let facts = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "f"), pullRequests: nil, forge: .github))
-        #expect(names(facts.layout(expandedFolds: [])) == ["[h,g]", "f", "[e,d]", "c", "b", "a", "(main)"])
-        #expect(names(facts.layout(expandedFolds: ["h"])) == ["h", "g", "f", "[e,d]", "c", "b", "a", "(main)"])
-        #expect(names(facts.layout(expandedFolds: ["h", "e"])) == ["h", "g", "f", "e", "d", "c", "b", "a", "(main)"])
+        #expect(names(facts.layout(openedBranches: [])) == ["[h,g]", "f", "[e,d]", "c", "b", "a", "(main)"])
+        #expect(names(facts.layout(openedBranches: ["g"])) == ["^[h,g]", "h", "g", "f", "[e,d]", "c", "b", "a", "(main)"])
+        #expect(names(facts.layout(openedBranches: ["h", "d"]))
+            == ["^[h,g]", "h", "g", "f", "^[e,d]", "e", "d", "c", "b", "a", "(main)"])
+        let rows = facts.layout(openedBranches: ["g"])
+        #expect(rows.first?.id == "fold-header:h")
+        #expect(rows.first?.parentID == "branch:h")
+        #expect(rows.first?.lane == 1)
+    }
+
+    /// From `x5`, `x2` and `x1` fold; `x3` above them and `f`, forked off
+    /// `x2`, both hang from the opened run's header instead of `x2`.
+    @Test func linesIntoAnOpenedRunEndAtItsHeader() throws {
+        let chain: StackBranches = [
+            "x1": entry("main", "m"),
+            "x2": entry("x1", "a"),
+            "x3": entry("x2", "b"),
+            "x4": entry("x3", "c"),
+            "x5": entry("x4", "d"),
+            "f": entry("x2", "b"),
+        ]
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: StackSnapshot(trunk: "main", current: "x5", branches: chain),
+            pullRequests: nil,
+            forge: .github
+        ))
+        #expect(names(facts.layout(openedBranches: [])) == ["x5", "x4", "x3", "f", "[x2,x1]", "(main)"])
+        let rows = facts.layout(openedBranches: ["x1"])
+        #expect(names(rows) == ["x5", "x4", "x3", "f", "^[x2,x1]", "x2", "x1", "(main)"])
+        let parents = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.parentID) })
+        #expect(parents["branch:x3"] == "fold-header:x2")
+        #expect(parents["branch:f"] == "fold-header:x2")
+        #expect(parents["fold-header:x2"] == "branch:x2")
+        #expect(parents["branch:x2"] == "branch:x1")
+    }
+
+    @Test func anOpenedFoldStaysOpenWhenTheCurrentBranchMoves() throws {
+        #expect(names(try fixtureFacts(current: "one").layout(openedBranches: ["four"]))
+            == ["^[five,four]", "five", "four", "three", "two", "side", "one", "(main)"])
+        #expect(names(try fixtureFacts(current: "side").layout(openedBranches: ["four"]))
+            == ["^[five,four,three]", "five", "four", "three", "two", "side", "one", "(main)"])
+    }
+
+    @Test func siblingForksEachHangFromTheirParent() throws {
+        let siblings: StackBranches = [
+            "p": entry("main", "m"),
+            "a": entry("p", "p1"),
+            "b": entry("p", "p1"),
+            "c": entry("p", "p1"),
+        ]
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: StackSnapshot(trunk: "main", current: "p", branches: siblings),
+            pullRequests: nil,
+            forge: .github
+        ))
+        let rows = facts.layout(openedBranches: [])
+        #expect(names(rows) == ["c", "a", "b", "p", "(main)"])
+        #expect(rows.map(\.lane) == [1, 2, 2, 1, 0])
+        #expect(rows.map(\.parentID) == ["branch:p", "branch:p", "branch:p", "trunk:main", nil])
+    }
+
+    @Test func theCurrentForkKeepsItsOwnPullRequestForItsChecksRow() throws {
+        let own = PullRequest(number: 4, state: .open, isDraft: false, url: "https://github.com/o/r/pull/4")
+        let facts = try #require(InfoPaneFacts.stack(
+            snapshot: StackSnapshot(trunk: "main", current: "side", branches: fixture, pushed: Set(fixture.keys)),
+            pullRequests: nil,
+            currentPullRequest: own,
+            currentPullRequestSource: Self.source("side"),
+            repository: Self.repository,
+            forge: .github
+        ))
+        let side = try #require(facts.layout(openedBranches: []).first { $0.id == "branch:side" })
+        #expect(side.lane == 2)
+        #expect(side.rows.first?.isCurrent == true)
+        #expect(side.rows.first?.url == URL(string: own.url ?? ""))
+        // The checks row starts at the fork's node, clear of lane 1's line.
+        #expect(StackGraphLayout.nodeLeading(lane: side.lane) == StackGraphLayout.laneWidth)
     }
 
     @Test func pullRequestsCountOnceEach() throws {
@@ -363,6 +439,64 @@ struct StackFactsTests {
         facts.stack = nil
         #expect(facts.sections == [.plan, .branch])
         #expect(facts.collapsedSections == [.plan])
+    }
+}
+
+@MainActor
+struct StackGraphGeometryTests {
+    @Test func theTrunkNeverShiftsLaneOne() {
+        #expect(StackGraphLayout.nodeLeading(lane: 0) == 0)
+        #expect(StackGraphLayout.nodeLeading(lane: 1) == 0)
+        #expect(StackGraphLayout.nodeLeading(lane: 2) == InfoPaneLayout.iconColumnWidth)
+        #expect(StackGraphLayout.labelLeading(lane: 0) == StackGraphLayout.labelLeading(lane: 1))
+        #expect(StackGraphLayout.labelLeading(lane: 1) == InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
+    }
+
+    @Test func anEdgeStopsShortOfBothNodes() {
+        let child = CGRect(x: 2, y: 0, width: 12, height: 12)
+        let parent = CGRect(x: 2, y: 30, width: 12, height: 12)
+        let bounds = StackGraphLayout.edge(fromNode: child, toNode: parent, joinY: 20).boundingRect
+        #expect(bounds.minY == child.maxY + StackGraphLayout.nodeGap)
+        #expect(bounds.maxY == parent.minY - StackGraphLayout.nodeGap)
+        #expect(bounds.midX == child.midX)
+    }
+
+    @Test func theRestackSymbolFallsBackToOneThatResolves() {
+        #expect(StackGraphLayout.firstAvailableSymbol(["no.such.symbol.plume", "arrow.triangle.2.circlepath"]) == "arrow.triangle.2.circlepath")
+        #expect(StackGraphLayout.restackSymbolCandidates.contains(StackGraphLayout.restackSymbol))
+        #expect(NSImage(systemSymbolName: StackGraphLayout.restackSymbol, accessibilityDescription: nil) != nil)
+    }
+}
+
+@MainActor
+struct OpenedStackFoldSettingsTests {
+    private func scratchDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "OpenedStackFoldSettingsTests-\(UUID().uuidString)")!
+    }
+
+    @Test func openedBranchesPersistPerRepository() {
+        let defaults = scratchDefaults()
+        let settings = AppSettings(defaults: defaults)
+        settings.openStackFold(["b", "a"], in: "/r/.git")
+        #expect(AppSettings(defaults: defaults).openedStackBranches(in: "/r/.git") == ["a", "b"])
+        #expect(AppSettings(defaults: defaults).openedStackBranches(in: "/other/.git").isEmpty)
+
+        settings.closeStackFold(["b", "a"], in: "/r/.git")
+        #expect(AppSettings(defaults: defaults).openedStackBranches(in: "/r/.git").isEmpty)
+    }
+
+    @Test func theOldestBranchGoesFirstPastTheLimit() {
+        let settings = AppSettings(defaults: scratchDefaults())
+        let limit = AppSettings.openedStackFoldLimit
+        settings.openStackFold((0..<limit - 1).map { "x\($0)" }, in: "/one/.git")
+        // Opening again makes x0 the newest, so x1 is now the oldest.
+        settings.openStackFold(["x0"], in: "/one/.git")
+        settings.openStackFold(["y0", "y1"], in: "/two/.git")
+        let one = settings.openedStackBranches(in: "/one/.git")
+        #expect(one.count == limit - 2)
+        #expect(one.contains("x0"))
+        #expect(!one.contains("x1"))
+        #expect(settings.openedStackBranches(in: "/two/.git") == ["y0", "y1"])
     }
 }
 

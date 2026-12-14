@@ -31,6 +31,8 @@ extension InfoPaneFacts {
                 /// A run of branches far from the current one, top first,
                 /// drawn as one row until it is expanded.
                 case fold([Row])
+                /// Heads an opened fold's rows, top first, and folds them again.
+                case foldHeader([Row])
                 case trunk(String)
             }
 
@@ -43,6 +45,7 @@ extension InfoPaneFacts {
                 switch kind {
                 case .branch(let row): "branch:\(row.name)"
                 case .fold(let rows): "fold:\(rows.first?.name ?? "")"
+                case .foldHeader(let rows): "fold-header:\(rows.first?.name ?? "")"
                 case .trunk(let name): "trunk:\(name)"
                 }
             }
@@ -51,7 +54,7 @@ extension InfoPaneFacts {
                 switch kind {
                 case .branch(let row): [row]
                 case .fold(let rows): rows
-                case .trunk: []
+                case .foldHeader, .trunk: []
                 }
             }
 
@@ -66,6 +69,8 @@ extension InfoPaneFacts {
         /// Top to bottom, as drawn.
         let rows: [Row]
         var forge: ForgeKind = .github
+        /// The repository's git common dir, which scopes opened folds.
+        var commonDirectory: String?
         /// The last pull request lookup failed, so a row reading no pull
         /// request may have one.
         var pullRequestsFailed = false
@@ -83,15 +88,22 @@ extension InfoPaneFacts {
         /// one lane, each the parent of the one above it. A run of one shows
         /// as itself: a fold row would take the same room and hide its name.
         /// A fold never spans a fork, so the lines around it stay where the
-        /// unfolded rows would put them.
-        func layout(expandedFolds: Set<String>) -> [GraphRow] {
-            var groups: [[Row]] = []
+        /// unfolded rows would put them. A run holding any of
+        /// `openedBranches` shows its rows under a header that folds it again,
+        /// so it stays open while the current branch moves.
+        func layout(openedBranches: Set<String>) -> [GraphRow] {
+            enum Group {
+                case rows([Row])
+                case fold([Row])
+                case opened([Row])
+            }
+            var groups: [Group] = []
             var run: [Row] = []
             func flush() {
-                if run.count > 1, !expandedFolds.contains(run[0].name) {
-                    groups.append(run)
-                } else {
-                    groups += run.map { [$0] }
+                if run.count > 1 {
+                    groups.append(run.contains { openedBranches.contains($0.name) } ? .opened(run) : .fold(run))
+                } else if !run.isEmpty {
+                    groups.append(.rows(run))
                 }
                 run.removeAll()
             }
@@ -101,22 +113,36 @@ extension InfoPaneFacts {
                     run.append(row)
                 } else {
                     flush()
-                    if isFar { run = [row] } else { groups.append([row]) }
+                    if isFar { run = [row] } else { groups.append(.rows([row])) }
                 }
             }
             flush()
 
             let trunkRow = GraphRow(kind: .trunk(trunk), lane: 0, parentID: nil)
-            let graphRows = groups.map { group in
-                GraphRow(kind: group.count == 1 ? .branch(group[0]) : .fold(group), lane: group[0].lane, parentID: nil)
+            var graphRows: [GraphRow] = []
+            // Lines that would run into an opened run's top row end at its header.
+            var headers: [String: String] = [:]
+            for group in groups {
+                switch group {
+                case .rows(let rows):
+                    graphRows += rows.map { GraphRow(kind: .branch($0), lane: $0.lane, parentID: nil) }
+                case .fold(let rows):
+                    graphRows.append(GraphRow(kind: .fold(rows), lane: rows[0].lane, parentID: nil))
+                case .opened(let rows):
+                    let header = GraphRow(kind: .foldHeader(rows), lane: rows[0].lane, parentID: "branch:\(rows[0].name)")
+                    headers[rows[0].name] = header.id
+                    graphRows.append(header)
+                    graphRows += rows.map { GraphRow(kind: .branch($0), lane: $0.lane, parentID: nil) }
+                }
             }
             var rowIDs: [String: String] = [:]
             for graphRow in graphRows {
                 for row in graphRow.rows { rowIDs[row.name] = graphRow.id }
             }
             return graphRows.map { graphRow in
-                let parent = graphRow.rows.last?.parent
-                return GraphRow(kind: graphRow.kind, lane: graphRow.lane, parentID: parent.flatMap { rowIDs[$0] } ?? trunkRow.id)
+                if case .foldHeader = graphRow.kind { return graphRow }
+                let parentID = graphRow.rows.last?.parent.flatMap { headers[$0] ?? rowIDs[$0] } ?? trunkRow.id
+                return GraphRow(kind: graphRow.kind, lane: graphRow.lane, parentID: parentID)
             } + [trunkRow]
         }
 
@@ -150,6 +176,7 @@ extension InfoPaneFacts {
         currentPullRequest: PullRequest? = nil,
         currentPullRequestSource: PullRequestSource? = nil,
         repository: ForgeIdentity? = nil,
+        commonDirectory: String? = nil,
         pullRequestsFailed: Bool = false,
         forge: ForgeKind?
     ) -> StackFacts? {
@@ -175,6 +202,12 @@ extension InfoPaneFacts {
             )
         }
         let shownForge = forge.flatMap { $0 == .none ? nil : $0 } ?? .github
-        return StackFacts(trunk: snapshot.trunk, rows: rows, forge: shownForge, pullRequestsFailed: pullRequestsFailed)
+        return StackFacts(
+            trunk: snapshot.trunk,
+            rows: rows,
+            forge: shownForge,
+            commonDirectory: commonDirectory,
+            pullRequestsFailed: pullRequestsFailed
+        )
     }
 }

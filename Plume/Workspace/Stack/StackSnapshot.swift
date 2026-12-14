@@ -21,6 +21,9 @@ nonisolated struct StackSnapshot: Equatable, Sendable {
 nonisolated struct StackLoad: Equatable, Sendable {
     /// `<git-common-dir>/stack`; nil outside a repository.
     var stateDirectory: String?
+    /// The git common dir with symlinks resolved, so every worktree of a
+    /// repository names it alike.
+    var commonDirectory: String?
     var stateDirectoryExists = false
     var originURL: String?
     var forge: ForgeKind = .none
@@ -46,6 +49,7 @@ nonisolated enum StackSnapshotLoader {
             && (try? Stack.rebaseInProgress(StackContext(git: git, stateDirectory: stateDirectory))) == true
         return StackLoad(
             stateDirectory: stateDirectory,
+            commonDirectory: URL(fileURLWithPath: located.commonDir).resolvingSymlinksInPath().path,
             stateDirectoryExists: FileManager.default.fileExists(atPath: stateDirectory),
             originURL: originURL,
             forge: ForgeKind.resolving(originURL: originURL, override: settings.forge),

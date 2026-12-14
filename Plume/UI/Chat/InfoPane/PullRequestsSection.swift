@@ -235,7 +235,6 @@ struct PullRequestsSection: View, ThemedView {
                 if let stack = groups.stack {
                     PullRequestStackGroup(
                         stack: stack,
-                        tabID: tabID,
                         branchItem: groups.branch,
                         checksPopoverItemID: $checksPopoverItemID
                     )
@@ -330,7 +329,7 @@ struct PullRequestsSection: View, ThemedView {
             }
             if !isExpanded, restackCount > 0 {
                 Image(systemName: StackGraphLayout.restackSymbol)
-                    .foregroundStyle(colors.attention)
+                    .emphasis(.subtle)
                     .help(StackGraphLayout.restackHelp(count: restackCount))
             }
         }
