@@ -1,5 +1,7 @@
 #if DEBUG
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -19,6 +21,32 @@ struct IssuesStateTests {
         let session = state.open(account, issueID: id)
         await session.request?.value
         return session
+    }
+
+    @Test func firstPresentationLoadsIssuesBeforeAnyAccountWasSelected() async throws {
+        let store = LinearStore(cacheDirectory: nil)
+        let fixture = LinearBrowserFixture(scenario: "standard")
+        store.browserFixture = fixture
+        let state = IssuesState(store: store)
+        #expect(state.listValue == "loading")
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        let host = NSHostingView(rootView: IssuesView(state: state, selectedIssue: nil, openIssue: { _, _ in }))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while state.request == nil && ContinuousClock.now < deadline { await Task.yield() }
+        let request = try #require(state.request)
+        await request.value
+        #expect(state.account == fixture.account)
+        #expect(state.rows.first?.id == "APP-123")
     }
 
     @Test func navigationKeepsVisibleContentAndDraftsUntilLastTabCloses() async throws {

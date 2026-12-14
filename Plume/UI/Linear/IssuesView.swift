@@ -93,6 +93,8 @@ private struct IssuesList: View, ThemedView {
                     focusedID = rows[next].id
                 }
             }
+        } else {
+            ProgressView("Loading issues…")
         }
     }
 

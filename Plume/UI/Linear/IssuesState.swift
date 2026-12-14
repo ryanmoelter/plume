@@ -67,7 +67,7 @@ final class IssuesState {
     }
 
     var listValue: String {
-        guard let account else { return "no accounts" }
+        guard let account else { return accounts.isEmpty ? "no accounts" : "loading" }
         if loading { return "loading" }
         if listError != nil { return "failed" }
         return "\(filter.title) · \(lists[ListKey(account: account, filter: filter)]?.count ?? 0)"
