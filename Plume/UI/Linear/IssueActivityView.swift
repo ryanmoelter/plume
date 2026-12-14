@@ -34,7 +34,7 @@ struct IssueActivityView: View {
                 case .activity(let event):
                     HStack(alignment: .firstTextBaseline, spacing: 9) {
                         avatar(event.author)
-                        (Text(event.author).fontWeight(.medium) + Text(" " + event.action) + Text(" · ") + timestamp(entry.date))
+                        Text("\(Text(event.author).fontWeight(.medium)) \(event.action) · \(timestamp(entry.date))")
                             .foregroundStyle(.secondary)
                     }
                     .plumeID("issues-activity", label: event.author, value: event.action)

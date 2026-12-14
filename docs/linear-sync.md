@@ -74,10 +74,10 @@ Read access is enough to browse. To edit a status, priority or assignee, or post
 
 ### Offline scenarios
 
-Launch a Debug build and open Issues.
+Enable Issues in Settings ▸ Labs or pass the Debug override below. Open Issues in the sidebar.
 
 ```sh
-PLUME_ISSUES_FIXTURE=standard /path/to/Plume.app/Contents/MacOS/Plume
+open -g -n --env PLUME_LABS_ISSUES=1 --env PLUME_ISSUES_FIXTURE=standard /path/to/Plume.app
 ```
 
 The fixture replaces the browser’s client only. Other Linear features still use their configured accounts. The sample workspace starts fresh at launch. Changes persist across reads within that run.
