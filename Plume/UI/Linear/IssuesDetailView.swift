@@ -1,7 +1,8 @@
+import AppKit
 import SwiftUI
 
-struct IssuesDetailView: View, ThemedView {
-    @Environment(\.theme) var theme
+struct IssuesDetailView: View {
+    static let linkColor = Color(nsColor: .linkColor)
     @Bindable var state: IssueDetailState
     let detail: LinearBrowserDetail
     let startSession: (LinearIssue) -> Void
@@ -49,8 +50,8 @@ struct IssuesDetailView: View, ThemedView {
                     .frame(maxWidth: .infinity)
                 }
             }
-            .environment(\.markdownLinkColor, colors.selection)
-            .tint(colors.selection)
+            .environment(\.markdownLinkColor, Self.linkColor)
+            .tint(Self.linkColor)
             .environment(\.openURL, OpenURLAction { [isFixture = state.isFixture] url in
                 guard !isFixture, Self.webURL(url.absoluteString) != nil else { return .discarded }
                 return .systemAction
@@ -105,7 +106,7 @@ struct IssuesDetailView: View, ThemedView {
                 let open: () -> Void = { if let url { openURL(url) } }
                 Button(link.title, systemImage: "link", action: open)
                     .buttonStyle(.link)
-                    .foregroundStyle(colors.selection)
+                    .foregroundStyle(Self.linkColor)
                     .help(link.url)
                     .plumeID("issues-link", label: link.title, value: link.url, invoke: open)
                     .disabled(state.isFixture || url == nil)

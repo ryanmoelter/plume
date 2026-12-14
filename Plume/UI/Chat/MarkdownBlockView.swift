@@ -332,7 +332,10 @@ struct InlineMarkdownText: View, ThemedView {
         var result = isUppercased ? attributed.uppercasedPreservingRuns() : attributed
         result.colorPrefix(accentedPrefix, colors.selection)
         if let linkColor {
-            for run in result.runs where run.link != nil { result[run.range].foregroundColor = linkColor }
+            for run in result.runs where run.link != nil {
+                result[run.range].foregroundColor = linkColor
+                result[run.range].underlineStyle = .single
+            }
         }
         return result
     }

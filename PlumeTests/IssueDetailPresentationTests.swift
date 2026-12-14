@@ -59,6 +59,24 @@ struct IssueDetailPresentationTests {
         }
     }
 
+    @Test(arguments: ["checkmark.circle.fill", "xmark.circle.fill", "exclamationmark.square.fill"])
+    func filledMenuSymbolsKeepTheirCutouts(_ symbol: String) throws {
+        let image = try #require(StatusGlyph.symbol(symbol).menuImage(side: 32, color: .systemBlue))
+        let data = try #require(image.tiffRepresentation)
+        let bitmap = try #require(NSBitmapImageRep(data: data))
+        let width = bitmap.pixelsWide
+        let height = bitmap.pixelsHigh
+        // The interior must include both opaque fill and a transparent stroke.
+        var alpha: [CGFloat] = []
+        for x in width * 3 / 8 ..< width * 5 / 8 {
+            for y in height * 3 / 8 ..< height * 5 / 8 {
+                if let color = bitmap.colorAt(x: x, y: y) { alpha.append(color.alphaComponent) }
+            }
+        }
+        #expect(alpha.contains { $0 > 0.9 })
+        #expect(alpha.contains { $0 < 0.1 })
+    }
+
     @Test func datesKeepTheCalendarDayAndRejectInvalidInput() throws {
         let date = try #require(IssueDueDateButton.parse("2028-02-29"))
         #expect(IssueDueDateButton.format(date) == "2028-02-29")
