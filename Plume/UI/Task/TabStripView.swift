@@ -786,6 +786,7 @@ private struct IssueTabStatusIcon: View {
             }
         }
         .font(.caption)
+        .plumeTheme(bodySize: CGFloat(AppSettings.defaultChatFontSize), setsAmbientFont: false)
         .accessibilityHidden(true)
         .plumeID("issue-tab-status-icon", label: label, value: state?.name)
         .task(id: target) {
