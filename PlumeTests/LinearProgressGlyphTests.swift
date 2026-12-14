@@ -80,11 +80,18 @@ struct LinearProgressGlyphTests {
     @Test(arguments: [12.0, 16.0, 22.0])
     func nativeMenuImagesShareTheRequestedBox(points: Double) throws {
         let side = CGFloat(points)
+        var menuSizes: [NSSize] = []
         for glyph in [StatusGlyph.symbol("checkmark.circle.fill"), .symbol("xmark.circle.fill"), .linearProgress(.half)] {
             let image = try #require(glyph.menuImage(side: side, color: .systemGreen))
             #expect(image.size == NSSize(width: side, height: side))
-            #expect(!image.isSymbolImage)
+            let item = NSMenuItem(title: "Status", action: nil, keyEquivalent: "")
+            item.image = image
+            if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
+            let menu = NSMenu()
+            menu.addItem(item)
+            menuSizes.append(menu.size)
         }
+        #expect(menuSizes.allSatisfy { $0 == menuSizes.first })
     }
 
     @MainActor
