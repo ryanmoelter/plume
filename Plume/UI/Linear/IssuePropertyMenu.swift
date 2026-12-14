@@ -10,15 +10,33 @@ struct IssuePropertyMenu: View {
 
     enum Icon: Hashable {
         case workflow(StatusGlyph, Color)
+        case symbol(String, Color = .secondary)
         case priority(Int)
         case person(String?)
 
-        var image: NSImage? {
+        var glyph: (StatusGlyph, Color)? {
             switch self {
-            case let .workflow(glyph, color):
-                return glyph.image(side: 14, color: NSColor(color))
-            case .priority(1):
-                return StatusGlyph.symbol("exclamationmark.square.fill").image(side: 14, color: .systemOrange)
+            case let .workflow(glyph, color): (glyph, color)
+            case let .symbol(symbol, color): (.symbol(symbol), color)
+            case .priority(1): (.symbol("exclamationmark.square.fill"), .orange)
+            default: nil
+            }
+        }
+
+        @ViewBuilder var label: some View {
+            if let (glyph, color) = glyph {
+                StatusGlyphView(glyph).symbolRenderingMode(.monochrome).foregroundStyle(color)
+            } else if let image {
+                Image(nsImage: image).resizable().scaledToFit().foregroundStyle(.secondary)
+            }
+        }
+
+        var image: NSImage? {
+            if let (glyph, color) = glyph {
+                return glyph.menuImage(side: 16, color: NSColor(color))
+            }
+            switch self {
+            case .workflow, .symbol: return nil
             case .priority(let priority) where (2...4).contains(priority):
                 return Self.bars(count: 5 - priority)
             case .priority:
@@ -65,16 +83,13 @@ struct IssuePropertyMenu: View {
     let current: Choice
     let choices: [Choice]
     let select: (String) -> Void
+    var checked: Set<String>?
 
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 7) {
-            if let image = current.icon.image {
-                Image(nsImage: image).resizable().scaledToFit()
-                    .frame(width: 16, height: 16)
-                    .foregroundStyle(.secondary)
-            }
+            current.icon.label.frame(width: 16, height: 16)
             Text(current.title).lineLimit(1)
             Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                 .opacity(hovering ? 1 : 0)
@@ -98,7 +113,7 @@ struct IssuePropertyMenu: View {
         for (item, choice) in zip(menu.items, choices) {
             item.image = choice.icon.image
             if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
-            item.state = choice.id == current.id ? .on : .off
+            item.state = (checked?.contains(choice.id) ?? (choice.id == current.id)) ? .on : .off
         }
         return menu
     }

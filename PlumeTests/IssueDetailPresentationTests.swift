@@ -21,7 +21,8 @@ struct IssueDetailPresentationTests {
         let icons: [IssuePropertyMenu.Icon] = [
             .workflow(.linearProgress(.half), .yellow), .workflow(.symbol("circle"), .gray),
             .priority(0), .priority(1), .priority(2), .priority(3), .priority(4),
-            .person("Alex Chen"), .person(nil)
+            .person("Alex Chen"), .person(nil), .symbol("cpu"), .symbol("play.circle"),
+            .symbol("triangle.lefthalf.filled"), .symbol("circle.fill", .blue)
         ]
         let choices = icons.enumerated().map { index, icon in
             IssuePropertyMenu.Choice(id: String(index), title: "Option \(index)", icon: icon)
@@ -35,6 +36,41 @@ struct IssueDetailPresentationTests {
             #expect(item.state == (index == 1 ? .on : .off))
             if #available(macOS 27, *) { #expect(item.preferredImageVisibility == .visible) }
         }
+    }
+
+    @Test func labelMenusCheckEveryAppliedLabel() {
+        let choices = ["Bug", "Design", "macOS"].map {
+            IssuePropertyMenu.Choice(id: $0, title: $0, icon: .symbol("circle.fill", .blue))
+        }
+        let menu = IssuePropertyMenu(
+            id: "test", title: "Labels", current: choices[1], choices: choices,
+            select: { _ in }, checked: ["Bug", "macOS"]
+        ).makeMenu()
+        #expect(menu.items.map(\.state) == [.on, .off, .on])
+    }
+
+    @Test func urgentAndStatusValuesUseTheSameGlyphsAsTheirMenus() {
+        #expect(IssuePropertyMenu.Icon.priority(1).glyph?.0 == .symbol("exclamationmark.square.fill"))
+        for state in [LinearStateType.completed, .canceled, .started] {
+            let glyph = LinearIssueGlyph.glyph(for: state, progress: .half)
+            let icon = IssuePropertyMenu.Icon.workflow(glyph, .blue)
+            #expect(icon.glyph?.0 == glyph)
+            #expect(icon.image?.size == NSSize(width: 16, height: 16))
+        }
+    }
+
+    @Test func datesKeepTheCalendarDayAndRejectInvalidInput() throws {
+        let date = try #require(IssueDueDateButton.parse("2028-02-29"))
+        #expect(IssueDueDateButton.format(date) == "2028-02-29")
+        #expect(IssueDueDateButton.parse("2027-02-29") == nil)
+        #expect(IssueDueDateButton.parse("2028-02-29T09:00:00Z") == nil)
+    }
+
+    @Test func markdownLinksAndBareURLsAreClickableButCodeIsLiteral() {
+        let source = "[Notes](https://example.com/a) https://example.com/b. `https://example.com/c`"
+        let styled = MarkdownCache.inline(IssueMarkdownView.linkingURLs(source))
+        #expect(styled.runs.compactMap { $0.link?.absoluteString } == ["https://example.com/a", "https://example.com/b"])
+        #expect(String(styled.characters) == "Notes https://example.com/b. https://example.com/c")
     }
 
     @Test func projectIconsHaveAPredictableFallback() {

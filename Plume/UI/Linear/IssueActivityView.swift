@@ -45,7 +45,7 @@ struct IssueActivityView: View {
                             Text(comment.author).fontWeight(.medium)
                             timestamp(entry.date).foregroundStyle(.secondary)
                         }
-                        MarkdownView(comment.body)
+                        IssueMarkdownView(source: comment.body)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)

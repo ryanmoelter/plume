@@ -1,6 +1,7 @@
 import SwiftUI
 
-struct IssuesDetailView: View {
+struct IssuesDetailView: View, ThemedView {
+    @Environment(\.theme) var theme
     @Bindable var state: IssueDetailState
     let detail: LinearBrowserDetail
     let startSession: (LinearIssue) -> Void
@@ -28,7 +29,7 @@ struct IssuesDetailView: View {
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                             if let description = detail.description, !description.isEmpty {
-                                MarkdownView(description)
+                                IssueMarkdownView(source: description)
                                     .plumeID("issues-description", value: description)
                             }
                             if !detail.links.isEmpty { links }
@@ -48,6 +49,8 @@ struct IssuesDetailView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+            .environment(\.markdownLinkColor, colors.selection)
+            .tint(colors.selection)
             .environment(\.openURL, OpenURLAction { [isFixture = state.isFixture] url in
                 guard !isFixture, Self.webURL(url.absoluteString) != nil else { return .discarded }
                 return .systemAction
@@ -102,6 +105,7 @@ struct IssuesDetailView: View {
                 let open: () -> Void = { if let url { openURL(url) } }
                 Button(link.title, systemImage: "link", action: open)
                     .buttonStyle(.link)
+                    .foregroundStyle(colors.selection)
                     .help(link.url)
                     .plumeID("issues-link", label: link.title, value: link.url, invoke: open)
                     .disabled(state.isFixture || url == nil)
@@ -127,5 +131,23 @@ struct IssuesDetailView: View {
         .padding(12)
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.14)))
         .disabled(state.saving || state.loading)
+    }
+}
+
+struct IssueMarkdownView: View {
+    let source: String
+
+    var body: some View {
+        MarkdownView(blocks: MarkdownCache.blocks(for: source).map { $0.mappingInline(Self.linkingURLs) })
+    }
+
+    static func linkingURLs(_ source: String) -> String {
+        let ranges = MarkdownHighlighter.bareLinkRanges(in: source)
+        guard !ranges.isEmpty else { return source }
+        let result = NSMutableString(string: source)
+        for match in ranges.reversed() where match.range == match.url {
+            result.replaceCharacters(in: match.url, with: "<\(result.substring(with: match.url))>")
+        }
+        return result as String
     }
 }

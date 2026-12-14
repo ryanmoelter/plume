@@ -19,6 +19,24 @@ nonisolated enum StatusGlyph: Hashable, Sendable {
             LinearProgressGlyph.image(progress: progress, side: side, color: color)
         }
     }
+
+    /// AppKit menus assign symbol images their own slot. Draw them into the same square as the progress image.
+    @MainActor
+    func menuImage(side: CGFloat, color: NSColor) -> NSImage? {
+        guard let image = image(side: side, color: color) else { return nil }
+        guard case .symbol = self else { return image }
+        return NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let size = image.size
+            let scale = min(rect.width / size.width, rect.height / size.height)
+            let width = size.width * scale
+            let height = size.height * scale
+            image.draw(
+                in: NSRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height),
+                from: .zero, operation: .sourceOver, fraction: 1
+            )
+            return true
+        }
+    }
 }
 
 /// Takes the foreground style, like an `Image(systemName:)`.

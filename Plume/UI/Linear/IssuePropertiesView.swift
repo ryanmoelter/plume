@@ -16,43 +16,22 @@ struct IssuePropertiesView: View, ThemedView {
             VStack(alignment: .leading, spacing: 7) {
                 section("Properties")
                 menus.disabled(saving)
-                if let estimate = row.estimate {
-                    property("Estimate", estimate.formatted(), "triangle.lefthalf.filled")
-                }
-                if let cycle = row.cycle {
-                    property("Cycle", cycle, "play.circle")
-                }
-                if let due = issue.dueDate {
-                    property("Due date", due, "calendar")
-                }
+                IssueDueDateButton(value: issue.dueDate) { update(.dueDate($0)) }
+                    .disabled(saving)
                 property("Team", issue.teamKey, "person.2")
                 property("Updated", row.updatedAt.formatted(.relative(presentation: .named)), "clock")
                     .help(row.updatedAt.formatted())
             }
-            if !detail.labels.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    section("Labels")
-                    FlowLayout {
-                        ForEach(detail.labels.indices, id: \.self) { index in
-                            let name = detail.labels[index]
-                            HStack(spacing: 6) {
-                                Circle().fill(tint(detail.labelColors[name])).frame(width: 8, height: 8)
-                                Text(name).lineLimit(1)
-                            }
-                            .font(.callout)
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
-                            .plumeID("issues-label", label: name)
-                        }
-                    }
-                }
-            }
-            if let project = row.project {
-                VStack(alignment: .leading, spacing: 8) {
-                    section("Project")
-                    property("Project", project, Self.projectSymbol(detail.projectIcon), color: tint(detail.projectColor))
-                        .plumeID("issues-project", label: project, value: detail.projectIcon)
-                }
+            labels.disabled(saving)
+            VStack(alignment: .leading, spacing: 8) {
+                section("Project")
+                IssuePropertyMenu(
+                    id: "issues-project", title: "Project",
+                    current: project(row.projectOption),
+                    choices: [project(nil)] + detail.projects.map { project($0) },
+                    select: { update(.project($0.isEmpty ? nil : $0)) }
+                )
+                .disabled(saving)
             }
             if !detail.related.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
@@ -62,6 +41,7 @@ struct IssuePropertiesView: View, ThemedView {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
                                 LinearIssueGlyph(other.issue, changeKey: other.id).frame(width: 16)
                                 Text(other.issue.title)
+                                    .foregroundStyle(colors.selection)
                                     .multilineTextAlignment(.leading)
                                     .lineLimit(3)
                             }
@@ -95,8 +75,8 @@ struct IssuePropertiesView: View, ThemedView {
     private var propertySummary: String {
         let fields: [(String, String?)] = [
             ("Team", issue.teamKey), ("Project", row.project), ("Cycle", row.cycle),
-            ("Estimate", row.estimate?.formatted()), ("Due date", issue.dueDate),
-            ("Labels", detail.labels.isEmpty ? nil : detail.labels.joined(separator: ", ")),
+            ("Estimate", detail.estimateName), ("Due date", issue.dueDate),
+            ("Labels", detail.selectedLabels.isEmpty ? nil : detail.selectedLabels.map(\.name).joined(separator: ", ")),
             ("Updated", row.updatedAt.formatted(date: .abbreviated, time: .shortened))
         ]
         return fields.compactMap { name, value in value.map { "\(name) \($0)" } }.joined(separator: " · ")
@@ -121,6 +101,77 @@ struct IssuePropertiesView: View, ThemedView {
         IssuePropertyMenu(
             id: "issues-assignee", title: "Assignee", current: person(row.snapshot.assignee),
             choices: users, select: { update(.assignee($0.isEmpty ? nil : $0)) }
+        )
+        if !detail.estimates.isEmpty || row.estimate != nil {
+            IssuePropertyMenu(
+                id: "issues-estimate", title: "Estimate",
+                current: estimate(row.estimate, detail.estimateName),
+                choices: [estimate(nil, nil)] + detail.estimates.map { estimate($0.value, $0.name) },
+                select: { update(.estimate(Double($0))) }
+            )
+            .disabled(detail.estimates.isEmpty)
+        }
+        if !detail.cycles.isEmpty || row.cycleID != nil {
+            IssuePropertyMenu(
+                id: "issues-cycle", title: "Cycle", current: cycle(row.cycleOption),
+                choices: [cycle(nil)] + detail.cycles.map { cycle($0) },
+                select: { update(.cycle($0.isEmpty ? nil : $0)) }
+            )
+        }
+    }
+
+    private var labels: some View {
+        let selected = Set(row.labelIDs)
+        return VStack(alignment: .leading, spacing: 8) {
+            section("Labels")
+            if !detail.selectedLabels.isEmpty {
+                FlowLayout {
+                    ForEach(detail.selectedLabels, id: \.id) { label in
+                        Button { update(.removeLabel(label.id)) } label: {
+                            HStack(spacing: 6) {
+                                Circle().fill(tint(label.color)).frame(width: 8, height: 8)
+                                Text(label.name).lineLimit(1)
+                                Image(systemName: "xmark").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .font(.callout)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove \(label.name)")
+                        .accessibilityLabel("Remove \(label.name)")
+                        .plumeID("issues-label", label: label.name, value: label.id, invoke: { update(.removeLabel(label.id)) })
+                    }
+                }
+            }
+            IssuePropertyMenu(
+                id: "issues-labels", title: "Labels",
+                current: Choice(id: "", title: selected.isEmpty ? "Add label" : "Edit labels", icon: .symbol("tag")),
+                choices: detail.availableLabels.map { label in
+                    let name = label.group.map { "\($0) · \(label.name)" } ?? label.name
+                    return Choice(id: label.id, title: name, icon: .symbol("circle.fill", tint(label.color)))
+                },
+                select: { update(selected.contains($0) ? .removeLabel($0) : .addLabel($0)) },
+                checked: selected
+            )
+        }
+    }
+
+    private func project(_ option: LinearBrowserOption?) -> Choice {
+        Choice(
+            id: option?.id ?? "", title: option?.name ?? "No project",
+            icon: .symbol(Self.projectSymbol(option?.icon), tint(option?.color))
+        )
+    }
+
+    private func cycle(_ option: LinearBrowserOption?) -> Choice {
+        Choice(id: option?.id ?? "", title: option?.name ?? "No cycle", icon: .symbol("play.circle"))
+    }
+
+    private func estimate(_ value: Double?, _ name: String?) -> Choice {
+        Choice(
+            id: value.map { String($0) } ?? "", title: name ?? value?.formatted() ?? "No estimate",
+            icon: .symbol(value == nil ? "triangle" : "triangle.lefthalf.filled")
         )
     }
 

@@ -171,6 +171,49 @@ struct IssuesStateTests {
         #expect(state.rows.first == session.detail?.row)
     }
 
+    @Test func movingBetweenCyclesUpdatesTheCachedListWithoutClosingTheIssue() async throws {
+        let state = await makeState()
+        let session = try await open(state)
+        session.update(.cycle("c25"))
+        await session.request?.value
+        #expect(session.detail?.row.cycle == "Cycle 25")
+        #expect(!state.rows.contains { $0.id == "APP-123" })
+        session.update(.cycle("c24"))
+        await session.request?.value
+        #expect(state.rows.first == session.detail?.row)
+        session.update(.cycle(nil))
+        await session.request?.value
+        #expect(session.detail?.row.cycle == nil)
+        #expect(!state.rows.contains { $0.id == "APP-123" })
+    }
+
+    @Test func propertiesUseTeamChoicesAndSupportClearing() async throws {
+        let state = await makeState()
+        let session = try await open(state)
+        let estimate = try #require(session.detail?.estimates.first { $0.name == "L" })
+        for change in [LinearBrowserChange.estimate(estimate.value), .project("desktop"), .addLabel("design"), .dueDate("2028-02-29")] {
+            session.update(change)
+            await session.request?.value
+            #expect(session.saveError == nil)
+        }
+        let detail = try #require(session.detail)
+        #expect(detail.estimateName == "L")
+        #expect(detail.row.project == "Desktop")
+        #expect(detail.selectedLabels.contains { $0.id == "design" })
+        #expect(detail.row.issue.dueDate == "2028-02-29")
+        for change in [LinearBrowserChange.estimate(nil), .project(nil), .removeLabel("design"), .dueDate(nil)] {
+            session.update(change)
+            await session.request?.value
+            #expect(session.saveError == nil)
+        }
+        let cleared = try #require(session.detail)
+        #expect(cleared.estimateName == nil)
+        #expect(cleared.row.project == nil)
+        #expect(!cleared.selectedLabels.contains { $0.id == "design" })
+        #expect(cleared.row.issue.dueDate == nil)
+        #expect(state.rows.first == cleared.row)
+    }
+
     @Test func sortUsesWorkflowOrderUrgencyAndReversibleDirection() async throws {
         let state = await makeState()
         state.sort = .priority

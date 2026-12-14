@@ -137,6 +137,32 @@ final class IssuesState {
         details[DetailKey(account: account, id: issueID)]
     }
 
+    func tabTarget(for row: LinearBrowserIssue, in account: LinearAccount) -> IssueTabTarget {
+        var target = IssueTabTarget(orgID: account.orgID, issueID: row.id, identifier: row.issue.identifier)
+        let issue = row.issue.resolvingProgress(in: store.catalog(orgID: account.orgID).map { [$0] } ?? [])
+        target.lastStatus = IssueTabTarget.Status(issue, updatedAt: row.updatedAt)
+        return target
+    }
+
+    func tabStatus(for target: IssueTabTarget) -> IssueTabTarget.Status? {
+        guard let account = accounts.first(where: { $0.orgID == target.orgID }) else { return nil }
+        let detail = session(for: account, issueID: target.issueID)?.detail
+        let live = detail.map { detail in
+            var issue = detail.row.issue
+            if issue.stateType == .started, let position = issue.statePosition {
+                let positions = detail.states.filter { $0.type == .started }.compactMap(\.position)
+                issue.startedProgress = LinearStartedProgress(position: position, among: positions)
+            }
+            return IssueTabTarget.Status(issue, updatedAt: detail.row.updatedAt)
+        }
+        return [live, store.tabIssueStatus(for: target), target.lastStatus].compactMap { $0 }
+            .max { $0.updatedAt < $1.updatedAt }
+    }
+
+    func loadTabIssueCache(for target: IssueTabTarget) async {
+        await store.loadTabIssueCache(orgID: target.orgID)
+    }
+
     @discardableResult
     func open(_ account: LinearAccount, issueID: String) -> IssueDetailState {
         let key = DetailKey(account: account, id: issueID)
@@ -158,11 +184,15 @@ final class IssuesState {
             if let index, rows[index].updatedAt > row.updatedAt { continue }
             // Older accounts lack a viewer ID. Their server-filtered rows identify the viewer.
             let viewerID = account.viewerID ?? rows.first?.assigneeID
-            if key.filter == .assignedToMe, row.assigneeID == nil || row.assigneeID != viewerID {
+            let belongs = switch key.filter {
+            case .assignedToMe: row.assigneeID != nil && row.assigneeID == viewerID
+            case .currentCycle: row.inCurrentCycle
+            }
+            if !belongs {
                 if let index { lists[key]?.remove(at: index) }
             } else if let index {
                 if rows[index] != row { lists[key]?[index] = row }
-            } else if key.filter == .assignedToMe {
+            } else {
                 lists[key]?.append(row)
             }
         }
@@ -203,7 +233,12 @@ final class IssueDetailState {
     }
 
     func accept(_ row: LinearBrowserIssue) {
-        if let current = detail?.row, row.updatedAt > current.updatedAt { detail?.row = row }
+        guard let current = detail?.row, row.updatedAt > current.updatedAt else { return }
+        if current.snapshot.teamID != row.snapshot.teamID {
+            reload()
+        } else {
+            detail?.row = row
+        }
     }
 
     func reload() {
