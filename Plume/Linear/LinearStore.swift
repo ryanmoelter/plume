@@ -187,6 +187,15 @@ final class LinearStore: LinearActivitySink {
         stateBox(for: identifier.uppercased()).value
     }
 
+    func issueTabTarget(identifier: String, url: URL) -> IssueTabTarget? {
+        guard url.host == "linear.app", let slug = url.pathComponents.dropFirst().first,
+              let account = browserAccounts.first(where: { $0.urlKey == slug }),
+              let cache = caches[account.orgID], let id = cache.issueID(identifier: identifier),
+              let issue = cache.issue(identifier: identifier)
+        else { return nil }
+        return IssueTabTarget(orgID: account.orgID, issueID: id, identifier: issue.identifier)
+    }
+
     func accountStatus(orgID: String) -> LinearAccountStatus {
         accountStatuses[orgID] ?? .unknown
     }

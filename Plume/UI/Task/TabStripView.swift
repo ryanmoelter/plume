@@ -94,7 +94,6 @@ struct TabStripView: View {
                 }
             }
 
-            // The Reviews surface holds only the queue and its reviews.
             if !task.isSurface {
                 newTabMenu(paneLabel: paneLabel)
             }
@@ -234,6 +233,9 @@ struct TabStripView: View {
             Button(action: openMarkdownFile) {
                 Label("Markdown File…", systemImage: "doc.text")
             }
+            if AppSettings.shared.labsIssuesEnabled {
+                Button("Issues Tab", systemImage: "checklist") { addTab(.issueQueue) }
+            }
             if AppSettings.shared.labsWebTabsEnabled {
                 Button {
                     addTab(.web)
@@ -253,6 +255,7 @@ struct TabStripView: View {
         .plumeID(AccessibilityID.newTabButton, label: paneLabel)
         .plumeMenuItem(AccessibilityID.newChatTabMenuItem, label: paneLabel) { addTab(.agent) }
         .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
+        .plumeMenuItem("new-issues-tab-menu-item", label: paneLabel, isPresent: AppSettings.shared.labsIssuesEnabled) { addTab(.issueQueue) }
         .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
         .plumeMenuItem(AccessibilityID.newMarkdownTabMenuItem, label: paneLabel, invoke: openMarkdownFile)
         .plumeMenuItem(
@@ -442,6 +445,10 @@ private struct TabChip: View {
                     .accessibilityHidden(true)
             case .review:
                 Image(systemName: tab.reviewTarget == .local ? "plus.forwardslash.minus" : "arrow.triangle.pull")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            case .issueQueue, .issue:
+                Image(systemName: tab.kind == .issueQueue ? "checklist" : "circle.dashed")
                     .font(.caption)
                     .accessibilityHidden(true)
             case .reviewQueue:

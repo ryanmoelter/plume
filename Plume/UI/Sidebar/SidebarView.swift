@@ -322,7 +322,7 @@ struct SidebarView: View {
 
     private func selectIssues() {
         selection = .issues
-        isListFocused = true
+        focusList()
     }
 
     private var pinnedRows: some View {
@@ -342,14 +342,17 @@ struct SidebarView: View {
                         .onPress(perform: selectReviews)
                         .transition(.sidebarSearchSwap)
                 }
-            }
 
-            SidebarIssuesRow(isSelected: selection == .issues, onSelect: selectIssues)
-                .sidebarRow(isSelected: selection == .issues)
-                .onTapGesture(perform: selectIssues)
+                if AppSettings.shared.labsIssuesEnabled {
+                    SidebarIssuesRow(isSelected: selection == .issues, onSelect: selectIssues)
+                        .sidebarRow(isSelected: selection == .issues, washID: SidebarSelection.issues)
+                        .onPress(perform: selectIssues)
+                        .transition(.sidebarSearchSwap)
+                }
+            }
         }
         .animation(.easeOut(duration: 0.15), value: search.isActive)
-        .sidebarSelectionWashHost(holdsSelection: selection == .home || selection == .reviews)
+        .sidebarSelectionWashHost(holdsSelection: selection == .home || selection == .reviews || selection == .issues)
         .padding(.horizontal, SidebarMetrics.listHorizontalInset)
         .padding(.bottom, SidebarMetrics.pinnedBarBottomPadding)
     }
@@ -439,7 +442,11 @@ struct SidebarView: View {
     private func moveSelection(by offset: Int) {
         let destination = SidebarKeyboardNavigation.destination(
             from: selection,
-            in: SidebarKeyboardNavigation.entries(taskIDs: navigableTasks.map(\.id), showsReviews: showsReviews),
+            in: SidebarKeyboardNavigation.entries(
+                taskIDs: navigableTasks.map(\.id),
+                showsReviews: showsReviews,
+                showsIssues: AppSettings.shared.labsIssuesEnabled
+            ),
             offset: offset
         )
         if let destination { selection = destination }

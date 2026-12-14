@@ -169,6 +169,15 @@ struct TabContentView: View {
             } else {
                 ReviewLabOffPlaceholder()
             }
+        case .issueQueue, .issue:
+            if !isVisible {
+                Color.clear
+            } else if AppSettings.shared.labsIssuesEnabled {
+                IssueTabHost(task: task, tab: tab)
+            } else {
+                ContentUnavailableView("Issues is off", systemImage: "checklist",
+                                       description: Text("Turn on Issues in Settings → Labs to view this tab."))
+            }
         case .reviewQueue:
             // Unmounted while hidden, which also stops it polling.
             if !isVisible {
@@ -193,6 +202,38 @@ struct TabContentView: View {
                 Color.clear
             }
         }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var startIssueSession: ((LinearIssue) -> Void)?
+    @Entry var openIssueTab: ((IssueTabTarget) -> Void)?
+}
+
+private struct IssueTabHost: View {
+    let task: WorkTask
+    let tab: TaskTab
+    @Environment(IssuesState.self) private var state
+    @Environment(\.startIssueSession) private var startSession
+    @Environment(\.openIssueTab) private var openTab
+
+    var body: some View {
+        if tab.kind == .issueQueue {
+            IssuesView(state: state, selectedIssue: shownIssue, openIssue: open)
+        } else if let target = tab.issueTarget {
+            IssueTabView(state: state, target: target, startSession: { startSession?($0) }, openIssue: open)
+        } else {
+            ContentUnavailableView("Issue unavailable", systemImage: "checklist")
+        }
+    }
+
+    private var shownIssue: IssueTabTarget? {
+        let shown = task.paneTabIDs
+        return task.liveTabs.first { $0.kind == .issue && shown.contains($0.id) }?.issueTarget
+    }
+
+    private func open(_ account: LinearAccount, _ row: LinearBrowserIssue) {
+        openTab?(IssueTabTarget(orgID: account.orgID, issueID: row.id, identifier: row.issue.identifier))
     }
 }
 

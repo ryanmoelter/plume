@@ -47,8 +47,13 @@ struct MainWindow: View {
                 .background { SwitchTransitionDetailAnchor() }
         }
         .onChange(of: issues.accounts) { _, accounts in
-            if selection != .issues { issues.discardDisconnectedAccounts(accounts) }
+            issues.discardDisconnectedAccounts(accounts)
         }
+        .onChange(of: tasks.flatMap { $0.liveTabs.compactMap(\.issueTarget) }, initial: true) { _, targets in
+            issues.keepOpen(targets)
+        }
+        .environment(issues)
+        .environment(\.startIssueSession, startSession)
         .environment(\.openTaskTab) { open(taskID: $0, tabID: $1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
             columnWidths.window = newWidth
@@ -99,7 +104,10 @@ struct MainWindow: View {
             if let id = selection?.taskID, !ids.contains(id) { selection = .home }
         }
         .onChange(of: AppSettings.shared.labsReviewEnabled) { _, isEnabled in
-            if let selection, selection.available(reviewsEnabled: isEnabled) != selection { choose(.home) }
+            if !isEnabled, selection == .reviews { choose(.home) }
+        }
+        .onChange(of: AppSettings.shared.labsIssuesEnabled) { _, isEnabled in
+            if !isEnabled, selection == .issues { choose(.home) }
         }
         .onChange(of: selection) { old, new in
             TaskOpenStamps.shared.record([old?.taskID, new?.taskID].compactMap { $0 }) { [context] id, date in
@@ -179,10 +187,11 @@ struct MainWindow: View {
         guard let task = liveTask(id: taskID) else { return }
         // Selecting the tab would mark it seen while nothing shows it.
         if task.isReviewsSurface, !AppSettings.shared.labsReviewEnabled { return }
+        if task.isIssuesSurface, !AppSettings.shared.labsIssuesEnabled { return }
         let tab = task.orderedTabs.first { $0.id == tabID }
         // Selected before the switch begins, so it waits on the tab it reveals.
         if let tab { TaskStore.selectTab(tab, in: task) }
-        choose(task.isReviewsSurface ? .reviews : .task(task.id))
+        choose(.task(task.id))
         guard let tab else { return }
         BellStore.shared.markSeen(tabID: tab.id)
         Notifier.shared.dismiss(tabID: tab.id)
@@ -199,7 +208,8 @@ struct MainWindow: View {
         switch selection {
         case .task(let taskID): tasks.first { $0.id == taskID }
         case .reviews: tasks.first(where: \.isReviewsSurface) ?? TaskStore.existingReviewsSurface(in: context)
-        case .home, .issues, nil: nil
+        case .issues: tasks.first(where: \.isIssuesSurface) ?? TaskStore.existingSurface(.issues, in: context)
+        case .home, nil: nil
         }
     }
 
@@ -235,9 +245,11 @@ struct MainWindow: View {
     }
 
     private func startSession(_ issue: LinearIssue) {
+        let source = selection
+        let tabID = selectedTask?.selectedTabID
         Task {
             await DraftStore.shared.waitForLoad()
-            guard selection == .issues else { return }
+            guard selection == source, selectedTask?.selectedTabID == tabID else { return }
             HomeComposerTab.shared.compose(mentioning: issue)
             choose(.home)
         }
@@ -263,8 +275,6 @@ struct MainWindow: View {
             TaskDetailView(task: task, showsAgentProviders: showsAgentProviders)
         } else if selection == .home {
             HomeView(tasks: navigableTasks, open: open(taskID:tabID:), select: selectStartedFromHome)
-        } else if selection == .issues {
-            IssuesView(state: issues, startSession: startSession)
         } else {
             ContentUnavailableView(
                 "No Task Selected",
@@ -338,7 +348,8 @@ struct MainWindow: View {
                         from: window.selection,
                         in: SidebarKeyboardNavigation.entries(
                             taskIDs: window.navigableTasks.map(\.id),
-                            showsReviews: AppSettings.shared.labsReviewEnabled
+                            showsReviews: AppSettings.shared.labsReviewEnabled,
+                            showsIssues: AppSettings.shared.labsIssuesEnabled
                         ),
                         offset: offset
                     )
@@ -379,7 +390,8 @@ struct MainWindow: View {
                         isSplit: task.isSplit,
                         toggleSplit: splitToggle,
                         focusOtherPane: task.isSplit ? { TaskStore.focusOtherPane(in: task) } : nil,
-                        isReviewEnabled: AppSettings.shared.labsReviewEnabled,
+                        isReviewEnabled: AppSettings.shared.labsReviewEnabled && !task.isIssuesSurface,
+                        isIssuesEnabled: AppSettings.shared.labsIssuesEnabled && !task.isSurface,
                         isWebTabsEnabled: AppSettings.shared.labsWebTabsEnabled,
                         promptOpenPullRequest: { OpenPullRequestPrompt.shared.taskID = task.id },
                         showPullRequestMode: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
@@ -441,14 +453,23 @@ struct MainWindow: View {
         #if DEBUG
         SwitchLatencyProbe.mark("selected")
         #endif
-        let surfaceID = newSelection?.taskID.flatMap { _ in TaskStore.existingReviewsSurface(in: context)?.id }
+        let task = newSelection?.taskID.flatMap { liveTask(id: $0) }
         let available = newSelection?
-            .normalized(reviewsSurfaceID: surfaceID)
-            .available(reviewsEnabled: AppSettings.shared.labsReviewEnabled)
+            .normalized(
+                reviewsSurfaceID: task?.isReviewsSurface == true ? task?.id : nil,
+                issuesSurfaceID: task?.isIssuesSurface == true ? task?.id : nil
+            )
+            .available(reviewsEnabled: AppSettings.shared.labsReviewEnabled, issuesEnabled: AppSettings.shared.labsIssuesEnabled)
         if available == .reviews { TaskStore.reviewsSurface(in: context) }
+        if available == .issues { TaskStore.issuesSurface(in: context) }
         if available != selection {
             if let hostWindow { SwitchKeyGuard.begin(in: hostWindow) }
-            let incoming = available == .reviews ? TaskStore.existingReviewsSurface(in: context) : available?.taskID.flatMap(liveTask(id:))
+            let incoming: WorkTask? = switch available {
+            case .reviews: TaskStore.existingReviewsSurface(in: context)
+            case .issues: TaskStore.existingSurface(.issues, in: context)
+            case .task: task
+            case .home, nil: nil
+            }
             SwitchTransitionController.controller(for: hostWindow)?.beginTaskSwitch(
                 revealing: SwitchTransitionController.readinessTargets(of: incoming)
             )

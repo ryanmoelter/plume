@@ -108,6 +108,7 @@ final class TaskTab {
 
     /// What a `.review` tab shows, read through `reviewTarget`.
     var reviewTargetRaw: String? = nil
+    var issueTargetRaw: Data? = nil
 
     /// The file a `.markdown` tab edits.
     var markdownPath: String? = nil
@@ -185,10 +186,10 @@ final class TaskTab {
         set { kindRaw = newValue.rawValue }
     }
 
-    /// The Reviews surface's queue tab, which stays first in its pane-0 strip
-    /// and is never closed, dragged or moved. `TaskStore` enforces it.
+    /// A surface's queue stays first in its pane. `TaskStore` enforces it.
     var isPinned: Bool {
-        kind == .reviewQueue && task?.isReviewsSurface == true
+        (kind == .reviewQueue && task?.isReviewsSurface == true)
+            || (kind == .issueQueue && task?.isIssuesSurface == true)
     }
 
     var lastStatus: TaskStatus {
@@ -293,6 +294,11 @@ final class TaskTab {
         set { modelRaw = newValue?.id }
     }
 
+    var issueTarget: IssueTabTarget? {
+        get { issueTargetRaw.flatMap { try? JSONDecoder().decode(IssueTabTarget.self, from: $0) } }
+        set { issueTargetRaw = newValue.flatMap { try? JSONEncoder().encode($0) } }
+    }
+
     var reviewTarget: ReviewTarget {
         get { ReviewTarget(rawValue: reviewTargetRaw) }
         set { reviewTargetRaw = newValue.rawValue }
@@ -356,6 +362,8 @@ final class TaskTab {
         case .reviewQueue: return "Reviews"
         case .markdown:
             return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "Markdown"
+        case .issueQueue: return "Issues"
+        case .issue: return issueTarget?.identifier ?? "Issue"
         case .web:
             return webURL.flatMap { URL(string: $0)?.host() } ?? "Web"
         }

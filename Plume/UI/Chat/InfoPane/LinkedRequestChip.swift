@@ -198,6 +198,7 @@ struct ChildrenLine<Icon: View>: View {
 /// An issue as a chip under the flipped pull request that names it: its
 /// status, then its identifier.
 struct LinkedIssueChip: View, ThemedView {
+    @Environment(\.openIssueTab) private var openIssueTab
     @Environment(\.theme) var theme
 
     let issue: InfoPaneFacts.LinearIssueFacts
@@ -225,7 +226,7 @@ struct LinkedIssueChip: View, ThemedView {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .contextMenu { RowMenuItems(entries: IssueRow.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions)) }
+        .contextMenu { RowMenuItems(entries: IssueRow.menuEntries(issue: issue, showsBubble: showsBubble, actions: actions, openIssueTab: openIssueTab)) }
         .plumeHover { isHovering = $0 }
         .help(issue.title.map { "\(issue.identifier) \($0)" } ?? issue.identifier)
         .plumeID(
