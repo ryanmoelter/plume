@@ -15,30 +15,30 @@ struct AgentProcessOutputTests {
         let script = "echo first; (sleep 0.2; echo final) & exit 0"
         for _ in 0..<2 {
             let lines = Mutex<[String]>([])
-            let linesAtExit = await withCheckedContinuation { (continuation: CheckedContinuation<[String], Never>) in
-                let box = Mutex<AgentProcess?>(nil)
-                let process = AgentProcess(
-                    label: "output drain test",
-                    scheduler: ManualTimeoutScheduler(),
-                    onLine: { line in lines.withLock { $0.append(line) } },
-                    onExit: { _, _ in
-                        let seen = lines.withLock { $0 }
-                        let process = box.withLock { box in
-                            defer { box = nil }
-                            return box
-                        }
-                        DispatchQueue.global().async {
-                            process?.terminate()
-                            continuation.resume(returning: seen)
-                        }
+            let (exits, exited) = AsyncStream.makeStream(of: [String].self)
+            let box = Mutex<AgentProcess?>(nil)
+            let process = AgentProcess(
+                label: "output drain test",
+                scheduler: ManualTimeoutScheduler(),
+                onLine: { line in lines.withLock { $0.append(line) } },
+                onExit: { _, _ in
+                    let seen = lines.withLock { $0 }
+                    let process = box.withLock { box in
+                        defer { box = nil }
+                        return box
                     }
-                )
-                box.withLock { $0 = process }
-                do {
-                    try process.start(arguments: ["/bin/sh", "-c", script], workingDirectory: nil, environment: [:])
-                } catch {
-                    continuation.resume(returning: [])
+                    DispatchQueue.global().async {
+                        process?.terminate()
+                        exited.yield(seen)
+                    }
                 }
+            )
+            box.withLock { $0 = process }
+            try process.start(arguments: ["/bin/sh", "-c", script], workingDirectory: nil, environment: [:])
+            var linesAtExit: [String] = []
+            for await seen in exits {
+                linesAtExit = seen
+                break
             }
             #expect(linesAtExit.last == "final")
         }
@@ -116,24 +116,22 @@ struct AgentProcessOutputTests {
     /// Stdout closes at once while a grandchild writes stderr after the exit,
     /// the order a `command not found` launch can arrive in.
     @Test func aFailedLaunchReportsStderrThatArrivesAfterTheExit() async throws {
-        let holder = Mutex<AgentProcess?>(nil)
-        let exit = await withCheckedContinuation { (continuation: CheckedContinuation<(Int32, String?), Never>) in
-            let process = AgentProcess(
-                label: "late stderr test",
-                scheduler: ManualTimeoutScheduler(),
-                onLine: { _ in },
-                onExit: { status, reason in continuation.resume(returning: (status, reason)) }
-            )
-            holder.withLock { $0 = process }
-            do {
-                try process.start(
-                    arguments: ["/bin/sh", "-c", "(exec 1>&-; sleep 0.3; echo 'claude: command not found' >&2) & exit 127"],
-                    workingDirectory: nil, environment: [:])
-            } catch {
-                continuation.resume(returning: (-1, nil))
-            }
+        let (exits, exited) = AsyncStream.makeStream(of: (Int32, String?).self)
+        let process = AgentProcess(
+            label: "late stderr test",
+            scheduler: ManualTimeoutScheduler(),
+            onLine: { _ in },
+            onExit: { status, reason in exited.yield((status, reason)) }
+        )
+        try process.start(
+            arguments: ["/bin/sh", "-c", "(exec 1>&-; sleep 0.3; echo 'claude: command not found' >&2) & exit 127"],
+            workingDirectory: nil, environment: [:])
+        var exit: (Int32, String?) = (-1, nil)
+        for await reported in exits {
+            exit = reported
+            break
         }
-        defer { holder.withLock { $0 = nil } }
+        withExtendedLifetime(process) {}
         #expect(exit.0 == 127)
         #expect(exit.1 == "claude: command not found")
     }

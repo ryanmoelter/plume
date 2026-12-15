@@ -746,9 +746,6 @@ struct CodexSessionTests {
         return object
     }
 
-    /// Counts no turns: a full run can hold the hops this waits on for longer
-    /// than any count covers. The suite's time limit ends a wait that never
-    /// comes true.
     private func waitUntil(_ condition: () -> Bool) async throws {
         while !condition() {
             try await Task.sleep(for: .milliseconds(5))

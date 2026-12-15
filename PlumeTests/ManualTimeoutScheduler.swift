@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 import Testing
 @testable import Plume
@@ -14,7 +15,7 @@ nonisolated final class ManualTimeoutScheduler: TimeoutScheduler {
         var now = Duration.zero
         var nextID = 0
         var pending: [Int: Pending] = [:]
-        var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        var waiters: [(id: UUID, count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state = Mutex(State())
@@ -48,21 +49,21 @@ nonisolated final class ManualTimeoutScheduler: TimeoutScheduler {
     /// Returns once at least `count` timeouts are pending, or the task is
     /// cancelled.
     func waitUntilScheduled(_ count: Int = 1) async {
+        let id = UUID()
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let ready = state.withLock { state in
                     guard state.pending.count < count, !Task.isCancelled else { return true }
-                    state.waiters.append((count, continuation))
+                    state.waiters.append((id, count, continuation))
                     return false
                 }
                 if ready { continuation.resume() }
             }
         } onCancel: {
-            let waiters = state.withLock { state in
-                defer { state.waiters.removeAll() }
-                return state.waiters.map(\.continuation)
+            let waiter = state.withLock { state in
+                state.waiters.firstIndex { $0.id == id }.map { state.waiters.remove(at: $0).continuation }
             }
-            waiters.forEach { $0.resume() }
+            waiter?.resume()
         }
     }
 

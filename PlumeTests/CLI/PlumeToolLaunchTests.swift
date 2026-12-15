@@ -77,6 +77,8 @@ struct PlumeToolLaunchTests {
         }
         var data = drains.makeAsyncIterator()
         let collected = await data.next() ?? Data()
+        // Reading terminationReason before the reap raises an exception.
+        process.waitUntilExit()
 
         #expect(process.terminationReason == .exit, "plume \(arguments.joined(separator: " ")) never exited")
         #expect(process.terminationStatus == 0)

@@ -221,15 +221,20 @@ nonisolated enum SleepHelperVersionQuery {
         defer { connection.invalidate() }
         let cancelTimeout = Mutex<(@Sendable () -> Void)?>(nil)
         defer { cancelTimeout.withLock { $0?() } }
-        return await withCheckedContinuation { continuation in
-            let once = ResumeOnce(continuation)
-            cancelTimeout.withLock { $0 = scheduler.schedule(after: timeout) { once.resume(nil) } }
-            let helper = connection.remoteObjectProxyWithErrorHandler { _ in once.resume(nil) }
-            guard let helper = helper as? any SleepHelperProtocol else {
-                once.resume(nil)
-                return
+        let once = ResumeOnce<Value>()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                once.attach(continuation)
+                cancelTimeout.withLock { $0 = scheduler.schedule(after: timeout) { once.resume(nil) } }
+                let helper = connection.remoteObjectProxyWithErrorHandler { _ in once.resume(nil) }
+                guard let helper = helper as? any SleepHelperProtocol else {
+                    once.resume(nil)
+                    return
+                }
+                send(helper) { once.resume($0) }
             }
-            send(helper) { once.resume($0) }
+        } onCancel: {
+            once.resume(nil)
         }
     }
 
@@ -291,13 +296,21 @@ nonisolated enum SleepHelperVersionQuery {
 private nonisolated final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value?, Never>?
+    /// Set once `resume` runs, so a continuation attached after it resumes at once.
+    private var result: Value??
 
-    init(_ continuation: CheckedContinuation<Value?, Never>) {
-        self.continuation = continuation
+    func attach(_ continuation: CheckedContinuation<Value?, Never>) {
+        let early: Value?? = lock.withLock {
+            if result == nil { self.continuation = continuation }
+            return result
+        }
+        if let early { continuation.resume(returning: early) }
     }
 
     func resume(_ value: Value?) {
-        let pending = lock.withLock {
+        let pending = lock.withLock { () -> CheckedContinuation<Value?, Never>? in
+            guard result == nil else { return nil }
+            result = .some(value)
             defer { continuation = nil }
             return continuation
         }

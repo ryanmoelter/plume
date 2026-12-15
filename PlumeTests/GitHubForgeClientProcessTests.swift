@@ -58,6 +58,7 @@ struct GitHubForgeClientProcessTests {
         #expect(kill(-process.processIdentifier, SIGKILL) == 0)
         try await gate.readToEnd(&lines)
         for await _ in exited { break }
+        process.waitUntilExit()
 
         #expect(!gate.isOpen, "the kill did not reach the command")
         #expect(process.terminationReason == .uncaughtSignal)

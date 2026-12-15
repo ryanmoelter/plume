@@ -134,8 +134,7 @@ struct AgentProcessCloseOnExecTests {
 
         let inheritorPID = inheritor
         agent.terminate()
-        // Killing the inheritor on a hang frees the stdin it holds, so the
-        // time limit's cancellation can end the wait.
+        // The inheritor holds stdin open, so only killing it ends a hung wait.
         await withTaskCancellationHandler {
             await agent.waitUntilExited()
         } onCancel: {

@@ -353,6 +353,7 @@ struct TranscriptRelocationTests {
         #expect(await recorder.wait { recorder.hasRead(fixture.pathC) })
         await scheduler.waitUntilScheduled()
         scheduler.advance(by: .seconds(60) - .milliseconds(1))
+        #expect(scheduler.pendingCount == 1)
         #expect(store.subagents(forTab: fixture.tab).count == 1)
 
         scheduler.advance(by: .milliseconds(1))
@@ -420,9 +421,7 @@ private final class Liveness {
 }
 
 /// Records what the store published after every read of one tab, and lets a
-/// test wait on that signal. A wait has no deadline: reads come from the main
-/// queue and the cooperative pool, which a full run can hold for a minute, so
-/// only the suite's time limit ends a wait whose read never comes.
+/// test wait on that signal.
 @MainActor
 private final class ReadRecorder {
     struct Read {
