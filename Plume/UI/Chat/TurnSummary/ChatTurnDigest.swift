@@ -111,12 +111,12 @@ nonisolated enum ChatTurnDigest {
         return result
     }
 
-    /// The call's own description, else its name and detail. A command's
+    /// The model's own description, else the tool's name and detail. A command's
     /// leading `cd <worktree> &&` and an MCP tool's `mcp__server__` prefix
     /// carry no meaning a summary could use, and cost the small model words.
     static func label(of call: ToolCall) -> String {
         let summary = call.summary
-        if let description = summary.description { return description }
+        if summary.descriptionIsModelWritten, let description = summary.description { return description }
         let name = toolName(summary.name)
         guard let detail = detail(of: call) else { return name }
         return "\(name): \(trimmed(detail, to: ToolCallSummary.maxDetailLength))"

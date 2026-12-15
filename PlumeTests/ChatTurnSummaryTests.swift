@@ -82,7 +82,7 @@ struct ChatTurnSummaryTests {
         .toolCall(ToolCall(
             id: id,
             name: name,
-            summary: ToolCallSummary(name: name, detail: detail, description: description),
+            summary: ToolCallSummary(name: name, detail: detail, description: description, descriptionIsModelWritten: description != nil),
             input: .json("{}"),
             result: result
         ))
@@ -278,7 +278,7 @@ struct ChatTurnSummaryTests {
     @Test func labelsDropTheWorktreeAndMCPPrefix() {
         let bash = ToolCall(
             id: "t1", name: "Bash",
-            summary: ToolCallSummary(name: "Bash", detail: "cd \"/Users/me/My Repo\" && git status"),
+            summary: ToolCallSummary(name: "Bash", input: ["command": .string("cd \"/Users/me/My Repo\" && git status")]),
             input: .json("{}")
         )
         let mcp = ToolCall(
@@ -291,6 +291,26 @@ struct ChatTurnSummaryTests {
         #expect(ChatTurnDigest.label(of: mcp) == "plume-linear save issue: Add a surface")
         let messages = [message("u1", .user, [.markdown("Go")]), message("a1", .assistant, [.toolCall(mcp)])]
         #expect(ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).contains("Add a surface (failed)"))
+    }
+
+    @Test func aPatternDescriptionGivesWayToTheDigestsLabel() {
+        let read = ToolCall(
+            id: "t1", name: "Read",
+            summary: ToolCallSummary(name: "Read", input: ["file_path": .string("/a/b.swift"), "offset": .number(40), "limit": .number(80)]),
+            input: .json("{}")
+        )
+        let described = ToolCall(
+            id: "t2", name: "Bash",
+            summary: ToolCallSummary(name: "Bash", input: ["command": .string("make"), "description": .string("Build the app")]),
+            input: .json("{}")
+        )
+        #expect(ChatTurnDigest.label(of: read) == "Read: b.swift")
+        #expect(ChatTurnDigest.label(of: described) == "Build the app")
+    }
+
+    @Test func summariesNeedCollapsedTurns() {
+        #expect(TurnSummaryMode.bullets.effective(collapsesTurns: false) == .off)
+        #expect(TurnSummaryMode.bullets.effective(collapsesTurns: true) == .bullets)
     }
 
     /// An interrupted turn writes no closing prose, and without saying so

@@ -113,12 +113,12 @@ struct VisualsSettingsPane: View {
                     Text("Turn summaries")
                     Text("Apple Intelligence describes each collapsed turn's work on this Mac: one line in place of \"Worked\", or a few bullets under it.")
                 }
-                .disabled(!settings.collapsesFinishedTurns)
                 .plumeID(
                     AccessibilityID.turnSummaryPicker,
                     value: settings.turnSummaryMode.rawValue,
                     setValue: { raw in TurnSummaryMode(rawValue: raw).map { settings.turnSummaryMode = $0 } }
                 )
+                .disabled(!settings.collapsesFinishedTurns)
                 let explanation = turnSummaryAvailability.explanation
                 Text(explanation)
                     .font(.callout)

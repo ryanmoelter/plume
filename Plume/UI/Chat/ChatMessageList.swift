@@ -295,8 +295,12 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         turnSummaries?.setVisiblePieceIDs(ids)
     }
 
+    private var summaryMode: TurnSummaryMode {
+        settings.turnSummaryMode.effective(collapsesTurns: settings.collapsesFinishedTurns)
+    }
+
     private var turnSummaryInputs: TurnSummaryInputs {
-        TurnSummaryInputs(mode: settings.turnSummaryMode, revision: turnSummaries?.revision ?? 0)
+        TurnSummaryInputs(mode: summaryMode, revision: turnSummaries?.revision ?? 0)
     }
 
     private struct TurnSummaryInputs: Equatable {
@@ -369,7 +373,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             )
             turns.anchorLiveClock(workStartedAt: workStartedAt)
             pacing?.pace(&turns)
-            turnSummaries?.annotate(&turns, messages: merged, mode: settings.turnSummaryMode)
+            turnSummaries?.annotate(&turns, messages: merged, mode: summaryMode)
             return cache.pieces(
                 for: merged,
                 status: status,

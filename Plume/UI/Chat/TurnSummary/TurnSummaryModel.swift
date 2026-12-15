@@ -10,6 +10,11 @@ nonisolated enum TurnSummaryMode: String, CaseIterable, Sendable {
     /// A few bullets under the row, kept current while the turn runs.
     case bullets
 
+    /// What runs: summaries need collapsed turns to sit on.
+    func effective(collapsesTurns: Bool) -> TurnSummaryMode {
+        collapsesTurns ? self : .off
+    }
+
     var title: String {
         switch self {
         case .off: "Off"
