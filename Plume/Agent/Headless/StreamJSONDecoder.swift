@@ -66,7 +66,8 @@ nonisolated enum StreamJSONDecoder {
             fable: window(from: windows["seven_day_overage_included"]?.objectValue),
             status: info["status"]?.stringValue.flatMap(RateLimitInfo.Status.init(rawValue:)),
             rateLimitType: info["rateLimitType"]?.stringValue,
-            resetsAt: info["resetsAt"]?.doubleValue.map { Date(timeIntervalSince1970: $0) }
+            resetsAt: info["resetsAt"]?.doubleValue.map { Date(timeIntervalSince1970: $0) },
+            overageStatus: info["overageStatus"]?.stringValue
         )
     }
 

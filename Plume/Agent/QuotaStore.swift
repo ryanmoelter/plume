@@ -46,7 +46,7 @@ final class QuotaStore {
     private var latestRejection: RejectedLimit? = nil
 
     /// The usage limit the account is held at, or nil once the stream says
-    /// `allowed` or the limit's reset time passes.
+    /// `allowed`, overage takes over, or the limit's reset time passes.
     var rejectedLimit: RejectedLimit? { rejectedLimit(at: now) }
 
     /// `now` advances only once a minute, so a countdown that has to land on
@@ -97,7 +97,7 @@ final class QuotaStore {
 
     private func recordLimit(_ rateLimit: RateLimitInfo) {
         guard let status = rateLimit.status else { return }
-        let limit = status == .rejected ? RejectedLimit(rateLimit) : nil
+        let limit = rateLimit.isBlocked ? RejectedLimit(rateLimit) : nil
 #if DEBUG
         injection?.realRejection = limit
 #endif
@@ -316,7 +316,8 @@ enum QuotaPersistence {
 }
 
 /// A usage limit the account has hit, from a `rate_limit_event` whose
-/// `status` is `rejected`.
+/// `status` is `rejected` while overage can't take over, or from an injected
+/// `limitHit`, which always holds the account.
 struct RejectedLimit: Equatable {
     /// The wire's `rateLimitType`: `five_hour` or `seven_day`, among others.
     let rateLimitType: String?

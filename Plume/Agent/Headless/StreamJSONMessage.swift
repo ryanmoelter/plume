@@ -58,6 +58,15 @@ nonisolated struct RateLimitInfo: Equatable, Codable {
     /// `seven_day`, among others.
     var rateLimitType: String?
     var resetsAt: Date?
+    /// `allowed` while extra usage can carry the session past a `rejected`
+    /// window.
+    var overageStatus: String?
+
+    /// A `rejected` window holds the account only when overage can't take
+    /// over: a session on overage reports `rejected` and keeps working.
+    var isBlocked: Bool {
+        status == .rejected && overageStatus != "allowed" && !isUsingOverage
+    }
 
     /// The limit state stays off disk: a persisted `rejected` could outlive
     /// its reset across a relaunch.

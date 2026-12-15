@@ -239,8 +239,9 @@ struct PacingMarkLayoutTests {
     }
 }
 
-/// A `rejected` `rate_limit_event` holds the account at a limit until a later
-/// event says `allowed` or the limit's reset passes. Nothing about it reaches
+/// A `rejected` `rate_limit_event` holds the account at a limit, unless
+/// overage can take over, until a later event says `allowed` or the limit's
+/// reset passes. Nothing about it reaches
 /// disk.
 @MainActor
 struct QuotaRejectedLimitTests {
@@ -331,6 +332,46 @@ struct QuotaRejectedLimitTests {
         let windowReset = now.addingTimeInterval(3600)
         store.record(info(.rejected, fiveHourResetsAt: windowReset), at: now)
         #expect(store.rejectedLimit?.resetsAt == windowReset)
+    }
+
+    /// Captured from Claude Code 2.1.340 while the session kept working on
+    /// extra usage.
+    private let rejectedOnOverageLine = """
+    {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1797353400,"rateLimitType":"five_hour","overageStatus":"allowed","overageResetsAt":1798761600,"isUsingOverage":true,"overageInUse":true,"unifiedWindows":{"five_hour":{"utilization":1.01,"resetsAt":1797353400,"status":"rejected","surpassedThreshold":1},"seven_day":{"utilization":0.21,"resetsAt":1797735600,"status":"allowed"}}}}
+    """
+
+    @Test func aRejectedWindowOnOverageHoldsNothing() throws {
+        let overage = try decode(rejectedOnOverageLine)
+        #expect(overage.status == .rejected)
+        #expect(overage.overageStatus == "allowed")
+        #expect(!overage.isBlocked)
+
+        let store = QuotaStore(now: now)
+        store.record(info(.rejected, resetsAt: now.addingTimeInterval(600)), at: now)
+        store.record(overage, at: now.addingTimeInterval(10))
+        #expect(store.rejectedLimit == nil)
+
+        let limitText = TurnResult(
+            subtype: "error_during_execution",
+            isError: true,
+            text: "You've hit your limit",
+            totalCostUSD: nil,
+            contextWindow: nil,
+            inputTokens: nil,
+            cacheReadInputTokens: nil,
+            cacheCreationInputTokens: nil,
+            outputTokens: nil
+        )
+        #expect(TurnRecoveryReason.classify(limitText, wasInterrupted: false, rejectedLimit: store.rejectedLimit) == nil)
+    }
+
+    @Test func aRejectionBlocksOnlyWhenOverageCannotTakeOver() {
+        var rejected = info(.rejected)
+        #expect(rejected.isBlocked)
+        rejected.overageStatus = "rejected"
+        #expect(rejected.isBlocked)
+        rejected.overageStatus = "allowed"
+        #expect(!rejected.isBlocked)
     }
 
     @Test func aRejectionNeverReachesDisk() throws {
