@@ -80,7 +80,7 @@ final class StackStore {
     init(
         load: @escaping @Sendable (String, ProjectsConfiguration) async -> StackLoad = StackStore.loadWithGit,
         client: @escaping @MainActor (ForgeKind, String?) -> (any ForgeClient)? = StackStore.forgeClient,
-        pollScheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+        pollScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall)
     ) {
         self.load = load
         self.client = client

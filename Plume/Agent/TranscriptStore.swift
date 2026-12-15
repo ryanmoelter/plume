@@ -70,7 +70,7 @@ final class TranscriptStore {
     /// directory separately from the transcript, before or after it, and until
     /// it lands the tab keeps the subagents it last published rather than
     /// dropping them.
-    private var awaitingSubagents: [UUID: (directory: String, watcher: FileWatcher, cancelExpiry: @Sendable () -> Void)] = [:]
+    private var awaitingSubagents: [UUID: (id: UUID, directory: String, watcher: FileWatcher, cancelExpiry: @Sendable () -> Void)] = [:]
     /// The subagents each tab shows only because an earlier read had them: the
     /// latest read could not read their files.
     private var carriedSubagentIDs: [UUID: Set<String>] = [:]
@@ -163,7 +163,7 @@ final class TranscriptStore {
         statusOverrides: SubagentStatusOverrides = .shared,
         projectsDirectory: URL = SessionJSONLReader.projectsDirectory,
         carriedSubagentExpiry: Duration = .seconds(60),
-        expiryScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
+        expiryScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall),
         isTabLive: @escaping @MainActor (UUID) -> Bool = TranscriptStore.hasLiveSession
     ) {
         self.debounce = debounce
@@ -349,15 +349,15 @@ final class TranscriptStore {
             self?.scheduleRead(tabID: tabID)
         }
         watcher.start()
-        let watch = ObjectIdentifier(watcher)
-        let cancelExpiry = expiryScheduler.schedule(after: carriedSubagentExpiry) {
-            Task { @MainActor [weak self] in
+        let watch = UUID()
+        let cancelExpiry = expiryScheduler.schedule(after: carriedSubagentExpiry) { [weak self] in
+            Task { @MainActor in
                 // A watch that replaced this one owns the expiry now.
-                guard let self, awaitingSubagents[tabID].map({ ObjectIdentifier($0.watcher) }) == watch else { return }
-                expireCarriedSubagents(tabID: tabID)
+                guard let self, self.awaitingSubagents[tabID]?.id == watch else { return }
+                self.expireCarriedSubagents(tabID: tabID)
             }
         }
-        awaitingSubagents[tabID] = (directory, watcher, cancelExpiry)
+        awaitingSubagents[tabID] = (watch, directory, watcher, cancelExpiry)
         // Back already, between the read that missed it and this watch, which
         // only reports an arrival it waits for. This runs while a read is
         // publishing, so the next read starts after that finishes.

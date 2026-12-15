@@ -58,7 +58,7 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     init(
         label: String,
         ledger: AgentProcessLedger? = nil,
-        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall),
         onLine: @escaping @Sendable (String) -> Void,
         onExit: @escaping @Sendable (Int32, String?) -> Void
     ) {
@@ -249,6 +249,8 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     /// transcript, short enough not to stall app termination.
     private static let gracePeriod: TimeInterval = 2
 
+    private static let backstopFactor: Double = 10
+
     /// Signals the child's whole process group, falling back to the single
     /// process when it leads no group of its own. `-m` on the spawning shell
     /// is what creates that group.
@@ -262,7 +264,10 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         let expired = Mutex(false)
         let cancel = scheduler.schedule(after: .seconds(timeout)) { expired.withLock { $0 = true } }
         defer { cancel() }
-        while !expired.withLock({ $0 }) {
+        // A starved queue can deliver the scheduler's expiry late, or never;
+        // the escalation must still finish.
+        let backstop = ContinuousClock.now + .seconds(timeout * Self.backstopFactor)
+        while !expired.withLock({ $0 }), ContinuousClock.now < backstop {
             if !process.isRunning { return true }
             Thread.sleep(forTimeInterval: 0.05)
         }

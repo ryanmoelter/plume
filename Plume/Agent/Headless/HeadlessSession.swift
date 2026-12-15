@@ -199,7 +199,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     @ObservationIgnored private var subagentWakeHold: Task<Void, Never>?
     @ObservationIgnored var subagentWakeGrace: Duration = .seconds(2)
     /// Times the wake grace that follows the last background task.
-    @ObservationIgnored var wakeGraceScheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+    @ObservationIgnored var wakeGraceScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall)
     private var backgroundTaskWakeHold: WakeHold?
 
     private struct WakeHold {
@@ -1730,10 +1730,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func beginBackgroundTaskWakeHold() {
         backgroundTaskWakeHold?.cancel()
         let id = UUID()
-        let cancel = wakeGraceScheduler.schedule(after: subagentWakeGrace) {
-            Task { @MainActor [weak self] in
-                guard let self, backgroundTaskWakeHold?.id == id else { return }
-                backgroundTaskWakeHold = nil
+        let cancel = wakeGraceScheduler.schedule(after: subagentWakeGrace) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.backgroundTaskWakeHold?.id == id else { return }
+                self.backgroundTaskWakeHold = nil
             }
         }
         backgroundTaskWakeHold = WakeHold(id: id, cancel: cancel)

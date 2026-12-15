@@ -12,11 +12,25 @@ nonisolated protocol TimeoutScheduler: Sendable {
 }
 
 nonisolated struct DispatchTimeoutScheduler: TimeoutScheduler {
+    enum Clock: Sendable {
+        /// Stops while the Mac sleeps, like `DispatchTime`.
+        case uptime
+        /// Counts time the Mac spends asleep, like `ContinuousClock` and `Date`.
+        case wall
+    }
+
+    var clock: Clock = .uptime
+
     func schedule(after delay: Duration, _ action: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
         let isCancelled = Mutex(false)
         let (seconds, attoseconds) = delay.components
-        DispatchQueue.global().asyncAfter(deadline: .now() + Double(seconds) + Double(attoseconds) / 1e18) {
+        let interval = Double(seconds) + Double(attoseconds) / 1e18
+        let run: @Sendable () -> Void = {
             if !isCancelled.withLock({ $0 }) { action() }
+        }
+        switch clock {
+        case .uptime: DispatchQueue.global().asyncAfter(deadline: .now() + interval, execute: run)
+        case .wall: DispatchQueue.global().asyncAfter(wallDeadline: .now() + interval, execute: run)
         }
         return { isCancelled.withLock { $0 = true } }
     }
