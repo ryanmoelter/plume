@@ -129,12 +129,17 @@ private struct ChatFindBar: View, ThemedView {
 private struct ChatFindField: NSViewRepresentable {
     let model: ChatFindModel
     let query: String
+    /// Read only so that a new request updates the field.
     let focusRequest: Int
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(string: query)
+        let field = FindTextField(string: query)
+        field.onMoveToWindow = { [weak coordinator = context.coordinator, weak field] in
+            guard let coordinator, let field else { return }
+            coordinator.focusIfRequested(field)
+        }
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -153,23 +158,41 @@ private struct ChatFindField: NSViewRepresentable {
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.model = model
         if field.stringValue != query { field.stringValue = query }
-        guard context.coordinator.focusRequest != focusRequest else { return }
-        context.coordinator.focusRequest = focusRequest
-        // Out of SwiftUI's update pass before moving first responder.
-        DispatchQueue.main.async {
-            guard let window = field.window else { return }
-            window.makeFirstResponder(field)
-            field.currentEditor()?.selectAll(nil)
+        context.coordinator.focusIfRequested(field)
+    }
+
+    final class FindTextField: NSTextField {
+        var onMoveToWindow: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { onMoveToWindow?() }
         }
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var model: ChatFindModel
-        var focusRequest = 0
+        private var isFocusScheduled = false
 
         init(model: ChatFindModel) {
             self.model = model
+        }
+
+        /// The model, not this coordinator, records which request was
+        /// served, so a field remounted by a task switch takes no focus.
+        func focusIfRequested(_ field: NSTextField) {
+            guard model.wantsFieldFocus, !isFocusScheduled else { return }
+            isFocusScheduled = true
+            // Out of SwiftUI's update pass before moving first responder.
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self else { return }
+                isFocusScheduled = false
+                guard model.wantsFieldFocus, let field, let window = field.window,
+                      window.makeFirstResponder(field) else { return }
+                field.currentEditor()?.selectAll(nil)
+                model.fieldDidTakeFocus()
+            }
         }
 
         func controlTextDidChange(_ notification: Notification) {
