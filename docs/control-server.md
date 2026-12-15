@@ -84,7 +84,7 @@ A parent tab with child sessions attached to it in the strip has a `tab-children
 | `describe` | `target` | one such description |
 | `invoke` | `target` | `{via: "closure" \| "click"}`; disabled controls are refused |
 | `setValue` | `target`, `value` | `{}`; the composer, or a control that registered `setValue` |
-| `readText` | `target` | `{text, rows?: [{index, text}]}`; rows for `chatList` and `window`. The composer adds `selection: {location, length}` in UTF-16 offsets, and `checkboxes: [{line, isChecked, rect}]` for the checkboxes in its visible area, `line` counted from 0 |
+| `readText` | `target` | `{text, rows?: [{index, text}]}`; rows for `chatList` and `window`. The composer adds `selection: {location, length}` in UTF-16 offsets, `checkboxes: [{line, isChecked, rect}]` for the checkboxes in its visible area, `line` counted from 0, and `referenceChips: [{range, title?, fullTitle?, isCut, rects, columnMaxX, toolTip?}]` for its chips there. `title` is the title as drawn, `rects` holds one rect per line the token takes, and `columnMaxX` is where the text column ends |
 | `clickSpan` | `matching`, `target?`, `occurrence = 0` | `{rect, windowNumber, view}` of the text that was clicked. A text view is scrolled to the span first; a span still off screen is an error, not a click |
 | `click` | `x`, `y`, `windowNumber?`, `clickCount = 1` | `{rect, windowNumber, view}`; `view` is the class the mouse-down hit-tested to |
 | `pointerDrag` | `fromX`, `fromY`, `toX`, `toY`; `windowNumber?`, `clickCount = 1`, `steps = 10` | `{rect, windowNumber, view}` at the end point; mouse-down, `steps` `.leftMouseDragged` events along the line, mouse-up |
@@ -293,6 +293,7 @@ Called with no point, `drag` instead surveys the window: every registered destin
   c click x=560 y=300 clickCount=2
   ```
 - **Launch with `-NSAppSleepDisabled YES` before timing a `resize`.** An instance that is never frontmost falls under App Nap after a minute or two: its priority drops and each step's timing jumps several-fold with nothing in the app changed. The argument turns App Nap off for that launch only and writes nothing to defaults.
+- **A composer chip refits its title after a whole-text layout, which a live resize puts off to its end.** Read `referenceChips` after a plain `resize`, or after `resize live=true` returns. Mid-drag, a chip still holds the width it had, so it can break inside its token until the resize ends.
 - **Set the sidebar's width with `sidebar.width`, not a drag.** Dragging the divider past the sidebar's minimum collapses it. `sidebar.width` clamps instead and reports `isCollapsed`, which is true after a drag or a narrow window collapsed it. `expand=true` brings it back. The collapse persists in the debug build's shared defaults, so restore the sidebar before quitting a scratch instance. While collapsed, the sidebar's controls unregister, so a `list` of them comes back empty rather than with their old frames. `sidebar-resize-handle` still takes `setValue` with a width and `invoke` to reset to the ideal width, but reports nothing back.
 
   ```
