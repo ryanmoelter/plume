@@ -6,9 +6,8 @@ import SwiftUI
 ///
 /// The text stays one `FadeWipeText` whatever the caption shows, so a turn
 /// finishing wipes its activity to "Worked for …" rather than swapping rows.
-/// The clock rides inside the wipe, right after its text. Outside it, the
-/// clock would wait where the wider text ends for the whole wipe, then slide
-/// back, and a label changing every second or two would never settle.
+/// The clock stays outside the wipe, so its ticks never start one, and the
+/// wipe's width follows the text, so the clock rides right after it.
 struct ChatActivityCaption: View, ThemedView {
     enum Glyph: Equatable {
         case none
@@ -36,34 +35,66 @@ struct ChatActivityCaption: View, ThemedView {
     /// summarized turn's duration.
     var trailing: String?
 
+    /// The glyph and clock ease out of the line rather than leave it, so
+    /// what follows slides over with them. They keep drawing what they last
+    /// showed until they are gone.
+    @State private var glyphPresence: Double
+    @State private var shownGlyph: Glyph
+    @State private var clockPresence: Double
+    @State private var shownClockStart: Date?
+
+    init(
+        glyph: Glyph,
+        caption: Caption,
+        wipeKey: AnyHashable? = nil,
+        clockStart: Date? = nil,
+        verbSeed: Date? = nil,
+        trailing: String? = nil
+    ) {
+        self.glyph = glyph
+        self.caption = caption
+        self.wipeKey = wipeKey
+        self.clockStart = clockStart
+        self.verbSeed = verbSeed
+        self.trailing = trailing
+        _glyphPresence = State(initialValue: glyph == .none ? 0 : 1)
+        _shownGlyph = State(initialValue: glyph)
+        _clockPresence = State(initialValue: clockStart == nil ? 0 : 1)
+        _shownClockStart = State(initialValue: clockStart)
+    }
+
     var body: some View {
-        HStack(spacing: 6) {
-            switch glyph {
-            case .none:
-                EmptyView()
-            case .ellipsis:
-                WorkingEllipsis(color: colors.activity)
-                    .transition(.opacity)
-            case .subagents:
-                Image(systemName: StatusSymbol.subagents.filled)
-                    .foregroundStyle(colors.activity)
-                    .transition(.opacity)
+        HStack(spacing: 0) {
+            CaptionPresenceSlot(presence: glyphPresence) {
+                glyphView(glyph == .none ? shownGlyph : glyph)
+                    .padding(.trailing, 6)
             }
+            .opacity(glyphPresence)
+            .clipped()
             // Ticks only while something in it changes with time. The digits
             // change without an animation on purpose: animating a `Text` on
             // every tick kept an interpolation running most of the time and
             // cost a measurable share of the main thread.
             TimelineView(ChatActivitySchedule(clockStart: clockStart, verbSeed: caption == .verb ? verbSeed : nil)) { context in
-                HStack(spacing: 4) {
-                    FadeWipeText(text(at: context.date), key: wipeKey) { text in
-                        Self.line(text, clock: clockStart.map { ElapsedTime.formatted(context.date.timeIntervalSince($0)) })
+                HStack(spacing: 0) {
+                    FadeWipeText(text(at: context.date), key: wipeKey, width: .follows) { text in
+                        Text(text).lineLimit(1)
                     }
                     if let trailing {
                         Text(trailing)
                             .fixedSize()
                             .emphasis(.subtle)
+                            .padding(.leading, 4)
                             .transition(.opacity)
                     }
+                    CaptionPresenceSlot(presence: clockPresence) {
+                        if let start = clockStart ?? shownClockStart {
+                            Text(ElapsedTime.formatted(context.date.timeIntervalSince(start)))
+                                .padding(.leading, 4)
+                        }
+                    }
+                    .opacity(clockPresence)
+                    .clipped()
                 }
                 .emphasis(.secondary)
                 .animation(.easeOut(duration: 0.3), value: trailing)
@@ -71,17 +102,35 @@ struct ChatActivityCaption: View, ThemedView {
         }
         .font(typography.caption.font)
         .monospacedDigit()
-        // A turn finishing drops the glyph as its text wipes; easing it out
-        // keeps the line from jumping left under the wipe.
-        .animation(FadeWipeText<Text>.wipe, value: glyph)
+        // A turn finishing drops the glyph and the clock as its text wipes.
+        .onChange(of: glyph) { _, new in
+            if new != .none { shownGlyph = new }
+            withAnimation(FadeWipeText<String, Text>.wipe) {
+                glyphPresence = new == .none ? 0 : 1
+            } completion: {
+                if glyphPresence == 0 { shownGlyph = .none }
+            }
+        }
+        .onChange(of: clockStart) { _, new in
+            if let new { shownClockStart = new }
+            withAnimation(FadeWipeText<String, Text>.wipe) {
+                clockPresence = new == nil ? 0 : 1
+            } completion: {
+                if clockPresence == 0 { shownClockStart = nil }
+            }
+        }
     }
 
-    private static func line(_ text: String, clock: String?) -> some View {
-        HStack(spacing: 4) {
-            Text(text).lineLimit(1)
-            if let clock {
-                Text(clock).fixedSize()
-            }
+    @ViewBuilder
+    private func glyphView(_ glyph: Glyph) -> some View {
+        switch glyph {
+        case .none:
+            EmptyView()
+        case .ellipsis:
+            WorkingEllipsis(color: colors.activity)
+        case .subagents:
+            Image(systemName: StatusSymbol.subagents.filled)
+                .foregroundStyle(colors.activity)
         }
     }
 
@@ -93,6 +142,27 @@ struct ChatActivityCaption: View, ThemedView {
             guard let verbSeed else { return "Working…" }
             return "\(WorkingVerb.forTurn(startedAt: verbSeed, elapsed: now.timeIntervalSince(verbSeed)))…"
         }
+    }
+}
+
+/// Lays its content out at its own width and reports `presence` of that
+/// width. Animating `presence` re-lays the line every frame, so what
+/// follows the slot moves with it.
+private struct CaptionPresenceSlot: Layout {
+    var presence: Double
+
+    var animatableData: Double {
+        get { presence }
+        set { presence = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let size = subviews.first?.sizeThatFits(.unspecified) else { return .zero }
+        return CGSize(width: size.width * presence, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
     }
 }
 

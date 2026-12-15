@@ -1,35 +1,56 @@
 import SwiftUI
 
+/// How wide a `FadeWipeText` is while it wipes.
+enum FadeWipeWidth {
+    /// The wider of the two texts, easing to the new one's once the wipe
+    /// ends. Whatever follows waits where the wider text ends.
+    case widest
+    /// Moves from the old text's width to the new one's with the wipe,
+    /// which clips the old text's tail, so whatever follows rides along.
+    /// The old text clears as the new one arrives, and both finish
+    /// together.
+    case follows
+}
+
 /// Text that changes with one wipe from left to right: the new text shows
 /// behind a trailing soft edge while the old text clears ahead of a leading
 /// one, a fixed gap apart, so the two never overlap. With Reduce Motion on,
 /// it crossfades instead. The first value shows without any animation, and
 /// an idle text draws only `content`: no mask, no task, no geometry reader.
-struct FadeWipeText<Content: View>: View {
-    private let text: String
+struct FadeWipeText<Value: Equatable, Content: View>: View {
+    typealias Width = FadeWipeWidth
+
+    private let text: Value
     /// What the text belongs to. A new key with the text means a different
     /// line took this one's place, so the text changes without a wipe.
     private let key: AnyHashable?
-    private let content: (String) -> Content
+    private let width: Width
+    private let content: (Value) -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var state: FadeWipeState
+    @State private var state: FadeWipeState<Value>
     /// Wipes run so far. It only ever grows, so no animation runs backward
     /// through a reset; a wipe's progress is its distance past `wipeStart`.
     @State private var sweeps: Double = 0
     @State private var wipeStart: Double = 0
-    /// The wider of the two texts, which the wipe crosses.
-    @State private var wipeWidth: CGFloat = 0
+    @State private var outgoingWidth: CGFloat = 0
+    @State private var incomingWidth: CGFloat = 0
 
     static var wipe: Animation { .spring(duration: 0.45, bounce: 0) }
-    /// Eases the frame to the new text's width, and so any icons after it,
-    /// once the last wipe ends.
+    /// In `.widest`, eases the frame to the new text's width, and so any
+    /// icons after it, once the last wipe ends.
     static var settleWidth: Animation { .easeOut(duration: 0.2) }
     /// Far longer than a wipe, so it only fires when a completion was lost.
     static var watchdog: Duration { .seconds(1) }
 
-    init(_ text: String, key: AnyHashable? = nil, @ViewBuilder content: @escaping (String) -> Content) {
+    init(
+        _ text: Value,
+        key: AnyHashable? = nil,
+        width: Width = .widest,
+        @ViewBuilder content: @escaping (Value) -> Content
+    ) {
         self.text = text
         self.key = key
+        self.width = width
         self.content = content
         _state = State(initialValue: FadeWipeState(text))
     }
@@ -44,11 +65,14 @@ struct FadeWipeText<Content: View>: View {
                 FadeWipe(
                     sweeps: sweeps,
                     start: wipeStart,
-                    width: wipeWidth,
-                    outgoing: content(outgoing),
+                    mode: width,
+                    outgoingWidth: outgoingWidth,
+                    incomingWidth: incomingWidth,
+                    outgoing: content(outgoing)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { outgoingWidth = $0 },
                     incoming: content(state.shown)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { incomingWidth = $0 }
                 )
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { wipeWidth = $0 }
                 // A completion that never arrives would leave both texts drawn.
                 .task(id: state.step) {
                     let step = state.step
@@ -76,17 +100,17 @@ struct FadeWipeText<Content: View>: View {
 
     private struct Keyed: Equatable {
         let key: AnyHashable?
-        let text: String
+        let text: Value
     }
 
-    private func settle(on text: String) {
+    private func settle(on text: Value) {
         state.settle(on: text)
         sweeps = sweeps.rounded(.up)
     }
 
     /// Called inside an animation, so the frame changing width to fit both
     /// texts moves with it.
-    private func perform(_ step: FadeWipeState.Step) {
+    private func perform(_ step: FadeWipeState<Value>.Step) {
         guard step == .wipe else { return }
         wipeStart = sweeps.rounded(.up)
         let token = state.step
@@ -100,7 +124,7 @@ struct FadeWipeText<Content: View>: View {
 
 /// The text a wipe shows. A change mid-wipe only retargets it: the wipe in
 /// flight finishes, then one more runs from what it showed to the latest text.
-struct FadeWipeState: Equatable {
+struct FadeWipeState<Value: Equatable>: Equatable {
     enum Phase: Equatable {
         case idle, wiping
     }
@@ -111,21 +135,21 @@ struct FadeWipeState: Equatable {
     }
 
     /// The text wiping in, or the only text while idle.
-    private(set) var shown: String
+    private(set) var shown: Value
     /// The text wiping out; nil while idle.
-    private(set) var outgoing: String?
-    private(set) var target: String
+    private(set) var outgoing: Value?
+    private(set) var target: Value
     private(set) var phase = Phase.idle
     /// Counts the wipes started and the settles, so a completion can say
     /// which wipe it finishes.
     private(set) var step = 0
 
-    init(_ text: String) {
+    init(_ text: Value) {
         shown = text
         target = text
     }
 
-    mutating func retarget(_ text: String) -> Step {
+    mutating func retarget(_ text: Value) -> Step {
         target = text
         guard phase == .idle, text != shown else { return .none }
         return startWipe()
@@ -145,7 +169,7 @@ struct FadeWipeState: Equatable {
 
     /// Jumps straight to `text` and retires the wipe in flight, so its
     /// completion changes nothing.
-    mutating func settle(on text: String) {
+    mutating func settle(on text: Value) {
         shown = text
         outgoing = nil
         target = text
@@ -163,41 +187,55 @@ struct FadeWipeState: Equatable {
 }
 
 /// Both texts, leading-aligned, each masked by its own soft edge. One
-/// progress value drives both edges, the old text's a fixed gap ahead of the
-/// new text's, across the wider text plus both edges and the gap.
-private struct FadeWipe<Content: View>: View, Animatable {
+/// progress value drives both edges, the old text's always at least a fixed
+/// gap ahead of the new text's.
+private struct FadeWipe<Outgoing: View, Incoming: View>: View, Animatable {
     var sweeps: Double
     let start: Double
-    let width: CGFloat
-    let outgoing: Content
-    let incoming: Content
+    let mode: FadeWipeWidth
+    let outgoingWidth: CGFloat
+    let incomingWidth: CGFloat
+    let outgoing: Outgoing
+    let incoming: Incoming
 
     var animatableData: Double {
         get { sweeps }
         set { sweeps = newValue }
     }
 
-    /// Sized for the sidebar's title and caption lines: the gap reads as a
-    /// clean break, and the edges stay soft without smearing a short word.
-    static var softness: CGFloat { 14 }
-    static var gap: CGFloat { 4 }
-
     var body: some View {
         let progress = CGFloat(min(max(sweeps - start, 0), 1))
-        let travel = width + 2 * Self.softness + Self.gap
-        // The old text shows right of `lead`, the new one left of `trail`.
-        let lead = -Self.softness + progress * travel
-        let trail = lead - Self.gap
-        ZStack(alignment: .leading) {
-            outgoing
-                .accessibilityHidden(true)
-                .mask { edge(from: lead, to: lead + Self.softness, colors: [.clear, .black]) }
-            incoming.mask { edge(from: trail - Self.softness, to: trail, colors: [.black, .clear]) }
+        let edges = FadeWipeEdges(
+            progress: progress, mode: mode, outgoingWidth: outgoingWidth, incomingWidth: incomingWidth
+        )
+        Group {
+            switch mode {
+            case .widest:
+                ZStack(alignment: .leading) { texts(edges) }
+            case .follows:
+                FadeWipeLayout(progress: progress) { texts(edges) }
+                    .clipped()
+            }
         }
         // Only `sweeps` animates. The next wipe swaps both texts and moves
         // both edges back to the start in an animated transaction, and
         // animating that would draw both texts over each other.
         .transaction { $0.animation = nil }
+    }
+
+    @ViewBuilder
+    private func texts(_ edges: FadeWipeEdges) -> some View {
+        outgoing
+            .accessibilityHidden(true)
+            .mask { edge(from: edges.lead, to: edges.lead + FadeWipeEdges.softness, colors: [.clear, .black]) }
+            .mask {
+                if let end = edges.end {
+                    edge(from: end - FadeWipeEdges.softness, to: end, colors: [.black, .clear])
+                } else {
+                    Color.black
+                }
+            }
+        incoming.mask { edge(from: edges.trail - FadeWipeEdges.softness, to: edges.trail, colors: [.black, .clear]) }
     }
 
     /// A gradient between two points measured from the leading edge.
@@ -209,6 +247,57 @@ private struct FadeWipe<Content: View>: View, Animatable {
                 startPoint: UnitPoint(x: from / span, y: 0.5),
                 endPoint: UnitPoint(x: to / span, y: 0.5)
             )
+        }
+    }
+}
+
+/// Where a wipe's soft edges sit, in points from the leading edge: the old
+/// text shows right of `lead` and left of `end`, the new one left of `trail`.
+struct FadeWipeEdges: Equatable {
+    var lead: CGFloat
+    var trail: CGFloat
+    /// Nil when the old text keeps its whole width.
+    var end: CGFloat?
+
+    /// Sized for the sidebar's title and caption lines: the gap reads as a
+    /// clean break, and the edges stay soft without smearing a short word.
+    static var softness: CGFloat { 14 }
+    static var gap: CGFloat { 4 }
+
+    init(progress: CGFloat, mode: FadeWipeWidth, outgoingWidth: CGFloat, incomingWidth: CGFloat) {
+        let softness = Self.softness, gap = Self.gap
+        switch mode {
+        case .widest:
+            let travel = max(outgoingWidth, incomingWidth) + 2 * softness + gap
+            lead = -softness + progress * travel
+            trail = lead - gap
+            end = nil
+        case .follows:
+            // The new text is whole, and the old one gone, at the same moment.
+            trail = -softness - gap + progress * (incomingWidth + 2 * softness + gap)
+            lead = max(-softness + progress * (outgoingWidth + 2 * softness), trail + gap)
+            end = outgoingWidth + progress * (incomingWidth - outgoingWidth) + softness * (1 - progress)
+        }
+    }
+}
+
+/// Lays both texts out at their own widths, leading-aligned, and reports a
+/// width that moves from the first's to the second's with `progress`.
+private struct FadeWipeLayout: Layout {
+    var progress: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(proposal) }
+        guard let first = sizes.first, let last = sizes.last else { return .zero }
+        return CGSize(
+            width: first.width + (last.width - first.width) * progress,
+            height: sizes.map(\.height).max() ?? 0
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: proposal)
         }
     }
 }
