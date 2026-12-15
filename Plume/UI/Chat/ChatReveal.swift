@@ -615,6 +615,12 @@ struct WordReveal: TextRenderer {
         }
     }
 
+    /// Whether the reveal has started drawing the word holding `index`.
+    func hasReached(_ index: Int) -> Bool {
+        guard position.isFinite else { return position > 0 }
+        return position > Double(Self.word(containing: index, in: wordStarts, length: length).lowerBound)
+    }
+
     func opacity(at index: Int) -> Double {
         let start = Double(Self.word(containing: index, in: wordStarts, length: length).lowerBound)
         guard position > start else { return 0 }

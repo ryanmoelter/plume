@@ -21,13 +21,15 @@ struct ChatSelectionRenderer: TextRenderer {
     var displayPadding: EdgeInsets { chips?.displayPadding ?? EdgeInsets() }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        // A match the streaming reveal has not reached would highlight blank space.
+        let isShown: (Int) -> Bool = { index in reveal?.hasReached(index) ?? true }
         for match in findMatches where match != currentFindMatch {
-            fill(match, with: ChatFindHighlight.match, cornerRadius: 3, layout: layout, in: &ctx)
+            fill(match, with: ChatFindHighlight.match, cornerRadius: 3, layout: layout, shownOnly: isShown, in: &ctx)
         }
         if let currentFindMatch {
             fill(
                 currentFindMatch, with: ChatFindHighlight.current, stroke: ChatFindHighlight.currentStroke,
-                cornerRadius: 3, layout: layout, in: &ctx
+                cornerRadius: 3, layout: layout, shownOnly: isShown, in: &ctx
             )
         }
         if let selected, !selected.isEmpty { fill(selected, with: highlight, layout: layout, in: &ctx) }
@@ -47,6 +49,7 @@ struct ChatSelectionRenderer: TextRenderer {
         stroke: Color? = nil,
         cornerRadius: CGFloat = 0,
         layout: Text.Layout,
+        shownOnly isShown: (Int) -> Bool = { _ in true },
         in ctx: inout GraphicsContext
     ) {
         guard let origin = ChatTextGeometry.origin(of: layout) else { return }
@@ -57,8 +60,9 @@ struct ChatSelectionRenderer: TextRenderer {
             var band: CGRect?
             for run in line {
                 for slice in run {
-                    guard let index = slice.characterIndices.first,
-                          selected.contains(lineStart + origin.distance(to: index)) else { continue }
+                    guard let index = slice.characterIndices.first else { continue }
+                    let offset = lineStart + origin.distance(to: index)
+                    guard selected.contains(offset), isShown(offset) else { continue }
                     let rect = slice.typographicBounds.rect
                     band = band.map { $0.union(rect) } ?? rect
                 }
