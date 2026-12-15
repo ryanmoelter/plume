@@ -30,8 +30,12 @@ nonisolated extension Devices {
         case .claim(let udid, let form, let runtime, let ownerFlag, let ttl, let json):
             let claimant = try claimant(ownerFlag: ownerFlag, environment: environment, devices: devices)
             let claim = try pool.acquire(claimant: claimant, ttl: ttl, udid: udid, filter: SimulatorFilter(form: form, runtime: runtime))
-            if case .tab(let tabID, let socket) = claimant.owner, Simulator.isDrivableInTab(runtime: claim.lease.runtime) {
-                showSimulatorTab(udid: claim.udid, name: claim.lease.name, callerTab: tabID, socket: socket, app: app, console: console)
+            if case .tab(let tabID, let socket) = claimant.owner {
+                if Simulator.isDrivableInTab(runtime: claim.lease.runtime) {
+                    showSimulatorTab(udid: claim.udid, name: claim.lease.name, callerTab: tabID, socket: socket, app: app, console: console)
+                } else {
+                    console.printError("==> no device tab opened: a device tab can't show \(claim.lease.runtime)")
+                }
             }
             if json {
                 try console.print(jsonLine(SimulatorClaimResult(claim)))

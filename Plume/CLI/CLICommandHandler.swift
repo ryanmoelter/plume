@@ -41,6 +41,7 @@ final class CLICommandHandler {
     var physicalDiscovery: PhysicalDeviceDiscovery = .shared
     var remoteDevices = RemoteDeviceDefaults()
     var clock: () -> Date = Date.init
+    var simulatorCatalog: () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
 
     /// What `devices.reserve` falls back on, and how it starts a reservation, so tests reserve
     /// nothing.
@@ -225,6 +226,11 @@ final class CLICommandHandler {
         }
         guard let (task, context) = currentTask(ofTab: params.tabID) else {
             return .failure("no Plume tab \(params.tabID.uuidString)")
+        }
+        // A simulator simctl can't list is left to the tab, which reports why.
+        if case .simulator(let udid) = target, case .listed(_, let simulators) = await simulatorCatalog(),
+           let simulator = simulators.first(where: { $0.udid == udid }), !simulator.isDrivableInTab {
+            return .failure("a device tab can't show \(simulator.name) (\(simulator.runtime)), so none was opened")
         }
         let deviceTabs = task.orderedTabs.filter { $0.kind == .device }
         let tab: TaskTab

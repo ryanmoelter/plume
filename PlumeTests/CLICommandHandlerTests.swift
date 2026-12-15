@@ -376,6 +376,23 @@ struct CLICommandHandlerTests {
         #expect(!original.tabs.contains { $0.kind == .device })
     }
 
+    @Test func showingASimulatorATabCantDriveOpensNoTab() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let handler = makeHandler(task: task)
+        let tv = Simulator(udid: "TV", name: "Apple TV", runtime: "tvOS 26.0", state: "Booted")
+        let phone = Simulator(udid: "PHONE", name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        handler.simulatorCatalog = { .listed(developerDirectory: "/Xcode", simulators: [tv, phone]) }
+
+        let refused = await handler.handle(.showDevice(.init(tabID: caller.id, kind: .simulator, udid: "TV")))
+        #expect(!refused.ok)
+        #expect(task.tabs.count == 1)
+
+        let shown = await handler.handle(.showDevice(.init(tabID: caller.id, kind: .simulator, displayName: "iPhone 17", udid: "PHONE")))
+        #expect(shown.ok)
+        #expect(task.tabs.contains { $0.deviceTarget == .simulator(udid: "PHONE") })
+    }
+
     @Test func showingNeedsAKnownCallerAndATarget() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let caller = try #require(task.tabs.first)

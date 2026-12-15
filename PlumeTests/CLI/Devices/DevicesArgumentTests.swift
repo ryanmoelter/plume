@@ -86,7 +86,9 @@ struct DevicesArgumentTests {
         let tv = run.simulators.add(1, name: "Apple TV", runtime: "tvOS 18.2", state: "Booted")
         let phone = run.simulators.add(2, state: "Booted")
 
-        #expect(run(["claim", "--kind=simulator", tv], environment: inTab).code == 0)
+        let tvClaim = run(["claim", "--kind=simulator", tv], environment: inTab)
+        #expect(tvClaim.code == 0)
+        #expect(tvClaim.console.stderr.contains("no device tab opened: a device tab can't show tvOS 18.2"))
         #expect(try run.store.loadSimulators().leases[tv] != nil)
         #expect(run.app.sent.isEmpty)
 
