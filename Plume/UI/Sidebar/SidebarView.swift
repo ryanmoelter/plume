@@ -352,19 +352,33 @@ struct SidebarView: View {
 
     @ViewBuilder
     private func linearMenuItems(for task: WorkTask) -> some View {
+        let primary = TaskStore.primaryAgentTab(of: task)
         if AppSettings.shared.showsLinearIssues {
-            let primary = TaskStore.primaryAgentTab(of: task)
             Button("Pin Linear Issue…") { linkingLinearTab = primary }
                 .plumeID(AccessibilityID.taskLinkLinearIssueMenuItem, label: TitleStore.shared.displayTitle(for: task))
                 .disabled(!LinearStore.shared.isConfigured || primary == nil)
             let agentTabs = task.orderedLiveTabs.filter { $0.kind == .agent }
-            let working = LinearStore.union(agentTabs.map { LinearStore.shared.links(for: $0, in: task) })
-                .filter { $0.role == .working }
+            let links = agentTabs.isEmpty
+                ? LinearStore.shared.legacyLinks(for: task)
+                : LinearStore.union(agentTabs.map { LinearStore.shared.links(for: $0, in: task) })
+            let working = links.filter { $0.role == .working }
             if !working.isEmpty {
                 Menu("Unpin Linear Issue") {
                     ForEach(working) { issue in
                         Button("Unpin \(issue.identifier)") {
                             TaskStore.unlinkLinearIssue(issue.identifier, from: task)
+                        }
+                    }
+                }
+            }
+        }
+        if primary == nil, AppSettings.shared.showsPullRequestStatus {
+            let legacyPins = TaskStore.legacyPinnedPullRequests(of: task)
+            if !legacyPins.isEmpty {
+                Menu("Unpin Pull Request") {
+                    ForEach(legacyPins, id: \.self) { reference in
+                        Button("Unpin \(reference.numberLabel)") {
+                            TaskStore.unpinLegacyPullRequest(reference, from: task)
                         }
                     }
                 }

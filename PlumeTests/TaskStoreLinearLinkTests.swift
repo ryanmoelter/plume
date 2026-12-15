@@ -5,8 +5,8 @@ import SwiftData
 
 /// The link helpers round-trip `LinearTaskLinks` through
 /// `TaskTab.integrationsData` and leave it untouched when nothing changes.
-/// Task-level calls land on the primary agent tab, and a task-level unlink
-/// touches only the tabs where the issue is working.
+/// Task-level calls land on the primary agent tab, and a task with no agent
+/// tab keeps its links in its own data until it gains one.
 @MainActor
 struct TaskStoreLinearLinkTests {
     private func makeTask() throws -> (WorkTask, ModelContext) {
@@ -104,20 +104,15 @@ struct TaskStoreLinearLinkTests {
         #expect(TaskStore.primaryAgentTab(of: task)?.id == child.id)
     }
 
-    @Test func aTaskLevelUnlinkRecordsOnEveryAgentTab() throws {
+    @Test func aParentCycleFallsBackToTheFirstNestedRoot() throws {
         let (task, context) = try makeTask()
-        let parent = try #require(task.tabs.first)
-        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
-        let other = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
-        let terminal = TaskStore.addTab(to: task, kind: .terminal, in: context)
-        TaskStore.linkLinearIssue("PLUME-7", to: parent)
+        let first = try #require(task.tabs.first)
+        let second = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
+        first.parentTabID = second.id
+        second.parentTabID = first.id
 
-        TaskStore.unlinkLinearIssue("plume-7", from: task)
-
-        for tab in [parent, child, other] {
-            #expect(TaskStore.linearLinks(for: tab).unlinked == ["PLUME-7"])
-        }
-        #expect(terminal.integrationsData == nil)
+        #expect(TaskStore.topLevelAgentTabs(of: task).map(\.id) == [first.id])
+        #expect(TaskStore.primaryAgentTab(of: task)?.id == first.id)
     }
 
     @Test func legacyPinsOfATaskAreReadFromItsOwnData() throws {
@@ -126,5 +121,65 @@ struct TaskStoreLinearLinkTests {
         task.integrationsData = TaskIntegrations(pullRequests: PullRequestTaskLinks(pinned: [reference])).encoded()
 
         #expect(TaskStore.legacyPinnedPullRequests(of: task) == [reference])
+    }
+
+    private func makeTerminalOnlyTask(withLegacy reference: PullRequestReference) throws -> (WorkTask, ModelContext) {
+        let (task, context) = try makeTask()
+        let agent = try #require(task.tabs.first)
+        TaskStore.addTab(to: task, kind: .terminal, in: context)
+        TaskStore.closeTab(agent, in: context)
+        task.integrationsData = TaskIntegrations(
+            linear: LinearTaskLinks(manual: [LinearIssueRef(identifier: "PLUME-7")]),
+            pullRequests: PullRequestTaskLinks(pinned: [reference])
+        ).encoded()
+        return (task, context)
+    }
+
+    @Test func aTaskWithNoAgentTabUnlinksAndUnpinsInItsOwnData() throws {
+        let reference = PullRequestReference(owner: "a", repo: "b", number: 3)
+        let (task, _) = try makeTerminalOnlyTask(withLegacy: reference)
+
+        TaskStore.unlinkLinearIssue("plume-7", from: task)
+        TaskStore.unpinLegacyPullRequest(reference, from: task)
+
+        let legacy = TaskIntegrations.decode(task.integrationsData)
+        #expect(legacy.linear == LinearTaskLinks(unlinked: ["PLUME-7"]))
+        #expect(legacy.pullRequests == nil)
+        #expect(TaskStore.legacyPinnedPullRequests(of: task).isEmpty)
+    }
+
+    @Test func legacyDataMovesOntoTheFirstAgentTabTheTaskGains() throws {
+        let reference = PullRequestReference(owner: "a", repo: "b", number: 3)
+        let (task, context) = try makeTerminalOnlyTask(withLegacy: reference)
+
+        let agent = TaskStore.addTab(to: task, kind: .agent, in: context)
+
+        #expect(task.integrationsData == nil)
+        #expect(TaskStore.linearLinks(for: agent).manual == [LinearIssueRef(identifier: "PLUME-7")])
+        #expect(TaskIntegrations.decode(agent.integrationsData).pullRequests?.pinned == [reference])
+    }
+
+    @Test func legacyDataMovesOntoAnAgentTabMovedIntoTheTask() throws {
+        let reference = PullRequestReference(owner: "a", repo: "b", number: 3)
+        let (task, context) = try makeTerminalOnlyTask(withLegacy: reference)
+        let source = TaskStore.createTask(in: context, siblings: [task])
+        let agent = try #require(source.tabs.first)
+        TaskStore.addTab(to: source, kind: .terminal, in: context)
+
+        #expect(TaskStore.moveTab(agent, to: task))
+
+        #expect(task.integrationsData == nil)
+        #expect(TaskStore.linearLinks(for: agent).manual == [LinearIssueRef(identifier: "PLUME-7")])
+    }
+
+    @Test func aTabOutsideAnyRepositoryIsScopedByItsTasksRepositories() throws {
+        let (task, context) = try makeTask()
+        let tab = try #require(task.tabs.first)
+        let other = TaskStore.addTab(to: task, kind: .terminal, in: context)
+        other.repoPath = "/repos/a"
+
+        #expect(LinearStore.scopeRepositories(of: tab) == ["/repos/a"])
+        tab.repoPath = "/repos/b"
+        #expect(LinearStore.scopeRepositories(of: tab) == ["/repos/b"])
     }
 }

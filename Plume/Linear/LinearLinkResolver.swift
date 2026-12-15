@@ -29,6 +29,7 @@ nonisolated enum LinearLinkResolver {
 
         let teamKeys = catalogs.reduce(into: Set<String>()) { $0.formUnion($1.teamKeys) }
         let unlinked = Set(links.unlinked.map { $0.uppercased() })
+        let suppressed = Set(links.suppressed.map { $0.uppercased() })
 
         for ref in links.manual { update(ref.identifier) { $0.sources.insert(.manual) } }
         for identifier in LinearIdentifier.filter(branchIdentifiers.map { $0.uppercased() }, teamKeys: teamKeys) {
@@ -61,7 +62,7 @@ nonisolated enum LinearLinkResolver {
         }
 
         let linked: [LinkedLinearIssue] = entries.map { identifier, entry in
-            let working = !entry.sources.contains(.unlinked)
+            let working = !entry.sources.contains(.unlinked) && !suppressed.contains(identifier)
                 && (entry.started
                     || !entry.sources.isDisjoint(with: [.manual, .promoted, .branch, .agentStarted]))
             return LinkedLinearIssue(

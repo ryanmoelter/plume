@@ -205,10 +205,23 @@ final class LinearStore: LinearActivitySink {
 
     func links(for tab: TaskTab, branches: [String]) -> [LinkedLinearIssue] {
         let scope = LinearAccountScope.allowedOrgIDs(
-            repositories: tab.repoPath.map { [$0] } ?? [],
+            repositories: Self.scopeRepositories(of: tab),
             configuration: AppSettings.shared.projectsConfiguration
         )
         return scoped(unscopedLinks(for: tab, branches: branches), to: scope)
+    }
+
+    /// A tab outside any repository takes its task's.
+    static func scopeRepositories(of tab: TaskTab) -> [String] {
+        tab.repoPath.map { [$0] } ?? tab.task?.tabRepositories ?? []
+    }
+
+    /// Whether the issue is working on the tab, ignoring the project's
+    /// workspace scope.
+    func isWorking(_ identifier: String, on tab: TaskTab, in task: WorkTask) -> Bool {
+        let id = identifier.uppercased()
+        return unscopedLinks(for: tab, branches: task.linearBranches(of: tab))
+            .contains { $0.identifier == id && $0.role == .working }
     }
 
     /// The task's top-level agent tabs' links, one entry per issue. A child
@@ -1271,6 +1284,11 @@ final class LinearStore: LinearActivitySink {
         decodedLinks.removeValue(forKey: tabID)
     }
 
+    /// Drops the decoded links of a task or tab that is going away.
+    func forgetLinks(ownerID: UUID) {
+        decodedLinks.removeValue(forKey: ownerID)
+    }
+
     private func reportStartedForEveryTab() {
         for (tabID, box) in activityBoxes where !box.evidence.isEmpty { reportStarted(tabID: tabID) }
     }
@@ -1284,7 +1302,6 @@ final class LinearStore: LinearActivitySink {
         guard !new.isEmpty, onAgentStarted(tabID, new) else { return }
         reportedStarted[tabID, default: []].formUnion(new)
     }
-
 
     // MARK: - Bookkeeping
 

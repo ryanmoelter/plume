@@ -838,6 +838,39 @@ struct LinearStoreTests {
         #expect(links.last?.sources == [.manual, .conversation])
     }
 
+    @Test func aTaskLevelUnlinkDemotesWhereWorkingAndHidesEverywhereElse() async throws {
+        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
+        let harness = try await makeHarness([a])
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let parent = try #require(task.tabs.first)
+        let mentioning = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        let quiet = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        let onBranch = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
+        TaskStore.linkLinearIssue("PLUME-5", to: parent)
+        onBranch.branchName = "ryanm/plume-5-work"
+        harness.store.replaceMentions(tabID: mentioning.id, identifiers: ["PLUME-5"])
+
+        TaskStore.unlinkLinearIssue("plume-5", from: task, linear: harness.store)
+
+        for tab in [parent, onBranch] {
+            #expect(TaskStore.linearLinks(for: tab) == LinearTaskLinks(unlinked: ["PLUME-5"]))
+            #expect(harness.store.links(for: tab, in: task).map(\.role) == [.mentioned])
+        }
+        #expect(harness.store.links(for: mentioning, in: task).map(\.role) == [.mentioned])
+        #expect(harness.store.links(for: quiet, in: task).isEmpty)
+
+        TaskStore.recordAgentStartedLinearIssues(["PLUME-5"], inTab: quiet.id, among: [task])
+        #expect(harness.store.links(for: quiet, in: task).isEmpty)
+        quiet.branchName = "ryanm/plume-5-child"
+        #expect(harness.store.links(for: quiet, in: task).map(\.role) == [.mentioned])
+        #expect(harness.store.links(for: task).filter { $0.role == .working }.isEmpty)
+    }
+
     // MARK: Delta sync
 
     @Test func aSyncUpdatesAWantedIssueWithNoLookup() async throws {
