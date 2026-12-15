@@ -624,6 +624,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The turn `messages` make, with the preamble decided only as it is sent.
     private func outgoing(_ messages: [QueuedMessage]) -> OutgoingTurn {
         var turn = OutgoingTurn(parts: messages.flatMap(\.parts))
+        turn.isRecoveryContinue = messages.allSatisfy(\.isRecoveryContinue)
         // A note in front of a slash command would stop the CLI reading it as one.
         guard turn.userBlocks != nil,
               !turn.body.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
@@ -638,7 +639,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Its host messages keep their wire form and marker, and the preamble
     /// waits for the next message the user sends.
     private func requeue(_ turn: OutgoingTurn, atFront: Bool, wasAbsorbed: Bool = false) {
-        let message = QueuedMessage(parts: turn.parts)
+        let message = QueuedMessage(parts: turn.parts, isRecoveryContinue: turn.isRecoveryContinue)
         if atFront {
             queue.insert(message, at: 0)
         } else {
@@ -2165,6 +2166,7 @@ struct OutgoingTurn: Equatable {
     let parts: [QueuedMessage.Part]
     /// Host text carried in front of what the user wrote.
     var preamble: [HostMessage] = []
+    var isRecoveryContinue = false
 
     var display: [UserContentBlock] { parts.map(\.display).mergedIntoOneTurn }
     /// The wire form, before any preamble.

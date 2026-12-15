@@ -129,6 +129,15 @@ struct TurnRecoveryClassifyTests {
         }
     }
 
+    @Test func aClientErrorIsNotAnEarlyStop() {
+        for status in [400, 401, 404, 413] {
+            let ended = result(isError: true, terminalReason: "api_error", apiErrorStatus: status)
+            #expect(TurnRecoveryReason.classify(ended, wasInterrupted: false, rejectedLimit: nil) == nil, "\(status)")
+        }
+        let overloaded = result(isError: true, terminalReason: "api_error", apiErrorStatus: 503)
+        #expect(TurnRecoveryReason.classify(overloaded, wasInterrupted: false, rejectedLimit: nil) == .stoppedEarly(.apiError(status: 503)))
+    }
+
     @Test func a429APIErrorStaysAUsageLimit() {
         let reason = TurnRecoveryReason.classify(
             result(isError: true, terminalReason: "api_error", apiErrorStatus: 429), wasInterrupted: false, rejectedLimit: nil
@@ -404,6 +413,38 @@ struct TurnRecoveryStoppedEarlyTests {
         recovery.dismiss()
         #expect(harness.inFlight == [harness.now, nil])
         #expect(recovery.reason == nil)
+    }
+
+    @Test func anAbortedStreamWaitsForResume() {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+
+        recovery.show(.stoppedEarly(.streamAborted), error: nil)
+
+        #expect(recovery.reason == .stoppedEarly(.streamAborted))
+        #expect(recovery.autoContinueTask == nil)
+    }
+
+    @Test func cancellingAnEarlyStopsContinueLetsGoOfTheTurn() {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+        recovery.show(.stoppedEarly(.cutOffByRelaunch), error: nil)
+
+        recovery.cancelAutoContinue()
+
+        #expect(recovery.reason == .stoppedEarly(.cutOffByRelaunch))
+        #expect(harness.inFlight == [nil])
+    }
+
+    @Test func anExitThatShowsNoEarlyStopLetsGoOfTheTurn() {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+
+        recovery.processExited(midTurn: false, afterStarting: true, error: nil)
+        recovery.processExited(midTurn: true, afterStarting: false, error: "bad flag")
+
+        #expect(recovery.reason == nil)
+        #expect(harness.inFlight == [nil, nil])
     }
 
     @Test func dismissingAnotherBannerLeavesTheMarker() {
@@ -773,6 +814,16 @@ struct HeadlessSessionTurnRecoveryTests {
         session.debugExit(status: 1, errorLine: nil)
 
         #expect(session.turnRecovery.reason == nil)
+    }
+
+    @Test func aContinueThatCannotBeSentStaysMarkedInTheQueue() {
+        let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: StatusEngine(), quotaStore: QuotaStore())
+
+        session.submit(QueuedMessage(parts: [.user([.text(TurnRecovery.stoppedEarlyPrompt)])], isRecoveryContinue: true))
+
+        #expect(!session.isWorking)
+        #expect(session.queue.count == 1)
+        #expect(session.queue.first?.isRecoveryContinue == true)
     }
 
     @Test func anOutputLimitOffersResumeWithItsOwnPrompt() {

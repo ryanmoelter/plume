@@ -106,8 +106,18 @@ struct TurnRecoveryBanner: View, ThemedView {
             Image(systemName: "pause.circle")
                 .imageScale(.small)
                 .foregroundStyle(colors.attention)
-            stoppedEarlyTitle(recovery, cause: cause)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                stoppedEarlyTitle(recovery, cause: cause)
+                // The banner hides the generic error banner, so it carries the error's words.
+                if let detail = recovery.coveredError, !detail.isEmpty {
+                    Text(detail)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                        .emphasis(.secondary)
+                        .help(detail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if recovery.autoContinueAt != nil {
                 Button("Cancel", action: { recovery.cancelAutoContinue() })
                     .help("Don't resume on its own")

@@ -15,6 +15,12 @@ enum StoppedEarlyCause: Equatable {
     case exitedMidTurn
     /// Plume quit or crashed while the turn was running.
     case cutOffByRelaunch
+
+    /// An aborted stream may be a stop made outside Plume, such as from
+    /// Remote Control, which an automatic continue would undo.
+    var allowsAutoContinue: Bool {
+        self != .streamAborted
+    }
 }
 
 /// Why a Claude turn ended in a way Plume offers a way out of.
@@ -75,7 +81,10 @@ enum TurnRecoveryReason: Equatable {
     static func stoppedEarlyCause(of result: TurnResult) -> StoppedEarlyCause? {
         switch result.terminalReason ?? "completed" {
         case "max_turns": return .maxTurns
-        case "api_error": return result.apiErrorStatus == 429 ? nil : .apiError(status: result.apiErrorStatus)
+        case "api_error":
+            // A 4xx is the request's own fault and would fail again; a 429 is a usage limit.
+            guard let status = result.apiErrorStatus else { return .apiError(status: nil) }
+            return (500...599).contains(status) ? .apiError(status: status) : nil
         case "model_error", "malformed_tool_use_exhausted": return .modelError
         case "aborted_streaming", "aborted_tools", "rapid_refill_breaker": return .streamAborted
         case "completed": return result.stopReason == "max_tokens" ? .maxTokens : nil
@@ -165,13 +174,15 @@ final class TurnRecovery {
 
     /// An exit before the session reported itself is a launch that failed,
     /// which the chat's own error and Reconnect explain, and which no
-    /// continue can fix.
+    /// continue can fix. Any exit that shows no early stop lets go of the
+    /// turn, so a relaunch doesn't offer it again.
     func processExited(midTurn: Bool, afterStarting: Bool, error: String?) {
-        guard afterStarting else {
-            cancelAutoContinue()
+        guard afterStarting, midTurn else {
+            if !afterStarting { cancelAutoContinue() }
+            recordTurnInFlight(nil)
             return
         }
-        if midTurn { show(.stoppedEarly(.exitedMidTurn), error: error) }
+        show(.stoppedEarly(.exitedMidTurn), error: error)
     }
 
     /// `allowsAutoContinue` false shows an early stop without continuing it,
@@ -194,7 +205,7 @@ final class TurnRecovery {
     /// Schedules an early stop's continue, if the setting is on and the cap
     /// is not reached.
     func autoContinueIfAllowed() {
-        guard reason?.isStoppedEarly == true, autoContinueTask == nil,
+        guard case .stoppedEarly(let cause) = reason, cause.allowsAutoContinue, autoContinueTask == nil,
               consecutiveAutoContinues < Self.maxConsecutiveAutoContinues,
               autoContinuesStoppedReplies()
         else { return }
@@ -207,9 +218,12 @@ final class TurnRecovery {
         reason = nil
     }
 
-    /// Keeps the banner, without its pending continue.
+    /// Keeps the banner, without its pending continue. Declining an early
+    /// stop's continue also lets go of the cut-off turn, so a relaunch doesn't
+    /// continue it either.
     func cancelAutoContinue() {
         stopTimer()
+        if reason?.isStoppedEarly == true { recordTurnInFlight(nil) }
     }
 
     /// The user letting go of an early stop also lets go of the cut-off turn,
