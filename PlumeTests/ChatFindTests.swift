@@ -314,6 +314,123 @@ struct ChatFindModelTests {
     }
 }
 
+/// Find folds a turn it expanded once the current match leaves it, keeps a
+/// turn open while the next match is still in it, never folds a turn the
+/// reader opened, and on close leaves the current match's turn to the reader.
+@MainActor
+struct ChatFindTurnFoldingTests {
+    private let tabID = UUID()
+
+    init() { MarkdownCache.reset() }
+
+    private func message(_ id: String, _ role: ChatMessage.Role, _ markdown: String) -> ChatMessage {
+        ChatMessage(id: id, role: role, blocks: [.markdown(markdown)], timestamp: nil, isLive: false)
+    }
+
+    private var transcript: [ChatMessage] {
+        [
+            message("u1", .user, "first"),
+            message("a1", .assistant, "A needle.\n\nAnother needle."),
+            message("u2", .user, "second"),
+            message("a2", .assistant, "One more needle."),
+            message("u3", .user, "third"),
+        ]
+    }
+
+    private func toggle(_ key: String, expanded: Bool) -> ChatPiece {
+        ChatPiece(
+            id: ChatTurnCollapse.toggleID(key), messageID: key, role: .assistant,
+            content: .turnToggle(isExpanded: expanded, duration: nil), wash: .none
+        )
+    }
+
+    private func prompt(_ id: String) -> ChatPiece {
+        ChatPiece(id: "\(id)/0", messageID: id, role: .user, content: .markdown(.paragraph(id), index: 0), wash: .none)
+    }
+
+    /// A list showing both finished turns with their work hidden, unless
+    /// `u1Expanded`.
+    private func makeModel(u1Expanded: Bool = false) -> (ChatFindModel, ChatListController, ChatListCommands) {
+        let controller = ChatListController()
+        let pieces = [
+            prompt("u1"), toggle("u1", expanded: u1Expanded),
+            prompt("u2"), toggle("u2", expanded: false),
+            prompt("u3"),
+        ]
+        controller.update(ChatListInputs(pieces: pieces, tabID: tabID))
+        let commands = ChatListCommands()
+        commands.controller = controller
+        let model = ChatFindModel()
+        model.transcriptChanged(ChatFindCorpusInputs(
+            messages: transcript, status: .awaitingReply, hiddenToolUseIDs: [], expandedAgentMessages: [],
+            dimensions: Dimensions(bodySize: 13), referenceRevision: 0, linkBase: nil, teamKeys: [],
+            referenceTitle: { _ in nil }, linearIssueURL: { _ in nil }
+        ))
+        model.attach(commands)
+        return (model, controller, commands)
+    }
+
+    private var overrides: [String: Bool] { ChatTurnExpansion.forTab(tabID).overrides }
+
+    @Test func steppingOutOfATurnFindOpenedFoldsIt() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let (model, controller, commands) = makeModel()
+        defer { controller.tearDown() }
+        _ = commands
+
+        model.open(query: "needle")
+        await model.settle()
+        #expect(overrides == ["u1": true])
+
+        model.next()
+        #expect(overrides == ["u1": true])
+        #expect(model.findOpenedTurns == ["u1"])
+
+        model.next()
+        #expect(overrides == ["u2": true])
+        #expect(model.findOpenedTurns == ["u2"])
+
+        // Back into the turn just folded, which the list has not rebuilt.
+        model.previous()
+        #expect(overrides == ["u1": true])
+        #expect(model.findOpenedTurns == ["u1"])
+    }
+
+    @Test func aTurnTheReaderOpenedIsNeverFolded() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: "u1")
+        let (model, controller, commands) = makeModel(u1Expanded: true)
+        defer { controller.tearDown() }
+        _ = commands
+
+        model.open(query: "needle")
+        await model.settle()
+        model.next()
+        model.next()
+        #expect(overrides == ["u1": true, "u2": true])
+        #expect(model.findOpenedTurns == ["u2"])
+    }
+
+    @Test func closingLeavesTheCurrentMatchsTurnToTheReader() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let (model, controller, commands) = makeModel()
+        defer { controller.tearDown() }
+        _ = commands
+
+        model.open(query: "needle")
+        await model.settle()
+        model.close()
+        #expect(overrides == ["u1": true])
+        #expect(model.findOpenedTurns.isEmpty)
+
+        model.open()
+        await model.settle()
+        model.next()
+        model.next()
+        #expect(overrides == ["u1": true, "u2": true])
+    }
+}
+
 @MainActor
 struct ChatFindHighlightStoreTests {
     @Test func distributesRangesIntoExistingAndNewBoxes() {

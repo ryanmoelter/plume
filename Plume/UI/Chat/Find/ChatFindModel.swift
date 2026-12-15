@@ -88,6 +88,12 @@ final class ChatFindModel {
     @ObservationIgnored private var pendingPlacement: Placement?
     /// The current match when the bar last closed, for a reopen.
     @ObservationIgnored private var closedCurrent: ChatFindMatch?
+    /// Collapsed turns find expanded to show the current match. Each folds
+    /// again once the current match leaves it.
+    @ObservationIgnored private var openedTurns: Set<String> = []
+    /// Turns find folded again. The list may show one open until it
+    /// rebuilds, so a match there reopens it whatever the list shows.
+    @ObservationIgnored private var foldedTurns: Set<String> = []
 
     static let searchDelay = Duration.milliseconds(100)
     /// A streamed reply rebuilds the list every 100 ms; the corpus follows
@@ -189,6 +195,10 @@ final class ChatFindModel {
     func close() {
         guard isOpen else { return }
         closedCurrent = current
+        // The reader is looking at the current match, so its turn stays
+        // open, and becomes theirs.
+        foldOpenedTurns(except: current.flatMap(turnKey(of:)), holding: current?.pieceID)
+        openedTurns.removeAll()
         isOpen = false
         handledFocusRequest = focusRequest
         pendingSearch?.cancel()
@@ -345,11 +355,32 @@ final class ChatFindModel {
 
     private func revealCurrent() {
         guard let match = current, let commands else { return }
+        let turnKey = turnKey(of: match)
+        let reopening = turnKey.map(foldedTurns.contains) ?? false
+        foldOpenedTurns(except: turnKey, holding: match.pieceID)
         let isShown = commands.shownPieceIDs.contains(match.pieceID)
-        let turnKey = isShown ? nil : (corpus?.messageIDs[match.pieceID]).flatMap { messageID in
-            inputs.flatMap { ChatTurnCollapse.turnKey(containing: messageID, in: $0.messages) }
-        }
-        commands.revealMatch(match, turnKey: turnKey, obstructedTop: obstructedTop)
+        let expanded = commands.revealMatch(
+            match, turnKey: isShown && !reopening ? nil : turnKey, reopening: reopening, obstructedTop: obstructedTop
+        )
+        guard let turnKey else { return }
+        foldedTurns.remove(turnKey)
+        if expanded { openedTurns.insert(turnKey) }
+    }
+
+    private func turnKey(of match: ChatFindMatch) -> String? {
+        guard let messageID = corpus?.messageIDs[match.pieceID], let inputs else { return nil }
+        return ChatTurnCollapse.turnKey(containing: messageID, in: inputs.messages)
+    }
+
+    /// Returns every turn find opened but `kept` to its default, holding
+    /// `pieceID` in place on screen.
+    private func foldOpenedTurns(except kept: String?, holding pieceID: String?) {
+        var folding = openedTurns
+        if let kept { folding.remove(kept) }
+        guard !folding.isEmpty else { return }
+        openedTurns.subtract(folding)
+        foldedTurns.formUnion(folding)
+        commands?.restoreDefault(turns: folding, holding: pieceID)
     }
 
     private func dropCorpus() {
@@ -418,6 +449,7 @@ extension ChatFindModel {
     var holdsCorpus: Bool { corpus != nil }
     var holdsInputs: Bool { inputs != nil }
     var holdsStaleCorpus: Bool { corpus != nil && corpusIsStale }
+    var findOpenedTurns: Set<String> { openedTurns }
 
     /// Returns once no search is in flight.
     func settle() async {

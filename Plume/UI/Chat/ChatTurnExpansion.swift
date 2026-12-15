@@ -51,6 +51,12 @@ final class ChatTurnExpansion {
         return moved
     }
 
+    /// Back to `ChatTurnCollapse`'s default, which may be open.
+    func clearOverride(turn key: String) {
+        guard overrides[key] != nil else { return }
+        overrides[key] = nil
+    }
+
     private static var byTab: [UUID: ChatTurnExpansion] = [:]
 
     static func forTab(_ tabID: UUID) -> ChatTurnExpansion {

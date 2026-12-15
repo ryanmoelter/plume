@@ -47,10 +47,24 @@ final class ChatListCommands {
     }
 
     /// Scrolls a find match clear of the find bar, expanding the collapsed
-    /// turn that hides it first.
-    func revealMatch(_ match: ChatFindMatch, turnKey: String?, obstructedTop: CGFloat) {
-        expandIfCollapsed(turnKey)
+    /// turn that hides it first. Returns whether it expanded the turn.
+    ///
+    /// `reopening` expands a turn find folded whose rebuild may not have
+    /// reached the list yet, so its pieces would still read as shown.
+    @discardableResult
+    func revealMatch(_ match: ChatFindMatch, turnKey: String?, reopening: Bool = false, obstructedTop: CGFloat) -> Bool {
+        let expanded = reopening ? reopen(turnKey) : expandIfCollapsed(turnKey)
         controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop)
+        return expanded
+    }
+
+    /// Returns the turns to their default state, holding `pieceID` where it
+    /// is on screen through the rebuild.
+    func restoreDefault(turns keys: Set<String>, holding pieceID: String?) {
+        guard !keys.isEmpty, let controller, let tabID = controller.inputs.tabID else { return }
+        if let pieceID { controller.hold(pieceID: pieceID, overridingFollow: true) }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        for key in keys { expansion.clearOverride(turn: key) }
     }
 
     /// Drops a match reveal still waiting for its piece or its layout.
@@ -101,10 +115,24 @@ final class ChatListCommands {
         controller?.scrollWhenPresent(to: pieceID)
     }
 
-    private func expandIfCollapsed(_ turnKey: String?) {
+    @discardableResult
+    private func expandIfCollapsed(_ turnKey: String?) -> Bool {
         guard let turnKey, let controller, let tabID = controller.inputs.tabID,
-              controller.isCollapsed(turn: turnKey) else { return }
-        ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
+              controller.isCollapsed(turn: turnKey) else { return false }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        // Already open, but the list has not rebuilt yet.
+        guard expansion.overrides[turnKey] != true else { return false }
+        expansion.setExpanded(true, turn: turnKey)
+        return true
+    }
+
+    /// An override already there is the reader's, and stays theirs.
+    private func reopen(_ turnKey: String?) -> Bool {
+        guard let turnKey, let tabID = controller?.inputs.tabID else { return false }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        guard expansion.overrides[turnKey] == nil else { return false }
+        expansion.setExpanded(true, turn: turnKey)
+        return true
     }
 }
 
