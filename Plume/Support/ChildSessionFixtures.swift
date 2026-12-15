@@ -38,7 +38,9 @@ import SwiftData
 ///   same set and shows none, and "Document the sync" adds PLUME-191 and
 ///   shows its whole set. In a second task, "Split the API client" and
 ///   "Port the API tests" share PLUME-195 at the task level, and each shows
-///   its own: PLUME-196 and PLUME-197.
+///   its own: PLUME-196 and PLUME-197. Each of its tabs shows a one-exchange
+///   chat from a transcript written under Application Support, so selecting
+///   one mounts the info pane.
 @MainActor
 enum ChildSessionFixtures {
     private static let root = "/tmp/plume-fixtures/child-sessions"
@@ -159,12 +161,40 @@ enum ChildSessionFixtures {
                 for tab in [api, tests] { _ = TaskStore.linkLinearIssue("PLUME-195", to: tab) }
                 _ = TaskStore.linkLinearIssue("PLUME-196", to: api)
                 _ = TaskStore.linkLinearIssue("PLUME-197", to: tests)
+                for tab in [parent, mirror, docs, api, tests] { seedTranscript(for: tab) }
             default:
                 Log.app.error("Unknown PLUME_SEED_CHILD_SESSIONS case \(seedCase, privacy: .public)")
             }
         }
         Log.app.info("Smoke harness seeded \(tasks.count) child-session task(s)")
         return tasks
+    }
+
+    /// A one-exchange transcript, so the tab shows a chat and its info pane
+    /// rather than the empty state.
+    private static func seedTranscript(for tab: TaskTab) {
+        let folder = AppPaths.applicationSupport.appending(path: "fixtures/child-sessions")
+        let file = folder.appending(path: "\(tab.id.uuidString).jsonl")
+        let sessionID = tab.id.uuidString.lowercased()
+        let cwd = tab.workingDirectoryPath ?? ""
+        let rows: [[String: Any]] = [
+            ["type": "user", "uuid": "\(sessionID)-1", "parentUuid": NSNull(), "isSidechain": false,
+             "sessionId": sessionID, "cwd": cwd, "timestamp": "2026-12-01T10:00:00.000Z",
+             "message": ["role": "user", "content": tab.title]],
+            ["type": "assistant", "uuid": "\(sessionID)-2", "parentUuid": "\(sessionID)-1", "isSidechain": false,
+             "sessionId": sessionID, "cwd": cwd, "timestamp": "2026-12-01T10:00:05.000Z",
+             "message": ["role": "assistant", "content": [["type": "text", "text": "On it."]]]],
+        ]
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let lines = try rows.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+            try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            Log.app.error("Couldn't write a fixture transcript: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        tab.sessionJSONLPath = file.path
+        TranscriptStore.shared.watch(tabID: tab.id, transcriptPath: file.path)
     }
 
     private static func worktree(_ name: String, branch: String, pullRequest: PullRequestFetchState) -> Folder {
