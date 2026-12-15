@@ -512,9 +512,11 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     }
 
     /// Ends a lease; a simulator Plume booted starts its grace period rather than shutting down.
+    /// One a tab still shows starts it at the first sweep after the shown hold lapses.
     private static func endLease(_ udid: String, in state: inout State, now: Date) {
         state.registry.leases[udid] = nil
-        state.boots[.simulator, udid]?.idleSince = now
+        guard let record = state.boots[.simulator, udid] else { return }
+        state.boots[.simulator, udid]?.idleSince = record.isShown(at: now) ? nil : now
     }
 
     /// The lease removed, or nil when `udid` wasn't leased. Another owner's lease needs `force`.

@@ -475,7 +475,8 @@ final class DeviceLeaseCoordinator {
     /// refuses the boot.
     ///
     /// The boot and the lease's hand-off run as one block on the tab's queue, so a tab's next boot
-    /// never runs while this one still holds its lease.
+    /// never runs while this one still holds its lease. A boot ended while still queued never
+    /// starts, and throws `CancellationError`.
     func bootSimulator(_ udid: String, tabID: UUID) async throws {
         guard let simulators, let app = appSocket else {
             throw CLIFailure("Plume's command-line server isn't running, so it can't boot a simulator within the device caps.")
@@ -491,6 +492,7 @@ final class DeviceLeaseCoordinator {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
                 queue.async {
                     continuation.resume(with: Result {
+                        guard attempt.isActive else { throw CancellationError() }
                         let pool = SimulatorPool(
                             store: simulators.store,
                             environment: simulators.environment,

@@ -622,7 +622,7 @@ struct SimulatorPoolTests {
     }
 
     /// The shown hold lasts `DevicePool.shownHold` (180 s) past the last show, and the grace (300 s)
-    /// starts only once it lapses.
+    /// starts at the first sweep after it lapses, even with no sweep between the release and then.
     @Test func theGraceStillAppliesAfterAnAgentReleasesAShownThenUnshownSimulator() throws {
         let udid = env.add(1)
         _ = try claim(bob, udid)
@@ -631,8 +631,7 @@ struct SimulatorPoolTests {
         _ = try claim(alice, udid)
         advance(10)
         _ = try pool().release(udid, owner: alice.owner, force: false)
-        _ = try pool().sweep()
-        #expect(env.shutDown.isEmpty)
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == nil)
 
         advance(DevicePool.shownHold)
         _ = try pool().sweep()

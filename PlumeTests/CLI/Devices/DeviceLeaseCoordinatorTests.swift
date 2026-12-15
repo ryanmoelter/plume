@@ -554,6 +554,23 @@ struct DeviceLeaseCoordinatorSimulatorTests {
         #expect(!coordinator.isBootingSimulator(tabID: tab))
     }
 
+    @Test func aQueuedBootEndedBeforeItRunsNeverStarts() async throws {
+        let store = try makeDeviceStore()
+        let coordinator = coordinator(store: store)
+        let tab = UUID()
+        let (first, second) = (env.add(1), env.add(2))
+        let gate = DispatchSemaphore(value: 0)
+        let boots = await overlappingBoots(coordinator, tab: tab, first: first, second: second, gate: gate)
+        coordinator.abandonSimulatorBoot(tabID: tab)
+        gate.signal()
+        try await boots.first.value
+
+        await #expect(throws: CancellationError.self) { try await boots.second.value }
+        #expect(env.booted == [first])
+        #expect(try store.loadSimulators().leases.isEmpty)
+        #expect(try store.loadBoots()[.simulator, second] == nil)
+    }
+
     @Test func aTabsBootHandsTheSimulatorToTheShownHoldSoAnAgentCanClaimIt() async throws {
         let store = try makeDeviceStore()
         let coordinator = coordinator(store: store)
