@@ -670,17 +670,16 @@ final class ChatListController: NSObject {
         }
     }
 
-    /// Scrolls so the line holding `range` shows between `obstructedTop` and
-    /// the floating composer, centered in that band, and leaves the viewport
-    /// alone when it already shows there. A piece not realized yet goes to
-    /// the band's top first, and its line is placed once it lays out.
+    /// Scrolls the line holding `range` into the middle third of the band
+    /// between `obstructedTop` and the floating composer, by the shortest
+    /// way (`ChatTextRevealPlacement`). A piece not realized yet goes to the
+    /// band's top first, and its line is placed once it lays out.
     func revealText(_ range: Range<Int>, in pieceID: String, obstructedTop: CGFloat) {
         guard items[pieceID] != nil else {
             pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop)
             return
         }
         let top = max(inputs.leadingInset, obstructedTop)
-        let band = max(model.viewportHeight - top - model.trailingInset, 0)
         let refining = pendingText.flatMap { $0.pieceID == pieceID && $0.isRefining ? $0 : nil }
         pendingText = nil
         guard let line = lineRect(of: range, in: pieceID) else {
@@ -697,10 +696,12 @@ final class ChatListController: NSObject {
             return
         }
         let offset = animator.scroll.map { resolve($0.target) } ?? scrollView.contentView.bounds.origin.y
-        if animator.scroll == nil, line.minY >= offset + top, line.maxY <= offset + top + band { return }
-        let lineInPiece = line.minY - model.slotTop(of: pieceID)
-        let distance = lineInPiece - top - max(band - line.height, 0) / 2
-        scroll(to: .itemOffset(pieceID, distance: distance), animated: true)
+        let placement = ChatTextRevealPlacement(viewportHeight: model.viewportHeight, top: top, bottom: model.trailingInset)
+        let destination = placement.offset(placing: line.minY, line.maxY, from: offset)
+        // A scroll in flight is retargeted at the piece even when it already
+        // ends well placed, so it lands anchored there.
+        guard let destination = destination ?? (animator.scroll == nil ? nil : offset) else { return }
+        scroll(to: .itemOffset(pieceID, distance: destination - model.slotTop(of: pieceID)), animated: true)
     }
 
     /// A piece can hold several `Text`s, each reporting its own layout.
