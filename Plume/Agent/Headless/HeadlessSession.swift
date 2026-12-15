@@ -198,7 +198,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     @ObservationIgnored private var subagentWakeHold: Task<Void, Never>?
     @ObservationIgnored var subagentWakeGrace: Duration = .seconds(2)
-    private var backgroundTaskWakeHold: Task<Void, Never>?
+    /// Times the wake grace that follows the last background task.
+    @ObservationIgnored var wakeGraceScheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+    private var backgroundTaskWakeHold: WakeHold?
+
+    private struct WakeHold {
+        let id: UUID
+        let cancel: @Sendable () -> Void
+    }
 
     /// A `result` that arrived while `deliveringMessages` was not empty. The
     /// CLI runs an undelivered message as its own turn about a tenth of a
@@ -1722,11 +1729,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// `subagentWakeGrace` covers for subagents.
     private func beginBackgroundTaskWakeHold() {
         backgroundTaskWakeHold?.cancel()
-        backgroundTaskWakeHold = Task { [weak self, grace = subagentWakeGrace] in
-            try? await Task.sleep(for: grace)
-            guard !Task.isCancelled else { return }
-            self?.backgroundTaskWakeHold = nil
+        let id = UUID()
+        let cancel = wakeGraceScheduler.schedule(after: subagentWakeGrace) {
+            Task { @MainActor [weak self] in
+                guard let self, backgroundTaskWakeHold?.id == id else { return }
+                backgroundTaskWakeHold = nil
+            }
         }
+        backgroundTaskWakeHold = WakeHold(id: id, cancel: cancel)
     }
 
     private func endBackgroundTaskWakeHold() {

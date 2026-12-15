@@ -7,6 +7,7 @@ import Testing
 /// client that has no process behind it, so the mapping onto Plume's own
 /// types is what gets asserted.
 @MainActor
+@Suite(.hangGuard)
 struct CodexSessionTests {
     private final class Box {
         var lines: [String] = []
@@ -745,12 +746,12 @@ struct CodexSessionTests {
         return object
     }
 
+    /// Counts no turns: a full run can hold the hops this waits on for longer
+    /// than any count covers. The suite's time limit ends a wait that never
+    /// comes true.
     private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<10_000 {
-            if condition() { return }
-            await Task.yield()
+        while !condition() {
+            try await Task.sleep(for: .milliseconds(5))
         }
-        Issue.record("condition never became true")
-        throw CancellationError()
     }
 }
