@@ -749,10 +749,15 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func sendQueueIntoRunningTurn() -> Bool {
         let messages = queue
         queue = []
+        return sendIntoRunningTurn(messages, requeueAtFront: true)
+    }
+
+    @discardableResult
+    private func sendIntoRunningTurn(_ messages: [QueuedMessage], requeueAtFront: Bool) -> Bool {
         let turn = outgoing(messages)
         let message = DeliveringMessage(id: UUID().uuidString.lowercased(), turn: turn)
         guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, priority: .next, uuid: message.id)) else {
-            requeue(turn, atFront: true)
+            requeue(turn, atFront: requeueAtFront)
             return false
         }
         turnHostMessages += HostMessageTally(turn.hosts)
@@ -1297,11 +1302,6 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
     }
 
-    /// Approves an `ExitPlanMode` call. Allowing the call only answers the
-    /// tool; the CLI has no field on that response for changing mode
-    /// (`docs/headless-protocol.md`), so leaving plan mode takes the separate
-    /// `set_permission_mode` request the TUI's Shift+Tab sends on this same
-    /// action. Without it the session stays in `plan` and never starts work.
     /// Whether the user allowed this `start_session` call from the
     /// permission prompt. Each approval answers once.
     func takeUserApproval(ofStart toolUseID: String?) -> Bool {
@@ -1309,6 +1309,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         return userApprovedStarts.remove(toolUseID) != nil
     }
 
+    /// Approves an `ExitPlanMode` call. Allowing the call only answers the
+    /// tool; the CLI has no field on that response for changing mode
+    /// (`docs/headless-protocol.md`), so leaving plan mode takes the separate
+    /// `set_permission_mode` request the TUI's Shift+Tab sends on this same
+    /// action. Without it the session stays in `plan` and never starts work.
     func approvePlan(_ permission: PendingPermission) {
         resolve(permission, with: .allow(updatedInput: permission.input))
         setPermissionMode(.auto)
@@ -1320,12 +1325,21 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// no input fields — it reads the plan from `planFilePath` — so an extra
     /// key on `updatedInput` is dropped without a diagnostic, and there is no
     /// allow-with-message on the wire (`docs/headless-protocol.md`). A user
-    /// turn is the only path that reliably reaches the model. It is sent now,
-    /// whatever `queuedMessageDelivery` says, so the agent reads it as it
-    /// starts on the plan rather than after it has finished.
+    /// turn is the only path that reliably reaches the model. Mid-turn it goes
+    /// alone as a `next` line, whatever `queuedMessageDelivery` says, so the
+    /// main agent reads it as it starts on the plan. A subagent's plan never
+    /// sees it. Messages already queued stay queued, since the user approved
+    /// rather than sent them.
     func approvePlan(_ permission: PendingPermission, feedback: String) {
         approvePlan(permission)
-        submit(blocks: [.text(feedback)], midTurn: .afterToolCall)
+        let blocks = [UserContentBlock.text(feedback)].normalized
+        guard blocks.hasContent else { return }
+        let message = QueuedMessage(parts: [.user(blocks)])
+        guard isWorking, !isRestarting else {
+            submit(message, midTurn: .endOfTurn)
+            return
+        }
+        sendIntoRunningTurn([message], requeueAtFront: false)
     }
 
     /// Answers an `AskUserQuestion`, keyed by question text to chosen labels.
