@@ -440,13 +440,13 @@ struct TurnRecoveryStoppedEarlyTests {
 
         let next = makeRecovery(harness)
         next.inherit(from: previous)
-        await previousTask?.value
 
         #expect(next.reason == .usageLimit(rateLimitType: "five_hour", resetsAt: resetsAt))
         #expect(next.covers(error: "limit"))
         #expect(next.autoContinueAt == pendingAt)
         #expect(previous.autoContinueTask == nil)
 
+        await previousTask?.value
         await next.autoContinueTask?.value
         #expect(harness.sent == [TurnRecovery.continuePrompt])
     }
