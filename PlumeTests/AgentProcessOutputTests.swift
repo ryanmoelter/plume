@@ -66,6 +66,10 @@ struct AgentProcessOutputTests {
 
         await scheduler.waitUntilScheduled()
         #expect(linesAtExit.withLock { $0 } == nil)
+        // The grace exists to let this line arrive; firing it first would drop it.
+        while lines.withLock({ $0 }).isEmpty, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
         scheduler.advance(by: .seconds(1))
         for await _ in exits { break }
         #expect(linesAtExit.withLock { $0 } == ["first"])
