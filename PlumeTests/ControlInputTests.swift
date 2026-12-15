@@ -99,6 +99,8 @@ struct ControlInputTests {
                 try await press("k", modifiers: ["command", "control", "option"], in: window)
             } onCancel: {
                 RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { view.isReleased = true } }
+                // A block queued off the main thread runs only once the run loop wakes.
+                CFRunLoopWakeUp(CFRunLoopGetMain())
             }
             guard !view.wasInsideMainQueueWork else {
                 Issue.record("The press ran inside main-queue work, so the key request could only return after the modal ended")
