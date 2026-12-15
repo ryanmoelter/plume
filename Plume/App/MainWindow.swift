@@ -334,7 +334,7 @@ struct MainWindow: View {
                                 NSSound.beep()
                                 return true
                             }
-                            TaskStore.closeTab(tab, in: window.context)
+                            MarkdownUnsavedChanges.confirmClose(tab) { TaskStore.closeTab(tab, in: window.context) }
                             return true
                         },
                         archiveSelectedTask: task.isSurface ? nil : {
@@ -351,6 +351,12 @@ struct MainWindow: View {
                         showPullRequestMode: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
                             guard AppSettings.shared.labsReviewEnabled, tab.kind == .review, case .pullRequest = tab.reviewTarget else { return nil }
                             return { mode in ReviewModeStore.shared.setMode(mode, for: tab.id) }
+                        },
+                        openMarkdownFile: task.isSurface ? nil : {
+                            MarkdownTabActions.chooseAndOpen(in: task, context: window.context)
+                        },
+                        saveSelectedTab: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
+                            tab.kind == .markdown ? { MarkdownTabActions.save(tab) } : nil
                         }
                     )
                 })
@@ -411,6 +417,12 @@ struct MainWindow: View {
     /// second, separate risk.
     private func requestRemoval(of task: WorkTask, verb: WorktreeRemovalVerb) {
         guard !task.isSurface else { return NSSound.beep() }
+        MarkdownUnsavedChanges.confirmRemoval(of: task, verb: verb.title) {
+            requestRemovalOfSavedTask(task, verb: verb)
+        }
+    }
+
+    private func requestRemovalOfSavedTask(_ task: WorkTask, verb: WorktreeRemovalVerb) {
         guard !TaskRemovalSafety.hasActiveAgent(task) else {
             pendingLiveAgentRemoval = .init(task: task, verb: verb)
             return

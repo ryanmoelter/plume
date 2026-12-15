@@ -176,6 +176,13 @@ struct TabContentView: View {
             } else {
                 ReviewLabOffPlaceholder()
             }
+        case .markdown:
+            // The document keeps its views, so a hidden tab unmounts.
+            if isVisible {
+                MarkdownEditorTabView(task: task, tab: tab, isVisible: isVisible, isFocused: isFocused)
+            } else {
+                Color.clear
+            }
         }
     }
 }

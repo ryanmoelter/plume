@@ -509,6 +509,30 @@ enum TaskStore {
         return tab
     }
 
+    /// Selects the task's markdown tab for `path`, or adds one right after
+    /// the selected tab, in its pane, and selects that.
+    @discardableResult
+    static func openMarkdownTab(path: String, in task: WorkTask, context: ModelContext) -> TaskTab {
+        let path = (path as NSString).standardizingPath
+        if let existing = task.orderedLiveTabs.first(where: {
+            $0.kind == .markdown && $0.markdownPath.map { ($0 as NSString).standardizingPath } == path
+        }) {
+            selectTab(existing, in: task)
+            return existing
+        }
+        let previous = focusedTab(of: task)
+        let tab = addTab(to: task, kind: .markdown, pane: previous?.paneIndex, selecting: false, in: context)
+        tab.markdownPath = path
+        if let previous {
+            var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
+            let index = pane.firstIndex { $0.id == previous.id }.map { $0 + 1 } ?? pane.count
+            pane.insert(tab, at: index)
+            reindex(pane)
+        }
+        selectTab(tab, in: task)
+        return tab
+    }
+
     /// Turns a device tab, or a VM tab, into a VM tab showing `slot`. The tab keeps its place, and
     /// any VM lease it owns stays its own.
     static func showVM(slot: Int, in tab: TaskTab) {
@@ -875,6 +899,7 @@ enum TaskStore {
         CodexItemStore.shared.forget(tabID: tabID)
         CodexCatalogStore.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)
+        MarkdownDocumentStore.shared.forget(tabID: tabID)
     }
 
     /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.

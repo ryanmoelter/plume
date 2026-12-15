@@ -53,6 +53,10 @@ struct TaskCommands {
     let promptOpenPullRequest: () -> Void
     /// Nil unless the selected tab shows a pull request.
     let showPullRequestMode: ((ReviewMode) -> Void)?
+    /// Nil where tabs can't be added.
+    let openMarkdownFile: (() -> Void)?
+    /// Nil unless the selected tab is a markdown tab.
+    let saveSelectedTab: (() -> Void)?
 }
 
 struct TaskCommandsKey: FocusedValueKey {
@@ -125,9 +129,12 @@ enum PlumeShortcuts {
 
     static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
+    static let openMarkdownFile = MenuShortcut("o")
+    static let save = MenuShortcut("s")
 
     private static let fixed: [MenuShortcut] = [
         showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
+        openMarkdownFile, save,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -179,6 +186,13 @@ struct PlumeCommands: Commands {
             Button("New Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
                 .disabled(task?.addTab == nil)
+
+            Divider()
+
+            Button("Open Markdown File…") { task?.openMarkdownFile?() }
+                .keyboardShortcut(PlumeShortcuts.openMarkdownFile)
+                .plumeID(AccessibilityID.openMarkdownCommand)
+                .disabled(task?.openMarkdownFile == nil)
         }
 
         CommandGroup(after: .importExport) {
@@ -216,6 +230,11 @@ struct PlumeCommands: Commands {
                 }
             }
             .keyboardShortcut(PlumeShortcuts.closeTab)
+
+            Button("Save") { task?.saveSelectedTab?() }
+                .keyboardShortcut(PlumeShortcuts.save)
+                .plumeID(AccessibilityID.saveCommand)
+                .disabled(task?.saveSelectedTab == nil)
 
             Button("Archive Task") { task?.archiveSelectedTask?() }
                 .keyboardShortcut(PlumeShortcuts.archiveTask)

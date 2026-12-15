@@ -94,6 +94,9 @@ final class TaskTab {
     /// What a `.review` tab shows, read through `reviewTarget`.
     var reviewTargetRaw: String? = nil
 
+    /// The file a `.markdown` tab edits.
+    var markdownPath: String? = nil
+
     /// A chat tab's unread mark: the ID of the conversation's latest message
     /// when the mark was set. Nil reads as read. `UnreadPersistence` owns it.
     var unreadMessageID: String? = nil
@@ -319,6 +322,8 @@ final class TaskTab {
         case .review:
             return reviewTarget.pullRequest.map { "#\($0.number)" } ?? "Review"
         case .reviewQueue: return "Reviews"
+        case .markdown:
+            return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "Markdown"
         }
     }
 }

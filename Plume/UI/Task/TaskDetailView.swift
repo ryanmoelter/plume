@@ -23,10 +23,16 @@ struct TaskDetailView: View {
                     .frame(width: 300)
             }
         }
-        .background(WindowProbe { window in PullRequestOpening.shared.setWindow(window, for: openingOwner) })
+        .background(WindowProbe { window in
+            PullRequestOpening.shared.setWindow(window, for: openingOwner)
+            MarkdownTabOpening.shared.setWindow(window, for: openingOwner)
+        })
         .onChange(of: task.id, initial: true) { registerPullRequestOpening() }
         .onAppear { registerPullRequestOpening() }
-        .onDisappear { PullRequestOpening.shared.unregister(owner: openingOwner) }
+        .onDisappear {
+            PullRequestOpening.shared.unregister(owner: openingOwner)
+            MarkdownTabOpening.shared.unregister(owner: openingOwner)
+        }
         .navigationTitle(TitleStore.shared.displayTitle(for: task))
         .sheet(isPresented: openPullRequestPromptShown) {
             OpenPullRequestSheet(task: task)
@@ -34,6 +40,13 @@ struct TaskDetailView: View {
     }
 
     private func registerPullRequestOpening() {
+        if task.isSurface {
+            MarkdownTabOpening.shared.unregister(owner: openingOwner)
+        } else {
+            MarkdownTabOpening.shared.register(owner: openingOwner) { [task, context] path in
+                TaskStore.openMarkdownTab(path: path, in: task, context: context)
+            }
+        }
         PullRequestOpening.shared.register(owner: openingOwner) { [task, context, openTaskTab] reference in
             guard task.isReviewsSurface else {
                 ReviewNavigation.openPullRequest(reference, in: task, context: context)

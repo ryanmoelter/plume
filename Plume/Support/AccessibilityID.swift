@@ -267,6 +267,21 @@ enum AccessibilityID {
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
+    /// Opens a modal file panel, which drivers can't reach; `markdown.open` and `plume open` can.
+    static let newMarkdownTabMenuItem = "new-markdown-tab-menu-item"
+    static let openMarkdownCommand = "open-markdown-command"
+    static let saveCommand = "save-command"
+    /// A markdown tab's text view; `value` is "dirty" while it has unsaved changes.
+    static let markdownEditor = "markdown-editor"
+    /// The banner over a markdown tab whose file changed or vanished; `value` is the `diskState`.
+    static let markdownDiskBanner = "markdown-disk-banner"
+    static let markdownReloadButton = "markdown-reload-button"
+    static let markdownKeepMineButton = "markdown-keep-mine-button"
+    static let markdownRevealButton = "markdown-reveal-button"
+    static let markdownSaveMenuItem = "markdown-save-menu-item"
+    static let markdownRevealMenuItem = "markdown-reveal-menu-item"
+    /// The dot on a markdown tab's chip while it has unsaved changes.
+    static let tabChipUnsaved = "tab-chip-unsaved"
     /// A review queue tab's content; `value` counts the rows per group.
     static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"
