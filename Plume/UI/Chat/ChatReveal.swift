@@ -844,7 +844,9 @@ enum ChatReveal {
             MermaidDocument.isMermaidFence(language: language) ? 0 : code.utf16.count
         case let .table(header, _, rows):
             tableCells(header: header, rows: rows).reduce(0) { $0 + length(of: $1) }
-        case .rule:
+        case let .details(summary, _, _):
+            length(of: summary)
+        case .rule, .media:
             0
         }
     }
@@ -874,10 +876,16 @@ enum ChatReveal {
     }
 
     /// A table's cells in the order the reveal crosses them: row-major, each
-    /// row padded to the widest, the header only when it says something.
+    /// row padded to the widest, the header only when it says something. A
+    /// cell of only media draws no text, so it reads as empty.
     static func tableCells(header: [String], rows: [[String]]) -> [String] {
         let columnCount = max(header.count, rows.map(\.count).max() ?? 0)
-        let padded = { (row: [String]) in (0..<columnCount).map { row.indices.contains($0) ? row[$0] : "" } }
+        let padded = { (row: [String]) in
+            (0..<columnCount).map { column in
+                guard row.indices.contains(column) else { return "" }
+                return MarkdownHTML.mediaOnly(row[column]) == nil ? row[column] : ""
+            }
+        }
         let body = rows.flatMap(padded)
         return MarkdownBlock.headerIsMeaningful(header) ? padded(header) + body : body
     }

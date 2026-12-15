@@ -313,6 +313,8 @@ enum ChatOutlineBuilder {
         case .table(let header, _, let rows):
             (header + rows.flatMap { $0 }).joined(separator: " ")
         case .rule: ""
+        case .media(let items): items.map(\.alt).filter { !$0.isEmpty }.joined(separator: " ")
+        case .details(let summary, _, _): summary
         }
     }
 }
