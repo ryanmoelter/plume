@@ -111,12 +111,13 @@ struct AgentProcessCloseOnExecTests {
     /// libghostty forks each terminal's shell without closing descriptors.
     /// `posix_spawn` with no file actions inherits the same way, so a child
     /// spawned like that must not keep the agent's stdin open: closing it has
-    /// to reach the agent as EOF. `terminate()`'s grace period never ends
-    /// here, so only that EOF can end the agent.
+    /// to reach the agent as EOF. `terminate()` never escalates here, so only
+    /// that EOF can end the agent.
     @Test(.hangGuard) func anInheritingChildDoesNotHoldTheAgentsStdinOpen() async throws {
         let (lines, continuation) = AsyncStream.makeStream(of: String.self)
         let agent = AgentProcess(
-            label: "cat", scheduler: ManualTimeoutScheduler(), onLine: { continuation.yield($0) }, onExit: { _, _ in }
+            label: "cat", scheduler: ManualTimeoutScheduler(), backstopFactor: nil,
+            onLine: { continuation.yield($0) }, onExit: { _, _ in }
         )
         try agent.start(arguments: ["/bin/cat"], workingDirectory: nil, environment: [:])
         agent.send(line: "ready")

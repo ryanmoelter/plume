@@ -54,17 +54,22 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     /// Times the output drain and the termination grace periods.
     private let scheduler: any TimeoutScheduler
     private var cancelDrainTimeout: (@Sendable () -> Void)?
+    /// A multiple of each termination grace after which the escalation goes
+    /// on without the scheduler. Nil waits on the scheduler alone.
+    private let backstopFactor: Double?
 
     init(
         label: String,
         ledger: AgentProcessLedger? = nil,
         scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall),
+        backstopFactor: Double? = 10,
         onLine: @escaping @Sendable (String) -> Void,
         onExit: @escaping @Sendable (Int32, String?) -> Void
     ) {
         self.label = label
         self.ledger = ledger
         self.scheduler = scheduler
+        self.backstopFactor = backstopFactor
         self.onLine = onLine
         self.onExit = onExit
     }
@@ -249,8 +254,6 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     /// transcript, short enough not to stall app termination.
     private static let gracePeriod: TimeInterval = 2
 
-    private static let backstopFactor: Double = 10
-
     /// Signals the child's whole process group, falling back to the single
     /// process when it leads no group of its own. `-m` on the spawning shell
     /// is what creates that group.
@@ -266,8 +269,8 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         defer { cancel() }
         // A starved queue can deliver the scheduler's expiry late, or never;
         // the escalation must still finish.
-        let backstop = ContinuousClock.now + .seconds(timeout * Self.backstopFactor)
-        while !expired.withLock({ $0 }), ContinuousClock.now < backstop {
+        let backstop = backstopFactor.map { ContinuousClock.now + .seconds(timeout * $0) }
+        while !expired.withLock({ $0 }), backstop.map({ ContinuousClock.now < $0 }) ?? true {
             if !process.isRunning { return true }
             Thread.sleep(forTimeInterval: 0.05)
         }
