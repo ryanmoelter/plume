@@ -81,7 +81,7 @@ struct UsageInjectionTests {
         #expect(harness.poller.status == .checking)
     }
 
-    @Test func theRegistryReadsAnInjectionOnceSettled() async throws {
+    @Test(.hangGuard) func theRegistryReadsAnInjectionOnceSettled() async throws {
         let harness = try Harness()
         defer { harness.cleanup() }
         let window = NSWindow(
@@ -103,7 +103,11 @@ struct UsageInjectionTests {
         // The first inserts the glyph; the others change it in place.
         for (utilization, expected) in [(0.4, "40%"), (0.4, "40%"), (0.6, "60%")] {
             _ = try harness.inject(InjectUsageParams(fable: utilization))
-            await UsageInjection.settle([window])
+            // SwiftUI can defer the row's update past one settle while a full
+            // run holds the main thread.
+            repeat {
+                await UsageInjection.settle([window])
+            } while fable() != [expected] && !Task.isCancelled
             #expect(fable() == [expected])
         }
     }
