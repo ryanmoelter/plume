@@ -561,7 +561,8 @@ final class CodexItemStore {
             let paths = changes.compactMap { $0["path"]?.stringValue }.joined(separator: ", ")
             let lines = ToolCallDescriber.fileChange(
                 paths: changes.compactMap { $0["path"]?.stringValue },
-                added: blocks.reduce(0) { $0 + $1.addedCount }, removed: blocks.reduce(0) { $0 + $1.removedCount }
+                counts: blocks.allSatisfy({ $0.truncatedLineCount == 0 })
+                    ? (blocks.reduce(0) { $0 + $1.addedCount }, blocks.reduce(0) { $0 + $1.removedCount }) : nil
             )
             return call(id, "Edit", summary: summarize("Edit", paths), lines: lines, input: .diff(combined), result: item["status"]?.stringValue)
         case "mcpToolCall":
@@ -571,8 +572,8 @@ final class CodexItemStore {
             let status = item["status"]?.stringValue
             return ToolCall(
                 id: id, name: "mcp__\(server)__\(tool)",
-                summary: Self.summary(
-                    ToolCallSummary(name: "MCP", detail: "\(server).\(tool)", detailStyle: .prose),
+                summary: ToolCallSummary(
+                    name: "MCP", detail: "\(server).\(tool)", detailStyle: .prose,
                     lines: ToolCallDescriber.lines(name: "mcp__\(server)__\(tool)", input: item["arguments"]?.objectValue ?? [:])
                 ),
                 input: .json(pretty(item["arguments"])),
@@ -624,21 +625,13 @@ final class CodexItemStore {
         }
     }
 
-    private static func summary(_ base: ToolCallSummary, lines: ToolCallLines?) -> ToolCallSummary {
-        guard let lines else { return base }
-        return ToolCallSummary(
-            name: base.name, detail: base.detail, detailStyle: base.detailStyle,
-            description: lines.description, specifics: lines.specifics, specificsStyle: lines.specificsStyle
-        )
-    }
-
     private static func call(_ id: String, _ name: String, summary: String, lines: ToolCallLines? = nil, input: ToolCallInput, result: String?, images: [ChatImage] = []) -> ToolCall {
         let detail = summary == name ? nil : summary
         let detailStyle: ToolCallSummary.DetailStyle = ["Bash", "Edit", "Read"].contains(name) ? .code : .prose
         return ToolCall(
             id: id,
             name: name,
-            summary: Self.summary(ToolCallSummary(name: name, detail: detail, detailStyle: detailStyle), lines: lines),
+            summary: ToolCallSummary(name: name, detail: detail, detailStyle: detailStyle, lines: lines),
             input: input,
             result: result,
             resultImages: images

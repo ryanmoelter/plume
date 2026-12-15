@@ -29,36 +29,47 @@ nonisolated struct ToolCallSummary: Equatable {
     /// per-tool pattern in `ToolCallDescriber`. Nil only for a tool with no
     /// pattern, which the row names instead. Prose, capped like `detail`.
     let description: String?
+    /// `.code` where the description is a command standing in for prose.
+    let descriptionStyle: DetailStyle
+    /// Whether the model wrote the description, which the turn digest trusts.
+    /// A pattern's description may carry paths and figures it must not.
+    let descriptionIsModelWritten: Bool
     /// The row's second line, beneath the description. Nil when the
     /// description says everything.
     let specifics: String?
     let specificsStyle: DetailStyle
 
+    /// Caps `lines` the same way for every provider.
     init(
         name: String, detail: String? = nil, detailStyle: DetailStyle = .code, description: String? = nil,
+        descriptionStyle: DetailStyle = .prose, descriptionIsModelWritten: Bool = false,
         specifics: String? = nil, specificsStyle: DetailStyle = .code
     ) {
         self.name = name
         self.detail = detail
         self.detailStyle = detailStyle
-        self.description = description
-        self.specifics = specifics
+        self.description = description.map { Self.elide($0, to: Self.maxFullDetailLength) }
+        self.descriptionStyle = descriptionStyle
+        self.descriptionIsModelWritten = descriptionIsModelWritten
+        self.specifics = specifics.map { Self.elide($0, to: Self.maxFullDetailLength) }
         self.specificsStyle = specificsStyle
     }
 
+    init(name: String, detail: String? = nil, detailStyle: DetailStyle = .code, lines: ToolCallLines?) {
+        self.init(
+            name: name, detail: detail, detailStyle: detailStyle, description: lines?.description,
+            descriptionStyle: lines?.descriptionStyle ?? .prose,
+            descriptionIsModelWritten: lines?.isModelWritten ?? false,
+            specifics: lines?.specifics, specificsStyle: lines?.specificsStyle ?? .code
+        )
+    }
+
     init(name: String, input: [String: JSONValue]) {
-        self.name = name
-        let lines = ToolCallDescriber.lines(name: name, input: input)
-        self.description = lines.map { Self.elide($0.description, to: Self.maxFullDetailLength) }
-        self.specifics = lines?.specifics.map { Self.elide($0, to: Self.maxFullDetailLength) }
-        self.specificsStyle = lines?.specificsStyle ?? .code
-        guard let detail = Self.detail(name: name, input: input) else {
-            self.detail = nil
-            self.detailStyle = .prose
-            return
-        }
-        self.detail = Self.elide(detail.text, to: Self.maxFullDetailLength)
-        self.detailStyle = detail.style
+        let detail = Self.detail(name: name, input: input)
+        self.init(
+            name: name, detail: detail.map { Self.elide($0.text, to: Self.maxFullDetailLength) },
+            detailStyle: detail?.style ?? .prose, lines: ToolCallDescriber.lines(name: name, input: input)
+        )
     }
 
     /// The detail elided to `maxDetailLength`, for a caller that wants a

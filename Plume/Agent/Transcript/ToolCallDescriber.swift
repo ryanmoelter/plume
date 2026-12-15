@@ -5,9 +5,24 @@ import Foundation
 /// otherwise a fixed pattern per tool writes it. No model is involved.
 nonisolated struct ToolCallLines: Equatable {
     let description: String
+    /// `.code` where the description is a command standing in for prose.
+    let descriptionStyle: ToolCallSummary.DetailStyle
+    /// Whether the model wrote the description, rather than a pattern here.
+    let isModelWritten: Bool
     /// Omitted when the description already says everything.
     let specifics: String?
     let specificsStyle: ToolCallSummary.DetailStyle
+
+    init(
+        description: String, descriptionStyle: ToolCallSummary.DetailStyle = .prose, isModelWritten: Bool = false,
+        specifics: String?, specificsStyle: ToolCallSummary.DetailStyle
+    ) {
+        self.description = description
+        self.descriptionStyle = descriptionStyle
+        self.isModelWritten = isModelWritten
+        self.specifics = specifics
+        self.specificsStyle = specificsStyle
+    }
 }
 
 nonisolated enum ToolCallDescriber {
@@ -44,9 +59,11 @@ nonisolated enum ToolCallDescriber {
     }
 
     /// Codex reports a change as paths and diffs rather than an `Edit` input.
-    static func fileChange(paths: [String], added: Int, removed: Int) -> ToolCallLines? {
+    /// `counts` is nil unless every diff is complete, since a cut diff counts
+    /// only the lines it kept.
+    static func fileChange(paths: [String], counts: (added: Int, removed: Int)?) -> ToolCallLines? {
         guard let first = paths.first else { return nil }
-        let counts = " (+\(added) −\(removed))"
+        let counts = counts.map { " (+\($0.added) −\($0.removed))" } ?? ""
         guard paths.count == 1 else {
             return ToolCallLines(
                 description: "Edit \(paths.count) files\(counts)",
@@ -65,10 +82,12 @@ nonisolated enum ToolCallDescriber {
     private static func command(name: String, input: [String: JSONValue]) -> ToolCallLines? {
         let command = input["command"]?.stringValue.map(firstLine)
         if let described = text(input["description"]) {
-            return ToolCallLines(description: described, specifics: command?.nonEmpty, specificsStyle: .code)
+            return ToolCallLines(
+                description: described, isModelWritten: true, specifics: command?.nonEmpty, specificsStyle: .code
+            )
         }
         guard let command, !command.isEmpty else { return nil }
-        return ToolCallLines(description: command, specifics: nil, specificsStyle: .code)
+        return ToolCallLines(description: command, descriptionStyle: .code, specifics: nil, specificsStyle: .code)
     }
 
     private static func agent(_ input: [String: JSONValue]) -> ToolCallLines? {
@@ -77,7 +96,9 @@ nonisolated enum ToolCallDescriber {
         guard let description = text(input["description"]) else {
             return kind.map { ToolCallLines(description: "Run a subagent", specifics: $0, specificsStyle: .prose) }
         }
-        return ToolCallLines(description: description, specifics: kind, specificsStyle: .prose)
+        return ToolCallLines(
+            description: description, isModelWritten: true, specifics: kind, specificsStyle: .prose
+        )
     }
 
     private static func read(_ input: [String: JSONValue]) -> ToolCallLines? {
@@ -97,7 +118,8 @@ nonisolated enum ToolCallDescriber {
     private static func edit(_ input: [String: JSONValue]) -> ToolCallLines? {
         guard let path = input["file_path"]?.stringValue else { return nil }
         var description = "Edit \(basename(path))"
-        if let diff = FileDiffBuilder.diff(name: "Edit", input: input) {
+        if input["replace_all"]?.boolValue != true,
+           let diff = FileDiffBuilder.diff(name: "Edit", input: input), diff.truncatedLineCount == 0 {
             description += " (+\(diff.addedCount) −\(diff.removedCount))"
         }
         return ToolCallLines(description: description, specifics: parentFolder(path), specificsStyle: .code)
@@ -160,7 +182,8 @@ nonisolated enum ToolCallDescriber {
             return recipient.map { ToolCallLines(description: "Message \($0)", specifics: nil, specificsStyle: .prose) }
         }
         return ToolCallLines(
-            description: summary, specifics: recipient.map { "To \($0)" }, specificsStyle: .prose
+            description: summary, isModelWritten: true,
+            specifics: recipient.map { "To \($0)" }, specificsStyle: .prose
         )
     }
 
@@ -269,7 +292,7 @@ nonisolated enum ToolCallDescriber {
     private static func scalar(_ value: JSONValue?) -> String? {
         switch value {
         case .string(let string)?: text(.string(string))
-        case .number(let number)?: number == number.rounded() ? String(Int(number)) : String(number)
+        case .number(let number)?: Int(exactly: number).map(String.init) ?? String(number)
         case .bool(let bool)?: String(bool)
         default: nil
         }

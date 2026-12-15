@@ -119,7 +119,11 @@ struct ToolCallRow: View, ThemedView {
     /// The description alone, or for a tool with none, its name and the detail
     /// it carries in whichever face suits it.
     private var summaryText: AttributedString {
-        if let description = call.summary.description { return AttributedString(description) }
+        if let description = call.summary.description {
+            var text = AttributedString(description)
+            if call.summary.descriptionStyle == .code { text.font = typography.caption.mono }
+            return text
+        }
         var text = AttributedString(call.summary.name)
         guard let detail = call.summary.detail else { return text }
         text.append(AttributedString(": "))

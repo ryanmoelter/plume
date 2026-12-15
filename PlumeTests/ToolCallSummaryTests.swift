@@ -377,12 +377,57 @@ struct ToolCallDescriptionTests {
     }
 
     @Test func codexFileChangesCountTheirLines() {
-        let one = ToolCallDescriber.fileChange(paths: ["/opt/a/b.swift"], added: 2, removed: 1)
+        let one = ToolCallDescriber.fileChange(paths: ["/opt/a/b.swift"], counts: (2, 1))
         #expect(one?.description == "Edit b.swift (+2 −1)")
         #expect(one?.specifics == "/opt/a")
-        let many = ToolCallDescriber.fileChange(paths: ["/x/a.swift", "/y/b.swift"], added: 3, removed: 0)
+        let many = ToolCallDescriber.fileChange(paths: ["/x/a.swift", "/y/b.swift"], counts: (3, 0))
         #expect(many?.description == "Edit 2 files (+3 −0)")
         #expect(many?.specifics == "a.swift, b.swift")
+    }
+
+    @Test func aCodexFileChangeWithoutCountsNamesOnlyTheFile() {
+        #expect(ToolCallDescriber.fileChange(paths: ["/opt/a/b.swift"], counts: nil)?.description == "Edit b.swift")
+    }
+
+    @Test func aTruncatedEditShowsNoCounts() {
+        let input: [String: JSONValue] = [
+            "file_path": .string("/opt/docs/plan.md"),
+            "old_string": .string(""),
+            "new_string": .string((0..<500).map(String.init).joined(separator: "\n")),
+        ]
+        #expect(lines("Edit", input).0 == "Edit plan.md")
+    }
+
+    @Test func aReplaceAllEditShowsNoCounts() {
+        let input: [String: JSONValue] = [
+            "file_path": .string("/opt/docs/plan.md"),
+            "old_string": .string("a"), "new_string": .string("b"), "replace_all": .bool(true),
+        ]
+        #expect(lines("Edit", input).0 == "Edit plan.md")
+    }
+
+    @Test func aHugeIntegerArgumentDoesNotTrap() {
+        let description = lines("mcp__s__t", ["title": .string("x"), "count": .number(1e20)]).1
+        #expect(description == "count: 1e+20")
+    }
+
+    @Test func linesPassedToTheSummaryAreCapped() {
+        let long = String(repeating: "x", count: 900)
+        let summary = ToolCallSummary(
+            name: "Bash", lines: ToolCallLines(description: long, specifics: long, specificsStyle: .code)
+        )
+        #expect(summary.description?.count == ToolCallSummary.maxFullDetailLength)
+        #expect(summary.specifics?.count == ToolCallSummary.maxFullDetailLength)
+    }
+
+    @Test func onlyTheModelsOwnDescriptionIsMarkedModelWritten() {
+        let described = ToolCallSummary(name: "Bash", input: ["command": .string("ls"), "description": .string("List")])
+        let bare = ToolCallSummary(name: "Bash", input: ["command": .string("ls")])
+        let read = ToolCallSummary(name: "Read", input: ["file_path": .string("/a/b.swift")])
+        #expect(described.descriptionIsModelWritten)
+        #expect(!bare.descriptionIsModelWritten)
+        #expect(bare.descriptionStyle == .code)
+        #expect(!read.descriptionIsModelWritten)
     }
 
     @Test func theLiveLabelReadsTheDescriptionForAnyTool() {
