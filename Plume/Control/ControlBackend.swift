@@ -158,6 +158,10 @@ enum ControlDispatcher {
                 result = .turnEnd(
                     try await ControlTurnRecoveryCommands.injectTurnEnd(params, in: try ControlTabCommands.frontmostContext())
                 )
+            case .markTurnCutOff(let params):
+                result = .turnCutOff(
+                    try ControlTurnRecoveryCommands.markTurnCutOff(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .scrollTo(let params): result = .scrollTo(try backend.scrollTo(params))
             case .sidebarWidth(let params): result = .sidebarWidth(try backend.sidebarWidth(params))
             case .openMenu(let params): result = .popupMenu(try await backend.openMenu(params))

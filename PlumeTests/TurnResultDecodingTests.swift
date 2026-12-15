@@ -67,6 +67,31 @@ struct TurnResultDecodingTests {
         #expect(result.permissionDenials == [PermissionDenial(toolName: "Bash", toolUseID: "toolu_1", input: ["command": .string("ls")])])
     }
 
+    @Test func injectTurnEndCarriesAStopReasonAndAnExit() throws {
+        let request = try JSONDecoder().decode(
+            ControlServerRequest.self,
+            from: Data(#"{"id":"1","command":"injectTurnEnd","stopReason":"max_tokens","exitedMidTurn":true}"#.utf8)
+        )
+        guard case .injectTurnEnd(let params) = request.command else {
+            Issue.record("expected injectTurnEnd, got \(request.command)")
+            return
+        }
+        #expect(params.turnResult.stopReason == "max_tokens")
+        #expect(params.exitedMidTurn == true)
+    }
+
+    @Test func markTurnCutOffDecodesItsParams() throws {
+        let request = try JSONDecoder().decode(
+            ControlServerRequest.self,
+            from: Data(#"{"id":"1","command":"markTurnCutOff","label":"Chat","ageMinutes":45}"#.utf8)
+        )
+        guard case .markTurnCutOff(let params) = request.command else {
+            Issue.record("expected markTurnCutOff, got \(request.command)")
+            return
+        }
+        #expect(params == MarkTurnCutOffParams(label: "Chat", ageMinutes: 45))
+    }
+
     @Test func injectTurnEndDefaultsToASuccessfulTurnOnTheSelectedTab() throws {
         let request = try JSONDecoder().decode(
             ControlServerRequest.self,
