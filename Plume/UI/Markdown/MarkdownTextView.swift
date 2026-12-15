@@ -86,7 +86,14 @@ class MarkdownTextView: NSTextView {
     }
 
     private var decorationStructure: (textVersion: Int, structure: ComposerDecorations.Structure)?
-    private var textVersion = 0
+    private var editCount = 0
+
+    /// Changes whenever the text does, so a cache keyed on it needs no
+    /// compare of the whole text.
+    var textVersion: Int {
+        observeTextStorage()
+        return editCount
+    }
     private weak var observedTextStorage: NSTextStorage?
 
     /// What no edit has touched since the last `takeUnchangedEnds()`. Nil
@@ -114,24 +121,26 @@ class MarkdownTextView: NSTextView {
             object: textStorage
         )
         observedTextStorage = textStorage
+        // Edits before now went uncounted.
+        editCount += 1
         decorationStructure = nil
         unchangedEnds = nil
         return false
     }
 
     private func currentDecorationStructure() -> ComposerDecorations.Structure {
-        observeTextStorage()
-        if let decorationStructure, decorationStructure.textVersion == textVersion {
+        let version = textVersion
+        if let decorationStructure, decorationStructure.textVersion == version {
             return decorationStructure.structure
         }
         let structure = ComposerDecorations.Structure(text: string)
-        decorationStructure = (textVersion, structure)
+        decorationStructure = (version, structure)
         return structure
     }
 
     @objc private func storageDidProcessEditing(_ notification: Notification) {
         guard let textStorage, textStorage.editedMask.contains(.editedCharacters) else { return }
-        textVersion += 1
+        editCount += 1
         unchangedEnds?.exclude(textStorage.editedRange, length: textStorage.length)
     }
 

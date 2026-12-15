@@ -259,13 +259,16 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
 
     /// Text checking asks range by range, so the spans are parsed once
     /// per version of the text rather than once per question.
-    private var cachedCodeRanges: (text: String, ranges: [NSRange])?
+    private var cachedCodeRanges: (view: ObjectIdentifier, version: Int, ranges: [NSRange])?
 
     private func codeRanges(of view: NSTextView) -> [NSRange] {
-        let text = view.string
-        if let cachedCodeRanges, cachedCodeRanges.text == text { return cachedCodeRanges.ranges }
-        let ranges = ComposerCodeRanges.codeRanges(in: text)
-        cachedCodeRanges = (text, ranges)
+        guard let markdown = view as? MarkdownTextView else { return ComposerCodeRanges.codeRanges(in: view.string) }
+        let key = (ObjectIdentifier(markdown), markdown.textVersion)
+        if let cachedCodeRanges, cachedCodeRanges.view == key.0, cachedCodeRanges.version == key.1 {
+            return cachedCodeRanges.ranges
+        }
+        let ranges = ComposerCodeRanges.codeRanges(in: view.string)
+        cachedCodeRanges = (key.0, key.1, ranges)
         return ranges
     }
 }
