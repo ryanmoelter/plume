@@ -145,7 +145,19 @@ nonisolated enum StreamJSONDecoder {
             cacheReadInputTokens: usage["cache_read_input_tokens"]?.doubleValue.map(Int.init),
             cacheCreationInputTokens: usage["cache_creation_input_tokens"]?.doubleValue.map(Int.init),
             outputTokens: usage["output_tokens"]?.doubleValue.map(Int.init),
-            permissionDenials: root["permission_denials"]?.arrayValue?.count ?? 0
+            permissionDenials: (root["permission_denials"]?.arrayValue ?? []).compactMap(permissionDenial(from:)),
+            stopReason: root["stop_reason"]?.stringValue,
+            terminalReason: root["terminal_reason"]?.stringValue,
+            apiErrorStatus: root["api_error_status"]?.doubleValue.map(Int.init)
+        )
+    }
+
+    private static func permissionDenial(from value: JSONValue) -> PermissionDenial? {
+        guard let object = value.objectValue, let name = object["tool_name"]?.stringValue else { return nil }
+        return PermissionDenial(
+            toolName: name,
+            toolUseID: object["tool_use_id"]?.stringValue,
+            input: object["tool_input"]?.objectValue ?? [:]
         )
     }
 

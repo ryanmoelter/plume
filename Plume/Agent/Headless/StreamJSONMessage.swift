@@ -162,7 +162,15 @@ nonisolated struct TurnResult {
     let cacheReadInputTokens: Int?
     let cacheCreationInputTokens: Int?
     let outputTokens: Int?
-    let permissionDenials: Int
+    var permissionDenials: [PermissionDenial] = []
+    /// The API's `stop_reason` for the turn's last reply, such as `end_turn`.
+    var stopReason: String? = nil
+    /// Why the CLI ended the turn: `completed`, `blocking_limit`,
+    /// `max_turns`, `api_error`… — `docs/headless-protocol.md` lists them.
+    var terminalReason: String? = nil
+    /// The HTTP status of the API error that ended the turn, 429 for a
+    /// rate limit.
+    var apiErrorStatus: Int? = nil
 
     var contextUsedTokens: Int? {
         ContextUsage.total(
@@ -172,6 +180,14 @@ nonisolated struct TurnResult {
             output: outputTokens
         )
     }
+}
+
+/// A tool call the CLI refused without asking the host — a deny rule,
+/// `dontAsk`, or the auto mode classifier — from `result.permission_denials`.
+nonisolated struct PermissionDenial: Equatable {
+    let toolName: String
+    let toolUseID: String?
+    let input: [String: JSONValue]
 }
 
 /// Everything occupying the context window after a turn, from the four token
