@@ -7,12 +7,25 @@ import Testing
 /// unread dot, and the tracker alone decides when it starts and stops.
 @MainActor
 struct StatusEngineBackgroundTaskTests {
+    private final class LiveProcesses {
+        var tabs: Set<UUID> = []
+    }
+
     private func makeEngine() -> (StatusEngine, BackgroundTaskTracker, task: UUID, tab: UUID) {
+        let (engine, tracker, task, tab, _) = makeEngineWithProcesses()
+        return (engine, tracker, task, tab)
+    }
+
+    private func makeEngineWithProcesses() -> (StatusEngine, BackgroundTaskTracker, task: UUID, tab: UUID, LiveProcesses) {
         let tracker = BackgroundTaskTracker()
-        let engine = StatusEngine(backgroundTasks: tracker, drafts: DraftStore(file: nil))
+        let live = LiveProcesses()
+        let engine = StatusEngine(
+            backgroundTasks: tracker, drafts: DraftStore(file: nil), hasLiveProcess: { live.tabs.contains($0) }
+        )
         let (task, tab) = (UUID(), UUID())
         engine.register(tabID: tab, taskID: task)
-        return (engine, tracker, task, tab)
+        live.tabs.insert(tab)
+        return (engine, tracker, task, tab, live)
     }
 
     private func entry(_ id: String) -> BackgroundTaskTracker.Entry {
@@ -57,11 +70,34 @@ struct StatusEngineBackgroundTaskTests {
         #expect(status == .notStarted)
     }
 
-    @Test func backgroundTasksRankBelowEveryOtherStatus() {
-        let others = TaskStatus.allCases.filter { $0 != .waitingOnBackgroundTasks }
-        for other in others {
-            #expect(TaskStatus.aggregate([.waitingOnBackgroundTasks, other]) == other)
+    @Test func backgroundTasksRankAboveOnlyNotStartedAndDone() {
+        let below: [TaskStatus] = [.notStarted, .done]
+        for other in TaskStatus.allCases where other != .waitingOnBackgroundTasks {
+            let winner: TaskStatus = below.contains(other) ? .waitingOnBackgroundTasks : other
+            #expect(TaskStatus.aggregate([.waitingOnBackgroundTasks, other]) == winner, "\(other)")
         }
+    }
+
+    @Test func aTaskWithAFreshTabAndABackgroundTabShowsTheBackgroundTasks() {
+        let (engine, tracker, task, tab) = makeEngine()
+        let fresh = UUID()
+        engine.register(tabID: fresh, taskID: task)
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+        tracker.replaceLive(tabID: tab, entries: [entry("b1")])
+
+        #expect(engine.status(forTab: fresh) == .notStarted)
+        #expect(engine.status(forTask: task) == .waitingOnBackgroundTasks)
+    }
+
+    @Test func aTabWhoseProcessDiedIgnoresInferredTasks() {
+        let (engine, tracker, task, tab, live) = makeEngineWithProcesses()
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+        tracker.replace(tabID: tab, entries: [entry("b1")])
+        #expect(engine.status(forTab: tab) == .waitingOnBackgroundTasks)
+
+        live.tabs.removeAll()
+        #expect(engine.status(forTab: tab) == .awaitingReply)
+        #expect(engine.status(forTask: task) == .awaitingReply)
     }
 
     @Test func backgroundTasksBeatTheUnreadDot() {

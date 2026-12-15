@@ -60,17 +60,37 @@ final class StatusEngine {
 
     @ObservationIgnored private let backgroundTasks: BackgroundTaskTracker
     @ObservationIgnored private let drafts: DraftStore
+    /// Whether a tab's agent process is still running. A terminal or Codex
+    /// tab keeps its inferred background tasks for up to 30 minutes after
+    /// its process dies, and those must not read as work in progress.
+    @ObservationIgnored private let hasLiveProcess: @MainActor (UUID) -> Bool
 
-    init(backgroundTasks: BackgroundTaskTracker = .shared, drafts: DraftStore = .shared) {
+    init(
+        backgroundTasks: BackgroundTaskTracker = .shared,
+        drafts: DraftStore = .shared,
+        hasLiveProcess: @escaping @MainActor (UUID) -> Bool = StatusEngine.liveProcessInManagers
+    ) {
         self.backgroundTasks = backgroundTasks
         self.drafts = drafts
+        self.hasLiveProcess = hasLiveProcess
+    }
+
+    private static func liveProcessInManagers(_ tabID: UUID) -> Bool {
+        if let session = AgentSessionManager.shared.existingSession(for: tabID) { return !session.hasExited }
+        if let terminal = SurfaceManager.shared.existingSession(for: tabID) { return !terminal.hasExited }
+        return false
+    }
+
+    private func backgroundTasksRunning(tabID: UUID) -> Bool {
+        !backgroundTasks.inFlight(tabID: tabID).isEmpty && hasLiveProcess(tabID)
     }
 
     // MARK: - Reading
 
     /// A tab's status as the user should see it: its own, unless its
-    /// subagents are still working and its own status would read as finished,
-    /// or its composer holds a draft and its own status is a resting one.
+    /// subagents are still working or its live process still runs background
+    /// tasks and its own status would read as finished, or its composer holds
+    /// a draft and its own status is a resting one.
     ///
     /// Reads `DraftStore`, so a view showing it follows the draft. Code that
     /// reacts to what the agent did reads `agentStatus(forTab:)` instead.
@@ -80,7 +100,7 @@ final class StatusEngine {
             subagentsWorking: subagentsWorking(tabID: id),
             dormant: dormantTabs.contains(id),
             hasDraft: drafts.hasDraft(forTab: id),
-            backgroundTasksRunning: !backgroundTasks.inFlight(tabID: id).isEmpty
+            backgroundTasksRunning: backgroundTasksRunning(tabID: id)
         )
     }
 
