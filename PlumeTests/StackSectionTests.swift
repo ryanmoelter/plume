@@ -531,13 +531,18 @@ struct StackGraphGeometryTests {
         #expect(end.y == dot.minY - StackGraphLayout.nodeGap)
     }
 
-    @Test func theTrunksLineFadesFromTheRootRowsBottomToItsTop() {
+    @Test func theTrunksLineFadesFromTheRootRowsBottomToItsTop() throws {
         let top = StackGraphLayout.trunkContinuationTop(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)
         #expect(top == root.maxY + StackGraphLayout.nodeGap)
-        #expect(StackGraphLayout.trunkFade(rootRowBottom: 40, lineTop: top) == nil)
-        let rowBottom = root.maxY - 4
-        let faded = StackGraphLayout.trunkFade(rootRowBottom: rowBottom, lineTop: top)
-        #expect(faded?.start == rowBottom && faded?.end == top)
+        let fade = try #require(StackGraphLayout.trunkFade(atX: dot.midX, rootRowBottom: 40, lineTop: top))
+        #expect(fade.start == CGPoint(x: dot.midX, y: 40))
+        #expect(fade.end == CGPoint(x: dot.midX, y: top))
+    }
+
+    @Test func theTrunksLineStaysOpaqueWhenTheRootRowEndsAboveItsTop() {
+        let top = StackGraphLayout.trunkContinuationTop(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)
+        #expect(StackGraphLayout.trunkFade(atX: dot.midX, rootRowBottom: top, lineTop: top) == nil)
+        #expect(StackGraphLayout.trunkFade(atX: dot.midX, rootRowBottom: top - 4, lineTop: top) == nil)
     }
 
     @Test func theTrunksLineRisesFromItsDotToTheRootsGlyph() {

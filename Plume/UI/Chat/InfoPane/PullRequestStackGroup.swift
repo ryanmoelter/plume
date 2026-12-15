@@ -83,11 +83,11 @@ enum StackGraphLayout {
         min(dot.minY - nodeGap, max(root.maxY + nodeGap, rootRowTop))
     }
 
-    /// Where the trunk's line starts fading, the root row's bottom, and where
-    /// it is fully clear, its top. Nil when the row's bottom isn't above the
-    /// top, so the line stays solid.
-    static func trunkFade(rootRowBottom: CGFloat, lineTop: CGFloat) -> (start: CGFloat, end: CGFloat)? {
-        rootRowBottom < lineTop ? (rootRowBottom, lineTop) : nil
+    /// The trunk's line gradient, in the lines' own coordinates: opaque up to
+    /// the root row's bottom, clear at the line's top. Nil when the row's
+    /// bottom isn't below the top, so the line stays opaque.
+    static func trunkFade(atX x: CGFloat, rootRowBottom: CGFloat, lineTop: CGFloat) -> (start: CGPoint, end: CGPoint)? {
+        rootRowBottom > lineTop ? (CGPoint(x: x, y: rootRowBottom), CGPoint(x: x, y: lineTop)) : nil
     }
 }
 
@@ -166,7 +166,13 @@ struct PullRequestStackGroup: View, ThemedView {
         }
         // Above the rows, so a hover wash never hides a line.
         .overlayPreferenceValue(StackGraphAnchors.self) { anchors in
-            StackGraphLines(rows: rows, anchors: anchors, isTrunkAhead: stack.isTrunkAhead, color: colors.surface(.disabled))
+            StackGraphLines(
+                rows: rows,
+                anchors: anchors,
+                isTrunkAhead: stack.isTrunkAhead,
+                color: colors.foreground,
+                opacity: colors.emphasis[.disabled]
+            )
         }
         .transformPreference(StackGraphAnchors.self) { $0 = [:] }
     }
@@ -310,20 +316,29 @@ private struct StackGraphAnchors: PreferenceKey {
 /// The lines between the nodes, each stopping short of the glyphs it joins.
 /// Lines into or out of a fold row are dashed, for the branches it hides,
 /// and so is the trunk's line above its dot.
+///
+/// Every line strokes in opaque `color` within one layer drawn at `opacity`,
+/// so where lines overlap they don't darken, and the trunk's line fades from
+/// exactly the other lines' strength.
 private struct StackGraphLines: View {
     let rows: [InfoPaneFacts.StackFacts.GraphRow]
     let anchors: [String: StackGraphAnchors.Entry]
     let isTrunkAhead: Bool
     let color: Color
+    let opacity: Double
 
     var body: some View {
         GeometryReader { proxy in
             let edges = edges(in: proxy)
-            ZStack {
-                edges.solid.stroke(color, lineWidth: 1)
-                edges.dashed.stroke(color, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                if let line = edges.trunkLine {
-                    line.path.stroke(line.shading(color, height: proxy.size.height), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+            Canvas { context, _ in
+                context.drawLayer { layer in
+                    layer.opacity = opacity
+                    let dash = StrokeStyle(lineWidth: 1, dash: [2, 2])
+                    layer.stroke(edges.solid, with: .color(color), lineWidth: 1)
+                    layer.stroke(edges.dashed, with: .color(color), style: dash)
+                    if let line = edges.trunkLine {
+                        layer.stroke(line.path, with: line.shading(color), style: dash)
+                    }
                 }
             }
         }
@@ -343,7 +358,7 @@ private struct StackGraphLines: View {
             let top = StackGraphLayout.trunkContinuationTop(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY)
             trunkLine = TrunkLine(
                 path: StackGraphLayout.trunkContinuation(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY),
-                fade: StackGraphLayout.trunkFade(rootRowBottom: rowRect.maxY, lineTop: top)
+                fade: StackGraphLayout.trunkFade(atX: dotRect.midX, rootRowBottom: rowRect.maxY, lineTop: top)
             )
         }
         for row in rows {
@@ -365,15 +380,11 @@ private struct StackGraphLines: View {
 
     private struct TrunkLine {
         let path: Path
-        let fade: (start: CGFloat, end: CGFloat)?
+        let fade: (start: CGPoint, end: CGPoint)?
 
-        func shading(_ color: Color, height: CGFloat) -> AnyShapeStyle {
-            guard let fade, height > 0 else { return AnyShapeStyle(color) }
-            return AnyShapeStyle(.linearGradient(
-                colors: [color, color.opacity(0)],
-                startPoint: UnitPoint(x: 0.5, y: fade.start / height),
-                endPoint: UnitPoint(x: 0.5, y: fade.end / height)
-            ))
+        func shading(_ color: Color) -> GraphicsContext.Shading {
+            guard let fade else { return .color(color) }
+            return .linearGradient(Gradient(colors: [color, color.opacity(0)]), startPoint: fade.start, endPoint: fade.end)
         }
     }
 }
