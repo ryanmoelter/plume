@@ -141,10 +141,10 @@ enum StackGraphLayout {
     }
 
     /// The trunk's line gradient, in the lines' own coordinates: opaque up to
-    /// the root row's bottom, clear at the line's top. Nil when the row's
-    /// bottom isn't below the top, so the line stays opaque.
-    static func trunkFade(atX x: CGFloat, rootRowBottom: CGFloat, lineTop: CGFloat) -> (start: CGPoint, end: CGPoint)? {
-        rootRowBottom > lineTop ? (CGPoint(x: x, y: rootRowBottom), CGPoint(x: x, y: lineTop)) : nil
+    /// halfway up the line, clear at its top. Nil when the line has no
+    /// height, so it stays opaque.
+    static func trunkFade(atX x: CGFloat, lineBottom: CGFloat, lineTop: CGFloat) -> (start: CGPoint, end: CGPoint)? {
+        lineBottom > lineTop ? (CGPoint(x: x, y: (lineBottom + lineTop) / 2), CGPoint(x: x, y: lineTop)) : nil
     }
 }
 
@@ -406,8 +406,9 @@ private struct StackGraphLines: View {
             Canvas { context, _ in
                 context.drawLayer { layer in
                     layer.opacity = opacity
-                    let dash = StrokeStyle(lineWidth: 1, dash: [2, 2])
-                    layer.stroke(edges.solid, with: .color(color), lineWidth: 1)
+                    // A round cap adds half the line width to each end of a dash.
+                    let dash = StrokeStyle(lineWidth: 1, lineCap: .round, dash: [1, 3])
+                    layer.stroke(edges.solid, with: .color(color), style: StrokeStyle(lineWidth: 1, lineCap: .round))
                     layer.stroke(edges.dashed, with: .color(color), style: dash)
                     if let line = edges.trunkLine {
                         layer.stroke(line.path, with: line.shading(color), style: dash)
@@ -429,9 +430,10 @@ private struct StackGraphLines: View {
            let rootNode = root.node, let rootBlock = root.block {
             let (dotRect, rootRect, rowRect) = (proxy[dot], proxy[rootNode], proxy[rootBlock])
             let top = StackGraphLayout.trunkContinuationTop(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY)
+            let bottom = StackGraphLayout.trunkContinuationStart(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY)
             trunkLine = TrunkLine(
                 path: StackGraphLayout.trunkContinuation(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY),
-                fade: StackGraphLayout.trunkFade(atX: dotRect.midX, rootRowBottom: rowRect.maxY, lineTop: top)
+                fade: StackGraphLayout.trunkFade(atX: dotRect.midX, lineBottom: bottom, lineTop: top)
             )
         }
         for row in rows {
