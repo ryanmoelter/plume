@@ -53,9 +53,14 @@ struct ControlInputTests {
         #expect(hit.isVisible)
         #expect(SyntheticClick.hitView(at: center, in: window) === textView)
 
+        let mouseUps = MouseUpCounter(window: window)
+        defer { mouseUps.stop() }
         await SyntheticClick.perform(at: center, in: window)
         let needle = (textView.string as NSString).range(of: "needle 150")
-        await eventually { NSLocationInRange(textView.selectedRange().location, needle) }
+        // A loaded run can deliver the mouse-up after the click returns, and
+        // the text view then moves the caret back under the click.
+        await eventually { mouseUps.count == 1 }
+        #expect(NSLocationInRange(textView.selectedRange().location, needle))
 
         let start = needle.location + 3
         textView.setSelectedRange(NSRange(location: start, length: 0))
@@ -170,6 +175,23 @@ struct ControlInputTests {
             }
             isInModal = false
             return true
+        }
+    }
+
+    @MainActor private final class MouseUpCounter {
+        private(set) var count = 0
+        private var monitor: Any?
+
+        init(window: NSWindow) {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+                if event.window === window { self?.count += 1 }
+                return event
+            }
+        }
+
+        func stop() {
+            monitor.map(NSEvent.removeMonitor)
+            monitor = nil
         }
     }
 
