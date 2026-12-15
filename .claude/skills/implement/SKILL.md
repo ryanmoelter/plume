@@ -12,8 +12,8 @@ Take one item from intake to landed. You are the **coordinator**: delegate explo
 
 - If the argument is a `PLUME-<n>` identifier or a `linear.app/…/issue/PLUME-<n>…` URL, fetch the issue with `get_issue`, plus its comments and attachments. Read the code for what already exists; the issue states only the item.
 - Otherwise the argument is the spec. Ask whether to create an issue for it; the answer is usually yes. On yes, create it through the `roadmap` skill in the project for its outcome, ask the user for a size, and carry on with the new identifier.
-- If the item changes anything the user sees, read `docs/ux-guidelines.md` and decide which of its principles the change must meet, such as "the new status reads at a glance and animates in".
-- State your understanding in one paragraph, including those principles. Ask now only if the issue leaves a load-bearing choice open; otherwise start without a plan gate.
+- If the item is a **visible change** — it changes views, copy, menus, alerts or notifications — read `docs/ux-guidelines.md`. Decide which of its points the change must meet, such as "the new status reads at a glance and animates in".
+- State your understanding in one paragraph, including those points. Ask now only if the issue leaves a load-bearing choice open; otherwise start without a plan gate.
 - Move the issue to In Progress through the `roadmap` skill. Record important decisions on the issue as comments when they are made.
 
 ## 1. Worktree
@@ -34,7 +34,7 @@ Every sub-agent prompt carries:
 - Report any commit made with `--no-gpg-sign`.
 - `distress-call` exists; use it rather than guess on a decision only the user can make.
 - No screenshots unless the prompt asks for one. The step 4 verifier's media capture always asks.
-- For a change the user sees: the path `docs/ux-guidelines.md` and the principles chosen at intake.
+- For a visible change: the path `docs/ux-guidelines.md` and the points chosen at intake.
 
 Commit as you go, following the `commit-message` skill and the Commits section of `CLAUDE.md`, trailer included.
 
@@ -57,14 +57,14 @@ A Sonnet verifier builds and launches the worktree's own bundle:
 - Find it with `-showBuildSettings | awk '$1 == "BUILT_PRODUCTS_DIR"'`, and launch with `env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE open <app>`. Without the `env -u`, every agent tab's `claude` reads itself as nested and the chat shows nothing.
 - Quit or relaunch only PIDs matching this bundle path (`pgrep -f "^<app>/Contents/MacOS/Plume"`). Other agents run their own builds.
 - Drive the change itself with the `drive-plume` skill, not just the launch: perform the issue's user-visible behavior and read back the result. If the verifier can't reach a step, it reports the missing hook; an implementer adds it, and the verifier runs again before the user is asked to test.
-- Capture each new or changed behavior with the control server's `screenshot`, cropped to the relevant control where that reads better. Save the files to `~/Library/Caches/Plume-agent-media/PLUME-<n>/`, which outlives the worktree, with names that say what each one shows. If the change is dynamic — an animation, a transition, a state change, hover, loading or progress — also record a video with the recording recipe in `drive-plume`. A screenshot can't show how a change moves, and the UX review judges that from the video. Never capture the full screen; the control server captures only this build's window. The window must not be hidden, so launch with `open -g` and not `-j`.
+- Capture each new or changed behavior with the control server's `screenshot`, cropped to the relevant control where that reads better. Save the files to `~/Library/Caches/Plume-agent-media/PLUME-<n>/`, which outlives the worktree, with names that say what each one shows. If the change is dynamic — an animation, a transition, hover, loading or progress — also record a video with the recording recipe in `drive-plume`. A screenshot can't show how a change moves. The coordinator's prompt to the verifier names each behavior to record; if in doubt, record it. Never capture the full screen; the control server captures only this build's window. The window must not be hidden, so launch with `open -g` and not `-j`.
 
 ### UX review
 
-If the diff changes anything the user sees — views, copy, menus, alerts, notifications — review it against `docs/ux-guidelines.md` before the user tests it. Skip it for a change with nothing visible, and say so in the hand-off.
+If the diff is a visible change, review it against `docs/ux-guidelines.md` before the user tests it. This holds even if intake chose no points. Otherwise skip it, and say so when you tell the user the build is ready.
 
-1. Spawn a fresh Opus reviewer. Give it only the worktree path, the diff range, the issue's requirements and the media folder — not your reasoning. It reads `docs/ux-guidelines.md`, the diff and every captured file, and judges the change against each principle. Each finding names the principle, the file and line or the media file, and a concrete fix. It reports nothing for a principle the change doesn't touch.
-2. Triage the findings yourself. Have a sub-agent fix the real ones; the verifier then rebuilds, relaunches and recaptures. If a finding is a taste call or conflicts with the issue, don't fix it — put it in front of the user.
+1. Spawn a fresh Opus reviewer. Give it only the worktree path, the diff range, the issue's requirements and the media folder — not your reasoning. It reads `docs/ux-guidelines.md`, the diff and every screenshot, and judges the change against each point. For each video, it extracts frames into a scratch folder (`ffmpeg -i <clip> -vf fps=10 <dir>/%03d.png`) and reads them in order. Each finding names the point, the file and line or the media file, and a concrete fix. It reports nothing for a point the change doesn't touch.
+2. Triage the findings yourself. Have a sub-agent fix the real ones and re-test; the verifier then rebuilds, relaunches and recaptures. If a finding is a taste call or conflicts with the issue, don't fix it — put it in front of the user.
 3. Run one round, not a loop. The user's manual review comes next.
 
 Then send `command -v plume >/dev/null && plume notify "Ready to test" "PLUME-<n>"`.
@@ -73,7 +73,7 @@ Tell the user it is running, list the captured media by path, and give a short c
 
 ## 5. Final review
 
-Once the user is happy, run one more fresh reviewer over the whole diff. If iteration changed what the user sees, also run a fresh UX reviewer, as in step 4. Fix and re-test anything real; relaunch for a quick look if the fixes changed behavior.
+Once the user is happy, run one more fresh reviewer over the whole diff. If iteration made a visible change, also run a fresh UX reviewer, as in step 4. Fix and re-test anything real; relaunch for a quick look if the fixes changed behavior.
 
 ## 6. Land
 
@@ -84,7 +84,7 @@ Only after the user approves. Check signatures first — `git log --format='%G? 
    - The issue identifier and title, and that the user approved it.
    - Branch, worktree path, commit SHAs, and the base it sits on.
    - Signing state, and verification results: build, tests, review rounds.
-   - The UX review result: findings fixed, findings left open, or skipped because nothing visible changed.
+   - The UX review result: findings fixed, findings left open, or skipped because the change isn't visible.
    - Known unrelated failures, verbatim.
    - Changelog bullets in the `CHANGELOG.md` voice.
    - The media folder, `~/Library/Caches/Plume-agent-media/PLUME-<n>/`, with one line per file saying what it shows.
