@@ -52,19 +52,42 @@ final class ChatListCommands {
     /// `reopening` expands a turn find folded whose rebuild may not have
     /// reached the list yet, so its pieces would still read as shown.
     @discardableResult
-    func revealMatch(_ match: ChatFindMatch, turnKey: String?, reopening: Bool = false, obstructedTop: CGFloat) -> Bool {
-        let expanded = reopening ? reopen(turnKey) : expandIfCollapsed(turnKey)
-        controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop)
+    func revealMatch(
+        _ match: ChatFindMatch,
+        turnKey: String?,
+        reopening: Bool = false,
+        direction: ChatTextRevealDirection? = nil,
+        obstructedTop: CGFloat
+    ) -> Bool {
+        let expanded = reopening ? reopenForFind(turnKey) : expandForFindIfCollapsed(turnKey)
+        controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop, direction: direction)
         return expanded
     }
 
-    /// Returns the turns to their default state, holding `pieceID` where it
-    /// is on screen through the rebuild.
-    func restoreDefault(turns keys: Set<String>, holding pieceID: String?) {
-        guard !keys.isEmpty, let controller, let tabID = controller.inputs.tabID else { return }
-        if let pieceID { controller.hold(pieceID: pieceID, overridingFollow: true) }
+    /// Folds the turns find opened back to the overrides they had, holding
+    /// `pieceID` where it is on screen through the rebuild. Returns the turns
+    /// it folded: a turn the reader has toggled since is theirs, and stays.
+    @discardableResult
+    func foldFindTurns(_ keys: Set<String>, holding pieceID: String?) -> Set<String> {
+        guard !keys.isEmpty, let controller, let tabID = controller.inputs.tabID else { return [] }
         let expansion = ChatTurnExpansion.forTab(tabID)
-        for key in keys { expansion.clearOverride(turn: key) }
+        let folding = keys.filter(expansion.isOpenedByFind(turn:))
+        guard !folding.isEmpty else { return [] }
+        if let pieceID { controller.hold(pieceID: pieceID, overridingFollow: true) }
+        for key in folding { _ = expansion.foldForFind(turn: key) }
+        return folding
+    }
+
+    /// Leaves the turns find opened open, as the reader's own.
+    func releaseFindTurns(_ keys: Set<String>) {
+        guard let tabID = controller?.inputs.tabID else { return }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        for key in keys { expansion.releaseFromFind(turn: key) }
+    }
+
+    func isOpenedByFind(turn key: String) -> Bool {
+        guard let tabID = controller?.inputs.tabID else { return false }
+        return ChatTurnExpansion.forTab(tabID).isOpenedByFind(turn: key)
     }
 
     /// Drops a match reveal still waiting for its piece or its layout.
@@ -115,24 +138,20 @@ final class ChatListCommands {
         controller?.scrollWhenPresent(to: pieceID)
     }
 
-    @discardableResult
-    private func expandIfCollapsed(_ turnKey: String?) -> Bool {
+    private func expandIfCollapsed(_ turnKey: String?) {
         guard let turnKey, let controller, let tabID = controller.inputs.tabID,
-              controller.isCollapsed(turn: turnKey) else { return false }
-        let expansion = ChatTurnExpansion.forTab(tabID)
-        // Already open, but the list has not rebuilt yet.
-        guard expansion.overrides[turnKey] != true else { return false }
-        expansion.setExpanded(true, turn: turnKey)
-        return true
+              controller.isCollapsed(turn: turnKey) else { return }
+        ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
     }
 
-    /// An override already there is the reader's, and stays theirs.
-    private func reopen(_ turnKey: String?) -> Bool {
+    private func expandForFindIfCollapsed(_ turnKey: String?) -> Bool {
+        guard let turnKey, controller?.isCollapsed(turn: turnKey) == true else { return false }
+        return reopenForFind(turnKey)
+    }
+
+    private func reopenForFind(_ turnKey: String?) -> Bool {
         guard let turnKey, let tabID = controller?.inputs.tabID else { return false }
-        let expansion = ChatTurnExpansion.forTab(tabID)
-        guard expansion.overrides[turnKey] == nil else { return false }
-        expansion.setExpanded(true, turn: turnKey)
-        return true
+        return ChatTurnExpansion.forTab(tabID).expandForFind(turn: turnKey)
     }
 }
 
@@ -273,6 +292,7 @@ final class ChatListController: NSObject {
         let pieceID: String
         let range: Range<Int>
         let obstructedTop: CGFloat
+        var direction: ChatTextRevealDirection?
         /// Whether the scroll already went to the piece's top for want of
         /// the match's line, and now waits for that line to lay out.
         var isRefining = false
@@ -438,7 +458,7 @@ final class ChatListController: NSObject {
             }
             if let target = pendingText, !target.isRefining, items[target.pieceID] != nil {
                 pendingText = nil
-                revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop)
+                revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop, direction: target.direction)
             }
         }
         restorePendingPosition()
@@ -701,10 +721,13 @@ final class ChatListController: NSObject {
     /// Scrolls the line holding `range` into the middle third of the band
     /// between `obstructedTop` and the floating composer, by the shortest
     /// way (`ChatTextRevealPlacement`). A piece not realized yet goes to the
-    /// band's top first, and its line is placed once it lays out.
-    func revealText(_ range: Range<Int>, in pieceID: String, obstructedTop: CGFloat) {
+    /// band's top first, and its line is placed once it lays out, by
+    /// `direction` when one is given.
+    func revealText(
+        _ range: Range<Int>, in pieceID: String, obstructedTop: CGFloat, direction: ChatTextRevealDirection? = nil
+    ) {
         guard items[pieceID] != nil else {
-            pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop)
+            pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop, direction: direction)
             return
         }
         let top = max(inputs.leadingInset, obstructedTop)
@@ -719,13 +742,21 @@ final class ChatListController: NSObject {
             }
             // Set first: an unanimated scroll lands, and schedules the retry,
             // before `scroll(to:)` returns.
-            pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop, isRefining: true)
+            pendingText = TextTarget(
+                pieceID: pieceID, range: range, obstructedTop: obstructedTop, direction: direction, isRefining: true
+            )
             scroll(to: .itemOffset(pieceID, distance: -top), animated: true)
             return
         }
         let offset = animator.scroll.map { resolve($0.target) } ?? scrollView.contentView.bounds.origin.y
         let placement = ChatTextRevealPlacement(viewportHeight: model.viewportHeight, top: top, bottom: model.trailingInset)
-        let destination = placement.offset(placing: line.minY, line.maxY, from: offset)
+        // Refining, the viewport sits where the scroll to the piece put it,
+        // which says nothing about where the line came from.
+        let destination: CGFloat? = if refining != nil, let direction {
+            placement.offset(placing: line.minY, line.maxY, stepping: direction)
+        } else {
+            placement.offset(placing: line.minY, line.maxY, from: offset)
+        }
         // A scroll in flight is retargeted at the piece even when it already
         // ends well placed, so it lands anchored there.
         guard let destination = destination ?? (animator.scroll == nil ? nil : offset) else { return }
@@ -757,7 +788,7 @@ final class ChatListController: NSObject {
     /// reveal has replaced or dropped it otherwise.
     private func refineTextReveal(_ target: TextTarget) {
         guard pendingText == target else { return }
-        revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop)
+        revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop, direction: target.direction)
     }
 
     /// The first line `range` reaches, in document coordinates. Nil until

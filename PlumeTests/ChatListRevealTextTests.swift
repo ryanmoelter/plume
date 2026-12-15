@@ -115,4 +115,11 @@ struct ChatTextRevealPlacementTests {
         #expect(placement.offset(placing: 1020, 1040, from: 1000) == CGFloat(1020 - 210))
         #expect(placement.offset(placing: 400, 420, from: 1000) == CGFloat(400 - 210))
     }
+
+    /// The line sits where the scroll to its piece left it, near the band's
+    /// top, which the shortest way would read as a line above.
+    @Test func aLineOfUnknownPlaceLandsOnTheEdgeTheStepComesFrom() {
+        #expect(placement.offset(placing: 1100, 1120, stepping: .forward) == CGFloat(1120 - 360))
+        #expect(placement.offset(placing: 1100, 1120, stepping: .backward) == CGFloat(1100 - 210))
+    }
 }

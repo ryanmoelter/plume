@@ -443,6 +443,47 @@ struct ChatFindTurnFoldingTests {
         #expect(model.findOpenedTurns == ["u2"])
     }
 
+    /// The newest turn is open by default; the reader collapsed it by hand.
+    @Test func foldingPutsBackATurnTheReaderCollapsed() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        ChatTurnExpansion.forTab(tabID).setExpanded(false, turn: "u1")
+        let (model, controller, commands) = makeModel()
+        defer { controller.tearDown() }
+        _ = commands
+
+        model.open(query: "needle")
+        await model.settle()
+        #expect(overrides == ["u1": true])
+
+        model.next()
+        model.next()
+        #expect(overrides == ["u1": false, "u2": true])
+        #expect(model.findOpenedTurns == ["u2"])
+    }
+
+    @Test func aTurnTheReaderTogglesAfterFindOpenedItIsTheirs() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let (model, controller, commands) = makeModel()
+        defer { controller.tearDown() }
+        _ = commands
+
+        model.open(query: "needle")
+        await model.settle()
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        expansion.setExpanded(false, turn: "u1")
+        expansion.setExpanded(true, turn: "u1")
+
+        model.next()
+        model.next()
+        #expect(overrides == ["u1": true, "u2": true])
+        #expect(model.findOpenedTurns == ["u2"])
+
+        // Back in u1, find has nothing of its own to fold or reopen.
+        model.previous()
+        #expect(overrides == ["u1": true])
+        #expect(model.findOpenedTurns.isEmpty)
+    }
+
     @Test func closingLeavesTheCurrentMatchsTurnToTheReader() async {
         defer { ChatTurnExpansion.forget(tabID: tabID) }
         let (model, controller, commands) = makeModel()

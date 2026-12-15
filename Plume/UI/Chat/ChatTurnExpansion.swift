@@ -7,6 +7,10 @@ import Foundation
 /// rebuilds it. `ChatListCommands.reveal(pieceID:turnKey:)` makes one: it
 /// expands the turn holding a piece and scrolls to the piece once the
 /// rebuild brings it.
+///
+/// A turn find opens (`expandForFind`) remembers the override it replaced,
+/// and folding puts exactly that back. Any other change to the turn hands it
+/// to the reader, so find never folds a turn the reader has touched.
 @MainActor
 @Observable
 final class ChatTurnExpansion {
@@ -14,8 +18,15 @@ final class ChatTurnExpansion {
     /// `ChatTurnCollapse.Policy.sentAt`: when the user sent each turn whose
     /// optimistic row a transcript copy replaced, keyed by the copy.
     @ObservationIgnored private(set) var sentAt: [String: Date] = [:]
+    /// The turns find opened, each with the override it replaced.
+    @ObservationIgnored private var openedByFind: [String: ReplacedOverride] = [:]
+
+    private struct ReplacedOverride {
+        var value: Bool?
+    }
 
     func setExpanded(_ isExpanded: Bool, turn key: String) {
+        openedByFind[key] = nil
         guard overrides[key] != isExpanded else { return }
         overrides[key] = isExpanded
     }
@@ -53,8 +64,35 @@ final class ChatTurnExpansion {
 
     /// Back to `ChatTurnCollapse`'s default, which may be open.
     func clearOverride(turn key: String) {
+        openedByFind[key] = nil
         guard overrides[key] != nil else { return }
         overrides[key] = nil
+    }
+
+    /// Opens a turn for find. Returns false when an override already holds
+    /// it open, which stays the reader's.
+    func expandForFind(turn key: String) -> Bool {
+        guard overrides[key] != true else { return false }
+        openedByFind[key] = ReplacedOverride(value: overrides[key])
+        overrides[key] = true
+        return true
+    }
+
+    /// Puts back the override find replaced. Returns false, changing
+    /// nothing, once the turn has passed to the reader.
+    func foldForFind(turn key: String) -> Bool {
+        guard let replaced = openedByFind.removeValue(forKey: key) else { return false }
+        if overrides[key] != replaced.value { overrides[key] = replaced.value }
+        return true
+    }
+
+    /// Hands a turn find opened to the reader, as it stands.
+    func releaseFromFind(turn key: String) {
+        openedByFind[key] = nil
+    }
+
+    func isOpenedByFind(turn key: String) -> Bool {
+        openedByFind[key] != nil
     }
 
     private static var byTab: [UUID: ChatTurnExpansion] = [:]
