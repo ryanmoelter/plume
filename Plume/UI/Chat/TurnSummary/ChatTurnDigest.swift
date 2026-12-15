@@ -3,16 +3,14 @@ import Foundation
 /// A turn reduced to the text a summarizer reads: what opened it, each tool
 /// call's label, the prose between calls, and the start of the final reply.
 ///
-/// A live turn's digest names the request as its goal and lists only the
-/// calls that have answered: no prose, no input and no final reply. Given the
-/// request as if it were work, a call still running, or the agent's "Now
-/// I'll …", the model lists steps the agent has yet to take as done.
+/// A live turn's digest lists only the calls that have answered: no request,
+/// no prose, no input and no final reply. Given the request, even marked as
+/// not done, a call still running, or the agent's "Now I'll …", the model
+/// lists steps the agent has yet to take as done.
 nonisolated enum ChatTurnDigest {
     struct Entry: Equatable, Sendable {
         enum Kind: Equatable, Sendable {
             case request
-            /// A live turn's request, which it is still working on.
-            case goal
             case tool
             /// A live turn's call that has answered.
             case done
@@ -27,7 +25,6 @@ nonisolated enum ChatTurnDigest {
         var line: String {
             switch kind {
             case .request: "Request: \(text)"
-            case .goal: "Goal, not done yet: \(text)"
             case .tool: "Step: \(text)"
             case .done: "Done: \(text)"
             case .note: "Said: \(text)"
@@ -51,8 +48,8 @@ nonisolated enum ChatTurnDigest {
         isFinished: Bool = true
     ) -> [Entry] {
         var result: [Entry] = []
-        if let request = prose(of: opener) {
-            result.append(Entry(kind: isFinished ? .request : .goal, text: trimmed(request, to: requestLimit)))
+        if isFinished, let request = prose(of: opener) {
+            result.append(Entry(kind: .request, text: trimmed(request, to: requestLimit)))
         }
         let replyID = isFinished ? work.last(where: { $0.role == .assistant })?.id : nil
         var workEntries = 0
@@ -150,7 +147,7 @@ nonisolated enum ChatTurnDigest {
     }
 
     private static func isWork(_ entry: Entry) -> Bool {
-        entry.kind != .request && entry.kind != .goal && entry.kind != .reply
+        entry.kind != .request && entry.kind != .reply
     }
 
     private static func dropOldestWork(from entries: inout [Entry]) -> Bool {

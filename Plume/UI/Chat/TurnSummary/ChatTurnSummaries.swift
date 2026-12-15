@@ -10,8 +10,11 @@ import os
 /// and a finished turn whose digest is unchanged is never summarized twice.
 /// One line waits for the turn to finish. Bullets follow a live turn, at
 /// most once per `ChatTurnSummaryThrottle.interval` and only when its work
-/// changed, then once more when it finishes. Only turns whose rows are on
-/// screen are asked about. Any failure leaves the usual label.
+/// changed, then once more when it finishes, and only while collapsed,
+/// since an expanded turn shows no bullets. Only turns whose rows are on
+/// screen are asked about, and a rebuild reads only those turns and the
+/// newest, so its cost doesn't grow with the transcript. Any failure leaves
+/// the usual label.
 @MainActor
 @Observable
 final class ChatTurnSummaries {
@@ -29,7 +32,20 @@ final class ChatTurnSummaries {
         var opener: ChatMessage
         var work: ArraySlice<ChatMessage>
         var stamp: ChatTurnSummaryStamp
-        var pieceIDs: [String]
+        var isExpanded: Bool
+    }
+
+    /// The build a proposal came from, so a turn scrolled into view before
+    /// the next build can still be read.
+    private struct Context {
+        var messages: [ChatMessage]
+        var plan: ChatTurnCollapse.Plan
+    }
+
+    private struct Proposal {
+        var mode: TurnSummaryMode
+        var candidates: [String: Candidate]
+        var context: Context?
     }
 
     private struct Attempt: Equatable {
@@ -42,7 +58,11 @@ final class ChatTurnSummaries {
     @ObservationIgnored private var candidates: [String: Candidate] = [:]
     /// What the last `annotate` asked for, kept only once `commit` says its
     /// plan is the one the list draws.
-    @ObservationIgnored private var proposal: (mode: TurnSummaryMode, candidates: [String: Candidate])?
+    @ObservationIgnored private var proposal: Proposal?
+    @ObservationIgnored private var context: Context?
+    /// Each message's index by id. Rebuilt only when a lookup finds it
+    /// stale, which is rare, since the transcript grows at its end.
+    @ObservationIgnored private var messageIndex: [String: Int] = [:]
     @ObservationIgnored private var attempts: [String: Attempt] = [:]
     /// Stamps that summarized to nothing or failed, so they aren't retried.
     @ObservationIgnored private var settled: [String: Attempt] = [:]
@@ -61,6 +81,9 @@ final class ChatTurnSummaries {
 
     /// How many times the model was asked, for tests.
     @ObservationIgnored private(set) var requestCount = 0
+
+    /// The turns the last commit read, for tests.
+    var candidateKeys: Set<String> { Set(candidates.keys) }
 
     init(
         model: any TurnSummaryModel,
@@ -108,28 +131,24 @@ final class ChatTurnSummaries {
     /// Called from the list's rebuild, never a body.
     func annotate(_ plan: inout ChatTurnCollapse.Plan, messages: [ChatMessage], mode: TurnSummaryMode) {
         guard mode != .off, model.availability == .available else {
-            proposal = (mode, [:])
+            proposal = Proposal(mode: mode, candidates: [:], context: nil)
             return
         }
-        let ranges = Self.workRanges(of: messages, in: plan)
+        let context = Context(messages: messages, plan: plan)
         var next: [String: Candidate] = [:]
-        func visit(_ toggles: inout [String: ChatTurnCollapse.Toggle]) {
+        func visit(_ toggles: inout [String: ChatTurnCollapse.Toggle], always: Bool) {
             for (id, toggle) in toggles {
-                guard let range = ranges[toggle.turnKey], range.lowerBound > 0 else { continue }
-                let work = messages[range]
-                let stamp = ChatTurnSummaryStamp(work: work, isFinished: toggle.activity == nil && work.last?.isLive != true)
-                next[toggle.turnKey] = Candidate(
-                    opener: messages[range.lowerBound - 1],
-                    work: work,
-                    stamp: stamp,
-                    pieceIDs: [ChatTurnCollapse.toggleID(toggle.turnKey), ChatTurnSummaryPiece.id(toggle.turnKey)]
-                )
-                toggles[id]?.summary = shown(for: toggle.turnKey, mode: mode, isFinished: stamp.isFinished)
+                let key = toggle.turnKey
+                if always || isVisible(key) || queue.contains(key), let candidate = candidate(for: toggle, in: context) {
+                    next[key] = candidate
+                }
+                let isFinished = next[key]?.stamp.isFinished ?? (toggle.activity == nil)
+                toggles[id]?.summary = shown(for: key, mode: mode, isFinished: isFinished)
             }
         }
-        visit(&plan.earlier.toggles)
-        visit(&plan.newest.toggles)
-        proposal = (mode, next)
+        visit(&plan.earlier.toggles, always: false)
+        visit(&plan.newest.toggles, always: true)
+        proposal = Proposal(mode: mode, candidates: next, context: context)
     }
 
     /// Asks for what the last `annotate` proposed, once the list knows which
@@ -139,6 +158,7 @@ final class ChatTurnSummaries {
         self.proposal = nil
         mode = proposal.mode
         candidates = proposal.candidates
+        context = proposal.context
         refresh()
     }
 
@@ -159,13 +179,49 @@ final class ChatTurnSummaries {
         settled = moved(settled)
         queue = queue.map { moves[$0] ?? $0 }
         if worker != nil { renames.merge(moves) { $1 } }
-        if let proposal { self.proposal = (proposal.mode, moved(proposal.candidates)) }
+        if let candidates = proposal?.candidates { proposal?.candidates = moved(candidates) }
     }
 
     /// The piece ids on screen, which decide which turns are asked about.
     func setVisiblePieceIDs(_ ids: Set<String>) {
         visiblePieceIDs = ids
+        readTurnsComingIntoView()
         refresh()
+    }
+
+    private func readTurnsComingIntoView() {
+        guard mode != .off, let context else { return }
+        for toggle in context.plan.earlier.toggles.values where candidates[toggle.turnKey] == nil && isVisible(toggle.turnKey) {
+            candidates[toggle.turnKey] = candidate(for: toggle, in: context)
+        }
+    }
+
+    private func isVisible(_ key: String) -> Bool {
+        visiblePieceIDs.contains(ChatTurnCollapse.toggleID(key)) || visiblePieceIDs.contains(ChatTurnSummaryPiece.id(key))
+    }
+
+    /// The turn's work: the messages after the one that opened it, which
+    /// is the message keyed by the turn.
+    private func candidate(for toggle: ChatTurnCollapse.Toggle, in context: Context) -> Candidate? {
+        let key = toggle.turnKey
+        let messages = context.messages
+        guard let opener = index(of: key, in: messages) else { return nil }
+        var end = opener + 1
+        while end < messages.count, context.plan.member(messages[end].id)?.turnKey == key { end += 1 }
+        guard end > opener + 1 else { return nil }
+        let work = messages[(opener + 1)..<end]
+        return Candidate(
+            opener: messages[opener],
+            work: work,
+            stamp: ChatTurnSummaryStamp(work: work, isFinished: toggle.activity == nil && work.last?.isLive != true),
+            isExpanded: toggle.isExpanded
+        )
+    }
+
+    private func index(of id: String, in messages: [ChatMessage]) -> Int? {
+        if let index = messageIndex[id], index < messages.count, messages[index].id == id { return index }
+        messageIndex = Dictionary(messages.enumerated().map { ($1.id, $0) }) { first, _ in first }
+        return messageIndex[id]
     }
 
     private func shown(for key: String, mode: TurnSummaryMode, isFinished: Bool) -> TurnSummaryDisplay? {
@@ -179,8 +235,8 @@ final class ChatTurnSummaries {
     private func refresh() {
         guard mode != .off else { return }
         var earliestRetry: Date?
-        for (key, candidate) in candidates where candidate.pieceIDs.contains(where: visiblePieceIDs.contains) {
-            guard mode == .bullets || candidate.stamp.isFinished else { continue }
+        for (key, candidate) in candidates where isVisible(key) {
+            guard mode == .bullets ? !candidate.isExpanded : candidate.stamp.isFinished else { continue }
             if let summary = summaries[key], summary.mode == mode, summary.stamp == candidate.stamp { continue }
             if let settled = settled[key], settled.mode == mode, settled.stamp == candidate.stamp { continue }
             let last = attempts[key].flatMap { $0.mode == mode ? ($0.stamp, $0.at) : nil }
@@ -256,21 +312,6 @@ final class ChatTurnSummaries {
             }
         }
     }
-
-    /// Each turn's work, by turn key: the messages after the one that opened
-    /// it, which is the message just before the range.
-    private static func workRanges(of messages: [ChatMessage], in plan: ChatTurnCollapse.Plan) -> [String: Range<Int>] {
-        var ranges: [String: Range<Int>] = [:]
-        for (index, message) in messages.enumerated() {
-            guard let key = plan.member(message.id)?.turnKey else { continue }
-            if let range = ranges[key] {
-                ranges[key] = range.lowerBound..<(index + 1)
-            } else {
-                ranges[key] = index..<(index + 1)
-            }
-        }
-        return ranges
-    }
 }
 
 /// What changing a turn's work changes, cheap enough to take on every
@@ -280,11 +321,19 @@ nonisolated struct ChatTurnSummaryStamp: Hashable, Sendable {
     var blockCount: Int
     var lastMessageID: String?
     var lastBlockLength: Int
+    /// A result lands inside its call's block, which changes no count above.
+    var answeredCallCount: Int
     var isFinished: Bool
 
     init(work: ArraySlice<ChatMessage>, isFinished: Bool) {
         messageCount = work.count
         blockCount = work.reduce(0) { $0 + $1.blocks.count }
+        answeredCallCount = work.reduce(0) { count, message in
+            count + message.blocks.count { block in
+                guard case .toolCall(let call) = block else { return false }
+                return call.result != nil || !call.resultImages.isEmpty
+            }
+        }
         lastMessageID = work.last?.id
         lastBlockLength = switch work.last?.blocks.last {
         case .markdown(let text): text.utf8.count

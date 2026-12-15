@@ -51,21 +51,26 @@ nonisolated enum ChatTurnSummaryJob {
                 let digest = try await ChatTurnDigest.fitted(entries, budget: budget / 2, count: { try await model.tokenCount(for: $0) })
                 reply = try await model.summarize(digest: digest, mode: mode, isFinished: isFinished)
             }
-            guard let display = display(of: reply, mode: mode) else { return .failed("unusable reply") }
+            let doneLabels = isFinished ? nil : entries.filter { $0.kind == .done }.map(\.text)
+            guard let display = display(of: reply, mode: mode, doneLabels: doneLabels) else { return .failed("unusable reply") }
             return .summary(digestHash: digestHash, display: display)
         } catch {
             return .failed(String(describing: error))
         }
     }
 
-    static func display(of reply: String, mode: TurnSummaryMode) -> TurnSummaryDisplay? {
+    /// A live turn's bullets keep only those `doneLabels` back, so none
+    /// that names a step still to come survives. With none left the reply
+    /// is unusable, and the turn keeps its last summary.
+    static func display(of reply: String, mode: TurnSummaryMode, doneLabels: [String]? = nil) -> TurnSummaryDisplay? {
         switch mode {
         case .off:
             return nil
         case .oneLine:
             return TurnSummaryReply.oneLine(reply).map(TurnSummaryDisplay.oneLine)
         case .bullets:
-            let bullets = TurnSummaryReply.bullets(reply)
+            var bullets = TurnSummaryReply.bullets(reply)
+            if let doneLabels { bullets = TurnSummaryReply.bullets(bullets, backedBy: doneLabels) }
             return bullets.isEmpty ? nil : .bullets(bullets)
         }
     }

@@ -90,7 +90,6 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
 
     static let liveBulletsInstructions = """
         You summarize the work so far of one turn by an AI coding agent that is still running, from a log of it. \
-        The "Goal" line is what the agent was asked to do. It is not done yet, so never describe it as done. \
         Reply with one bullet per "Done" line, at most four, one per line, each starting with "- ". \
         Each bullet restates one done step as a short phrase in plain past tense. \
         Use only what the log says: never add a file, feature or task it doesn't name. \
@@ -161,6 +160,41 @@ nonisolated enum TurnSummaryReply {
             .map { $0.prefix(1).uppercased() + $0.dropFirst() }
         var seen: Set<String> = []
         return Array(bullets.filter { seen.insert($0).inserted }.prefix(maximumBullets))
+    }
+
+    /// The bullets that share a word with some done step's label, so a
+    /// bullet naming a step the log never lists goes. With more than one
+    /// label, a word every label has, like the verb of a repeated step,
+    /// tells them apart from nothing and doesn't count. A bullet with no
+    /// word to judge stays.
+    static func bullets(_ bullets: [String], backedBy labels: [String]) -> [String] {
+        let labelWords = labels.map(words(of:))
+        let shared = labelWords.count > 1 ? labelWords.dropFirst().reduce(labelWords.first ?? []) { $0.intersection($1) } : []
+        let telling = labelWords.reduce(into: Set<String>()) { $0.formUnion($1) }.subtracting(shared)
+        return bullets.filter { bullet in
+            let words = words(of: bullet)
+            return words.isEmpty || !words.isDisjoint(with: telling)
+        }
+    }
+
+    private static let stopWords: Set<String> = [
+        "a", "an", "and", "or", "the", "of", "to", "in", "on", "for", "with", "from", "at", "by",
+        "it", "its", "is", "was", "were", "be", "been", "did", "done", "then", "that", "this", "all"
+    ]
+
+    /// Lowercased words without stop words, each without a common suffix,
+    /// so "Checked" meets "Check". A file name like `a.swift` stays whole.
+    private static func words(of text: String) -> Set<String> {
+        let tokens = text.lowercased().split { !($0.isLetter || $0.isNumber || "._-/".contains($0)) }
+        return Set(tokens.compactMap { token -> String? in
+            let word = token.trimmingCharacters(in: CharacterSet(charactersIn: "._-/"))
+            guard !word.isEmpty, !stopWords.contains(word) else { return nil }
+            guard word.allSatisfy(\.isLetter) else { return word }
+            for suffix in ["ing", "ed", "es", "s"] where word.hasSuffix(suffix) && word.count - suffix.count >= 3 {
+                return String(word.dropLast(suffix.count))
+            }
+            return word
+        })
     }
 
     static func describesProcess(_ line: String) -> Bool {
