@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.22.0-beta.1 (49)
+
+- Show branch/PR stacks in the info pane
+  - Show the stacked PRs related to the current branch
+  - Show which branches need a restack
+- Collapse finished turns behind a "Worked for" row, so a long conversation reads as its prompts and replies
+- Show images, videos and collapsible sections in pull requests
+  - GitHub images load on their own; ask before playing a large video
+  - Collapsible sections work in chat markdown too
+- Better size reference chips (e.g. PR or issue chip) in the composer and chat
+- Keep subagents working through a compaction
+- Support bare repositories under any name in `plume wt`
+- Misc fixes
+  - Show sent messages immediately
+  - Turn an accepted mention into a chip right away, without another keystroke
+  - Let a tool call's command fill its row, with "…" only where it runs out of room
+  - Show every tool call when an agent runs several at once
+  - Keep one `plume devices` lease per Android phone, whether it's on USB or Wi-Fi
+  - Show a count on every info pane section, the same way
+  - Put a nested child's bar above its parent's in the tab bar
+  - Keep a child's unread mark off its parent's row
+  - Match the dark background tint to light
+  - Keep plan feedback text when you switch tabs
+
 ## 0.21.0 (48)
 
 - Better child sessions
