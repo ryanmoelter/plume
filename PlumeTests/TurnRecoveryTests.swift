@@ -640,24 +640,28 @@ struct TurnCutOffTests {
 
     @Test func resumingAfterAnExitQueuesTheContinueForTheRelaunch() {
         let relaunches = Relaunches()
-        let session = sessionThatExitedMidTurn(tab: TaskTab(kind: .agent, orderIndex: 0), relaunches: relaunches)
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let session = sessionThatExitedMidTurn(tab: tab, relaunches: relaunches)
         #expect(session.queue.isEmpty)
 
         session.turnRecovery.continueNow()
 
         #expect(relaunches.count == 1)
         #expect(session.queue.map(\.isRecoveryContinue) == [true])
+        withExtendedLifetime(tab) {}
     }
 
     @Test func resumingAfterAnExitSendsTheUsersQueuedMessageInstead() {
         let relaunches = Relaunches()
-        let session = sessionThatExitedMidTurn(tab: TaskTab(kind: .agent, orderIndex: 0), relaunches: relaunches)
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let session = sessionThatExitedMidTurn(tab: tab, relaunches: relaunches)
         session.requeue([QueuedMessage(parts: [.user([.text("next")])])])
 
         session.turnRecovery.continueNow()
 
         #expect(relaunches.count == 1)
         #expect(session.queue.map(\.isRecoveryContinue) == [false])
+        withExtendedLifetime(tab) {}
     }
 
     @Test func aSendThatFailsLeavesNoMarker() async {
