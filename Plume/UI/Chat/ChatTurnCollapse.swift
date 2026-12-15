@@ -457,7 +457,7 @@ enum ChatTurnCollapse {
     /// Precise to the second, unlike `ElapsedTime`'s live clock: this is
     /// written once, so there is no redraw to save.
     static func formatted(_ duration: TimeInterval) -> String {
-        let seconds = Int(max(duration, 0).rounded())
+        let seconds = ElapsedTime.wholeSeconds(duration)
         if seconds < 60 { return "\(seconds)s" }
         let minutes = seconds / 60
         if minutes < 60 {

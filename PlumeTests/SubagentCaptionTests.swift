@@ -138,7 +138,7 @@ struct SubagentCaptionTests {
     }
 
     @Test(arguments: [
-        (0.0, "0s"), (45.0, "45s"), (59.6, "1m"), (60.0, "1m"), (3599.0, "59m"),
+        (0.0, "0s"), (45.0, "45s"), (59.6, "59s"), (60.0, "1m"), (3599.0, "59m"),
         (3600.0, "1h"), (5400.0, "1h 30m"), (-5.0, "0s"),
     ])
     func elapsedReadsCoarsely(seconds: TimeInterval, expected: String) {

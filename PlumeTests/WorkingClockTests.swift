@@ -18,6 +18,21 @@ struct ElapsedTimeTests {
         #expect(ElapsedTime.formatted(elapsed) == expected)
     }
 
+    /// A turn's duration counts whole seconds the way its live clock does,
+    /// so the label never reads a second past the clock's last tick.
+    @Test(arguments: [0.0, 0.4, 21.0, 22.7, 59.9])
+    func theDurationMatchesTheClocksLastTick(elapsed: TimeInterval) {
+        let lastTick = ElapsedTime.formatted(elapsed.rounded(.down))
+        #expect(ElapsedTime.formatted(elapsed) == lastTick)
+        #expect(ChatTurnCollapse.formatted(elapsed) == lastTick)
+    }
+
+    /// A tick computed as a whole second from the start can land a hair
+    /// short of it.
+    @Test func aTickAHairShortOfASecondReadsThatSecond() {
+        #expect(ElapsedTime.formatted(22 - 1e-9) == "22s")
+    }
+
     /// A clock that has not started yet must not count backwards.
     @Test func negativeElapsedReadsAsZero() {
         #expect(ElapsedTime.formatted(-5) == "0s")
