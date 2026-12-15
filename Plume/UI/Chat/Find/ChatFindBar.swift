@@ -21,7 +21,10 @@ struct ChatFindOverlay: View, ThemedView {
     let model: ChatFindModel
     let commands: ChatListCommands
     let trailingReserve: CGFloat
+    let topTrailingReserve: CGFloat
     var glass: Glass = .regular
+
+    @State private var width: CGFloat = 0
 
     private nonisolated static let space = "plume.chat.find"
     /// Room left between the bar and a match scrolled up to it.
@@ -31,10 +34,19 @@ struct ChatFindOverlay: View, ThemedView {
         let isFocused = paneFocus?.isFocused ?? true
         ZStack(alignment: .top) {
             if model.isOpen {
+                let placement = ChatFindBarPlacement(
+                    width: width,
+                    trailingReserve: trailingReserve,
+                    topTrailingReserve: topTrailingReserve,
+                    columnWidth: dimensions.contentWidth,
+                    edgePadding: dimensions.horizontalEdgePadding,
+                    gap: dimensions.panelInset
+                )
                 ChatFindBar(model: model, glass: glass)
-                    .listItemPadding(vertical: false)
+                    .frame(width: placement.barWidth)
+                    .padding(.leading, placement.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, dimensions.panelInset)
-                    .padding(.trailing, trailingReserve)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxY } action: { bottom in
                         model.obstructedTop = bottom + Self.matchGap
                     }
@@ -42,6 +54,7 @@ struct ChatFindOverlay: View, ThemedView {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .coordinateSpace(.named(Self.space))
         .animation(.easeOut(duration: 0.15), value: model.isOpen)
         .focusedSceneValue(\.chatFindCommands, isFocused ? ChatFindCommands(
@@ -53,6 +66,40 @@ struct ChatFindOverlay: View, ThemedView {
         .plumeMenuItem(AccessibilityID.chatFindNextInvoke, isPresent: isFocused) { model.next() }
         .plumeMenuItem(AccessibilityID.chatFindPreviousInvoke, isPresent: isFocused) { model.previous() }
         .onAppear { model.attach(commands) }
+    }
+}
+
+/// Where the bar sits across a chat `width` wide: centered in the chat's
+/// column, and shrunk, then pushed leading, to stay clear of the collapsed
+/// side pane along the top.
+struct ChatFindBarPlacement: Equatable {
+    var leading: CGFloat
+    var barWidth: CGFloat
+
+    /// Room for the icon, the count, the three buttons and a usable field.
+    static let minimumBarWidth: CGFloat = 300
+
+    init(
+        width: CGFloat,
+        trailingReserve: CGFloat,
+        topTrailingReserve: CGFloat,
+        columnWidth: CGFloat,
+        edgePadding: CGFloat,
+        gap: CGFloat
+    ) {
+        let available = max(width - trailingReserve, 0)
+        var barWidth = max(min(columnWidth, available - edgePadding * 2), 0)
+        let center = available / 2
+        var leading = center - barWidth / 2
+        if topTrailingReserve > 0 {
+            let limit = width - topTrailingReserve - gap
+            if leading + barWidth > limit {
+                barWidth = max(min(barWidth, (limit - center) * 2), min(Self.minimumBarWidth, barWidth))
+                leading = max(min(center - barWidth / 2, limit - barWidth), edgePadding)
+            }
+        }
+        self.leading = leading
+        self.barWidth = barWidth
     }
 }
 

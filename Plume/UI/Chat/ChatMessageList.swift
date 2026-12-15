@@ -33,6 +33,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// Room the pinned side pane takes off the list's trailing edge; the
     /// rows lay out in what is left.
     var trailingReserve: CGFloat = 0
+    /// How far in from the trailing edge the collapsed side pane reaches,
+    /// along the top. Zero while the pane is pinned.
+    var topTrailingReserve: CGFloat = 0
     /// Drawn over the list and under the minimap, so the minimap's preview
     /// covers it.
     let sidePane: SidePane
@@ -168,6 +171,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                         model: ChatFindModel.forTab(tabID),
                         commands: commands,
                         trailingReserve: trailingReserve,
+                        topTrailingReserve: topTrailingReserve,
                         glass: panelGlass
                     )
                 }
@@ -587,6 +591,7 @@ private struct ChatJumpToBottomButton: View {
         .glassEffect(.regular, in: .circle)
         .padding(.bottom, bottomInset + 12)
         .help("Jump to the newest message")
+        .plumeID(AccessibilityID.chatJumpToBottomButton, value: visibility.isDetached ? "shown" : "hidden", invoke: action)
         .opacity(visibility.isDetached ? 1 : 0)
         .allowsHitTesting(visibility.isDetached)
     }

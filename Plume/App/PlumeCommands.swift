@@ -110,9 +110,10 @@ extension FocusedValues {
 /// Every keyboard shortcut `PlumeCommands` binds, in one place.
 ///
 /// The menu items below take their chords from here, and
-/// `TerminalShortcutMonitor` claims these same chords back when a terminal
-/// surface holds focus. Adding a shortcut means adding it here and using it in
-/// the button — there is no second list to update.
+/// `TerminalShortcutMonitor` claims the chords in `all` back when a terminal
+/// surface holds focus. The find chords stay out of `all`, so a focused
+/// terminal keeps ⌘F and ⌘G for its own search. Adding a shortcut means adding
+/// it here and using it in the button — there is no second list to update.
 enum PlumeShortcuts {
     static let showArchive = MenuShortcut("a", modifiers: [.command, .shift])
     static let closeTab = MenuShortcut("w")
@@ -186,8 +187,7 @@ struct PlumeCommands: Commands {
                 .disabled(task?.addTab == nil)
         }
 
-        // A focused terminal keeps ⌘F and ⌘G: they are not in
-        // `PlumeShortcuts.fixed`, so the shortcut monitor never claims them.
+        // A terminal keeps these chords; see `PlumeShortcuts`.
         CommandGroup(after: .pasteboard) {
             Divider()
             Menu("Find") {

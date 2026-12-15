@@ -621,9 +621,12 @@ enum AccessibilityID {
     /// A collapsed turn's bulleted summary, labelled with its turn key.
     /// `value` is the bullets, one per line.
     static let chatTurnSummary = "chat-turn-summary"
+    /// Always registered; `value` reads `shown` or `hidden`.
+    static let chatJumpToBottomButton = "chat-jump-to-bottom-button"
     /// The find bar's field; `value` is the query and `setValue` types one.
     static let chatFindField = "chat-find-field"
-    /// `value` reads `3 of 17`, `No results`, or empty with no query.
+    /// `value` reads `3 of 17`, `No results`, or empty with no query or
+    /// while the query's search is still running.
     static let chatFindCount = "chat-find-count"
     static let chatFindPreviousButton = "chat-find-previous-button"
     static let chatFindNextButton = "chat-find-next-button"

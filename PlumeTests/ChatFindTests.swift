@@ -184,6 +184,26 @@ struct ChatFindModelTests {
         #expect(model.countText == "No results")
     }
 
+    @Test func theCountStaysBlankUntilTheQuerysSearchPublishes() async {
+        let model = model(transcript)
+        model.open(query: "needle")
+        #expect(model.countText == "")
+        await model.settle()
+        #expect(model.countText == "1 of 4")
+
+        model.setQuery("haystack")
+        #expect(model.countText == "")
+        model.searchNow()
+        await model.settle()
+        #expect(model.countText == "No results")
+
+        model.close()
+        model.open()
+        #expect(model.countText == "")
+        await model.settle()
+        #expect(model.countText == "No results")
+    }
+
     @Test func closingClearsTheMatchesAndKeepsTheQuery() async {
         let model = model(transcript)
         model.open(query: "needle")
@@ -248,6 +268,20 @@ struct ChatFindModelTests {
         #expect(searches == 0)
     }
 
+    @Test func onlyTheMostRecentlySearchedTabsKeepACorpus() async {
+        let tabs = (0...ChatFindModel.retainedCorpusCount).map { _ in UUID() }
+        defer { tabs.forEach { ChatFindModel.forget(tabID: $0) } }
+        for tab in tabs {
+            let model = ChatFindModel.forTab(tab)
+            model.transcriptChanged(inputs(transcript))
+            model.open(query: "needle")
+            await model.settle()
+            model.close()
+        }
+        #expect(!ChatFindModel.forTab(tabs[0]).holdsCorpus)
+        #expect(tabs.dropFirst().allSatisfy { ChatFindModel.forTab($0).holdsCorpus })
+    }
+
     @Test func fieldFocusIsOwedOncePerRequest() {
         let model = model(transcript)
         model.open()
@@ -305,4 +339,39 @@ struct ChatFindHighlightStoreTests {
 
 private final class Flag: @unchecked Sendable {
     var isSet = false
+}
+
+@MainActor
+struct ChatFindBarPlacementTests {
+    private func placement(width: CGFloat, trailingReserve: CGFloat = 0, pill: CGFloat) -> ChatFindBarPlacement {
+        ChatFindBarPlacement(
+            width: width, trailingReserve: trailingReserve, topTrailingReserve: pill,
+            columnWidth: 640, edgePadding: 12, gap: 10
+        )
+    }
+
+    @Test func centersAtFullWidthWhenThePaneLeavesRoom() {
+        let bar = placement(width: 1200, pill: 60)
+        #expect(bar.barWidth == 640)
+        #expect(bar.leading == 280)
+    }
+
+    @Test func shrinksCenteredBeforeReachingThePane() {
+        let bar = placement(width: 700, pill: 52)
+        #expect(bar.leading + bar.barWidth <= 700 - 52 - 10)
+        #expect(bar.leading == 700 - bar.leading - bar.barWidth)
+        #expect(bar.barWidth < 640)
+    }
+
+    @Test func movesLeadingOnceItCannotShrinkFurther() {
+        let bar = placement(width: 400, pill: 52)
+        #expect(bar.barWidth == ChatFindBarPlacement.minimumBarWidth)
+        #expect(abs(bar.leading + bar.barWidth - (400 - 52 - 10)) < 0.001)
+    }
+
+    @Test func aPinnedPaneOnlyNarrowsTheColumn() {
+        let bar = placement(width: 1000, trailingReserve: 300, pill: 0)
+        #expect(bar.barWidth == 640)
+        #expect(bar.leading == 30)
+    }
 }

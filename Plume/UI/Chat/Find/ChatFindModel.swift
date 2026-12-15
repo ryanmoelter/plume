@@ -44,8 +44,8 @@ nonisolated struct ChatFindCorpus {
 /// every turn expanded, because a collapsed turn builds no pieces for its
 /// hidden work; it has its own `ChatPieceCache`, since a second turn plan
 /// through the tab's own cache would thrash it. The corpus and its cache
-/// exist only while the bar is open with a query, and are rebuilt only when
-/// the transcript changes. Matching runs off the main actor.
+/// outlive a close, so a reopen re-reads only what changed, but only the
+/// most recently searched tabs keep theirs. Matching runs off the main actor.
 ///
 /// Only a new query, or a reopen whose current match has gone, picks the
 /// current match afresh. Every other search keeps it.
@@ -56,10 +56,14 @@ final class ChatFindModel {
     private(set) var query = ""
     private(set) var matchCount = 0
     private(set) var currentIndex: Int?
+    /// The query the published matches belong to. Nil before any search
+    /// publishes, and after a close clears them.
+    private(set) var searchedQuery: String?
     /// Bumped to put the keyboard in the field with the query selected.
     private(set) var focusRequest = 0
 
     @ObservationIgnored private(set) var matches: [ChatFindMatch] = []
+    @ObservationIgnored private var tabID: UUID?
     @ObservationIgnored weak var commands: ChatListCommands?
     /// How far down the list the bar covers, measured from the list's top.
     @ObservationIgnored var obstructedTop: CGFloat = 0
@@ -103,9 +107,10 @@ final class ChatFindModel {
         currentIndex.flatMap { matches.indices.contains($0) ? matches[$0] : nil }
     }
 
-    /// "3 of 17", "No results", or empty with no query.
+    /// "3 of 17", "No results", or empty with no query or while the
+    /// query's search is still to publish.
     var countText: String {
-        guard !query.isEmpty else { return "" }
+        guard !query.isEmpty, searchedQuery == query else { return "" }
         guard let currentIndex, matchCount > 0 else { return "No results" }
         return "\(currentIndex + 1) of \(matchCount)"
     }
@@ -122,16 +127,37 @@ final class ChatFindModel {
     // MARK: - Per tab
 
     private static var byTab: [UUID: ChatFindModel] = [:]
+    /// Tabs holding a corpus, most recently searched last.
+    private static var corpusTabs: [UUID] = []
+    static let retainedCorpusCount = 4
 
     static func forTab(_ tabID: UUID) -> ChatFindModel {
         if let existing = byTab[tabID] { return existing }
         let model = ChatFindModel()
+        model.tabID = tabID
         byTab[tabID] = model
         return model
     }
 
     static func forget(tabID: UUID) {
         byTab.removeValue(forKey: tabID)
+        corpusTabs.removeAll { $0 == tabID }
+    }
+
+    private static func didBuildCorpus(for tabID: UUID) {
+        corpusTabs.removeAll { $0 == tabID }
+        corpusTabs.append(tabID)
+        var index = 0
+        while corpusTabs.count > retainedCorpusCount, index < corpusTabs.count - 1 {
+            let oldest = corpusTabs[index]
+            // An open bar is searching it; the next tab over gives way instead.
+            if byTab[oldest]?.isOpen == true {
+                index += 1
+                continue
+            }
+            corpusTabs.remove(at: index)
+            byTab[oldest]?.dropCorpus()
+        }
     }
 
     // MARK: - Commands
@@ -169,8 +195,8 @@ final class ChatFindModel {
         pendingRefresh?.cancel()
         pendingRefresh = nil
         cancelSearchJob()
-        dropCorpus()
         setMatches([], current: nil)
+        commands?.cancelTextReveal()
         commands?.focusComposer()
     }
 
@@ -178,6 +204,7 @@ final class ChatFindModel {
         guard newQuery != query else { return }
         query = newQuery
         closedCurrent = nil
+        commands?.cancelTextReveal()
         pendingSearch?.cancel()
         pendingSearch = Task { [weak self] in
             try? await Task.sleep(for: Self.searchDelay)
@@ -247,7 +274,6 @@ final class ChatFindModel {
     private func search(placing: ((Int?) -> Placement)?) {
         guard isSearching else {
             cancelSearchJob()
-            dropCorpus()
             setMatches([], current: nil)
             return
         }
@@ -272,11 +298,11 @@ final class ChatFindModel {
             searchJob = nil
             // A newer query is waiting out its delay.
             guard query == self.query else { return }
-            publish(found, in: corpus)
+            publish(found, for: query, in: corpus)
         }
     }
 
-    private func publish(_ found: [ChatFindMatch], in corpus: ChatFindCorpus) {
+    private func publish(_ found: [ChatFindMatch], for query: String, in corpus: ChatFindCorpus) {
         let placement = pendingPlacement
         pendingPlacement = nil
         let index: Int?
@@ -293,6 +319,7 @@ final class ChatFindModel {
                 ?? ChatFindCursor.initialIndex(of: found, pieceIndex: corpus.pieceIndex, from: start)
         }
         setMatches(found, current: index)
+        if searchedQuery != query { searchedQuery = query }
         if placement != nil { revealCurrent() }
         didSearch?()
     }
@@ -306,6 +333,7 @@ final class ChatFindModel {
 
     private func setMatches(_ found: [ChatFindMatch], current index: Int?) {
         matches = found
+        if found.isEmpty, index == nil, searchedQuery != nil { searchedQuery = nil }
         if matchCount != found.count { matchCount = found.count }
         if currentIndex != index { currentIndex = index }
         commands?.setFindHighlights(ChatFindHighlights(matches: found, current: current))
@@ -361,6 +389,7 @@ final class ChatFindModel {
         }
         sourcesByPiece = kept
         corpus = built
+        if let tabID { Self.didBuildCorpus(for: tabID) }
         return built
     }
 }
@@ -381,6 +410,8 @@ extension ChatFindModel {
         self.pendingRefresh = nil
         search(placing: nil)
     }
+
+    var holdsCorpus: Bool { corpus != nil }
 
     /// Returns once no search is in flight.
     func settle() async {
