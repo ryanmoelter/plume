@@ -87,7 +87,7 @@ struct ControlInputTests {
 
         for attempt in 1... {
             guard attempt <= 100 else {
-                Issue.record("A parallel test held the main queue in every one of 100 probes, so no press was tried")
+                Issue.record("A parallel test held the main queue through 100 attempts, so no press was tested")
                 return
             }
             guard await ModalChordView.probe() else {
@@ -102,10 +102,12 @@ struct ControlInputTests {
                 // A block queued off the main thread runs only once the run loop wakes.
                 CFRunLoopWakeUp(CFRunLoopGetMain())
             }
-            guard !view.wasInsideMainQueueWork else {
-                Issue.record("The press ran inside main-queue work, so the key request could only return after the modal ended")
+            guard !view.wasDeliveredFromMainQueue else {
+                Issue.record("The key request sent its press from main-queue work, so it could only return after the modal ended")
                 return
             }
+            // A parallel test's nested run loop took the main queue between the probe and the press.
+            guard !view.wasInsideMainQueueWork else { continue }
             #expect(view.isInModal)
             view.isReleased = true
             await eventually { !view.isInModal }
@@ -119,11 +121,14 @@ struct ControlInputTests {
     ///
     /// A parallel test can leave a nested run loop running inside main-queue
     /// work, and inside that the main queue never drains, so no press could
-    /// return mid-modal. `probe` checks for that before the test presses.
+    /// return mid-modal. `probe` checks for that before the test presses,
+    /// and the press's nearest run-loop callout tells the key request's own
+    /// main-queue work apart from another test's.
     private final class ModalChordView: NSView {
         var isInModal = false
         var isReleased = false
         private(set) var wasInsideMainQueueWork = false
+        private(set) var wasDeliveredFromMainQueue = false
 
         /// Whether the main queue drains inside a nested run loop started the
         /// way the key request starts its press.
@@ -155,6 +160,10 @@ struct ControlInputTests {
                   event.modifierFlags.isSuperset(of: [.command, .control, .option])
             else { return super.performKeyEquivalent(with: event) }
             isInModal = true
+            let callout = Thread.callStackSymbols.first {
+                $0.contains("__CFRUNLOOP_IS_CALLING_OUT_TO_A_BLOCK__") || $0.contains("__CFRUNLOOP_IS_SERVICING_THE_MAIN_DISPATCH_QUEUE__")
+            }
+            wasDeliveredFromMainQueue = callout?.contains("MAIN_DISPATCH_QUEUE") ?? false
             wasInsideMainQueueWork = !Self.mainQueueDrains()
             while !wasInsideMainQueueWork, !isReleased {
                 RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
