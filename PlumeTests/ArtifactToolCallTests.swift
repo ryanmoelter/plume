@@ -201,4 +201,19 @@ struct ArtifactChipTitlesTests {
         #expect(titles.title(forArtifact: "zzz", label: "  ", destination: url) == "claude.ai/artifact/zzz")
         #expect(titles.title(forArtifact: "zzz", label: nil, destination: url) == "claude.ai/artifact/zzz")
     }
+
+    @Test func anMCPPublishTitlesItsChip() {
+        let url = "https://claude.ai/artifact/LSSYPYNaxbKoVpaBuVXrpM"
+        let name = "mcp__claude-artifacts__publish_files"
+        let publish = ToolCall(
+            id: "t1",
+            name: name,
+            summary: ToolCallSummary(name: name),
+            input: .json("{}"),
+            result: "Published \(url)",
+            artifact: ArtifactToolCall(name: name, input: ["title": .string("Turn recovery review")])
+        )
+        let message = ChatMessage(id: "m1", role: .assistant, blocks: [.toolCall(publish)], timestamp: nil)
+        #expect(ArtifactChipTitles(messages: [message]).title(forArtifact: "LSSYPYNaxbKoVpaBuVXrpM") == "Turn recovery review")
+    }
 }
