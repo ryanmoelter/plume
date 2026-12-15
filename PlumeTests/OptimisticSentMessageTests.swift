@@ -370,6 +370,19 @@ struct OptimisticSentMessageTests {
         #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0"])
     }
 
+    /// The turn the sent row opened is keyed by the row's id, so its toggle
+    /// row changes id with the copy and hands off rather than swapping.
+    @Test func theTurnRowHandsOffWithTheRowThatOpenedIt() {
+        let optimistic = sent("next", uuid: "s1")
+        let oldToggle = ChatTurnCollapse.toggleID(optimistic.id)
+        let previous = [piece("\(optimistic.id)/0/0", message: optimistic.id, role: .user), piece(oldToggle, message: oldToggle, role: .assistant)]
+        let current = [piece("u1/0/0", message: "u1", role: .user), piece("u1/turn", message: "u1/turn", role: .assistant)]
+
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current, rows: rows([optimistic.message, user("u1", "next", sentID: "s1")]))
+
+        #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0", "u1/turn": oldToggle])
+    }
+
     @Test func noOptimisticRowLeavingMeansNoHandoff() {
         let previous = [piece("a/0", message: "a", role: .assistant)]
         let current = previous + [piece("u1/0", message: "u1", role: .user)]

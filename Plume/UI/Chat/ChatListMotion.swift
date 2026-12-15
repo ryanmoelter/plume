@@ -26,7 +26,9 @@ enum ChatListMotion {
     /// ever with a row the user sent: a task notification arriving in the
     /// same build grows in on its own. The pieces of a pair match by
     /// position within the row, and a new piece past the old row's last
-    /// grows in like any arrival.
+    /// grows in like any arrival. The toggle row of the turn the old row
+    /// opened hands off to the new row's, since the turn's key is the id of
+    /// the message that opened it.
     static func handoffs(
         previous: [ChatPiece],
         current: [ChatPiece],
@@ -62,11 +64,17 @@ enum ChatListMotion {
         }
 
         var handoffs: [String: String] = [:]
+        let previousIDs = Set(previous.map(\.id))
         for (old, new) in pairs {
             let oldPieces = previous.filter { $0.messageID == old }.map(\.id)
             let newPieces = current.filter { $0.messageID == new }.map(\.id)
             for (id, oldID) in zip(newPieces, oldPieces) {
                 handoffs[id] = oldID
+            }
+            let oldToggle = ChatTurnCollapse.toggleID(old)
+            let newToggle = ChatTurnCollapse.toggleID(new)
+            if previousIDs.contains(oldToggle), currentIDs.contains(newToggle) {
+                handoffs[newToggle] = oldToggle
             }
         }
         return handoffs
