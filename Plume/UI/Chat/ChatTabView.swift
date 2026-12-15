@@ -367,7 +367,7 @@ struct ChatTabView: View, ThemedView {
             ? InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
             : []
         let workflowTaskIDs = Set(workflowRuns.compactMap(\.taskID))
-        let stack = InfoPaneFacts.stack(
+        var stack = InfoPaneFacts.stack(
             snapshot: StackStore.shared.snapshot(for: gitDirectory),
             pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
             currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
@@ -377,6 +377,7 @@ struct ChatTabView: View, ThemedView {
             pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
             forge: StackStore.shared.forge(for: gitDirectory)
         )
+        stack?.ignoredChecks = PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
         return InfoPaneFacts(
             tabID: tab.id,
             parentSession: relations.parent.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },

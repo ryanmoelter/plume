@@ -75,6 +75,8 @@ extension InfoPaneFacts {
         /// The last pull request lookup failed, so a row reading no pull
         /// request may have one.
         var pullRequestsFailed = false
+        /// The repository's checks ignored while pending.
+        var ignoredChecks: Set<String> = []
 
         var count: Int { rows.count }
         var needsRestackCount: Int { rows.count { $0.needsRestack } }

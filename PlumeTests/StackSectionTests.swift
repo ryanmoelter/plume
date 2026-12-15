@@ -681,6 +681,27 @@ struct StackPullRequestGroupTests {
         #expect(groups.headerCount == stack.pullRequestURLs.count)
     }
 
+    @Test func theCurrentRowsChecksComeFromTheStackLookupWithoutABranchItem() throws {
+        let checked = PullRequest(
+            number: 7,
+            state: .open,
+            isDraft: false,
+            url: "https://github.com/o/r/pull/7",
+            checkContexts: [CheckContext(name: "build", status: "PENDING")]
+        )
+        var stack = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: ["d": checked], forge: .github))
+        stack.ignoredChecks = ["build"]
+        let current = try #require(stack.rows.first { $0.isCurrent })
+
+        let item = try #require(PullRequestStackGroup.checksItem(under: current, branchItem: nil, stack: stack))
+        #expect(item.url == current.url)
+        #expect(item.summary?.checkContexts == checked.checkContexts)
+        #expect(item.summary?.ignoredChecks == ["build"])
+
+        let branch = try #require(items(pinned: [], mentioned: []).first)
+        #expect(PullRequestStackGroup.checksItem(under: current, branchItem: branch, stack: stack)?.number == 7)
+    }
+
     @Test func theCollapsedChipFollowsTheStacksCurrentRow() throws {
         let own = PullRequest(number: 9, state: .open, isDraft: false, url: "https://github.com/o/r/pull/9")
         var facts = InfoPaneFacts(tabID: UUID())

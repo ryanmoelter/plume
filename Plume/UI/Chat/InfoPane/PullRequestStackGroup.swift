@@ -267,10 +267,32 @@ struct PullRequestStackGroup: View, ThemedView {
         }
     }
 
-    /// Only under the pull request the checks belong to.
+    /// The branch's own item when it names the row's pull request, else one
+    /// built from the stack lookup's answer. `plume stack submit` pushes
+    /// without setting an upstream, so `PullRequestStore` may have no item.
+    static func checksItem(
+        under row: InfoPaneFacts.StackFacts.Row,
+        branchItem: InfoPanePullRequestItem?,
+        stack: InfoPaneFacts.StackFacts
+    ) -> InfoPanePullRequestItem? {
+        if let branchItem, branchItem.url != nil, branchItem.url == row.url { return branchItem }
+        guard let pullRequest = row.pullRequest else { return nil }
+        let summary = PullRequestSummary(pullRequest, ignoredChecks: stack.ignoredChecks)
+        return InfoPanePullRequestItem(
+            id: "branch",
+            role: .branch,
+            number: pullRequest.number,
+            summary: summary,
+            url: row.url,
+            reference: nil,
+            forge: stack.forge,
+            placeholderTitle: stack.forge.requestNumberLabel(pullRequest.number)
+        )
+    }
+
     @ViewBuilder
     private func checksRow(under branch: InfoPaneFacts.StackFacts.Row) -> some View {
-        if let item = branchItem, item.url != nil, item.url == branch.url,
+        if let item = Self.checksItem(under: branch, branchItem: branchItem, stack: stack),
            let summary = item.summary, summary.state == .open, !summary.checkContexts.isEmpty {
             PullRequestChecksRow(
                 item: item,
