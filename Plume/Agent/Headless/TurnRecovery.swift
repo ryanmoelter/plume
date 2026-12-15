@@ -55,8 +55,9 @@ enum TurnRecoveryReason: Equatable {
     }
 
     /// The CLI has no limit-reached `result` subtype, so a limit is read from
-    /// `terminal_reason`, from a 429, or from an error naming a limit while
-    /// the stream says the account is held at one.
+    /// a 429, or from an error naming a limit while the stream says the
+    /// account is held at one. `terminal_reason: blocking_limit` is a full
+    /// context window, not a usage limit.
     static func classify(
         _ result: TurnResult,
         wasInterrupted: Bool,
@@ -66,8 +67,7 @@ enum TurnRecoveryReason: Equatable {
         let text = result.text?.lowercased() ?? ""
         let endedAbnormally = result.isError || (result.terminalReason ?? "completed") != "completed"
         if endedAbnormally, text.contains(classifierAbortText) { return .classifierAbort }
-        let isLimit = result.terminalReason == "blocking_limit"
-            || (result.isError && result.apiErrorStatus == 429)
+        let isLimit = (result.isError && result.apiErrorStatus == 429)
             || (result.isError && rejectedLimit != nil && text.contains("limit"))
         if isLimit {
             return .usageLimit(rateLimitType: rejectedLimit?.rateLimitType, resetsAt: rejectedLimit?.resetsAt)

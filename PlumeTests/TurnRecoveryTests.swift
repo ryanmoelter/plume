@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import Plume
 
-/// A turn ends on a usage limit when the CLI says `blocking_limit`, on a 429,
-/// or on an error naming a limit while the stream holds the account at one;
+/// A turn ends on a usage limit on a 429, or on an error naming a limit while
+/// the stream holds the account at one;
 /// it ends on a classifier abort when the result says so. A user's interrupt
 /// is neither, whatever the result carries.
 @MainActor
@@ -33,18 +33,20 @@ struct TurnRecoveryClassifyTests {
         )
     }
 
-    @Test func blockingLimitIsAUsageLimitWithTheRejectedWindow() {
+    /// `blocking_limit` is the context window being full, which continuing
+    /// would only hit again.
+    @Test func blockingLimitIsNeitherAUsageLimitNorAnEarlyStop() {
         let reason = TurnRecoveryReason.classify(
             result(isError: true, terminalReason: "blocking_limit"), wasInterrupted: false, rejectedLimit: rejected
         )
-        #expect(reason == .usageLimit(rateLimitType: "five_hour", resetsAt: rejected.resetsAt))
+        #expect(reason == nil)
     }
 
-    @Test func blockingLimitWithoutARejectedEventHasNoResetTime() {
+    @Test func a429TakesTheRejectedWindow() {
         let reason = TurnRecoveryReason.classify(
-            result(terminalReason: "blocking_limit"), wasInterrupted: false, rejectedLimit: nil
+            result(isError: true, terminalReason: "api_error", apiErrorStatus: 429), wasInterrupted: false, rejectedLimit: rejected
         )
-        #expect(reason == .usageLimit(rateLimitType: nil, resetsAt: nil))
+        #expect(reason == .usageLimit(rateLimitType: "five_hour", resetsAt: rejected.resetsAt))
     }
 
     @Test func a429ErrorIsAUsageLimit() {
@@ -72,7 +74,7 @@ struct TurnRecoveryClassifyTests {
 
     @Test func anInterruptIsNeverALimitOrAnAbort() {
         let cases = [
-            result(isError: true, terminalReason: "blocking_limit"),
+            result(isError: true, text: "You've hit your limit"),
             result(isError: true, apiErrorStatus: 429),
             result(isError: true, text: "Agent aborted: too many classifier denials in headless mode"),
         ]
@@ -658,7 +660,7 @@ struct HeadlessSessionTurnRecoveryTests {
         TurnResult(
             subtype: "error_during_execution", isError: true, text: "You've hit your limit",
             totalCostUSD: nil, contextWindow: nil, inputTokens: nil, cacheReadInputTokens: nil,
-            cacheCreationInputTokens: nil, outputTokens: nil, terminalReason: "blocking_limit"
+            cacheCreationInputTokens: nil, outputTokens: nil, terminalReason: "api_error", apiErrorStatus: 429
         )
     }
 
