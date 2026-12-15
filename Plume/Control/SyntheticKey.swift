@@ -69,7 +69,8 @@ enum SyntheticKey {
     }
 
     /// Delivers `shortcut` as a down/up pair to `window`, and returns the key
-    /// code it pressed.
+    /// code it pressed once the press is handled, or once a modal it started
+    /// is running.
     ///
     /// The window is made key (not activated) first: a shortcut is dispatched
     /// relative to the key window, and a hidden scratch instance may have
@@ -107,16 +108,44 @@ enum SyntheticKey {
         guard let down = event(.keyDown), let up = event(.keyUp) else {
             throw ControlError.unsupported("could not build a key event")
         }
-        window.makeKey()
-        // Sent rather than posted: AppKit routes a key event to whichever
-        // window is key when it is dequeued, and another window can take key
-        // status before then.
-        NSApp.sendEvent(down)
-        NSApp.sendEvent(up)
+        // Both are only touched on the main thread, inside the block below.
+        nonisolated(unsafe) let keyDown = down, keyUp = up
+        await withCheckedContinuation { continuation in
+            let delivered = Delivered(continuation)
+            // A run-loop block rather than main-actor work: a chord whose
+            // action runs a modal (⌘Q with an agent running) blocks inside
+            // `sendEvent`, and only work outside a main-queue block lets the
+            // modal's run loop drain the main queue, where this hop returns.
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated {
+                    DispatchQueue.main.async { delivered.resume() }
+                    // Sent rather than posted: AppKit routes a key event to
+                    // whichever window is key when it is dequeued, and another
+                    // window can take key status before then.
+                    window.makeKey()
+                    NSApp.sendEvent(keyDown)
+                    NSApp.sendEvent(keyUp)
+                    delivered.resume()
+                }
+            }
+        }
         // Lets whatever the press triggered settle before the caller reads state.
         await Task.yield()
         await Task.yield()
         return code
+    }
+
+    private final class Delivered {
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        init(_ continuation: CheckedContinuation<Void, Never>) {
+            self.continuation = continuation
+        }
+
+        func resume() {
+            continuation?.resume()
+            continuation = nil
+        }
     }
 
     private static func composed(_ code: CGKeyCode, flags: NSEvent.ModifierFlags) -> String? {

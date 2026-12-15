@@ -80,6 +80,47 @@ struct ControlInputTests {
         #expect(!hit.isVisible)
     }
 
+    @Test func aChordThatRunsAModalStillReturns() async throws {
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 120, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        let view = ModalChordView(frame: CGRect(x: 0, y: 0, width: 200, height: 100), panel: panel)
+        let window = makeWindow(content: view, size: view.frame.size)
+        defer { window.close() }
+
+        try await withTaskCancellationHandler {
+            try await press("k", modifiers: ["command", "control", "option"], in: window)
+        } onCancel: {
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.abortModal() } }
+        }
+        #expect(NSApp.modalWindow === panel)
+
+        NSApp.abortModal()
+        await eventually { view.modalEnded }
+    }
+
+    /// Runs a modal on its chord, as ⌘Q does with an agent running.
+    private final class ModalChordView: NSView {
+        let panel: NSPanel
+        var modalEnded = false
+
+        init(frame: CGRect, panel: NSPanel) {
+            self.panel = panel
+            super.init(frame: frame)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard event.charactersIgnoringModifiers == "k",
+                  event.modifierFlags.isSuperset(of: [.command, .control, .option])
+            else { return super.performKeyEquivalent(with: event) }
+            NSApp.runModal(for: panel)
+            modalEnded = true
+            return true
+        }
+    }
+
     private func press(_ key: String, modifiers: [String] = [], in window: NSWindow) async throws {
         try await SyntheticKey.perform(try InProcessControlBackend.shortcut(from: KeyParams(key: key, modifiers: modifiers)), in: window)
     }
@@ -128,7 +169,7 @@ struct ControlInputTests {
 
     /// A posted click is handled on a later run-loop pass than the one that
     /// posted it, and under a parallel test run that can be many, so this
-    /// counts no passes. The suite's time limit ends a click that never lands.
+    /// counts no passes.
     private func eventually(_ condition: () -> Bool) async {
         while !condition(), !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(20))
