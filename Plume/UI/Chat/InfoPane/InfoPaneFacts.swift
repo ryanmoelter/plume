@@ -283,11 +283,11 @@ extension InfoPaneFacts {
 }
 
 extension InfoPaneFacts {
-    /// The pull request the section shows for the branch itself: the stack's
-    /// current row when there is a stack, since it replaces the branch row.
-    static func shownBranchPullRequestURL(_ branch: PullRequestFacts?, stack: StackFacts?) -> URL? {
-        guard let stack else { return branch?.url }
-        return stack.rows.first(where: \.isCurrent)?.url
+    /// The pull request the linked ones leave out because the Edited row
+    /// shows it. A stack shows pins beside it instead, so a pin of the
+    /// current row's pull request keeps its Unpin action.
+    static func editedPullRequestURL(_ branch: PullRequestFacts?, stack: StackFacts?) -> URL? {
+        stack == nil ? branch?.url : nil
     }
 
     /// Pinned first, then mentioned. Leaves out the branch's own pull

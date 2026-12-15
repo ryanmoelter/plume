@@ -242,9 +242,9 @@ struct StackFactsTests {
             repository: Self.repository,
             forge: .github
         )
-        #expect(InfoPaneFacts.shownBranchPullRequestURL(branch, stack: unpushed) == nil)
-        #expect(InfoPaneFacts.shownBranchPullRequestURL(branch, stack: pushed) == URL(string: "https://github.com/a/b/pull/1"))
-        #expect(InfoPaneFacts.shownBranchPullRequestURL(branch, stack: nil) == URL(string: "https://github.com/a/b/pull/1"))
+        #expect(InfoPaneFacts.editedPullRequestURL(branch, stack: unpushed) == nil)
+        #expect(InfoPaneFacts.editedPullRequestURL(branch, stack: pushed) == nil)
+        #expect(InfoPaneFacts.editedPullRequestURL(branch, stack: nil) == URL(string: "https://github.com/a/b/pull/1"))
     }
 
     @Test func aParentLoopDrawsEachBranchOnce() throws {
@@ -655,12 +655,30 @@ struct StackPullRequestGroupTests {
         let linked = InfoPaneFacts.linkedPullRequests(
             pinned: pins,
             mentioned: [],
-            branchPullRequestURL: InfoPaneFacts.shownBranchPullRequestURL(branch, stack: stack),
+            branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(branch, stack: stack),
             detail: { _ in nil }
         )
         let groups = InfoPanePullRequestGroups(InfoPanePullRequestItem.items(branch: branch, linked: linked), stack: stack)
         #expect(groups.pinned.map(\.number) == [12, 13])
         #expect(groups.headerCount == stack.pullRequestURLs.count + 2)
+    }
+
+    /// #5 is the current row's pull request, so pinning it adds nothing to
+    /// the count.
+    @Test func aPinOfTheCurrentRowsPullRequestStaysPinned() throws {
+        let stack = try stack()
+        let branch = InfoPaneFacts.PullRequestFacts(state: .pullRequest(stackPullRequest), checkRollup: CheckRollup.none, forge: .github)
+        let linked = InfoPaneFacts.linkedPullRequests(
+            pinned: [PullRequestReference(owner: "o", repo: "r", number: 5)],
+            mentioned: [PullRequestReference(owner: "o", repo: "r", number: 5)],
+            branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(branch, stack: stack),
+            detail: { _ in nil }
+        )
+        let groups = InfoPanePullRequestGroups(InfoPanePullRequestItem.items(branch: branch, linked: linked), stack: stack)
+        #expect(groups.pinned.map(\.number) == [5])
+        #expect(groups.pinned.first?.reference != nil)
+        #expect(groups.mentioned.isEmpty)
+        #expect(groups.headerCount == stack.pullRequestURLs.count)
     }
 
     @Test func theCollapsedChipFollowsTheStacksCurrentRow() throws {

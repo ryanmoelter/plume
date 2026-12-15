@@ -401,7 +401,7 @@ struct ChatTabView: View, ThemedView {
                 ? InfoPaneFacts.linkedPullRequests(
                     pinned: TaskStore.pinnedPullRequests(of: task),
                     mentioned: LinkedPullRequestStore.shared.references(for: task),
-                    branchPullRequestURL: InfoPaneFacts.shownBranchPullRequestURL(pullRequest, stack: stack),
+                    branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
                     detail: { LinkedPullRequestStore.shared.detail(for: $0) }
                 )
                 : [],
