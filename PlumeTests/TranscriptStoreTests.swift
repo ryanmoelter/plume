@@ -97,11 +97,11 @@ struct TranscriptStoreTests {
 
         await waitUntil(store) { sink.mentions[taskTab.id] != nil }
         #expect(sink.mentions[taskTab.id] == ["PLUME-318"])
-        #expect(pulls.references(for: task) == [PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 7)])
+        #expect(pulls.references(for: taskTab) == [PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 7)])
 
         store.stopWatching(tabID: taskTab.id)
         #expect(sink.mentions[taskTab.id] == nil)
-        #expect(pulls.references(for: task).isEmpty)
+        #expect(pulls.references(for: taskTab).isEmpty)
     }
 
     @Test func appendingALineUpdatesTheTranscriptAfterTheDebounce() async {

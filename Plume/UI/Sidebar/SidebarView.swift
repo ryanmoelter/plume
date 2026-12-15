@@ -31,7 +31,7 @@ struct SidebarView: View {
     /// Only ever set true. Setting a `FocusState` false resigns whatever is
     /// first responder at that moment.
     @FocusState private var isListFocused: Bool
-    @State private var linkingLinearTask: WorkTask?
+    @State private var linkingLinearTab: TaskTab?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -131,8 +131,8 @@ struct SidebarView: View {
                 }
             }
         }
-        .sheet(item: $linkingLinearTask) { task in
-            LinkLinearIssueSheet(task: task)
+        .sheet(item: $linkingLinearTab) { tab in
+            LinkLinearIssueSheet(tab: tab)
         }
     }
 
@@ -345,10 +345,13 @@ struct SidebarView: View {
     @ViewBuilder
     private func linearMenuItems(for task: WorkTask) -> some View {
         if AppSettings.shared.showsLinearIssues {
-            Button("Pin Linear Issue…") { linkingLinearTask = task }
+            let primary = TaskStore.primaryAgentTab(of: task)
+            Button("Pin Linear Issue…") { linkingLinearTab = primary }
+                .disabled(!LinearStore.shared.isConfigured || primary == nil)
                 .plumeID(AccessibilityID.taskLinkLinearIssueMenuItem, label: TitleStore.shared.displayTitle(for: task))
-                .disabled(!LinearStore.shared.isConfigured)
-            let working = LinearStore.shared.links(for: task, branches: task.linearBranches).filter { $0.role == .working }
+            let agentTabs = task.orderedLiveTabs.filter { $0.kind == .agent }
+            let working = LinearStore.union(agentTabs.map { LinearStore.shared.links(for: $0, in: task) })
+                .filter { $0.role == .working }
             if !working.isEmpty {
                 Menu("Unpin Linear Issue") {
                     ForEach(working) { issue in

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct LinkLinearIssueSheet: View {
-    let task: WorkTask
+    let tab: TaskTab
     @Environment(\.dismiss) private var dismiss
     @State private var input = ""
     @State private var showsError = false
@@ -35,7 +35,7 @@ struct LinkLinearIssueSheet: View {
     }
 
     private func link() {
-        guard TaskStore.linkLinearIssue(input, to: task),
+        guard TaskStore.linkLinearIssue(input, to: tab),
               let identifier = LinearIdentifier.normalize(input) else {
             showsError = true
             return

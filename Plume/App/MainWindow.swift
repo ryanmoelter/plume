@@ -492,7 +492,7 @@ struct MainWindow: View {
             await CodexRemoteThreadAdopter.adopt(thread: thread, in: context)
         }
         LinearStore.shared.onAgentStarted = { tabID, identifiers in
-            TaskStore.recordAgentStartedLinearIssues(identifiers, inTaskOwningTab: tabID, among: tasks)
+            TaskStore.recordAgentStartedLinearIssues(identifiers, inTab: tabID, among: tasks)
         }
         AgentEventMonitor.shared.onSessionIDDiscovered = { tabID, sessionID in
             guard let tab = tasks.lazy.flatMap(\.tabs).first(where: { $0.id == tabID }),

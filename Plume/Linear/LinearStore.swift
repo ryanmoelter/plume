@@ -52,7 +52,7 @@ private final class LinearActivityBox {
 }
 
 /// Keeps every wanted Linear issue's state current across all connected
-/// workspaces, and folds agent activity into each task's links.
+/// workspaces, and folds agent activity into each tab's links.
 ///
 /// Each workspace keeps a `LinearSyncCache` on disk, refreshed by a delta
 /// sync of the issues updated since its cursor; rows read from it. Only an
@@ -93,8 +93,8 @@ final class LinearStore: LinearActivitySink {
     private var accountStatuses: [String: LinearAccountStatus] = [:]
     private(set) var teamKeys: Set<String> = []
 
-    /// Persists agent-started issues on the task owning the tab, returning
-    /// false when no task owns it yet. Setting it reports anything already
+    /// Persists agent-started issues on the tab, returning false when no
+    /// task owns it yet. Setting it reports anything already
     /// seen.
     @ObservationIgnored var onAgentStarted: ((UUID, Set<String>) -> Bool)? {
         didSet { reportStartedForEveryTab() }
@@ -197,14 +197,54 @@ final class LinearStore: LinearActivitySink {
         rateLimits.limit(orgID: orgID)
     }
 
-    /// Every issue the task links, classified. A view may call it from
-    /// `body`: it writes only unobserved caches.
-    func links(for task: WorkTask, branches: [String]) -> [LinkedLinearIssue] {
+    /// Every issue the tab links, classified, from its own activity,
+    /// branches and stored links alone. A view may call it from `body`: it
+    /// writes only unobserved caches.
+    func links(for tab: TaskTab, in task: WorkTask) -> [LinkedLinearIssue] {
+        links(for: tab, branches: task.linearBranches(of: tab))
+    }
+
+    func links(for tab: TaskTab, branches: [String]) -> [LinkedLinearIssue] {
         let scope = LinearAccountScope.allowedOrgIDs(
-            repositories: task.tabRepositories,
+            repositories: tab.repoPath.map { [$0] } ?? [],
             configuration: AppSettings.shared.projectsConfiguration
         )
-        return scoped(unscopedLinks(for: task, branches: branches), to: scope)
+        return scoped(unscopedLinks(for: tab, branches: branches), to: scope)
+    }
+
+    /// The task's top-level agent tabs' links, one entry per issue. A child
+    /// session's links stay on the child.
+    func links(for task: WorkTask) -> [LinkedLinearIssue] {
+        links(for: task) { task.linearBranches(of: $0) }
+    }
+
+    func links(for task: WorkTask, branches: (TaskTab) -> [String]) -> [LinkedLinearIssue] {
+        let tabs = task.orderedLiveTabs.filter { $0.kind == .agent && !$0.isChildSession }
+        return Self.union(tabs.map { links(for: $0, branches: branches($0)) })
+    }
+
+    /// Working beats mentioned; sources and subagents combine.
+    nonisolated static func union(_ lists: [[LinkedLinearIssue]]) -> [LinkedLinearIssue] {
+        var order: [String] = []
+        var merged: [String: LinkedLinearIssue] = [:]
+        for issue in lists.joined() {
+            guard let existing = merged[issue.identifier] else {
+                order.append(issue.identifier)
+                merged[issue.identifier] = issue
+                continue
+            }
+            var subagents = existing.subagents
+            for subagent in issue.subagents where !subagents.contains(subagent) { subagents.append(subagent) }
+            merged[issue.identifier] = LinkedLinearIssue(
+                identifier: issue.identifier,
+                role: existing.role == .working || issue.role == .working ? .working : existing.role,
+                sources: existing.sources.union(issue.sources),
+                subagents: subagents,
+                touchedByMainAgent: existing.touchedByMainAgent || issue.touchedByMainAgent,
+                createdByAgent: existing.createdByAgent || issue.createdByAgent
+            )
+        }
+        return order.compactMap { merged[$0] }
     }
 
     private func scoped(_ links: [LinkedLinearIssue], to scope: [String]?) -> [LinkedLinearIssue] {
@@ -215,10 +255,8 @@ final class LinearStore: LinearActivitySink {
         }
     }
 
-    private func unscopedLinks(for task: WorkTask, branches: [String]) -> [LinkedLinearIssue] {
-        let boxes = task.orderedTabs
-            .filter { $0.kind == .agent }
-            .map { activityBox(for: $0.id) }
+    private func unscopedLinks(for tab: TaskTab, branches: [String]) -> [LinkedLinearIssue] {
+        let box = activityBox(for: tab.id)
         var candidates: [String] = []
         for branch in branches {
             for candidate in identifiers(inBranch: branch) where !candidates.contains(candidate) {
@@ -226,19 +264,19 @@ final class LinearStore: LinearActivitySink {
             }
         }
         return LinearLinkResolver.resolve(
-            evidence: boxes.flatMap(\.evidence),
-            mentions: boxes.flatMap(\.mentions),
+            evidence: box.evidence,
+            mentions: box.mentions,
             branchIdentifiers: candidates,
-            links: links(of: task),
+            links: links(of: tab),
             catalogs: allCatalogs
         )
     }
 
-    private func links(of task: WorkTask) -> LinearTaskLinks {
-        let data = task.integrationsData
-        if let cached = decodedLinks[task.id], cached.data == data { return cached.links }
+    private func links(of tab: TaskTab) -> LinearTaskLinks {
+        let data = tab.integrationsData
+        if let cached = decodedLinks[tab.id], cached.data == data { return cached.links }
         let links = TaskIntegrations.decode(data).linear ?? LinearTaskLinks()
-        decodedLinks[task.id] = (data, links)
+        decodedLinks[tab.id] = (data, links)
         return links
     }
 
@@ -1198,6 +1236,7 @@ final class LinearStore: LinearActivitySink {
         if let box = activityBoxes[tabID], !box.mentions.isEmpty { box.mentions = [] }
         seenWrites.removeValue(forKey: tabID)
         reportedStarted.removeValue(forKey: tabID)
+        decodedLinks.removeValue(forKey: tabID)
     }
 
     private func reportStartedForEveryTab() {
@@ -1205,7 +1244,7 @@ final class LinearStore: LinearActivitySink {
     }
 
     /// Reports each identifier at most once per tab, counting a report only
-    /// once a task has taken it.
+    /// once its tab has taken it.
     private func reportStarted(tabID: UUID) {
         guard let onAgentStarted, let evidence = activityBoxes[tabID]?.evidence, !evidence.isEmpty else { return }
         let started = LinearLinkResolver.startedIdentifiers(evidence: evidence, catalogs: allCatalogs)
@@ -1214,9 +1253,6 @@ final class LinearStore: LinearActivitySink {
         reportedStarted[tabID, default: []].formUnion(new)
     }
 
-    func forget(taskID: UUID) {
-        decodedLinks.removeValue(forKey: taskID)
-    }
 
     // MARK: - Bookkeeping
 

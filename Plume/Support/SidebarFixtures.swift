@@ -65,14 +65,14 @@ enum SidebarFixtures {
         if let state = fixture.pullRequestState {
             PullRequestStore.shared.seedFixture(directory: directory, state: state)
         }
-        if fixture.name == "gitlab-merge-request" {
+        if fixture.name == "gitlab-merge-request", let agentTab = TaskStore.primaryAgentTab(of: task) {
             let reference = PullRequestReference(owner: "example/subgroup", repo: "project", number: 17, host: "gitlab.com")
-            TaskStore.pinPullRequest(reference, to: task)
+            TaskStore.pinPullRequest(reference, to: agentTab)
             let entry = MentionCandidate.PullRequestEntry(
                 number: reference.number, title: "Fix composer selection", url: reference.url,
                 state: .open, isDraft: false, updatedAt: nil
             )
-            LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), forTask: task.id)
+            LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), owner: task.id)
         }
         if let checkout = fixture.checkout {
             CheckoutFactsStore.shared.seedFixture(directory: directory, facts: checkout)

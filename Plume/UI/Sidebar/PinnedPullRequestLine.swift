@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// A pull request pinned to the task, as one line under its name in the sidebar.
+/// A pull request pinned to an agent tab, as one line under its name in the sidebar.
 struct PinnedPullRequestLine: View {
     let reference: PullRequestReference
     let detail: LinkedPullRequestStore.Detail?
+    /// The agent header the line sits under, as `LinearIssueLine.owner`.
+    var owner: String? = nil
 
     var body: some View {
         Group {
@@ -22,7 +24,11 @@ struct PinnedPullRequestLine: View {
             }
         }
         .help(reference.url)
-        .plumeID(AccessibilityID.taskPinnedPullRequestLine, label: reference.numberLabel, value: reference.url)
+        .plumeID(
+            AccessibilityID.taskPinnedPullRequestLine,
+            label: owner.map { "\(reference.numberLabel) · \($0)" } ?? reference.numberLabel,
+            value: ([reference.url] + (owner.map { ["agent: \($0)"] } ?? [])).joined(separator: "; ")
+        )
     }
 }
 

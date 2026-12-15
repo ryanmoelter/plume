@@ -41,13 +41,14 @@ extension WorkTask {
             .first
     }
 
-    /// The branches whose names can carry a working Linear issue: what each
-    /// agent directory has checked out, plus the branch each tab was made on.
-    var linearBranches: [String] {
-        var branches = agentDirectories.compactMap(displayedBranch(in:))
-        for branch in orderedLiveTabs.compactMap(\.branchName) where !branches.contains(branch) {
+    /// The branches whose names can carry the tab's working Linear issue:
+    /// what its directory has checked out, plus the branch it was made on.
+    func linearBranches(of tab: TaskTab) -> [String] {
+        var branches: [String] = []
+        if let directory = agentTabDirectories(of: [tab]).first ?? nil, let branch = displayedBranch(in: directory) {
             branches.append(branch)
         }
+        if let branch = tab.branchName, !branches.contains(branch) { branches.append(branch) }
         return branches
     }
 }

@@ -518,12 +518,6 @@ struct LinearStoreTests {
         #expect(reports.count == 3)
     }
 
-    @Test func forgettingATaskIsHarmlessForItsLinks() async throws {
-        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
-        let harness = try await makeHarness([a])
-        harness.store.forget(taskID: UUID())
-    }
-
     @Test func anAgentStartedIssueIsReportedOncePerTab() async throws {
         let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
         let harness = try await makeHarness([a])
@@ -737,7 +731,7 @@ struct LinearStoreTests {
         #expect(await a.catalogCalls == 2)
     }
 
-    @Test func linksFoldBranchAndAgentActivityForATask() async throws {
+    @Test func linksFoldBranchAndAgentActivityForATab() async throws {
         let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
         let harness = try await makeHarness([a])
         let container = try ModelContainer(
@@ -750,11 +744,57 @@ struct LinearStoreTests {
             LinearEvidence(identifier: "PLUME-7", tool: "get_issue", requestedState: nil, subagent: nil, outcome: .succeeded),
         ])
 
-        let links = harness.store.links(for: task, branches: ["ryanm/plume-102-linear", "other/zzz-1"])
+        let links = harness.store.links(for: tab, branches: ["ryanm/plume-102-linear", "other/zzz-1"])
 
         #expect(links.map(\.identifier) == ["PLUME-102", "PLUME-7"])
         #expect(links.first?.sources == [.branch])
         #expect(links.last?.role == .mentioned)
+    }
+
+    @Test func aTabsLinksIgnoreEveryOtherTab() async throws {
+        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
+        let harness = try await makeHarness([a])
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        harness.store.replaceActivity(tabID: child.id, evidence: [
+            LinearEvidence(identifier: "PLUME-8", tool: "save_issue", requestedState: nil, subagent: nil, outcome: .succeeded),
+        ])
+        harness.store.replaceMentions(tabID: child.id, identifiers: ["PLUME-9"])
+        TaskStore.linkLinearIssue("PLUME-10", to: child)
+        let branches = [parent.id: ["main"], child.id: ["ryanm/plume-11-child"]]
+
+        #expect(harness.store.links(for: parent, branches: branches[parent.id]!).isEmpty)
+        #expect(Set(harness.store.links(for: child, branches: branches[child.id]!).map(\.identifier))
+            == ["PLUME-8", "PLUME-9", "PLUME-10", "PLUME-11"])
+        #expect(harness.store.links(for: task) { branches[$0.id] ?? [] }.isEmpty)
+    }
+
+    @Test func aTasksLinksUnionItsTopLevelTabs() async throws {
+        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
+        let harness = try await makeHarness([a])
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let first = try #require(task.tabs.first)
+        let second = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
+        harness.store.replaceMentions(tabID: first.id, identifiers: ["PLUME-1"])
+        TaskStore.linkLinearIssue("PLUME-2", to: first)
+        TaskStore.linkLinearIssue("PLUME-1", to: second)
+
+        let links = harness.store.links(for: task) { _ in [] }
+
+        #expect(links.map(\.identifier) == ["PLUME-2", "PLUME-1"])
+        #expect(links.allSatisfy { $0.role == .working })
+        #expect(links.last?.sources == [.manual, .conversation])
     }
 
     // MARK: Delta sync

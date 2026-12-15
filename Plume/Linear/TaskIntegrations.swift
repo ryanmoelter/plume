@@ -1,6 +1,6 @@
 import Foundation
 
-/// Per-task integration state, stored as one JSON blob so a new integration
+/// Per-tab integration state, stored as one JSON blob so a new integration
 /// adds a field rather than a schema migration.
 nonisolated struct TaskIntegrations: Codable, Equatable {
     var version = 1
@@ -18,6 +18,10 @@ nonisolated struct TaskIntegrations: Codable, Equatable {
         version = (try? container.decodeIfPresent(Int.self, forKey: .version)) ?? 1
         linear = try? container.decodeIfPresent(LinearTaskLinks.self, forKey: .linear)
         pullRequests = try? container.decodeIfPresent(PullRequestTaskLinks.self, forKey: .pullRequests)
+    }
+
+    var isEmpty: Bool {
+        (linear?.isEmpty ?? true) && (pullRequests?.isEmpty ?? true)
     }
 
     static func decode(_ data: Data?) -> TaskIntegrations {

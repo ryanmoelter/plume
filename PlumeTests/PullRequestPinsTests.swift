@@ -119,39 +119,55 @@ struct PullRequestPinsTests {
 struct TaskStorePullRequestPinTests {
     private let ref = PullRequestReference(owner: "a", repo: "b", number: 1)
 
-    private func makeTask() throws -> (WorkTask, ModelContext) {
+    private func makeTab() throws -> (TaskTab, ModelContext) {
         let container = try ModelContainer(
             for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
             configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
         )
         let context = ModelContext(container)
-        return (TaskStore.createTask(in: context, siblings: []), context)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        return (try #require(task.tabs.first), context)
     }
 
     @Test func pinningKeepsLinearLinks() throws {
-        let (task, context) = try makeTask()
+        let (tab, context) = try makeTab()
         _ = context
-        TaskStore.linkLinearIssue("PLUME-1", to: task)
-        TaskStore.pinPullRequest(ref, to: task)
-        TaskStore.unpinPullRequest(ref, from: task)
-        #expect(TaskStore.linearLinks(for: task).manual == [LinearIssueRef(identifier: "PLUME-1")])
+        TaskStore.linkLinearIssue("PLUME-1", to: tab)
+        TaskStore.pinPullRequest(ref, to: tab)
+        TaskStore.unpinPullRequest(ref, from: tab)
+        #expect(TaskStore.linearLinks(for: tab).manual == [LinearIssueRef(identifier: "PLUME-1")])
     }
 
     @Test func theLastUnpinClearsThePullRequestLinks() throws {
-        let (task, context) = try makeTask()
+        let (tab, context) = try makeTab()
         _ = context
-        TaskStore.pinPullRequest(ref, to: task)
-        #expect(TaskStore.pinnedPullRequests(of: task) == [ref])
-        TaskStore.unpinPullRequest(ref, from: task)
-        #expect(TaskIntegrations.decode(task.integrationsData).pullRequests == nil)
-        #expect(TaskStore.pinnedPullRequests(of: task).isEmpty)
+        TaskStore.pinPullRequest(ref, to: tab)
+        #expect(TaskStore.pinnedPullRequests(of: tab) == [ref])
+        TaskStore.unpinPullRequest(ref, from: tab)
+        #expect(TaskIntegrations.decode(tab.integrationsData).pullRequests == nil)
+        #expect(TaskStore.pinnedPullRequests(of: tab).isEmpty)
     }
 
     @Test func pinningAgainWritesNothing() throws {
-        let (task, context) = try makeTask()
-        #expect(TaskStore.pinPullRequest("https://github.com/A/B/pull/1", to: task))
+        let (tab, context) = try makeTab()
+        #expect(TaskStore.pinPullRequest("https://github.com/A/B/pull/1", to: tab))
         try context.save()
-        #expect(TaskStore.pinPullRequest("a/b#1", to: task))
+        #expect(TaskStore.pinPullRequest("a/b#1", to: tab))
         #expect(!context.hasChanges)
+    }
+
+    @Test func aTaskLevelUnpinClearsEveryTabThatPinsIt() throws {
+        let (tab, context) = try makeTab()
+        let task = try #require(tab.task)
+        let child = TaskStore.addChildTab(to: task, parent: tab, in: context)
+        let other = PullRequestReference(owner: "a", repo: "b", number: 2)
+        TaskStore.pinPullRequest(ref, to: tab)
+        TaskStore.pinPullRequest(ref, to: child)
+        TaskStore.pinPullRequest(other, to: child)
+
+        TaskStore.unpinPullRequest(ref, from: task)
+
+        #expect(TaskStore.pinnedPullRequests(of: tab).isEmpty)
+        #expect(TaskStore.pinnedPullRequests(of: child) == [other])
     }
 }

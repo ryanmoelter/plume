@@ -760,9 +760,7 @@ enum TaskStore {
             GitStateStore.shared.forget(directory: directory)
             PullRequestStore.shared.forget(directory: directory)
         }
-        LinearMentionTracker.shared.forget(taskID: task.id)
-        LinearStore.shared.forget(taskID: task.id)
-        LinkedPullRequestStore.shared.forget(taskID: task.id)
+        LinkedPullRequestStore.shared.release(owner: task.id)
         context.delete(task)
     }
 
@@ -877,6 +875,8 @@ enum TaskStore {
         CodexItemStore.shared.forget(tabID: tabID)
         CodexCatalogStore.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)
+        LinearMentionTracker.shared.forget(tabID: tabID)
+        LinkedPullRequestStore.shared.release(owner: tabID)
     }
 
     /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.
@@ -917,35 +917,59 @@ enum TaskStore {
 
     // MARK: - Linear links
 
-    static func linearLinks(for task: WorkTask) -> LinearTaskLinks {
-        TaskIntegrations.decode(task.integrationsData).linear ?? LinearTaskLinks()
+    /// The tab a task-level link or pin lands on: its first agent tab that no
+    /// session started.
+    static func primaryAgentTab(of task: WorkTask) -> TaskTab? {
+        task.orderedLiveTabs.first { $0.kind == .agent && !$0.isChildSession }
+    }
+
+    static func linearLinks(for tab: TaskTab) -> LinearTaskLinks {
+        TaskIntegrations.decode(tab.integrationsData).linear ?? LinearTaskLinks()
     }
 
     /// Returns false for input that is not an identifier or issue URL.
     @discardableResult
-    static func linkLinearIssue(_ identifier: String, to task: WorkTask) -> Bool {
+    static func linkLinearIssue(_ identifier: String, to tab: TaskTab) -> Bool {
         guard let id = LinearIdentifier.normalize(identifier) else { return false }
-        updateLinearLinks(of: task) { $0.link(LinearIssueRef(identifier: id)) }
+        updateLinearLinks(of: tab) { $0.link(LinearIssueRef(identifier: id)) }
         return true
     }
 
-    static func promoteLinearIssue(_ identifier: String, in task: WorkTask) {
-        updateLinearLinks(of: task) { $0.promote(LinearIssueRef(identifier: identifier)) }
+    /// Links to the task's primary agent tab. Returns false for input that is
+    /// not an identifier or issue URL, or a task with no such tab.
+    @discardableResult
+    static func linkLinearIssue(_ identifier: String, to task: WorkTask) -> Bool {
+        guard let tab = primaryAgentTab(of: task) else { return false }
+        return linkLinearIssue(identifier, to: tab)
     }
 
+    static func promoteLinearIssue(_ identifier: String, in tab: TaskTab) {
+        updateLinearLinks(of: tab) { $0.promote(LinearIssueRef(identifier: identifier)) }
+    }
+
+    static func unlinkLinearIssue(_ identifier: String, from tab: TaskTab) {
+        updateLinearLinks(of: tab) { $0.unlink(identifier) }
+    }
+
+    /// Unlinks from each agent tab, child sessions included, where the issue
+    /// is working. Unlinking from any other tab would add it there as mentioned.
     static func unlinkLinearIssue(_ identifier: String, from task: WorkTask) {
-        updateLinearLinks(of: task) { $0.unlink(identifier) }
+        let id = identifier.uppercased()
+        for tab in task.orderedLiveTabs where tab.kind == .agent {
+            let working = LinearStore.shared.links(for: tab, in: task).contains { $0.identifier == id && $0.role == .working }
+            if working { unlinkLinearIssue(id, from: tab) }
+        }
     }
 
     /// Returns whether a task owns the tab.
     @discardableResult
     static func recordAgentStartedLinearIssues(
         _ identifiers: Set<String>,
-        inTaskOwningTab tabID: UUID,
+        inTab tabID: UUID,
         among tasks: [WorkTask]
     ) -> Bool {
-        guard let task = tasks.first(where: { $0.tabs.contains { $0.id == tabID } }) else { return false }
-        updateLinearLinks(of: task) { links in
+        guard let tab = tasks.lazy.flatMap(\.liveTabs).first(where: { $0.id == tabID }) else { return false }
+        updateLinearLinks(of: tab) { links in
             for identifier in identifiers.sorted() {
                 links.recordAgentStarted(LinearIssueRef(identifier: identifier))
             }
@@ -954,46 +978,52 @@ enum TaskStore {
     }
 
     /// Writes only a changed value, so an idempotent call costs no save.
-    private static func updateLinearLinks(of task: WorkTask, _ change: (inout LinearTaskLinks) -> Void) {
-        var integrations = TaskIntegrations.decode(task.integrationsData)
+    private static func updateLinearLinks(of tab: TaskTab, _ change: (inout LinearTaskLinks) -> Void) {
+        var integrations = TaskIntegrations.decode(tab.integrationsData)
         let before = integrations.linear ?? LinearTaskLinks()
         var links = before
         change(&links)
         guard links != before else { return }
         integrations.linear = links.isEmpty ? nil : links
-        task.integrationsData = integrations.encoded()
+        tab.integrationsData = integrations.isEmpty ? nil : integrations.encoded()
     }
 
     // MARK: - Pinned pull requests
 
-    static func pinnedPullRequests(of task: WorkTask) -> [PullRequestReference] {
-        LinkedPullRequestStore.shared.pinned(of: task)
+    static func pinnedPullRequests(of tab: TaskTab) -> [PullRequestReference] {
+        LinkedPullRequestStore.shared.pinned(of: tab)
     }
 
     /// Returns false for input that is not a pull request URL or `owner/repo#123`.
     @discardableResult
-    static func pinPullRequest(_ input: String, to task: WorkTask) -> Bool {
+    static func pinPullRequest(_ input: String, to tab: TaskTab) -> Bool {
         guard let reference = PullRequestReference.parse(input) else { return false }
-        pinPullRequest(reference, to: task)
+        pinPullRequest(reference, to: tab)
         return true
     }
 
-    static func pinPullRequest(_ reference: PullRequestReference, to task: WorkTask) {
-        updatePullRequestLinks(of: task) { $0.pin(reference) }
+    static func pinPullRequest(_ reference: PullRequestReference, to tab: TaskTab) {
+        updatePullRequestLinks(of: tab) { $0.pin(reference) }
+    }
+
+    static func unpinPullRequest(_ reference: PullRequestReference, from tab: TaskTab) {
+        updatePullRequestLinks(of: tab) { $0.unpin(reference) }
     }
 
     static func unpinPullRequest(_ reference: PullRequestReference, from task: WorkTask) {
-        updatePullRequestLinks(of: task) { $0.unpin(reference) }
+        for tab in task.orderedLiveTabs where pinnedPullRequests(of: tab).contains(reference) {
+            unpinPullRequest(reference, from: tab)
+        }
     }
 
-    private static func updatePullRequestLinks(of task: WorkTask, _ change: (inout PullRequestTaskLinks) -> Void) {
-        var integrations = TaskIntegrations.decode(task.integrationsData)
+    private static func updatePullRequestLinks(of tab: TaskTab, _ change: (inout PullRequestTaskLinks) -> Void) {
+        var integrations = TaskIntegrations.decode(tab.integrationsData)
         let before = integrations.pullRequests ?? PullRequestTaskLinks()
         var links = before
         change(&links)
         guard links != before else { return }
         integrations.pullRequests = links.isEmpty ? nil : links
-        task.integrationsData = integrations.encoded()
+        tab.integrationsData = integrations.isEmpty ? nil : integrations.encoded()
     }
 
     // MARK: - Reorder

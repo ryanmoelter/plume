@@ -260,17 +260,17 @@ struct ChatTabView: View, ThemedView {
 
     private var linkedLinearIssues: [LinkedLinearIssue] {
         guard showsLinear else { return [] }
-        return LinearStore.shared.links(for: task, branches: task.linearBranches)
+        return LinearStore.shared.links(for: tab, in: task)
     }
 
     private var linearActions: InfoPaneLinearActions {
-        let task = task
+        let tab = tab
         return InfoPaneLinearActions(
-            promote: { TaskStore.promoteLinearIssue($0, in: task) },
-            unlink: { TaskStore.unlinkLinearIssue($0, from: task) },
-            moveToMentioned: { LinearMentionTracker.shared.settle($0, taskID: task.id) },
+            promote: { TaskStore.promoteLinearIssue($0, in: tab) },
+            unlink: { TaskStore.unlinkLinearIssue($0, from: tab) },
+            moveToMentioned: { LinearMentionTracker.shared.settle($0, tabID: tab.id) },
             link: { input in
-                guard TaskStore.linkLinearIssue(input, to: task) else { return false }
+                guard TaskStore.linkLinearIssue(input, to: tab) else { return false }
                 if let identifier = LinearIdentifier.normalize(input) {
                     LinearStore.shared.refreshCatalogIfUnknown(teamKey: LinearIdentifier.teamKey(of: identifier))
                 }
@@ -280,11 +280,11 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var pullRequestActions: InfoPanePullRequestActions {
-        let task = task
+        let tab = tab
         return InfoPanePullRequestActions(
-            pin: { TaskStore.pinPullRequest($0, to: task) },
-            unpin: { TaskStore.unpinPullRequest($0, from: task) },
-            pinInput: { TaskStore.pinPullRequest($0, to: task) }
+            pin: { TaskStore.pinPullRequest($0, to: tab) },
+            unpin: { TaskStore.unpinPullRequest($0, from: tab) },
+            pinInput: { TaskStore.pinPullRequest($0, to: tab) }
         )
     }
 
@@ -401,8 +401,8 @@ struct ChatTabView: View, ThemedView {
             pullRequest: pullRequest,
             linkedPullRequests: settings.showsPullRequestStatus
                 ? InfoPaneFacts.linkedPullRequests(
-                    pinned: TaskStore.pinnedPullRequests(of: task),
-                    mentioned: LinkedPullRequestStore.shared.references(for: task),
+                    pinned: TaskStore.pinnedPullRequests(of: tab),
+                    mentioned: LinkedPullRequestStore.shared.references(for: tab),
                     branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
                     detail: { LinkedPullRequestStore.shared.detail(for: $0) }
                 )
@@ -414,7 +414,7 @@ struct ChatTabView: View, ThemedView {
                 isConfigured: LinearStore.shared.isConfigured,
                 links: linearLinks,
                 state: { LinearStore.shared.state(for: $0) },
-                hasSettled: { [taskID = task.id] in LinearMentionTracker.shared.hasSettled($0, taskID: taskID) }
+                hasSettled: { [tabID = tab.id] in LinearMentionTracker.shared.hasSettled($0, tabID: tabID) }
             ),
             sideChatCount: sideQuestionSession?.sideQuestions.count ?? 0,
             artifacts: ConversationArtifact.artifacts(in: conversationMessages),
@@ -542,16 +542,16 @@ struct ChatTabView: View, ThemedView {
 
     var body: some View {
         let linearLinks = linkedLinearIssues
-        let pinned = settings.showsPullRequestStatus ? TaskStore.pinnedPullRequests(of: task) : []
+        let pinned = settings.showsPullRequestStatus ? TaskStore.pinnedPullRequests(of: tab) : []
         return VStack(spacing: 0) {
             // The tracking rides on `content` rather than on the chain below,
             // which is already at the type-checker's limit.
             content(linearLinks: linearLinks)
                 .onChange(of: Set(linearLinks.filter { $0.role == .mentioned }.map(\.identifier)), initial: true) { _, mentioned in
-                    LinearMentionTracker.shared.observe(mentioned: mentioned, taskID: task.id)
+                    LinearMentionTracker.shared.observe(mentioned: mentioned, tabID: tab.id)
                 }
                 // The sidebar row retains these too, but it may never mount.
-                .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, forTask: task.id) }
+                .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, owner: tab.id) }
                 .modifier(OptimisticFirstMessageTracking(
                     messages: transcriptMessages,
                     startFailure: headlessSession?.startFailure,

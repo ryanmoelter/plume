@@ -532,29 +532,41 @@ final class CLICommandHandler {
             return .failure("not a Linear issue identifier or URL: \(params.issue)")
         }
         let windows = frontmostFirst
-        let taskID: UUID
-        if let requested = params.taskID {
-            taskID = requested
+        let task: WorkTask
+        // Nil links at task scope; a tab that is not an agent tab speaks for its task.
+        var tab: TaskTab?
+        if let taskID = params.taskID {
+            guard let found = windows.lazy.compactMap({ $0.task(taskID) }).first else {
+                return .failure("no Plume task \(taskID.uuidString)")
+            }
+            task = found
         } else if let tabID = params.tabID {
-            guard let owner = windows.lazy.compactMap({ $0.taskIDForTab(tabID) }).first else {
+            guard let (found, _) = currentTask(ofTab: tabID) else {
                 return .failure("no Plume tab \(tabID.uuidString)")
             }
-            taskID = owner
+            task = found
+            tab = found.liveTabs.first { $0.id == tabID && $0.kind == .agent }
         } else {
             return .failure("issue.\(action.rawValue) needs a taskID or tabID")
         }
-        guard let task = windows.lazy.compactMap({ $0.task(taskID) }).first else {
-            return .failure("no Plume task \(taskID.uuidString)")
-        }
         switch action {
         case .link:
-            TaskStore.linkLinearIssue(identifier, to: task)
+            guard let target = tab ?? TaskStore.primaryAgentTab(of: task) else {
+                return .failure("task has no agent tab")
+            }
+            TaskStore.linkLinearIssue(identifier, to: target)
             refreshLinearTeam(LinearIdentifier.teamKey(of: identifier))
+            tab = target
         case .unlink:
-            TaskStore.unlinkLinearIssue(identifier, from: task)
+            if let tab {
+                TaskStore.unlinkLinearIssue(identifier, from: tab)
+            } else {
+                TaskStore.unlinkLinearIssue(identifier, from: task)
+            }
         }
         var response = CLIResponse.success
         response.taskID = task.id
+        response.tabID = tab?.id
         response.issue = identifier
         return response
     }

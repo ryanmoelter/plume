@@ -167,7 +167,7 @@ struct CLICommandHandlerTests {
 
     // MARK: issue.link
 
-    @Test func linkingAnIssueFromATabLinksItToThatTabsCurrentTask() async throws {
+    @Test func linkingAnIssueFromATerminalLinksItToItsCurrentTasksAgent() async throws {
         let original = TaskStore.createTask(in: context, siblings: [])
         let destination = TaskStore.createTask(in: context, siblings: [original])
         let caller = TaskStore.addTab(to: original, kind: .terminal, in: context)
@@ -184,21 +184,52 @@ struct CLICommandHandlerTests {
 
         #expect(response.ok)
         #expect(response.issue == "PLUME-287")
+        let agent = try #require(TaskStore.primaryAgentTab(of: destination))
         #expect(response.taskID == destination.id)
-        #expect(TaskStore.linearLinks(for: destination).manual.map(\.identifier) == ["PLUME-287"])
-        #expect(TaskStore.linearLinks(for: original).isEmpty)
+        #expect(response.tabID == agent.id)
+        #expect(TaskStore.linearLinks(for: agent).manual.map(\.identifier) == ["PLUME-287"])
+        #expect(original.tabs.allSatisfy { TaskStore.linearLinks(for: $0).isEmpty })
         #expect(refreshed == ["PLUME"])
+    }
+
+    @Test func linkingAnIssueFromAChildSessionLinksItToTheChild() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        let handler = makeHandler(task: task)
+        handler.refreshLinearTeam = { _ in }
+
+        let response = await handler.handle(.linkIssue(.init(issue: "PLUME-288", tabID: child.id)))
+
+        #expect(response.tabID == child.id)
+        #expect(TaskStore.linearLinks(for: child).manual.map(\.identifier) == ["PLUME-288"])
+        #expect(TaskStore.linearLinks(for: parent).isEmpty)
+    }
+
+    @Test func linkingToATaskWithNoAgentTabFails() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let agent = try #require(task.tabs.first)
+        TaskStore.addTab(to: task, kind: .terminal, in: context)
+        TaskStore.closeTab(agent, in: context)
+        let handler = makeHandler(task: task)
+        handler.refreshLinearTeam = { _ in }
+
+        let response = await handler.handle(.linkIssue(.init(issue: "PLUME-289", taskID: task.id)))
+
+        #expect(!response.ok)
+        #expect(response.error == "task has no agent tab")
     }
 
     @Test func unlinkingAnIssueDemotesIt() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
-        TaskStore.linkLinearIssue("PLUME-287", to: task)
+        let tab = try #require(task.tabs.first)
+        TaskStore.linkLinearIssue("PLUME-287", to: tab)
         let handler = makeHandler(task: task)
 
         let response = await handler.handle(.unlinkIssue(.init(issue: "plume-287", taskID: task.id)))
 
         #expect(response.ok)
-        let links = TaskStore.linearLinks(for: task)
+        let links = TaskStore.linearLinks(for: tab)
         #expect(links.manual.isEmpty)
         #expect(links.unlinked == ["PLUME-287"])
     }
@@ -212,7 +243,7 @@ struct CLICommandHandlerTests {
         #expect(await !handler.handle(.linkIssue(.init(issue: "A-1", taskID: UUID()))).ok)
         #expect(await !handler.handle(.linkIssue(.init(issue: "A-1", tabID: UUID()))).ok)
         #expect(await !handler.handle(.linkIssue(.init(issue: "A-1"))).ok)
-        #expect(TaskStore.linearLinks(for: task).isEmpty)
+        #expect(task.tabs.allSatisfy { TaskStore.linearLinks(for: $0).isEmpty })
     }
 
     // MARK: devices.show

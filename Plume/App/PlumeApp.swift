@@ -14,6 +14,11 @@ struct PlumeApp: App {
         } catch {
             Log.app.error("Could not move workspaces onto tabs: \(error, privacy: .public)")
         }
+        do {
+            try TaskIntegrationsMigration.run(in: modelContainer.mainContext)
+        } catch {
+            Log.app.error("Could not move links onto tabs: \(error, privacy: .public)")
+        }
         #if DEBUG
         do {
             try SeededProviderRecovery.recover(in: modelContainer.mainContext)
@@ -80,9 +85,9 @@ struct PlumeApp: App {
     /// Opens the store, and on failure moves it aside and starts empty rather
     /// than leaving an installed app that cannot launch. Losing the data beats
     /// having no way in; the moved-aside file keeps it recoverable by hand.
-    private static func makeModelContainer() -> ModelContainer {
+    static func makeModelContainer(at store: URL = AppPaths.storeFile) -> ModelContainer {
         let schema = Schema([TaskGroup.self, WorkTask.self, TaskTab.self])
-        let configuration = ModelConfiguration(schema: schema, url: AppPaths.storeFile)
+        let configuration = ModelConfiguration(schema: schema, url: store)
 
         do {
             try AppPaths.createDirectories()
@@ -91,7 +96,7 @@ struct PlumeApp: App {
             Log.app.error("Could not open store, moving it aside: \(error, privacy: .public)")
         }
 
-        archiveStore()
+        archiveStore(store)
 
         do {
             return try ModelContainer(for: schema, configurations: [configuration])
@@ -102,8 +107,7 @@ struct PlumeApp: App {
 
     /// SQLite keeps its write-ahead log and shared memory beside the store, so
     /// leaving them behind would corrupt the fresh one.
-    private static func archiveStore() {
-        let store = AppPaths.storeFile
+    private static func archiveStore(_ store: URL) {
         let suffix = ".\(Int(Date.now.timeIntervalSince1970)).bak"
 
         for path in [store.path, store.path + "-shm", store.path + "-wal"] {
