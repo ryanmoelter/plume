@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The bullets Labs' turn summary puts under a collapsed turn's toggle row,
+/// The bullets the turn summary puts under a collapsed turn's toggle row,
 /// as a piece of its own so the list measures it.
 enum ChatTurnSummaryPiece {
     static func id(_ turnKey: String) -> String { "\(turnKey)/summary" }

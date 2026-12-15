@@ -1,7 +1,7 @@
 import Foundation
 import FoundationModels
 
-/// What Labs' turn summary shows on a collapsed turn.
+/// What a collapsed turn's summary shows.
 nonisolated enum TurnSummaryMode: String, CaseIterable, Sendable {
     /// The row reads "Worked for 1m 34s".
     case off

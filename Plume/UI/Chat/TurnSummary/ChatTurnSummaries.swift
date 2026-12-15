@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import os
 
-/// Labs' turn summary for one tab: asks the model about the turns on screen
+/// The turn summary for one tab: asks the model about the turns on screen
 /// and puts its answers on their toggles.
 ///
 /// A summary is cached per turn with the hash of the digest it came from,

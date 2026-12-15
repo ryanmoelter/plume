@@ -83,7 +83,7 @@ final class AppSettings {
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
         static let labsVMsEnabled = "labsVMsEnabled"
         static let labsReviewEnabled = "labsReviewEnabled"
-        static let labsTurnSummaryMode = "labsTurnSummaryMode"
+        static let turnSummaryMode = "PlumeTurnSummaryMode"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
         static let showsKeepAwakeDebugReadout = "showsKeepAwakeDebugReadout"
@@ -320,10 +320,10 @@ final class AppSettings {
         // Set in init, so the forced value never reaches the defaults.
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
         #endif
-        self.labsTurnSummaryMode = defaults.string(forKey: Key.labsTurnSummaryMode).flatMap(TurnSummaryMode.init(rawValue:)) ?? .off
+        self.turnSummaryMode = defaults.string(forKey: Key.turnSummaryMode).flatMap(TurnSummaryMode.init(rawValue:)) ?? .oneLine
         #if DEBUG
-        if let forced = ProcessInfo.processInfo.environment["PLUME_LABS_TURN_SUMMARY"].flatMap(TurnSummaryMode.init(rawValue:)) {
-            self.labsTurnSummaryMode = forced
+        if let forced = ProcessInfo.processInfo.environment["PLUME_TURN_SUMMARY"].flatMap(TurnSummaryMode.init(rawValue:)) {
+            self.turnSummaryMode = forced
         }
         #endif
         self.maxConcurrentSimulators = DeviceLimits.storedMaxSimulators(in: defaults)
@@ -970,10 +970,10 @@ final class AppSettings {
         }
     }
 
-    /// Labs: what the on-device model says about a collapsed turn.
-    var labsTurnSummaryMode: TurnSummaryMode {
+    /// What the on-device model says about a collapsed turn.
+    var turnSummaryMode: TurnSummaryMode {
         didSet {
-            defaults.set(labsTurnSummaryMode.rawValue, forKey: Key.labsTurnSummaryMode)
+            defaults.set(turnSummaryMode.rawValue, forKey: Key.turnSummaryMode)
         }
     }
 

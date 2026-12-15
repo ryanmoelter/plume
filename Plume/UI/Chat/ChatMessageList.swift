@@ -296,7 +296,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     }
 
     private var turnSummaryInputs: TurnSummaryInputs {
-        TurnSummaryInputs(mode: settings.labsTurnSummaryMode, revision: turnSummaries?.revision ?? 0)
+        TurnSummaryInputs(mode: settings.turnSummaryMode, revision: turnSummaries?.revision ?? 0)
     }
 
     private struct TurnSummaryInputs: Equatable {
@@ -304,7 +304,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         var revision: Int
     }
 
-    /// Labs' turn summary, which a list without a tab goes without.
+    /// The turn summary, which a list without a tab goes without.
     private var turnSummaries: ChatTurnSummaries? {
         tabID.map(ChatTurnSummaries.forTab)
     }
@@ -369,7 +369,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             )
             turns.anchorLiveClock(workStartedAt: workStartedAt)
             pacing?.pace(&turns)
-            turnSummaries?.annotate(&turns, messages: merged, mode: settings.labsTurnSummaryMode)
+            turnSummaries?.annotate(&turns, messages: merged, mode: settings.turnSummaryMode)
             return cache.pieces(
                 for: merged,
                 status: status,

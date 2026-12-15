@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a turn's toggle shows from Labs' turn summary.
+/// What a turn's toggle shows from the turn summary.
 nonisolated enum TurnSummaryDisplay: Equatable, Sendable {
     case oneLine(String)
     case bullets([String])

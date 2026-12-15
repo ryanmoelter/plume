@@ -3,6 +3,10 @@ import SwiftUI
 struct VisualsSettingsPane: View {
     @State private var settings = AppSettings.shared
 
+    /// Read in `body`, so the line follows Apple Intelligence turning on or
+    /// off while the pane is open.
+    private var turnSummaryAvailability: TurnSummaryAvailability { ChatTurnSummaries.defaultModel.availability }
+
     var body: some View {
         Form {
             ThemeSettingsSection()
@@ -100,6 +104,26 @@ struct VisualsSettingsPane: View {
                     value: settings.collapsesFinishedTurns ? "on" : "off",
                     invoke: { settings.collapsesFinishedTurns.toggle() }
                 )
+
+                Picker(selection: $settings.turnSummaryMode) {
+                    ForEach(TurnSummaryMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                } label: {
+                    Text("Turn summaries")
+                    Text("Apple Intelligence describes each collapsed turn's work on this Mac: one line in place of \"Worked\", or a few bullets under it.")
+                }
+                .disabled(!settings.collapsesFinishedTurns)
+                .plumeID(
+                    AccessibilityID.turnSummaryPicker,
+                    value: settings.turnSummaryMode.rawValue,
+                    setValue: { raw in TurnSummaryMode(rawValue: raw).map { settings.turnSummaryMode = $0 } }
+                )
+                let explanation = turnSummaryAvailability.explanation
+                Text(explanation)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .plumeID("turn-summary-availability", value: explanation)
             } header: {
                 Text("Chat")
             }
