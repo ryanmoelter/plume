@@ -9,19 +9,17 @@ struct PinnedPullRequestLine: View {
     var owner: String? = nil
 
     var body: some View {
-        Group {
+        HStack(spacing: 4) {
             if case .pullRequest(let pull) = detail {
                 PullRequestLine(summary: PullRequestSummary(pull), titleKey: reference, forge: reference.forge)
             } else {
-                HStack(spacing: 4) {
-                    ForgeMarkCell(forge: reference.forge)
-                    PinnedPullRequestOverflowLine.symbol
-                    Text(verbatim: reference.numberLabel)
-                        .font(.caption)
-                        .emphasis(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+                ForgeMarkCell(forge: reference.forge)
+                PinnedPullRequestOverflowLine.symbol
+                Text(verbatim: reference.numberLabel)
+                    .font(.caption)
+                    .emphasis(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
         }
         .help(reference.url)

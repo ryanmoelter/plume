@@ -97,6 +97,25 @@ struct TaskRowLinkPlacementTests {
         #expect(placement.agents[3] == set(["A-1"]))
     }
 
+    /// The shape of a migrated task: a detached child first, then the agent
+    /// the migration moved the links and pins onto, then a second agent.
+    @Test func migratedPinsShowUnderTheirAgentInARepository() {
+        let placement = TaskRowDetails.linkPlacement(
+            [set([]), set(["A-1"], [10, 11]), set([])],
+            parents: [1, nil, nil],
+            depths: [0, 0, 0]
+        )
+        #expect(placement.agents[1] == set(["A-1"], [10, 11]))
+
+        let repository = TaskRowDetails.DirectoryGroup(
+            directory: "/repo",
+            branch: "feature",
+            pullRequest: .pullRequest(PullRequest(number: 99, state: .open, isDraft: false, url: "https://github.com/a/b/pull/99"))
+        )
+        let lines = TaskRowDetails.pinnedPullRequestLines(placement.agents[1].pinned, groups: [repository], details: { _ in nil })
+        #expect(lines == [.pinnedPullRequest(pr(10), detail: nil), .pinnedPullRequest(pr(11), detail: nil)])
+    }
+
     @Test func linkLinesFollowTheirAgentsWorkspaceLines() {
         let first = TaskRowDetails.AgentGroup(
             header: TaskRowDetails.AgentHeader(tabID: UUID(), title: "One", status: .working),
