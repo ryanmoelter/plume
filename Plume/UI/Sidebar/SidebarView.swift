@@ -197,6 +197,11 @@ struct SidebarView: View {
                     isPresent: !task.hasNeverStarted
                 ) { requestArchive(task) }
                 .plumeMenuItem(
+                    AccessibilityID.taskRemoteControlAllButton,
+                    label: TitleStore.shared.displayTitle(for: task),
+                    isPresent: TaskRemoteControlAllButton.isOffered(for: task)
+                ) { TaskRemoteControlAllButton.apply(to: task) }
+                .plumeMenuItem(
                     AccessibilityID.taskDeleteButton,
                     label: TitleStore.shared.displayTitle(for: task)
                 ) { requestDelete(task) }
@@ -319,6 +324,9 @@ struct SidebarView: View {
         ReadStateButton(tabIDs: task.liveTabs.map(\.id), label: TitleStore.shared.displayTitle(for: task))
         if let tab = TaskRemoteControl.toggleableTab(in: task) {
             TaskRemoteControlToggle(tabID: tab.id)
+        }
+        if TaskRemoteControlAllButton.isOffered(for: task) {
+            TaskRemoteControlAllButton(task: task)
         }
         if !groups.isEmpty || task.group != nil {
             Menu("Move to") {

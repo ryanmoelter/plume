@@ -83,7 +83,7 @@ struct InfoPaneContent: View, ThemedView {
         case .artifacts: artifacts
         case .sideChat: sideChat
         case .remoteControl:
-            if let remoteControlSession { RemoteControlRow(session: remoteControlSession) }
+            if let remoteControlSession { RemoteControlRow(session: remoteControlSession, tabID: facts.tabID) }
         case .folder:
             FoldersSection(
                 workingDirectoryName: facts.folder,
