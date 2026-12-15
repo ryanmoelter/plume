@@ -333,8 +333,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let policy = turnPolicy
         var turns = ChatTurnCollapse.Plan.empty
         let replyIsFinal = !status.isActive && !status.wantsAttention
+        let pacing = tabID.map(ChatActivityPacing.forTab)
         let split = { (status: TaskStatus) in
             turns = cache.turnPlans.plan(for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal)
+            pacing?.pace(&turns)
             return cache.pieces(
                 for: merged,
                 status: status,

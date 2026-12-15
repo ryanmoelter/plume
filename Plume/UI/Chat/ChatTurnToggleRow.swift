@@ -3,10 +3,11 @@ import SwiftUI
 /// The row opening a turn. A click folds or unfolds the turn's work, which
 /// sits in the rows below it rather than inside this one.
 ///
-/// While the turn works, the row says what it is doing. Collapsed, it also
-/// draws the ellipsis and the clock, standing in for the working indicator
-/// the list then leaves out. Expanded, that indicator is back at the tail,
-/// so the row drops both and two clocks never disagree.
+/// While the turn works, the row says what it is doing, paced by the
+/// toggle's `ChatActivityPacer` so a burst of calls stays readable.
+/// Collapsed, it also draws the ellipsis and the clock, standing in for the
+/// working indicator the list then leaves out. Expanded, that indicator is
+/// back at the tail, so the row drops both and two clocks never disagree.
 struct ChatTurnToggleRow: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.workStartedAt) private var workStartedAt
@@ -16,15 +17,22 @@ struct ChatTurnToggleRow: View, ThemedView {
     let onToggle: (() -> Void)?
 
     var body: some View {
-        Button {
+        TimelineView(ChatActivityPacerSchedule(pacer: toggle.activity == nil ? nil : toggle.pacer)) { context in
+            row(showing: Self.displayedActivity(of: toggle, at: context.date), at: context.date)
+        }
+    }
+
+    private func row(showing activity: ChatTurnCollapse.Activity?, at now: Date) -> some View {
+        let showsProgress = activity != nil && !toggle.isExpanded
+        return Button {
             onToggle?()
         } label: {
             HStack(spacing: 4) {
                 ChatActivityCaption(
-                    glyph: glyph,
-                    caption: caption,
+                    glyph: showsProgress ? Self.glyph(for: activity) : .none,
+                    caption: caption(for: activity),
                     wipeKey: key,
-                    clockStart: showsProgress && toggle.activity != .waitingForYou
+                    clockStart: showsProgress && activity != .waitingForYou
                         ? toggle.startedAt ?? workStartedAt
                         : nil,
                     verbSeed: workStartedAt ?? toggle.startedAt
@@ -44,41 +52,60 @@ struct ChatTurnToggleRow: View, ThemedView {
         .plumeID(
             AccessibilityID.chatTurnToggle,
             label: key,
-            value: Self.controlValue(of: toggle),
+            value: Self.controlValue(of: toggle, at: now),
             invoke: onToggle
         )
         .disabled(onToggle == nil)
         .listItemPadding(vertical: false)
     }
 
+    static func displayedActivity(of toggle: ChatTurnCollapse.Toggle, at now: Date) -> ChatTurnCollapse.Activity? {
+        guard let activity = toggle.activity else { return nil }
+        return toggle.pacer?.displayed(at: now) ?? activity
+    }
+
     /// `collapsed: Worked for 1m 34s`, or `collapsed, live: Bash: npm test`
-    /// while the turn works.
-    static func controlValue(of toggle: ChatTurnCollapse.Toggle) -> String {
+    /// while the turn works, naming the activity on screen. While the label
+    /// is still catching up, ` | latest: <activity>` names the newest one.
+    static func controlValue(of toggle: ChatTurnCollapse.Toggle, at now: Date = Date()) -> String {
         let state = toggle.isExpanded ? "expanded" : "collapsed"
-        guard let activity = toggle.activity else {
+        guard let latest = toggle.activity else {
             return "\(state): \(ChatTurnCollapse.label(duration: toggle.duration))"
         }
-        return "\(state), live: \(activity.controlDescription)"
+        let shown = displayedActivity(of: toggle, at: now) ?? latest
+        let value = "\(state), live: \(shown.controlDescription)"
+        return shown == latest ? value : "\(value) | latest: \(latest.controlDescription)"
     }
 
-    private var showsProgress: Bool { toggle.activity != nil && !toggle.isExpanded }
-
-    private var glyph: ChatActivityCaption.Glyph {
-        guard showsProgress else { return .none }
-        switch toggle.activity {
-        case .waitingOnSubagents: return .subagents
-        case .waitingForYou, nil: return .none
-        case .tool, .describedTool, .working: return .ellipsis
+    private static func glyph(for activity: ChatTurnCollapse.Activity?) -> ChatActivityCaption.Glyph {
+        switch activity {
+        case .waitingOnSubagents: .subagents
+        case .waitingForYou, nil: .none
+        case .tool, .describedTool, .working: .ellipsis
         }
     }
 
-    private var caption: ChatActivityCaption.Caption {
-        switch toggle.activity {
-        case nil: .fixed(ChatTurnCollapse.label(duration: toggle.duration))
-        case .waitingOnSubagents: .fixed(ChatWorkingIndicator.waitingCaption)
-        case .waitingForYou: .fixed("Waiting for you")
-        case .tool, .describedTool: .fixed(toggle.activity?.toolLabel ?? "")
-        case .working: .verb
+    private func caption(for activity: ChatTurnCollapse.Activity?) -> ChatActivityCaption.Caption {
+        guard let activity else { return .fixed(ChatTurnCollapse.label(duration: toggle.duration)) }
+        if let label = activity.toolLabel { return .fixed(label) }
+        switch activity {
+        case .waitingOnSubagents: return .fixed(ChatWorkingIndicator.waitingCaption)
+        case .waitingForYou: return .fixed("Waiting for you")
+        case .working, .tool, .describedTool: return .verb
+        }
+    }
+}
+
+/// Ticks only when the paced label changes on its own.
+struct ChatActivityPacerSchedule: TimelineSchedule {
+    var pacer: ChatActivityPacer?
+
+    func entries(from startDate: Date, mode: Mode) -> AnyIterator<Date> {
+        var next: Date? = startDate
+        return AnyIterator {
+            guard let entry = next else { return nil }
+            next = pacer?.nextChange(after: entry).map { max($0, entry.addingTimeInterval(0.01)) }
+            return entry
         }
     }
 }

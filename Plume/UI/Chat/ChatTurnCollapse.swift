@@ -123,6 +123,9 @@ enum ChatTurnCollapse {
         /// counts from. Not the tab's working clock: answering a permission
         /// prompt restarts that mid-turn.
         var startedAt: Date?
+        /// Paces the activity the row shows. Set by `ChatActivityPacing`;
+        /// nil shows `activity` as it is.
+        var pacer: ChatActivityPacer?
     }
 
     /// What a live turn is doing, as its row names it. The working verb and

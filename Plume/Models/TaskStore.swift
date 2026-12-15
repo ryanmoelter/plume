@@ -867,6 +867,7 @@ enum TaskStore {
         TranscriptStore.shared.stopWatching(tabID: tabID)
         ChatPieceCache.forget(tabID: tabID)
         ChatTurnExpansion.forget(tabID: tabID)
+        ChatActivityPacing.forget(tabID: tabID)
         ChatPanelHeights.forget(tabID: tabID)
         HomePreviewCache.shared.forget(tabID: tabID)
         MentionResolver.shared.forgetTab(tabID)
