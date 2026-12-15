@@ -15,6 +15,25 @@ import Testing
 @Suite(.hangGuard)
 struct CLIServerTests {
     /// A socket in its own directory, which the server makes private.
+    /// Starts `server` on a path a stopped server just released. A child that
+    /// another test forks shares the lock until it execs, so a start can be
+    /// refused briefly. Returns false, having recorded an issue, if the lock
+    /// never frees.
+    private func restart(_ server: CLIServer, at path: String) async throws -> Bool {
+        for attempt in 1... {
+            do {
+                try server.start(path: path)
+                return true
+            } catch CLIServer.ServerError.alreadyServing where attempt < 1000 && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+            } catch CLIServer.ServerError.alreadyServing {
+                Issue.record("The lock stayed held after the server stopped, through \(attempt) attempts")
+                return false
+            }
+        }
+        return false
+    }
+
     private func temporarySocketPath() -> String {
         "/tmp/plume-cli-test-\(UUID().uuidString.prefix(8))/cli.sock"
     }
@@ -306,18 +325,7 @@ struct CLIServerTests {
         #expect(try await send(.ping, to: path).ok)
 
         first.stop()
-        // A child that another test forks shares the lock until it execs.
-        for attempt in 1... {
-            do {
-                try second.start(path: path)
-                break
-            } catch CLIServer.ServerError.alreadyServing where attempt < 1000 && !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(10))
-            } catch CLIServer.ServerError.alreadyServing {
-                Issue.record("The lock stayed held after the first server stopped, through \(attempt) attempts")
-                return
-            }
-        }
+        guard try await restart(second, at: path) else { return }
         defer { second.stop() }
         #expect(try await send(.ping, to: path).ok)
     }
@@ -334,7 +342,7 @@ struct CLIServerTests {
         #expect(try await send(.ping, to: path).ok)
     }
 
-    @Test func stopUnlinksOnlyItsOwnSocket() throws {
+    @Test func stopUnlinksOnlyItsOwnSocket() async throws {
         let server = CLIServer(handler: { _ in .success })
         let path = temporarySocketPath()
         defer { removeDirectory(of: path) }
@@ -342,7 +350,7 @@ struct CLIServerTests {
         server.stop()
         #expect(!FileManager.default.fileExists(atPath: path))
 
-        try server.start(path: path)
+        guard try await restart(server, at: path) else { return }
         unlink(path)
         let replacement = try bindWithoutListening(at: path)
         defer { close(replacement) }
