@@ -15,7 +15,8 @@ nonisolated struct DispatchTimeoutScheduler: TimeoutScheduler {
     enum Clock: Sendable {
         /// Stops while the Mac sleeps, like `DispatchTime`.
         case uptime
-        /// Counts time the Mac spends asleep, like `ContinuousClock` and `Date`.
+        /// Follows the realtime clock, so it counts time the Mac spends
+        /// asleep, and a manual clock change or an NTP step moves it too.
         case wall
     }
 

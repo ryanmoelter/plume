@@ -163,7 +163,7 @@ final class TranscriptStore {
         statusOverrides: SubagentStatusOverrides = .shared,
         projectsDirectory: URL = SessionJSONLReader.projectsDirectory,
         carriedSubagentExpiry: Duration = .seconds(60),
-        expiryScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall),
+        expiryScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
         isTabLive: @escaping @MainActor (UUID) -> Bool = TranscriptStore.hasLiveSession
     ) {
         self.debounce = debounce

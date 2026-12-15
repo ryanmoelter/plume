@@ -61,7 +61,7 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     init(
         label: String,
         ledger: AgentProcessLedger? = nil,
-        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall),
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
         backstopFactor: Double? = 10,
         onLine: @escaping @Sendable (String) -> Void,
         onExit: @escaping @Sendable (Int32, String?) -> Void

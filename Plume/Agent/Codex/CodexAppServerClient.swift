@@ -137,7 +137,7 @@ final class CodexAppServerClient {
     func readSideQuestionTurns(
         threadID: String,
         timeout: Duration = .seconds(15),
-        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall)
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
     ) async throws -> JSONValue {
         if let sharedServer {
             return try await sharedServer.readSideQuestionTurns(from: self, threadID: threadID, timeout: timeout, scheduler: scheduler)
