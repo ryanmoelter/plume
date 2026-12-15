@@ -293,9 +293,28 @@ struct ChatFindModelTests {
     }
 
     @Test func detachingDropsInputsUnlessACorpusIsHeld() {
-        let model = model(transcript)
-        model.detach()
+        let commands = ChatListCommands()
+        let model = ChatFindModel()
+        model.transcriptChanged(inputs(transcript), from: commands)
+        model.detach(commands)
         #expect(!model.holdsInputs)
+    }
+
+    /// A remounted list can push its transcript before the old list's
+    /// disappearance reaches the model.
+    @Test func anOldListDetachingKeepsTheInputsANewerListPushed() async {
+        let old = ChatListCommands()
+        let new = ChatListCommands()
+        let model = ChatFindModel()
+        model.attach(old)
+        model.transcriptChanged(inputs(transcript), from: old)
+        model.transcriptChanged(inputs(transcript), from: new)
+        model.detach(old)
+        model.attach(new)
+        #expect(model.holdsInputs)
+        model.open(query: "needle")
+        await model.settle()
+        #expect(model.matchCount == 4)
     }
 
     @Test func onlyTheMostRecentlySearchedTabsKeepACorpus() async {

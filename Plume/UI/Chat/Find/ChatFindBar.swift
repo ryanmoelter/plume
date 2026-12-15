@@ -66,7 +66,7 @@ struct ChatFindOverlay: View, ThemedView {
         .plumeMenuItem(AccessibilityID.chatFindNextInvoke, isPresent: isFocused) { model.next() }
         .plumeMenuItem(AccessibilityID.chatFindPreviousInvoke, isPresent: isFocused) { model.previous() }
         .onAppear { model.attach(commands) }
-        .onDisappear { model.detach() }
+        .onDisappear { model.detach(commands) }
     }
 }
 

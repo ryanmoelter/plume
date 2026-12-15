@@ -71,6 +71,8 @@ final class ChatFindModel {
     @ObservationIgnored var didSearch: (() -> Void)?
     @ObservationIgnored private var handledFocusRequest = 0
     @ObservationIgnored private var inputs: ChatFindCorpusInputs?
+    /// The list that pushed `inputs`.
+    @ObservationIgnored private weak var inputsOwner: ChatListCommands?
     @ObservationIgnored private var corpus: ChatFindCorpus?
     /// Kept until the next search rebuilds it, so stepping in the meantime
     /// still finds each match's message.
@@ -258,16 +260,20 @@ final class ChatFindModel {
 
     /// The list went away. Its transcript is pushed again on the next mount,
     /// so only a tab holding a corpus keeps its inputs, to tell whether that
-    /// corpus is still current.
-    func detach() {
-        if corpus == nil { inputs = nil }
+    /// corpus is still current. Inputs a newer list pushed stay: its mount
+    /// can run before the old list's disappearance.
+    func detach(_ commands: ChatListCommands) {
+        if self.commands === commands { self.commands = nil }
+        guard corpus == nil, inputsOwner == nil || inputsOwner === commands else { return }
+        inputs = nil
     }
 
     /// Called on every rebuild of the list's pieces. Cheap while the bar is
     /// closed: the inputs are only kept for the next open.
-    func transcriptChanged(_ inputs: ChatFindCorpusInputs) {
+    func transcriptChanged(_ inputs: ChatFindCorpusInputs, from owner: ChatListCommands? = nil) {
         let isUnchanged = self.inputs?.hasSameContent(as: inputs) == true
         self.inputs = inputs
+        inputsOwner = owner
         if isUnchanged { return }
         corpusIsStale = true
         guard isSearching, pendingRefresh == nil else { return }

@@ -420,7 +420,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 teamKeys: LinearStore.shared.teamKeys,
                 referenceTitle: { store.title(for: $0) },
                 linearIssueURL: linearIssueURL
-            ))
+            ), from: commands)
         }
         builtUserRows = userRows(of: merged)
         if let tabID { store.want(cache.referenceTargets, owner: tabID, mount: chipMount) }
