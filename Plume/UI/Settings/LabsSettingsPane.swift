@@ -4,7 +4,9 @@ import SwiftUI
 struct LabsSettingsPane: View {
     @State private var settings = AppSettings.shared
 
-    private let turnSummaryAvailability = ChatTurnSummaries.defaultModel.availability
+    /// Read in `body`, so the line follows Apple Intelligence turning on or
+    /// off while the pane is open.
+    private var turnSummaryAvailability: TurnSummaryAvailability { ChatTurnSummaries.defaultModel.availability }
 
     private static let vmSetupGuide = URL(string: "https://github.com/ryanmoelter/plume/blob/main/docs/vm-testing.md")!
 
@@ -54,12 +56,11 @@ struct LabsSettingsPane: View {
                     value: settings.labsTurnSummaryMode.rawValue,
                     setValue: { raw in TurnSummaryMode(rawValue: raw).map { settings.labsTurnSummaryMode = $0 } }
                 )
-                if let explanation = turnSummaryAvailability.explanation {
-                    Text(explanation)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .plumeID("labs-turn-summary-availability", value: explanation)
-                }
+                let explanation = turnSummaryAvailability.explanation
+                Text(explanation)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .plumeID("labs-turn-summary-availability", value: explanation)
             }
         }
         .formStyle(.grouped)

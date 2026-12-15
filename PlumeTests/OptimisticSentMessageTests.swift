@@ -383,6 +383,18 @@ struct OptimisticSentMessageTests {
         #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0", "u1/turn": oldToggle])
     }
 
+    /// So does the turn's summary, under its row.
+    @Test func theTurnSummaryHandsOffWithItsRow() {
+        let optimistic = sent("next", uuid: "s1")
+        let oldSummary = ChatTurnSummaryPiece.id(optimistic.id)
+        let previous = [piece("\(optimistic.id)/0/0", message: optimistic.id, role: .user), piece(oldSummary, message: oldSummary, role: .assistant)]
+        let current = [piece("u1/0/0", message: "u1", role: .user), piece("u1/summary", message: "u1/summary", role: .assistant)]
+
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current, rows: rows([optimistic.message, user("u1", "next", sentID: "s1")]))
+
+        #expect(handoffs["u1/summary"] == oldSummary)
+    }
+
     /// The turn's key changes with the row that opened it, so the reader's
     /// override moves to the copy's key, and an older row with the same
     /// text is never mistaken for the copy.

@@ -34,11 +34,15 @@ private nonisolated final class StubTurnSummaryModel: TurnSummaryModel, @uncheck
         ChatTurnDigest.estimatedTokens(text)
     }
 
-    func summarize(digest: String, mode: TurnSummaryMode) async throws -> String {
+    private var _finished: [Bool] = []
+    var finished: [Bool] { lock.withLock { _finished } }
+
+    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String {
         let onMain = Self.isMainThread()
         let reply = lock.withLock { () -> Result<String, any Error> in
             _ranOnMainThread = _ranOnMainThread || onMain
             _digests.append(digest)
+            _finished.append(isFinished)
             let reply = _replies.first ?? .success("- Did the work")
             if _replies.count > 1 { _replies.removeFirst() }
             return reply
@@ -87,7 +91,7 @@ struct ChatTurnSummaryTests {
     private var liveTurn: [ChatMessage] {
         [
             message("u1", .user, [.markdown("Fix the flaky login test")]),
-            message("a1", .assistant, [.thinking("hm"), call("t1")])
+            message("a1", .assistant, [.thinking("hm"), call("t1", result: "ok")])
         ]
     }
 
@@ -128,9 +132,11 @@ struct ChatTurnSummaryTests {
     ) async -> ChatTurnCollapse.Toggle? {
         var built = plan(messages, status: status)
         store.annotate(&built, messages: messages, mode: mode)
+        store.commit()
         await store.idle()
         built = plan(messages, status: status)
         store.annotate(&built, messages: messages, mode: mode)
+        store.commit()
         return toggle(of: built)
     }
 
@@ -193,11 +199,52 @@ struct ChatTurnSummaryTests {
         #expect(text == ChatTurnDigest.render(entries))
     }
 
+    /// A live turn names its request as the goal, lists only the calls that
+    /// answered, and reads its trailing prose as something said, not as a
+    /// final reply.
+    @Test func aLiveDigestListsOnlyWhatIsDone() {
+        let messages = [
+            message("u1", .user, [.markdown("Run four checks")]),
+            message("a1", .assistant, [call("t1", "Bash", detail: "make lint", result: "ok"), call("t2", "Bash", detail: "make test")]),
+            message("a2", .assistant, [.markdown("Lint is clean.")])
+        ]
+        let entries = ChatTurnDigest.entries(opener: messages[0], work: messages[1...], isFinished: false)
+        #expect(ChatTurnDigest.render(entries) == """
+            Goal, not done yet: Run four checks
+            Done: Bash: make lint
+            Said: Lint is clean.
+            """)
+        let nothingDone = [messages[0], message("a1", .assistant, [call("t1", "Bash", detail: "make lint")])]
+        #expect(ChatTurnDigest.entries(opener: nothingDone[0], work: nothingDone[1...], isFinished: false).isEmpty)
+    }
+
+    /// The model hears whether the turn is still running, so live bullets
+    /// get instructions that keep to what is done.
+    @Test func aLiveTurnIsSummarizedAsWorkInProgress() async {
+        let model = StubTurnSummaryModel()
+        let store = makeStore(model)
+        await annotate(store, liveTurn, status: .working, mode: .bullets)
+        #expect(model.finished == [false])
+        #expect(model.digests.first?.contains("Done: Read: a.swift") == true)
+        #expect(model.digests.first?.contains("Goal, not done yet: ") == true)
+    }
+
     // MARK: - Replies
 
     @Test func aOneLineReplyLosesItsDressing() {
         #expect(TurnSummaryReply.oneLine("Summary: \"fixed the flaky login test.\"\nMore") == "Fixed the flaky login test")
         #expect(TurnSummaryReply.oneLine("  \n") == nil)
+    }
+
+    /// Only a final period goes, and quotes or backticks only when they wrap
+    /// the whole line.
+    @Test func cleaningKeepsWhatIsInsideTheLine() {
+        #expect(TurnSummaryReply.oneLine("Ran `npm test` and fixed .env loading.") == "Ran `npm test` and fixed .env loading")
+        #expect(TurnSummaryReply.oneLine("`make` passed after bumping v1.2.") == "`make` passed after bumping v1.2")
+        #expect(TurnSummaryReply.oneLine("`swift test`") == "Swift test")
+        #expect(TurnSummaryReply.oneLine("\"Fixed it\".") == "Fixed it")
+        #expect(TurnSummaryReply.oneLine("Waiting on CI...") == "Waiting on CI...")
+        #expect(TurnSummaryReply.bullets("- Edited `a.swift` and `b.swift`.") == ["Edited `a.swift` and `b.swift`"])
     }
 
     @Test func bulletsLoseTheirMarkersAndRepeats() {
@@ -285,7 +332,7 @@ struct ChatTurnSummaryTests {
 
         clock.now = start.addingTimeInterval(5)
         var grown = liveTurn
-        grown.append(message("a3", .assistant, [call("t2", detail: "b.swift")]))
+        grown.append(message("a3", .assistant, [call("t2", detail: "b.swift", result: "ok")]))
         await annotate(store, grown, status: .working, mode: .bullets)
         #expect(model.digests.count == 1)
         #expect(delays == [15])
@@ -353,6 +400,36 @@ struct ChatTurnSummaryTests {
         let toggle = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
         #expect(toggle?.summary == nil)
         await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(model.digests.count == 1)
+    }
+
+    /// A plan annotated and thrown away, as while a reply reveals, asks
+    /// for nothing; only the committed one does.
+    @Test func onlyTheCommittedPlanAsks() async {
+        let model = StubTurnSummaryModel()
+        let store = makeStore(model)
+        var thrownAway = plan(liveTurn, status: .working)
+        store.annotate(&thrownAway, messages: liveTurn, mode: .bullets)
+        var kept = plan(finishedTurn, status: .awaitingReply)
+        store.annotate(&kept, messages: finishedTurn, mode: .bullets)
+        store.commit()
+        await store.idle()
+        #expect(model.finished == [true])
+    }
+
+    /// The transcript's copy replacing a sent row renames the turn, and its
+    /// summary follows.
+    @Test func aSummaryFollowsItsTurnToTheCopy() async {
+        let model = StubTurnSummaryModel()
+        let store = makeStore(model)
+        await annotate(store, finishedTurn, status: .awaitingReply, mode: .bullets)
+        store.moveTurns(["u1": "u9"])
+        var copy = finishedTurn
+        copy[0] = message("u9", .user, [.markdown("Fix the flaky login test")])
+        var built = ChatTurnCollapse.plan(for: copy, status: .awaitingReply, policy: .init())
+        store.annotate(&built, messages: copy, mode: .bullets)
+        store.commit()
+        #expect(built.toggle(before: "a1")?.summary == .bullets(["Did the work"]))
         #expect(model.digests.count == 1)
     }
 

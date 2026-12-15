@@ -55,7 +55,7 @@ nonisolated final class FakeTurnSummaryModel: TurnSummaryModel, @unchecked Senda
         ChatTurnDigest.estimatedTokens(text)
     }
 
-    func summarize(digest: String, mode: TurnSummaryMode) async throws -> String {
+    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String {
         let shouldRefuse = lock.withLock {
             _digests.append(digest)
             guard scenario == .overflow else { return false }
@@ -70,8 +70,10 @@ nonisolated final class FakeTurnSummaryModel: TurnSummaryModel, @unchecked Senda
     /// Derived from the digest's steps alone, so equal digests answer alike.
     static func reply(to digest: String, mode: TurnSummaryMode) -> String {
         let steps = digest.split(separator: "\n").compactMap { line -> String? in
-            guard line.hasPrefix("Step: ") else { return nil }
-            return String(line.dropFirst("Step: ".count))
+            for prefix in ["Step: ", "Done: "] where line.hasPrefix(prefix) {
+                return String(line.dropFirst(prefix.count))
+            }
+            return nil
         }
         switch mode {
         case .off, .oneLine:

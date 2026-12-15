@@ -36,10 +36,10 @@ nonisolated enum TurnSummaryAvailability: Equatable, Sendable {
         }
     }
 
-    /// What Settings says under the picker. Nil when the model is ready.
-    var explanation: String? {
+    /// What Settings says under the picker.
+    var explanation: String {
         switch self {
-        case .available: nil
+        case .available: "Runs on Apple Intelligence, on this Mac."
         case .deviceNotEligible: "This Mac can't run Apple Intelligence, so turns keep their usual label."
         case .appleIntelligenceNotEnabled: "Apple Intelligence is off. Turn it on in System Settings to summarize turns."
         case .modelNotReady: "Apple Intelligence is still getting ready. Summaries start once it is."
@@ -61,8 +61,10 @@ nonisolated protocol TurnSummaryModel: Sendable {
     var contextSize: Int { get }
     func tokenCount(for text: String) async throws -> Int
     /// The model's raw reply. Throws `TurnSummaryError.contextSizeExceeded`
-    /// when the digest didn't fit.
-    func summarize(digest: String, mode: TurnSummaryMode) async throws -> String
+    /// when the digest didn't fit. A digest of a turn that isn't finished
+    /// (`ChatTurnDigest`) needs instructions that keep to what it lists as
+    /// done.
+    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String
 }
 
 /// Apple's on-device model.
@@ -82,6 +84,17 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
         Be specific: name files, commands and bugs. No preamble, no headings, nothing but the bullets.
         """
 
+    static let liveBulletsInstructions = """
+        You summarize the work so far of one turn by an AI coding agent that is still running, from a log of it. \
+        The "Goal" line is what the agent was asked to do. It is not done yet, so never describe it as done. \
+        Reply with one to four bullets, one per line, each starting with "- ". \
+        Each bullet is a short phrase in plain past tense describing only steps the log lists as "Done", \
+        such as "- Read the login tests" or "- Ran the unit tests". \
+        Never mention a step the log does not list as done. No preamble, no headings, nothing but the bullets.
+        """
+
+    /// Reads the model's availability, which is observable, so a view that
+    /// calls it updates when Apple Intelligence turns on or off.
     var availability: TurnSummaryAvailability { TurnSummaryAvailability(SystemLanguageModel.default.availability) }
 
     var contextSize: Int { SystemLanguageModel.default.contextSize }
@@ -99,11 +112,12 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
         return false
     }
 
-    func summarize(digest: String, mode: TurnSummaryMode) async throws -> String {
-        let session = LanguageModelSession(
-            model: .default,
-            instructions: mode == .bullets ? Self.bulletsInstructions : Self.oneLineInstructions
-        )
+    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String {
+        let instructions = switch mode {
+        case .bullets: isFinished ? Self.bulletsInstructions : Self.liveBulletsInstructions
+        case .off, .oneLine: Self.oneLineInstructions
+        }
+        let session = LanguageModelSession(model: .default, instructions: instructions)
         let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: mode == .bullets ? 160 : 40)
         do {
             return try await session.respond(to: "Log of the turn:\n" + digest, options: options).content
@@ -125,7 +139,7 @@ nonisolated enum TurnSummaryReply {
         for prefix in ["summary:", "one line:"] where text.lowercased().hasPrefix(prefix) {
             text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
         }
-        text = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”*`.")).trimmingCharacters(in: .whitespaces)
+        text = cleaned(text)
         guard let first = text.first else { return nil }
         return first.uppercased() + text.dropFirst()
     }
@@ -134,11 +148,31 @@ nonisolated enum TurnSummaryReply {
     static func bullets(_ reply: String) -> [String] {
         let bullets = lines(of: reply)
             .filter { !$0.hasSuffix(":") }
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”*`.")).trimmingCharacters(in: .whitespaces) }
+            .map(cleaned)
             .filter { !$0.isEmpty }
             .map { $0.prefix(1).uppercased() + $0.dropFirst() }
         var seen: Set<String> = []
         return Array(bullets.filter { seen.insert($0).inserted }.prefix(maximumBullets))
+    }
+
+    /// Without quotes, backticks or emphasis that wrap the whole line, or a
+    /// final period. Anything inside stays: a backticked command or a file
+    /// name like `.env` is part of the summary.
+    static func cleaned(_ line: String) -> String {
+        var text = withoutFinalPeriod(line.trimmingCharacters(in: .whitespaces))
+        for (open, close) in [("\"", "\""), ("“", "”"), ("`", "`"), ("**", "**"), ("*", "*")]
+        where text.count > open.count + close.count && text.hasPrefix(open) && text.hasSuffix(close) {
+            let inner = text.dropFirst(open.count).dropLast(close.count)
+            guard !inner.contains(open), !inner.contains(close) else { continue }
+            text = String(inner).trimmingCharacters(in: .whitespaces)
+        }
+        return withoutFinalPeriod(text)
+    }
+
+    /// An ellipsis stays.
+    private static func withoutFinalPeriod(_ text: String) -> String {
+        guard text.hasSuffix("."), !text.hasSuffix("..") else { return text }
+        return String(text.dropLast()).trimmingCharacters(in: .whitespaces)
     }
 
     private static func lines(of reply: String) -> [String] {

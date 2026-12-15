@@ -32,11 +32,12 @@ nonisolated enum ChatTurnSummaryJob {
     static func run(
         opener: ChatMessage,
         work: ArraySlice<ChatMessage>,
+        isFinished: Bool = true,
         mode: TurnSummaryMode,
         model: any TurnSummaryModel,
         previousHash: Int?
     ) async -> Outcome {
-        let entries = ChatTurnDigest.entries(opener: opener, work: work)
+        let entries = ChatTurnDigest.entries(opener: opener, work: work, isFinished: isFinished)
         guard !entries.isEmpty else { return .nothingToSummarize }
         let digestHash = ChatTurnDigest.render(entries).hashValue
         if digestHash == previousHash { return .unchanged }
@@ -45,10 +46,10 @@ nonisolated enum ChatTurnSummaryJob {
             let reply: String
             do {
                 let digest = try await ChatTurnDigest.fitted(entries, budget: budget, count: { try await model.tokenCount(for: $0) })
-                reply = try await model.summarize(digest: digest, mode: mode)
+                reply = try await model.summarize(digest: digest, mode: mode, isFinished: isFinished)
             } catch TurnSummaryError.contextSizeExceeded {
                 let digest = try await ChatTurnDigest.fitted(entries, budget: budget / 2, count: { try await model.tokenCount(for: $0) })
-                reply = try await model.summarize(digest: digest, mode: mode)
+                reply = try await model.summarize(digest: digest, mode: mode, isFinished: isFinished)
             }
             guard let display = display(of: reply, mode: mode) else { return .failed("unusable reply") }
             return .summary(digestHash: digestHash, display: display)

@@ -60,6 +60,11 @@ enum ChatListMotion {
             if previousIDs.contains(oldToggle), currentIDs.contains(newToggle) {
                 handoffs[newToggle] = oldToggle
             }
+            let oldSummary = ChatTurnSummaryPiece.id(old)
+            let newSummary = ChatTurnSummaryPiece.id(new)
+            if previousIDs.contains(oldSummary), currentIDs.contains(newSummary) {
+                handoffs[newSummary] = oldSummary
+            }
         }
         return handoffs
     }

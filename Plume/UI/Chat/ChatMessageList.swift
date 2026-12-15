@@ -352,6 +352,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         if !movedTurns.isEmpty {
             builtTurnPolicy?.moveOverrides(movedTurns)
             tabID.map(ChatActivityPacing.forTab)?.moveTurn(movedTurns)
+            self.turnSummaries?.moveTurns(movedTurns)
         }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
@@ -418,6 +419,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         if !heldTurnTargets.isEmpty { rebuilt = split(status == .waitingOnSubagents ? status : .working) }
         // Only now is `turns` the plan whose pieces the list draws.
         pacing?.commit()
+        turnSummaries?.commit()
         liveTurnStartedAt = turns.liveTurnStartedAt
         builtHiddenBlocks = turns.hiddenBlocks
         pieces = rebuilt

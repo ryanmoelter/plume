@@ -40,12 +40,18 @@ final class ChatTurnSummaries {
 
     @ObservationIgnored private(set) var summaries: [String: Summary] = [:]
     @ObservationIgnored private var candidates: [String: Candidate] = [:]
+    /// What the last `annotate` asked for, kept only once `commit` says its
+    /// plan is the one the list draws.
+    @ObservationIgnored private var proposal: (mode: TurnSummaryMode, candidates: [String: Candidate])?
     @ObservationIgnored private var attempts: [String: Attempt] = [:]
     /// Stamps that summarized to nothing or failed, so they aren't retried.
     @ObservationIgnored private var settled: [String: Attempt] = [:]
     @ObservationIgnored private var mode: TurnSummaryMode = .off
     @ObservationIgnored private var visiblePieceIDs: Set<String> = []
     @ObservationIgnored private var queue: [String] = []
+    /// Keys `moveTurns` renamed while a summary was in flight, so it lands
+    /// on the turn's new key.
+    @ObservationIgnored private var renames: [String: String] = [:]
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var retryAt: Date?
 
@@ -95,12 +101,14 @@ final class ChatTurnSummaries {
 
     var availability: TurnSummaryAvailability { model.availability }
 
-    /// Puts each turn's summary on its toggle, and asks for any the turns on
-    /// screen still need. Called from the list's rebuild, never a body.
+    /// Puts each turn's summary on its toggle, and proposes asking for any
+    /// the turns on screen still need. Nothing is asked until `commit`, so a
+    /// plan the list annotates and then throws away, as it does while a
+    /// reply reveals after its turn, never queues work or stamps a turn.
+    /// Called from the list's rebuild, never a body.
     func annotate(_ plan: inout ChatTurnCollapse.Plan, messages: [ChatMessage], mode: TurnSummaryMode) {
-        self.mode = mode
         guard mode != .off, model.availability == .available else {
-            candidates = [:]
+            proposal = (mode, [:])
             return
         }
         let ranges = Self.workRanges(of: messages, in: plan)
@@ -116,13 +124,42 @@ final class ChatTurnSummaries {
                     stamp: stamp,
                     pieceIDs: [ChatTurnCollapse.toggleID(toggle.turnKey), ChatTurnSummaryPiece.id(toggle.turnKey)]
                 )
-                toggles[id]?.summary = shown(for: toggle.turnKey, isFinished: stamp.isFinished)
+                toggles[id]?.summary = shown(for: toggle.turnKey, mode: mode, isFinished: stamp.isFinished)
             }
         }
         visit(&plan.earlier.toggles)
         visit(&plan.newest.toggles)
-        candidates = next
+        proposal = (mode, next)
+    }
+
+    /// Asks for what the last `annotate` proposed, once the list knows which
+    /// plan it draws.
+    func commit() {
+        guard let proposal else { return }
+        self.proposal = nil
+        mode = proposal.mode
+        candidates = proposal.candidates
         refresh()
+    }
+
+    /// Moves each turn a sent row opened to its transcript copy's key, so its
+    /// summary, and the work under way for it, follow the swap.
+    func moveTurns(_ moves: [String: String]) {
+        guard !moves.isEmpty else { return }
+        func moved<Value>(_ values: [String: Value]) -> [String: Value] {
+            var result = values
+            for (old, new) in moves {
+                if let value = result.removeValue(forKey: old) { result[new] = value }
+            }
+            return result
+        }
+        summaries = moved(summaries)
+        candidates = moved(candidates)
+        attempts = moved(attempts)
+        settled = moved(settled)
+        queue = queue.map { moves[$0] ?? $0 }
+        if worker != nil { renames.merge(moves) { $1 } }
+        if let proposal { self.proposal = (proposal.mode, moved(proposal.candidates)) }
     }
 
     /// The piece ids on screen, which decide which turns are asked about.
@@ -131,7 +168,7 @@ final class ChatTurnSummaries {
         refresh()
     }
 
-    private func shown(for key: String, isFinished: Bool) -> TurnSummaryDisplay? {
+    private func shown(for key: String, mode: TurnSummaryMode, isFinished: Bool) -> TurnSummaryDisplay? {
         guard let summary = summaries[key], summary.mode == mode else { return nil }
         switch summary.display {
         case .oneLine: return isFinished ? summary.display : nil
@@ -175,6 +212,7 @@ final class ChatTurnSummaries {
         worker = Task { [weak self] in
             await self?.drain()
             self?.worker = nil
+            self?.renames = [:]
             self?.refresh()
         }
     }
@@ -186,7 +224,7 @@ final class ChatTurnSummaries {
 
     private func drain() async {
         while !queue.isEmpty, !Task.isCancelled {
-            let key = queue.removeFirst()
+            var key = queue.removeFirst()
             guard let candidate = candidates[key] else { continue }
             let mode = self.mode
             guard mode != .off else { continue }
@@ -196,10 +234,12 @@ final class ChatTurnSummaries {
             let outcome = await ChatTurnSummaryJob.run(
                 opener: candidate.opener,
                 work: candidate.work,
+                isFinished: candidate.stamp.isFinished,
                 mode: mode,
                 model: model,
                 previousHash: previous
             )
+            while let renamed = renames[key] { key = renamed }
             switch outcome {
             case .unchanged:
                 summaries[key]?.stamp = candidate.stamp

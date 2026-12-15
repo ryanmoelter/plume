@@ -2,11 +2,20 @@ import Foundation
 
 /// A turn reduced to the text a summarizer reads: what opened it, each tool
 /// call's label, the prose between calls, and the start of the final reply.
+///
+/// A live turn's digest names the request as its goal, lists only the calls
+/// that have answered, and has no final reply. Given the request as if it
+/// were work, or a call still running, the model lists steps the agent has
+/// yet to take as done.
 nonisolated enum ChatTurnDigest {
     struct Entry: Equatable, Sendable {
         enum Kind: Equatable, Sendable {
             case request
+            /// A live turn's request, which it is still working on.
+            case goal
             case tool
+            /// A live turn's call that has answered.
+            case done
             case note
             case input
             case reply
@@ -18,7 +27,9 @@ nonisolated enum ChatTurnDigest {
         var line: String {
             switch kind {
             case .request: "Request: \(text)"
+            case .goal: "Goal, not done yet: \(text)"
             case .tool: "Step: \(text)"
+            case .done: "Done: \(text)"
             case .note: "Said: \(text)"
             case .input: "Input: \(text)"
             case .reply: "Final reply: \(text)"
@@ -32,13 +43,18 @@ nonisolated enum ChatTurnDigest {
     static let omittedLine = "(earlier steps omitted)"
 
     /// Nil-free and in order. Empty when the turn did nothing a summary
-    /// could name, such as a Codex turn with no items yet.
-    static func entries(opener: ChatMessage, work: some BidirectionalCollection<ChatMessage>) -> [Entry] {
+    /// could name, such as a Codex turn with no items yet, or a live turn
+    /// with no call answered.
+    static func entries(
+        opener: ChatMessage,
+        work: some BidirectionalCollection<ChatMessage>,
+        isFinished: Bool = true
+    ) -> [Entry] {
         var result: [Entry] = []
         if let request = prose(of: opener) {
-            result.append(Entry(kind: .request, text: trimmed(request, to: requestLimit)))
+            result.append(Entry(kind: isFinished ? .request : .goal, text: trimmed(request, to: requestLimit)))
         }
-        let replyID = work.last(where: { $0.role == .assistant })?.id
+        let replyID = isFinished ? work.last(where: { $0.role == .assistant })?.id : nil
         var workEntries = 0
         for message in work {
             switch message.role {
@@ -54,7 +70,13 @@ nonisolated enum ChatTurnDigest {
                 for (index, block) in message.blocks.enumerated() {
                     switch block {
                     case .toolCall(let call):
-                        result.append(Entry(kind: .tool, text: label(of: call)))
+                        if isFinished {
+                            result.append(Entry(kind: .tool, text: label(of: call)))
+                        } else if call.result != nil || !call.resultImages.isEmpty {
+                            result.append(Entry(kind: .done, text: label(of: call)))
+                        } else {
+                            continue
+                        }
                         workEntries += 1
                     case .markdown(let text):
                         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -63,7 +85,7 @@ nonisolated enum ChatTurnDigest {
                             reply.append(text)
                         } else {
                             result.append(Entry(kind: .note, text: trimmed(text, to: noteLimit)))
-                            workEntries += 1
+                            if isFinished { workEntries += 1 }
                         }
                     case .thinking, .injected, .notice, .image:
                         continue
@@ -100,7 +122,7 @@ nonisolated enum ChatTurnDigest {
         func text() -> String {
             guard omitted else { return render(kept) }
             var lines = kept.map(\.line)
-            lines.insert(omittedLine, at: kept.first?.kind == .request ? 1 : 0)
+            lines.insert(omittedLine, at: kept.first.map { !isWork($0) } == true ? 1 : 0)
             return lines.joined(separator: "\n")
         }
         // A cheap first cut, so the exact count runs a few times at most.
@@ -128,7 +150,7 @@ nonisolated enum ChatTurnDigest {
     }
 
     private static func isWork(_ entry: Entry) -> Bool {
-        entry.kind != .request && entry.kind != .reply
+        entry.kind != .request && entry.kind != .goal && entry.kind != .reply
     }
 
     private static func dropOldestWork(from entries: inout [Entry]) -> Bool {
