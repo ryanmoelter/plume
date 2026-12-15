@@ -250,7 +250,7 @@ struct ChatTurnSummaryTests {
     @Test func theInstructionsQuoteNoExample() {
         for instructions in [
             OnDeviceTurnSummaryModel.oneLineInstructions,
-            OnDeviceTurnSummaryModel.bulletsInstructions,
+            OnDeviceTurnSummaryModel.bulletsInstructions(limit: 4),
             OnDeviceTurnSummaryModel.liveBulletsInstructions
         ] {
             #expect(!instructions.contains("such as"))
@@ -259,6 +259,71 @@ struct ChatTurnSummaryTests {
                 .filter { $0.offset.isMultiple(of: 2) == false }.map(\.element)
             #expect(quoted.allSatisfy { !$0.contains(/[A-Za-z] [A-Za-z]/) }, "\(quoted)")
         }
+    }
+
+    @Test func repeatedCallsShareAStep() {
+        let messages = [
+            message("u1", .user, [.markdown("Fix it")]),
+            message("a1", .assistant, [call("t1", "Edit"), call("t2", "Edit"), call("t3", "Edit"), call("t4")]),
+            message("a2", .assistant, [.markdown("Fixed.")], stop: "end_turn")
+        ]
+        #expect(ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])) == """
+            Request: Fix it
+            Step: Edit: a.swift (3 times)
+            Step: Read: a.swift
+            Final reply: Fixed.
+            """)
+    }
+
+    @Test func labelsDropTheWorktreeAndMCPPrefix() {
+        let bash = ToolCall(
+            id: "t1", name: "Bash",
+            summary: ToolCallSummary(name: "Bash", detail: "cd \"/Users/me/My Repo\" && git status"),
+            input: .json("{}")
+        )
+        let mcp = ToolCall(
+            id: "t2", name: "mcp__plume-linear__save_issue",
+            summary: ToolCallSummary(name: "mcp__plume-linear__save_issue"),
+            input: .json(#"{"id": "PLUME-1", "title": "Add a surface"}"#),
+            didFail: true
+        )
+        #expect(ChatTurnDigest.label(of: bash) == "Bash: git status")
+        #expect(ChatTurnDigest.label(of: mcp) == "plume-linear save issue: Add a surface")
+        let messages = [message("u1", .user, [.markdown("Go")]), message("a1", .assistant, [.toolCall(mcp)])]
+        #expect(ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).contains("Add a surface (failed)"))
+    }
+
+    /// An interrupted turn writes no closing prose, and without saying so
+    /// the model reports its last step as done.
+    @Test func aTurnThatStoppedSaysSo() {
+        let messages = [message("u1", .user, [.markdown("Release")]), message("a1", .assistant, [call("t1")])]
+        let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).split(separator: "\n")
+        #expect(lines.last == "Final reply: none, the turn stopped first")
+    }
+
+    @Test func injectedInputReadsAsWhatItIs() {
+        let notification = "<task-notification><task-id>a1</task-id><summary>Agent \"Explore\" finished</summary></task-notification>"
+        let messages = [
+            message("u1", .user, [.injected(.taskNotification, text: notification)]),
+            message("a1", .assistant, [call("t1", "Skill", detail: "roadmap")]),
+            message("i1", .user, [.injected(.skill(name: "roadmap"), text: "Base directory for this skill: /x")]),
+            message("a2", .assistant, [call("t2"), .markdown("Done.")], stop: "end_turn")
+        ]
+        #expect(ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])) == """
+            Request: Background task finished: Agent "Explore" finished
+            Step: Skill: roadmap
+            Step: Read: a.swift
+            Final reply: Done.
+            """)
+    }
+
+    /// A few steps get a bullet each; past that, a turn gets fewer bullets
+    /// than steps, and never more than six.
+    @Test func theBulletLimitShrinksWithTheTurn() {
+        func limit(_ steps: Int) -> Int {
+            OnDeviceTurnSummaryModel.bulletLimit(forDigest: (0..<steps).map { "Step: s\($0)" }.joined(separator: "\n"))
+        }
+        #expect([0, 1, 3, 4, 8, 16, 24, 32, 100].map(limit) == [1, 1, 3, 2, 3, 4, 5, 6, 6])
     }
 
     // MARK: - Replies
@@ -280,8 +345,13 @@ struct ChatTurnSummaryTests {
     }
 
     @Test func bulletsLoseTheirMarkersAndRepeats() {
-        let reply = "Here is what happened:\n- read the tests\n* Read the tests\n2. fixed the race.\n• Ran tests\n- a\n- b\n- c"
-        #expect(TurnSummaryReply.bullets(reply) == ["Read the tests", "Fixed the race", "Ran tests", "A", "B"])
+        let reply = "Here is what happened:\n- read the tests\n* Read the tests\n2. fixed the race.\n• Ran tests\n- - a\n- b\n- c\n- d"
+        #expect(TurnSummaryReply.bullets(reply) == ["Read the tests", "Fixed the race", "Ran tests", "A", "B", "C"])
+    }
+
+    @Test func boldAndQuestionsAreNoSummary() {
+        #expect(TurnSummaryReply.bullets("- **Checked** the footer") == ["Checked the footer"])
+        #expect(TurnSummaryReply.oneLine("Did the agent fix the footer?") == nil)
     }
 
     @Test func bulletsDropASummaryLine() {

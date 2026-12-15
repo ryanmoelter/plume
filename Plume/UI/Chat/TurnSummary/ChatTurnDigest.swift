@@ -17,26 +17,32 @@ nonisolated enum ChatTurnDigest {
             case note
             case input
             case reply
+            /// A finished turn that wrote no closing prose, as one the user
+            /// interrupted does.
+            case noReply
         }
 
         var kind: Kind
         var text: String
+        /// How many calls in a row had this label.
+        var repeats = 1
 
         var line: String {
             switch kind {
             case .request: "Request: \(text)"
-            case .tool: "Step: \(text)"
+            case .tool: "Step: \(text)" + (repeats > 1 ? " (\(repeats) times)" : "")
             case .done: "Done: \(text)"
             case .note: "Said: \(text)"
             case .input: "Input: \(text)"
             case .reply: "Final reply: \(text)"
+            case .noReply: "Final reply: none, the turn stopped first"
             }
         }
     }
 
     static let requestLimit = 400
     static let noteLimit = 200
-    static let replyLimit = 300
+    static let replyLimit = 600
     static let omittedLine = "(earlier steps omitted)"
 
     /// Nil-free and in order. Empty when the turn did nothing a summary
@@ -68,7 +74,12 @@ nonisolated enum ChatTurnDigest {
                     switch block {
                     case .toolCall(let call):
                         if isFinished {
-                            result.append(Entry(kind: .tool, text: label(of: call)))
+                            let text = label(of: call) + (call.didFail ? " (failed)" : "")
+                            if let last = result.last, last.kind == .tool, last.text == text {
+                                result[result.count - 1].repeats += 1
+                            } else {
+                                result.append(Entry(kind: .tool, text: text))
+                            }
                         } else if call.result != nil || !call.resultImages.isEmpty {
                             result.append(Entry(kind: .done, text: label(of: call)))
                         } else {
@@ -93,13 +104,41 @@ nonisolated enum ChatTurnDigest {
                 }
             }
         }
-        return workEntries == 0 ? [] : result
+        guard workEntries > 0 else { return [] }
+        if isFinished, !result.contains(where: { $0.kind == .reply }) {
+            result.append(Entry(kind: .noReply, text: ""))
+        }
+        return result
     }
 
-    /// The label the live turn's row gives the call.
+    /// The call's own description, else its name and detail. A command's
+    /// leading `cd <worktree> &&` and an MCP tool's `mcp__server__` prefix
+    /// carry no meaning a summary could use, and cost the small model words.
     static func label(of call: ToolCall) -> String {
         let summary = call.summary
-        return summary.description ?? summary.shortDetail.map { "\(summary.name): \($0)" } ?? summary.name
+        if let description = summary.description { return description }
+        let name = toolName(summary.name)
+        guard let detail = detail(of: call) else { return name }
+        return "\(name): \(trimmed(detail, to: ToolCallSummary.maxDetailLength))"
+    }
+
+    private static func toolName(_ name: String) -> String {
+        let parts = name.split(separator: "__", omittingEmptySubsequences: true)
+        guard name.hasPrefix("mcp__"), parts.count == 3 else { return name }
+        return "\(parts[1]) \(parts[2].replacing("_", with: " "))"
+    }
+
+    private static func detail(of call: ToolCall) -> String? {
+        if call.summary.name.hasPrefix("mcp__"), case .json(let json) = call.input,
+           let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] {
+            return ["title", "query", "id"].lazy.compactMap { object[$0] as? String }.first
+        }
+        guard var detail = call.summary.detail else { return nil }
+        if call.summary.name == "Bash", let range = detail.firstRange(of: /^cd\s+("[^"]*"|\S+)\s*&&\s*/) {
+            detail.removeSubrange(range)
+        }
+        if detail.hasPrefix("?: ") { detail.removeFirst(3) }
+        return detail.isEmpty ? nil : detail
     }
 
     static func render(_ entries: [Entry]) -> String {
@@ -147,7 +186,7 @@ nonisolated enum ChatTurnDigest {
     }
 
     private static func isWork(_ entry: Entry) -> Bool {
-        entry.kind != .request && entry.kind != .reply
+        entry.kind != .request && entry.kind != .reply && entry.kind != .noReply
     }
 
     private static func dropOldestWork(from entries: inout [Entry]) -> Bool {
@@ -166,12 +205,34 @@ nonisolated enum ChatTurnDigest {
         let parts = message.blocks.compactMap { block -> String? in
             switch block {
             case .markdown(let text): text
-            case .injected(let kind, let text): kind.slashCommandLine?.line ?? kind.bodyText(text)
+            case .injected(let kind, let text): prose(of: kind, text)
             default: nil
             }
         }
         let text = parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
+    }
+
+    /// What a summary can use of an injected line. A skill's body, a
+    /// command's output and the harness's notes are not the user's input,
+    /// and a task notification is XML whose only readable part is its
+    /// summary.
+    private static func prose(of kind: InjectedContent, _ raw: String) -> String? {
+        switch kind {
+        case .userMessage, .pastedContent, .interrupted:
+            return kind.bodyText(raw)
+        case .slashCommand:
+            return kind.slashCommandLine?.line
+        case .agentMessage:
+            return [kind.markerLabel, kind.bodyText(raw)].compactMap(\.self).joined(separator: ": ")
+        case .taskNotification:
+            let summary = raw.firstMatch(of: /<summary>([^<]*)<\/summary>/).map { ": \($0.1)" } ?? ""
+            return (kind.markerLabel ?? "") + summary
+        case .shellCommand, .sideSessionEvent:
+            return kind.markerLabel
+        case .skill, .commandOutput, .commandCaveat, .shellOutput, .systemNote, .compactSummary:
+            return nil
+        }
     }
 
     /// Where the closing run of prose begins, after the last tool call.

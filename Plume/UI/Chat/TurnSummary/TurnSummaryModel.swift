@@ -70,23 +70,38 @@ nonisolated protocol TurnSummaryModel: Sendable {
 /// Apple's on-device model.
 nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
     /// No instruction gives an example summary: the model copies an
-    /// example's nouns into turns that never touched them.
+    /// example's nouns into turns that never touched them. Both describe
+    /// the work rather than what it turned up, since a reader skimming
+    /// collapsed turns wants what each set out to do and whether it did.
     static let oneLineInstructions = """
         You summarize one turn of work by an AI coding agent, from a log of it. \
-        Reply with a single short sentence of at most twelve words saying what the whole turn accomplished, \
-        covering all of its steps, not only the first. Use plain past tense. \
+        Reply with one short sentence of at most twelve words that starts with a past-tense verb for what the agent did, \
+        the way a commit message would, never with Summarized. \
+        Say what the user asked for and whether the agent did it, the way a colleague would describe the work in passing. \
+        Never report what the work turned up: no counts, numbers, IDs, versions or other figures. \
+        Never describe the log or the summary itself, and never ask a question. \
         Use only what the log says: never add a file, feature or task it doesn't name. \
+        If the final reply is none, the turn stopped early: say what it was doing, never that it finished. \
         Never quote a command or code. No preamble, no quotes, no final period.
         """
 
-    static let bulletsInstructions = """
+    static func bulletsInstructions(limit: Int) -> String {
+        """
         You summarize one turn of work by an AI coding agent, from a log of it. \
-        Reply with two to five bullets, one per line, each starting with "- ". \
-        Each bullet is a short phrase in plain past tense for a step the log lists, or for the outcome its final reply gives. \
+        Reply with at most \(limit) bullets, one per line, each starting with "- ". \
+        Each bullet is one outcome of the turn: a change the agent made, a check it ran or a question it answered. \
+        An outcome usually took many steps, so most turns have only two or three. \
+        Write each as a short phrase that starts with a past-tense verb for what the agent did. \
+        Take the outcomes mostly from the agent's notes and final reply, and use the steps to fill gaps. \
+        Never write one bullet per step, and never repeat an outcome. \
+        Never report what the work turned up: no counts, numbers, IDs or other figures. \
+        Never describe the log or the summary itself. \
         Use only what the log says: never add a file, feature or task it doesn't name. \
-        Never describe waiting, tools or how the agent works, only what got done. \
+        If the final reply is none, the turn stopped early: never claim its last step finished. \
+        Never describe waiting, tools or how the agent works. \
         Never quote a command or code. No preamble, no headings, no summary line, nothing but the bullets.
         """
+    }
 
     static let liveBulletsInstructions = """
         You summarize the work so far of one turn by an AI coding agent that is still running, from a log of it. \
@@ -96,6 +111,14 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
         Never describe waiting, tools, upcoming steps or how the agent works. \
         Never quote a command or code. No preamble, no headings, no "Summary:" line, nothing but the bullets.
         """
+
+    /// The most bullets a finished turn gets. A turn of a few steps gets one
+    /// a step; a longer one gets few enough that the model has to merge
+    /// steps that served one goal, and never more than six.
+    static func bulletLimit(forDigest digest: String) -> Int {
+        let steps = digest.split(separator: "\n").count { $0.hasPrefix("Step: ") }
+        return steps <= 3 ? max(steps, 1) : min(TurnSummaryReply.maximumBullets, 2 + steps / 8)
+    }
 
     /// Reads the model's availability, which is observable, so a view that
     /// calls it updates when Apple Intelligence turns on or off.
@@ -118,7 +141,7 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
 
     func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String {
         let instructions = switch mode {
-        case .bullets: isFinished ? Self.bulletsInstructions : Self.liveBulletsInstructions
+        case .bullets: isFinished ? Self.bulletsInstructions(limit: Self.bulletLimit(forDigest: digest)) : Self.liveBulletsInstructions
         case .off, .oneLine: Self.oneLineInstructions
         }
         let session = LanguageModelSession(model: .default, instructions: instructions)
@@ -133,10 +156,11 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
 
 /// Reduces a model's reply to what a row can show.
 nonisolated enum TurnSummaryReply {
-    static let maximumBullets = 5
+    static let maximumBullets = 6
 
     /// The first non-empty line, without a lead-in, wrapping quotes, a list
-    /// marker or a final period.
+    /// marker or a final period. A question, which the model sometimes asks
+    /// back instead of summarizing, is no summary.
     static func oneLine(_ reply: String) -> String? {
         guard let line = lines(of: reply).first else { return nil }
         var text = line
@@ -144,7 +168,7 @@ nonisolated enum TurnSummaryReply {
             text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
         }
         text = cleaned(text)
-        guard let first = text.first else { return nil }
+        guard let first = text.first, !text.hasSuffix("?") else { return nil }
         return first.uppercased() + text.dropFirst()
     }
 
@@ -201,12 +225,13 @@ nonisolated enum TurnSummaryReply {
         line.lowercased().contains(/\b(awaiting|waiting|wait for|next call|next step|tool call)\b|\busing\b.*\btools?\b/)
     }
 
-    /// Without backticks, which the row draws as plain text, and without
-    /// quotes or emphasis that wrap the whole line, or a final period.
-    /// Anything inside stays: a file name like `.env` is part of the summary.
+    /// Without backticks or bold markers, which the row draws as plain
+    /// text, and without quotes or emphasis that wrap the whole line, or a
+    /// final period. Anything else inside stays: a file name like `.env` is
+    /// part of the summary.
     static func cleaned(_ line: String) -> String {
-        var text = withoutFinalPeriod(line.replacing("`", with: "").trimmingCharacters(in: .whitespaces))
-        for (open, close) in [("\"", "\""), ("“", "”"), ("**", "**"), ("*", "*")]
+        var text = withoutFinalPeriod(line.replacing("`", with: "").replacing("**", with: "").trimmingCharacters(in: .whitespaces))
+        for (open, close) in [("\"", "\""), ("“", "”"), ("*", "*")]
         where text.count > open.count + close.count && text.hasPrefix(open) && text.hasSuffix(close) {
             let inner = text.dropFirst(open.count).dropLast(close.count)
             guard !inner.contains(open), !inner.contains(close) else { continue }
@@ -224,7 +249,7 @@ nonisolated enum TurnSummaryReply {
     private static func lines(of reply: String) -> [String] {
         reply.split(whereSeparator: \.isNewline).compactMap { raw in
             var line = raw.trimmingCharacters(in: .whitespaces)
-            if let marker = line.firstMatch(of: /^(?:[-*•]|\d+[.)])\s+/) {
+            if let marker = line.firstMatch(of: /^(?:(?:[-*•]|\d+[.)])\s+)+/) {
                 line = String(line[marker.range.upperBound...])
             }
             line = line.trimmingCharacters(in: .whitespaces)
