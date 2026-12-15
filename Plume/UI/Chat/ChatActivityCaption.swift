@@ -6,6 +6,7 @@ import SwiftUI
 ///
 /// The text stays one `FadeWipeText` whatever the caption shows, so a turn
 /// finishing wipes its activity to "Worked for …" rather than swapping rows.
+/// The trailing text wipes with the caption, since the two change together.
 /// The clock stays outside the wipe, so its ticks never start one, and the
 /// wipe's width follows the text, so the clock rides right after it.
 struct ChatActivityCaption: View, ThemedView {
@@ -77,15 +78,8 @@ struct ChatActivityCaption: View, ThemedView {
             // cost a measurable share of the main thread.
             TimelineView(ChatActivitySchedule(clockStart: clockStart, verbSeed: caption == .verb ? verbSeed : nil)) { context in
                 HStack(spacing: 0) {
-                    FadeWipeText(text(at: context.date), key: wipeKey, width: .follows) { text in
-                        Text(text).lineLimit(1)
-                    }
-                    if let trailing {
-                        Text(trailing)
-                            .fixedSize()
-                            .emphasis(.subtle)
-                            .padding(.leading, 4)
-                            .transition(.opacity)
+                    FadeWipeText(Line(text: text(at: context.date), trailing: trailing), key: wipeKey, width: .follows) { line in
+                        Self.line(line)
                     }
                     CaptionPresenceSlot(presence: clockPresence) {
                         if let start = clockStart ?? shownClockStart {
@@ -97,7 +91,6 @@ struct ChatActivityCaption: View, ThemedView {
                     .clipped()
                 }
                 .emphasis(.secondary)
-                .animation(.easeOut(duration: 0.3), value: trailing)
             }
         }
         .font(typography.caption.font)
@@ -105,7 +98,7 @@ struct ChatActivityCaption: View, ThemedView {
         // A turn finishing drops the glyph and the clock as its text wipes.
         .onChange(of: glyph) { _, new in
             if new != .none { shownGlyph = new }
-            withAnimation(FadeWipeText<String, Text>.wipe) {
+            withAnimation(FadeWipeText<Line, Text>.wipe) {
                 glyphPresence = new == .none ? 0 : 1
             } completion: {
                 if glyphPresence == 0 { shownGlyph = .none }
@@ -113,7 +106,7 @@ struct ChatActivityCaption: View, ThemedView {
         }
         .onChange(of: clockStart) { _, new in
             if let new { shownClockStart = new }
-            withAnimation(FadeWipeText<String, Text>.wipe) {
+            withAnimation(FadeWipeText<Line, Text>.wipe) {
                 clockPresence = new == nil ? 0 : 1
             } completion: {
                 if clockPresence == 0 { shownClockStart = nil }
@@ -131,6 +124,22 @@ struct ChatActivityCaption: View, ThemedView {
         case .subagents:
             Image(systemName: StatusSymbol.subagents.filled)
                 .foregroundStyle(colors.activity)
+        }
+    }
+
+    private struct Line: Equatable {
+        var text: String
+        var trailing: String?
+    }
+
+    private static func line(_ line: Line) -> some View {
+        HStack(spacing: 4) {
+            Text(line.text).lineLimit(1)
+            if let trailing = line.trailing {
+                Text(trailing)
+                    .fixedSize()
+                    .emphasis(.subtle)
+            }
         }
     }
 
