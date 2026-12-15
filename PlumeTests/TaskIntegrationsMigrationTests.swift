@@ -64,9 +64,12 @@ struct TaskIntegrationsMigrationTests {
             unlinked: ["PLUME-4"]
         ))
         #expect(moved.pullRequests?.pinned == pins)
-        for suffix in ["000000000001", "000000000002", "000000000004"] {
+        for suffix in ["000000000001", "000000000002"] {
             #expect(try tab(suffix, of: a).integrationsData == nil)
         }
+        let second = TaskIntegrations.decode(try tab("000000000004", of: a).integrationsData)
+        #expect(second.linear == LinearTaskLinks(unlinked: ["PLUME-4"]))
+        #expect(second.pullRequests == nil)
 
         let b = try #require(tasks[taskB])
         #expect(b.isArchived)

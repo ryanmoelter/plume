@@ -94,6 +94,33 @@ struct TaskStoreLinearLinkTests {
         #expect(!TaskStore.linkLinearIssue("PLUME-6", to: task))
     }
 
+    @Test func aTaskLevelUnlinkWithNoWorkingTabRecordsOnThePrimaryTab() throws {
+        let (task, context) = try makeTask()
+        let primary = try #require(task.tabs.first)
+        let other = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
+
+        TaskStore.unlinkLinearIssue("plume-9", from: task)
+
+        #expect(TaskStore.linearLinks(for: primary).unlinked == ["PLUME-9"])
+        #expect(other.integrationsData == nil)
+    }
+
+    @Test func anOrphanedChildIsTheTopLevelAgentTab() throws {
+        let (task, context) = try makeTask()
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        #expect(TaskStore.topLevelAgentTabs(of: task).map(\.id) == [parent.id])
+        #expect(TaskStore.primaryAgentTab(of: task)?.id == parent.id)
+
+        child.parentTabID = UUID()
+        TaskStore.closeTab(parent, in: context)
+
+        #expect(TaskStore.topLevelAgentTabs(of: task).map(\.id) == [child.id])
+        #expect(TaskStore.primaryAgentTab(of: task)?.id == child.id)
+        #expect(TaskStore.linkLinearIssue("PLUME-8", to: task))
+        #expect(TaskStore.linearLinks(for: child).manual == [LinearIssueRef(identifier: "PLUME-8")])
+    }
+
     @Test func aTaskLevelUnlinkTouchesOnlyTabsWhereTheIssueIsWorking() throws {
         let (task, context) = try makeTask()
         let parent = try #require(task.tabs.first)

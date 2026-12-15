@@ -355,8 +355,8 @@ struct SidebarView: View {
         if AppSettings.shared.showsLinearIssues {
             let primary = TaskStore.primaryAgentTab(of: task)
             Button("Pin Linear Issue…") { linkingLinearTab = primary }
-                .disabled(!LinearStore.shared.isConfigured || primary == nil)
                 .plumeID(AccessibilityID.taskLinkLinearIssueMenuItem, label: TitleStore.shared.displayTitle(for: task))
+                .disabled(!LinearStore.shared.isConfigured || primary == nil)
             let agentTabs = task.orderedLiveTabs.filter { $0.kind == .agent }
             let working = LinearStore.union(agentTabs.map { LinearStore.shared.links(for: $0, in: task) })
                 .filter { $0.role == .working }

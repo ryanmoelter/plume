@@ -4,7 +4,8 @@ import SwiftUI
 struct PinnedPullRequestLine: View {
     let reference: PullRequestReference
     let detail: LinkedPullRequestStore.Detail?
-    /// The agent header the line sits under, as `LinearIssueLine.owner`.
+    /// The agent header the line sits under, which tells a driver apart the
+    /// same pull request under two agents.
     var owner: String? = nil
 
     var body: some View {

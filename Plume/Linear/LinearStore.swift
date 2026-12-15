@@ -94,8 +94,7 @@ final class LinearStore: LinearActivitySink {
     private(set) var teamKeys: Set<String> = []
 
     /// Persists agent-started issues on the tab, returning false when no
-    /// task owns it yet. Setting it reports anything already
-    /// seen.
+    /// task owns it yet. Setting it reports anything already seen.
     @ObservationIgnored var onAgentStarted: ((UUID, Set<String>) -> Bool)? {
         didSet { reportStartedForEveryTab() }
     }
@@ -219,7 +218,7 @@ final class LinearStore: LinearActivitySink {
     }
 
     func links(for task: WorkTask, branches: (TaskTab) -> [String]) -> [LinkedLinearIssue] {
-        let tabs = task.orderedLiveTabs.filter { $0.kind == .agent && !$0.isChildSession }
+        let tabs = TaskStore.topLevelAgentTabs(of: task)
         return Self.union(tabs.map { links(for: $0, branches: branches($0)) })
     }
 

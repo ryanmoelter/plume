@@ -917,10 +917,21 @@ enum TaskStore {
 
     // MARK: - Linear links
 
-    /// The tab a task-level link or pin lands on: its first agent tab that no
-    /// session started.
+    /// The agent tabs whose parent is not an agent tab of the task: a child
+    /// whose parent closed or moved to another task counts, as it does at
+    /// depth 0 in the sidebar.
+    static func topLevelAgentTabs(of task: WorkTask) -> [TaskTab] {
+        let agents = task.orderedLiveTabs.filter { $0.kind == .agent }
+        let ids = Set(agents.map(\.id))
+        return agents.filter { tab in
+            guard let parent = tab.parentTabID, parent != tab.id else { return true }
+            return !ids.contains(parent)
+        }
+    }
+
+    /// The tab a task-level link or pin lands on: the first top-level agent tab.
     static func primaryAgentTab(of task: WorkTask) -> TaskTab? {
-        task.orderedLiveTabs.first { $0.kind == .agent && !$0.isChildSession }
+        topLevelAgentTabs(of: task).first
     }
 
     static func linearLinks(for tab: TaskTab) -> LinearTaskLinks {
@@ -953,12 +964,19 @@ enum TaskStore {
 
     /// Unlinks from each agent tab, child sessions included, where the issue
     /// is working. Unlinking from any other tab would add it there as mentioned.
+    /// With no such tab, the unlink lands on the primary tab, so a later agent
+    /// start does not relink the issue.
     static func unlinkLinearIssue(_ identifier: String, from task: WorkTask) {
         let id = identifier.uppercased()
+        var unlinked = false
         for tab in task.orderedLiveTabs where tab.kind == .agent {
             let working = LinearStore.shared.links(for: tab, in: task).contains { $0.identifier == id && $0.role == .working }
-            if working { unlinkLinearIssue(id, from: tab) }
+            if working {
+                unlinkLinearIssue(id, from: tab)
+                unlinked = true
+            }
         }
+        if !unlinked, let primary = primaryAgentTab(of: task) { unlinkLinearIssue(id, from: primary) }
     }
 
     /// Returns whether a task owns the tab.
