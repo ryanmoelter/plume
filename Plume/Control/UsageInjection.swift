@@ -24,7 +24,7 @@ enum UsageInjection {
                 settings.alwaysShowsCreditAndFableQuota = alwaysShow
             }
         }
-        return InjectUsageResult(store.snapshot, settings: settings, now: store.now)
+        return InjectUsageResult(store.snapshot, rejectedLimit: store.rejectedLimit(at: now), settings: settings, now: store.now)
     }
 
     private static func inject(_ params: InjectUsageParams, store: QuotaStore, poller: ClaudeUsagePoller, now: Date) {
@@ -33,12 +33,12 @@ enum UsageInjection {
             return
         }
         let cents = InjectUsageParams.cents
-        let fable = params.fable.map { utilization in
-            RateLimitInfo.Window(
-                utilization: utilization,
-                resetsAt: params.fableResetsInHours.map { now.addingTimeInterval($0 * 3600) }
-            )
+        let window = { (utilization: Double?, resetsInHours: Double?) in
+            utilization.map { utilization in
+                RateLimitInfo.Window(utilization: utilization, resetsAt: resetsInHours.map { now.addingTimeInterval($0 * 3600) })
+            }
         }
+        let fable = window(params.fable, params.fableResetsInHours)
         let hasCredit = params.creditUsed != nil || params.creditLimit != nil || params.creditBalance != nil
         let credit = hasCredit
             ? UsageCredit(
@@ -50,10 +50,22 @@ enum UsageInjection {
                 resetsAt: params.creditResetsInDays.map { now.addingTimeInterval($0 * 86_400) }
             )
             : nil
+        let limit: QuotaStore.InjectedLimit = switch params.limitHit {
+        case nil: .unchanged
+        case .some(InjectUsageParams.noLimit): .allowed
+        case let rateLimitType?:
+            .rejected(
+                rateLimitType: rateLimitType,
+                resetsAt: params.limitResetsInMinutes.map { now.addingTimeInterval($0 * 60) }
+            )
+        }
         poller.isSuspended = true
         store.inject(
             fable: fable, credit: credit, isUsingOverage: params.isUsingOverage,
-            clearsWindows: params.clearWindows == true, at: now
+            clearsWindows: params.clearWindows == true,
+            fiveHour: window(params.fiveHour, params.fiveHourResetsInHours),
+            sevenDay: window(params.sevenDay, params.sevenDayResetsInHours),
+            limit: limit, at: now
         )
     }
 
@@ -72,14 +84,21 @@ enum UsageInjection {
 }
 
 extension InjectUsageResult {
-    init(_ snapshot: QuotaSnapshot?, settings: AppSettings, now: Date) {
+    init(_ snapshot: QuotaSnapshot?, rejectedLimit: RejectedLimit?, settings: AppSettings, now: Date) {
         let dollars = { (cents: Int?) in cents.map { Double($0) / 100 } }
+        let epochSeconds = { (date: Date?) in date?.timeIntervalSince1970 }
         let extras = SidebarQuotaExtras(snapshot: snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota, now: now)
         var shows: [String] = []
         if extras.showsFable { shows.append("fable") }
         if extras.showsCredit { shows.append("credit") }
         self.init(
             fable: snapshot?.rateLimit.fable?.utilization,
+            fiveHour: snapshot?.rateLimit.fiveHour?.utilization,
+            fiveHourResetsAt: epochSeconds(snapshot?.rateLimit.fiveHour?.resetsAt),
+            sevenDay: snapshot?.rateLimit.sevenDay?.utilization,
+            sevenDayResetsAt: epochSeconds(snapshot?.rateLimit.sevenDay?.resetsAt),
+            limitHit: rejectedLimit.map { $0.rateLimitType ?? "rejected" },
+            limitResetsAt: epochSeconds(rejectedLimit?.resetsAt),
             creditUsed: dollars(snapshot?.credit?.usedCents),
             creditLimit: dollars(snapshot?.credit?.limitCents),
             creditBalance: dollars(snapshot?.credit?.balanceCents),

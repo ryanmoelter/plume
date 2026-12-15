@@ -485,9 +485,11 @@ nonisolated enum TaskQuery {
 }
 
 /// A Fable window and a credit reading for the sidebar's quota row, as if the
-/// `get_usage` had reported them. Amounts are dollars; an omitted reading
-/// is cleared. The readings never reach disk, but `alwaysShow` sets the real,
-/// persisted setting.
+/// `get_usage` had reported them, and 5h and 7d windows and a hit limit as if
+/// the stream had. Amounts are dollars; an omitted Fable or credit reading is
+/// cleared, while an omitted window or limit keeps what is shown. The
+/// readings never reach disk, but `alwaysShow` sets the real, persisted
+/// setting.
 nonisolated struct InjectUsageParams: Decodable, Equatable {
     /// 0–1, like the stream's `utilization`.
     var fable: Double?
@@ -502,19 +504,56 @@ nonisolated struct InjectUsageParams: Decodable, Equatable {
     /// Drops the 5h and 7d windows, as for a row only `get_usage` has
     /// reported to. Injected like the readings, so never persisted.
     var clearWindows: Bool?
+    /// 0–1, like `fable`.
+    var fiveHour: Double?
+    var fiveHourResetsInHours: Double?
+    var sevenDay: Double?
+    var sevenDayResetsInHours: Double?
+    /// `five_hour` or `seven_day` to hit that limit, as a `rejected`
+    /// `rate_limit_event` would; `none` to lift a hit limit.
+    var limitHit: String?
+    /// Fractional, so a countdown can run out in seconds. Without it the
+    /// limit resets with its window.
+    var limitResetsInMinutes: Double?
+
+    static let limitTypes: Set<String> = ["five_hour", "seven_day"]
+    static let noLimit = "none"
 
     /// Without any, an `injectUsage` ends the injection instead.
     var hasReadings: Bool {
         fable != nil || creditUsed != nil || creditLimit != nil || creditBalance != nil
             || isUsingOverage != nil || clearWindows == true
+            || fiveHour != nil || sevenDay != nil || limitHit != nil
     }
 
     func validate() throws {
-        if let fable, !(0...1).contains(fable) {
-            throw ControlError.badParams("fable is a 0–1 utilization")
+        for (name, utilization) in [("fable", fable), ("fiveHour", fiveHour), ("sevenDay", sevenDay)] {
+            if let utilization, !(0...1).contains(utilization) {
+                throw ControlError.badParams("\(name) is a 0–1 utilization")
+            }
         }
         if fableResetsInHours != nil, fable == nil {
             throw ControlError.badParams("fableResetsInHours needs fable")
+        }
+        if fiveHourResetsInHours != nil, fiveHour == nil {
+            throw ControlError.badParams("fiveHourResetsInHours needs fiveHour")
+        }
+        if sevenDayResetsInHours != nil, sevenDay == nil {
+            throw ControlError.badParams("sevenDayResetsInHours needs sevenDay")
+        }
+        if clearWindows == true, fiveHour != nil || sevenDay != nil {
+            throw ControlError.badParams("clearWindows drops the windows fiveHour and sevenDay set")
+        }
+        if let limitHit, limitHit != Self.noLimit, !Self.limitTypes.contains(limitHit) {
+            throw ControlError.badParams("limitHit is five_hour, seven_day or none")
+        }
+        if let limitResetsInMinutes {
+            guard let limitHit, Self.limitTypes.contains(limitHit) else {
+                throw ControlError.badParams("limitResetsInMinutes needs limitHit five_hour or seven_day")
+            }
+            guard limitResetsInMinutes > 0 else {
+                throw ControlError.badParams("limitResetsInMinutes must be positive")
+            }
         }
         if let creditResetsInDays {
             guard creditUsed != nil || creditLimit != nil || creditBalance != nil else {
@@ -1099,10 +1138,19 @@ nonisolated struct HierarchyResult: Codable, Equatable {
 }
 
 /// The quota state an `injectUsage` left behind, read back from the store
-/// rather than the registry. Amounts are dollars. `shows` names what the
-/// sidebar row draws besides its meters: `fable`, `credit`.
+/// rather than the registry. Amounts are dollars and reset times are epoch
+/// seconds, like the stream's `resetsAt`. `shows` names what the sidebar row
+/// draws besides its meters: `fable`, `credit`.
 nonisolated struct InjectUsageResult: Codable, Equatable {
     var fable: Double?
+    var fiveHour: Double?
+    var fiveHourResetsAt: Double?
+    var sevenDay: Double?
+    var sevenDayResetsAt: Double?
+    /// The hit limit's `rateLimitType`, or `rejected` when the stream named
+    /// none. Nil while no limit is hit.
+    var limitHit: String?
+    var limitResetsAt: Double?
     var creditUsed: Double?
     var creditLimit: Double?
     var creditBalance: Double?

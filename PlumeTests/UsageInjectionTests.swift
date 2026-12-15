@@ -23,9 +23,22 @@ struct UsageInjectionTests {
             cleanup = { defaults.removePersistentDomain(forName: suite) }
         }
 
-        func inject(_ params: InjectUsageParams) throws -> InjectUsageResult {
-            try UsageInjection.apply(params, store: store, settings: settings, poller: poller)
+        func inject(_ params: InjectUsageParams, now: Date = Date()) throws -> InjectUsageResult {
+            try UsageInjection.apply(params, store: store, settings: settings, poller: poller, now: now)
         }
+    }
+
+    private let now = Date(timeIntervalSince1970: 1_797_000_000)
+
+    private func streamInfo(fiveHour: Double, status: RateLimitInfo.Status, type: String? = nil) -> RateLimitInfo {
+        RateLimitInfo(
+            fiveHour: .init(utilization: fiveHour, resetsAt: nil),
+            sevenDay: .init(utilization: 0.1, resetsAt: nil),
+            isUsingOverage: false,
+            status: status,
+            rateLimitType: type,
+            resetsAt: status == .rejected ? now.addingTimeInterval(3600) : nil
+        )
     }
 
     @Test func resendingTheSameValuesKeepsThem() throws {
@@ -79,6 +92,84 @@ struct UsageInjectionTests {
         _ = try harness.inject(InjectUsageParams(fable: 0.4))
         _ = try harness.inject(InjectUsageParams())
         #expect(harness.poller.status == .checking)
+    }
+
+    @Test func injectsTheWindowsAndALimitThatResetsInSeconds() throws {
+        let harness = try Harness()
+        defer { harness.cleanup() }
+        let result = try harness.inject(
+            InjectUsageParams(
+                fiveHour: 1, fiveHourResetsInHours: 2, sevenDay: 0.6, limitHit: "five_hour", limitResetsInMinutes: 0.5
+            ),
+            now: now
+        )
+        #expect(result.fiveHour == 1)
+        #expect(result.fiveHourResetsAt == now.timeIntervalSince1970 + 7200)
+        #expect(result.sevenDay == 0.6)
+        #expect(result.sevenDayResetsAt == nil)
+        #expect(result.hasWindows)
+        #expect(result.limitHit == "five_hour")
+        #expect(result.limitResetsAt == now.timeIntervalSince1970 + 30)
+        #expect(harness.poller.isSuspended)
+        #expect(harness.store.rejectedLimit(at: now.addingTimeInterval(29)) != nil)
+        #expect(harness.store.rejectedLimit(at: now.addingTimeInterval(30)) == nil)
+    }
+
+    @Test func aLimitWithoutItsOwnResetTakesItsWindows() throws {
+        let harness = try Harness()
+        defer { harness.cleanup() }
+        let result = try harness.inject(
+            InjectUsageParams(sevenDay: 1, sevenDayResetsInHours: 30, limitHit: "seven_day"), now: now
+        )
+        #expect(result.limitHit == "seven_day")
+        #expect(result.limitResetsAt == now.timeIntervalSince1970 + 30 * 3600)
+    }
+
+    @Test func aBareInjectPutsTheRealWindowsAndLimitBack() throws {
+        let harness = try Harness()
+        defer { harness.cleanup() }
+        harness.store.record(streamInfo(fiveHour: 0.2, status: .rejected, type: "five_hour"), at: now)
+        let lifted = try harness.inject(InjectUsageParams(fiveHour: 0.9, limitHit: "none"), now: now)
+        #expect(lifted.fiveHour == 0.9)
+        #expect(lifted.limitHit == nil)
+
+        let restored = try harness.inject(InjectUsageParams(), now: now)
+        #expect(restored.fiveHour == 0.2)
+        #expect(restored.sevenDay == 0.1)
+        #expect(restored.limitHit == "five_hour")
+        #expect(!harness.poller.isSuspended)
+    }
+
+    /// A stream reading is real, so it replaces injected windows and limit,
+    /// and ending the injection keeps it.
+    @Test func aStreamReadingReplacesInjectedWindowsAndLimit() throws {
+        let harness = try Harness()
+        defer { harness.cleanup() }
+        _ = try harness.inject(InjectUsageParams(fiveHour: 1, limitHit: "five_hour", limitResetsInMinutes: 5), now: now)
+        harness.store.record(streamInfo(fiveHour: 0.3, status: .allowed), at: now.addingTimeInterval(1))
+        #expect(harness.store.snapshot?.rateLimit.fiveHour?.utilization == 0.3)
+        #expect(harness.store.rejectedLimit == nil)
+
+        let restored = try harness.inject(InjectUsageParams(), now: now.addingTimeInterval(2))
+        #expect(restored.fiveHour == 0.3)
+        #expect(restored.limitHit == nil)
+    }
+
+    @Test func injectedWindowsNeverReachDisk() throws {
+        let suite = "UsageInjectionTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = QuotaStore(defaults: defaults)
+        store.record(streamInfo(fiveHour: 0.2, status: .allowed), at: now)
+
+        store.inject(
+            fable: nil, credit: nil, isUsingOverage: nil, fiveHour: .init(utilization: 0.9, resetsAt: nil), at: now
+        )
+        store.forgetEndpointReadings()
+
+        let saved = try #require(defaults.data(forKey: QuotaStore.defaultsKey))
+        let persisted = try JSONDecoder().decode(QuotaSnapshot.self, from: saved)
+        #expect(persisted.rateLimit.fiveHour?.utilization == 0.2)
     }
 
     @Test func theRegistryReadsAnInjectionOnceSettled() async throws {

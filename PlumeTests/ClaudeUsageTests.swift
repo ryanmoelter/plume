@@ -743,6 +743,14 @@ struct ClaudeUsageTests {
         #expect(throws: ControlError.self) { try InjectUsageParams(fable: -0.1).validate() }
         #expect(throws: ControlError.self) { try InjectUsageParams(fableResetsInHours: 3).validate() }
         try InjectUsageParams(fable: 1, fableResetsInHours: 3).validate()
+        #expect(throws: ControlError.self) { try InjectUsageParams(fiveHour: 1.2).validate() }
+        #expect(throws: ControlError.self) { try InjectUsageParams(sevenDayResetsInHours: 3).validate() }
+        #expect(throws: ControlError.self) { try InjectUsageParams(clearWindows: true, fiveHour: 0.5).validate() }
+        #expect(throws: ControlError.self) { try InjectUsageParams(limitHit: "opus").validate() }
+        #expect(throws: ControlError.self) { try InjectUsageParams(limitHit: "none", limitResetsInMinutes: 1).validate() }
+        #expect(throws: ControlError.self) { try InjectUsageParams(limitHit: "five_hour", limitResetsInMinutes: 0).validate() }
+        try InjectUsageParams(fiveHour: 1, sevenDay: 0, limitHit: "seven_day", limitResetsInMinutes: 0.25).validate()
+        #expect(InjectUsageParams(limitHit: "none").hasReadings)
         #expect(InjectUsageParams.cents(1e20) == nil)
         #expect(InjectUsageParams.cents(12.4) == 1240)
     }

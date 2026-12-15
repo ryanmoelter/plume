@@ -45,6 +45,25 @@ nonisolated struct RateLimitInfo: Equatable, Codable {
     /// The Fable weekly window, which the stream reports only on a Fable
     /// turn as `seven_day_overage_included`.
     var fable: Window?
+
+    nonisolated enum Status: String, Equatable {
+        case allowed
+        case allowedWarning = "allowed_warning"
+        case rejected
+    }
+
+    /// Nil for a payload that predates it, or a value added since.
+    var status: Status?
+    /// Which limit `status` and `resetsAt` describe: `five_hour` or
+    /// `seven_day`, among others.
+    var rateLimitType: String?
+    var resetsAt: Date?
+
+    /// The limit state stays off disk: a persisted `rejected` could outlive
+    /// its reset across a relaunch.
+    private enum CodingKeys: String, CodingKey {
+        case fiveHour, sevenDay, isUsingOverage, fable
+    }
 }
 
 nonisolated struct SessionInit: Equatable {

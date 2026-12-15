@@ -63,7 +63,10 @@ nonisolated enum StreamJSONDecoder {
             fiveHour: window(from: windows["five_hour"]?.objectValue),
             sevenDay: window(from: windows["seven_day"]?.objectValue),
             isUsingOverage: info["isUsingOverage"]?.boolValue ?? false,
-            fable: window(from: windows["seven_day_overage_included"]?.objectValue)
+            fable: window(from: windows["seven_day_overage_included"]?.objectValue),
+            status: info["status"]?.stringValue.flatMap(RateLimitInfo.Status.init(rawValue:)),
+            rateLimitType: info["rateLimitType"]?.stringValue,
+            resetsAt: info["resetsAt"]?.doubleValue.map { Date(timeIntervalSince1970: $0) }
         )
     }
 
