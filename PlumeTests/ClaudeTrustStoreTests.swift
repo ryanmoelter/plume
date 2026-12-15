@@ -130,7 +130,6 @@ struct ClaudeTrustStoreTests {
         #expect(entry["mcpServers"] is [String: Any])
     }
 
-    /// Trust is granted to exactly the folder asked about, never widened.
     @Test func grantingTrustLeavesAncestorsAlone() throws {
         let path = writeFixture("{}")
         defer { try? FileManager.default.removeItem(atPath: path) }
@@ -197,6 +196,49 @@ struct ClaudeTrustStoreTests {
             try ClaudeTrustStore.grantTrust(to: "/Users/ryan/repo", claudeJSONPath: path)
         }
         #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    /// The temporary directory lives under `/var`, a symlink to `/private/var`:
+    /// Plume looks the folder up by the first spelling and the CLI by the second.
+    @Test func grantingTrustRecordsTheResolvedPathToo() throws {
+        let path = writeFixture("{}")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("trust-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer {
+            try? FileManager.default.removeItem(atPath: path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let spelled = folder.standardizedFileURL.path
+        let resolved = "/private" + spelled
+        try #require(spelled.hasPrefix("/var/"))
+
+        try ClaudeTrustStore.grantTrust(to: spelled, claudeJSONPath: path)
+
+        let projects = try #require(json(at: path)?["projects"] as? [String: Any])
+        #expect(Set(projects.keys) == [spelled, resolved])
+        #expect(ClaudeTrustStore.isTrusted(spelled, claudeJSONPath: path))
+        #expect(ClaudeTrustStore.isTrusted(resolved, claudeJSONPath: path))
+    }
+
+    @Test(arguments: ["/", "/Users", "/Users/ryan", "/Users/ryan/", "/tmp", "/private/tmp", "/Applications", "/Volumes"])
+    func broadFoldersAreTooBroadToGrant(_ folder: String) {
+        #expect(ClaudeTrustStore.isTooBroadToGrant(folder, home: "/Users/ryan"))
+    }
+
+    @Test(arguments: ["/Users/ryan/repo", "/tmp/project", "/Volumes/Disk/project"])
+    func projectFoldersCanBeGranted(_ folder: String) {
+        #expect(!ClaudeTrustStore.isTooBroadToGrant(folder, home: "/Users/ryan"))
+    }
+
+    @Test func grantingTrustToTheHomeFolderFailsWithoutWriting() throws {
+        let original = "{}"
+        let path = writeFixture(original)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        #expect(throws: ClaudeTrustStore.GrantError.tooBroad) {
+            try ClaudeTrustStore.grantTrust(to: "/Users/ryan", claudeJSONPath: path, home: "/Users/ryan")
+        }
+        #expect(FileManager.default.contents(atPath: path) == Data(original.utf8))
     }
 
     @Test func malformedJSONReadsFalse() {

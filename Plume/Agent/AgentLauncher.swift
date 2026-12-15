@@ -110,13 +110,23 @@ enum AgentLauncher {
     ///
     /// For a session that has exited, or none at all. A running one goes
     /// through `restartHeadless`, which waits for its process to exit.
+    ///
+    /// `opening` is a message no session ever held, such as one a refused
+    /// launch was carrying. It is sent first, ahead of the unsent messages.
     @discardableResult
-    static func relaunchHeadless(task: WorkTask, tab: TaskTab) -> (any AgentSession)? {
+    static func relaunchHeadless(
+        task: WorkTask,
+        tab: TaskTab,
+        opening: [UserContentBlock] = []
+    ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = queue(of: previous)
         if let previous = previous as? HeadlessSession { persistLiveSettings(of: previous, to: tab) }
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
-        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued)
+        let launching: (() -> Void)? = opening.hasContent
+            ? { launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID) }
+            : nil
+        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, launching: launching)
         // The new session already holds the unsent messages. Only now tell
         // the parent the previous turn stopped, so wake checks see the queue.
         (previous as? CodexSession)?.reportInterruptedParentTurn()
@@ -300,7 +310,7 @@ enum AgentLauncher {
         guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else { return }
 
         guard ClaudeTrustStore.isTrusted(workingDirectory) else {
-            UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory)
+            UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory, message: blocks)
             // Also reported through the session, so a refusal that follows a
             // sent message lands in the conversation beside it. The full-pane
             // state only shows while the conversation is empty, which a

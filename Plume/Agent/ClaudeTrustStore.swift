@@ -15,16 +15,24 @@ nonisolated enum ClaudeTrustStore {
         /// object. The file is left as it was rather than rewritten around
         /// something Plume doesn't understand.
         case malformed
+        /// The folder is the home folder, `/`, or just below `/` or `/Users`,
+        /// where trust would cover far more than one project.
+        case tooBroad
         case writeFailed(String)
-        /// A re-read doesn't show the flag, most likely because a running
-        /// `claude` rewrote the file in between.
+        /// Something else rewrote the file on every attempt, before Plume's
+        /// write could land.
+        case keptChanging
+        /// A re-read after the write doesn't show the flag, most likely
+        /// because a running `claude` rewrote the file in between.
         case didNotPersist
 
         var errorDescription: String? {
             switch self {
             case .unreadable: "Couldn't read ~/.claude.json."
             case .malformed: "~/.claude.json isn't in a format Plume can safely change."
+            case .tooBroad: "This folder is too broad to trust from Plume."
             case let .writeFailed(reason): "Couldn't write ~/.claude.json: \(reason)"
+            case .keptChanging: "~/.claude.json kept changing while Plume tried to write it. Try again."
             case .didNotPersist: "Claude Code overwrote the change. Try again, or answer the prompt in a terminal tab."
             }
         }
@@ -61,44 +69,80 @@ nonisolated enum ClaudeTrustStore {
         return false
     }
 
+    /// Whether trusting `path` would cover far more than one project, in
+    /// either its spelled or its resolved form. Plume never grants these.
+    static func isTooBroadToGrant(_ path: String, home: String = NSHomeDirectory()) -> Bool {
+        let homeForms = Set(forms(of: home))
+        return forms(of: path).contains { form in
+            let parent = (form as NSString).deletingLastPathComponent
+            return form == "/" || homeForms.contains(form) || parent == "/" || parent == "/Users"
+        }
+    }
+
+    /// The keys `path` is recorded under: as spelled, and resolved through
+    /// symlinks when that differs. Plume looks the folder up by the first and
+    /// Claude Code by its resolved working directory, so both must agree.
+    static func trustKeys(for path: String) -> [String] {
+        forms(of: path)
+    }
+
     /// Records that the user trusts exactly `path`, not an ancestor, then
     /// re-reads the file to confirm the flag stuck.
     ///
-    /// Running `claude` processes rewrite the file often, so this keeps the
-    /// read-to-rename window short, starts over if the file changed while it
-    /// was being edited, and replaces it atomically. Every other key is kept,
-    /// and so are the file's permissions. The file can be megabytes long, so
-    /// call this off the main actor.
-    static func grantTrust(to path: String, claudeJSONPath: String = defaultPath) throws(GrantError) {
+    /// Running `claude` processes rewrite the file often, so this writes the
+    /// new file beside the old one first, then renames it over the old one
+    /// only if the old one is unchanged since it was read, starting over
+    /// otherwise. Every other key is kept, and so are the file's permissions.
+    /// The rewrite reformats numbers and whitespace, reorders keys and drops
+    /// extended attributes. The file can be megabytes long, so call this off
+    /// the main actor.
+    static func grantTrust(
+        to path: String,
+        claudeJSONPath: String = defaultPath,
+        home: String = NSHomeDirectory()
+    ) throws(GrantError) {
+        guard !isTooBroadToGrant(path, home: home) else { throw .tooBroad }
         let file = URL(fileURLWithPath: claudeJSONPath).resolvingSymlinksInPath()
-        let key = URL(fileURLWithPath: path).standardizedFileURL.path
+        let keys = trustKeys(for: path)
         for _ in 0..<3 {
-            guard let original = FileManager.default.contents(atPath: file.path) else { throw .unreadable }
-            let updated = try settingTrust(in: original, forKey: key)
-            guard FileManager.default.contents(atPath: file.path) == original else { continue }
-            try replace(file, with: updated)
-            guard hasExplicitTrust(key, in: FileManager.default.contents(atPath: file.path)) else {
-                throw .didNotPersist
+            guard let before = identity(of: file.path),
+                  let original = FileManager.default.contents(atPath: file.path)
+            else { throw .unreadable }
+            let temporary = try writeSibling(of: file, with: settingTrust(in: original, forKeys: keys))
+            guard identity(of: file.path) == before,
+                  FileManager.default.contents(atPath: file.path) == original
+            else {
+                try? FileManager.default.removeItem(at: temporary)
+                continue
             }
+            guard rename(temporary.path, file.path) == 0 else {
+                let reason = String(cString: strerror(errno))
+                try? FileManager.default.removeItem(at: temporary)
+                throw .writeFailed(reason)
+            }
+            let written = FileManager.default.contents(atPath: file.path)
+            guard keys.allSatisfy({ hasExplicitTrust($0, in: written) }) else { throw .didNotPersist }
             return
         }
-        throw .didNotPersist
+        throw .keptChanging
     }
 
-    static func settingTrust(in data: Data, forKey key: String) throws(GrantError) -> Data {
+    static func settingTrust(in data: Data, forKeys keys: [String]) throws(GrantError) -> Data {
         guard var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw .malformed }
         var projects: [String: Any] = [:]
         if let existing = root["projects"] {
             guard let existing = existing as? [String: Any] else { throw .malformed }
             projects = existing
         }
-        var entry: [String: Any] = [:]
-        if let existing = projects[key] {
-            guard let existing = existing as? [String: Any] else { throw .malformed }
-            entry = existing
+        for key in keys {
+            var entry: [String: Any] = [:]
+            if let existing = projects[key] {
+                guard let existing = existing as? [String: Any] else { throw .malformed }
+                entry = existing
+            }
+            entry["hasTrustDialogAccepted"] = true
+            projects[key] = entry
         }
-        entry["hasTrustDialogAccepted"] = true
-        projects[key] = entry
         root["projects"] = projects
         guard let data = try? JSONSerialization.data(
             withJSONObject: root, options: [.prettyPrinted, .withoutEscapingSlashes]
@@ -115,10 +159,38 @@ nonisolated enum ClaudeTrustStore {
         return entry["hasTrustDialogAccepted"] as? Bool == true
     }
 
-    /// A sibling temporary file renamed over the original, so a reader sees
-    /// the old file or the new one and never a partial write. The original's
-    /// symlink was resolved by the caller, so the rename replaces its target.
-    private static func replace(_ file: URL, with data: Data) throws(GrantError) {
+    /// `path` standardized, then its `realpath` when that exists and differs.
+    /// `standardizedFileURL` keeps symlinks and even strips `/private`, so it
+    /// alone can name a folder differently from the CLI's working directory.
+    private static func forms(of path: String) -> [String] {
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard let resolved = realpath(standardized, nil) else { return [standardized] }
+        defer { free(resolved) }
+        let real = String(cString: resolved)
+        return real == standardized ? [standardized] : [standardized, real]
+    }
+
+    private struct FileIdentity: Equatable {
+        let inode: UInt64
+        let size: Int64
+        let modified: timespec
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.inode == rhs.inode && lhs.size == rhs.size
+                && lhs.modified.tv_sec == rhs.modified.tv_sec && lhs.modified.tv_nsec == rhs.modified.tv_nsec
+        }
+    }
+
+    private static func identity(of path: String) -> FileIdentity? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return FileIdentity(inode: info.st_ino, size: info.st_size, modified: info.st_mtimespec)
+    }
+
+    /// A temporary file beside `file`, with its permissions, ready to be
+    /// renamed over it so a reader sees the old file or the new one and never
+    /// a partial write.
+    private static func writeSibling(of file: URL, with data: Data) throws(GrantError) -> URL {
         let manager = FileManager.default
         let temporary = file.deletingLastPathComponent()
             .appendingPathComponent(".\(file.lastPathComponent).plume-\(UUID().uuidString)")
@@ -126,11 +198,7 @@ nonisolated enum ClaudeTrustStore {
         guard manager.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: permissions]) else {
             throw .writeFailed("couldn't create a temporary file beside it")
         }
-        guard rename(temporary.path, file.path) == 0 else {
-            let reason = String(cString: strerror(errno))
-            try? manager.removeItem(at: temporary)
-            throw .writeFailed(reason)
-        }
+        return temporary
     }
 
     /// `path` and every directory above it, nearest first.

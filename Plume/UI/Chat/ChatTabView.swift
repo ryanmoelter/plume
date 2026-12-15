@@ -1677,7 +1677,7 @@ struct ChatTabView: View, ThemedView {
                         path: path,
                         onTrusted: relaunchAfterTrust,
                         onOpenTerminal: openTerminalTab,
-                        onRetry: retryAfterStartFailure
+                        onRetry: relaunchAfterTrust
                     )
                 } else {
                     Button("Try Again", action: retryAfterStartFailure)
@@ -1694,17 +1694,26 @@ struct ChatTabView: View, ThemedView {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The refused launch never queued the first message, so it is sent again
-    /// rather than lost. With no message and nothing to resume, the tab just
-    /// returns to its empty state, ready to launch on the next message.
+    /// Relaunches the way Reconnect does, so messages sent since the refusal
+    /// keep their order, behind the message the refused launch was carrying.
+    /// With nothing to send or resume, the tab returns to its empty state.
+    /// The trust write is slow enough for the tab to close or recover
+    /// meanwhile, so this checks it still needs the retry.
     private func relaunchAfterTrust() {
-        guard let unsent = pendingFirstMessage?.text, transcriptMessages.isEmpty else {
-            if tab.agentSessionID?.isEmpty == false { reconnectAgent() } else { retryAfterStartFailure() }
+        guard !tab.isDeleted, tab.task != nil, isRefusedForTrust else { return }
+        let opening = UntrustedDirectoryStore.shared.refusedMessage(forTab: tab.id) ?? []
+        let hasQueue = !(headlessSession?.queuedMessages.isEmpty ?? true)
+        guard opening.hasContent || hasQueue || tab.agentSessionID?.isEmpty == false else {
+            retryAfterStartFailure()
             return
         }
-        retryAfterStartFailure()
-        pendingFirstMessages.set(OptimisticFirstMessage(text: unsent), forTab: tab.id)
-        AgentLauncher.launch(blocks: [.text(unsent)], task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+        AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab, opening: opening)
+    }
+
+    private var isRefusedForTrust: Bool {
+        if untrustedPath != nil { return true }
+        if case .trustDirectory = headlessSession?.startFailure?.remedy { return true }
+        return false
     }
 
     private func openTerminalTab() {
