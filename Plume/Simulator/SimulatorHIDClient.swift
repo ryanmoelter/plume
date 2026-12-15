@@ -228,7 +228,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
 
     /// Hands `message` to the client, which frees it; frees it here when there is no client.
     private func send(_ message: UnsafeMutableRawPointer) {
-        guard let client = currentClient(), let imp = class_getMethodImplementation(object_getClass(client), Self.sendSelector) else {
+        guard let client = currentClient(), let imp = simulatorImplementation(of: Self.sendSelector, in: object_getClass(client)) else {
             free(message)
             return
         }
@@ -265,7 +265,9 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
             throw SimulatorNativeError("SimDeviceLegacyHIDClient is missing from SimulatorKit")
         }
         let selector = NSSelectorFromString("initWithDevice:error:")
-        guard let imp = class_getMethodImplementation(clientClass, selector) else {
+        guard let imp = simulatorImplementation(of: selector, in: clientClass),
+              simulatorImplementation(of: sendSelector, in: clientClass) != nil
+        else {
             throw SimulatorNativeError("SimDeviceLegacyHIDClient can't be created on this Xcode")
         }
         typealias InitFunc = @convention(c) (AnyObject, Selector, AnyObject, AutoreleasingUnsafeMutablePointer<NSError?>) -> AnyObject?
