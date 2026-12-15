@@ -133,7 +133,8 @@ struct AgentProcessOutputTests {
         }
         withExtendedLifetime(process) {}
         #expect(exit.0 == 127)
-        #expect(exit.1 == "claude: command not found")
+        // The login shell's own startup can warn on stderr first.
+        #expect(exit.1?.split(separator: "\n").last == "claude: command not found")
     }
 
     /// Holds a grandchild until the test opens it, then records that it ran.
