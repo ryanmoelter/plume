@@ -63,18 +63,7 @@ struct ToolCallRow: View, ThemedView {
         return opener.subagent(forToolUseID: call.id)
     }
 
-    @ViewBuilder
     private var collapsibleBody: some View {
-        if commandLine != nil {
-            disclosure
-                .disclosureGroupStyle(FirstLineChevronStyle())
-                .listItemPadding(vertical: false)
-        } else {
-            disclosure.listItemPadding(vertical: false)
-        }
-    }
-
-    private var disclosure: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
                 if let shell = shellTranscript {
@@ -99,13 +88,12 @@ struct ToolCallRow: View, ThemedView {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Label {
+                    HStack(alignment: .firstTextBaseline, spacing: Self.iconSpacing) {
+                        icon.frame(width: Self.iconWidth)
                         Text(summaryText)
-                    } icon: {
-                        icon
                     }
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     if isAwaitingResult {
                         WorkingEllipsis(color: colors.activity)
                             .fixedSize()
@@ -117,13 +105,15 @@ struct ToolCallRow: View, ThemedView {
                         .emphasis(.subtle)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .padding(.leading, Self.commandIndent)
+                        .padding(.leading, Self.iconWidth + Self.iconSpacing)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .font(typography.caption.font)
             .emphasis(.secondary)
         }
+        .disclosureGroupStyle(FirstLineChevronStyle())
+        .listItemPadding(vertical: false)
     }
 
     /// The one-liner: the tool's name in prose, then the detail it carries in
@@ -151,8 +141,8 @@ struct ToolCallRow: View, ThemedView {
         return call.summary.detail
     }
 
-    /// Roughly the label's icon column, so the command lines up under the text.
-    private static let commandIndent: CGFloat = 18
+    private static let iconWidth: CGFloat = 16
+    private static let iconSpacing: CGFloat = 4
 
     /// Whether the call has been sent and nothing has come back, which the
     /// collapsed line says with a working indicator so a slow command reads
@@ -295,8 +285,8 @@ struct ToolCallRow: View, ThemedView {
     }
 }
 
-/// Puts the chevron on the label's first line, for a label with a second
-/// line beneath it.
+/// A disclosure whose chevron sits on the label's first line, so a label
+/// with a second line beneath it keeps the chevron beside the icon.
 private struct FirstLineChevronStyle: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -305,7 +295,8 @@ private struct FirstLineChevronStyle: DisclosureGroupStyle {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
                         .frame(width: 12)
                     configuration.label
