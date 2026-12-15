@@ -383,31 +383,6 @@ struct OptimisticSentMessageTests {
         #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0", "u1/turn": oldToggle])
     }
 
-    /// The collapsed live turn's row takes the working indicator's place
-    /// rather than growing in beside it as it fades.
-    @Test func theWorkingIndicatorHandsOffToTheLiveRow() {
-        func row(expanded: Bool, live: Bool = true) -> ChatPiece {
-            let toggle = ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: expanded, activity: live ? .working : nil)
-            return ChatPiece(id: "u1/turn", messageID: "u1/turn", role: .assistant, content: .turnToggle(toggle), wash: .none)
-        }
-        let user = piece("u1/0", message: "u1", role: .user)
-        let indicator = ChatPiece(id: ChatPieceSplitter.workingID, messageID: ChatPieceSplitter.workingID, role: .assistant, content: .working, wash: .none)
-        let previous = [user, indicator]
-
-        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false)], rows: rows([])) == ["u1/turn": indicator.id])
-        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: true), indicator], rows: rows([])).isEmpty)
-        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false, live: false)], rows: rows([])).isEmpty)
-    }
-
-    /// The indicator's id returns every turn, so its pair lives only for
-    /// the build it departs in.
-    @Test func theWorkingIndicatorsHandoffIsNeverCarried() {
-        let carried = ["u1/turn": ChatPieceSplitter.workingID, "u2/0": "optimistic/0"]
-        let current = ["u1/0", "u1/turn", "u2/0", ChatPieceSplitter.workingID]
-
-        #expect(ChatListMotion.handoffs([:], carrying: carried, current: current) == ["u2/0": "optimistic/0"])
-    }
-
     /// So does the turn's summary, under its row.
     @Test func theTurnSummaryHandsOffWithItsRow() {
         let optimistic = sent("next", uuid: "s1")
@@ -464,6 +439,31 @@ struct OptimisticSentMessageTests {
         let previous = [piece("a/0", message: "a", role: .assistant)]
         let current = previous + [piece("u1/0", message: "u1", role: .user)]
         #expect(ChatListMotion.handoffs(previous: previous, current: current, rows: rows([user("u1", "hi")])).isEmpty)
+    }
+
+    /// The collapsed live turn's row takes the working indicator's place
+    /// rather than growing in beside it as it fades.
+    @Test func theWorkingIndicatorHandsOffToTheLiveRow() {
+        func row(expanded: Bool, live: Bool = true) -> ChatPiece {
+            let toggle = ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: expanded, activity: live ? .working : nil)
+            return ChatPiece(id: "u1/turn", messageID: "u1/turn", role: .assistant, content: .turnToggle(toggle), wash: .none)
+        }
+        let user = piece("u1/0", message: "u1", role: .user)
+        let indicator = ChatPiece(id: ChatPieceSplitter.workingID, messageID: ChatPieceSplitter.workingID, role: .assistant, content: .working, wash: .none)
+        let previous = [user, indicator]
+
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false)], rows: rows([])) == ["u1/turn": indicator.id])
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: true), indicator], rows: rows([])).isEmpty)
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false, live: false)], rows: rows([])).isEmpty)
+    }
+
+    /// The indicator's id returns every turn, so its pair lives only for
+    /// the build it departs in.
+    @Test func theWorkingIndicatorsHandoffIsNeverCarried() {
+        let carried = ["u1/turn": ChatPieceSplitter.workingID, "u2/0": "optimistic/0"]
+        let current = ["u1/0", "u1/turn", "u2/0", ChatPieceSplitter.workingID]
+
+        #expect(ChatListMotion.handoffs([:], carrying: carried, current: current) == ["u2/0": "optimistic/0"])
     }
 
     /// A task notification landing in the same build as the copy grows in
