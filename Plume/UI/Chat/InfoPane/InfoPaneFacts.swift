@@ -142,12 +142,24 @@ struct InfoPaneFacts: Equatable {
     var linkedPullRequests: [LinkedPullRequestFacts] = []
     /// Shows the pull request section with nothing in it, for its pin button.
     var canPinPullRequests = false
+    /// Nil when the branch is tracked in no stack.
+    var stack: StackFacts?
     var linear: LinearFacts?
     /// How many `/btw` questions this tab has asked.
     var sideChatCount = 0
     var artifacts: [ConversationArtifact] = []
     /// Nil before a session exists, since there is no bridge to attach to.
     var remoteControl: RemoteControlStatus?
+
+    /// What the collapsed pane's pull request chip shows: the stack's current
+    /// row's pull request when there is a stack, since that is what the
+    /// section shows for the branch.
+    var collapsedPullRequest: PullRequestFacts? {
+        guard let stack else { return pullRequest }
+        guard let shown = stack.rows.first(where: \.isCurrent)?.pullRequest else { return nil }
+        if let pullRequest, case .pullRequest(shown) = pullRequest.state { return pullRequest }
+        return PullRequestFacts(state: .pullRequest(shown), checkRollup: nil, forge: stack.forge)
+    }
 
     var sections: [InfoPaneSection] {
         var sections: [InfoPaneSection] = []
@@ -156,7 +168,7 @@ struct InfoPaneFacts: Equatable {
         if !liveSubagents.isEmpty || !completedSubagents.isEmpty { sections.append(.subagents) }
         if !workflows.isEmpty { sections.append(.workflows) }
         if !backgroundTasks.isEmpty { sections.append(.backgroundTasks) }
-        if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests {
+        if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests || stack != nil {
             sections.append(.pullRequests)
         }
         if linear != nil { sections.append(.linearIssues) }
@@ -180,7 +192,7 @@ struct InfoPaneFacts: Equatable {
             case .branch: branch?.isWorktree == true
             case .linearIssues: (linear?.workingCount ?? 0) > 0
             case .remoteControl: remoteControl == .on
-            case .pullRequests: pullRequest?.hasPullRequest == true
+            case .pullRequests: pullRequest?.hasPullRequest == true || stack != nil
             case .folder, .sideChat, .parentSession: false
             case .backgroundTasks, .plan, .artifacts: true
             }
@@ -271,6 +283,13 @@ extension InfoPaneFacts {
 }
 
 extension InfoPaneFacts {
+    /// The pull request the linked ones leave out because the Edited row
+    /// shows it. A stack shows pins beside it instead, so a pin of the
+    /// current row's pull request keeps its Unpin action.
+    static func editedPullRequestURL(_ branch: PullRequestFacts?, stack: StackFacts?) -> URL? {
+        stack == nil ? branch?.url : nil
+    }
+
     /// Pinned first, then mentioned. Leaves out the branch's own pull
     /// request, which leads the section on its own.
     static func linkedPullRequests(
@@ -406,7 +425,8 @@ enum InfoPaneSection: Equatable {
     case remoteControl
     case folder
     case branch
-    /// The branch's own pull request, then pinned and mentioned ones.
+    /// The branch's stack or its own pull request, then pinned and
+    /// mentioned ones.
     case pullRequests
 }
 

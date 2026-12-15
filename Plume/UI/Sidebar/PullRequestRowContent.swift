@@ -102,23 +102,14 @@ nonisolated enum PullRequestRowContent {
     }
 
     /// The info pane's status glyph: checks have their own row there, so it
-    /// takes conflict, else draft, else review, else plain open. A draft reads
-    /// dim there, as inactive.
+    /// takes conflict, else draft, else review, else plain open.
     static func leadingWithoutChecks(_ pull: PullRequestSummary) -> PullRequestGlyph {
         if let finished = PullRequestChipContent.finishedGlyph(pull.state) { return finished }
         if pull.hasMergeConflict { return PullRequestChipContent.conflict }
-        if pull.isDraft { return dimDraft }
+        if pull.isDraft { return PullRequestChipContent.draft }
         return PullRequestChipContent.reviewGlyph(pull.reviewDecision, hasReviewers: pull.hasReviewers)
             ?? PullRequestChipContent.open
     }
-
-    private static let dimDraft = PullRequestGlyph(
-        symbol: PullRequestChipContent.draft.symbol,
-        tint: .neutral,
-        label: PullRequestChipContent.draft.label,
-        isDim: true,
-        role: .draft
-    )
 
     /// Nil for a finished pull request, whose review no longer matters, and
     /// for one nobody was asked to review.

@@ -97,6 +97,9 @@ struct InfoPaneContent: View, ThemedView {
             PullRequestsSection(
                 items: InfoPanePullRequestItem.items(branch: facts.pullRequest, linked: facts.linkedPullRequests),
                 branchForge: facts.pullRequest?.forge,
+                stack: facts.stack,
+                canPin: facts.canPinPullRequests,
+                tabID: facts.tabID,
                 actions: pullRequestActions,
                 showsPinned: $showsPinnedPullRequests,
                 showsEdited: $showsEditedPullRequests,
@@ -129,6 +132,7 @@ struct InfoPaneContent: View, ThemedView {
                 ) {
                     withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneParentSessionExpanded.toggle() }
                 } accessory: {
+                    InfoPaneHeaderCount(count: 1)
                     if !isExpanded {
                         StatusGlyphs(glyphs: [StatusGlyphs.Glyph(parent)])
                             .layoutPriority(1)
@@ -159,6 +163,7 @@ struct InfoPaneContent: View, ThemedView {
             ) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneSessionsExpanded.toggle() }
             } accessory: {
+                InfoPaneHeaderCount(count: facts.childSessions.count)
                 if !isExpanded, !facts.childSessions.isEmpty {
                     StatusGlyphs(glyphs: facts.childSessions.map(StatusGlyphs.Glyph.init))
                         .layoutPriority(1)
@@ -190,6 +195,7 @@ struct InfoPaneContent: View, ThemedView {
             ) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneSubagentsExpanded.toggle() }
             } accessory: {
+                InfoPaneHeaderCount(count: facts.liveSubagents.count + facts.completedSubagents.count)
                 if !isExpanded, !facts.liveSubagents.isEmpty {
                     StatusGlyphs(glyphs: facts.liveSubagents.map(StatusGlyphs.Glyph.init))
                         .layoutPriority(1)
@@ -240,6 +246,7 @@ struct InfoPaneContent: View, ThemedView {
             ) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneWorkflowsExpanded.toggle() }
             } accessory: {
+                InfoPaneHeaderCount(count: facts.workflows.count)
                 if !isExpanded {
                     StatusGlyphs(glyphs: facts.workflows.map(StatusGlyphs.Glyph.init))
                         .layoutPriority(1)
@@ -536,7 +543,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             }
             .emphasis(.secondary)
         case .pullRequests:
-            if let pullRequest = facts.pullRequest {
+            if let pullRequest = facts.collapsedPullRequest, pullRequest.hasPullRequest {
                 PullRequestChip(
                     state: pullRequest.state,
                     emphasis: .secondary,
@@ -547,6 +554,10 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                     fontSize: typography.caption.size,
                     imageScale: .medium
                 )
+            } else if facts.stack != nil {
+                Image(systemName: StackGraphLayout.symbol)
+                    .emphasis(.secondary)
+                    .help("This branch is in a stack")
             }
         case .branch:
             Image(systemName: "tree")

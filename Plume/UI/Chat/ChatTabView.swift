@@ -368,6 +368,17 @@ struct ChatTabView: View, ThemedView {
             ? InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
             : []
         let workflowTaskIDs = Set(workflowRuns.compactMap(\.taskID))
+        var stack = InfoPaneFacts.stack(
+            snapshot: StackStore.shared.snapshot(for: gitDirectory),
+            pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
+            currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
+            currentPullRequestSource: PullRequestStore.shared.pullRequestSource(for: gitDirectory),
+            repository: StackStore.shared.lookupIdentity(for: gitDirectory),
+            commonDirectory: StackStore.shared.commonDirectory(for: gitDirectory),
+            pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
+            forge: StackStore.shared.forge(for: gitDirectory)
+        )
+        stack?.ignoredChecks = PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
         return InfoPaneFacts(
             tabID: tab.id,
             parentSession: relations.parent.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
@@ -392,11 +403,12 @@ struct ChatTabView: View, ThemedView {
                 ? InfoPaneFacts.linkedPullRequests(
                     pinned: TaskStore.pinnedPullRequests(of: task),
                     mentioned: LinkedPullRequestStore.shared.references(for: task),
-                    branchPullRequestURL: pullRequest?.url,
+                    branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
                     detail: { LinkedPullRequestStore.shared.detail(for: $0) }
                 )
                 : [],
             canPinPullRequests: settings.showsPullRequestStatus,
+            stack: stack,
             linear: InfoPaneFacts.linear(
                 isEnabled: settings.showsLinearIssues,
                 isConfigured: LinearStore.shared.isConfigured,
@@ -583,6 +595,7 @@ struct ChatTabView: View, ThemedView {
             releaseGitDirectory()
         }
         .pullRequestWatch(directory: gitDirectory, isEnabled: settings.showsPullRequestStatus)
+        .stackWatch(directory: gitDirectory, fetchesPullRequests: settings.showsPullRequestStatus)
         .linearIssueWatch(Set(linearLinks.map(\.identifier)))
         .onChange(of: planFilePath, initial: true) { _, path in
             if let path { planFile.watch(path: path) } else { planFile.stop() }

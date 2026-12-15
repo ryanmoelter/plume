@@ -106,9 +106,8 @@ struct LinearIssuesSection: View, ThemedView {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneLinearExpanded.toggle() }
             }
         } accessory: {
-            if !isExpanded, linear.workingCount > 0 {
-                Text("\(linear.workingCount)")
-                    .emphasis(.subtle)
+            if linear.workingCount > 0 {
+                InfoPaneHeaderCount(count: linear.workingCount, accessibilityID: AccessibilityID.infoPaneLinearCount)
             }
         }
         .overlay(alignment: .trailing) {

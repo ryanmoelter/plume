@@ -80,6 +80,7 @@ struct PullRequestRowContentTests {
     @Test func theInfoPaneLeadingGlyphIgnoresChecks() {
         #expect(PullRequestRowContent.leadingWithoutChecks(pull(checks: passing)).label == "open")
         #expect(PullRequestRowContent.leadingWithoutChecks(pull(isDraft: true, checks: passing)).label == "draft")
+        #expect(!PullRequestRowContent.leadingWithoutChecks(pull(isDraft: true, checks: passing)).isDim)
         #expect(PullRequestRowContent.leadingWithoutChecks(pull(review: .approved, checks: passing)).label == "approved")
     }
 
