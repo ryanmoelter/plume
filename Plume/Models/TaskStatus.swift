@@ -16,6 +16,12 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// working. Not `working`, which would tell the user they cannot reply
     /// yet, and not `awaitingReply`, which would call the task settled.
     case waitingOnSubagents
+    /// The agent's turn is over but work it started, such as a backgrounded
+    /// command, a `Monitor` or a `Workflow`, is still running. Derived for
+    /// display by `StatusEngine.status(forTab:)` from `BackgroundTaskTracker`;
+    /// no event ever sets it. Subagents rank above it, and so does every
+    /// other status.
+    case waitingOnBackgroundTasks
     /// The one resting state: the agent's turn is over and it is the user's
     /// move. Covers a finished turn and a cleanly exited process alike, which
     /// read the same to someone scanning the sidebar.
@@ -52,6 +58,7 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         case .notStarted: "Not started"
         case .working: "Working"
         case .waitingOnSubagents: "Waiting on subagents"
+        case .waitingOnBackgroundTasks: "Waiting on background tasks"
         case .awaitingReply: "Awaiting reply"
         case .done: "Done"
         case .drafted: "Unsent draft"
@@ -72,19 +79,20 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// ranks below every named one, so a tie shows the reason it can state.
     var priority: Int {
         switch self {
-        case .notStarted: 0
-        case .done: 1
-        case .awaitingReply: 2
-        case .interrupted: 3
-        case .interruptedByRestart: 4
-        case .drafted: 5
-        case .error: 6
-        case .waitingOnSubagents: 7
-        case .working: 8
-        case .needsTerminalInput: 9
-        case .permissionNeeded: 10
-        case .questionAsked: 11
-        case .planApproval: 12
+        case .waitingOnBackgroundTasks: 0
+        case .notStarted: 1
+        case .done: 2
+        case .awaitingReply: 3
+        case .interrupted: 4
+        case .interruptedByRestart: 5
+        case .drafted: 6
+        case .error: 7
+        case .waitingOnSubagents: 8
+        case .working: 9
+        case .needsTerminalInput: 10
+        case .permissionNeeded: 11
+        case .questionAsked: 12
+        case .planApproval: 13
         }
     }
 
@@ -93,8 +101,8 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         switch self {
         case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput:
             true
-        case .notStarted, .working, .waitingOnSubagents, .awaitingReply, .done, .drafted, .interrupted,
-             .interruptedByRestart, .error:
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .done, .drafted,
+             .interrupted, .interruptedByRestart, .error:
             false
         }
     }
@@ -119,7 +127,8 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         switch self {
         case .interrupted, .interruptedByRestart, .error, .done: self
         case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput: .interruptedByRestart
-        case .notStarted, .working, .waitingOnSubagents, .awaitingReply, .drafted: .notStarted
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .drafted:
+            .notStarted
         }
     }
 

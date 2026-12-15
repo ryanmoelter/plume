@@ -57,6 +57,7 @@ struct AgentLifecycleParityTests {
         engine.setStatus(.awaitingReply, taskID: source, tabID: tab)
         #expect(notifiedTasks == [destination])
         #expect(engine.status(forTask: source) == .notStarted)
-        #expect(engine.status(forTask: destination) == .awaitingReply)
+        #expect(engine.agentStatus(forTask: destination) == .awaitingReply)
+        #expect(engine.status(forTask: destination) == .waitingOnBackgroundTasks)
     }
 }

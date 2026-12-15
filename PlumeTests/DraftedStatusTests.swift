@@ -23,7 +23,7 @@ struct DraftedStatusTests {
         #expect(StatusEngine.effectiveStatus(own: own, subagentsWorking: false, dormant: true, hasDraft: true) == .drafted)
     }
 
-    @Test(arguments: TaskStatus.allCases.filter { ![.notStarted, .awaitingReply, .interrupted, .interruptedByRestart, .drafted].contains($0) })
+    @Test(arguments: TaskStatus.allCases.filter { ![.notStarted, .awaitingReply, .waitingOnBackgroundTasks, .interrupted, .interruptedByRestart, .drafted].contains($0) })
     func everyOtherStatusOutranksADraft(own: TaskStatus) {
         #expect(StatusEngine.effectiveStatus(own: own, subagentsWorking: false, hasDraft: true) == own)
     }
@@ -33,8 +33,11 @@ struct DraftedStatusTests {
     }
 
     @Test func draftedRanksAboveTheRestingAndInterruptedStatusesOnly() {
-        #expect(TaskStatus.aggregate([.notStarted, .done, .awaitingReply, .interrupted, .interruptedByRestart, .drafted]) == .drafted)
-        for status in TaskStatus.allCases where ![.notStarted, .done, .awaitingReply, .interrupted, .interruptedByRestart, .drafted].contains(status) {
+        let resting: [TaskStatus] = [
+            .waitingOnBackgroundTasks, .notStarted, .done, .awaitingReply, .interrupted, .interruptedByRestart,
+        ]
+        #expect(TaskStatus.aggregate(resting + [.drafted]) == .drafted)
+        for status in TaskStatus.allCases where !(resting + [.drafted]).contains(status) {
             #expect(TaskStatus.aggregate([.drafted, status]) == status, "\(status)")
         }
     }
