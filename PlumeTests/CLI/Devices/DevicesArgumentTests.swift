@@ -79,6 +79,21 @@ struct DevicesArgumentTests {
         #expect(try run.store.loadSimulators().leases[udid]?.owner == .label("/repo/wt"))
     }
 
+    @Test func aTabsSimulatorClaimOpensADeviceTabOnlyForARuntimeItCanDrive() throws {
+        let run = try Run()
+        let caller = UUID()
+        let inTab = ["PLUME_TAB_ID": caller.uuidString, "PLUME_SOCKET": "/app/cli.sock"]
+        let tv = run.simulators.add(1, name: "Apple TV", runtime: "tvOS 18.2", state: "Booted")
+        let phone = run.simulators.add(2, state: "Booted")
+
+        #expect(run(["claim", "--kind=simulator", tv], environment: inTab).code == 0)
+        #expect(try run.store.loadSimulators().leases[tv] != nil)
+        #expect(run.app.sent.isEmpty)
+
+        #expect(run(["claim", "--kind=simulator", phone], environment: inTab).code == 0)
+        #expect(run.app.sent.map(\.request) == [.showDevice(.init(tabID: caller, kind: .simulator, displayName: "iPhone 16", udid: phone))])
+    }
+
     @Test func simulatorClaimJSON() throws {
         let run = try Run()
         let udid = run.simulators.add(1)
