@@ -15,7 +15,7 @@ enum ComposerReferenceTitleFit {
 
     struct Room: Equatable {
         /// What the title has on the chip's line, after the icons, the
-        /// padding and the text that sticks to the chip's end.
+        /// padding and the text glued to the chip's end.
         var onLine: CGFloat
         /// What it would have at the start of a wrapped line of the same
         /// paragraph.
@@ -54,12 +54,52 @@ enum ComposerReferenceTitleFit {
         return kept + "…"
     }
 
+    /// Where the chips on either side of a chip end and start, which bound
+    /// the text glued to it.
+    struct Neighbors: Equatable {
+        var previousChipEnd: Int
+        var nextChipStart: Int
+
+        static func of(_ chip: ComposerReferenceChip, among chips: [ComposerReferenceChip], textLength: Int) -> Neighbors {
+            let others = chips.map(\.range).filter { $0 != chip.range }
+            return Neighbors(
+                previousChipEnd: others.map(NSMaxRange).filter { $0 <= chip.range.location }.max() ?? 0,
+                nextChipStart: others.map(\.location).filter { $0 >= NSMaxRange(chip.range) }.min() ?? textLength
+            )
+        }
+
+        /// One entry per chip, in `chips` order, in a single pass over the
+        /// chips sorted by location.
+        static func all(for chips: [ComposerReferenceChip], textLength: Int) -> [Neighbors] {
+            let order = chips.indices.sorted { chips[$0].range.location < chips[$1].range.location }
+            var result = [Neighbors](repeating: Neighbors(previousChipEnd: 0, nextChipStart: textLength), count: chips.count)
+            var previousEnd = 0
+            for index in order {
+                let range = chips[index].range
+                result[index].previousChipEnd = previousEnd
+                previousEnd = max(previousEnd, NSMaxRange(range))
+            }
+            var nextStart = textLength
+            for index in order.reversed() {
+                let range = chips[index].range
+                result[index].nextChipStart = nextStart
+                nextStart = min(nextStart, range.location)
+            }
+            return result
+        }
+    }
+
     /// The room `chip`'s title has, measured from the current layout. The
     /// chip's own width never moves where it starts: that is the end of the
     /// character before it, even when the chip has wrapped past it. Nil
     /// while the text view has no width to lay out in, as before its first
     /// frame, since a limit measured then would stick.
-    static func room(for chip: ComposerReferenceChip, in textView: NSTextView, metrics: ComposerMarkdownMetrics) -> Room? {
+    static func room(
+        for chip: ComposerReferenceChip,
+        in textView: NSTextView,
+        metrics: ComposerMarkdownMetrics,
+        neighbors: Neighbors? = nil
+    ) -> Room? {
         guard let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager,
               let storage = textView.textStorage,
@@ -69,9 +109,11 @@ enum ComposerReferenceTitleFit {
         let containerWidth = ComposerDecorations.containerWidth(of: textView)
         guard containerWidth > 2 * container.lineFragmentPadding + metrics.fontSize else { return nil }
         let ns = storage.string as NSString
-        let otherChips = (textView as? ComposerNSTextView)?.referenceChips.map(\.range).filter { $0 != chip.range } ?? []
-        let previousChipEnd = otherChips.map(NSMaxRange).filter { $0 <= chip.range.location }.max() ?? 0
-        let nextChipStart = otherChips.map(\.location).filter { $0 >= NSMaxRange(chip.range) }.min() ?? ns.length
+        let neighbors = neighbors ?? Neighbors.of(
+            chip, among: (textView as? ComposerNSTextView)?.referenceChips ?? [], textLength: ns.length
+        )
+        let previousChipEnd = neighbors.previousChipEnd
+        let nextChipStart = neighbors.nextChipStart
         let documentStart = layoutManager.documentRange.location
         let trigger = chip.range.location
         guard let triggerLocation = contentManager.location(documentStart, offsetBy: trigger),
@@ -114,9 +156,9 @@ enum ComposerReferenceTitleFit {
         let lineEnd = containerWidth - container.lineFragmentPadding
         // One point of slack, since the layout's advances aren't whole points.
         let taken = ReferenceChipMetrics(fontSize: metrics.fontSize).triggerKern(brand: chip.brand)
-            + metrics.chipPadding + stickingWidth(after: chip.range, upTo: nextChipStart, in: storage) + 1
+            + metrics.chipPadding + gluedWidth(after: chip.range, upTo: nextChipStart, in: storage) + 1
         // A wrapped chip takes the text glued to its front along with it.
-        let glued = stickingWidth(before: chip.range, downTo: max(previousChipEnd, paragraphStart), in: storage)
+        let glued = gluedWidth(before: chip.range, downTo: max(previousChipEnd, paragraphStart), in: storage)
         return Room(
             onLine: floor(lineEnd - start - taken),
             onFreshLine: floor(lineEnd - freshStart - taken - glued)
@@ -125,7 +167,7 @@ enum ComposerReferenceTitleFit {
 
     /// The width of the text right after a chip, up to the next space or
     /// `limit`, which no line can break from it.
-    static func stickingWidth(after range: NSRange, upTo limit: Int, in storage: NSTextStorage) -> CGFloat {
+    static func gluedWidth(after range: NSRange, upTo limit: Int, in storage: NSTextStorage) -> CGFloat {
         let ns = storage.string as NSString
         let start = NSMaxRange(range)
         let limit = min(limit, ns.length, start + 40)
@@ -140,7 +182,7 @@ enum ComposerReferenceTitleFit {
 
     /// The width of the text right before a chip, back to the last space or
     /// `limit`, kern included, which no line can break from it.
-    static func stickingWidth(before range: NSRange, downTo limit: Int, in storage: NSTextStorage) -> CGFloat {
+    static func gluedWidth(before range: NSRange, downTo limit: Int, in storage: NSTextStorage) -> CGFloat {
         let ns = storage.string as NSString
         let end = range.location
         let limit = max(limit, 0, end - 40)
@@ -228,11 +270,12 @@ final class ComposerReferenceTitleFitter {
 
         var changed = false
         var movedFrom: Int?
+        let neighbors = ComposerReferenceTitleFit.Neighbors.all(for: chips, textLength: ns.length)
         for (index, key) in Self.keys(for: chips, in: ns).enumerated() {
             guard let key, let title = chips[index].title else { continue }
             let chip = chips[index]
             if let scope, NSIntersectionRange(scope, chip.range).length == 0 { continue }
-            guard let room = ComposerReferenceTitleFit.room(for: chip, in: textView, metrics: metrics) else { continue }
+            guard let room = ComposerReferenceTitleFit.room(for: chip, in: textView, metrics: metrics, neighbors: neighbors[index]) else { continue }
             let font = storage.attribute(.font, at: NSMaxRange(chip.range) - 1, effectiveRange: nil) as? NSFont ?? metrics.body
             let natural = MarkdownComposerStyler.titleWidth(title, font: font)
             let limit = ComposerReferenceTitleFit.titleWidthLimit(natural: natural, room: room, minimum: minimum)

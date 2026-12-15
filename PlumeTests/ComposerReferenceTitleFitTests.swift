@@ -303,7 +303,7 @@ struct ComposerReferenceTitleFitTests {
     @Test func textAfterAChipCountsCharactersOutsideTheBasicPlane() {
         func width(_ text: String) -> CGFloat {
             let storage = NSTextStorage(string: text, attributes: [.font: metrics.body])
-            return ComposerReferenceTitleFit.stickingWidth(after: NSRange(location: 0, length: 2), upTo: storage.length, in: storage)
+            return ComposerReferenceTitleFit.gluedWidth(after: NSRange(location: 0, length: 2), upTo: storage.length, in: storage)
         }
         #expect(width("@A. b") > 0)
         #expect(width("@A.😀😀😀 b") - width("@A. b") > 20)
@@ -335,16 +335,16 @@ struct ComposerReferenceTitleFitTests {
     @Test func textAfterAChipStopsAtTheNextChip() {
         let storage = NSTextStorage(string: "(@A)(@B) x", attributes: [.font: metrics.body])
         storage.addAttribute(.kern, value: 100, range: NSRange(location: 5, length: 1))
-        let width = ComposerReferenceTitleFit.stickingWidth(after: NSRange(location: 1, length: 2), upTo: 5, in: storage)
+        let width = ComposerReferenceTitleFit.gluedWidth(after: NSRange(location: 1, length: 2), upTo: 5, in: storage)
         #expect(width > 0)
         #expect(width < 20)
     }
 
     @Test func textGluedBeforeAChipCountsItsKern() {
         let storage = NSTextStorage(string: "a (@A", attributes: [.font: metrics.body])
-        let plain = ComposerReferenceTitleFit.stickingWidth(before: NSRange(location: 3, length: 2), downTo: 0, in: storage)
+        let plain = ComposerReferenceTitleFit.gluedWidth(before: NSRange(location: 3, length: 2), downTo: 0, in: storage)
         storage.addAttribute(.kern, value: 10, range: NSRange(location: 2, length: 1))
-        let kerned = ComposerReferenceTitleFit.stickingWidth(before: NSRange(location: 3, length: 2), downTo: 0, in: storage)
+        let kerned = ComposerReferenceTitleFit.gluedWidth(before: NSRange(location: 3, length: 2), downTo: 0, in: storage)
         #expect(plain > 0)
         #expect(abs(kerned - plain - 10) < 0.5)
     }
