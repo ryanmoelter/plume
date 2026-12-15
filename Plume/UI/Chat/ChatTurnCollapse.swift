@@ -305,8 +305,9 @@ enum ChatTurnCollapse {
         guard folded.hidesWork else { return }
         // An earlier turn still streaming its reply has stopped working: the
         // next turn already follows it. So has one whose reply ended it, though
-        // the tab may not have said so yet.
-        let hasStopped = isFinished || !isNewest || endedByReply
+        // the tab may not have said so yet, and one whose reply the list holds
+        // open while it reveals.
+        let hasStopped = isFinished || !isNewest || endedByReply || replyIsFinal
         let activity = hasStopped ? nil : activity(of: work, status: status)
         turns.toggles[messages[run.lowerBound].id] = Toggle(
             turnKey: key,

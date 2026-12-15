@@ -307,6 +307,21 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.plan(for: messages, status: .working, policy: .init()).member("a1")?.hiddenBlocks == [0, 1])
     }
 
+    /// The row reads "Worked for …" as the reply starts revealing, rather
+    /// than holding the last call's label until the reveal settles.
+    @Test func aReplyHeldOpenByItsRevealStopsTheLiveLabel() throws {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok")], at: 1, stop: "tool_use"),
+            message("a2", .assistant, [.markdown("Done.")], at: 14)
+        ]
+        let held = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(), replyIsFinal: true)
+        let toggle = try #require(held.newest.toggles["a1"])
+        #expect(toggle.activity == nil)
+        #expect(toggle.duration == 14)
+        #expect(held.newest.isEndedByReply)
+    }
+
     @Test func aTurnWithNothingToHideGetsNoRow() {
         let messages = [
             message("u1", .user, [.markdown("Hi")], at: 0),
