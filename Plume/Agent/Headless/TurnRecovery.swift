@@ -58,7 +58,8 @@ enum TurnRecoveryReason: Equatable {
     ) -> TurnRecoveryReason? {
         guard !wasInterrupted else { return nil }
         let text = result.text?.lowercased() ?? ""
-        if text.contains(classifierAbortText) { return .classifierAbort }
+        let endedAbnormally = result.isError || (result.terminalReason ?? "completed") != "completed"
+        if endedAbnormally, text.contains(classifierAbortText) { return .classifierAbort }
         let isLimit = result.terminalReason == "blocking_limit"
             || (result.isError && result.apiErrorStatus == 429)
             || (result.isError && rejectedLimit != nil && text.contains("limit"))

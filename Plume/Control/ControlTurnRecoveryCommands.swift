@@ -70,9 +70,9 @@ nonisolated struct MarkTurnCutOffResult: Encodable, Equatable {
     let turnInFlightSince: Double?
 }
 
-/// `injectTurnEnd`: ends a live headless tab's turn with a synthetic `result`,
-/// through the same path a streamed one takes, so every recovery banner can be
-/// driven without a real usage limit or classifier abort.
+/// `injectTurnEnd`: ends a live headless tab's turn with a synthetic `result`
+/// handed to `HeadlessSession.handle`, so every recovery banner can be driven
+/// without a real usage limit, classifier abort or early stop.
 @MainActor
 enum ControlTurnRecoveryCommands {
     static func injectTurnEnd(

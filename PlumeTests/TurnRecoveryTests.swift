@@ -81,6 +81,14 @@ struct TurnRecoveryClassifyTests {
         }
     }
 
+    @Test func aSuccessfulReplyQuotingTheAbortIsNotAnAbort() {
+        let quoting = result(
+            text: "The CLI prints \"Agent aborted: too many classifier denials in headless mode\" when it gives up.",
+            terminalReason: "completed"
+        )
+        #expect(TurnRecoveryReason.classify(quoting, wasInterrupted: false, rejectedLimit: nil) == nil)
+    }
+
     @Test func anOrdinaryTurnEndNeedsNoRecovery() {
         #expect(TurnRecoveryReason.classify(result(terminalReason: "completed"), wasInterrupted: false, rejectedLimit: rejected) == nil)
         #expect(TurnRecoveryReason.classify(
@@ -707,6 +715,9 @@ struct TurnRecoveryTextTests {
     @Test func theScheduleTicksPerMinuteThenPerSecond() {
         #expect(CountdownSchedule.Entries.step(remaining: 150) == 30)
         #expect(CountdownSchedule.Entries.step(remaining: 120) == 60)
+        // Just past a whole minute, the next tick lands where the shown minute
+        // drops, not a full minute later.
+        #expect(CountdownSchedule.Entries.step(remaining: 120.25) == 60.25)
         #expect(CountdownSchedule.Entries.step(remaining: 45) == 1)
     }
 }

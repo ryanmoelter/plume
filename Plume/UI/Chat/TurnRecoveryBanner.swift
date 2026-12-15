@@ -1,10 +1,9 @@
 import SwiftUI
 
 /// The way out of a turn that ended on a usage limit, a classifier abort or
-/// an early stop, floated above the composer until it is acted on or a new turn starts.
-///
-/// Sits beside `RewindFailureToast` for the same reason: it reports a live
-/// property of the session, not something at a point in the transcript.
+/// an early stop, floated above the composer until it is acted on or a new
+/// turn starts. It reports a live property of the session, not a point in the
+/// transcript, so it is chrome rather than a chat row.
 struct TurnRecoveryBanner: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.openURL) private var openURL
@@ -173,7 +172,7 @@ nonisolated struct CountdownSchedule: TimelineSchedule {
         static func step(remaining: TimeInterval) -> TimeInterval {
             guard remaining > 60 else { return 1 }
             let toNextMinute = remaining.truncatingRemainder(dividingBy: 60)
-            return toNextMinute < 0.5 ? 60 : toNextMinute
+            return toNextMinute < 0.5 ? toNextMinute + 60 : toNextMinute
         }
     }
 }
