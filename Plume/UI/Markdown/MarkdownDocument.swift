@@ -88,6 +88,9 @@ final class MarkdownDocument {
     /// Counts finished writes, so a disk check can tell a save finished
     /// while it read.
     @ObservationIgnored private var writeCount = 0
+    /// The latest save's write. Each write waits for the one before, so an
+    /// older text never lands after a newer one.
+    @ObservationIgnored private var lastWrite: Task<Void, Never>?
     /// The disk text a `changedOnDisk` banner is about.
     @ObservationIgnored private var changedDiskText: String?
     /// Counts edits without copying the text, so a save can tell whether
@@ -190,8 +193,14 @@ final class MarkdownDocument {
         let edits = editCount
         savingTexts.append(text)
         defer { savingTexts.remove(at: savingTexts.firstIndex(of: text)!) }
-        do {
+        let previous = lastWrite
+        let write = Task { [writeURL] in
+            await previous?.value
             try await Self.write(text, to: writeURL)
+        }
+        lastWrite = Task { _ = try? await write.value }
+        do {
+            try await write.value
         } catch {
             throw SaveError(message: "Couldn't save \(fileName): \(error.localizedDescription)")
         }
