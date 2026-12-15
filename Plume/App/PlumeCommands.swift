@@ -112,7 +112,7 @@ extension FocusedValues {
 /// The menu items below take their chords from here, and
 /// `TerminalShortcutMonitor` claims the chords in `all` back when a terminal
 /// surface holds focus. The find chords stay out of `all`, so a focused
-/// terminal keeps ⌘F and ⌘G for its own search. Adding a shortcut means adding
+/// terminal keeps ⌘F and ⌘G for its own search; `reserved` lists them. Adding a shortcut means adding
 /// it here and using it in the button — there is no second list to update.
 enum PlumeShortcuts {
     static let showArchive = MenuShortcut("a", modifiers: [.command, .shift])
@@ -124,12 +124,16 @@ enum PlumeShortcuts {
     /// ⌘1 through ⌘9, selecting a tab by position.
     static let selectTab: [MenuShortcut] = (1...9).map { MenuShortcut(Character("\($0)")) }
 
-    static let findInChat = MenuShortcut("f")
-    static let findNext = MenuShortcut("g")
-    static let findPrevious = MenuShortcut("g", modifiers: [.command, .shift])
+    nonisolated static let findInChat = MenuShortcut("f")
+    nonisolated static let findNext = MenuShortcut("g")
+    nonisolated static let findPrevious = MenuShortcut("g", modifiers: [.command, .shift])
 
     static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
+
+    /// Chords no action may take: the find chords stay out of `all` so a
+    /// terminal keeps them, but a rebind onto one would silently shadow them.
+    nonisolated static let reserved: [MenuShortcut] = [findInChat, findNext, findPrevious]
 
     private static let fixed: [MenuShortcut] = [
         showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,

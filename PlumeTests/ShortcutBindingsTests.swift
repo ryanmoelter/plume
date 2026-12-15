@@ -81,10 +81,20 @@ struct ShortcutBindingsTests {
 
     @Test func noTwoDefaultOrFixedChordsCollide() {
         let composer = ShortcutAction.composerFormattingActions.compactMap(\.defaultShortcut)
-        let chords = PlumeShortcuts.all(with: ShortcutBindings()) + composer
+        let chords = PlumeShortcuts.all(with: ShortcutBindings()) + composer + PlumeShortcuts.reserved
         for (index, chord) in chords.enumerated() {
             #expect(!chords[(index + 1)...].contains(chord), "\(chord.displayName) is bound twice")
         }
+    }
+
+    @Test func aFindChordCannotBeRecordedOntoAnAction() {
+        var bindings = ShortcutBindings()
+        for chord in PlumeShortcuts.reserved {
+            let assigned = bindings.assign(chord, to: .sendNow)
+            #expect(!assigned)
+        }
+        #expect(bindings[.sendNow] == nil)
+        #expect(!PlumeShortcuts.all(with: bindings).contains(PlumeShortcuts.findNext))
     }
 
     @Test func homeShipsWithCommandShiftH() {
