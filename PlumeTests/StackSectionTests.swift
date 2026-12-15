@@ -520,21 +520,24 @@ struct StackGraphGeometryTests {
     private let rootRowTop: CGFloat = 0
     private let dot = CGRect(x: 0, y: 50, width: 5, height: 5)
 
-    @Test func theRootsLineHooksIntoTheTrunkDotsRightSide() {
+    @Test func theRootsLineBendsIntoTheTopOfTheTrunkDot() throws {
         var elements: [Path.Element] = []
-        StackGraphLayout.trunkEdge(fromNode: root, toTrunkNode: dot).forEach { elements.append($0) }
-        guard elements.count == 3,
-              case .move(let start) = elements[0],
-              case .line(let hookTop) = elements[1],
-              case .quadCurve(let end, let control) = elements[2]
-        else {
-            Issue.record("expected a move, a line and a curve, got \(elements)")
+        StackGraphLayout.edge(fromNode: root, toNode: dot, joinY: dot.minY).forEach { elements.append($0) }
+        guard elements.count == 3, case .curve(let end, _, _) = elements[1] else {
+            Issue.record("expected a move, a curve and a line, got \(elements)")
             return
         }
-        #expect(start == CGPoint(x: root.midX, y: root.maxY + StackGraphLayout.nodeGap))
-        #expect(hookTop.x == root.midX && hookTop.y < dot.minY)
-        #expect(end == CGPoint(x: dot.maxX + StackGraphLayout.nodeGap, y: dot.midY))
-        #expect(control == CGPoint(x: root.midX, y: dot.midY))
+        #expect(end.x == dot.midX)
+        #expect(end.y == dot.minY - StackGraphLayout.nodeGap)
+    }
+
+    @Test func theTrunksLineFadesFromTheRootRowsBottomToItsTop() {
+        let top = StackGraphLayout.trunkContinuationTop(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)
+        #expect(top == root.maxY + StackGraphLayout.nodeGap)
+        #expect(StackGraphLayout.trunkFade(rootRowBottom: 40, lineTop: top) == nil)
+        let rowBottom = root.maxY - 4
+        let faded = StackGraphLayout.trunkFade(rootRowBottom: rowBottom, lineTop: top)
+        #expect(faded?.start == rowBottom && faded?.end == top)
     }
 
     @Test func theTrunksLineRisesFromItsDotToTheRootsGlyph() {
@@ -546,15 +549,6 @@ struct StackGraphGeometryTests {
     @Test func theTrunksLineNeverLeavesTheRootsRow() {
         let bounds = StackGraphLayout.trunkContinuation(fromNode: dot, toRootNode: root, rootRowTop: 30).boundingRect
         #expect(bounds.minY == 30)
-    }
-
-    /// A quad curve stays inside its points' hull, so the bounds hold every x
-    /// the root's line reaches.
-    @Test func theRootsLineStaysClearOfTheTrunksLine() {
-        let dashed = StackGraphLayout.trunkContinuation(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop).boundingRect
-        let edge = StackGraphLayout.trunkEdge(fromNode: root, toTrunkNode: dot).boundingRect
-        #expect(edge.minY < dashed.maxY && edge.maxY > dashed.minY)
-        #expect(edge.minX > dashed.maxX)
     }
 
     @Test func anEdgeStopsShortOfBothNodes() {

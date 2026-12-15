@@ -69,27 +69,25 @@ enum StackGraphLayout {
         }
     }
 
-    /// The root's line runs straight down its lane and hooks into the side of
-    /// the trunk's dot, the way `list` prints `├─╯`, so the space above the
-    /// dot stays free for the trunk's own line.
-    static func trunkEdge(fromNode child: CGRect, toTrunkNode dot: CGRect) -> Path {
-        Path { path in
-            let end = CGPoint(x: dot.maxX + nodeGap, y: dot.midY)
-            path.move(to: CGPoint(x: child.midX, y: child.maxY + nodeGap))
-            path.addLine(to: CGPoint(x: child.midX, y: end.y - dot.height))
-            path.addQuadCurve(to: end, control: CGPoint(x: child.midX, y: end.y))
-        }
-    }
-
     /// The trunk's line on up past its dot into the root's row, for trunk
     /// commits the stack's base lacks. It stops short of the root's glyph and
     /// never leaves the root's row.
     static func trunkContinuation(fromNode dot: CGRect, toRootNode root: CGRect, rootRowTop: CGFloat) -> Path {
         Path { path in
-            let start = dot.minY - nodeGap
-            path.move(to: CGPoint(x: dot.midX, y: start))
-            path.addLine(to: CGPoint(x: dot.midX, y: min(start, max(root.maxY + nodeGap, rootRowTop))))
+            path.move(to: CGPoint(x: dot.midX, y: dot.minY - nodeGap))
+            path.addLine(to: CGPoint(x: dot.midX, y: trunkContinuationTop(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)))
         }
+    }
+
+    static func trunkContinuationTop(fromNode dot: CGRect, toRootNode root: CGRect, rootRowTop: CGFloat) -> CGFloat {
+        min(dot.minY - nodeGap, max(root.maxY + nodeGap, rootRowTop))
+    }
+
+    /// Where the trunk's line starts fading, the root row's bottom, and where
+    /// it is fully clear, its top. Nil when the row's bottom isn't above the
+    /// top, so the line stays solid.
+    static func trunkFade(rootRowBottom: CGFloat, lineTop: CGFloat) -> (start: CGFloat, end: CGFloat)? {
+        rootRowBottom < lineTop ? (rootRowBottom, lineTop) : nil
     }
 }
 
@@ -324,20 +322,29 @@ private struct StackGraphLines: View {
             ZStack {
                 edges.solid.stroke(color, lineWidth: 1)
                 edges.dashed.stroke(color, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                if let line = edges.trunkLine {
+                    line.path.stroke(line.shading(color, height: proxy.size.height), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                }
             }
         }
         .allowsHitTesting(false)
     }
 
-    private func edges(in proxy: GeometryProxy) -> (solid: Path, dashed: Path) {
+    private func edges(in proxy: GeometryProxy) -> (solid: Path, dashed: Path, trunkLine: TrunkLine?) {
         var solid = Path()
         var dashed = Path()
         let folds = Set(rows.filter { if case .fold = $0.kind { true } else { false } }.map(\.id))
         let trunkID = rows.first { if case .trunk = $0.kind { true } else { false } }?.id
+        var trunkLine: TrunkLine?
         if isTrunkAhead, let trunkID, let dot = anchors[trunkID]?.node,
            let root = rows.first(where: { $0.parentID == trunkID }).flatMap({ anchors[$0.id] }),
            let rootNode = root.node, let rootBlock = root.block {
-            dashed.addPath(StackGraphLayout.trunkContinuation(fromNode: proxy[dot], toRootNode: proxy[rootNode], rootRowTop: proxy[rootBlock].minY))
+            let (dotRect, rootRect, rowRect) = (proxy[dot], proxy[rootNode], proxy[rootBlock])
+            let top = StackGraphLayout.trunkContinuationTop(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY)
+            trunkLine = TrunkLine(
+                path: StackGraphLayout.trunkContinuation(fromNode: dotRect, toRootNode: rootRect, rootRowTop: rowRect.minY),
+                fade: StackGraphLayout.trunkFade(rootRowBottom: rowRect.maxY, lineTop: top)
+            )
         }
         for row in rows {
             guard let parentID = row.parentID,
@@ -345,16 +352,29 @@ private struct StackGraphLines: View {
                   let parentNode = anchors[parentID]?.node,
                   let block = anchors[row.id]?.block
             else { continue }
-            let edge = parentID == trunkID
-                ? StackGraphLayout.trunkEdge(fromNode: proxy[node], toTrunkNode: proxy[parentNode])
-                : StackGraphLayout.edge(fromNode: proxy[node], toNode: proxy[parentNode], joinY: proxy[block].maxY)
+            let joinY = parentID == trunkID ? proxy[parentNode].minY : proxy[block].maxY
+            let edge = StackGraphLayout.edge(fromNode: proxy[node], toNode: proxy[parentNode], joinY: joinY)
             if folds.contains(row.id) || folds.contains(parentID) {
                 dashed.addPath(edge)
             } else {
                 solid.addPath(edge)
             }
         }
-        return (solid, dashed)
+        return (solid, dashed, trunkLine)
+    }
+
+    private struct TrunkLine {
+        let path: Path
+        let fade: (start: CGFloat, end: CGFloat)?
+
+        func shading(_ color: Color, height: CGFloat) -> AnyShapeStyle {
+            guard let fade, height > 0 else { return AnyShapeStyle(color) }
+            return AnyShapeStyle(.linearGradient(
+                colors: [color, color.opacity(0)],
+                startPoint: UnitPoint(x: 0.5, y: fade.start / height),
+                endPoint: UnitPoint(x: 0.5, y: fade.end / height)
+            ))
+        }
     }
 }
 
