@@ -381,6 +381,7 @@ enum AgentLauncher {
             AdditionalDirectoryStore.grant(paths, to: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
+        TurnCutOff.attach(to: session, tab: tab, isResuming: resumeSessionID != nil && fork == nil && !blocks.hasContent)
         if blocks.hasContent {
             session.submit(blocks: blocks)
         }

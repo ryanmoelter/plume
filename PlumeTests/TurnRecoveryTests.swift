@@ -13,6 +13,7 @@ struct TurnRecoveryClassifyTests {
     private func result(
         isError: Bool = false,
         text: String? = nil,
+        stopReason: String? = nil,
         terminalReason: String? = nil,
         apiErrorStatus: Int? = nil
     ) -> TurnResult {
@@ -26,6 +27,7 @@ struct TurnRecoveryClassifyTests {
             cacheReadInputTokens: nil,
             cacheCreationInputTokens: nil,
             outputTokens: nil,
+            stopReason: stopReason,
             terminalReason: terminalReason,
             apiErrorStatus: apiErrorStatus
         )
@@ -82,9 +84,59 @@ struct TurnRecoveryClassifyTests {
     @Test func anOrdinaryTurnEndNeedsNoRecovery() {
         #expect(TurnRecoveryReason.classify(result(terminalReason: "completed"), wasInterrupted: false, rejectedLimit: rejected) == nil)
         #expect(TurnRecoveryReason.classify(
-            result(isError: true, text: "API Error: 500", terminalReason: "api_error", apiErrorStatus: 500),
-            wasInterrupted: false, rejectedLimit: nil
+            result(stopReason: "end_turn", terminalReason: "completed"), wasInterrupted: false, rejectedLimit: nil
         ) == nil)
+        #expect(TurnRecoveryReason.classify(result(), wasInterrupted: false, rejectedLimit: nil) == nil)
+    }
+
+    @Test func eachStopContinuingCanGetPastIsAnEarlyStop() {
+        let cases: [(TurnResult, StoppedEarlyCause)] = [
+            (result(stopReason: "max_tokens", terminalReason: "completed"), .maxTokens),
+            (result(stopReason: "max_tokens"), .maxTokens),
+            (result(isError: true, terminalReason: "max_turns"), .maxTurns),
+            (result(isError: true, text: "API Error: 529", terminalReason: "api_error", apiErrorStatus: 529), .apiError(status: 529)),
+            (result(isError: true, terminalReason: "api_error"), .apiError(status: nil)),
+            (result(isError: true, terminalReason: "model_error"), .modelError),
+            (result(isError: true, terminalReason: "malformed_tool_use_exhausted"), .modelError),
+            (result(isError: true, terminalReason: "aborted_streaming"), .streamAborted),
+            (result(isError: true, terminalReason: "aborted_tools"), .streamAborted),
+            (result(isError: true, terminalReason: "rapid_refill_breaker"), .streamAborted),
+        ]
+        for (ended, cause) in cases {
+            let reason = TurnRecoveryReason.classify(ended, wasInterrupted: false, rejectedLimit: nil)
+            #expect(reason == .stoppedEarly(cause), "\(String(describing: ended.terminalReason))")
+            #expect(reason?.offersContinue == true)
+            #expect(reason?.continuePrompt == TurnRecovery.stoppedEarlyPrompt)
+        }
+    }
+
+    @Test func aDeliberateOrUnfixableStopIsNotAnEarlyStop() {
+        let reasons = [
+            "prompt_too_long", "hook_stopped", "stop_hook_prevented", "tool_deferred", "background_requested", "image_error",
+        ]
+        for reason in reasons {
+            // Even with max_tokens, since the CLI's own reason is why the turn ended.
+            let ended = result(isError: true, stopReason: "max_tokens", terminalReason: reason)
+            #expect(TurnRecoveryReason.classify(ended, wasInterrupted: false, rejectedLimit: nil) == nil, "\(reason)")
+        }
+    }
+
+    @Test func a429APIErrorStaysAUsageLimit() {
+        let reason = TurnRecoveryReason.classify(
+            result(isError: true, terminalReason: "api_error", apiErrorStatus: 429), wasInterrupted: false, rejectedLimit: nil
+        )
+        #expect(reason == .usageLimit(rateLimitType: nil, resetsAt: nil))
+    }
+
+    @Test func anInterruptIsNeverAnEarlyStop() {
+        let cases = [
+            result(stopReason: "max_tokens"),
+            result(isError: true, terminalReason: "aborted_streaming"),
+            result(isError: true, terminalReason: "api_error", apiErrorStatus: 500),
+        ]
+        for interrupted in cases {
+            #expect(TurnRecoveryReason.classify(interrupted, wasInterrupted: true, rejectedLimit: nil) == nil)
+        }
     }
 }
 
@@ -200,6 +252,276 @@ struct TurnRecoverySchedulingTests {
     }
 }
 
+/// An early stop continues on its own only with the setting on, after
+/// `stoppedEarlyGrace`, and at most twice before something other than a
+/// continue is sent. Letting go of it clears the tab's turn-in-flight flag.
+@MainActor
+struct TurnRecoveryStoppedEarlyTests {
+    private final class Harness {
+        var now = Date(timeIntervalSince1970: 1_000_000)
+        var sleeps: [Duration] = []
+        var sent: [String] = []
+        var inFlight: [Date?] = []
+        var autoContinues = true
+    }
+
+    private func makeRecovery(_ harness: Harness) -> TurnRecovery {
+        let recovery = TurnRecovery(
+            now: { harness.now },
+            sleep: { duration in
+                harness.sleeps.append(duration)
+                harness.now = harness.now.addingTimeInterval(Double(duration.components.seconds))
+            }
+        )
+        recovery.send = { harness.sent.append($0) }
+        recovery.recordTurnInFlight = { harness.inFlight.append($0) }
+        recovery.autoContinuesStoppedReplies = { harness.autoContinues }
+        return recovery
+    }
+
+    /// What the session does as a sent continue starts its turn.
+    private func stopAndAutoContinue(_ recovery: TurnRecovery) async {
+        recovery.show(.stoppedEarly(.maxTokens), error: nil)
+        await recovery.autoContinueTask?.value
+        recovery.messageSent()
+        recovery.turnBegan()
+    }
+
+    @Test func withTheSettingOffItWaitsForResume() {
+        let harness = Harness()
+        harness.autoContinues = false
+        let recovery = makeRecovery(harness)
+
+        recovery.show(.stoppedEarly(.maxTokens), error: nil)
+
+        #expect(recovery.reason == .stoppedEarly(.maxTokens))
+        #expect(recovery.autoContinueAt == nil)
+        recovery.continueNow()
+        #expect(harness.sent == [TurnRecovery.stoppedEarlyPrompt])
+        #expect(recovery.reason == nil)
+    }
+
+    @Test func withTheSettingOnItContinuesAfterTheGrace() async {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+        let shownAt = harness.now
+
+        recovery.show(.stoppedEarly(.apiError(status: 529)), error: "API Error: 529")
+        #expect(recovery.autoContinueAt == shownAt.addingTimeInterval(TurnRecovery.stoppedEarlyGrace))
+        await recovery.autoContinueTask?.value
+
+        #expect(harness.sleeps == [.seconds(3)])
+        #expect(harness.sent == [TurnRecovery.stoppedEarlyPrompt])
+        #expect(recovery.consecutiveAutoContinues == 1)
+    }
+
+    @Test func autoContinuesStopAfterTwoUntilTheUserSends() async {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+
+        await stopAndAutoContinue(recovery)
+        await stopAndAutoContinue(recovery)
+        recovery.show(.stoppedEarly(.maxTokens), error: nil)
+
+        #expect(harness.sent.count == 2)
+        #expect(recovery.reason == .stoppedEarly(.maxTokens))
+        #expect(recovery.autoContinueTask == nil)
+
+        recovery.messageSent()
+        recovery.turnBegan()
+        recovery.show(.stoppedEarly(.maxTokens), error: nil)
+
+        #expect(recovery.consecutiveAutoContinues == 0)
+        #expect(recovery.autoContinueTask != nil)
+    }
+
+    @Test func aContinueTheUserSendsAlsoKeepsTheCount() async {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+        await stopAndAutoContinue(recovery)
+
+        recovery.show(.stoppedEarly(.maxTokens), error: nil)
+        recovery.cancelAutoContinue()
+        recovery.continueNow()
+        recovery.messageSent()
+
+        #expect(recovery.consecutiveAutoContinues == 1)
+    }
+
+    @Test func cancelKeepsTheBannerWithoutItsContinue() async {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+        recovery.show(.stoppedEarly(.exitedMidTurn), error: "claude exited")
+        let task = recovery.autoContinueTask
+
+        recovery.cancelAutoContinue()
+        await task?.value
+
+        #expect(harness.sent.isEmpty)
+        #expect(recovery.reason == .stoppedEarly(.exitedMidTurn))
+        #expect(recovery.autoContinueAt == nil)
+        #expect(recovery.covers(error: "claude exited"))
+    }
+
+    @Test func aShowThatHoldsTheDecisionBackDoesNotContinue() {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+
+        recovery.show(.stoppedEarly(.cutOffByRelaunch), error: nil, allowsAutoContinue: false)
+        #expect(recovery.autoContinueTask == nil)
+
+        recovery.autoContinueIfAllowed()
+        #expect(recovery.autoContinueTask != nil)
+    }
+
+    @Test func theSettingLeavesAUsageLimitAlone() {
+        let harness = Harness()
+        harness.autoContinues = false
+        let recovery = makeRecovery(harness)
+
+        recovery.show(.usageLimit(rateLimitType: nil, resetsAt: harness.now.addingTimeInterval(60)), error: nil)
+
+        #expect(recovery.autoContinueTask != nil)
+    }
+
+    @Test func turnsRecordTheFlagAndDismissingAnEarlyStopClearsIt() {
+        let harness = Harness()
+        harness.autoContinues = false
+        let recovery = makeRecovery(harness)
+
+        recovery.turnBegan()
+        recovery.show(.stoppedEarly(.exitedMidTurn), error: nil)
+        #expect(harness.inFlight == [harness.now])
+
+        recovery.dismiss()
+        #expect(harness.inFlight == [harness.now, nil])
+        #expect(recovery.reason == nil)
+    }
+
+    @Test func dismissingAnotherBannerLeavesTheFlag() {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+        recovery.show(.classifierAbort, error: nil)
+
+        recovery.dismiss()
+
+        #expect(harness.inFlight.isEmpty)
+    }
+
+    @Test func aRelaunchedSessionKeepsCounting() async {
+        let harness = Harness()
+        let previous = makeRecovery(harness)
+        previous.show(.stoppedEarly(.exitedMidTurn), error: nil)
+        await previous.autoContinueTask?.value
+
+        let next = makeRecovery(harness)
+        next.inherit(from: previous)
+        next.messageSent()
+
+        #expect(next.consecutiveAutoContinues == 1)
+    }
+}
+
+/// A tab's first resume after a relaunch shows a turn the relaunch cut off,
+/// read from `TaskTab.turnInFlightSince`, and only that first resume does.
+/// The flag follows the session's turns.
+@MainActor
+struct TurnCutOffTests {
+    private func makeSession(tab: TaskTab) -> HeadlessSession {
+        let session = HeadlessSession(tabID: tab.id, taskID: UUID(), statusEngine: StatusEngine(), quotaStore: QuotaStore())
+        session.debugLineSink = { _ in }
+        session.turnRecovery.autoContinuesStoppedReplies = { false }
+        return session
+    }
+
+    private func completed() -> TurnResult {
+        TurnResult(
+            subtype: "success", isError: false, text: "Done.", totalCostUSD: nil, contextWindow: nil, inputTokens: nil,
+            cacheReadInputTokens: nil, cacheCreationInputTokens: nil, outputTokens: nil, terminalReason: "completed"
+        )
+    }
+
+    @Test func recentIsMeasuredFromTheLaterOfTheFlagAndTheTranscript() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let minutes: (Double) -> Date = { now.addingTimeInterval(-$0 * 60) }
+        #expect(TurnCutOff.isRecent(turnStarted: minutes(10), transcriptModified: nil, now: now))
+        #expect(TurnCutOff.isRecent(turnStarted: minutes(30), transcriptModified: nil, now: now))
+        #expect(!TurnCutOff.isRecent(turnStarted: minutes(31), transcriptModified: nil, now: now))
+        #expect(TurnCutOff.isRecent(turnStarted: minutes(120), transcriptModified: minutes(5), now: now))
+        #expect(!TurnCutOff.isRecent(turnStarted: minutes(120), transcriptModified: minutes(45), now: now))
+        #expect(TurnCutOff.isRecent(turnStarted: minutes(5), transcriptModified: minutes(300), now: now))
+    }
+
+    @Test func theFirstResumeShowsTheCutOffTurnAndALaterOneDoesNot() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        tab.turnInFlightSince = Date().addingTimeInterval(-60)
+
+        let first = makeSession(tab: tab)
+        TurnCutOff.attach(to: first, tab: tab, isResuming: true)
+        #expect(first.turnRecovery.reason == .stoppedEarly(.cutOffByRelaunch))
+
+        let second = makeSession(tab: tab)
+        TurnCutOff.attach(to: second, tab: tab, isResuming: true)
+        #expect(second.turnRecovery.reason == nil)
+    }
+
+    @Test func aLaunchCarryingAMessageShowsNothing() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        tab.turnInFlightSince = Date().addingTimeInterval(-60)
+        let session = makeSession(tab: tab)
+
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false)
+
+        #expect(session.turnRecovery.reason == nil)
+    }
+
+    @Test func aTabWithNoTurnInFlightShowsNothing() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let session = makeSession(tab: tab)
+
+        TurnCutOff.attach(to: session, tab: tab, isResuming: true)
+
+        #expect(session.turnRecovery.reason == nil)
+    }
+
+    @Test func theFlagIsSetForATurnAndClearedAtItsEnd() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let session = makeSession(tab: tab)
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false)
+
+        session.submit(text: "go")
+        #expect(tab.turnInFlightSince != nil)
+
+        session.handle(.result(completed()))
+        #expect(tab.turnInFlightSince == nil)
+    }
+
+    @Test func anExitMidTurnKeepsTheFlagUntilDismissed() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let session = makeSession(tab: tab)
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false)
+        session.submit(text: "go")
+
+        session.debugExit(status: 1, errorLine: "boom")
+        #expect(session.turnRecovery.reason == .stoppedEarly(.exitedMidTurn))
+        #expect(tab.turnInFlightSince != nil)
+
+        session.turnRecovery.dismiss()
+        #expect(tab.turnInFlightSince == nil)
+    }
+
+    @Test func closingTheSessionKeepsTheFlag() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let session = makeSession(tab: tab)
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false)
+        session.submit(text: "go")
+
+        session.stop()
+
+        #expect(tab.turnInFlightSince != nil)
+    }
+}
+
 /// The session shows a recovery from the turn's `result` and the quota's
 /// rejected limit, sends the continue as an ordinary user turn, and drops the
 /// recovery when the next turn starts or the session closes.
@@ -276,6 +598,45 @@ struct HeadlessSessionTurnRecoveryTests {
         #expect(session.turnRecovery.reason == nil)
     }
 
+    @Test func anExitMidTurnIsAnEarlyStopThatCoversTheError() {
+        let (session, _) = makeSession(rejected: false)
+        session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.submit(text: "go")
+
+        session.debugExit(status: 1, errorLine: "boom")
+
+        #expect(session.turnRecovery.reason == .stoppedEarly(.exitedMidTurn))
+        #expect(session.turnRecovery.covers(error: session.lastError))
+    }
+
+    @Test func anExitAfterAnInterruptShowsNoRecovery() {
+        let (session, _) = makeSession(rejected: false)
+        session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.submit(text: "go")
+        session.interrupt()
+
+        session.debugExit(status: 1, errorLine: nil)
+
+        #expect(session.turnRecovery.reason == nil)
+    }
+
+    @Test func anOutputLimitOffersResumeWithItsOwnPrompt() {
+        let (session, userTurns) = makeSession(rejected: false)
+        session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.submit(text: "go")
+        session.handle(.result(TurnResult(
+            subtype: "success", isError: false, text: "Half a reply", totalCostUSD: nil, contextWindow: nil,
+            inputTokens: nil, cacheReadInputTokens: nil, cacheCreationInputTokens: nil, outputTokens: nil,
+            stopReason: "max_tokens", terminalReason: "completed"
+        )))
+        #expect(session.turnRecovery.reason == .stoppedEarly(.maxTokens))
+
+        session.turnRecovery.continueNow()
+
+        #expect(userTurns().last?.contains("Your previous reply stopped before it finished.") == true)
+        #expect(session.isWorking)
+    }
+
     @Test func anInterruptedTurnShowsNoRecovery() {
         let (session, _) = makeSession()
         session.submit(text: "go")
@@ -322,6 +683,27 @@ struct TurnRecoveryTextTests {
         #expect(TurnRecoveryText.controlValue(.classifierAbort, autoContinueAt: nil) == "classifier-abort")
     }
 
+    @Test func anEarlyStopNamesItsCauseAndTheWait() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .maxTokens, resumesAt: nil, now: now)
+            == "Reply stopped early · output limit")
+        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .apiError(status: 529), resumesAt: now.addingTimeInterval(3), now: now)
+            == "Reply stopped early · API error 529 · Resuming in 3s")
+        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .cutOffByRelaunch, resumesAt: now, now: now)
+            == "Reply stopped early · Plume quit mid-reply · Resuming…")
+        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .exitedMidTurn, resumesAt: nil, now: now)
+            == "Reply stopped early · Claude exited")
+    }
+
+    @Test func anEarlyStopsControlValueNamesItsCause() {
+        let at = Date(timeIntervalSince1970: 1_797_335_400)
+        #expect(TurnRecoveryText.controlValue(.stoppedEarly(.maxTokens), autoContinueAt: nil) == "stopped-early cause=max-tokens")
+        #expect(TurnRecoveryText.controlValue(.stoppedEarly(.apiError(status: 529)), autoContinueAt: at)
+            == "stopped-early cause=api-error-529 auto-continue=1797335400")
+        #expect(TurnRecoveryText.controlValue(.stoppedEarly(.cutOffByRelaunch), autoContinueAt: nil)
+            == "stopped-early cause=cut-off-by-relaunch")
+    }
+
     @Test func theScheduleTicksPerMinuteThenPerSecond() {
         #expect(CountdownSchedule.Entries.step(remaining: 150) == 30)
         #expect(CountdownSchedule.Entries.step(remaining: 120) == 60)
@@ -341,9 +723,16 @@ struct TurnRecoveryTranscriptTests {
         #expect(kind.markerLabel == "Continue")
     }
 
+    @Test func theEarlyStopPromptIsAContinueToo() {
+        let kind = InjectedContent.classify(text: InjectedContent.stoppedEarlyContinuePrompt, isMeta: false)
+        #expect(kind == .limitContinue)
+        #expect(kind.markerLabel == "Continue")
+    }
+
     @Test func otherTextMentioningContinueStaysTheUsers() {
         #expect(InjectedContent.classify(text: "continue", isMeta: false) == .userMessage)
         #expect(InjectedContent.classify(text: "You can continue now.", isMeta: false) == .userMessage)
+        #expect(InjectedContent.classify(text: "Your previous reply stopped before it finished.", isMeta: false) == .userMessage)
     }
 
     @Test func aClassifierDenialIsRecognizedFromItsResult() {
