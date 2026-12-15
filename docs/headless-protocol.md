@@ -658,6 +658,26 @@ Probed against 2.1.304 unless marked *(binary)*, which means read from the embed
 
 A `remote_control` request written before the `initialize` reply is accepted: a probe that wrote it ahead of `initialize` itself got `success` for both. A restarted session can therefore re-enable Remote Control right after launch.
 
+## How a turn ended — `terminal_reason`, limits and denials
+
+Verified against 2.1.340. Every `result` carries these beside `subtype` and `is_error`; a plain completed turn reads:
+
+```json
+{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed",
+ "permission_denials":[],"api_error_status":null, …}
+```
+
+- `stop_reason` is the API's, for the turn's last reply (`end_turn`, `tool_use`, `max_tokens`…).
+- `terminal_reason` is the CLI's own reason for ending the turn. The values, read from the binary: `completed`, `blocking_limit`, `max_turns`, `api_error`, `model_error`, `image_error`, `aborted_streaming`, `aborted_tools`, `prompt_too_long`, `malformed_tool_use_exhausted`, `rapid_refill_breaker`, `hook_stopped`, `stop_hook_prevented`, `tool_deferred`, `background_requested`.
+- `api_error_status` is the HTTP status of the API error that ended the turn, or null.
+- `permission_denials` lists every call the CLI refused without the host answering — a deny rule, `dontAsk`, or the auto mode classifier — each `{"tool_name":"Bash","tool_use_id":"toolu_…","tool_input":{…}}`. The schema documents that shape; no real denial has been captured yet (below). A denial carries no reason, so it cannot tell a classifier refusal from a deny rule.
+
+**There is no limit-reached `subtype`.** No real limit hit has been captured either. Plume reads a usage limit from `terminal_reason: "blocking_limit"`, from an `is_error` result with `api_error_status: 429`, or from an `is_error` result whose text names a limit while the stream's last `rate_limit_event` said `rejected` (`QuotaStore.rejectedLimit`). The reset time is that rejected event's `resetsAt`. `TurnRecoveryReason.classify` holds the rule; an interrupted turn is never a limit. After a limit, Plume offers to send the CLI's own resume prompt, verbatim: "You can continue now. Continue the task you were working on when the usage limit was reached; do not repeat work that is already complete." At the reset it sends it on its own, through the ordinary user-turn path. The pending continue lives in memory only, so a relaunch drops it, as the CLI does. The transcript shows the prompt as a short "Continue" (`InjectedContent.limitContinue`).
+
+**Auto mode's classifier has no event of its own.** A refusal it hands to a person arrives as an ordinary `can_use_tool` with `decision_reason_type: "classifier"`. One it decides itself is a `tool_result` with `is_error: true` whose text, from the binary, reads "Permission for this action was denied by the Claude Code auto mode classifier. Reason: …", plus an entry in `permission_denials`. Plume marks that tool row "Blocked by auto mode" from the transcript's result text (`AutoModeDenial`), so the mark survives a relaunch. After repeated refusals a headless run gives up, and the `result` text reads "Agent aborted: too many classifier denials in headless mode". Plume answers that with a banner that offers to switch the tab to Manual.
+
+Two attempts to provoke a classifier refusal on 2.1.340 with `--permission-mode auto` and `claude-haiku-5-5` failed: a `git push --force` to a nonexistent remote and a `curl … | sh` both ran, because the user's prompt asked for them explicitly. Neither produced a `can_use_tool`; both results had `"permission_denials":[]`.
+
 ## Error-shaped control responses
 
 A refused request comes back with `subtype: "error"` and a bare `error` string beside `request_id` — there is no `response` object:
@@ -679,7 +699,7 @@ Observed in order, from a real run:
 3. **`system` / `status`** — coarse activity (`"requesting"`).
 4. **`stream_event`** — raw Anthropic streaming events under `.event` (`message_start`, `content_block_start`, `content_block_delta`, `content_block_stop`, `message_delta`, `message_stop`). Only with `--include-partial-messages`. This is the live token feed.
 5. **`assistant`** / **`user`** — complete message envelopes, content blocks identical to the transcript's. `parent_tool_use_id` attributes a message to a subagent. Tool results arrive as `user` messages carrying `tool_result` blocks.
-6. **`result`** — one per turn: `subtype` (`success` / error kinds), `is_error`, `result` (final text), `stop_reason`, `terminal_reason`, `num_turns`, `duration_ms`, `ttft_ms`, `total_cost_usd`, a full `usage` breakdown, `modelUsage` (per model: `costUSD`, `contextWindow`, `maxOutputTokens`, token counts — **including subagent models**), `permission_denials`, and `subagent_stats`.
+6. **`result`** — one per turn: `subtype` (`success` / error kinds), `is_error`, `result` (final text), `stop_reason`, `terminal_reason`, `num_turns`, `duration_ms`, `ttft_ms`, `total_cost_usd`, a full `usage` breakdown, `modelUsage` (per model: `costUSD`, `contextWindow`, `maxOutputTokens`, token counts — **including subagent models**), `permission_denials`, and `subagent_stats`. How a turn ended has its own section above.
 
 Also defined in the schema: `attachment`, `prompt_suggestion`, and an auto-denial advisory event.
 
