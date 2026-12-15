@@ -81,42 +81,37 @@ struct ControlInputTests {
     }
 
     @Test func aChordThatRunsAModalStillReturns() async throws {
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 120, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false
-        defer { panel.close() }
-        let view = ModalChordView(frame: CGRect(x: 0, y: 0, width: 200, height: 100), panel: panel)
+        let view = ModalChordView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
         let window = makeWindow(content: view, size: view.frame.size)
         defer { window.close() }
 
         try await withTaskCancellationHandler {
             try await press("k", modifiers: ["command", "control", "option"], in: window)
         } onCancel: {
-            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.abortModal() } }
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { view.isReleased = true } }
         }
-        #expect(NSApp.modalWindow === panel)
+        #expect(view.isInModal)
 
-        NSApp.abortModal()
-        await eventually { view.modalEnded }
+        view.isReleased = true
+        await eventually { !view.isInModal }
     }
 
-    /// Runs a modal on its chord, as ⌘Q does with an agent running.
+    /// Spins a modal run loop on its chord, as `NSApp.runModal` does for ⌘Q
+    /// with an agent running. A real modal session would disable every other
+    /// test's menu chords while it runs.
     private final class ModalChordView: NSView {
-        let panel: NSPanel
-        var modalEnded = false
-
-        init(frame: CGRect, panel: NSPanel) {
-            self.panel = panel
-            super.init(frame: frame)
-        }
-
-        required init?(coder: NSCoder) { nil }
+        var isInModal = false
+        var isReleased = false
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard event.charactersIgnoringModifiers == "k",
                   event.modifierFlags.isSuperset(of: [.command, .control, .option])
             else { return super.performKeyEquivalent(with: event) }
-            NSApp.runModal(for: panel)
-            modalEnded = true
+            isInModal = true
+            while !isReleased {
+                RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
+            }
+            isInModal = false
             return true
         }
     }
