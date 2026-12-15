@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The continue Plume sends after a usage limit, as a short "Continue" bubble
-/// in the user's place. The prompt is the CLI's, and a paragraph of it in the
-/// user's voice would read as something they wrote; it is a click away.
+/// The continue Plume sends after a usage limit or an early stop, as a short
+/// "Continue" bubble in the user's place. A paragraph of prompt in the user's
+/// voice would read as something they wrote; it is a click away.
 ///
 /// The splitter treats it as an injected line, so it draws its own bubble
 /// with the user bubble's fill, padding and edge.

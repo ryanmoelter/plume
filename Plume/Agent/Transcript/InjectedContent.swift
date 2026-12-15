@@ -44,8 +44,8 @@ nonisolated enum InjectedContent: Equatable {
     /// A note about a session this one started, or the one that started it.
     /// The chat shows it as one line that selects that session's tab.
     case sideSessionEvent(SideSessionEvent)
-    /// The CLI's resume prompt after a usage limit, which Plume sends to
-    /// continue. It shows as a short "Continue" rather than the whole prompt.
+    /// A continue Plume sends, after a usage limit or a reply that stopped
+    /// early. It shows as a short "Continue" rather than the whole prompt.
     case limitContinue
 
     /// Whether this should render as the user's own prose.
@@ -333,7 +333,7 @@ nonisolated enum InjectedContent: Equatable {
         if let name = skillName(trimmed) {
             return .skill(name: name)
         }
-        if trimmed == limitContinuePrompt {
+        if trimmed == limitContinuePrompt || trimmed == stoppedEarlyContinuePrompt {
             return .limitContinue
         }
         // A meta line that matched nothing above is still not the user's
@@ -345,6 +345,9 @@ nonisolated enum InjectedContent: Equatable {
 
     /// The CLI's own resume prompt after a usage limit, which Plume sends verbatim.
     static let limitContinuePrompt = "You can continue now. Continue the task you were working on when the usage limit was reached; do not repeat work that is already complete."
+    /// Plume's own, after a reply that stopped early; the limit prompt would
+    /// tell Claude about a limit that never happened.
+    static let stoppedEarlyContinuePrompt = "Your previous reply stopped before it finished. Continue the task from where you left off; do not repeat work that is already complete."
 
     /// Complete `<system-reminder>`, `<system_instruction>` and
     /// `<side-sessions-event>` blocks at the front of a typed message, and the

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The way out of a turn that ended on a usage limit or a classifier abort,
-/// floated above the composer until it is acted on or a new turn starts.
+/// The way out of a turn that ended on a usage limit, a classifier abort or
+/// an early stop, floated above the composer until it is acted on or a new turn starts.
 ///
 /// Sits beside `RewindFailureToast` for the same reason: it reports a live
 /// property of the session, not something at a point in the transcript.
@@ -22,6 +22,8 @@ struct TurnRecoveryBanner: View, ThemedView {
                     usageLimit(recovery, rateLimitType: rateLimitType, resetsAt: resetsAt)
                 case .classifierAbort:
                     classifierAbort(recovery)
+                case .stoppedEarly(let cause):
+                    stoppedEarly(recovery, cause: cause)
                 }
             }
             .font(typography.caption.font)
@@ -97,6 +99,42 @@ struct TurnRecoveryBanner: View, ThemedView {
             .buttonStyle(.borderless)
             .help("Dismiss")
             .plumeID(AccessibilityID.turnRecoveryDismiss, invoke: { recovery.cancel() })
+        }
+    }
+
+    private func stoppedEarly(_ recovery: TurnRecovery, cause: StoppedEarlyCause) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "pause.circle")
+                .imageScale(.small)
+                .foregroundStyle(colors.attention)
+            stoppedEarlyTitle(recovery, cause: cause)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if recovery.autoContinueAt != nil {
+                Button("Cancel", action: { recovery.cancelAutoContinue() })
+                    .help("Don't resume on its own")
+                    .plumeID(AccessibilityID.turnRecoveryCancel, invoke: { recovery.cancelAutoContinue() })
+            } else {
+                Button("Dismiss", action: { recovery.dismiss() })
+                    .plumeID(AccessibilityID.turnRecoveryDismiss, invoke: { recovery.dismiss() })
+            }
+            Button("Resume", action: { recovery.continueNow() })
+                .buttonStyle(.borderedProminent)
+                .help("Ask Claude to continue where it left off")
+                .plumeID(AccessibilityID.turnRecoveryResume, invoke: { recovery.continueNow() })
+        }
+    }
+
+    @ViewBuilder
+    private func stoppedEarlyTitle(_ recovery: TurnRecovery, cause: StoppedEarlyCause) -> some View {
+        if let target = recovery.autoContinueAt {
+            TimelineView(CountdownSchedule(target: target)) { context in
+                Text(TurnRecoveryText.stoppedEarlyTitle(cause: cause, resumesAt: target, now: context.date))
+                    .lineLimit(1)
+                    .monospacedDigit()
+            }
+        } else {
+            Text(TurnRecoveryText.stoppedEarlyTitle(cause: cause, resumesAt: nil, now: Date()))
+                .lineLimit(1)
         }
     }
 
@@ -180,14 +218,50 @@ enum TurnRecoveryText {
         return "\(date.formatted(.dateTime.weekday(.abbreviated))) at \(time)"
     }
 
+    static func stoppedEarlyCause(_ cause: StoppedEarlyCause) -> String {
+        switch cause {
+        case .maxTokens: "output limit"
+        case .maxTurns: "turn limit"
+        case .apiError(let status?): "API error \(status)"
+        case .apiError(nil): "API error"
+        case .modelError: "model error"
+        case .streamAborted: "stream aborted"
+        case .exitedMidTurn: "Claude exited"
+        case .cutOffByRelaunch: "Plume quit mid-reply"
+        }
+    }
+
+    static func stoppedEarlyTitle(cause: StoppedEarlyCause, resumesAt: Date?, now: Date) -> String {
+        let stopped = "Reply stopped early · \(stoppedEarlyCause(cause))"
+        guard let resumesAt else { return stopped }
+        let remaining = resumesAt.timeIntervalSince(now)
+        guard remaining > 0 else { return "\(stopped) · Resuming…" }
+        return "\(stopped) · Resuming in \(duration(remaining))"
+    }
+
+    static func causeToken(_ cause: StoppedEarlyCause) -> String {
+        switch cause {
+        case .maxTokens: "max-tokens"
+        case .maxTurns: "max-turns"
+        case .apiError(let status?): "api-error-\(status)"
+        case .apiError(nil): "api-error"
+        case .modelError: "model-error"
+        case .streamAborted: "stream-aborted"
+        case .exitedMidTurn: "exited-mid-turn"
+        case .cutOffByRelaunch: "cut-off-by-relaunch"
+        }
+    }
+
     static func controlValue(_ reason: TurnRecoveryReason, autoContinueAt: Date?) -> String {
+        let auto = autoContinueAt.map { " auto-continue=\(Int($0.timeIntervalSince1970))" } ?? ""
         switch reason {
         case .usageLimit(_, let resetsAt):
             let resets = resetsAt.map { String(Int($0.timeIntervalSince1970)) } ?? "unknown"
-            let auto = autoContinueAt.map { " auto-continue=\(Int($0.timeIntervalSince1970))" } ?? ""
             return "usage-limit resets=\(resets)\(auto)"
         case .classifierAbort:
             return "classifier-abort"
+        case .stoppedEarly(let cause):
+            return "stopped-early cause=\(causeToken(cause))\(auto)"
         }
     }
 }

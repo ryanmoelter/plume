@@ -72,6 +72,15 @@ struct AgentsSettingsPane: View {
                             settings.queuedMessageDelivery = delivery
                         }
                     )
+                    Toggle(isOn: $settings.autoContinuesStoppedReplies) {
+                        Text("Continue replies that stop early")
+                        Text("Claude picks a reply that stopped too soon back up after a few seconds, instead of waiting for Resume. After Plume quits mid-reply, only a reply active in the last 30 minutes continues.")
+                    }
+                    .plumeID(
+                        AccessibilityID.settingsAutoContinuesStoppedRepliesToggle,
+                        value: settings.autoContinuesStoppedReplies ? "on" : "off",
+                        invoke: { settings.autoContinuesStoppedReplies.toggle() }
+                    )
                     Toggle("Always show credit and Fable quota", isOn: $settings.alwaysShowsCreditAndFableQuota)
                         .plumeID(
                             AccessibilityID.settingsAlwaysShowsCreditAndFableQuotaToggle,

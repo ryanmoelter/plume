@@ -133,6 +133,7 @@ enum AccessibilityID {
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
     static let settingsAlwaysShowsCreditAndFableQuotaToggle = "settings-always-shows-credit-and-fable-quota-toggle"
     static let settingsReadsClaudeUsageToggle = "settings-reads-claude-usage-toggle"
+    static let settingsAutoContinuesStoppedRepliesToggle = "settings-auto-continues-stopped-replies-toggle"
     static let settingsSidebarColorsTaskIconsToggle = "settings-sidebar-colors-task-icons-toggle"
     static let settingsSidebarTwoToneIconsToggle = "settings-sidebar-two-tone-icons-toggle"
     static let settingsSidebarPreview = "settings-sidebar-preview"
@@ -600,17 +601,19 @@ enum AccessibilityID {
     static let chatForkFailureCloseTab = "chat-fork-failure-close-tab"
     /// The disclosure under a slash command, labelled with its piece id.
     static let slashCommandPrompt = "slash-command-prompt"
-    /// The "Continue" bubble Plume sends after a usage limit, labelled with
-    /// its piece id. `value` is `collapsed` or `expanded`; invoking toggles it.
+    /// The "Continue" bubble Plume sends after a usage limit or an early
+    /// stop, labelled with its piece id. `value` is `collapsed` or `expanded`; invoking toggles it.
     static let limitContinueBubble = "limit-continue-bubble"
 
     // MARK: Turn recovery banner
 
-    /// The banner after a usage limit or a classifier abort. `value` is
-    /// `usage-limit resets=<epoch seconds>` (`resets=unknown` without a
-    /// reset time) plus ` auto-continue=<epoch seconds>` while one is
-    /// scheduled, or `classifier-abort`.
+    /// The banner after a usage limit, a classifier abort or an early stop.
+    /// `value` is `usage-limit resets=<epoch seconds>` (`resets=unknown`
+    /// without a reset time), `classifier-abort`, or `stopped-early
+    /// cause=<cause>`, plus ` auto-continue=<epoch seconds>` while a continue
+    /// is scheduled.
     static let turnRecoveryBanner = "turn-recovery-banner"
+    static let turnRecoveryResume = "turn-recovery-resume"
     static let turnRecoveryContinueNow = "turn-recovery-continue-now"
     static let turnRecoveryCancel = "turn-recovery-cancel"
     static let turnRecoveryUseReset = "turn-recovery-use-reset"

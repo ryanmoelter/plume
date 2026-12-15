@@ -230,8 +230,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         dismissedSideQuestionID = sideQuestions.last?.id
     }
 
-    /// The banner offering a way out of a turn that ended on a usage limit
-    /// or a classifier abort.
+    /// The banner offering a way out of a turn that ended on a usage limit,
+    /// a classifier abort or an early stop.
     @ObservationIgnored let turnRecovery = TurnRecovery()
 
     /// Why the last rewind did not happen, until the user dismisses it.
@@ -404,6 +404,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     func debugExit(status: Int32, errorLine: String?) {
         handleExit(status: status, errorLine: errorLine)
+    }
+
+    /// Ends the process as if it died mid-turn, which its exit then reports.
+    func debugTerminateMidTurn() -> AgentProcess? {
+        isWorking = true
+        process?.terminate()
+        return process
     }
 
     /// Feeds the live-text path without a process, so `SmokeHarness` can
@@ -1043,6 +1050,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             break
         }
         if previous.restartedAtTurnEnd { requestTitleIfDue() }
+        turnRecovery.inherit(from: previous.turnRecovery)
     }
 
     /// The mode the CLI last confirmed, which decides Plume's own tool
@@ -1669,6 +1677,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        turnRecovery.messageSent()
         beginUnpromptedTurn()
     }
 
@@ -1682,7 +1691,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         hostMessagesAwaitingTurn = HostMessageTally()
         isWorking = true
         lastError = nil
-        turnRecovery.clear()
+        turnRecovery.turnBegan()
         wasInterrupted = false
         reportStatus(.working)
         endSubagentWakeHold()
@@ -1963,6 +1972,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         reportStatus(reported, notifiable: reported != .error || hasUserSubmitted)
+        if unfinished, !wasInterrupted { turnRecovery.show(.stoppedEarly(.exitedMidTurn), error: lastError) }
         if unfinished {
             onTurnFinished?(AgentTurnOutcome(
                 text: lastError ?? "claude exited with status \(status)",
