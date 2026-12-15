@@ -715,7 +715,7 @@ struct ChatTabView: View, ThemedView {
     /// is what keeps the measurement from feeding back into itself.
     private func bottomChrome(transcript: Transcript) -> some View {
         VStack(spacing: dimensions.panelContentInset) {
-            if let error = headlessSession?.lastError, !error.isEmpty {
+            if let error = headlessSession?.lastError, !error.isEmpty, !isErrorCoveredByRecovery(error) {
                 HStack(alignment: .top) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
@@ -738,6 +738,8 @@ struct ChatTabView: View, ThemedView {
             RemoteControlToast(tabID: tab.id)
                 .listItemPadding(vertical: false)
             RewindFailureToast(tabID: tab.id)
+                .listItemPadding(vertical: false)
+            TurnRecoveryBanner(tabID: tab.id, onSwitchToManual: switchToManualMode)
                 .listItemPadding(vertical: false)
             if !commandRuns.isEmpty {
                 commandRunsView

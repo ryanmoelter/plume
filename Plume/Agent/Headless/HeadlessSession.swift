@@ -230,6 +230,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         dismissedSideQuestionID = sideQuestions.last?.id
     }
 
+    /// The banner offering a way out of a turn that ended on a usage limit
+    /// or a classifier abort.
+    @ObservationIgnored let turnRecovery = TurnRecovery()
+
     /// Why the last rewind did not happen, until the user dismisses it.
     private(set) var rewindFailure: String?
 
@@ -389,6 +393,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         self.quotaStore = quotaStore
         self.usagePoller = usagePoller
         self.backgroundTasks = backgroundTasks
+        turnRecovery.send = { [weak self] text in self?.submit(text: text) }
     }
 
     #if DEBUG
@@ -520,6 +525,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         endBackgroundTaskWakeHold()
         isClosed = true
         clearPendingRestart()
+        turnRecovery.clear()
         mcpServer?.cancelAllCalls()
         let closing = process
         process = nil
@@ -1676,6 +1682,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         hostMessagesAwaitingTurn = HostMessageTally()
         isWorking = true
         lastError = nil
+        turnRecovery.clear()
         wasInterrupted = false
         reportStatus(.working)
         endSubagentWakeHold()
@@ -1842,6 +1849,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
             reportStatus(.awaitingReply)
         }
+        turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit, error: lastError)
         lastAssistantMessageID = nil
         wasInterrupted = false
         hasCompletedTurn = true

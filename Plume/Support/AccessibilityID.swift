@@ -600,6 +600,25 @@ enum AccessibilityID {
     static let chatForkFailureCloseTab = "chat-fork-failure-close-tab"
     /// The disclosure under a slash command, labelled with its piece id.
     static let slashCommandPrompt = "slash-command-prompt"
+    /// The "Continue" bubble Plume sends after a usage limit, labelled with
+    /// its piece id. `value` is `collapsed` or `expanded`; invoking toggles it.
+    static let limitContinueBubble = "limit-continue-bubble"
+
+    // MARK: Turn recovery banner
+
+    /// The banner after a usage limit or a classifier abort. `value` is
+    /// `usage-limit resets=<epoch seconds>` (`resets=unknown` without a
+    /// reset time) plus ` auto-continue=<epoch seconds>` while one is
+    /// scheduled, or `classifier-abort`.
+    static let turnRecoveryBanner = "turn-recovery-banner"
+    static let turnRecoveryContinueNow = "turn-recovery-continue-now"
+    static let turnRecoveryCancel = "turn-recovery-cancel"
+    static let turnRecoveryUseReset = "turn-recovery-use-reset"
+    static let turnRecoverySwitchToManual = "turn-recovery-switch-to-manual"
+    static let turnRecoveryDismiss = "turn-recovery-dismiss"
+    /// The "Blocked by auto mode" tag on a tool call the classifier refused,
+    /// labelled with the tool use id.
+    static let toolCallAutoModeBlocked = "tool-call-auto-mode-blocked"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
     /// A finished turn's "Worked for" row, labelled with its turn key (the

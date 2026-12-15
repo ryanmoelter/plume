@@ -96,6 +96,10 @@ struct ToolCallRow: View, ThemedView {
                     WorkingEllipsis(color: colors.activity)
                         .fixedSize()
                 }
+                if call.isBlockedByAutoMode {
+                    AutoModeBlockedTag(toolUseID: call.id)
+                        .padding(.leading, 4)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .font(typography.caption.font)

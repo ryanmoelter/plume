@@ -44,6 +44,9 @@ nonisolated enum InjectedContent: Equatable {
     /// A note about a session this one started, or the one that started it.
     /// The chat shows it as one line that selects that session's tab.
     case sideSessionEvent(SideSessionEvent)
+    /// The CLI's resume prompt after a usage limit, which Plume sends to
+    /// continue. It shows as a short "Continue" rather than the whole prompt.
+    case limitContinue
 
     /// Whether this should render as the user's own prose.
     var isUserProse: Bool {
@@ -58,7 +61,7 @@ nonisolated enum InjectedContent: Equatable {
     /// Claude Code, Plume or another session wrote under the user's role.
     var isSentByUser: Bool {
         switch self {
-        case .userMessage, .pastedContent, .shellCommand, .interrupted: true
+        case .userMessage, .pastedContent, .shellCommand, .interrupted, .limitContinue: true
         case .slashCommand: slashCommandLine != nil
         default: false
         }
@@ -123,6 +126,7 @@ nonisolated enum InjectedContent: Equatable {
         case .systemNote: return "System note"
         case .compactSummary: return "Compacted context"
         case .sideSessionEvent(let event): return event.summary
+        case .limitContinue: return "Continue"
         }
     }
 
@@ -140,6 +144,7 @@ nonisolated enum InjectedContent: Equatable {
         case .systemNote: return "info.circle"
         case .compactSummary: return "arrow.down.right.and.arrow.up.left"
         case .sideSessionEvent(let event): return event.fromParent ? "arrow.turn.left.up" : "arrow.turn.down.right"
+        case .limitContinue: return "arrow.clockwise"
         }
     }
 
@@ -154,7 +159,7 @@ nonisolated enum InjectedContent: Equatable {
     /// wrapper blocks and command output that monospace serves better.
     var bodyStyle: BodyStyle {
         switch self {
-        case .commandOutput, .commandCaveat, .compactSummary, .pastedContent, .agentMessage:
+        case .commandOutput, .commandCaveat, .compactSummary, .pastedContent, .agentMessage, .limitContinue:
             return .markdown
         default: return .monospaced
         }
@@ -328,12 +333,18 @@ nonisolated enum InjectedContent: Equatable {
         if let name = skillName(trimmed) {
             return .skill(name: name)
         }
+        if trimmed == limitContinuePrompt {
+            return .limitContinue
+        }
         // A meta line that matched nothing above is still not the user's
         // prose — better an unlabeled marker than words they never wrote.
         return isMeta ? .systemNote : .userMessage
     }
 
     private static let injectedWrapperTags = ["system-reminder", "system_instruction"]
+
+    /// The CLI's own resume prompt after a usage limit, which Plume sends verbatim.
+    static let limitContinuePrompt = "You can continue now. Continue the task you were working on when the usage limit was reached; do not repeat work that is already complete."
 
     /// Complete `<system-reminder>`, `<system_instruction>` and
     /// `<side-sessions-event>` blocks at the front of a typed message, and the

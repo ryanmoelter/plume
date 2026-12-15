@@ -162,6 +162,8 @@ struct ChatPieceView: View, ThemedView {
                 ShellCommandRow(shell: shell)
             } else if case let .sideSessionEvent(event) = kind {
                 SideSessionEventRow(event: event)
+            } else if kind == .limitContinue {
+                LimitContinueRow(text: text, key: piece.id)
             } else {
                 InjectedContentRow(kind: kind, text: text)
             }
