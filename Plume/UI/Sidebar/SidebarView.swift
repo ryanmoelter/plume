@@ -199,6 +199,7 @@ struct SidebarView: View {
                 .plumeMenuItem(
                     AccessibilityID.taskRemoteControlAllButton,
                     label: TitleStore.shared.displayTitle(for: task),
+                    value: TaskRemoteControlAllButton.title(for: task),
                     isPresent: TaskRemoteControlAllButton.isOffered(for: task)
                 ) { TaskRemoteControlAllButton.apply(to: task) }
                 .plumeMenuItem(

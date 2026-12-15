@@ -107,6 +107,7 @@ struct RemoteControlRow: View, ThemedView {
             .help(helpText)
             .plumeMenuItem(
                 AccessibilityID.infoPaneRemoteControlChildrenItem,
+                value: childrenTitle,
                 isPresent: !liveChildren.isEmpty,
                 invoke: toggleChildren
             )
