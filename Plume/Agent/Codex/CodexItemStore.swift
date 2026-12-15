@@ -683,7 +683,8 @@ final class CodexItemStore {
     private static func summarize(_ name: String, _ detail: String) -> String {
         let line = detail.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? detail
         guard !line.isEmpty else { return name }
-        return "\(name)(\(line.count > 60 ? String(line.prefix(60)) + "…" : line))"
+        let limit = ToolCallSummary.maxFullDetailLength
+        return "\(name)(\(line.count > limit ? String(line.prefix(limit)) + "…" : line))"
     }
 
     private static func joined(_ first: String?, _ second: String?) -> String? {

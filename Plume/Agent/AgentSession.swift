@@ -55,6 +55,10 @@ protocol AgentSession: AnyObject, Observable {
     /// Every message `removeQueuedMessage` took off the queue, oldest first,
     /// so whoever queued one can tell it never went to the agent.
     var withdrawnQueuedMessages: [[UserContentBlock]] { get }
+    /// Messages written to the CLI that its transcript does not carry yet.
+    var sentMessages: [OptimisticSentMessage] { get }
+    /// Releases the sent messages `transcript` now carries.
+    func settleSentMessages(against transcript: [ChatMessage])
 
     /// Whether the CLI can propose a plan for approval. False hides the plan
     /// dock outright — a CLI without the concept never produces one, and an

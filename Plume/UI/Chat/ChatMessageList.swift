@@ -65,10 +65,18 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// The agent messages the reader has opened past their preview. View
     /// state only: every message starts collapsed again in a new view.
     @State private var expandedAgentMessages: Set<String> = []
+    /// Only for a list with no tab; a tab's turns are kept per tab.
+    @State private var untabbedTurns = ChatTurnExpansion()
 
     /// The ids the last rebuild produced, so the next one can name what
     /// arrived. See `ChatListMotion`.
     @State private var previousPieceIDs: [String] = []
+    /// The last rebuild's `ChatListMotion.handoffs`.
+    @State private var handoffs: [String: String] = [:]
+    /// The last rebuild's user rows, and the optimistic ones among the
+    /// pieces last shown, for `ChatListMotion.handoffs` to pair.
+    @State private var builtUserRows: [String: ChatMessage] = [:]
+    @State private var shownOptimisticRows: [String: ChatMessage] = [:]
 
     /// A rebuild waiting out `streamRebuildInterval`. Deltas land dozens of
     /// times a second and each rebuild splits the whole transcript, while
@@ -190,7 +198,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 chatFontSize: chatFontSize,
                 workStartedAt: tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
                 linkDirectory: linkDirectory,
-                arrivals: arrivals
+                arrivals: arrivals,
+                handoffs: handoffs
             ),
             revealModel: revealModel,
             paneFocus: paneFocus,
@@ -198,6 +207,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             redoContext: redoContext,
             onOpenPlan: onOpenPlan,
             onToggleAgentMessage: toggleAgentMessage,
+            onToggleTurn: toggleTurn,
             onVisiblePieceIDs: { visiblePieceIDs = $0 },
             onDetachedChange: { jumpButton.isDetached = $0 }
         )
@@ -205,6 +215,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         .onChange(of: status) { rebuildPieces() }
         .onChange(of: pendingToolUseIDs) { rebuildPieces() }
         .onChange(of: rebuildRequest) { rebuildPieces() }
+        .onChange(of: turnExpansion.overrides) { rebuildPieces() }
+        .onChange(of: settings.collapsesFinishedTurns) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
         .onChange(of: dimensions.contentWidth) { rebuildPieces() }
         .onChange(of: referenceRevision) { rebuildPieces() }
@@ -255,6 +267,28 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         rebuildPieces()
     }
 
+    /// Holds the reader on the toggle row, which both directions leave in
+    /// place: the turn's work opens and closes below it.
+    private func toggleTurn(_ key: String) {
+        let id = ChatTurnCollapse.toggleID(key)
+        guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let isExpanded, _) = row.content
+        else { return }
+        commands.hold(pieceID: id, overridingFollow: true)
+        // The overrides changing rebuilds the pieces.
+        turnExpansion.setExpanded(!isExpanded, turn: key)
+    }
+
+    private var turnExpansion: ChatTurnExpansion {
+        tabID.map(ChatTurnExpansion.forTab) ?? untabbedTurns
+    }
+
+    private var turnPolicy: ChatTurnCollapse.Policy {
+        ChatTurnCollapse.Policy(
+            collapsesFinishedTurns: settings.collapsesFinishedTurns,
+            overrides: turnExpansion.overrides
+        )
+    }
+
     private func scheduleStreamRebuild() {
         guard pendingStreamRebuild == nil else { return }
         pendingStreamRebuild = Task { @MainActor in
@@ -289,12 +323,16 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
         let revision = referenceRevision
+        let policy = turnPolicy
+        var turns = ChatTurnCollapse.Plan.empty
         let split = { (status: TaskStatus) in
-            cache.pieces(
+            turns = cache.turnPlans.plan(for: merged, status: status, policy: policy)
+            return cache.pieces(
                 for: merged,
                 status: status,
                 hiddenToolUseIDs: pendingToolUseIDs,
                 expandedAgentMessages: expandedAgentMessages,
+                turns: turns,
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
@@ -307,10 +345,14 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             )
         }
         var rebuilt = split(status)
+        builtUserRows = userRows(of: merged)
         if let tabID { store.want(cache.referenceTargets, owner: tabID, mount: chipMount) }
         // A title arriving grows a finished message without anything new
         // being written, so it shows at once rather than revealing again.
-        let settling = revision == builtReferenceRevision ? [] : Set(merged.lazy.filter { !$0.isLive }.map(\.id))
+        var settling = revision == builtReferenceRevision ? [] : Set(merged.lazy.filter { !$0.isLive }.map(\.id))
+        // Folding a turn changes its messages' lengths without anything new
+        // being written.
+        settling.formUnion(turns.finishedMessageIDs)
         builtReferenceRevision = revision
         // Before the pieces reach the list, so a new message's rows mount
         // with its reveal already in place.
@@ -322,6 +364,15 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         showRevealedPieces()
         outline = cache.outline
         pinSentPrompt()
+    }
+
+    /// The user rows `ChatListMotion.handoffs` may pair. Every one only
+    /// while an optimistic row is showing, since only its departure pairs
+    /// anything; otherwise just the optimistic rows, to know when one is.
+    private func userRows(of merged: [ChatMessage]) -> [String: ChatMessage] {
+        let canHandOff = !shownOptimisticRows.isEmpty
+        let rows = merged.lazy.filter { $0.role == .user && (canHandOff || OptimisticRow.isOptimistic(messageID: $0.id)) }
+        return Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
     }
 
     /// Hands the list every piece the reveal has reached, and asks the reveal
@@ -338,9 +389,14 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             }
         }
         let ids = shown.map(\.id)
-        let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids)
+        let rows = builtUserRows
+        let departing = shownOptimisticRows
+        let handoffs = ChatListMotion.handoffs(previous: shownPieces, current: shown) { rows[$0] ?? departing[$0] }
+        shownOptimisticRows = rows.filter { OptimisticRow.isOptimistic(messageID: $0.key) }
+        let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids).subtracting(handoffs.keys)
         if !arrived.isEmpty { arrivals = arrived }
         previousPieceIDs = ids
+        self.handoffs = ChatListMotion.handoffs(handoffs, carrying: self.handoffs, current: ids)
         shownPieces = shown
         thresholds.merge(heldTurnTargets) { min($0, $1) }
         revealModel?.watch(thresholds) {
@@ -366,13 +422,32 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     private func pinSentPrompt() {
         let ids = messages.map(\.id)
         defer { previousMessageIDs = ids }
-        guard !previousMessageIDs.isEmpty,
-              ids.count > previousMessageIDs.count,
-              ids.starts(with: previousMessageIDs) else { return }
-        let appendedIDs = Set(ids[previousMessageIDs.count...])
-        guard let entry = outline.entries.last(where: { $0.kind.isSentByUser && appendedIDs.contains($0.messageID) })
+        let appendedIDs = ChatSendPin.candidateIDs(previous: previousMessageIDs, current: ids)
+        guard !appendedIDs.isEmpty,
+              let entry = outline.entries.last(where: { $0.kind.isSentByUser && appendedIDs.contains($0.messageID) })
         else { return }
         commands.pin(pieceID: entry.id)
+    }
+}
+
+/// Which messages a rebuild added that the send-to-top pin may go to.
+///
+/// By identity rather than position, since a sent row sits where it was
+/// sent, so transcript rows can land above it in the same rebuild. Empty
+/// on a first build and on a transcript that did not just grow, such as
+/// a resume. A transcript row taking over from an optimistic row is that
+/// row arriving, not a new send, so while one departs only new optimistic
+/// rows count.
+nonisolated enum ChatSendPin {
+    static func candidateIDs(previous: [String], current: [String]) -> Set<String> {
+        guard !previous.isEmpty else { return [] }
+        let isTranscriptRow = { (id: String) in !OptimisticRow.isOptimistic(messageID: id) }
+        guard current.filter(isTranscriptRow).starts(with: previous.filter(isTranscriptRow)) else { return [] }
+        let previousIDs = Set(previous)
+        let added = Set(current).subtracting(previousIDs)
+        let currentIDs = Set(current)
+        let departed = previous.contains { OptimisticRow.isOptimistic(messageID: $0) && !currentIDs.contains($0) }
+        return departed ? added.filter { OptimisticRow.isOptimistic(messageID: $0) } : added
     }
 }
 

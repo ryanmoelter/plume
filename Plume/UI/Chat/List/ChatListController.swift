@@ -22,6 +22,9 @@ struct ChatListInputs: Equatable {
     /// Resolves relative paths in a clicked link.
     var linkDirectory: URL?
     var arrivals: Set<String> = []
+    /// New piece ids keyed to the optimistic pieces they take over from
+    /// (`ChatListMotion.handoffs`), for this update only.
+    var handoffs: [String: String] = [:]
 }
 
 /// The handle `ChatMessageList` keeps to ask the custom list for a scroll.
@@ -55,6 +58,20 @@ final class ChatListCommands {
     func hold(pieceID: String, overridingFollow: Bool) {
         controller?.hold(pieceID: pieceID, overridingFollow: overridingFollow)
     }
+
+    /// Scrolls to a piece that a collapsed turn may be hiding: expands the
+    /// turn, then jumps once the piece is in the list. `turnKey` comes from
+    /// `ChatTurnCollapse.turnKey(containing:in:)`.
+    ///
+    /// Only a collapsed turn gets an override: one on a turn that hides
+    /// nothing yet would keep it open after the next send.
+    func reveal(pieceID: String, turnKey: String?) {
+        if let turnKey, let controller, let tabID = controller.inputs.tabID,
+           controller.isCollapsed(turn: turnKey) {
+            ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
+        }
+        controller?.scrollWhenPresent(to: pieceID)
+    }
 }
 
 /// Owns the custom chat list: the scroll view, the document view, the layout
@@ -70,6 +87,7 @@ final class ChatListController: NSObject {
     let documentView = ChatListDocumentView()
 
     var onToggleAgentMessage: (String) -> Void = { _ in }
+    var onToggleTurn: (String) -> Void = { _ in }
     /// Nil makes plan rows non-clickable. It sits outside the `inputs` diff,
     /// so a change between nil and non-nil refreshes mounted rows itself.
     var onOpenPlan: (() -> Void)? {
@@ -183,6 +201,8 @@ final class ChatListController: NSObject {
     private var departing: [String: Departure] = [:]
     private var publishedVisibleIDs: Set<String> = []
     private var pendingPin: String?
+    /// A piece to jump to once a rebuild brings it, from `scrollWhenPresent`.
+    private var pendingJump: String?
 
     private static let leadingInsetID = "plume.leading.inset"
     private static let dockID = "plume.trailing.dock"
@@ -333,6 +353,10 @@ final class ChatListController: NSObject {
         if new.pieces != old.pieces || new.tabID != old.tabID
             || (new.leadingInset == 0) != (old.leadingInset == 0) {
             stale.formUnion(rebuildItems(previous: old.pieces, allowsDepartures: new.tabID == old.tabID))
+            if let id = pendingJump, items[id] != nil {
+                pendingJump = nil
+                scroll(to: .item(id), animated: true)
+            }
         }
         restorePendingPosition()
         if new.trailingInset != old.trailingInset {
@@ -406,11 +430,13 @@ final class ChatListController: NSObject {
             }
         }
         for piece in inputs.pieces {
+            let predecessor = inputs.handoffs[piece.id].flatMap { items[$0] == nil ? nil : $0 }
             layoutItems.append(ChatLayoutItem(
                 id: piece.id,
                 topInset: piece.paysInsetOutside ? piece.topInset : 0,
                 bottomInset: piece.bottomInset,
-                estimatedHeight: ChatPieceEstimate.height(of: piece, width: width)
+                estimatedHeight: predecessor.map { model.targetHeight(of: $0) }
+                    ?? ChatPieceEstimate.height(of: piece, width: width)
             ))
             appendDepartures(after: piece.id)
         }
@@ -419,6 +445,7 @@ final class ChatListController: NSObject {
             next[Self.dockID] = .dock
             layoutItems.append(ChatLayoutItem(id: Self.dockID, estimatedHeight: 0))
         }
+        handAnchorsOver(among: next)
         items = next
         keepReaderAnchor(among: next)
         model.setItems(layoutItems)
@@ -434,6 +461,22 @@ final class ChatListController: NSObject {
         var before: [String: ChatPiece] = [:]
         for piece in previous { before[piece.id] = piece }
         return Set(inputs.pieces.filter { self.hosts[$0.id] != nil && before[$0.id] != $0 }.map(\.id))
+    }
+
+    /// Moves the pin and the reader's anchor from an optimistic piece onto
+    /// the transcript's piece that replaces it, so the swap moves nothing.
+    private func handAnchorsOver(among next: [String: Item]) {
+        guard !inputs.handoffs.isEmpty else { return }
+        var successors: [String: String] = [:]
+        for piece in inputs.pieces {
+            guard let old = inputs.handoffs[piece.id], next[old] == nil, successors[old] == nil else { continue }
+            successors[old] = piece.id
+        }
+        if let pin = model.anchorID, let successor = successors[pin] { model.moveAnchor(to: successor) }
+        if let pin = pendingPin, let successor = successors[pin] { pendingPin = successor }
+        if let anchor = readerAnchor, let successor = successors[anchor.id] {
+            readerAnchor = (id: successor, distance: anchor.distance)
+        }
     }
 
     /// Moves the reader's anchor off a piece that is leaving, onto the
@@ -531,6 +574,7 @@ final class ChatListController: NSObject {
 
     func scroll(to target: ChatListScrollTarget, animated: Bool) {
         pendingRestore = nil
+        pendingJump = nil
         animator.cancelScroll()
         easedOffset = nil
         let clip = scrollView.contentView
@@ -555,6 +599,25 @@ final class ChatListController: NSObject {
     }
 
     private static let pageOverlap: CGFloat = 20
+
+    /// Jumps to the piece now if the list holds it, or after the rebuild
+    /// that brings it. A scroll by the reader drops the wait.
+    func scrollWhenPresent(to pieceID: String) {
+        if items[pieceID] != nil {
+            pendingJump = nil
+            scroll(to: .item(pieceID), animated: true)
+        } else {
+            pendingJump = pieceID
+        }
+    }
+
+    func isCollapsed(turn key: String) -> Bool {
+        let id = ChatTurnCollapse.toggleID(key)
+        return inputs.pieces.contains { piece in
+            guard piece.id == id, case .turnToggle(isExpanded: false, _) = piece.content else { return false }
+            return true
+        }
+    }
 
     func pin(pieceID: String) {
         pendingPin = pieceID
@@ -639,6 +702,7 @@ final class ChatListController: NSObject {
         animator.cancelScroll()
         easedOffset = nil
         pendingPin = nil
+        pendingJump = nil
         pendingRestore = nil
         lastPlacedOffset = offset
         let distance = max(0, model.maxOffset - offset)
@@ -746,6 +810,9 @@ final class ChatListController: NSObject {
     func displayHeight(of id: String) -> CGFloat { model.displayHeight(of: id) }
     func containerHeight(of id: String) -> CGFloat? { hosts[id]?.state.containerHeight }
     func heightEase(of id: String) -> ChatListAnimator.Ease? { animator.eases[id] }
+    var pinnedID: String? { model.anchorID }
+    var slack: CGFloat { model.slack }
+    var awaitedJump: String? { pendingJump }
 
     /// Feeds a measurement in as if the row reported it.
     func reportMeasurement(_ height: CGFloat, for id: String) {
@@ -768,6 +835,7 @@ final class ChatListController: NSObject {
             }
             let departs = piece.content.isActivityIndicator
                 || piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
+                || piece.turnKey.map { next[ChatTurnCollapse.toggleID($0)] != nil } == true
             guard departs, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
             departing[piece.id] = Departure(piece: piece, after: survivor, order: index)
         }
@@ -1219,13 +1287,15 @@ final class ChatListController: NSObject {
             // Through the controller rather than captured, so a mounted row
             // calls whichever closure the list holds now.
             let onToggleAgentMessage: (String) -> Void = { [weak self] key in self?.onToggleAgentMessage(key) }
+            let onToggleTurn: (String) -> Void = { [weak self] key in self?.onToggleTurn(key) }
             return AnyView(ChatListItemRoot(state: state, width: width, environment: environment) { state in
                 ChatPieceView(
                     piece: piece,
                     containerState: state,
                     onNaturalHeight: onMeasure,
                     onOpenPlan: onOpenPlan,
-                    onToggleAgentMessage: onToggleAgentMessage
+                    onToggleAgentMessage: onToggleAgentMessage,
+                    onToggleTurn: onToggleTurn
                 )
                 .listItemPadding(bleed: true, vertical: false)
             }.id(id))

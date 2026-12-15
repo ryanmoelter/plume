@@ -15,11 +15,13 @@ nonisolated struct ToolCallSummary: Equatable {
         case prose
     }
 
-    private static let maxDetailLength = 60
+    static let maxDetailLength = 60
+    /// Bounds what the row lays out for a pathological one-line command.
+    static let maxFullDetailLength = 500
 
     let name: String
-    /// Already elided to `maxDetailLength`, without a marker: the row draws
-    /// it on one line and truncates what does not fit.
+    /// Capped at `maxFullDetailLength`, without a marker: the row draws it on
+    /// one line and truncates what does not fit its width.
     let detail: String?
     let detailStyle: DetailStyle
 
@@ -36,14 +38,20 @@ nonisolated struct ToolCallSummary: Equatable {
             self.detailStyle = .prose
             return
         }
-        self.detail = Self.elide(detail.text)
+        self.detail = Self.elide(detail.text, to: Self.maxFullDetailLength)
         self.detailStyle = detail.style
+    }
+
+    /// The detail elided to `maxDetailLength`, for a caller that wants a
+    /// short string rather than a row the view truncates.
+    var shortDetail: String? {
+        detail.map { Self.elide($0, to: Self.maxDetailLength) }
     }
 
     /// The one-liner as plain text, for anywhere that cannot carry fonts.
     var plainText: String {
-        guard let detail else { return name }
-        return "\(name): \(detail)…"
+        guard let shortDetail else { return name }
+        return "\(name): \(shortDetail)…"
     }
 
     private static func detail(
@@ -99,9 +107,9 @@ nonisolated struct ToolCallSummary: Equatable {
         return String(stem[..<runSuffix.lowerBound])
     }
 
-    private static func elide(_ text: String) -> String {
-        guard text.count > maxDetailLength else { return text }
-        let cutoff = text.index(text.startIndex, offsetBy: maxDetailLength)
+    private static func elide(_ text: String, to length: Int) -> String {
+        guard text.count > length else { return text }
+        let cutoff = text.index(text.startIndex, offsetBy: length)
         return String(text[..<cutoff])
     }
 }

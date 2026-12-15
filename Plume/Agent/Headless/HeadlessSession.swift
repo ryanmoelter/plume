@@ -291,6 +291,15 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// flight can hold it back for minutes.
     private(set) var deliveringMessages: [DeliveringMessage] = []
 
+    private(set) var sentMessages: [OptimisticSentMessage] = []
+    /// How long after a turn ends its sent messages wait for the transcript
+    /// read that settles them. One still unsettled after that never will be:
+    /// its line is on disk in a form the match misses, or not at all, as for
+    /// some slash commands.
+    @ObservationIgnored var sentSettleGrace: Duration = .seconds(2)
+    @ObservationIgnored private var retiringSentIDs: Set<String> = []
+    @ObservationIgnored private(set) var sentRetirement: Task<Void, Never>?
+
     /// Claude Code proposes plans through `ExitPlanMode`.
     let supportsPlanApproval = true
 
@@ -516,6 +525,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         process = nil
         processGeneration += 1
         if markingExited { hasExited = true }
+        dropSentMessages()
         // Forgotten rather than emptied, so a tab switched to the terminal
         // transport reads its tasks from the transcript again.
         backgroundTasks.forget(tabID: tabID)
@@ -641,6 +651,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// merged, for a process that could not take the line.
     @discardableResult
     private func startTurn(carrying messages: [QueuedMessage], requeueAtFront: Bool = true) -> Bool {
+        // The previous turn's reply may still be unread, and `beginTurn` forgets it.
+        let liveMessageID = streamingMessageID
         beginTurn()
         let turn = outgoing(messages)
         // The CLI writes the prompt row under this uuid, which is how a fork learns it.
@@ -654,6 +666,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if !turn.wire.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") {
             forkCutPoint.promptSent(uuid)
         }
+        recordSent(turn, uuid: uuid, liveMessageID: liveMessageID)
         turnHostMessages += HostMessageTally(turn.hosts)
         onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
@@ -748,6 +761,59 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         return true
     }
 
+    /// Only a turn carrying what the user wrote gets a row: a host message
+    /// alone renders as an event, which a prose row would only stand in for
+    /// badly.
+    private func recordSent(_ turn: OutgoingTurn, uuid: String, liveMessageID: String?) {
+        guard turn.userBlocks != nil else { return }
+        guard let sent = OptimisticSentMessage.recording(
+            turn.display, tabID: tabID, transcript: transcriptMessages, transcriptID: uuid,
+            liveMessageID: liveMessageID
+        ) else { return }
+        sentMessages.append(sent)
+    }
+
+    private var transcriptMessages: [ChatMessage] {
+        InheritedForkHistory.shared.messages(forTab: tabID)
+            + (TranscriptStore.shared.transcript(forTab: tabID)?.messages ?? [])
+    }
+
+    func settleSentMessages(against transcript: [ChatMessage]) {
+        let remaining = OptimisticSentMessage.unsettled(sentMessages, in: transcript)
+        if remaining != sentMessages { sentMessages = remaining }
+    }
+
+    /// Retires the messages the ended turn carried once the transcript has
+    /// had `sentSettleGrace` to show them. A message sent after this call
+    /// belongs to a later turn and waits for that one's end.
+    private func retireSentMessagesAfterGrace() {
+        retiringSentIDs.formUnion(sentMessages.map(\.id))
+        guard !retiringSentIDs.isEmpty else { return }
+        sentRetirement?.cancel()
+        sentRetirement = Task { [weak self, grace = sentSettleGrace] in
+            try? await Task.sleep(for: grace)
+            guard !Task.isCancelled, let self else { return }
+            self.sentRetirement = nil
+            self.settleSentMessages(against: self.transcriptMessages)
+            let retiring = self.retiringSentIDs
+            self.retiringSentIDs = []
+            if self.sentMessages.contains(where: { retiring.contains($0.id) }) {
+                self.sentMessages.removeAll { retiring.contains($0.id) }
+            }
+        }
+    }
+
+    /// Once no process holds them, a row would claim a delivery nothing can
+    /// confirm any more. Requeuing one instead could send it twice, since
+    /// the line may be on disk under a form a text match misses, so a
+    /// message the transcript never shows is simply gone.
+    private func dropSentMessages() {
+        sentRetirement?.cancel()
+        sentRetirement = nil
+        retiringSentIDs = []
+        if !sentMessages.isEmpty { sentMessages = [] }
+    }
+
     private func requeue(delivering messages: [DeliveringMessage]) {
         for message in messages.reversed() {
             requeue(message.turn, atFront: true, wasAbsorbed: message.state == .absorbed)
@@ -797,6 +863,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         if let index { deliveringMessages.remove(at: index) }
+        // A request may have recorded it as sent before the reply arrived.
+        sentMessages.removeAll { $0.transcriptID == message.id }
         let withdrawn = HostMessageTally(message.turn.hosts)
         let awaiting = HostMessageTally.min(withdrawn, hostMessagesAwaitingTurn)
         hostMessagesAwaitingTurn -= awaiting
@@ -1118,6 +1186,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         rewindFailure = nil
         rewoundBeforeMessageID = targetID
         hasUnsettledRewind = true
+        sentMessages = []
         // The retained reply is the newest one, which the cut just dropped;
         // the transcript will never carry it, so nothing else retires it.
         streamingText = ""
@@ -1295,8 +1364,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             // for its subagent's finish to read as the task settling.
             guard status == "requesting", !hasExited else { break }
             // A request carries everything queued before it, so whatever
-            // `sendNow` wrote is in front of the model from here.
-            if !deliveringMessages.isEmpty { deliveringMessages = [] }
+            // `sendNow` wrote is in front of the model from here, and its
+            // chip becomes a row until the transcript writes the line.
+            if !deliveringMessages.isEmpty {
+                for message in deliveringMessages {
+                    recordSent(message.turn, uuid: message.id, liveMessageID: streamingMessageID)
+                }
+                deliveringMessages = []
+            }
             if !isWorking || heldResult != nil { beginUnpromptedTurn() }
 
         case .bridgeState(let bridge):
@@ -1736,6 +1811,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func finishTurn(_ result: TurnResult) {
+        retireSentMessagesAfterGrace()
         var outcome = AgentTurnOutcome(
             text: result.text,
             isError: result.isError && !wasInterrupted,
@@ -1839,6 +1915,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         endDeliveryHold()
         // Never delivered, so a reconnect still can.
         requeue(delivering: deliveringMessages)
+        dropSentMessages()
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil

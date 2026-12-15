@@ -399,10 +399,13 @@ nonisolated struct TranscriptAttachment: Decodable, Sendable {
     /// the running turn. Nil for every other queued command: task
     /// notifications, and messages from agents or the harness.
     let userPrompt: [TranscriptBlock]?
+    /// The uuid the host wrote `userPrompt` under.
+    let sourceUUID: String?
 
     private enum CodingKeys: String, CodingKey {
         case type, planFilePath, taskId, status
         case prompt, commandMode, isMeta, origin
+        case sourceUUID = "source_uuid"
     }
 
     private enum OriginKeys: String, CodingKey {
@@ -424,6 +427,7 @@ nonisolated struct TranscriptAttachment: Decodable, Sendable {
             }
             : nil
         userPrompt = type == "queued_command" ? Self.userPrompt(in: container) : nil
+        sourceUUID = userPrompt == nil ? nil : try? container.decodeIfPresent(String.self, forKey: .sourceUUID)
     }
 
     /// An absent `origin` is what a stream-json host's message carries; the

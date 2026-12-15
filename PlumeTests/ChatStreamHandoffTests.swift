@@ -104,6 +104,29 @@ struct ChatStreamHandoffTests {
         #expect(merged == messages)
     }
 
+    /// The row was sent while this reply streamed, so the reply draws
+    /// above it until the transcript carries both.
+    @Test func aLiveMessageASentRowFollowsDrawsAboveThatRow() {
+        var sentRow = message("plume.optimistic.sent.x", [.markdown("also this")], role: .user)
+        sentRow.followsMessageID = "a2"
+        let messages = [message("u1", [.markdown("go")], role: .user), message("a1", [.markdown("working")]), sentRow]
+
+        let merged = ChatStreamHandoff.merge(messages, live: .init(id: "a2", text: "Done."))
+
+        #expect(merged.map(\.id) == ["u1", "a1", "a2", sentRow.id])
+        #expect(merged[2].isLive)
+    }
+
+    @Test func aLiveMessageNoRowFollowsStillAppends() {
+        var sentRow = message("plume.optimistic.sent.x", [.markdown("also this")], role: .user)
+        sentRow.followsMessageID = "a1"
+        let messages = [message("a1", [.markdown("working")]), sentRow]
+
+        #expect(ChatStreamHandoff.merge(messages, live: .init(id: "a2", text: "Done.")).map(\.id) == ["a1", sentRow.id, "a2"])
+        #expect(ChatStreamHandoff.merge(messages, live: .init(text: "Done.")).map(\.id)
+            == ["a1", sentRow.id, ChatStreamHandoff.unidentifiedLiveID])
+    }
+
     @Test func coversIgnoresTrailingWhitespace() {
         #expect(ChatStreamHandoff.covers([.markdown("Done.\n\n")], text: "Done."))
     }

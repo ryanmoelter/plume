@@ -107,6 +107,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var queue: [QueuedMessage] = []
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
     private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
+    private(set) var sentMessages: [OptimisticSentMessage] = []
+    /// The sent message whose `turn/start` has not reported its turn id yet.
+    @ObservationIgnored private var turnStartMessageID: String?
     var unreadHostMessages: [HostMessage] { queue.flatMap { $0.parts.hosts } }
     var hasPendingParentBrief: Bool { !hasExited && !isReady && unreadHostMessages.contains(where: \.isFromParent) }
     private(set) var workingSince: Date?
@@ -695,7 +698,15 @@ final class CodexSession: AgentSession, SideQuestionSession {
         let normalized = blocks.normalized
         guard normalized.hasContent, canSteer else { return false }
         hasUserSubmitted = true
-        return await steerTurn(with: normalized)
+        // Listed before the request, so a `turn/completed` that beats the
+        // reply retires it with the turn. An exit drops it either way.
+        let sent = recordingSent(normalized, turnID: currentTurnID, steersTurn: true)
+        if let sent { sentMessages.append(sent) }
+        guard await steerTurn(with: normalized) else {
+            if let sent { sentMessages.removeAll { $0.id == sent.id } }
+            return false
+        }
+        return true
     }
 
     /// Steers with a message Plume writes on another session's behalf, which
@@ -743,6 +754,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
             turn.preamble = [preamble]
         }
+        let sent = turn.userBlocks == nil ? nil : recordingSent(turn.display, turnID: nil)
+        if let sent { sentMessages.append(sent) }
+        turnStartMessageID = sent?.id
         let blocks = turn.wire
         activeHosts = turn.hosts
         if turn.userBlocks != nil { hasUserSubmitted = true }
@@ -783,9 +797,56 @@ final class CodexSession: AgentSession, SideQuestionSession {
                 finishTurnStart(sequence: sequence, result: result)
                 requestTitleIfDue()
             } catch {
+                // Whether or not Codex took it, the queue or the error now says so.
+                if let sent { sentMessages.removeAll { $0.id == sent.id } }
                 failTurnStart(sequence: sequence, error: error, turn: turn)
             }
         }
+    }
+
+    private func recordingSent(_ blocks: [UserContentBlock], turnID: String?, steersTurn: Bool = false) -> OptimisticSentMessage? {
+        OptimisticSentMessage.recording(
+            blocks,
+            tabID: tabID,
+            transcript: itemStore.transcript(forTab: tabID)?.messages ?? [],
+            turnID: turnID,
+            steersTurn: steersTurn
+        )
+    }
+
+    private func assignStartedTurn(_ turnID: String?) {
+        guard let turnID, let id = turnStartMessageID else { return }
+        turnStartMessageID = nil
+        guard let index = sentMessages.firstIndex(where: { $0.id == id }) else { return }
+        sentMessages[index].turnID = turnID
+    }
+
+    func settleSentMessages(against transcript: [ChatMessage]) {
+        let remaining = OptimisticSentMessage.unsettled(sentMessages, in: transcript)
+        if remaining != sentMessages { sentMessages = remaining }
+    }
+
+    /// The sent messages a turn carried. A turn with no id claims every one,
+    /// since a message for the next turn is only sent once this call returns.
+    private func sentMessageIDs(inTurn turnID: String?) -> Set<String> {
+        Set(sentMessages.lazy.filter { turnID == nil || $0.turnID == turnID }.map(\.id))
+    }
+
+    /// The turn's items have all arrived by its completion, so a message
+    /// they did not settle never will be.
+    private func retireSentMessages(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        settleSentMessages(against: itemStore.transcript(forTab: tabID)?.messages ?? [])
+        if sentMessages.contains(where: { ids.contains($0.id) }) {
+            sentMessages.removeAll { ids.contains($0.id) }
+        }
+    }
+
+    /// Once no app-server holds them, a row would claim a delivery nothing
+    /// can confirm any more, and requeuing one could send it twice.
+    private func dropSentMessages() {
+        turnStartMessageID = nil
+        if !sentMessages.isEmpty { sentMessages = [] }
     }
 
     private func flushQueue() {
@@ -808,6 +869,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private func finishTurnStart(sequence: Int, result: JSONValue) {
         guard pendingTurnStartSequence == sequence else { return }
         pendingTurnStartSequence = nil
+        assignStartedTurn(result["turn"]?["id"]?.stringValue)
         // A very short turn can complete before this request continuation is
         // resumed. Do not resurrect it after `turn/completed` cleared it.
         if isWorking, currentTurnID == nil {
@@ -923,6 +985,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         if let sessionID { client.releaseThread(threadID: sessionID, turnID: currentTurnID) }
         client.stop()
         hasExited = true
+        dropSentMessages()
     }
 
     /// Refresh carries only unsent messages. The interrupted turn may have
@@ -1287,6 +1350,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             break
         case "turn/started":
             currentTurnID = params["turn"]?["id"]?.stringValue
+            if pendingTurnStartSequence != nil { assignStartedTurn(currentTurnID) }
             isWorking = true
             if workingSince == nil { workingSince = .now }
             streamingText = ""
@@ -1296,9 +1360,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
         case "turn/completed":
             if let sessionID { backgroundTasks.refresh(threadID: sessionID) }
             detachedProcesses?.refresh()
+            let ended = sentMessageIDs(inTurn: params["turn"]?["id"]?.stringValue)
             endTurn(params["turn"] ?? .null, threadID: threadID(in: params) ?? sessionID)
             Task {
                 await itemStore.flush(tabID: tabID)
+                retireSentMessages(ended)
                 await CodexSubagentStore.shared.flush(tabID: tabID)
             }
         case "item/agentMessage/delta":
@@ -1926,6 +1992,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         workingSince = nil
         isReady = false
         pendingTurnStartSequence = nil
+        dropSentMessages()
         interruptRequested = false
         sendsQueueAsOneTurn = false
         pendingPermissions.removeAll()

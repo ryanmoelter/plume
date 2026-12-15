@@ -127,6 +127,7 @@ enum AccessibilityID {
     static let settingsExtendedPaletteToggle = "settings-extended-palette-toggle"
     static let settingsOtherPaletteButton = "settings-other-palette-button"
     static let settingsSidebarShowsTaskColorBarToggle = "settings-sidebar-shows-task-color-bar-toggle"
+    static let settingsCollapseFinishedTurnsToggle = "settings-collapse-finished-turns-toggle"
     static let settingsSidebarColorsTaskNamesToggle = "settings-sidebar-colors-task-names-toggle"
     static let settingsSidebarBoldTaskNamesToggle = "settings-sidebar-bold-task-names-toggle"
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
@@ -594,6 +595,10 @@ enum AccessibilityID {
     static let slashCommandPrompt = "slash-command-prompt"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
+    /// A finished turn's "Worked for" row, labelled with its turn key (the
+    /// id of the user message that opened it). `value` reads
+    /// `collapsed: Worked for 1m 34s` or `expanded: …`; invoking toggles it.
+    static let chatTurnToggle = "chat-turn-toggle"
     /// The other agent's row beside a message between agents, labelled
     /// with its title. `value` is its status once it is found, or the
     /// relation ("To subagent") when it can't be; invoking it opens the
@@ -615,6 +620,9 @@ enum AccessibilityID {
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
+    /// A sent message the transcript does not carry yet, labelled with its
+    /// row's message id.
+    static let optimisticMessage = "optimistic-message"
 
     // MARK: Review
 

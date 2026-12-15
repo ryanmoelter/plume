@@ -64,13 +64,19 @@ enum ChatStreamHandoff {
         var blocks: [ChatBlock] = []
         if !live.thinking.isEmpty { blocks.append(.thinking(live.thinking)) }
         if !live.text.isEmpty { blocks.append(.markdown(live.text)) }
-        messages.append(ChatMessage(
+        let message = ChatMessage(
             id: live.id ?? unidentifiedLiveID,
             role: .assistant,
             blocks: blocks,
             timestamp: nil,
             isLive: true
-        ))
+        )
+        // A row sent while this reply streamed belongs below it.
+        if let id = live.id, let sentRow = messages.firstIndex(where: { $0.followsMessageID == id }) {
+            messages.insert(message, at: sentRow)
+        } else {
+            messages.append(message)
+        }
         return messages
     }
 

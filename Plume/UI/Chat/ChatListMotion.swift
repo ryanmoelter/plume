@@ -15,6 +15,81 @@ enum ChatListMotion {
         return Set(current).subtracting(previous)
     }
 
+    /// The pieces of a transcript row that just replaced an optimistic row,
+    /// each keyed to the optimistic piece it takes over from. The list
+    /// treats each pair as one row changing hands: no grow-in for the new
+    /// piece, and the old one's height and anchors carry over.
+    ///
+    /// `rows` looks up the messages behind both builds' user pieces. A
+    /// departed optimistic row pairs first with the new row its `sentID`
+    /// names, then with the earliest new row carrying its text, and only
+    /// ever with a row the user sent: a task notification arriving in the
+    /// same build grows in on its own. The pieces of a pair match by
+    /// position within the row, and a new piece past the old row's last
+    /// grows in like any arrival.
+    static func handoffs(
+        previous: [ChatPiece],
+        current: [ChatPiece],
+        rows: (String) -> ChatMessage?
+    ) -> [String: String] {
+        let currentIDs = Set(current.map(\.id))
+        let currentMessageIDs = Set(current.map(\.messageID))
+        let departed = orderedMessageIDs(of: previous) {
+            $0.role == .user && OptimisticRow.isOptimistic(messageID: $0.messageID)
+                && !currentIDs.contains($0.id) && !currentMessageIDs.contains($0.messageID)
+        }.compactMap(rows)
+        guard !departed.isEmpty else { return [:] }
+        let previousMessageIDs = Set(previous.map(\.messageID))
+        var arrived = orderedMessageIDs(of: current) {
+            $0.role == .user && !OptimisticRow.isOptimistic(messageID: $0.messageID)
+                && !previousMessageIDs.contains($0.messageID)
+        }.compactMap(rows).filter(\.isSentByUser)
+
+        var pairs: [(old: String, new: String)] = []
+        var unnamed: [ChatMessage] = []
+        for row in departed {
+            if let sentID = row.sentID,
+               let index = arrived.firstIndex(where: { $0.id == sentID || $0.sentID == sentID }) {
+                pairs.append((row.id, arrived.remove(at: index).id))
+            } else {
+                unnamed.append(row)
+            }
+        }
+        for row in unnamed {
+            let text = OptimisticRow.text(of: row)
+            guard let index = arrived.firstIndex(where: { OptimisticRow.carries($0, text: text) }) else { continue }
+            pairs.append((row.id, arrived.remove(at: index).id))
+        }
+
+        var handoffs: [String: String] = [:]
+        for (old, new) in pairs {
+            let oldPieces = previous.filter { $0.messageID == old }.map(\.id)
+            let newPieces = current.filter { $0.messageID == new }.map(\.id)
+            for (id, oldID) in zip(newPieces, oldPieces) {
+                handoffs[id] = oldID
+            }
+        }
+        return handoffs
+    }
+
+    /// `new`, plus the pairs of `carried` whose new piece is still in
+    /// `current`. A second rebuild before the list updates finds nothing
+    /// departing, so it would otherwise drop the first rebuild's pairs. The
+    /// list ignores a pair whose old piece it no longer holds.
+    static func handoffs(_ new: [String: String], carrying carried: [String: String], current: [String]) -> [String: String] {
+        guard !carried.isEmpty else { return new }
+        let currentIDs = Set(current)
+        return new.merging(carried.filter { currentIDs.contains($0.key) }) { new, _ in new }
+    }
+
+    private static func orderedMessageIDs(of pieces: [ChatPiece], where include: (ChatPiece) -> Bool) -> [String] {
+        var seen: Set<String> = []
+        return pieces.compactMap { piece in
+            guard include(piece), seen.insert(piece.messageID).inserted else { return nil }
+            return piece.messageID
+        }
+    }
+
     /// A change under a point is invisible, but easing it would re-lay out
     /// the list on every frame of the ease, and realizing a row often
     /// measures it a fraction of a point off its last measurement.

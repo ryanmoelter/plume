@@ -16,17 +16,29 @@ struct ToolCallSummaryTests {
         #expect(summary.detail == "git status")
     }
 
-    @Test func aLongDetailIsCutAtSixtyCharactersAndTheNameIsNot() {
-        let longCommand = String(repeating: "x", count: 100)
+    @Test func theRowsDetailKeepsALongCommandWholeUpToTheCap() {
+        let longCommand = String(repeating: "x", count: 300)
         let summary = ToolCallSummary(name: "Bash", input: ["command": .string(longCommand)])
         #expect(summary.name == "Bash")
-        #expect(summary.detail?.count == 60)
+        #expect(summary.detail == longCommand)
+    }
+
+    @Test func thePathologicalCommandIsCappedForLayout() {
+        let command = String(repeating: "x", count: 10_000)
+        let summary = ToolCallSummary(name: "Bash", input: ["command": .string(command)])
+        #expect(summary.detail?.count == ToolCallSummary.maxFullDetailLength)
+    }
+
+    @Test func plainTextCutsTheDetailAtSixtyCharacters() {
+        let summary = ToolCallSummary(name: "Bash", input: ["command": .string(String(repeating: "x", count: 100))])
+        #expect(summary.shortDetail?.count == 60)
+        #expect(summary.plainText == "Bash: \(String(repeating: "x", count: 60))…")
     }
 
     @Test func aDetailAtTheLimitIsKeptWhole() {
         let command = String(repeating: "x", count: 60)
         let summary = ToolCallSummary(name: "Bash", input: ["command": .string(command)])
-        #expect(summary.detail == command)
+        #expect(summary.shortDetail == command)
     }
 
     /// The marker stands for the input the row hides, so it is drawn whether
