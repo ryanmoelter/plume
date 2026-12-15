@@ -1466,6 +1466,7 @@ struct ChatTabView: View, ThemedView {
         newTab.permissionMode = tab.permissionMode
         newTab.effort = tab.effort
         newTab.additionalDirectories = tab.additionalDirectories
+        newTab.integrationsData = tab.integrationsData
         // The fork writes no transcript until its first turn, so it opens on
         // the conversation it was cut from rather than on an empty tab.
         InheritedForkHistory.shared.adopt(from: transcript, cutBefore: target, tabID: newTab.id)

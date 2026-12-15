@@ -129,6 +129,12 @@ struct TaskRowView: View {
     /// Each agent tab's working issues and pinned pull requests.
     private func linkSets(of nestedAgentTabs: [(item: TaskTab, depth: Int)]) -> [TaskRowDetails.LinkSet] {
         let showsPins = AppSettings.shared.showsPullRequestStatus
+        guard !nestedAgentTabs.isEmpty else {
+            return [TaskRowDetails.LinkSet(
+                issues: showsLinear ? LinearStore.shared.legacyLinks(for: task).filter { $0.role == .working } : [],
+                pinned: showsPins ? TaskStore.legacyPinnedPullRequests(of: task) : []
+            )]
+        }
         return nestedAgentTabs.map { entry in
             TaskRowDetails.LinkSet(
                 issues: showsLinear
@@ -156,7 +162,9 @@ struct TaskRowView: View {
             guard let parent = entry.item.parentTabID, parent != entry.item.id else { return nil }
             return tabIDs.firstIndex(of: parent)
         }
-        let placement = TaskRowDetails.linkPlacement(links, parents: parents)
+        let placement = nestedAgentTabs.isEmpty
+            ? (task: links.first ?? TaskRowDetails.LinkSet(), agents: [])
+            : TaskRowDetails.linkPlacement(links, parents: parents, depths: nestedAgentTabs.map(\.depth))
         if nestedAgentTabs.count <= 1 {
             let groups = directories.map(group(for:))
             return TaskRowDetails.lines(groups: groups) + linkLines(placement.task, groups: groups)

@@ -51,4 +51,14 @@ extension WorkTask {
         if let branch = tab.branchName, !branches.contains(branch) { branches.append(branch) }
         return branches
     }
+
+    /// The branches of a task with no agent tab: what each directory has
+    /// checked out, plus the branch each live tab was made on.
+    var legacyLinearBranches: [String] {
+        var branches = agentDirectories.compactMap(displayedBranch(in:))
+        for branch in orderedLiveTabs.compactMap(\.branchName) where !branches.contains(branch) {
+            branches.append(branch)
+        }
+        return branches
+    }
 }

@@ -282,8 +282,10 @@ enum SidebarFixtures {
 
         let branched = seed("linear-branch", branch: "ryanm/plume-102-integrate-with-linear")
         let overflow = seed("linear-overflow", branch: "ryanm/linear-overflow")
-        for identifier in ["PLUME-103", "PLUME-104", "PLUME-105"] {
-            _ = TaskStore.linkLinearIssue(identifier, to: overflow)
+        if let tab = TaskStore.primaryAgentTab(of: overflow) {
+            for identifier in ["PLUME-103", "PLUME-104", "PLUME-105"] {
+                _ = TaskStore.linkLinearIssue(identifier, to: tab)
+            }
         }
         return [branched, overflow]
     }

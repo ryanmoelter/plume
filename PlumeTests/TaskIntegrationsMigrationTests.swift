@@ -5,7 +5,7 @@ import SwiftData
 
 /// A store written before tabs held links opens with the current schema
 /// without being moved aside, and the migration moves each task's links and
-/// pins onto its first top-level agent tab, once. `Fixtures/TaskIntegrationsStore/README.md`
+/// pins onto its first top-level agent tab, and its unlinks onto every agent tab, once. `Fixtures/TaskIntegrationsStore/README.md`
 /// describes the fixture.
 @MainActor
 struct TaskIntegrationsMigrationTests {
@@ -64,12 +64,12 @@ struct TaskIntegrationsMigrationTests {
             unlinked: ["PLUME-4"]
         ))
         #expect(moved.pullRequests?.pinned == pins)
-        for suffix in ["000000000001", "000000000002"] {
-            #expect(try tab(suffix, of: a).integrationsData == nil)
+        #expect(try tab("000000000002", of: a).integrationsData == nil)
+        for suffix in ["000000000001", "000000000004"] {
+            let other = TaskIntegrations.decode(try tab(suffix, of: a).integrationsData)
+            #expect(other.linear == LinearTaskLinks(unlinked: ["PLUME-4"]))
+            #expect(other.pullRequests == nil)
         }
-        let second = TaskIntegrations.decode(try tab("000000000004", of: a).integrationsData)
-        #expect(second.linear == LinearTaskLinks(unlinked: ["PLUME-4"]))
-        #expect(second.pullRequests == nil)
 
         let b = try #require(tasks[taskB])
         #expect(b.isArchived)

@@ -219,7 +219,27 @@ final class LinearStore: LinearActivitySink {
 
     func links(for task: WorkTask, branches: (TaskTab) -> [String]) -> [LinkedLinearIssue] {
         let tabs = TaskStore.topLevelAgentTabs(of: task)
+        guard !tabs.isEmpty else { return legacyLinks(for: task) }
         return Self.union(tabs.map { links(for: $0, branches: branches($0)) })
+    }
+
+    /// A task with no agent tab has no tab to hold links or agent activity.
+    /// It shows what its branches name and the pins in `WorkTask.integrationsData`
+    /// that the migration could not move.
+    func legacyLinks(for task: WorkTask) -> [LinkedLinearIssue] {
+        let scope = LinearAccountScope.allowedOrgIDs(
+            repositories: task.tabRepositories,
+            configuration: AppSettings.shared.projectsConfiguration
+        )
+        return scoped(
+            resolvedLinks(
+                evidence: [],
+                mentions: [],
+                branches: task.legacyLinearBranches,
+                links: links(of: task.id, data: task.integrationsData)
+            ),
+            to: scope
+        )
     }
 
     /// Working beats mentioned; sources and subagents combine.
@@ -256,6 +276,20 @@ final class LinearStore: LinearActivitySink {
 
     private func unscopedLinks(for tab: TaskTab, branches: [String]) -> [LinkedLinearIssue] {
         let box = activityBox(for: tab.id)
+        return resolvedLinks(
+            evidence: box.evidence,
+            mentions: box.mentions,
+            branches: branches,
+            links: links(of: tab.id, data: tab.integrationsData)
+        )
+    }
+
+    private func resolvedLinks(
+        evidence: [LinearEvidence],
+        mentions: [String],
+        branches: [String],
+        links: LinearTaskLinks
+    ) -> [LinkedLinearIssue] {
         var candidates: [String] = []
         for branch in branches {
             for candidate in identifiers(inBranch: branch) where !candidates.contains(candidate) {
@@ -263,19 +297,18 @@ final class LinearStore: LinearActivitySink {
             }
         }
         return LinearLinkResolver.resolve(
-            evidence: box.evidence,
-            mentions: box.mentions,
+            evidence: evidence,
+            mentions: mentions,
             branchIdentifiers: candidates,
-            links: links(of: tab),
+            links: links,
             catalogs: allCatalogs
         )
     }
 
-    private func links(of tab: TaskTab) -> LinearTaskLinks {
-        let data = tab.integrationsData
-        if let cached = decodedLinks[tab.id], cached.data == data { return cached.links }
+    private func links(of ownerID: UUID, data: Data?) -> LinearTaskLinks {
+        if let cached = decodedLinks[ownerID], cached.data == data { return cached.links }
         let links = TaskIntegrations.decode(data).linear ?? LinearTaskLinks()
-        decodedLinks[tab.id] = (data, links)
+        decodedLinks[ownerID] = (data, links)
         return links
     }
 

@@ -77,6 +77,16 @@ struct TaskRowLinkPlacementTests {
         #expect(placement.agents[2] == set(["A-1", "A-3"]))
     }
 
+    @Test func aDetachedChildKeepsItsParentsLinksUnderTheParentsHeader() {
+        let placement = TaskRowDetails.linkPlacement(
+            [set(["A-1"]), set([])],
+            parents: [nil, 0],
+            depths: [0, 0]
+        )
+        #expect(placement.task == set([]))
+        #expect(placement.agents == [set(["A-1"]), set([])])
+    }
+
     @Test func aGrandchildComparesWithItsImmediateParent() {
         let placement = TaskRowDetails.linkPlacement(
             [set(["A-1"]), set(["A-2"]), set(["A-2"]), set(["A-1"])],

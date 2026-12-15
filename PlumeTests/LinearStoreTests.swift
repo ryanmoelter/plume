@@ -775,6 +775,47 @@ struct LinearStoreTests {
         #expect(harness.store.links(for: task) { branches[$0.id] ?? [] }.isEmpty)
     }
 
+    @Test func aTaskWithNoAgentTabResolvesLinksFromItsBranchesAndLegacyPins() async throws {
+        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
+        let harness = try await makeHarness([a])
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let agent = try #require(task.tabs.first)
+        let terminal = TaskStore.addTab(to: task, kind: .terminal, in: context)
+        TaskStore.closeTab(agent, in: context)
+        terminal.branchName = "ryanm/plume-123-foo"
+        task.integrationsData = TaskIntegrations(
+            linear: LinearTaskLinks(manual: [LinearIssueRef(identifier: "PLUME-7")])
+        ).encoded()
+
+        let links = harness.store.links(for: task)
+
+        #expect(Set(links.filter { $0.role == .working }.map(\.identifier)) == ["PLUME-123", "PLUME-7"])
+    }
+
+    @Test func aTaskLevelUnlinkInTheLegacyDataDemotesThePin() async throws {
+        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
+        let harness = try await makeHarness([a])
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        TaskStore.closeTab(try #require(task.tabs.first), in: context)
+        task.integrationsData = TaskIntegrations(
+            linear: LinearTaskLinks(manual: [LinearIssueRef(identifier: "PLUME-7")], unlinked: ["PLUME-7"])
+        ).encoded()
+
+        let links = harness.store.legacyLinks(for: task)
+
+        #expect(links.map(\.role) == [.mentioned])
+    }
+
     @Test func aTasksLinksUnionItsTopLevelTabs() async throws {
         let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
         let harness = try await makeHarness([a])

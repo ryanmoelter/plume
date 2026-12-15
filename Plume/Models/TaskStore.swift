@@ -917,9 +917,10 @@ enum TaskStore {
 
     // MARK: - Linear links
 
-    /// The agent tabs whose parent is not an agent tab of the task: a child
-    /// whose parent closed or moved to another task counts, as it does at
-    /// depth 0 in the sidebar.
+    /// The agent tabs whose parent is not an agent tab of the same task. A
+    /// child whose parent closed or moved to another task counts. A detached
+    /// child whose parent is still in the task does not, though the sidebar
+    /// draws it at depth 0.
     static func topLevelAgentTabs(of task: WorkTask) -> [TaskTab] {
         let agents = task.orderedLiveTabs.filter { $0.kind == .agent }
         let ids = Set(agents.map(\.id))
@@ -946,14 +947,6 @@ enum TaskStore {
         return true
     }
 
-    /// Links to the task's primary agent tab. Returns false for input that is
-    /// not an identifier or issue URL, or a task with no such tab.
-    @discardableResult
-    static func linkLinearIssue(_ identifier: String, to task: WorkTask) -> Bool {
-        guard let tab = primaryAgentTab(of: task) else { return false }
-        return linkLinearIssue(identifier, to: tab)
-    }
-
     static func promoteLinearIssue(_ identifier: String, in tab: TaskTab) {
         updateLinearLinks(of: tab) { $0.promote(LinearIssueRef(identifier: identifier)) }
     }
@@ -962,21 +955,13 @@ enum TaskStore {
         updateLinearLinks(of: tab) { $0.unlink(identifier) }
     }
 
-    /// Unlinks from each agent tab, child sessions included, where the issue
-    /// is working. Unlinking from any other tab would add it there as mentioned.
-    /// With no such tab, the unlink lands on the primary tab, so a later agent
-    /// start does not relink the issue.
+    /// Records the unlink on every agent tab, child sessions included, so no
+    /// agent in the task can relink the issue by starting it.
     static func unlinkLinearIssue(_ identifier: String, from task: WorkTask) {
         let id = identifier.uppercased()
-        var unlinked = false
         for tab in task.orderedLiveTabs where tab.kind == .agent {
-            let working = LinearStore.shared.links(for: tab, in: task).contains { $0.identifier == id && $0.role == .working }
-            if working {
-                unlinkLinearIssue(id, from: tab)
-                unlinked = true
-            }
+            unlinkLinearIssue(id, from: tab)
         }
-        if !unlinked, let primary = primaryAgentTab(of: task) { unlinkLinearIssue(id, from: primary) }
     }
 
     /// Returns whether a task owns the tab.
@@ -1012,6 +997,12 @@ enum TaskStore {
         LinkedPullRequestStore.shared.pinned(of: tab)
     }
 
+    /// The pins left in `WorkTask.integrationsData` for a task with no agent
+    /// tab to take them.
+    static func legacyPinnedPullRequests(of task: WorkTask) -> [PullRequestReference] {
+        TaskIntegrations.decode(task.integrationsData).pullRequests?.pinned ?? []
+    }
+
     /// Returns false for input that is not a pull request URL or `owner/repo#123`.
     @discardableResult
     static func pinPullRequest(_ input: String, to tab: TaskTab) -> Bool {
@@ -1026,12 +1017,6 @@ enum TaskStore {
 
     static func unpinPullRequest(_ reference: PullRequestReference, from tab: TaskTab) {
         updatePullRequestLinks(of: tab) { $0.unpin(reference) }
-    }
-
-    static func unpinPullRequest(_ reference: PullRequestReference, from task: WorkTask) {
-        for tab in task.orderedLiveTabs where pinnedPullRequests(of: tab).contains(reference) {
-            unpinPullRequest(reference, from: tab)
-        }
     }
 
     private static func updatePullRequestLinks(of tab: TaskTab, _ change: (inout PullRequestTaskLinks) -> Void) {

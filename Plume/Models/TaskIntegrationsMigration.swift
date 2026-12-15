@@ -5,23 +5,23 @@ import SwiftData
 /// Moves an older build's task-level links and pins onto the task's primary
 /// agent tab (`TaskStore.primaryAgentTab`), merging with whatever that tab
 /// already holds, and clears the task's field. The unlinked list goes onto
-/// every top-level agent tab, as a task-level unlink demoted the issue for
-/// all of them. A task with no such tab keeps its data, so a second run
-/// changes nothing.
+/// every live agent tab, children included, as a task-level unlink demoted
+/// the issue for all of them. A task with no such tab keeps its data, so a
+/// second run changes nothing.
 enum TaskIntegrationsMigration {
     static func run(in context: ModelContext) throws {
         let tasks = try context.fetch(FetchDescriptor<WorkTask>()).filter { $0.integrationsData != nil }
         var changed = false
         for task in tasks {
             guard let tab = TaskStore.primaryAgentTab(of: task) else {
-                Log.app.info("Task \(task.id, privacy: .public) has links but no agent tab to move them to")
+                Log.app.debug("Task \(task.id, privacy: .public) has links but no agent tab to move them to")
                 continue
             }
             let source = TaskIntegrations.decode(task.integrationsData)
             let merged = merge(source, into: TaskIntegrations.decode(tab.integrationsData))
             tab.integrationsData = merged.isEmpty ? nil : merged.encoded()
             if let unlinked = source.linear?.unlinked, !unlinked.isEmpty {
-                for other in TaskStore.topLevelAgentTabs(of: task) where other.id != tab.id {
+                for other in task.orderedLiveTabs where other.kind == .agent && other.id != tab.id {
                     var integrations = TaskIntegrations.decode(other.integrationsData)
                     var links = integrations.linear ?? LinearTaskLinks()
                     links.unlinked = union(links.unlinked, unlinked)

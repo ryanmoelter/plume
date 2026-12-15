@@ -267,10 +267,19 @@ enum TaskRowDetails {
     /// the links the others lack. A child session shows nothing when its
     /// links match its parent's, and its whole set otherwise. Child sessions
     /// never count toward what the top-level agents share.
-    static func linkPlacement(_ sets: [LinkSet], parents: [Int?]) -> (task: LinkSet, agents: [LinkSet]) {
+    ///
+    /// `depths` are the rows' header depths. A sole top-level agent whose row
+    /// draws other depth-0 headers, as a detached child makes it, does not
+    /// stand for the task, so its links stay under its own header.
+    static func linkPlacement(
+        _ sets: [LinkSet],
+        parents: [Int?],
+        depths: [Int] = []
+    ) -> (task: LinkSet, agents: [LinkSet]) {
         let topLevel = sets.indices.filter { parents[$0] == nil }
         guard let first = topLevel.first else { return (LinkSet(), sets.map { _ in LinkSet() }) }
         var shared = sets[first]
+        if topLevel.count == 1, depths.count(where: { $0 == 0 }) > 1 { shared = LinkSet() }
         for index in topLevel.dropFirst() {
             let keys = sets[index].issueKeys
             shared.issues.removeAll { !keys.contains($0.identifier.uppercased()) }
@@ -631,8 +640,8 @@ enum TaskRowDetails {
         return name.isEmpty ? nil : name
     }
 
-    /// For each line, the label of the agent header it sits under. Only a
-    /// directory's own lines have one; the rest belong to the task.
+    /// For each line, the label of the agent header it sits under. Lines
+    /// that belong to the task, not to a header, have none.
     static func owningAgentLabels(_ lines: [Line]) -> [String?] {
         var owner: String?
         return lines.map { line in

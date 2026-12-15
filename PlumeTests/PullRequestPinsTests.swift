@@ -155,19 +155,4 @@ struct TaskStorePullRequestPinTests {
         #expect(TaskStore.pinPullRequest("a/b#1", to: tab))
         #expect(!context.hasChanges)
     }
-
-    @Test func aTaskLevelUnpinClearsEveryTabThatPinsIt() throws {
-        let (tab, context) = try makeTab()
-        let task = try #require(tab.task)
-        let child = TaskStore.addChildTab(to: task, parent: tab, in: context)
-        let other = PullRequestReference(owner: "a", repo: "b", number: 2)
-        TaskStore.pinPullRequest(ref, to: tab)
-        TaskStore.pinPullRequest(ref, to: child)
-        TaskStore.pinPullRequest(other, to: child)
-
-        TaskStore.unpinPullRequest(ref, from: task)
-
-        #expect(TaskStore.pinnedPullRequests(of: tab).isEmpty)
-        #expect(TaskStore.pinnedPullRequests(of: child) == [other])
-    }
 }
