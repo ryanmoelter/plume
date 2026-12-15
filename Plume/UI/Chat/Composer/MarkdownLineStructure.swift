@@ -101,119 +101,240 @@ nonisolated struct MarkdownLine: Equatable {
 /// closes, and an unclosed block runs to the end of the text, the way the
 /// chat's `MarkdownBlock` renders it.
 nonisolated enum MarkdownLineStructure {
-    private static let memo = TextMemo<[MarkdownLine]>()
+    /// A text's lines, with the parser's state at the start of each, so the
+    /// next version of the text can be parsed from its first edited line.
+    struct Parse: Sendable {
+        let length: Int
+        let lines: [MarkdownLine]
+        fileprivate let states: [State]
 
-    static func lines(in text: String) -> [MarkdownLine] {
-        memo.value(for: text, compute: parse)
+        /// Whether a fenced block is open after line `index`, counting fence
+        /// lines the way code boxes and code styling pair them.
+        func isInsideFence(after index: Int) -> Bool {
+            states[index].fenceParity != (lines[index].kind == .fence)
+        }
+
+        /// How many lines at each end of this parse are those of `old`,
+        /// unchanged or moved by the edit, when the texts share at least
+        /// `prefix` units at the start and `suffix` at the end.
+        func unchangedLines(since old: Parse, prefix: Int, suffix: Int) -> (leading: Int, trailing: Int) {
+            let prefix = min(prefix, old.length, length)
+            let suffix = min(suffix, old.length - prefix, length - prefix)
+            var leading = lineIndex(containing: prefix, in: old.lines)
+            // A carriage return before the edit joins a newline it inserts.
+            if leading > 0, leading >= lines.count || lines[leading].range.location != old.lines[leading].range.location {
+                leading -= 1
+            }
+            let delta = length - old.length
+            let editEnd = length - suffix
+            let countDelta = lines.count - old.lines.count
+            // Once a line in the unchanged end lines up with one of `old`'s
+            // and starts in the same state, every line after it does too.
+            func matches(_ index: Int) -> Bool {
+                let oldIndex = index - countDelta
+                guard oldIndex >= leading, oldIndex < old.lines.count, lines[index].range.location >= editEnd else { return false }
+                return old.lines[oldIndex].range.location == lines[index].range.location - delta && old.states[oldIndex] == states[index]
+            }
+            var low = leading
+            var high = lines.count
+            while low < high {
+                let middle = (low + high) / 2
+                if matches(middle) { high = middle } else { low = middle + 1 }
+            }
+            return (leading, lines.count - low)
+        }
     }
 
-    private static func parse(_ text: String) -> [MarkdownLine] {
-        let ns = text as NSString
-        var result: [MarkdownLine] = []
-        var openFence: (character: unichar, length: Int, quoteLevel: Int, container: (depth: Int, columns: Int)?)?
-        var listStack: [(quoteLevel: Int, indentColumns: Int)] = []
-
-        for lineRange in lineRanges(in: ns) {
-            var cursor = lineRange.location
-            let end = NSMaxRange(lineRange)
-
-            // Inside a fence, a `>` past the fence's own quote level is code.
-            let quoteLimit = openFence?.quoteLevel ?? .max
-            var quoteMarkers: [NSRange] = []
-            while quoteMarkers.count < quoteLimit, let marker = quoteMarker(in: ns, at: cursor, end: end) {
-                quoteMarkers.append(marker)
-                cursor = NSMaxRange(marker)
-            }
-
-            let indentStart = cursor
-            var indentColumns = 0
-            while cursor < end, let width = whitespaceWidth(ns.character(at: cursor)) {
-                indentColumns += width
-                cursor += 1
-            }
-            var line = MarkdownLine(
-                range: lineRange,
-                kind: .plain,
-                quoteMarkers: quoteMarkers,
-                indent: NSRange(location: indentStart, length: cursor - indentStart)
-            )
-            let body = NSRange(location: cursor, length: end - cursor)
-
-            // Leaving the quote a fence opened in closes the fence.
-            if let fence = openFence, quoteMarkers.count < fence.quoteLevel {
-                openFence = nil
-            }
-            if let fence = openFence {
-                if let container = fence.container {
-                    line.listContainer = .init(
-                        depth: container.depth,
-                        indent: leadingColumns(container.columns, of: line.indent, in: ns),
-                        columns: container.columns
-                    )
-                }
-                if let run = fenceRun(in: ns, body), run.character == fence.character, run.length >= fence.length,
-                   run.trailingIsBlank {
-                    line.kind = .fence
-                    openFence = nil
-                } else {
-                    line.kind = .code
-                }
-                result.append(line)
-                continue
-            }
-
-            if let run = fenceRun(in: ns, body) {
-                line.kind = .fence
-                // A fence indented past a list item's marker belongs to that
-                // item, so the list continues after it.
-                while indentColumns > 0, let top = listStack.last,
-                      top.quoteLevel > line.quoteLevel || (top.quoteLevel == line.quoteLevel && top.indentColumns >= indentColumns) {
-                    listStack.removeLast()
-                }
-                var container: (depth: Int, columns: Int)?
-                if indentColumns > 0, let owner = listStack.last, owner.quoteLevel == line.quoteLevel {
-                    let depth = listStack.count(where: { $0.quoteLevel == line.quoteLevel }) - 1
-                    container = (depth, indentColumns)
-                    line.listContainer = .init(depth: depth, indent: line.indent, columns: indentColumns)
-                } else {
-                    listStack.removeAll()
-                }
-                openFence = (run.character, run.length, quoteMarkers.count, container)
-                result.append(line)
-                continue
-            }
-
-            if body.length == 0 {
-                line.kind = .blank
-                result.append(line)
-                continue
-            }
-
-            if let level = headingLevel(in: ns, body) {
-                line.kind = .heading(level: level)
-                let markerLength = min(level + 1, body.length)
-                line.marker = NSRange(location: body.location, length: markerLength)
-                listStack.removeAll()
-            } else if isRule(in: ns, body) {
-                line.kind = .rule
-                line.marker = body
-                listStack.removeAll()
-            } else if let item = listItem(in: ns, body) {
-                line.kind = item.kind
-                line.marker = item.marker
-                line.checkbox = item.checkbox
-                while let top = listStack.last,
-                      top.quoteLevel > line.quoteLevel || (top.quoteLevel == line.quoteLevel && top.indentColumns >= indentColumns) {
-                    listStack.removeLast()
-                }
-                line.depth = listStack.count(where: { $0.quoteLevel == line.quoteLevel })
-                listStack.append((line.quoteLevel, indentColumns))
-            } else if indentColumns == 0 {
-                listStack.removeAll { $0.quoteLevel >= line.quoteLevel }
-            }
-            result.append(line)
+    fileprivate struct State: Equatable, Sendable {
+        struct OpenFence: Equatable {
+            var character: unichar
+            var length: Int
+            var quoteLevel: Int
+            var container: Container?
         }
-        return result
+
+        struct Container: Equatable {
+            var depth: Int
+            var columns: Int
+        }
+
+        struct ListLevel: Equatable {
+            var quoteLevel: Int
+            var indentColumns: Int
+        }
+
+        var openFence: OpenFence?
+        var listStack: [ListLevel] = []
+        /// Toggled by every fence line. It can differ from `openFence`, which
+        /// leaving a quote also closes, and an edit must not splice lines
+        /// back whose code styling it changed.
+        var fenceParity = false
+    }
+
+    private static let memo = TextMemo<Parse>()
+
+    static func lines(in text: String) -> [MarkdownLine] {
+        parse(of: text).lines
+    }
+
+    static func parse(of text: String) -> Parse {
+        memo.value(for: text) { text, latest in
+            guard let latest else { return parse(text as NSString) }
+            let ends = TextDiff.unchangedEnds(latest.text as NSString, text as NSString)
+            return parse(text as NSString, after: latest.value, prefix: ends.prefix, suffix: ends.suffix)
+        }
+    }
+
+    /// Parses `text`, given the parse of an earlier version that shares
+    /// `prefix` units at its start and `suffix` at its end. Re-parses from
+    /// the line the edit starts in, and keeps `old`'s lines once a line past
+    /// the edit starts where one of them did, in the same state.
+    static func parse(_ text: NSString, after old: Parse, prefix: Int, suffix: Int) -> Parse {
+        let length = text.length
+        let prefix = min(prefix, old.length, length)
+        let suffix = min(suffix, old.length - prefix, length - prefix)
+        var leading = lineIndex(containing: prefix, in: old.lines)
+        let start = old.lines[leading].range.location
+        // A carriage return before the edit joins a newline it inserts.
+        if leading > 0, start < length, text.character(at: start - 1) == 0x0D, text.character(at: start) == 0x0A {
+            leading -= 1
+        }
+        let delta = length - old.length
+        let editEnd = length - suffix
+
+        var lines = Array(old.lines[..<leading])
+        var states = Array(old.states[..<leading])
+        var state = old.states[leading]
+        var tail: Int?
+        forEachLineRange(in: text, from: old.lines[leading].range.location) { range in
+            if range.location >= editEnd {
+                let oldIndex = lineIndex(containing: range.location - delta, in: old.lines)
+                if old.lines[oldIndex].range.location == range.location - delta, old.states[oldIndex] == state {
+                    tail = oldIndex
+                    return false
+                }
+            }
+            states.append(state)
+            lines.append(parseLine(range, in: text, state: &state))
+            return true
+        }
+        if let tail {
+            lines += old.lines[tail...].map { $0.offset(by: delta) }
+            states += old.states[tail...]
+        }
+        return Parse(length: length, lines: lines, states: states)
+    }
+
+    static func parse(_ ns: NSString) -> Parse {
+        var lines: [MarkdownLine] = []
+        var states: [State] = []
+        var state = State()
+        forEachLineRange(in: ns, from: 0) { range in
+            states.append(state)
+            lines.append(parseLine(range, in: ns, state: &state))
+            return true
+        }
+        return Parse(length: ns.length, lines: lines, states: states)
+    }
+
+    private static func parseLine(_ lineRange: NSRange, in ns: NSString, state: inout State) -> MarkdownLine {
+        var cursor = lineRange.location
+        let end = NSMaxRange(lineRange)
+
+        // Inside a fence, a `>` past the fence's own quote level is code.
+        let quoteLimit = state.openFence?.quoteLevel ?? .max
+        var quoteMarkers: [NSRange] = []
+        while quoteMarkers.count < quoteLimit, let marker = quoteMarker(in: ns, at: cursor, end: end) {
+            quoteMarkers.append(marker)
+            cursor = NSMaxRange(marker)
+        }
+
+        let indentStart = cursor
+        var indentColumns = 0
+        while cursor < end, let width = whitespaceWidth(ns.character(at: cursor)) {
+            indentColumns += width
+            cursor += 1
+        }
+        var line = MarkdownLine(
+            range: lineRange,
+            kind: .plain,
+            quoteMarkers: quoteMarkers,
+            indent: NSRange(location: indentStart, length: cursor - indentStart)
+        )
+        let body = NSRange(location: cursor, length: end - cursor)
+
+        // Leaving the quote a fence opened in closes the fence.
+        if let fence = state.openFence, quoteMarkers.count < fence.quoteLevel {
+            state.openFence = nil
+        }
+        if let fence = state.openFence {
+            if let container = fence.container {
+                line.listContainer = .init(
+                    depth: container.depth,
+                    indent: leadingColumns(container.columns, of: line.indent, in: ns),
+                    columns: container.columns
+                )
+            }
+            if let run = fenceRun(in: ns, body), run.character == fence.character, run.length >= fence.length,
+               run.trailingIsBlank {
+                line.kind = .fence
+                state.openFence = nil
+                state.fenceParity.toggle()
+            } else {
+                line.kind = .code
+            }
+            return line
+        }
+
+        if let run = fenceRun(in: ns, body) {
+            line.kind = .fence
+            state.fenceParity.toggle()
+            // A fence indented past a list item's marker belongs to that
+            // item, so the list continues after it.
+            while indentColumns > 0, let top = state.listStack.last,
+                  top.quoteLevel > line.quoteLevel || (top.quoteLevel == line.quoteLevel && top.indentColumns >= indentColumns) {
+                state.listStack.removeLast()
+            }
+            var container: State.Container?
+            if indentColumns > 0, let owner = state.listStack.last, owner.quoteLevel == line.quoteLevel {
+                let depth = state.listStack.count(where: { $0.quoteLevel == line.quoteLevel }) - 1
+                container = State.Container(depth: depth, columns: indentColumns)
+                line.listContainer = .init(depth: depth, indent: line.indent, columns: indentColumns)
+            } else {
+                state.listStack.removeAll()
+            }
+            state.openFence = State.OpenFence(character: run.character, length: run.length, quoteLevel: quoteMarkers.count, container: container)
+            return line
+        }
+
+        if body.length == 0 {
+            line.kind = .blank
+            return line
+        }
+
+        if let level = headingLevel(in: ns, body) {
+            line.kind = .heading(level: level)
+            let markerLength = min(level + 1, body.length)
+            line.marker = NSRange(location: body.location, length: markerLength)
+            state.listStack.removeAll()
+        } else if isRule(in: ns, body) {
+            line.kind = .rule
+            line.marker = body
+            state.listStack.removeAll()
+        } else if let item = listItem(in: ns, body) {
+            line.kind = item.kind
+            line.marker = item.marker
+            line.checkbox = item.checkbox
+            while let top = state.listStack.last,
+                  top.quoteLevel > line.quoteLevel || (top.quoteLevel == line.quoteLevel && top.indentColumns >= indentColumns) {
+                state.listStack.removeLast()
+            }
+            line.depth = state.listStack.count(where: { $0.quoteLevel == line.quoteLevel })
+            state.listStack.append(State.ListLevel(quoteLevel: line.quoteLevel, indentColumns: indentColumns))
+        } else if indentColumns == 0 {
+            state.listStack.removeAll { $0.quoteLevel >= line.quoteLevel }
+        }
+        return line
     }
 
     /// The line containing `location`, or the last line when `location` is
@@ -261,22 +382,21 @@ nonisolated enum MarkdownLineStructure {
 
     // MARK: - Lines
 
-    /// Every line, including the empty one after a trailing newline, so the
-    /// caret's line always exists.
-    private static func lineRanges(in ns: NSString) -> [NSRange] {
-        var ranges: [NSRange] = []
-        var start = 0
+    /// Every line from the one starting at `start`, including the empty one
+    /// after a trailing newline, so the caret's line always exists, until
+    /// `body` returns false.
+    private static func forEachLineRange(in ns: NSString, from start: Int, _ body: (NSRange) -> Bool) {
+        var start = start
         while start < ns.length {
             var lineEnd = 0
             var contentsEnd = 0
             ns.getLineStart(nil, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
-            ranges.append(NSRange(location: start, length: contentsEnd - start))
+            guard body(NSRange(location: start, length: contentsEnd - start)) else { return }
             start = lineEnd
         }
         if ns.length == 0 || isNewline(ns.character(at: ns.length - 1)) {
-            ranges.append(NSRange(location: ns.length, length: 0))
+            _ = body(NSRange(location: ns.length, length: 0))
         }
-        return ranges
     }
 
     /// The start of `indent` that spans at most `columns`.

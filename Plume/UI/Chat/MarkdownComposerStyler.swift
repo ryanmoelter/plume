@@ -46,37 +46,26 @@ enum MarkdownComposerStyler {
             return nil
         }
 
-        let lines = MarkdownLineStructure.lines(in: text)
-        var opensFence: [Bool] = []
-        opensFence.reserveCapacity(lines.count)
-        var isInsideFence = false
-        for line in lines {
-            if line.kind == .fence { isInsideFence.toggle() }
-            opensFence.append(isInsideFence)
-        }
+        let highlight = MarkdownHighlighter.highlight(in: text)
+        let lines = highlight.parse.lines
         let commandRange = SlashCommandMatcher.recognizedCommandRange(text: text, commandNames: recognizedSlashCommandNames)
         let mentionRange = activeMention.flatMap { $0.length > 0 && NSMaxRange($0) <= ns.length ? $0 : nil }
         let skillRanges = CodexSkill.references(in: text, names: recognizedSkillNames)
             .map { NSRange($0.range, in: text) }
         var snapshot = Snapshot(
-            length: ns.length,
-            lines: lines,
-            opensFence: opensFence,
-            listEdges: lines.indices.map { listEdges(at: $0, in: lines) },
+            parse: highlight.parse,
             references: references,
             tints: skillRanges + [commandRange, mentionRange].compactMap { $0 },
             configuration: Configuration(fontSize: fontSize, accent: accent)
         )
 
         let groups: [ClosedRange<Int>]
-        if let previous, let unchanged, previous.configuration == snapshot.configuration,
-           let changed = snapshot.linesChanged(since: previous, unchanged: unchanged) {
-            groups = wholeParagraphs(changed, of: lines, in: ns)
+        if let previous, let unchanged, previous.configuration == snapshot.configuration {
+            groups = wholeParagraphs(snapshot.linesChanged(since: previous, unchanged: unchanged), of: lines, in: ns)
         } else {
             groups = [0...(lines.count - 1)]
         }
 
-        let spans = MarkdownHighlighter.spans(in: text)
         storage.beginEditing()
         var restyled: NSRange?
         for group in groups {
@@ -91,7 +80,7 @@ enum MarkdownComposerStyler {
                 range,
                 lines: group,
                 of: snapshot,
-                spans: spans,
+                spans: highlight.spans(inLines: group),
                 in: storage,
                 text: ns,
                 metrics: metrics,
@@ -163,9 +152,9 @@ enum MarkdownComposerStyler {
         styleReferences(snapshot.references.filter { clamped($0.range) != nil }, in: storage, text: ns, metrics: metrics, accent: accent)
         for index in indices {
             applyLine(
-                snapshot.lines[index],
-                opensFence: snapshot.opensFence[index],
-                listEdges: snapshot.listEdges[index],
+                snapshot.parse.lines[index],
+                opensFence: snapshot.parse.isInsideFence(after: index),
+                listEdges: listEdges(at: index, in: snapshot.parse.lines),
                 to: storage,
                 text: ns,
                 metrics: metrics
@@ -197,10 +186,7 @@ enum MarkdownComposerStyler {
     /// The inputs a restyle styled each line from, for the next restyle to
     /// compare against.
     struct Snapshot {
-        fileprivate let length: Int
-        fileprivate let lines: [MarkdownLine]
-        fileprivate let opensFence: [Bool]
-        fileprivate let listEdges: [ListEdges]
+        fileprivate let parse: MarkdownLineStructure.Parse
         fileprivate var references: [ComposerReferenceChip]
         fileprivate let tints: [NSRange]
         fileprivate let configuration: Configuration
@@ -216,42 +202,28 @@ enum MarkdownComposerStyler {
             return snapshot
         }
 
-        /// Runs of consecutive lines to restyle, or nil when the edit can't
-        /// be placed and everything needs it.
-        fileprivate func linesChanged(since old: Snapshot, unchanged: UnchangedEnds) -> [ClosedRange<Int>]? {
-            let prefix = min(unchanged.prefix, old.length, length)
-            let suffix = min(unchanged.suffix, old.length - prefix, length - prefix)
-            let delta = length - old.length
-            let oldEditEnd = old.length - suffix
-            let newEditEnd = length - suffix
-
-            // Lines whose paragraph, terminator included, ends before the
-            // edit, and lines starting after the character the edit ends at.
-            func leading(_ lines: [MarkdownLine]) -> Int {
-                var count = 0
-                while count + 1 < lines.count, lines[count + 1].range.location <= prefix { count += 1 }
-                return count
+        /// Runs of consecutive lines to restyle: the ones the edit changed
+        /// the parse of, their neighbors, whose list spacing reads them, and
+        /// any whose chip or tint changed.
+        fileprivate func linesChanged(since old: Snapshot, unchanged: UnchangedEnds) -> [ClosedRange<Int>] {
+            let lines = parse.lines
+            let length = parse.length
+            let prefix = min(unchanged.prefix, old.parse.length, length)
+            let suffix = min(unchanged.suffix, old.parse.length - prefix, length - prefix)
+            let delta = length - old.parse.length
+            let oldEditEnd = old.parse.length - suffix
+            let kept = parse.unchangedLines(since: old.parse, prefix: prefix, suffix: suffix)
+            var changed = IndexSet(integersIn: kept.leading..<(lines.count - kept.trailing))
+            // An edit that only removed whole lines still lays out from where it was.
+            if changed.isEmpty, prefix + suffix < max(length, old.parse.length) {
+                changed.insert(min(kept.leading, lines.count - 1))
             }
-            func trailing(_ lines: [MarkdownLine], after editEnd: Int) -> Int {
-                var count = 0
-                while count < lines.count, lines[lines.count - 1 - count].range.location > editEnd { count += 1 }
-                return count
+            if kept.leading > 0, listEdges(at: kept.leading - 1, in: lines) != listEdges(at: kept.leading - 1, in: old.parse.lines) {
+                changed.insert(kept.leading - 1)
             }
-            let before = leading(lines)
-            let after = trailing(lines, after: newEditEnd)
-            guard before == leading(old.lines), after == trailing(old.lines, after: oldEditEnd),
-                  before + after <= lines.count, before + after <= old.lines.count
-            else { return nil }
-
-            var changed = IndexSet(integersIn: before..<(lines.count - after))
-            for index in 0..<before where !sameStyling(index, old, index, shift: 0) {
-                changed.insert(index)
-            }
-            for offset in 0..<after {
-                let index = lines.count - after + offset
-                if !sameStyling(index, old, old.lines.count - after + offset, shift: delta) {
-                    changed.insert(index)
-                }
+            if kept.trailing > 0,
+               listEdges(at: lines.count - kept.trailing, in: lines) != listEdges(at: old.parse.lines.count - kept.trailing, in: old.parse.lines) {
+                changed.insert(lines.count - kept.trailing)
             }
 
             func moved(_ range: NSRange) -> NSRange? {
@@ -293,12 +265,6 @@ enum MarkdownComposerStyler {
                 title = chip.title
                 titleWidthLimit = chip.titleWidthLimit
             }
-        }
-
-        private func sameStyling(_ index: Int, _ old: Snapshot, _ oldIndex: Int, shift: Int) -> Bool {
-            opensFence[index] == old.opensFence[oldIndex]
-                && listEdges[index] == old.listEdges[oldIndex]
-                && lines[index] == old.lines[oldIndex].offset(by: shift)
         }
     }
 
