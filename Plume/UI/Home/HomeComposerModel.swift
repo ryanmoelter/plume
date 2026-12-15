@@ -38,6 +38,9 @@ final class HomeComposerModel {
     }
 
     @ObservationIgnored private var pendingPrefill: PrefillRequest?
+    @ObservationIgnored private var pendingGroup: UUID?
+    /// Bumps on every `startInGroup`, so a mounted Home refreshes at once.
+    private(set) var groupRequests = 0
     @ObservationIgnored private var pendingCheckoutDirectory: String?
     @ObservationIgnored private var hasDefaulted = false
     @ObservationIgnored private var lastInputs: HomeComposerInputs?
@@ -165,11 +168,22 @@ final class HomeComposerModel {
     /// so the mount's `loadWorktrees` applies the directory to a fresh one.
     func prefill(fromTaskID taskID: UUID, directory: String?) {
         pendingPrefill = PrefillRequest(taskID: taskID, directory: directory)
+        pendingGroup = nil
+        worktreeListing = nil
+    }
+
+    /// The next refresh selects `groupID` and its plurality project, whatever
+    /// the destination was before.
+    func startInGroup(_ groupID: UUID) {
+        pendingGroup = groupID
+        groupRequests += 1
+        pendingPrefill = nil
         worktreeListing = nil
     }
 
     func discardPrefill() {
         pendingPrefill = nil
+        pendingGroup = nil
         pendingCheckoutDirectory = nil
     }
 
@@ -221,9 +235,16 @@ final class HomeComposerModel {
     /// the catalog. Every refresh resolves again, so a folder deleted or made
     /// a repository since the last one is seen; until it finishes, the last
     /// catalog stays up. The first load, and one that `picksDefaults`, picks
-    /// the defaults; others only keep the current choice valid.
-    func refresh(_ inputs: HomeComposerInputs, recentTaskID: UUID?, picksDefaults: Bool = false) async {
-        if picksDefaults { hasDefaulted = false }
+    /// the defaults; others only keep the current choice valid. A draft
+    /// (`keepsDraftDestination`) keeps the destination it was written for,
+    /// unless nothing has chosen one yet.
+    func refresh(
+        _ inputs: HomeComposerInputs,
+        recentTaskID: UUID?,
+        picksDefaults: Bool = false,
+        keepsDraftDestination: Bool = false
+    ) async {
+        if picksDefaults, !(keepsDraftDestination && hasDefaulted) { hasDefaulted = false }
         lastInputs = inputs
         refreshCount += 1
         let thisRefresh = refreshCount
@@ -233,10 +254,16 @@ final class HomeComposerModel {
         guard !Task.isCancelled else { return }
         guard thisRefresh == refreshCount else { return }
         let prefill = pendingPrefill
+        let groupRequest = pendingGroup
         pendingPrefill = nil
+        pendingGroup = nil
         resolvedProjects = resolved
         catalog = catalog(inputs: inputs)
-        if let request = prefill {
+        if let groupRequest {
+            pendingCheckoutDirectory = nil
+            destination = catalog.destination(inGroup: groupRequest, recentTaskID: recentTaskID)
+            hasDefaulted = true
+        } else if let request = prefill {
             pendingCheckoutDirectory = request.directory
             destination = catalog.defaultDestination(recentTaskID: request.taskID)
             hasDefaulted = true

@@ -139,18 +139,19 @@ struct SidebarView: View {
     private func groupHeader(_ group: TaskGroup) -> some View {
         GroupSectionHeader(
             group: group,
-            onCreateTask: { createTask(in: group) },
+            onCreateTask: { composeInGroup(group) },
             onEdit: { appearanceEditingID = group.id }
         )
         .sidebarSectionHeader()
         .plumeID(AccessibilityID.groupHeader, label: group.name)
+        .plumeMenuItem(AccessibilityID.groupNewTaskMenuItem, label: group.name) { composeInGroup(group) }
         .popover(isPresented: isEditingAppearance(of: group.id), arrowEdge: .trailing) {
             GroupAppearancePopover(group: group, selectsName: newGroupID == group.id)
         }
         .contextMenu {
             Button("Edit…") { appearanceEditingID = group.id }
                 .plumeID(AccessibilityID.groupEditButton, label: group.name)
-            Button("New Agent Task in Group") { createTask(in: group) }
+            Button("New Agent Task in Group") { composeInGroup(group) }
             Divider()
             Button("Delete Group", role: .destructive) {
                 TaskStore.deleteGroup(group, in: context)
@@ -382,12 +383,9 @@ struct SidebarView: View {
         tasks.filter { $0.group == nil }
     }
 
-    private func createTask(in group: TaskGroup?) {
-        let siblings = group.map(tasksFor) ?? ungroupedTasks
-        let task = TaskStore.createTask(
-            in: context, group: group, siblings: siblings, defaultsToRecentFolder: true
-        )
-        selection = .task(task.id)
+    private func composeInGroup(_ group: TaskGroup) {
+        HomeComposerTab.shared.compose(inGroup: group.id)
+        selection = .home
     }
 }
 

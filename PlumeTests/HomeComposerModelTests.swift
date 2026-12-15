@@ -268,4 +268,137 @@ struct HomeComposerModelTests {
         await model.loadWorktrees()
         #expect(model.destination.workspace == .projectFolder)
     }
+
+    // MARK: Entering Home
+
+    private struct Fixture {
+        let groupA = HomeDestinationCatalog.GroupOption(id: UUID(), name: "A", tintRaw: nil, iconName: nil)
+        let groupB = HomeDestinationCatalog.GroupOption(id: UUID(), name: "B", tintRaw: nil, iconName: nil)
+        let inGroupA = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: nil, path: "/repos/plume", workspaceKindRaw: "", createdAt: Date()
+        )
+        let inGroupB = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: nil, path: "/docs/notes", workspaceKindRaw: "", createdAt: Date()
+        )
+        let ungrouped = HomeComposerInputs.TaskInput(
+            id: UUID(), groupID: nil, path: "/docs/notes", workspaceKindRaw: "", createdAt: Date()
+        )
+        var inputs: HomeComposerInputs {
+            func moved(_ task: HomeComposerInputs.TaskInput, to group: UUID?) -> HomeComposerInputs.TaskInput {
+                .init(
+                    id: task.id, groupID: group, path: task.path,
+                    workspaceKindRaw: task.workspaceKindRaw, createdAt: task.createdAt
+                )
+            }
+            return HomeComposerInputs(
+                groups: [groupA, groupB],
+                tasks: [moved(inGroupA, to: groupA.id), moved(inGroupB, to: groupB.id), ungrouped]
+            )
+        }
+    }
+
+    private func fixture() -> Fixture {
+        disk.projects["/repos/plume"] = HomeProject(path: "/repos/plume", isRepository: true)
+        disk.projects["/docs/notes"] = HomeProject(path: "/docs/notes", isRepository: false)
+        return Fixture()
+    }
+
+    @Test func aDraftKeepsItsDestinationOnReentry() async {
+        let f = fixture()
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true)
+        model.chooseGroup(f.groupB.id)
+        model.chooseProject("/docs/notes")
+
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true, keepsDraftDestination: true)
+        #expect(model.destination.groupID == f.groupB.id)
+        #expect(model.destination.projectPath == "/docs/notes")
+    }
+
+    @Test func noDraftTakesTheLastTasksDestinationOnReentry() async {
+        let f = fixture()
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupB.id, picksDefaults: true)
+        model.chooseGroup(f.groupA.id)
+        model.chooseProject("/repos/plume")
+
+        await model.refresh(f.inputs, recentTaskID: f.inGroupB.id, picksDefaults: true)
+        #expect(model.destination.groupID == f.groupB.id)
+        #expect(model.destination.projectPath == "/docs/notes")
+    }
+
+    @Test func aDraftWithNoDestinationYetStillTakesTheDefaults() async {
+        let f = fixture()
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupB.id, picksDefaults: true, keepsDraftDestination: true)
+        #expect(model.destination.groupID == f.groupB.id)
+    }
+
+    @Test func aDraftsDestinationStillDropsAFolderThatWasDeleted() async {
+        let f = fixture()
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true)
+        model.chooseProject("/docs/notes")
+
+        disk.projects["/docs/notes"] = nil
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true, keepsDraftDestination: true)
+        #expect(model.destination.projectPath == "/repos/plume")
+    }
+
+    @Test func composingInAGroupSelectsItsPluralityProject() async {
+        let f = fixture()
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true)
+        model.startInGroup(f.groupB.id)
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true, keepsDraftDestination: true)
+        #expect(model.destination.groupID == f.groupB.id)
+        #expect(model.destination.projectPath == "/docs/notes")
+        #expect(model.destination.workspace == .projectFolder)
+    }
+
+    @Test func composingInAnEmptyGroupFallsBackToTheDefaultProject() async {
+        let f = fixture()
+        let empty = HomeDestinationCatalog.GroupOption(id: UUID(), name: "Empty", tintRaw: nil, iconName: nil)
+        var inputs = f.inputs
+        inputs.groups.append(empty)
+        let model = model()
+        await model.refresh(inputs, recentTaskID: f.inGroupB.id, picksDefaults: true)
+        model.chooseProject("/repos/plume")
+        model.startInGroup(empty.id)
+        await model.refresh(inputs, recentTaskID: f.inGroupB.id, keepsDraftDestination: true)
+        #expect(model.destination.groupID == empty.id)
+        #expect(model.destination.projectPath == "/docs/notes")
+    }
+
+    @Test func composingInAGroupWhileHomeShowsAppliesOnTheNextRefresh() async {
+        let f = fixture()
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true)
+        let before = model.groupRequests
+        model.startInGroup(f.groupB.id)
+        #expect(model.groupRequests == before + 1)
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id)
+        #expect(model.destination.groupID == f.groupB.id)
+        #expect(model.destination.projectPath == "/docs/notes")
+    }
+
+    @Test func composingInAGroupIsConsumedOnce() async {
+        let f = fixture()
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true)
+        model.startInGroup(f.groupB.id)
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id)
+        model.chooseGroup(f.groupA.id)
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id)
+        #expect(model.destination.groupID == f.groupA.id)
+    }
+
+    @Test func aPrefillFromAnUngroupedTaskIsUngrouped() async {
+        let f = fixture()
+        let model = model()
+        model.prefill(fromTaskID: f.ungrouped.id, directory: nil)
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id)
+        #expect(model.destination.groupID == nil)
+        #expect(model.destination.projectPath == "/docs/notes")
+    }
 }

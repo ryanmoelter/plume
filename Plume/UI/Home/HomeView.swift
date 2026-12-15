@@ -22,13 +22,14 @@ struct HomeView: View {
             open: open,
             composer: HomeComposer(model: composer, onSend: start)
         )
-            .task(id: HomeComposerInputs(tasks: tasks, groups: groups)) {
+            .task(id: RefreshTrigger(inputs: HomeComposerInputs(tasks: tasks, groups: groups), groupRequests: composer.groupRequests)) {
                 let picksDefaults = !hasRefreshed
                 hasRefreshed = true
                 await composer.refresh(
                     HomeComposerInputs(tasks: tasks, groups: groups),
                     recentTaskID: LastOpenTask.shared.lastTask,
-                    picksDefaults: picksDefaults
+                    picksDefaults: picksDefaults,
+                    keepsDraftDestination: HomeComposerTab.shared.hasDraft
                 )
             }
             .onDisappear { composer.discardPrefill() }
@@ -48,6 +49,11 @@ struct HomeView: View {
         select(task.id)
         return true
     }
+}
+
+private struct RefreshTrigger: Hashable {
+    let inputs: HomeComposerInputs
+    let groupRequests: Int
 }
 
 private struct HomeContent: View, ThemedView {
