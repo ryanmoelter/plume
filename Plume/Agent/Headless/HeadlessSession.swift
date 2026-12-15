@@ -1862,7 +1862,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
             reportStatus(.awaitingReply)
         }
-        turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit, error: lastError)
+        turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit(at: Date()), error: lastError)
         lastAssistantMessageID = nil
         wasInterrupted = false
         hasCompletedTurn = true

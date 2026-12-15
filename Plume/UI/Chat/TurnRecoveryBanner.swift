@@ -149,8 +149,10 @@ struct TurnRecoveryBanner: View, ThemedView {
     }
 }
 
-/// Ticks every minute while the countdown reads in minutes, landing where the
-/// shown minute changes, then every second through the last minute.
+/// Ticks at `target` less each whole minute while the countdown reads in
+/// minutes, which is where the shown minute changes, then at `target` less
+/// each whole second through the last minute. Anchoring to the target, not
+/// to the previous tick, keeps a fractional start from shifting every tick.
 nonisolated struct CountdownSchedule: TimelineSchedule {
     let target: Date
 
@@ -164,15 +166,19 @@ nonisolated struct CountdownSchedule: TimelineSchedule {
 
         mutating func next() -> Date? {
             guard let current = upcoming else { return nil }
-            let remaining = target.timeIntervalSince(current)
-            upcoming = remaining <= 0 ? nil : current.addingTimeInterval(Self.step(remaining: remaining))
+            upcoming = Self.entry(after: current, target: target)
             return current
         }
 
-        static func step(remaining: TimeInterval) -> TimeInterval {
-            guard remaining > 60 else { return 1 }
-            let toNextMinute = remaining.truncatingRemainder(dividingBy: 60)
-            return toNextMinute < 0.5 ? toNextMinute + 60 : toNextMinute
+        /// The tolerance absorbs a `Date` subtraction landing a hair off a
+        /// whole step, which would otherwise repeat the current tick.
+        static func entry(after current: Date, target: Date) -> Date? {
+            let tolerance = 1e-6
+            let remaining = target.timeIntervalSince(current)
+            guard remaining > tolerance else { return nil }
+            let unit: TimeInterval = remaining > 60 + tolerance ? 60 : 1
+            let stepsLeft = (remaining / unit - tolerance).rounded(.up) - 1
+            return target.addingTimeInterval(-stepsLeft * unit)
         }
     }
 }
@@ -195,7 +201,8 @@ enum TurnRecoveryText {
     static func usageLimitTitle(limit: String?, continuesAt: Date?, now: Date, calendar: Calendar = .current) -> String {
         let reached = limit.map { "\($0.prefix(1).uppercased())\($0.dropFirst()) reached" } ?? "Usage limit reached"
         guard let continuesAt else { return reached }
-        let remaining = continuesAt.timeIntervalSince(now)
+        // Whole seconds, so a tick a hair before its step still reads its own value.
+        let remaining = continuesAt.timeIntervalSince(now).rounded()
         guard remaining > 0 else { return "\(reached) · Continuing…" }
         guard remaining <= clockTimeThreshold else {
             return "\(reached) · Continues \(clockTime(continuesAt, now: now, calendar: calendar))"
@@ -233,7 +240,7 @@ enum TurnRecoveryText {
     static func stoppedEarlyTitle(cause: StoppedEarlyCause, resumesAt: Date?, now: Date) -> String {
         let stopped = "Reply stopped early · \(stoppedEarlyCause(cause))"
         guard let resumesAt else { return stopped }
-        let remaining = resumesAt.timeIntervalSince(now)
+        let remaining = resumesAt.timeIntervalSince(now).rounded()
         guard remaining > 0 else { return "\(stopped) · Resuming…" }
         return "\(stopped) · Resuming in \(duration(remaining))"
     }

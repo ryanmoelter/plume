@@ -77,6 +77,8 @@ nonisolated struct ToolCall: Identifiable, Equatable {
     /// Set on a `Workflow` call once its result names the run it launched.
     var workflowLaunch: WorkflowLaunch?
     var agentMessageSend: AgentMessageSend?
+    /// Set with the result, from `AutoModeDenial`.
+    var isBlockedByAutoMode = false
 
     /// A send that went through. Until its result arrives, or when it
     /// failed, the call draws as a plain tool row.

@@ -859,13 +859,26 @@ struct TurnRecoveryTextTests {
             == "stopped-early cause=cut-off-by-relaunch")
     }
 
-    @Test func theScheduleTicksPerMinuteThenPerSecond() {
-        #expect(CountdownSchedule.Entries.step(remaining: 150) == 30)
-        #expect(CountdownSchedule.Entries.step(remaining: 120) == 60)
-        // Just past a whole minute, the next tick lands where the shown minute
-        // drops, not a full minute later.
-        #expect(CountdownSchedule.Entries.step(remaining: 120.25) == 60.25)
-        #expect(CountdownSchedule.Entries.step(remaining: 45) == 1)
+    /// What the countdown reads at each of the schedule's ticks, from
+    /// `start` seconds before the target: the wait, or `now` once it is over.
+    private func readings(from start: TimeInterval) -> [String] {
+        let target = Date(timeIntervalSince1970: 1_000_000)
+        var entries = CountdownSchedule.Entries(upcoming: target.addingTimeInterval(-start), target: target)
+        var readings: [String] = []
+        while let tick = entries.next(), readings.count < 400 {
+            let title = TurnRecoveryText.stoppedEarlyTitle(cause: .maxTokens, resumesAt: target, now: tick)
+            readings.append(title.hasSuffix("Resuming…") ? "now" : String(title.split(separator: " ").last ?? ""))
+        }
+        return readings
+    }
+
+    private let lastMinute = (1...59).reversed().map { "\($0)s" } + ["now"]
+
+    @Test func theScheduleTicksOnEachMinuteThenEachSecond() {
+        #expect(readings(from: 300.3) == ["5m", "5m", "4m", "3m", "2m", "1m"] + lastMinute)
+        #expect(readings(from: 120.25) == ["2m", "2m", "1m"] + lastMinute)
+        #expect(readings(from: 60.25) == ["1m", "1m"] + lastMinute)
+        #expect(readings(from: 45.3) == ["45s"] + lastMinute.suffix(46))
     }
 }
 
@@ -891,6 +904,16 @@ struct TurnRecoveryTranscriptTests {
         #expect(InjectedContent.classify(text: "continue", isMeta: false) == .userMessage)
         #expect(InjectedContent.classify(text: "You can continue now.", isMeta: false) == .userMessage)
         #expect(InjectedContent.classify(text: "Your previous reply stopped before it finished.", isMeta: false) == .userMessage)
+    }
+
+    @Test func onlyAFailedCallWhoseResultOpensWithTheRefusalIsBlocked() {
+        let refusal = "Permission for this action was denied by the Claude Code auto mode classifier. Reason: force-push"
+        #expect(AutoModeDenial.blocks(result: refusal, isError: true))
+        #expect(AutoModeDenial.blocks(result: "<tool_use_error>\(refusal)</tool_use_error>", isError: true))
+        // A Read of a file that quotes the refusal.
+        #expect(!AutoModeDenial.blocks(result: "   12\t\(refusal)", isError: false))
+        #expect(!AutoModeDenial.blocks(result: refusal, isError: false))
+        #expect(!AutoModeDenial.blocks(result: "Command failed. Log said: \(refusal)", isError: true))
     }
 
     @Test func aClassifierDenialIsRecognizedFromItsResult() {
