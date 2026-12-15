@@ -41,6 +41,7 @@ final class CLICommandHandler {
     var physicalDiscovery: PhysicalDeviceDiscovery = .shared
     var remoteDevices = RemoteDeviceDefaults()
     var clock: () -> Date = Date.init
+    var simulatorCatalog: () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
 
     /// What `devices.reserve` falls back on, and how it starts a reservation, so tests reserve
     /// nothing.
@@ -221,10 +222,15 @@ final class CLICommandHandler {
     /// opposite the caller's pane, behind the selection. A tab on another device is never repointed.
     private func showDevice(_ params: CLIRequest.ShowDevice) async -> CLIResponse {
         guard let target = await deviceTarget(params) else {
-            return .failure("devices.show needs an avdID for an emulator, a serial for a physical device, or a reservationID for a remote one")
+            return .failure("devices.show needs an avdID for an emulator, a serial for a physical device, a reservationID for a remote one, or a udid for a simulator")
         }
         guard let (task, context) = currentTask(ofTab: params.tabID) else {
             return .failure("no Plume tab \(params.tabID.uuidString)")
+        }
+        // A simulator simctl can't list is left to the tab, which reports why.
+        if case .simulator(let udid) = target, case .listed(_, let simulators) = await simulatorCatalog(),
+           let simulator = simulators.first(where: { $0.udid == udid }), !simulator.isDrivableInTab {
+            return .failure("a device tab can't show \(simulator.name) (\(simulator.runtime)), so none was opened")
         }
         let deviceTabs = task.orderedTabs.filter { $0.kind == .device }
         let tab: TaskTab
@@ -386,6 +392,7 @@ final class CLICommandHandler {
             guard let serial = params.serial else { return nil }
             return .physical(serial: await physicalDiscovery.resolvedIdentifier(forSerial: serial))
         case .remote: return params.reservationID.map { .remote(reservationID: $0) }
+        case .simulator: return params.udid.map { .simulator(udid: $0) }
         }
     }
 
@@ -484,17 +491,23 @@ final class CLICommandHandler {
         return !task.isArchived
     }
 
-    func shownEmulatorAVDs() -> Set<String> {
+    /// The devices that device tabs in tasks that aren't archived show, hidden tabs included.
+    func shownDevices() -> ShownDevices {
         let contexts = modelContext.map { [$0] } ?? frontmostFirst.map(\.context)
-        return Set(contexts.flatMap { context in
+        var shown = ShownDevices()
+        for context in contexts {
             let tasks = (try? context.fetch(FetchDescriptor<WorkTask>())) ?? []
-            return tasks.filter { !$0.isArchived }.flatMap { task in
-                task.liveTabs.compactMap { tab -> String? in
-                    guard tab.kind == .device, case .emulator(let avd) = tab.deviceTarget else { return nil }
-                    return avd
+            for task in tasks where !task.isArchived {
+                for tab in task.liveTabs where tab.kind == .device {
+                    switch tab.deviceTarget {
+                    case .emulator(let avd): shown.emulatorAVDs.insert(avd)
+                    case .simulator(let udid): shown.simulatorUDIDs.insert(udid)
+                    case .physical, .remote, nil: break
+                    }
                 }
             }
-        })
+        }
+        return shown
     }
 
     private func openSettings(_ params: CLIRequest.OpenSettings) -> CLIResponse {
@@ -636,4 +649,9 @@ final class CLICommandHandler {
         }
         return tab
     }
+}
+
+struct ShownDevices: Equatable {
+    var emulatorAVDs: Set<String> = []
+    var simulatorUDIDs: Set<String> = []
 }

@@ -127,7 +127,7 @@ nonisolated enum Devices {
             case .vm(let vmCommand):
                 try runVM(vmCommand, environment: environment, console: console, devices: devices, app: app)
             case .simulator(let simulatorCommand):
-                try runSimulator(simulatorCommand, pool: simulatorPool, environment: environment, console: console, devices: devices)
+                try runSimulator(simulatorCommand, pool: simulatorPool, environment: environment, console: console, devices: devices, app: app)
             default:
                 try run(command, pool: pool, simulators: simulatorPool, environment: environment, console: console, app: app)
             }
@@ -701,7 +701,7 @@ nonisolated enum Devices {
     ) {
         let request = CLIRequest.showDevice(.init(
             tabID: callerTab,
-            kind: lease.kind,
+            kind: .init(lease.kind),
             serial: lease.serial,
             avdID: lease.avd,
             reservationID: lease.remote?.reservationID,

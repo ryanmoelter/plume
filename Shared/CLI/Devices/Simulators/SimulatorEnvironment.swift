@@ -37,6 +37,18 @@ nonisolated struct Simulator: Equatable, Sendable {
     var isBooted: Bool { state == "Booted" }
     /// Booted or on its way, so it holds memory and counts against the cap.
     var isUp: Bool { state == "Booted" || state == "Booting" }
+    /// On its way down. Not up, so it never counts against the cap, but it can't boot yet either.
+    var isShuttingDown: Bool { state == "Shutting Down" }
+
+    var isDrivableInTab: Bool { Self.isDrivableInTab(runtime: runtime) }
+
+    /// The runtimes a device tab can drive: iPadOS simulators run the iOS runtime. tvOS and visionOS
+    /// take input the connection doesn't send.
+    static let tabPlatforms: Set<String> = ["iOS", "watchOS"]
+
+    static func isDrivableInTab(runtime: String) -> Bool {
+        runtime.split(separator: " ").first.map { tabPlatforms.contains(String($0)) } ?? false
+    }
 }
 
 /// What a claim asks for besides a UDID.
