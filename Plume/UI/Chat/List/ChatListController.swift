@@ -46,13 +46,10 @@ final class ChatListCommands {
         controller?.selection.setFindMatches(highlights.byPiece, current: highlights.current)
     }
 
-    /// Scrolls a find match clear of the find bar, expanding the turn that
-    /// hides it first, as `reveal(pieceID:turnKey:)` does.
+    /// Scrolls a find match clear of the find bar, expanding the collapsed
+    /// turn that hides it first.
     func revealMatch(_ match: ChatFindMatch, turnKey: String?, obstructedTop: CGFloat) {
-        if let turnKey, let controller, let tabID = controller.inputs.tabID,
-           controller.isCollapsed(turn: turnKey) {
-            ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
-        }
+        expandIfCollapsed(turnKey)
         controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop)
     }
 
@@ -95,11 +92,14 @@ final class ChatListCommands {
     /// Only a collapsed turn gets an override: an open turn needs none, and
     /// one on a turn with no row yet would open it once it gains one.
     func reveal(pieceID: String, turnKey: String?) {
-        if let turnKey, let controller, let tabID = controller.inputs.tabID,
-           controller.isCollapsed(turn: turnKey) {
-            ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
-        }
+        expandIfCollapsed(turnKey)
         controller?.scrollWhenPresent(to: pieceID)
+    }
+
+    private func expandIfCollapsed(_ turnKey: String?) {
+        guard let turnKey, let controller, let tabID = controller.inputs.tabID,
+              controller.isCollapsed(turn: turnKey) else { return }
+        ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
     }
 }
 
@@ -675,8 +675,10 @@ final class ChatListController: NSObject {
         pendingText = nil
         guard let line = lineRect(of: range, in: pieceID) else {
             guard !isRefining else { return }
-            scroll(to: .itemOffset(pieceID, distance: -top), animated: true)
+            // Set first: an unanimated scroll lands, and schedules the retry,
+            // before `scroll(to:)` returns.
             pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop, isRefining: true)
+            scroll(to: .itemOffset(pieceID, distance: -top), animated: true)
             return
         }
         let offset = animator.scroll.map { resolve($0.target) } ?? scrollView.contentView.bounds.origin.y
@@ -766,15 +768,19 @@ final class ChatListController: NSObject {
             // Lands below whatever floats over the list's top edge.
             readerAnchor = (id: id, distance: -inputs.leadingInset)
         case let .itemOffset(id, distance):
-            isFollowing = false
-            followDistance = 0
-            readerAnchor = (id: id, distance: distance)
             if let target = pendingText, target.pieceID == id {
                 // After this pass realizes the piece and its text reports a layout.
                 DispatchQueue.main.async { [weak self] in
                     self?.revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop)
                 }
             }
+            if resolve(target) >= model.maxOffset {
+                land(.bottom)
+                return
+            }
+            isFollowing = false
+            followDistance = 0
+            readerAnchor = (id: id, distance: distance)
         case .offset:
             let destination = resolve(target)
             if destination >= model.maxOffset {
@@ -933,6 +939,7 @@ final class ChatListController: NSObject {
     var pinnedID: String? { model.anchorID }
     var slack: CGFloat { model.slack }
     var awaitedJump: String? { pendingJump }
+    var awaitedTextReveal: String? { pendingText?.pieceID }
 
     /// Feeds a measurement in as if the row reported it.
     func reportMeasurement(_ height: CGFloat, for id: String) {
