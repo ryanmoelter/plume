@@ -116,14 +116,11 @@ struct ToolCallRow: View, ThemedView {
         .listItemPadding(vertical: false)
     }
 
-    /// The one-liner: the tool's name in prose, then the detail it carries in
-    /// whichever face suits it.
+    /// The description alone, or for a tool with none, its name and the detail
+    /// it carries in whichever face suits it.
     private var summaryText: AttributedString {
+        if let description = call.summary.description { return AttributedString(description) }
         var text = AttributedString(call.summary.name)
-        if let description = call.summary.description {
-            text.append(AttributedString(": \(description)"))
-            return text
-        }
         guard let detail = call.summary.detail else { return text }
         text.append(AttributedString(": "))
         var tail = AttributedString(detail)
