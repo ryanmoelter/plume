@@ -307,12 +307,15 @@ struct CLIServerTests {
 
         first.stop()
         // A child that another test forks shares the lock until it execs.
-        while true {
+        for attempt in 1... {
             do {
                 try second.start(path: path)
                 break
-            } catch CLIServer.ServerError.alreadyServing where !Task.isCancelled {
+            } catch CLIServer.ServerError.alreadyServing where attempt < 1000 && !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(10))
+            } catch CLIServer.ServerError.alreadyServing {
+                Issue.record("The lock stayed held after the first server stopped, through \(attempt) attempts")
+                return
             }
         }
         defer { second.stop() }
