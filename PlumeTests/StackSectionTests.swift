@@ -1032,6 +1032,24 @@ struct StackStoreTests {
         store.reset()
     }
 
+    @Test func aMissingStateDirectoryIsResolvedAgainOnAGitStateChange() async {
+        let gone = StackLoad(stateDirectory: "/nonexistent-\(UUID().uuidString)/.git/stack", forge: .github)
+        let loads = LoadSequence([gone, Self.load])
+        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in nil })
+        store.configuration = { ProjectsConfiguration() }
+        store.watch("/repo", fetchesPullRequests: false)
+        await store.settle()
+
+        store.pollStacks()
+        await store.settle()
+        #expect(store.snapshot(for: "/repo") == nil)
+
+        store.gitStateDidChange(for: "/repo")
+        await store.settle()
+        #expect(store.snapshot(for: "/repo") == Self.load.snapshot)
+        store.reset()
+    }
+
     @Test func aNewOriginForgetsTheLastOnesFailureAndLooksUpAtOnce() async {
         var other = Self.load
         other.originURL = "git@github.com:o/other.git"

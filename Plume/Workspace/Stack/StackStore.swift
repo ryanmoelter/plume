@@ -166,9 +166,13 @@ final class StackStore {
     /// A checkout's `GitState` changed: its branch, upstream, ahead/behind
     /// counts or dirtiness. An amend or reset that changes none of those goes
     /// unseen until the poll.
+    ///
+    /// Reads with git even while the known state directory is missing, since
+    /// the checkout may now belong to another repository.
     func gitStateDidChange(for directory: String) {
         guard watches[directory] != nil else { return }
         notRepositories.remove(directory)
+        stateDirectories[directory] = nil
         scheduleRefresh(directory)
     }
 
