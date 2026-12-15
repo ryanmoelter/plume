@@ -274,11 +274,10 @@ struct HeadlessSendNowTests {
         #expect(session.deliveringMessages.isEmpty)
     }
 
-    /// Plan feedback steers the next plan, so it never joins the turn the
-    /// approval resumes.
-    @Test func afterTheToolCallPlanFeedbackStillWaitsForTheTurnToEnd() throws {
-        let (session, _, recorder) = makeSession(delivery: .afterToolCall)
+    @Test func planFeedbackJoinsTheApprovedTurnEvenWhenSendsWaitForTheTurnToEnd() throws {
+        let (session, _, recorder) = makeSession(delivery: .endOfTurn)
         try startTurn(session)
+        session.submit(text: "queued earlier")
         let plan = PendingPermission(
             id: "req-1", toolName: "ExitPlanMode", displayName: "ExitPlanMode", input: [:],
             description: nil, decisionReason: nil, toolUseID: "toolu_1", agentID: nil, interactive: nil
@@ -286,8 +285,14 @@ struct HeadlessSendNowTests {
 
         session.approvePlan(plan, feedback: "Keep it small")
 
-        #expect(session.queuedMessages.map(\.plainText) == ["Keep it small"])
-        #expect(!recorder.lines.contains { $0.contains("Keep it small") })
+        let feedbackIndex = try #require(recorder.lines.lastIndex { $0.contains("Keep it small") })
+        let approvalIndex = try #require(recorder.lines.firstIndex { $0.contains(#""behavior":"allow""#) })
+        #expect(approvalIndex < feedbackIndex)
+        let line = try json(recorder.lines[feedbackIndex])
+        #expect(line["priority"]?.stringValue == "next")
+        #expect(line["message"]?["content"]?.arrayValue?.first?["text"]?.stringValue == "queued earlier\n\nKeep it small")
+        #expect(session.queuedMessages.isEmpty)
+        #expect(session.deliveringMessages.map(\.blocks) == [[.text("queued earlier\n\nKeep it small")]])
     }
 }
 

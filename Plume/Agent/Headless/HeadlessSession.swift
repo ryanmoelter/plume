@@ -1320,13 +1320,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// no input fields — it reads the plan from `planFilePath` — so an extra
     /// key on `updatedInput` is dropped without a diagnostic, and there is no
     /// allow-with-message on the wire (`docs/headless-protocol.md`). A user
-    /// turn is the only path that reliably reaches the model. It is queued
-    /// while the approved turn runs and flushed when that turn ends, whatever
-    /// `queuedMessageDelivery` says, because that is when the note is wanted:
-    /// it steers the next plan rather than interrupting the one being approved.
+    /// turn is the only path that reliably reaches the model. It is sent now,
+    /// whatever `queuedMessageDelivery` says, so the agent reads it as it
+    /// starts on the plan rather than after it has finished.
     func approvePlan(_ permission: PendingPermission, feedback: String) {
         approvePlan(permission)
-        submit(blocks: [.text(feedback)], midTurn: .endOfTurn)
+        submit(blocks: [.text(feedback)], midTurn: .afterToolCall)
     }
 
     /// Answers an `AskUserQuestion`, keyed by question text to chosen labels.
