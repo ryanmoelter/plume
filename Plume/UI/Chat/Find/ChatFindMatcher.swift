@@ -98,11 +98,14 @@ nonisolated enum ChatFindCursor {
 
     /// The corpus index of the first piece at or below the reader's top
     /// edge. The top piece may be one the corpus lacks, such as a turn's
-    /// toggle row, so the shown pieces below it are tried in order.
+    /// toggle row, so the search starts just after the nearest shown piece
+    /// above it the corpus holds. Starting from the next shown piece below
+    /// would skip a collapsed turn's hidden work, which the corpus holds.
     static func startPieceIndex(topID: String?, shownIDs: [String], pieceIndex: [String: Int]) -> Int? {
         guard let topID, let top = shownIDs.firstIndex(of: topID) else { return nil }
-        for id in shownIDs[top...] {
-            if let index = pieceIndex[id] { return index }
+        if let index = pieceIndex[topID] { return index }
+        for id in shownIDs[..<top].reversed() {
+            if let index = pieceIndex[id] { return index + 1 }
         }
         return nil
     }

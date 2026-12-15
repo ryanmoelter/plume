@@ -99,10 +99,23 @@ struct ChatFindCursorTests {
         #expect(ChatFindCursor.carried(pastTheEnd, into: matches, pieceIndex: pieceIndex) == 0)
     }
 
-    @Test func startSkipsShownPiecesTheCorpusLacks() {
-        let shown = ["a", "turn-toggle", "c"]
-        #expect(ChatFindCursor.startPieceIndex(topID: "turn-toggle", shownIDs: shown, pieceIndex: pieceIndex) == 2)
+    @Test func startIsTheTopPieceWhenTheCorpusHoldsIt() {
+        let shown = ["a", "c", "e"]
+        #expect(ChatFindCursor.startPieceIndex(topID: "c", shownIDs: shown, pieceIndex: pieceIndex) == 2)
         #expect(ChatFindCursor.startPieceIndex(topID: nil, shownIDs: shown, pieceIndex: pieceIndex) == nil)
+    }
+
+    /// "b" through "d" are a collapsed turn's work, hidden behind its toggle
+    /// row, so the search must start at "b" rather than at "e".
+    @Test func startAtACollapsedTurnsToggleIncludesItsHiddenWork() {
+        let shown = ["a", "turn-toggle", "e"]
+        #expect(ChatFindCursor.startPieceIndex(topID: "turn-toggle", shownIDs: shown, pieceIndex: pieceIndex) == 1)
+        let matches = [ChatFindMatch(pieceID: "c", range: 0..<1), ChatFindMatch(pieceID: "e", range: 0..<1)]
+        #expect(ChatFindCursor.initialIndex(of: matches, pieceIndex: pieceIndex, from: 1) == 0)
+    }
+
+    @Test func startAtAToggleAboveEveryCorpusPieceIsTheTop() {
+        #expect(ChatFindCursor.startPieceIndex(topID: "turn-toggle", shownIDs: ["turn-toggle", "e"], pieceIndex: pieceIndex) == nil)
     }
 }
 
