@@ -45,6 +45,9 @@ final class HomeComposerModel {
 
     @ObservationIgnored private var pendingPrefill: PrefillRequest?
     @ObservationIgnored private var pendingGroup: UUID?
+    /// Set when the entry's refresh applied a request that the worktree
+    /// reload still has to finish, so the destination reveals after it.
+    @ObservationIgnored private var awaitsEntryListing = false
     /// Bumps on every `startInGroup`, so a mounted Home refreshes at once.
     private(set) var groupRequests = 0
     @ObservationIgnored private var pendingCheckoutDirectory: String?
@@ -189,6 +192,7 @@ final class HomeComposerModel {
 
     func beginEntry() {
         isDestinationResolved = false
+        awaitsEntryListing = false
     }
 
     func discardPrefill() {
@@ -200,6 +204,9 @@ final class HomeComposerModel {
     /// Lists the chosen project's worktrees, and drops a chosen one that has
     /// since gone.
     func loadWorktrees() async {
+        defer {
+            if !Task.isCancelled { revealEntryDestination() }
+        }
         guard let project = catalog.project(at: destination.projectPath), project.isRepository else {
             pendingCheckoutDirectory = nil
             return
@@ -212,6 +219,12 @@ final class HomeComposerModel {
         destination.workspace = loaded.validated(
             destination.workspace, fallback: catalog.defaultWorkspace(forProject: project.path)
         )
+    }
+
+    private func revealEntryDestination() {
+        guard awaitsEntryListing else { return }
+        awaitsEntryListing = false
+        isDestinationResolved = true
     }
 
     @discardableResult
@@ -285,17 +298,26 @@ final class HomeComposerModel {
             destination = catalog.defaultDestination(recentTaskID: recentTaskID)
             hasDefaulted = true
         }
-        if prefill != nil || groupRequest != nil { listingReloads += 1 }
-        isDestinationResolved = true
+        let appliedRequest = prefill != nil || groupRequest != nil
+        if appliedRequest { listingReloads += 1 }
+        if appliedRequest, !isDestinationResolved {
+            awaitsEntryListing = true
+        } else {
+            isDestinationResolved = true
+        }
     }
 
     /// A folder chosen from the open panel, for a project no task uses yet.
     func addFolder(_ path: String) async {
         addedFolders.append(path)
         guard let inputs = lastInputs else { return }
+        let reloads = listingReloads
         let expectedCount = refreshCount + 1
         await refresh(inputs, recentTaskID: nil)
-        guard refreshCount == expectedCount else { return }
+        if refreshCount != expectedCount {
+            await refresh(lastInputs ?? inputs, recentTaskID: nil)
+        }
+        guard listingReloads == reloads else { return }
         guard let project = resolvedProjects[path] ?? nil else { return }
         chooseProject(project.path)
     }

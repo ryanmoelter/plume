@@ -140,7 +140,7 @@ struct SidebarView: View {
         GroupSectionHeader(
             group: group,
             isEmpty: tasksFor(group).isEmpty,
-            onCreateTask: { composeInGroup(group) },
+            onOpenHome: { composeInGroup(group) },
             onEdit: { appearanceEditingID = group.id }
         )
         .sidebarSectionHeader()

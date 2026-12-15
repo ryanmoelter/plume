@@ -395,6 +395,47 @@ struct HomeComposerModelTests {
         #expect(model.workspaceBranch != nil)
     }
 
+    @Test func anAddedFolderIsChosenWhenAnUnrelatedRefreshRunsMeanwhile() async {
+        let f = fixture()
+        disk.projects["/docs/other"] = HomeProject(path: "/docs/other", isRepository: false)
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true)
+        async let added: Void = model.addFolder("/docs/other")
+        async let other: Void = model.refresh(f.inputs, recentTaskID: f.inGroupA.id)
+        _ = await (added, other)
+        #expect(model.destination.projectPath == "/docs/other")
+    }
+
+    @Test func aGroupRequestBeatsAnAddedFolder() async {
+        let f = fixture()
+        disk.projects["/docs/other"] = HomeProject(path: "/docs/other", isRepository: false)
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true)
+        model.startInGroup(f.groupA.id)
+        await model.addFolder("/docs/other")
+        #expect(model.destination.groupID == f.groupA.id)
+        #expect(model.destination.projectPath == "/repos/plume")
+    }
+
+    @Test func theEntryRevealsAfterItsWorktreeReload() async {
+        let f = fixture()
+        let model = model()
+        model.beginEntry()
+        model.startInGroup(f.groupA.id)
+        await model.refresh(f.inputs, recentTaskID: nil, picksDefaults: true)
+        #expect(!model.isDestinationResolved)
+        await model.loadWorktrees()
+        #expect(model.isDestinationResolved)
+    }
+
+    @Test func anEntryWithoutARequestRevealsAtOnce() async {
+        let f = fixture()
+        let model = model()
+        model.beginEntry()
+        await model.refresh(f.inputs, recentTaskID: nil, picksDefaults: true)
+        #expect(model.isDestinationResolved)
+    }
+
     @Test func composingInAGroupIsConsumedOnce() async {
         let f = fixture()
         let model = model()

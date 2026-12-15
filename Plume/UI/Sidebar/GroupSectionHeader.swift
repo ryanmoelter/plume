@@ -4,7 +4,7 @@ struct GroupSectionHeader: View {
     @Bindable var group: TaskGroup
     /// An empty group has no other prompt, so its buttons stay shown.
     let isEmpty: Bool
-    let onCreateTask: () -> Void
+    let onOpenHome: () -> Void
     let onEdit: () -> Void
 
     @State private var isHovering = false
@@ -50,13 +50,13 @@ struct GroupSectionHeader: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 4) {
-                Button(action: onCreateTask) {
+                Button(action: onOpenHome) {
                     Image(systemName: "plus")
                         .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.plain)
                 .help("New task in this group")
-                .accessibilityLabel("New task in group")
+                .accessibilityLabel("New task in this group")
                 .plumeID(AccessibilityID.groupHeaderNewTaskButton, label: group.name)
 
                 Button(action: onEdit) {
