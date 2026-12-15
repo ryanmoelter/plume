@@ -58,6 +58,11 @@ enum ChatTurnCollapse {
             newest.toggles[messageID] ?? earlier.toggles[messageID]
         }
 
+        /// When the newest turn's opening message arrived, while the tab
+        /// works or waits on the user, so every clock of the turn counts from
+        /// it. Nil once it is over, or where that message has no time.
+        var liveTurnStartedAt: Date? { newest.liveStartedAt }
+
         /// The live turn's collapsed row says what the turn is doing, so the
         /// list draws no working indicator of its own.
         var suppressesWorkingIndicator: Bool {
@@ -69,6 +74,15 @@ enum ChatTurnCollapse {
             guard old != new else { return [] }
             let all = earlier.members.merging(newest.members) { $1 }
             return Set(all.lazy.filter { new.mayFoldDifferently(than: old, turn: $0.value.turnKey) }.map(\.key))
+        }
+
+        /// The blocks each message's collapsed turn hides, leaving out
+        /// messages that hide none.
+        var hiddenBlocks: [String: IndexSet] {
+            var result: [String: IndexSet] = [:]
+            for (id, member) in earlier.members where !member.hiddenBlocks.isEmpty { result[id] = member.hiddenBlocks }
+            for (id, member) in newest.members where !member.hiddenBlocks.isEmpty { result[id] = member.hiddenBlocks }
+            return result
         }
 
         /// The messages of every finished turn. Their reveal is over, so a
@@ -86,6 +100,7 @@ enum ChatTurnCollapse {
         /// turn's first message.
         var toggles: [String: Toggle] = [:]
         var finishedMessageIDs: Set<String> = []
+        var liveStartedAt: Date?
     }
 
     struct Member: Equatable {
@@ -118,14 +133,26 @@ enum ChatTurnCollapse {
         case waitingForYou
         /// A tool call still waiting on its result.
         case tool(name: String, detail: String?)
+        /// A tool call that described itself, still waiting on its result.
+        case describedTool(name: String, description: String)
         case working
+
+        /// What the row reads for a tool call. Nil for the other states,
+        /// which the row words itself.
+        var toolLabel: String? {
+            switch self {
+            case .tool(let name, let detail): detail.map { "\(name): \($0)" } ?? name
+            case .describedTool(_, let description): description
+            case .waitingOnSubagents, .waitingForYou, .working: nil
+            }
+        }
 
         /// The activity for the control server, which can't read the verb.
         var controlDescription: String {
             switch self {
             case .waitingOnSubagents: "waiting on subagents"
             case .waitingForYou: "waiting for you"
-            case .tool(let name, let detail): detail.map { "\(name): \($0)" } ?? name
+            case .tool, .describedTool: toolLabel ?? ""
             case .working: "working"
             }
         }
@@ -169,6 +196,7 @@ enum ChatTurnCollapse {
         replyIsFinal: Bool
     ) -> Turns {
         var turns = Turns()
+        if status.isActive || status.wantsAttention { turns.liveStartedAt = messages[opener].timestamp }
         guard opener + 1 < messages.count else { return turns }
         add(
             opener + 1..<messages.count, of: messages, isNewest: true,
@@ -193,7 +221,11 @@ enum ChatTurnCollapse {
         let isActive = status.isActive || status.wantsAttention
         let isFinished = !work.contains(where: \.isLive) && !(isActive && !isFollowedByOpener)
         let isExpanded = policy.overrides[key] ?? !policy.collapsesFinishedTurns
-        let folded = fold(of: work, replyIsFinal: isFinished || replyIsFinal)
+        let folded = fold(
+            of: work,
+            replyIsFinal: isFinished || replyIsFinal,
+            keepsPendingCall: isNewest && !isFinished && status.wantsAttention
+        )
         let hidden = folded.hiddenBlocks
         for message in work {
             var member = Member(turnKey: key)
@@ -223,16 +255,22 @@ enum ChatTurnCollapse {
     static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus) -> Activity {
         if status == .waitingOnSubagents { return .waitingOnSubagents }
         if status.wantsAttention { return .waitingForYou }
-        if let call = lastToolCall(in: work), call.result == nil, call.resultImages.isEmpty {
-            if let description = call.summary.description { return .tool(name: description, detail: nil) }
+        if let call = newestUnansweredCall(in: work) {
+            if let description = call.summary.description {
+                return .describedTool(name: call.summary.name, description: description)
+            }
             return .tool(name: call.summary.name, detail: call.summary.shortDetail)
         }
         return .working
     }
 
-    private static func lastToolCall(in work: ArraySlice<ChatMessage>) -> ToolCall? {
+    /// Across the whole turn, since a quick call can answer after a long
+    /// one that is still running beside it.
+    private static func newestUnansweredCall(in work: ArraySlice<ChatMessage>) -> ToolCall? {
         for message in work.reversed() where message.role == .assistant {
-            for case .toolCall(let call) in message.blocks.reversed() { return call }
+            for case .toolCall(let call) in message.blocks.reversed() where call.result == nil && call.resultImages.isEmpty {
+                return call
+            }
         }
         return nil
     }
@@ -356,18 +394,22 @@ enum ChatTurnCollapse {
     /// of the message that ended the turn. Without one, a finished turn,
     /// such as one interrupted, keeps the closing text of its last assistant
     /// message, so a cut-off answer stays; a live turn keeps no text, since
-    /// any of it may yet be followed by a tool call.
-    static func fold(of work: ArraySlice<ChatMessage>, replyIsFinal: Bool) -> Fold {
+    /// any of it may yet be followed by a tool call. With `keepsPendingCall`,
+    /// the call the turn is parked on, the last block of its last message,
+    /// stays too.
+    static func fold(of work: ArraySlice<ChatMessage>, replyIsFinal: Bool, keepsPendingCall: Bool = false) -> Fold {
         let last = work.last { $0.role == .assistant }
         let ending = work.last(where: \.endsTurn)
         let replyID = ending?.id ?? (replyIsFinal ? last?.id : nil)
         var fold = Fold()
+        let pendingMessageID = keepsPendingCall ? work.last.flatMap { $0.role == .assistant ? $0.id : nil } : nil
         for message in work where message.role == .assistant {
+            let pendingIndex = message.id == pendingMessageID ? message.blocks.indices.last : nil
             let isCandidate = message.id == (ending ?? last)?.id
             let replyStart = isCandidate ? finalReplyStart(of: message.blocks) : message.blocks.count
             var hidden = IndexSet()
             for (index, block) in message.blocks.enumerated()
-            where ChatBlockSpacing.isRendered(block) && !isKept(block) {
+            where ChatBlockSpacing.isRendered(block) && !isKept(block) && index != pendingIndex {
                 if index < replyStart {
                     hidden.insert(index)
                     fold.hidesWork = true

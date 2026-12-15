@@ -68,7 +68,7 @@ struct ChatTurnToggleRow: View, ThemedView {
         switch toggle.activity {
         case .waitingOnSubagents: return .subagents
         case .waitingForYou, nil: return .none
-        case .tool, .working: return .ellipsis
+        case .tool, .describedTool, .working: return .ellipsis
         }
     }
 
@@ -77,7 +77,7 @@ struct ChatTurnToggleRow: View, ThemedView {
         case nil: .fixed(ChatTurnCollapse.label(duration: toggle.duration))
         case .waitingOnSubagents: .fixed(ChatWorkingIndicator.waitingCaption)
         case .waitingForYou: .fixed("Waiting for you")
-        case .tool(let name, let detail): .fixed(detail.map { "\(name): \($0)" } ?? name)
+        case .tool, .describedTool: .fixed(toggle.activity?.toolLabel ?? "")
         case .working: .verb
         }
     }

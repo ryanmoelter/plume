@@ -566,10 +566,44 @@ struct ChatTurnCollapseTests {
             input: .json("{}")
         )
         let work = [message("a1", .assistant, [.toolCall(call)], at: 1)]
-        #expect(
-            ChatTurnCollapse.activity(of: work[...], status: .working)
-                == .tool(name: "Run the unit tests", detail: nil)
-        )
+        let activity = ChatTurnCollapse.activity(of: work[...], status: .working)
+        #expect(activity == .describedTool(name: "Bash", description: "Run the unit tests"))
+        #expect(activity.toolLabel == "Run the unit tests")
+        #expect(ChatTurnToggleRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: false, activity: activity))
+            == "collapsed, live: Run the unit tests")
+    }
+
+    /// A quick Read answered beside a long Bash: the row names the Bash.
+    @Test func theActivityNamesTheNewestCallStillRunning() {
+        let bash = ToolCall(id: "t1", name: "Bash", summary: ToolCallSummary(name: "Bash", detail: "make"), input: .json("{}"))
+        let work = [
+            message("a1", .assistant, [.toolCall(bash), toolCall("t2", result: "ok")], at: 1),
+            message("a2", .assistant, [.thinking("hm")], at: 2)
+        ]
+        #expect(ChatTurnCollapse.activity(of: work[...], status: .working) == .tool(name: "Bash", detail: "make"))
+    }
+
+    /// The row counts from the message that opened the turn, which the
+    /// list hands the working indicator too, so both clocks agree.
+    @Test func theLiveTurnStartsAtItsOpeningMessage() {
+        #expect(ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init()).liveTurnStartedAt == start)
+        #expect(ChatTurnCollapse.plan(for: Array(liveTurn.prefix(1)), status: .working, policy: .init()).liveTurnStartedAt == start)
+        #expect(ChatTurnCollapse.plan(for: conversation, status: .awaitingReply, policy: .init()).liveTurnStartedAt == nil)
+    }
+
+    /// Parked on a permission prompt, the turn keeps the call it waits on.
+    @Test func aTurnParkedOnAPermissionKeepsItsPendingCall() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.thinking("hm"), toolCall("t1", result: "ok")], at: 1, stop: "tool_use"),
+            message("a2", .assistant, [.thinking("hm"), toolCall("t2")], at: 2, stop: "tool_use")
+        ]
+        let parked = pieces(messages, status: .permissionNeeded)
+        #expect(parked.map(\.id) == ["u1/0/0", "u1/turn", "a2/1"])
+        #expect(parked.last?.content == .toolCall(ToolCall(
+            id: "t2", name: "Read", summary: ToolCallSummary(name: "Read", detail: "a file"), input: .json("{}")
+        ), isPending: true))
+        #expect(pieces(messages, status: .working).map(\.id) == ["u1/0/0", "u1/turn"])
     }
 
     @Test func aCollapsedLiveRowStandsInForTheWorkingIndicator() {
@@ -685,6 +719,71 @@ struct ChatTurnCollapseTests {
         #expect(verbOnly.nextTick(after: seed.addingTimeInterval(5)) == seed.addingTimeInterval(WorkingVerb.slotDuration))
         let clock = ChatActivitySchedule(clockStart: seed, verbSeed: seed)
         #expect(clock.nextTick(after: seed.addingTimeInterval(5)) == seed.addingTimeInterval(6))
+    }
+
+    /// A row mounted mid-second or mid-minute still ticks when the figure
+    /// changes, and never waits longer than the maximum.
+    @Test func clockTicksAlignToTheTurnsStart() {
+        let clock = ChatActivitySchedule(clockStart: start)
+        #expect(clock.nextTick(after: start.addingTimeInterval(5.3)) == start.addingTimeInterval(6))
+        #expect(clock.nextTick(after: start.addingTimeInterval(59.5)) == start.addingTimeInterval(60))
+        #expect(clock.nextTick(after: start.addingTimeInterval(100)) == start.addingTimeInterval(120))
+        #expect(clock.nextTick(after: start.addingTimeInterval(61)) == start.addingTimeInterval(61 + ChatActivitySchedule.maximumInterval))
+    }
+
+    // MARK: - Rebasing the reveal
+
+    private func textPiece(_ id: String, offset: Int, length: Int) -> ChatPiece {
+        var piece = ChatPiece(id: id, messageID: "m", role: .assistant, content: .markdown(.paragraph("x"), index: 0), wash: .none)
+        piece.revealOffset = offset
+        piece.revealLength = length
+        return piece
+    }
+
+    /// Hiding a block the reveal had passed moves the position back by its
+    /// length rather than jumping the rest of the message.
+    @Test func hidingARevealedBlockShiftsThePosition() {
+        let before = [textPiece("m/0", offset: 0, length: 100), textPiece("m/2", offset: 100, length: 100)]
+        let after = [textPiece("m/2", offset: 0, length: 100)]
+        let rebased = ChatReveal.rebasedPositions(previous: before, current: after, changed: ["m"]) { _ in 150 }
+        #expect(rebased == ["m": 50])
+    }
+
+    /// A block a fold uncovers behind the reveal reveals from its start.
+    @Test func uncoveringABlockRevealsItFromItsStart() {
+        let before = [textPiece("m/0", offset: 0, length: 100)]
+        let after = [textPiece("m/0", offset: 0, length: 100), textPiece("m/1", offset: 100, length: 40), textPiece("m/2", offset: 140, length: 10)]
+        #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["m"]) { _ in 100 } == ["m": 100])
+        let first = [textPiece("m/1", offset: 0, length: 40), textPiece("m/2", offset: 40, length: 10)]
+        let uncovered = ChatReveal.rebasedPositions(previous: [textPiece("m/2", offset: 0, length: 10)], current: first, changed: ["m"]) { _ in 10 }
+        #expect(uncovered == ["m": 0])
+        #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: []) { _ in 100 }.isEmpty)
+    }
+
+    @Test func aRebasedRevealPicksUpFromItsNewPosition() {
+        guard AppSettings.shared.animateCharacterReveal else { return }
+        let model = ChatRevealModel()
+        model.screensDidWake()
+        model.update(targets: [("m", 0)])
+        model.update(targets: [("m", 200)])
+        model.advance(by: 10)
+        #expect(model.reveal(for: "m")?.position == 200)
+        model.update(targets: [("m", 100)], rebasing: ["m": 50])
+        let reveal = try? #require(model.reveal(for: "m"))
+        #expect(reveal?.position == 50)
+        #expect(reveal?.isSettled == false)
+    }
+
+    /// The final reply a finished turn uncovers reveals rather than settling,
+    /// since the message showed nothing before.
+    @Test func aReplyUncoveredAtTheEndReveals() {
+        guard AppSettings.shared.animateCharacterReveal else { return }
+        let model = ChatRevealModel()
+        model.screensDidWake()
+        model.update(targets: [("m", 0)])
+        model.update(targets: [("m", 0)])
+        model.update(targets: [("m", 40)], settling: ["m"])
+        #expect(model.reveal(for: "m")?.isSettled == false)
     }
 
     // MARK: - Live status

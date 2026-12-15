@@ -88,10 +88,19 @@ struct ChatActivitySchedule: TimelineSchedule {
         }
     }
 
+    /// A clock that changes only once a minute still redraws this often, so
+    /// a missed tick never leaves it stale for long.
+    static let maximumInterval: TimeInterval = WorkingVerb.slotDuration
+
+    /// Clock ticks land where the figure changes, on whole intervals from
+    /// `clockStart`, rather than an interval after whenever the row mounted.
     func nextTick(after date: Date) -> Date? {
         var ticks: [Date] = []
         if let clockStart {
-            ticks.append(date.addingTimeInterval(ElapsedTime.tickInterval(for: date.timeIntervalSince(clockStart))))
+            let elapsed = max(date.timeIntervalSince(clockStart), 0)
+            let interval = ElapsedTime.tickInterval(for: elapsed)
+            let aligned = clockStart.addingTimeInterval(((elapsed / interval).rounded(.down) + 1) * interval)
+            ticks.append(min(aligned, date.addingTimeInterval(Self.maximumInterval)))
         }
         if let verbSeed {
             let slot = (max(date.timeIntervalSince(verbSeed), 0) / WorkingVerb.slotDuration).rounded(.down) + 1

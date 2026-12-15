@@ -61,6 +61,12 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// The reference revision the pieces were last built at.
     @State private var builtReferenceRevision = 0
     @State private var builtTurnPolicy: ChatTurnCollapse.Policy?
+    /// The blocks the last build's turns hid, per message, so the next can
+    /// rebase the reveal of a message whose shown blocks changed.
+    @State private var builtHiddenBlocks: [String: IndexSet] = [:]
+    /// When the live turn started, which its clocks count from in place of
+    /// the tab's working clock: answering a permission prompt restarts that.
+    @State private var liveTurnStartedAt: Date?
     /// This view instance, to `ReferenceChipStore`.
     @State private var chipMount = UUID()
     /// The agent messages the reader has opened past their preview. View
@@ -197,7 +203,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 animate: settings.animateChatMotion,
                 trailingInset: bottomPadding + floatingPanelHeight,
                 chatFontSize: chatFontSize,
-                workStartedAt: tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
+                workStartedAt: liveTurnStartedAt ?? tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
                 linkDirectory: linkDirectory,
                 arrivals: arrivals,
                 handoffs: handoffs
@@ -358,12 +364,22 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         builtReferenceRevision = revision
         let jumping = builtTurnPolicy.map { turns.messageIDs(toggledSince: $0, by: policy) } ?? []
         builtTurnPolicy = policy
+        liveTurnStartedAt = turns.liveTurnStartedAt
+        let hiddenBlocks = turns.hiddenBlocks
+        let refolded = Set(hiddenBlocks.keys).union(builtHiddenBlocks.keys)
+            .filter { hiddenBlocks[$0] != builtHiddenBlocks[$0] && !jumping.contains($0) }
+        builtHiddenBlocks = hiddenBlocks
+        let model = revealModel
+        let rebasing = ChatReveal.rebasedPositions(previous: pieces, current: rebuilt, changed: refolded) {
+            model?.reveal(for: $0)?.position
+        }
         // Before the pieces reach the list, so a new message's rows mount
         // with its reveal already in place.
         revealModel?.update(
             targets: ChatReveal.targets(of: merged, pieces: rebuilt),
             settling: settling,
-            jumping: jumping
+            jumping: jumping,
+            rebasing: rebasing
         )
         let turnEnded = status == .awaitingReply || status == .waitingOnSubagents
         heldTurnTargets = turnEnded ? revealModel?.unsettledTargets ?? [:] : [:]
