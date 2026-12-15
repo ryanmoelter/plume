@@ -1,9 +1,20 @@
 import Foundation
 
-/// A call to one of Claude Code's Artifact tools, which publish and manage
-/// pages hosted on claude.ai.
+/// A call to one of Claude Code's Artifact tools, or to a publish tool of the
+/// `claude-artifacts` MCP server, which publish and manage pages hosted on
+/// claude.ai.
 nonisolated struct ArtifactToolCall: Equatable {
     static let toolNames: Set<String> = ["Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck"]
+
+    private static let mcpPublishSuffixes = ["publish_files", "publish_version", "edit_version"]
+
+    /// A publish tool of an artifacts MCP server, whatever prefix a plugin
+    /// gives the server's name.
+    static func isMCPPublish(toolName: String) -> Bool {
+        let parts = toolName.components(separatedBy: "__")
+        return parts.count >= 3 && parts[0] == "mcp" && parts[1].contains("artifacts")
+            && mcpPublishSuffixes.contains(parts[parts.count - 1])
+    }
 
     /// Actions that name no single artifact worth opening: a listing, a
     /// quickstart, or one that has just been deleted.
@@ -14,14 +25,26 @@ nonisolated struct ArtifactToolCall: Equatable {
     let title: String?
 
     init?(name: String, input: [String: JSONValue], readsPageTitle: (String) -> String? = Self.pageTitle(atPath:)) {
-        guard Self.toolNames.contains(name) else { return nil }
+        let isMCPPublish = Self.isMCPPublish(toolName: name)
+        guard isMCPPublish || Self.toolNames.contains(name) else { return nil }
         // `Artifact` treats a missing action as a publish.
-        action = input["action"]?.stringValue ?? (name == "Artifact" ? "publish" : "")
+        action = isMCPPublish ? "publish" : input["action"]?.stringValue ?? (name == "Artifact" ? "publish" : "")
         inputURL = input["url"]?.stringValue.flatMap(Self.artifactURL(in:))
-        // The page's own `<title>` wins on claude.ai; the input is only the
-        // fallback for a page without one.
-        let path = action == "publish" ? input["file_path"]?.stringValue : nil
-        title = path.flatMap(readsPageTitle) ?? input["title"]?.stringValue.flatMap(Self.nonEmpty)
+        let inputTitle = input["title"]?.stringValue.flatMap(Self.nonEmpty)
+        if isMCPPublish {
+            // The server rewrites the page's `<title>` to the input title.
+            let indexPath = input["files"]?.arrayValue?
+                .compactMap(\.objectValue)
+                .first { $0["as"]?.stringValue == "index.html" }?["path"]?.stringValue
+            title = inputTitle
+                ?? input["content"]?.stringValue.flatMap(Self.pageTitle(inHTML:))
+                ?? indexPath.flatMap(readsPageTitle)
+        } else {
+            // The page's own `<title>` wins on claude.ai; the input is only the
+            // fallback for a page without one.
+            let path = action == "publish" ? input["file_path"]?.stringValue : nil
+            title = path.flatMap(readsPageTitle) ?? inputTitle
+        }
     }
 
     /// The artifact this call worked on, once it is known.
