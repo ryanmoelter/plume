@@ -383,6 +383,22 @@ struct OptimisticSentMessageTests {
         #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0", "u1/turn": oldToggle])
     }
 
+    /// The collapsed live turn's row takes the working indicator's place
+    /// rather than growing in beside it as it fades.
+    @Test func theWorkingIndicatorHandsOffToTheLiveRow() {
+        func row(expanded: Bool, live: Bool = true) -> ChatPiece {
+            let toggle = ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: expanded, activity: live ? .working : nil)
+            return ChatPiece(id: "u1/turn", messageID: "u1/turn", role: .assistant, content: .turnToggle(toggle), wash: .none)
+        }
+        let user = piece("u1/0", message: "u1", role: .user)
+        let indicator = ChatPiece(id: ChatPieceSplitter.workingID, messageID: ChatPieceSplitter.workingID, role: .assistant, content: .working, wash: .none)
+        let previous = [user, indicator]
+
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false)], rows: rows([])) == ["u1/turn": indicator.id])
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: true), indicator], rows: rows([])).isEmpty)
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false, live: false)], rows: rows([])).isEmpty)
+    }
+
     /// So does the turn's summary, under its row.
     @Test func theTurnSummaryHandsOffWithItsRow() {
         let optimistic = sent("next", uuid: "s1")

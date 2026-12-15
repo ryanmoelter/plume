@@ -29,26 +29,30 @@ enum ChatListMotion {
     /// grows in like any arrival. The toggle row of the turn the old row
     /// opened hands off to the new row's, since the turn's key is the id of
     /// the message that opened it.
+    ///
+    /// The working indicator also hands off to the collapsed live turn's
+    /// row when the row replaces it, so the line stays put rather than
+    /// fading out while the row grows in beside it.
     static func handoffs(
         previous: [ChatPiece],
         current: [ChatPiece],
         rows: (String) -> ChatMessage?
     ) -> [String: String] {
         let currentIDs = Set(current.map(\.id))
+        let previousIDs = Set(previous.map(\.id))
+        var handoffs = indicatorHandoff(previous: previous, current: current, previousIDs: previousIDs, currentIDs: currentIDs)
         let currentMessageIDs = Set(current.map(\.messageID))
         let departed = orderedMessageIDs(of: previous) {
             $0.role == .user && OptimisticRow.isOptimistic(messageID: $0.messageID)
                 && !currentIDs.contains($0.id) && !currentMessageIDs.contains($0.messageID)
         }.compactMap(rows)
-        guard !departed.isEmpty else { return [:] }
+        guard !departed.isEmpty else { return handoffs }
         let previousMessageIDs = Set(previous.map(\.messageID))
         let arrived = orderedMessageIDs(of: current) {
             $0.role == .user && !OptimisticRow.isOptimistic(messageID: $0.messageID)
                 && !previousMessageIDs.contains($0.messageID)
         }.compactMap(rows)
 
-        var handoffs: [String: String] = [:]
-        let previousIDs = Set(previous.map(\.id))
         for (old, new) in pairs(departed: departed, arrived: arrived) {
             let oldPieces = previous.filter { $0.messageID == old }.map(\.id)
             let newPieces = current.filter { $0.messageID == new }.map(\.id)
@@ -67,6 +71,22 @@ enum ChatListMotion {
             }
         }
         return handoffs
+    }
+
+    private static func indicatorHandoff(
+        previous: [ChatPiece],
+        current: [ChatPiece],
+        previousIDs: Set<String>,
+        currentIDs: Set<String>
+    ) -> [String: String] {
+        guard let indicator = previous.first(where: { $0.content == .working }), !currentIDs.contains(indicator.id) else {
+            return [:]
+        }
+        let row = current.first { piece in
+            guard !previousIDs.contains(piece.id), case .turnToggle(let toggle) = piece.content else { return false }
+            return toggle.activity != nil && !toggle.isExpanded
+        }
+        return row.map { [$0.id: indicator.id] } ?? [:]
     }
 
     /// Each departed optimistic row paired with the arrived row that is its

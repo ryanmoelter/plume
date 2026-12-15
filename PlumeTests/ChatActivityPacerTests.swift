@@ -87,6 +87,7 @@ struct ChatActivityPacerTests {
             let name = "call\(step)"
             arrivals[name] = time
             pacer.receive(tool(name), turn: "u1", at: at(time))
+            guard time >= ChatActivityPacer.leadIn else { continue }
             guard case .tool(let shown, _) = pacer.displayed(at: at(time)) else {
                 Issue.record("Nothing shown at \(time)")
                 return
@@ -118,7 +119,19 @@ struct ChatActivityPacerTests {
         pacer.receive(tool("Bash"), turn: "u1", at: at(1.2))
         #expect(pacer.displayed(at: at(1.2)) == tool("Read"))
         pacer.receive(tool("Grep"), turn: "note", at: at(1.3))
-        #expect(pacer.displayed(at: at(1.3)) == tool("Grep"))
+        #expect(pacer.displayed(at: at(1.3 + ChatActivityPacer.leadIn)) == tool("Grep"))
+    }
+
+    /// The row takes over from the working indicator on the verb, so its
+    /// first call wipes in rather than cutting.
+    @Test func aNewTurnsFirstCallFollowsTheVerb() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Read"), turn: "u1", at: at(0))
+        #expect(pacer.displayed(at: at(0)) == .working)
+        #expect(pacer.nextChange(after: at(0)) == at(ChatActivityPacer.leadIn))
+        #expect(pacer.displayed(at: at(ChatActivityPacer.leadIn)) == tool("Read"))
+        pacer.receive(.waitingForYou, turn: "u2", at: at(1))
+        #expect(pacer.displayed(at: at(1)) == .waitingForYou)
     }
 
     /// The tab's pacer outlives the list, so coming back after a while

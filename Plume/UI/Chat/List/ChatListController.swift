@@ -829,13 +829,14 @@ final class ChatListController: NSObject {
     /// the rows of an agent message collapsing, whose toggle row stays.
     private func startDepartures(from previous: [ChatPiece], staying next: [String: Item]) {
         guard inputs.animate, model.viewportHeight > 0, documentView.window != nil else { return }
+        let handedOver = Set(inputs.handoffs.values)
         var survivor: String?
         for (index, piece) in previous.enumerated() {
             if next[piece.id] != nil {
                 survivor = piece.id
                 continue
             }
-            let departs = piece.content.isActivityIndicator
+            let departs = !handedOver.contains(piece.id) && piece.content.isActivityIndicator
                 || piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
                 || piece.turnKey.map { next[ChatTurnCollapse.toggleID($0)] != nil } == true
             guard departs, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }

@@ -12,8 +12,8 @@ import Foundation
 /// the label never falls further behind than that. Going back to working
 /// between calls replaces a call's label only after `workingDelay` with
 /// nothing new, so the label doesn't flicker to the verb and back. Waiting
-/// for the user, waiting on subagents and the turn finishing show at once,
-/// as does a new turn's first activity.
+/// for the user, waiting on subagents and the turn finishing show at once.
+/// A new turn's first call reads as the working verb for `leadIn` first.
 ///
 /// A value, so the row reads what to show at any moment with
 /// `displayed(at:)` and never writes state from its body. The per-tab
@@ -30,6 +30,9 @@ struct ChatActivityPacer: Equatable {
     /// Longer than a model usually takes between calls, so a turn making
     /// calls one after another keeps naming them.
     static let workingDelay: TimeInterval = 4
+    /// How long a new turn's row names the working verb before its first
+    /// call.
+    static let leadIn: TimeInterval = 0.2
 
     struct Arrival: Equatable {
         var activity: Activity
@@ -45,6 +48,10 @@ struct ChatActivityPacer: Equatable {
     private(set) var workingSince: Date?
     /// The calls of this turn that have arrived, so each arrives once.
     private(set) var seenCalls: Set<String> = []
+    /// Until when the label reads the working verb in place of what it
+    /// shows, so a new turn's row takes over from the working indicator on
+    /// the same words and wipes to its first call like any other.
+    private(set) var leadInUntil: Date?
 
     /// The newest activity received, which the label catches up to.
     var latest: Activity? { queue.last?.activity ?? shown }
@@ -60,6 +67,9 @@ struct ChatActivityPacer: Equatable {
             workingSince = nil
             shown = nil
             shownAt = .distantPast
+            leadInUntil = activity.map { $0 != .working && !Self.bypassesQueue($0) } == true
+                ? now.addingTimeInterval(Self.leadIn)
+                : nil
         }
         if activity.map(Self.bypassesQueue) ?? true || shown.map(Self.bypassesQueue) ?? false {
             seenCalls.formUnion(calls.map(\.id))
@@ -92,6 +102,7 @@ struct ChatActivityPacer: Equatable {
     func displayed(at now: Date) -> Activity? {
         var copy = self
         copy.advance(to: now)
+        if let leadInUntil, now < leadInUntil, copy.shown.map(Self.bypassesQueue) == false { return .working }
         return copy.shown
     }
 
@@ -102,6 +113,7 @@ struct ChatActivityPacer: Equatable {
     func nextChange(after now: Date) -> Date? {
         var copy = self
         copy.advance(to: now)
+        if let leadInUntil, now < leadInUntil { return min(leadInUntil, copy.nextDue ?? leadInUntil) }
         return copy.nextDue
     }
 
