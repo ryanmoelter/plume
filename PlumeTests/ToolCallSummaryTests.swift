@@ -8,7 +8,7 @@ struct ToolCallSummaryTests {
         let summary = ToolCallSummary(name: "Bash", input: ["command": .string("git status")])
         #expect(summary.detail == "git status")
         #expect(summary.detailStyle == .code)
-        #expect(summary.plainText == "Bash: git status")
+        #expect(summary.plainText == "git status")
     }
 
     @Test func bashTakesOnlyTheFirstLineOfAMultilineCommand() {
@@ -32,7 +32,7 @@ struct ToolCallSummaryTests {
     @Test func plainTextCutsTheDetailAtSixtyCharacters() {
         let summary = ToolCallSummary(name: "Bash", input: ["command": .string(String(repeating: "x", count: 100))])
         #expect(summary.shortDetail?.count == 60)
-        #expect(summary.plainText == "Bash: \(String(repeating: "x", count: 60))…")
+        #expect(summary.plainText == "\(String(repeating: "x", count: 60))…")
     }
 
     @Test func aDetailAtTheLimitIsKeptWhole() {
@@ -228,17 +228,23 @@ struct ToolCallInputRenderingTests {
         let summary = ToolCallSummary(
             name: "Bash", input: ["command": .string("swift test"), "description": .string("Run the unit tests")]
         )
-        #expect(summary.plainText == "Bash: Run the unit tests")
+        #expect(summary.plainText == "Run the unit tests")
         let long = ToolCallSummary(
             name: "Bash",
             input: ["command": .string("ls"), "description": .string(String(repeating: "x", count: 100))]
         )
-        #expect(long.plainText == "Bash: \(String(repeating: "x", count: 60))…")
+        #expect(long.plainText == "\(String(repeating: "x", count: 60))…")
+    }
+
+    @Test func aDescriptionAloneNeverRepeatsTheToolName() {
+        let summary = ToolCallSummary(name: "Read", input: ["file_path": .string("/r/b.swift")])
+        #expect(summary.description == "Read b.swift")
+        #expect(summary.plainText == "Read b.swift")
     }
 
     @Test func plainTextWithoutADescriptionReadsTheCommand() {
         let summary = ToolCallSummary(name: "Bash", input: ["command": .string("swift test")])
-        #expect(summary.plainText == "Bash: swift test")
+        #expect(summary.plainText == "swift test")
         #expect(summary.shortDetail == "swift test")
     }
 }

@@ -82,7 +82,7 @@ nonisolated struct ToolCallSummary: Equatable {
     var plainText: String {
         if let description {
             let short = Self.elide(description, to: Self.maxDetailLength)
-            return "\(name): \(short)\(short.count < description.count ? "…" : "")"
+            return "\(short)\(short.count < description.count ? "…" : "")"
         }
         guard let shortDetail else { return name }
         return "\(name): \(shortDetail)…"
