@@ -138,6 +138,15 @@ enum ChatTurnCollapse {
         /// The newest turn has a row, and its reply ended it before the tab
         /// stopped working.
         var isEndedByReply = false
+        /// Every call the live turn has made, in order, answered or not, for
+        /// `ChatActivityPacer`. Empty once the turn has stopped.
+        var liveCalls: [Call] = []
+    }
+
+    /// One call of the live turn, as its row would name it.
+    struct Call: Equatable {
+        var id: String
+        var activity: Activity
     }
 
     struct Member: Equatable {
@@ -307,6 +316,14 @@ enum ChatTurnCollapse {
             startedAt: activity == nil ? nil : start
         )
         if isNewest, activity == nil, !isFinished { turns.isEndedByReply = true }
+        if activity != nil {
+            turns.liveCalls = work.flatMap { message in
+                message.role != .assistant ? [] : message.blocks.compactMap { block -> Call? in
+                    guard case .toolCall(let call) = block else { return nil }
+                    return Call(id: call.id, activity: ChatTurnCollapse.activity(of: call))
+                }
+            }
+        }
         if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
     }
 
@@ -325,13 +342,14 @@ enum ChatTurnCollapse {
     static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus) -> Activity {
         if status == .waitingOnSubagents { return .waitingOnSubagents }
         if status.wantsAttention { return .waitingForYou }
-        if let call = newestUnansweredCall(in: work) {
-            if let description = call.summary.description {
-                return .describedTool(name: call.summary.name, description: description)
-            }
-            return .tool(name: call.summary.name, detail: call.summary.shortDetail)
+        return newestUnansweredCall(in: work).map(activity(of:)) ?? .working
+    }
+
+    static func activity(of call: ToolCall) -> Activity {
+        if let description = call.summary.description {
+            return .describedTool(name: call.summary.name, description: description)
         }
-        return .working
+        return .tool(name: call.summary.name, detail: call.summary.shortDetail)
     }
 
     /// Across the whole turn, since a quick call can answer after a long

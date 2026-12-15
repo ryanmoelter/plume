@@ -349,7 +349,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     private func rebuildPiecesNow() {
         let merged = ChatStreamHandoff.merge(messages, live: live)
         let movedTurns = turnExpansion.handOver(departing: Array(shownOptimisticRows.values), shown: shownPieces, to: merged)
-        if !movedTurns.isEmpty { builtTurnPolicy?.moveOverrides(movedTurns) }
+        if !movedTurns.isEmpty {
+            builtTurnPolicy?.moveOverrides(movedTurns)
+            tabID.map(ChatActivityPacing.forTab)?.moveTurn(movedTurns)
+        }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
         let revision = referenceRevision
@@ -395,11 +398,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         builtReferenceRevision = revision
         let jumping = builtTurnPolicy.map { turns.messageIDs(toggledSince: $0, by: policy) } ?? []
         builtTurnPolicy = policy
-        liveTurnStartedAt = turns.liveTurnStartedAt
         let hiddenBlocks = turns.hiddenBlocks
         let refolded = Set(hiddenBlocks.keys).union(builtHiddenBlocks.keys)
             .filter { hiddenBlocks[$0] != builtHiddenBlocks[$0] && !jumping.contains($0) }
-        builtHiddenBlocks = hiddenBlocks
         let model = revealModel
         let rebasing = ChatReveal.rebasedPositions(previous: pieces, current: rebuilt, changed: refolded) {
             model?.reveal(for: $0)?.position
@@ -415,6 +416,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let turnEnded = status == .awaitingReply || status == .waitingOnSubagents
         heldTurnTargets = turnEnded ? revealModel?.unsettledTargets ?? [:] : [:]
         if !heldTurnTargets.isEmpty { rebuilt = split(status == .waitingOnSubagents ? status : .working) }
+        // Only now is `turns` the plan whose pieces the list draws.
+        pacing?.commit()
+        liveTurnStartedAt = turns.liveTurnStartedAt
+        builtHiddenBlocks = turns.hiddenBlocks
         pieces = rebuilt
         showRevealedPieces()
         outline = cache.outline

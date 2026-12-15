@@ -3,10 +3,11 @@ import SwiftUI
 import Testing
 @testable import Plume
 
-/// The live turn's label holds each activity long enough to read, speeds
-/// through a backlog without falling more than two seconds behind, shows
-/// waiting states and the finish at once, and resumes where it was after a
-/// remount rather than replaying.
+/// The live turn's label holds each activity long enough to read, shows
+/// every call even when it finished before a rebuild saw it, speeds through
+/// a backlog without falling more than two seconds behind, waits for a quiet
+/// spell before going back to the verb, shows waiting states and the finish
+/// at once, and resumes where it was after a remount rather than replaying.
 @MainActor
 struct ChatActivityPacerTests {
     private typealias Activity = ChatTurnCollapse.Activity
@@ -15,6 +16,7 @@ struct ChatActivityPacerTests {
 
     private func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
     private func tool(_ name: String) -> Activity { .tool(name: name, detail: nil) }
+    private func call(_ name: String) -> ChatTurnCollapse.Call { .init(id: name, activity: tool(name)) }
 
     @Test func eachActivityHoldsLongEnoughToRead() {
         var pacer = ChatActivityPacer()
@@ -132,6 +134,7 @@ struct ChatActivityPacerTests {
         for (index, name) in ["A", "B", "C", "D"].enumerated() {
             var paced = plan(tool(name))
             ChatActivityPacing.forTab(tabID).pace(&paced, at: at(0.1 * Double(index)))
+            ChatActivityPacing.forTab(tabID).commit()
         }
         var remounted = plan(tool("D"))
         ChatActivityPacing.forTab(tabID).pace(&remounted, at: at(30))
@@ -148,5 +151,81 @@ struct ChatActivityPacerTests {
         toggle.pacer = pacer
         #expect(ChatTurnToggleRow.controlValue(of: toggle, at: at(0.3)) == "collapsed, live: Read | latest: Bash")
         #expect(ChatTurnToggleRow.controlValue(of: toggle, at: at(2)) == "collapsed, live: Bash")
+    }
+
+    /// Eight quick Reads that all finished before a rebuild saw them: each
+    /// still arrives, the backlog hurries them, and the verb waits for the
+    /// quiet spell after the last.
+    @Test func aBurstOfFinishedCallsShowsEachOne() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(.working, turn: "u1", at: at(-5))
+        let reads = (0..<8).map { call("Read \($0)") }
+        pacer.receive(.working, calls: reads, turn: "u1", at: at(0))
+        var seen: [Activity] = []
+        for step in 0...78 {
+            guard let shown = pacer.displayed(at: at(0.05 * Double(step))), shown != seen.last else { continue }
+            seen.append(shown)
+        }
+        #expect(seen.first == tool("Read 0"))
+        #expect(seen.last == tool("Read 7"))
+        #expect(seen.count >= 6)
+        #expect(!seen.contains(.working))
+        #expect(pacer.displayed(at: at(3.9)) == tool("Read 7"))
+        #expect(pacer.displayed(at: at(ChatActivityPacer.workingDelay)) == .working)
+    }
+
+    /// Between calls the turn reads as working, but the verb replaces the
+    /// last call's label only once nothing new arrives for a while.
+    @Test func workingWaitsForAQuietSpellBeforeReplacingALabel() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Read"), calls: [call("Read")], turn: "u1", at: at(0))
+        pacer.receive(.working, calls: [call("Read")], turn: "u1", at: at(0.5))
+        #expect(pacer.displayed(at: at(3)) == tool("Read"))
+        #expect(pacer.nextChange(after: at(3)) == at(0.5 + ChatActivityPacer.workingDelay))
+        pacer.receive(.working, calls: [call("Read"), call("Grep")], turn: "u1", at: at(3))
+        #expect(pacer.displayed(at: at(3)) == tool("Grep"))
+        #expect(pacer.displayed(at: at(3 + ChatActivityPacer.workingDelay - 0.1)) == tool("Grep"))
+        #expect(pacer.displayed(at: at(3 + ChatActivityPacer.workingDelay)) == .working)
+    }
+
+    /// A quick call answered beside a long one shows, then the long one is
+    /// named again.
+    @Test func aQuickCallBesideALongOneShowsThenYieldsBack() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Bash"), calls: [call("Bash")], turn: "u1", at: at(0))
+        pacer.receive(tool("Bash"), calls: [call("Bash"), call("Read")], turn: "u1", at: at(1))
+        #expect(pacer.displayed(at: at(1.2)) == tool("Read"))
+        #expect(pacer.displayed(at: at(3)) == tool("Bash"))
+    }
+
+    /// A plan paced and thrown away leaves the queue as it was.
+    @Test func onlyTheCommittedPlanMovesThePacer() {
+        let pacing = ChatActivityPacing()
+        var live = ChatTurnCollapse.Plan()
+        live.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, activity: tool("Read"))
+        pacing.pace(&live, at: at(0))
+        pacing.commit()
+        var finished = ChatTurnCollapse.Plan()
+        finished.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, duration: 3)
+        pacing.pace(&finished, at: at(0.1))
+        var held = ChatTurnCollapse.Plan()
+        held.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, activity: tool("Bash"))
+        pacing.pace(&held, at: at(0.2))
+        pacing.commit()
+        #expect(pacing.pacer.turnKey == "u1")
+        #expect(pacing.pacer.displayed(at: at(0.2)) == tool("Read"))
+        #expect(pacing.pacer.latest == tool("Bash"))
+    }
+
+    /// The transcript's copy replacing a sent row renames the turn, which
+    /// must not read as a new turn and drop the queue.
+    @Test func movingTheTurnKeepsTheQueue() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Read"), turn: "sent", at: at(0))
+        pacer.receive(tool("Bash"), turn: "sent", at: at(0.2))
+        pacer.moveTurn(["sent": "u1"])
+        pacer.receive(tool("Grep"), turn: "u1", at: at(0.4))
+        #expect(pacer.displayed(at: at(0.4)) == tool("Read"))
+        #expect(pacer.latest == tool("Grep"))
     }
 }

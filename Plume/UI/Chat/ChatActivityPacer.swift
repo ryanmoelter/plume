@@ -4,23 +4,32 @@ import Foundation
 /// calls that arrive faster than anyone can read queue up behind the one
 /// showing.
 ///
-/// Each activity holds for `hold` while the queue is short. As a backlog
-/// builds, each hold shortens in proportion, and anything that arrived more
-/// than `maximumLag` ago is skipped unless it is the newest, so the label
-/// never falls further behind than that. Waiting for the user, waiting on
-/// subagents and the turn finishing show at once, as does a new turn.
+/// Every call the turn makes arrives once, in transcript order, whether or
+/// not it finished before a rebuild saw it, so a burst of quick calls still
+/// shows each one. Each holds for `hold` while the queue is short. As a
+/// backlog builds, each hold shortens in proportion, and anything that
+/// arrived more than `maximumLag` ago is skipped unless it is the newest, so
+/// the label never falls further behind than that. Going back to working
+/// between calls replaces a call's label only after `workingDelay` with
+/// nothing new, so the label doesn't flicker to the verb and back. Waiting
+/// for the user, waiting on subagents and the turn finishing show at once,
+/// as does a new turn's first activity.
 ///
 /// A value, so the row reads what to show at any moment with
 /// `displayed(at:)` and never writes state from its body. The per-tab
 /// `ChatActivityPacing` keeps it between mounts.
 struct ChatActivityPacer: Equatable {
     typealias Activity = ChatTurnCollapse.Activity
+    typealias Call = ChatTurnCollapse.Call
 
     static let hold: TimeInterval = 1.5
     static let maximumLag: TimeInterval = 2
     /// The shortest a backlog shortens a hold to, so a label still flashes
     /// long enough to register.
     static let minimumHold: TimeInterval = 0.25
+    /// Longer than a model usually takes between calls, so a turn making
+    /// calls one after another keeps naming them.
+    static let workingDelay: TimeInterval = 4
 
     struct Arrival: Equatable {
         var activity: Activity
@@ -31,20 +40,52 @@ struct ChatActivityPacer: Equatable {
     private(set) var shown: Activity?
     private(set) var shownAt: Date = .distantPast
     private(set) var queue: [Arrival] = []
+    /// When the turn went back to working with no call running. The verb
+    /// shows once nothing new has arrived for `workingDelay`.
+    private(set) var workingSince: Date?
+    /// The calls of this turn that have arrived, so each arrives once.
+    private(set) var seenCalls: Set<String> = []
 
     /// The newest activity received, which the label catches up to.
     var latest: Activity? { queue.last?.activity ?? shown }
 
-    mutating func receive(_ activity: Activity?, turn key: String?, at now: Date) {
+    /// `activity` is what the turn is doing now, and `calls` every call it
+    /// has made so far, in order.
+    mutating func receive(_ activity: Activity?, calls: [Call] = [], turn key: String?, at now: Date) {
         advance(to: now)
-        if key != turnKey || activity.map(Self.bypassesQueue) ?? true || shown.map(Self.bypassesQueue) ?? true {
+        if key != turnKey {
             turnKey = key
+            seenCalls = []
+            queue = []
+            workingSince = nil
+            shown = nil
+            shownAt = .distantPast
+        }
+        if activity.map(Self.bypassesQueue) ?? true || shown.map(Self.bypassesQueue) ?? false {
+            seenCalls.formUnion(calls.map(\.id))
             show(activity, at: now)
             return
         }
-        guard let activity, activity != latest else { return }
-        queue.append(Arrival(activity: activity, at: now))
+        var arrived = false
+        for call in calls where seenCalls.insert(call.id).inserted {
+            enqueue(call.activity, at: now)
+            arrived = true
+        }
+        if let activity, activity != .working {
+            workingSince = nil
+            enqueue(activity, at: now)
+        } else if shown == nil, queue.isEmpty {
+            show(activity, at: now)
+        } else if shown != .working || !queue.isEmpty, workingSince == nil || arrived {
+            workingSince = now
+        }
         advance(to: now)
+    }
+
+    /// Moves the turn a sent row opened to its transcript copy's key, so
+    /// the swap doesn't count as a new turn and drop the queue.
+    mutating func moveTurn(_ moves: [String: String]) {
+        if let key = turnKey, let new = moves[key] { turnKey = new }
     }
 
     /// What the label shows at `now`.
@@ -61,13 +102,25 @@ struct ChatActivityPacer: Equatable {
     func nextChange(after now: Date) -> Date? {
         var copy = self
         copy.advance(to: now)
-        guard let front = copy.queue.first else { return nil }
-        return min(copy.shownAt.addingTimeInterval(copy.holdForBacklog), front.at.addingTimeInterval(Self.maximumLag))
+        return copy.nextDue
+    }
+
+    private var nextDue: Date? {
+        if let front = queue.first {
+            return min(shownAt.addingTimeInterval(holdForBacklog), front.at.addingTimeInterval(Self.maximumLag))
+        }
+        guard let workingSince else { return nil }
+        return max(workingSince.addingTimeInterval(Self.workingDelay), shownAt.addingTimeInterval(Self.hold))
     }
 
     private var holdForBacklog: TimeInterval {
         guard queue.count > 1 else { return Self.hold }
         return max(Self.minimumHold, min(Self.hold, Self.maximumLag / Double(queue.count)))
+    }
+
+    private mutating func enqueue(_ activity: Activity, at now: Date) {
+        guard activity != latest else { return }
+        queue.append(Arrival(activity: activity, at: now))
     }
 
     private mutating func advance(to now: Date) {
@@ -82,10 +135,16 @@ struct ChatActivityPacer: Equatable {
             shown = front.activity
             shownAt = max(due, front.at)
         }
+        if workingSince != nil, let due = nextDue, now >= due {
+            shown = .working
+            shownAt = due
+            workingSince = nil
+        }
     }
 
     private mutating func show(_ activity: Activity?, at now: Date) {
         queue = []
+        workingSince = nil
         shown = activity
         shownAt = now
     }
@@ -116,11 +175,35 @@ final class ChatActivityPacing {
     }
 
     private(set) var pacer = ChatActivityPacer()
+    private var proposed: ChatActivityPacer?
 
-    /// Feeds the newest turn's activity in, and returns the pacer to draw it.
+    /// Feeds the newest turn's activity and calls into a copy of the pacer,
+    /// and puts that copy on the live toggle to draw. Nothing is kept until
+    /// `commit`, so a plan the list paces and then throws away, as it does
+    /// while a reply reveals after its turn, never moves the queue.
     func pace(_ plan: inout ChatTurnCollapse.Plan, at now: Date = Date()) {
         let live = plan.newest.toggles.first { $0.value.activity != nil }
-        pacer.receive(live?.value.activity, turn: live?.value.turnKey, at: now)
-        if let live { plan.newest.toggles[live.key]?.pacer = pacer }
+        var next = pacer
+        next.receive(
+            live?.value.activity,
+            calls: live == nil ? [] : plan.newest.liveCalls,
+            turn: live?.value.turnKey,
+            at: now
+        )
+        proposed = next
+        if let live { plan.newest.toggles[live.key]?.pacer = next }
+    }
+
+    /// Keeps the pacer the last `pace` proposed, once the list knows which
+    /// plan it draws.
+    func commit() {
+        guard let proposed else { return }
+        pacer = proposed
+        self.proposed = nil
+    }
+
+    func moveTurn(_ moves: [String: String]) {
+        guard !moves.isEmpty else { return }
+        pacer.moveTurn(moves)
     }
 }

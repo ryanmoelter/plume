@@ -687,6 +687,15 @@ struct ChatTurnCollapseTests {
         #expect(waiting.toggle(before: "a1")?.activity == .waitingOnSubagents)
     }
 
+    /// The pacer hears of every call the live turn made, answered or not.
+    @Test func theLiveTurnListsEveryCallInOrder() {
+        let live = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init())
+        #expect(live.newest.liveCalls.map(\.id) == ["t1", "t2"])
+        #expect(live.newest.liveCalls.first?.activity == .tool(name: "Read", detail: "a file"))
+        let finished = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .awaitingReply, policy: .init())
+        #expect(finished.newest.liveCalls.isEmpty)
+    }
+
     /// A sent row's copy keeps the row's send time, so the clock doesn't
     /// jump back when the CLI's later intake time replaces it.
     @Test func aTurnCountsFromWhenItsRowWasSent() {
