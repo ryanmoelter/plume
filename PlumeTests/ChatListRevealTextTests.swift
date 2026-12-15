@@ -2,9 +2,9 @@ import AppKit
 import Testing
 @testable import Plume
 
-/// Revealing a find match with motion off still finishes its follow-up, so
-/// no later rebuild moves the viewport, and a match at the end of the
-/// transcript lands following the bottom.
+/// Revealing a find match with motion off lands anchored, and a later
+/// rebuild leaves it there while the match's line waits to lay out; a match
+/// at the end of the transcript lands following the bottom.
 @MainActor
 struct ChatListRevealTextTests {
     private let tabID = UUID()
@@ -18,11 +18,15 @@ struct ChatListRevealTextTests {
         await drainMainQueue()
         layOut(controller)
 
-        #expect(controller.awaitedTextReveal == nil)
-        guard case .anchor = controller.readingPosition else {
-            Issue.record("Revealed far above the bottom, the reader should be anchored, not \(controller.readingPosition)")
+        let landed = controller.readingPosition
+        guard case .anchor = landed else {
+            Issue.record("Revealed far above the bottom, the reader should be anchored, not \(landed)")
             return
         }
+        controller.update(ChatListInputs(pieces: pieces(count: 81), tabID: tabID, animate: false))
+        layOut(controller)
+        await drainMainQueue()
+        #expect(controller.readingPosition == landed)
     }
 
     @Test func aMatchAtTheBottomLandsFollowing() async throws {

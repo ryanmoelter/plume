@@ -53,6 +53,11 @@ final class ChatListCommands {
         controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop)
     }
 
+    /// Drops a match reveal still waiting for its piece or its layout.
+    func cancelTextReveal() {
+        controller?.cancelTextReveal()
+    }
+
     /// The first piece at or below what floats over the list's top edge.
     var topPieceID: String? { controller?.topPieceID }
     var shownPieceIDs: [String] { controller?.inputs.pieces.map(\.id) ?? [] }
@@ -236,13 +241,17 @@ final class ChatListController: NSObject {
     /// a scroll to the piece realizes it and its text lays out.
     private var pendingText: TextTarget?
 
-    private struct TextTarget {
+    private struct TextTarget: Equatable {
         let pieceID: String
         let range: Range<Int>
         let obstructedTop: CGFloat
         /// Whether the scroll already went to the piece's top for want of
-        /// the match's line, so the next try is the last.
+        /// the match's line, and now waits for that line to lay out.
         var isRefining = false
+        /// When the scroll to the piece's top landed. A layout reported
+        /// mid-scroll would place the line against a moving viewport.
+        var landedAt: CFTimeInterval?
+        var refineAttempts = 0
     }
 
     private static let leadingInsetID = "plume.leading.inset"
@@ -310,6 +319,7 @@ final class ChatListController: NSObject {
             self?.routeWheel(event) ?? event
         }
         selectionTracker = ChatSelectionTracker(controller: self)
+        selection.layouts.didRecordLayout = { [weak self] pieceID in self?.textDidLayOut(in: pieceID) }
     }
 
     /// Breaks the display link's hold on the animator; nothing else keeps
@@ -398,7 +408,7 @@ final class ChatListController: NSObject {
                 pendingJump = nil
                 scroll(to: .item(id), animated: true)
             }
-            if let target = pendingText, items[target.pieceID] != nil {
+            if let target = pendingText, !target.isRefining, items[target.pieceID] != nil {
                 pendingText = nil
                 revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop)
             }
@@ -671,10 +681,15 @@ final class ChatListController: NSObject {
         }
         let top = max(inputs.leadingInset, obstructedTop)
         let band = max(model.viewportHeight - top - model.trailingInset, 0)
-        let isRefining = pendingText?.pieceID == pieceID && pendingText?.isRefining == true
+        let refining = pendingText.flatMap { $0.pieceID == pieceID && $0.isRefining ? $0 : nil }
         pendingText = nil
         guard let line = lineRect(of: range, in: pieceID) else {
-            guard !isRefining else { return }
+            if var refining {
+                // Keep waiting for the line's `Text` to report a layout.
+                refining.refineAttempts += 1
+                if refining.refineAttempts < Self.textRefineAttempts { pendingText = refining }
+                return
+            }
             // Set first: an unanimated scroll lands, and schedules the retry,
             // before `scroll(to:)` returns.
             pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop, isRefining: true)
@@ -686,6 +701,34 @@ final class ChatListController: NSObject {
         let lineInPiece = line.minY - model.slotTop(of: pieceID)
         let distance = lineInPiece - top - max(band - line.height, 0) / 2
         scroll(to: .itemOffset(pieceID, distance: distance), animated: true)
+    }
+
+    /// A piece can hold several `Text`s, each reporting its own layout.
+    private static let textRefineAttempts = 4
+    /// A layout reported later than this is the text changing, not the row
+    /// arriving, and must not move a reader who has settled.
+    private static let textRefineWindow: CFTimeInterval = 1
+
+    func cancelTextReveal() {
+        pendingText = nil
+    }
+
+    /// Places a landed reveal's line once its `Text` has laid out, out of
+    /// the SwiftUI update that reported it.
+    private func textDidLayOut(in pieceID: String) {
+        guard let target = pendingText, target.pieceID == pieceID, let landedAt = target.landedAt else { return }
+        guard CACurrentMediaTime() - landedAt < Self.textRefineWindow else {
+            pendingText = nil
+            return
+        }
+        DispatchQueue.main.async { [weak self] in self?.refineTextReveal(target) }
+    }
+
+    /// Only for the reveal that scheduled it: a reader's scroll or a newer
+    /// reveal has replaced or dropped it otherwise.
+    private func refineTextReveal(_ target: TextTarget) {
+        guard pendingText == target else { return }
+        revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop)
     }
 
     /// The first line `range` reaches, in document coordinates. Nil until
@@ -768,11 +811,12 @@ final class ChatListController: NSObject {
             // Lands below whatever floats over the list's top edge.
             readerAnchor = (id: id, distance: -inputs.leadingInset)
         case let .itemOffset(id, distance):
-            if let target = pendingText, target.pieceID == id {
-                // After this pass realizes the piece and its text reports a layout.
-                DispatchQueue.main.async { [weak self] in
-                    self?.revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop)
-                }
+            if var target = pendingText, target.pieceID == id, target.isRefining {
+                target.landedAt = CACurrentMediaTime()
+                pendingText = target
+                // For a `Text` that laid out before the scroll landed, which
+                // reports nothing new.
+                AfterCommit.perform { [weak self] in self?.refineTextReveal(target) }
             }
             if resolve(target) >= model.maxOffset {
                 land(.bottom)

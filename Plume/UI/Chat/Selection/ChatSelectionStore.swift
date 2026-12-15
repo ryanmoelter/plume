@@ -87,8 +87,6 @@ final class ChatSelectionStore {
         }
     }
 
-    func findMatches(in pieceID: String) -> [Range<Int>] { findMatches[pieceID] ?? [] }
-
     func length(of pieceID: String) -> Int { lengths[pieceID] ?? 0 }
 
     func isSelectable(_ pieceID: String) -> Bool { length(of: pieceID) > 0 }
@@ -125,6 +123,9 @@ final class ChatTextLayoutRegistry {
     }
 
     private(set) var entries: [String: [Int: Entry]] = [:]
+    /// Called with a piece's id whenever one of its laid-out `Text`s
+    /// records a layout or frame, from inside a SwiftUI update.
+    var didRecordLayout: ((String) -> Void)?
 
     func setLayout(_ layout: Text.Layout?, text: String, pieceID: String, offset: Int, owner: UUID) {
         update(pieceID: pieceID, offset: offset, text: text, owner: owner) { $0.layout = layout }
@@ -150,6 +151,7 @@ final class ChatTextLayoutRegistry {
         change(&entry)
         piece[offset] = entry
         entries[pieceID] = piece
+        if entry.layout != nil { didRecordLayout?(pieceID) }
     }
 
     func remove(_ pieceID: String) {
