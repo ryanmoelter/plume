@@ -114,7 +114,10 @@ enum AgentLauncher {
     static func relaunchHeadless(task: WorkTask, tab: TaskTab) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = queue(of: previous)
-        if let previous = previous as? HeadlessSession { persistLiveSettings(of: previous, to: tab) }
+        if let previous = previous as? HeadlessSession {
+            persistLiveSettings(of: previous, to: tab)
+            previous.carryTurnRecoveryToRelaunch()
+        }
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
         let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued)
         // The new session already holds the unsent messages. Only now tell
@@ -138,6 +141,7 @@ enum AgentLauncher {
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = resending + carriedQueue(queue(of: previous), resending: resending)
+        (previous as? HeadlessSession)?.carryTurnRecoveryToRelaunch()
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
         return resume(task: task, tab: tab, inheriting: previous, queued: queued) {
             launch(

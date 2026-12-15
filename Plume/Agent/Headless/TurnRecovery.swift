@@ -97,9 +97,9 @@ enum TurnRecoveryReason: Equatable {
 }
 
 /// A tab's way out of a turn that ended on a usage limit, a classifier abort
-/// or an early stop, shown as a banner above the composer. In memory only: a
-/// relaunch drops a pending continue, as the CLI does, and `TurnCutOff`
-/// finds a turn the relaunch cut off from the tab instead.
+/// or an early stop, shown as a banner above the composer. In memory only:
+/// quitting Plume drops a pending continue, as the CLI does, and `TurnCutOff`
+/// finds a turn the quit cut off from the tab instead.
 ///
 /// A usage limit with a known reset sends `continuePrompt` on its own at the
 /// reset. The wait is rechecked against the wall clock at least every

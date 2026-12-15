@@ -123,7 +123,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// A fork's session has no transcript until its first turn ends, so
     /// resuming it before then fails.
     private var hasCompletedTurn = false
+    /// A resumed session reports `init` only on its first turn, so the
+    /// answer to `initialize` is the first sign its process is running.
+    private var hasAnsweredInitialize = false
     @ObservationIgnored private var remoteControlName: String?
+    @ObservationIgnored private var carriesTurnRecovery = false
 
     /// Requests waiting on the user. Never auto-answered: an unanswered
     /// request stalls its tool call indefinitely, which is the whole reason
@@ -327,7 +331,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The first thing the user said, kept as the text a title is drawn from.
     /// Captured here rather than read back from the transcript, which the
     /// opening turn has not been written to yet.
-    private var openingMessage: String?
+    private(set) var openingMessage: String?
 
     /// Whether the user has sent anything to this process yet.
     ///
@@ -336,7 +340,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// chat shows that as a `ChatStartFailure` in place of the conversation;
     /// a notification saying the agent stopped would blame the user's own
     /// launch for stopping something that never ran.
-    private var hasUserSubmitted = false
+    private(set) var hasUserSubmitted = false
 
     /// Plume's own MCP tools, served over the control plane. Set before
     /// `start`, because the `initialize` request names the server.
@@ -406,6 +410,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     func debugExit(status: Int32, errorLine: String?) {
         handleExit(status: status, errorLine: errorLine)
+    }
+
+    /// Answers `initialize` as a running CLI would, for a session with no process.
+    func debugAnswerInitialize() {
+        let requestID = nextRequestID()
+        pendingControlRequests[requestID] = .initialize
+        handle(.controlResponse(ControlResponse(requestID: requestID, subtype: "success", payload: [:], errorMessage: nil)))
     }
 
     /// Starts a turn with nothing sent, as the CLI's own turns do, so an
@@ -520,6 +531,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         close()?.terminate()
     }
 
+    /// Keeps the banner and its pending continue through `close`, for a
+    /// relaunch whose new session inherits them.
+    func carryTurnRecoveryToRelaunch() {
+        carriesTurnRecovery = true
+    }
+
     /// Stops the process for a restart. The caller waits on the returned
     /// process's exit before resuming, so the two never share the transcript.
     ///
@@ -543,7 +560,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         endBackgroundTaskWakeHold()
         isClosed = true
         clearPendingRestart()
-        if markingExited { turnRecovery.clear() } else { turnRecovery.suspend() }
+        if markingExited && !carriesTurnRecovery { turnRecovery.clear() } else { turnRecovery.suspend() }
         mcpServer?.cancelAllCalls()
         let closing = process
         process = nil
@@ -719,8 +736,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     }
 
     private func startTurn(carryingQueue messages: [QueuedMessage], requeueAtFront: Bool) -> Delivery {
-        if openingMessage == nil { openingMessage = messages.map(\.display).mergedIntoOneTurn.plainText }
-        hasUserSubmitted = true
+        // Plume's own continue is not the user speaking, so it never titles the tab.
+        if !messages.allSatisfy(\.isRecoveryContinue) {
+            if openingMessage == nil { openingMessage = messages.map(\.display).mergedIntoOneTurn.plainText }
+            hasUserSubmitted = true
+        }
         // A failed send keeps the message queued, so a restart can still
         // deliver it instead of dropping what the user typed.
         guard startTurn(carrying: messages, requeueAtFront: requeueAtFront) else {
@@ -1587,6 +1607,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         guard let pending = pendingControlRequests.removeValue(forKey: response.requestID) else { return }
         switch pending {
         case .initialize:
+            hasAnsweredInitialize = true
             applyReportedCommands(in: response)
             modelCatalog = ClaudeModelCatalog(payload: response.payload)
         case .setDefaultModel:
@@ -1987,7 +2008,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         reportStatus(reported, notifiable: reported != .error || hasUserSubmitted)
         turnRecovery.processExited(
             midTurn: unfinished && !wasInterrupted,
-            afterStarting: hasReportedModeAndModel || sessionID != nil || hasCompletedTurn,
+            afterStarting: hasAnsweredInitialize || hasReportedModeAndModel || sessionID != nil || hasCompletedTurn,
             error: lastError
         )
         if unfinished {

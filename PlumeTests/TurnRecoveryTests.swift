@@ -3,9 +3,8 @@ import Testing
 @testable import Plume
 
 /// A turn ends on a usage limit on a 429, or on an error naming a limit while
-/// the stream holds the account at one;
-/// it ends on a classifier abort when the result says so. A user's interrupt
-/// is neither, whatever the result carries.
+/// the stream holds the account at one; it ends on a classifier abort when the
+/// result says so. A user's interrupt is neither, whatever the result carries.
 @MainActor
 struct TurnRecoveryClassifyTests {
     private let rejected = RejectedLimit(rateLimitType: "five_hour", resetsAt: Date(timeIntervalSince1970: 1_797_335_400))
@@ -625,6 +624,42 @@ struct TurnCutOffTests {
         #expect(await markers.start(tabID: tab.id) != nil)
     }
 
+    private final class Relaunches {
+        var count = 0
+    }
+
+    private func sessionThatExitedMidTurn(tab: TaskTab, relaunches: Relaunches) -> HeadlessSession {
+        let session = makeSession(tab: tab)
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false, markers: markers, relaunch: { _ in relaunches.count += 1 })
+        session.submit(text: "go")
+        session.handle(.result(completed()))
+        session.submit(text: "again")
+        session.debugExit(status: 1, errorLine: "boom")
+        return session
+    }
+
+    @Test func resumingAfterAnExitQueuesTheContinueForTheRelaunch() {
+        let relaunches = Relaunches()
+        let session = sessionThatExitedMidTurn(tab: TaskTab(kind: .agent, orderIndex: 0), relaunches: relaunches)
+        #expect(session.queue.isEmpty)
+
+        session.turnRecovery.continueNow()
+
+        #expect(relaunches.count == 1)
+        #expect(session.queue.map(\.isRecoveryContinue) == [true])
+    }
+
+    @Test func resumingAfterAnExitSendsTheUsersQueuedMessageInstead() {
+        let relaunches = Relaunches()
+        let session = sessionThatExitedMidTurn(tab: TaskTab(kind: .agent, orderIndex: 0), relaunches: relaunches)
+        session.requeue([QueuedMessage(parts: [.user([.text("next")])])])
+
+        session.turnRecovery.continueNow()
+
+        #expect(relaunches.count == 1)
+        #expect(session.queue.map(\.isRecoveryContinue) == [false])
+    }
+
     @Test func aSendThatFailsLeavesNoMarker() async {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let session = HeadlessSession(tabID: tab.id, taskID: UUID(), statusEngine: StatusEngine(), quotaStore: QuotaStore())
@@ -711,6 +746,66 @@ struct HeadlessSessionTurnRecoveryTests {
         session.stop()
 
         #expect(session.turnRecovery.reason == nil)
+    }
+
+    @Test func aRelaunchCarriesAPendingLimitContinueThroughTheClose() {
+        let (session, _) = makeSession()
+        session.submit(text: "go")
+        session.handle(.result(limitResult()))
+        let banner = session.turnRecovery.reason
+
+        session.carryTurnRecoveryToRelaunch()
+        session.stop()
+        let resumed = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: StatusEngine(), quotaStore: QuotaStore())
+        resumed.inherit(from: session)
+
+        #expect(banner != nil)
+        #expect(resumed.turnRecovery.reason == banner)
+        #expect(resumed.turnRecovery.autoContinueTask != nil)
+        resumed.turnRecovery.clear()
+    }
+
+    /// A resumed session reports `init` only on its first turn.
+    private func resumedWithInheritedCountdown() -> HeadlessSession {
+        let (session, _) = makeSession()
+        session.submit(text: "go")
+        session.handle(.result(limitResult()))
+        _ = session.stopForRestart()
+        let resumed = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: StatusEngine(), quotaStore: QuotaStore())
+        resumed.debugLineSink = { _ in }
+        resumed.inherit(from: session)
+        return resumed
+    }
+
+    @Test func anIdleResumedProcessExitingKeepsAnInheritedCountdown() {
+        let resumed = resumedWithInheritedCountdown()
+        resumed.debugAnswerInitialize()
+
+        resumed.debugExit(status: 0, errorLine: nil)
+
+        #expect(resumed.turnRecovery.autoContinueTask != nil)
+        resumed.turnRecovery.clear()
+    }
+
+    @Test func aResumedProcessThatNeverStartsDropsAnInheritedCountdown() {
+        let resumed = resumedWithInheritedCountdown()
+
+        resumed.debugExit(status: 1, errorLine: "error: unknown option '--bogus'")
+
+        #expect(resumed.turnRecovery.autoContinueTask == nil)
+    }
+
+    @Test func aContinueNeverBecomesTheOpeningMessage() {
+        let (session, _) = makeSession(rejected: false)
+        session.submit(QueuedMessage(parts: [.user([.text(TurnRecovery.stoppedEarlyPrompt)])], isRecoveryContinue: true))
+        #expect(session.openingMessage == nil)
+        #expect(!session.hasUserSubmitted)
+
+        session.handle(.result(completed()))
+        session.submit(text: "go")
+
+        #expect(session.openingMessage == "go")
+        #expect(session.hasUserSubmitted)
     }
 
     private func completed() -> TurnResult {

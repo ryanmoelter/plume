@@ -23,7 +23,8 @@ enum TurnCutOff {
         to session: HeadlessSession,
         tab: TaskTab,
         isResuming: Bool,
-        markers: TurnInFlightMarkers = .shared
+        markers: TurnInFlightMarkers = .shared,
+        relaunch: @escaping @MainActor (TaskTab) -> Void = TurnCutOff.relaunchHeadless(_:)
     ) -> Task<Void, Never>? {
         let tabID = tab.id
         let recovery = session.turnRecovery
@@ -31,19 +32,20 @@ enum TurnCutOff {
         recovery.send = { [weak session, weak tab] prompt in
             guard let session else { return }
             let continuing = QueuedMessage(parts: [.user([.text(prompt)])], isRecoveryContinue: true)
-            guard session.hasExited, let tab, let task = tab.task else {
+            guard session.hasExited, let tab else {
                 session.submit(continuing)
                 return
             }
-            // The relaunch carries the queue to the new process.
-            session.requeue([continuing])
-            AgentLauncher.relaunchHeadless(task: task, tab: tab)
+            // The relaunch carries the queue to the new process. A message
+            // already queued is the user moving on, so it goes instead.
+            if session.queue.isEmpty { session.requeue([continuing]) }
+            relaunch(tab)
         }
         guard checkedTabs.insert(tabID).inserted, isResuming, !session.hasExited else { return nil }
-        let transcriptPath = tab.sessionJSONLPath
+        let sessionID = tab.agentSessionID
         return Task { [weak session] in
             guard let since = await markers.start(tabID: tabID) else { return }
-            let modified = await modificationDate(ofFileAt: transcriptPath)
+            let modified = await transcriptModificationDate(sessionID: sessionID)
             // A message the user sent meanwhile has moved the conversation on.
             guard let session, !session.hasExited, !session.isWorking, session.turnRecovery.reason == nil else { return }
             recovery.show(.stoppedEarly(.cutOffByRelaunch), error: nil, allowsAutoContinue: false)
@@ -60,10 +62,18 @@ enum TurnCutOff {
         return now.timeIntervalSince(lastActive) <= recentWindow
     }
 
-    private nonisolated static func modificationDate(ofFileAt path: String?) async -> Date? {
-        guard let path else { return nil }
+    static func relaunchHeadless(_ tab: TaskTab) {
+        guard let task = tab.task else { return }
+        AgentLauncher.relaunchHeadless(task: task, tab: tab)
+    }
+
+    /// Found by session id, since `EnterWorktree` moves a live transcript
+    /// away from the path the tab stored.
+    private nonisolated static func transcriptModificationDate(sessionID: String?) async -> Date? {
+        guard let sessionID else { return nil }
         return await Task.detached {
-            (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            guard let path = SessionJSONLReader.locateTranscript(sessionID: sessionID) else { return nil }
+            return (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
         }.value
     }
 }
