@@ -33,7 +33,7 @@ struct ChatFindOverlay: View, ThemedView {
     var body: some View {
         let isFocused = paneFocus?.isFocused ?? true
         ZStack(alignment: .top) {
-            if model.isOpen {
+            if model.isOpen, width > 0 {
                 let placement = ChatFindBarPlacement(
                     width: width,
                     trailingReserve: trailingReserve,
@@ -66,6 +66,7 @@ struct ChatFindOverlay: View, ThemedView {
         .plumeMenuItem(AccessibilityID.chatFindNextInvoke, isPresent: isFocused) { model.next() }
         .plumeMenuItem(AccessibilityID.chatFindPreviousInvoke, isPresent: isFocused) { model.previous() }
         .onAppear { model.attach(commands) }
+        .onDisappear { model.detach() }
     }
 }
 
