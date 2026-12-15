@@ -139,6 +139,7 @@ struct SidebarView: View {
     private func groupHeader(_ group: TaskGroup) -> some View {
         GroupSectionHeader(
             group: group,
+            isEmpty: tasksFor(group).isEmpty,
             onCreateTask: { composeInGroup(group) },
             onEdit: { appearanceEditingID = group.id }
         )

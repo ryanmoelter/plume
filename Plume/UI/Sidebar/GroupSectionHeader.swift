@@ -2,11 +2,15 @@ import SwiftUI
 
 struct GroupSectionHeader: View {
     @Bindable var group: TaskGroup
+    /// An empty group has no other prompt, so its buttons stay shown.
+    let isEmpty: Bool
     let onCreateTask: () -> Void
     let onEdit: () -> Void
 
     @State private var isHovering = false
     @Environment(\.theme) private var theme
+
+    private var showsButtons: Bool { isHovering || isEmpty }
 
     private var labelStyle: AnyShapeStyle {
         group.tint.flatMap(theme.colors.color(for:)).map { AnyShapeStyle($0) }
@@ -64,11 +68,11 @@ struct GroupSectionHeader: View {
                 .accessibilityLabel("Edit group")
                 .plumeID(AccessibilityID.groupHeaderEditButton, label: group.name)
             }
-            .opacity(isHovering ? 1 : 0)
-            .allowsHitTesting(isHovering)
-            .accessibilityHidden(!isHovering)
-            .plumeControlsHidden(!isHovering)
-            .animation(.easeInOut(duration: 0.15), value: isHovering)
+            .opacity(showsButtons ? 1 : 0)
+            .allowsHitTesting(showsButtons)
+            .accessibilityHidden(!showsButtons)
+            .plumeControlsHidden(!showsButtons)
+            .animation(.easeInOut(duration: 0.15), value: showsButtons)
         }
         .contentShape(Rectangle())
         .plumeHover { isHovering = $0 }
