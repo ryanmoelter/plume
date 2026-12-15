@@ -35,6 +35,7 @@ final class AppSettings {
         static let animateChatMotion = "animateRowHeight"
         static let animateCharacterReveal = "animateCharacterReveal"
         static let collapsesFinishedTurns = "collapsesFinishedTurns"
+        static let chatFindHighlightRaw = "chatFindHighlightRaw"
         /// Written alongside `accentTintRaw` for older builds, which read only
         /// this key. It wins over `accentTintRaw` unless it still holds
         /// `extendedAccentSentinel`, since an older build may have changed it.
@@ -203,6 +204,8 @@ final class AppSettings {
         self.collapsesFinishedTurns = defaults.object(forKey: Key.collapsesFinishedTurns) == nil
             ? true
             : defaults.bool(forKey: Key.collapsesFinishedTurns)
+        self.chatFindHighlight = defaults.string(forKey: Key.chatFindHighlightRaw)
+            .flatMap(ChatFindHighlightColor.init(rawValue:)) ?? .yellow
         let storedTint = defaults.string(forKey: Key.accentTintRaw).map(Self.accentTint(rawValue:))
         let storedSlot = defaults.object(forKey: Key.accentPaletteSlot) as? Int
         if let storedTint, storedTint?.isExtended == true, storedSlot == Self.extendedAccentSentinel {
@@ -623,6 +626,12 @@ final class AppSettings {
     var collapsesFinishedTurns: Bool {
         didSet {
             defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
+        }
+    }
+
+    var chatFindHighlight: ChatFindHighlightColor {
+        didSet {
+            defaults.set(chatFindHighlight.rawValue, forKey: Key.chatFindHighlightRaw)
         }
     }
 
@@ -1245,6 +1254,20 @@ enum LinearStateColorStrategy: String, CaseIterable {
         switch self {
         case .themePalette: "Map to theme palette"
         case .ensureContrast: "Ensure contrast"
+        }
+    }
+}
+
+/// What find in the chat marks its matches with.
+enum ChatFindHighlightColor: String, CaseIterable {
+    /// The theme's hue nearest Lum's lemon.
+    case yellow
+    case accent
+
+    var label: String {
+        switch self {
+        case .yellow: "Yellow"
+        case .accent: "Accent color"
         }
     }
 }

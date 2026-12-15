@@ -127,6 +127,8 @@ enum AccessibilityID {
     static let settingsOtherPaletteButton = "settings-other-palette-button"
     static let settingsSidebarShowsTaskColorBarToggle = "settings-sidebar-shows-task-color-bar-toggle"
     static let settingsCollapseFinishedTurnsToggle = "settings-collapse-finished-turns-toggle"
+    /// `value` reads `yellow` or `accent`; `setValue` takes either.
+    static let settingsChatFindHighlightPicker = "settings-chat-find-highlight-picker"
     static let settingsSidebarColorsTaskNamesToggle = "settings-sidebar-colors-task-names-toggle"
     static let settingsSidebarBoldTaskNamesToggle = "settings-sidebar-bold-task-names-toggle"
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"

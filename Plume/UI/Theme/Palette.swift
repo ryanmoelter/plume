@@ -49,6 +49,29 @@ struct Palette {
     /// Alpha levels for fills and washes, which vary by appearance.
     let emphasis: EmphasisOpacities
 
+    /// What find in the chat marks its matches with. Resolved on first use,
+    /// since only text holding a match asks.
+    var findHighlight: ChatFindHighlightStyle {
+        let color: Color
+        switch findHighlightColor {
+        case .accent:
+            color = accent
+        case .yellow:
+            let yellow = candidateCache.findYellow ?? ChatFindHighlightStyle.yellow(
+                among: ChatFindHighlightStyle.candidates(
+                    slot: { self.rgb(forSlot: $0) }, extended: { self.rgb(forExtended: $0, bright: $1) }
+                )
+            )
+            candidateCache.findYellow = yellow
+            color = Color(yellow)
+        }
+        return ChatFindHighlightStyle(color: color, tintOpacity: colorScheme == .dark ? 0.2 : 0.25)
+    }
+
+    private let findHighlightColor: ChatFindHighlightColor
+    /// The accent whether or not the window is active, unlike `selection`.
+    private let accent: Color
+
     private let colorScheme: ColorScheme
     private let definitions: GhosttyThemeResolver.ResolvedDefinitions?
 
@@ -128,7 +151,8 @@ struct Palette {
         extended: ExtendedPalette.Resolved? = nil,
         accent: SidebarTint? = nil,
         usesExtendedPalette: Bool = false,
-        isActive: Bool = true
+        isActive: Bool = true,
+        findHighlight: ChatFindHighlightColor = .yellow
     ) {
         background = ThemeChrome.background(for: colorScheme, in: definitions)
         foreground = ThemeChrome.foreground(for: colorScheme, in: definitions) ?? .primary
@@ -138,9 +162,10 @@ struct Palette {
         success = ThemeChrome.paletteAccent(.success, for: colorScheme, in: definitions) ?? .green
         let extended = ExtendedPalette.Resolved.resolving(extended, from: definitions)
         extendedColors = ThemeChrome.extendedColors(for: colorScheme, in: extended)
-        selection = isActive
-            ? ThemeChrome.accent(accent, for: colorScheme, in: definitions, extended: extended)
-            : foreground
+        let accentColor = ThemeChrome.accent(accent, for: colorScheme, in: definitions, extended: extended)
+        self.accent = accentColor
+        selection = isActive ? accentColor : foreground
+        findHighlightColor = findHighlight
         self.usesExtendedPalette = usesExtendedPalette
         emphasis = EmphasisOpacities(colorScheme: colorScheme)
         self.colorScheme = colorScheme
@@ -150,6 +175,7 @@ struct Palette {
 
 private final class CandidateCache {
     var byBright: [Bool: [PaletteHue: HexRGB]] = [:]
+    var findYellow: HexRGB?
 }
 
 /// The emphasis scale's alpha values for one appearance.

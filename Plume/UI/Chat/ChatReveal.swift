@@ -793,7 +793,8 @@ private struct RevealFade: ViewModifier {
                     text: text,
                     chips: chips,
                     findMatches: findMatches,
-                    currentFindMatch: currentFindMatch
+                    currentFindMatch: currentFindMatch,
+                    findStyle: findMatches.isEmpty ? nil : theme.colors.findHighlight
                 ))
                 .textSelection(.disabled)
                 .modifier(ChatSelectionRecorder(span: span, text: text))

@@ -119,6 +119,21 @@ struct VisualsSettingsPane: View {
                     setValue: { raw in TurnSummaryMode(rawValue: raw).map { settings.turnSummaryMode = $0 } }
                 )
                 .disabled(!settings.collapsesFinishedTurns)
+
+                Picker(selection: $settings.chatFindHighlight) {
+                    ForEach(ChatFindHighlightColor.allCases, id: \.self) { Text($0.label).tag($0) }
+                } label: {
+                    Text("Find highlight")
+                    Text("Marks the matches ⌘F finds in a chat")
+                        .foregroundStyle(.secondary)
+                }
+                .plumeID(
+                    AccessibilityID.settingsChatFindHighlightPicker,
+                    value: settings.chatFindHighlight.rawValue,
+                    setValue: { value in
+                        if let color = ChatFindHighlightColor(rawValue: value) { settings.chatFindHighlight = color }
+                    }
+                )
             } header: {
                 Text("Chat")
             }
