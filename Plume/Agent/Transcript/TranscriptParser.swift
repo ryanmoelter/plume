@@ -89,6 +89,9 @@ nonisolated enum TranscriptParser {
         let uuid: String
         let type: String
         let isApiErrorMessage: Bool
+        let apiMessageID: String?
+        /// Nil unless the row is a user row made up only of tool results.
+        let toolResultIDs: [String]?
     }
 
     /// A subagent's own transcript file marks every line `isSidechain`, so
@@ -145,6 +148,8 @@ nonisolated enum TranscriptParser {
         // Only the live walk follows these: without them nothing before the
         // latest compaction reads as live.
         private var logicalParentByUUID: [String: String] = [:]
+        private var apiMessageIDByUUID: [String: String] = [:]
+        private var toolUseIDsByAPIMessageID: [String: Set<String>] = [:]
         // The file's last message row — Claude Code only ever appends to the
         // branch it is currently on, so this row is the tip of the surviving
         // path. Bookkeeping rows such as `progress` can hang off the chain as
@@ -185,12 +190,23 @@ nonisolated enum TranscriptParser {
                     rowUUIDsInPendingRun.insert(uuid)
                 }
             }
+            let apiMessageID = entry.type == "assistant" ? entry.message?.id : nil
+            if let uuid = entry.uuid, let apiMessageID {
+                apiMessageIDByUUID[uuid] = apiMessageID
+                for case .toolUse(let id, _, _) in entry.message?.content?.blocks ?? [] {
+                    toolUseIDsByAPIMessageID[apiMessageID, default: []].insert(id)
+                }
+            }
             if let parentUuid = entry.parentUuid, let uuid = entry.uuid {
                 allChildrenByParent[parentUuid, default: []].append(uuid)
                 if entry.type != "attachment", entry.type != "progress" {
-                    childrenByParent[parentUuid, default: []].append(
-                        BranchChild(uuid: uuid, type: entry.type, isApiErrorMessage: entry.isApiErrorMessage)
-                    )
+                    childrenByParent[parentUuid, default: []].append(BranchChild(
+                        uuid: uuid,
+                        type: entry.type,
+                        isApiErrorMessage: entry.isApiErrorMessage,
+                        apiMessageID: apiMessageID,
+                        toolResultIDs: entry.type == "user" ? Self.toolResultIDs(in: entry) : nil
+                    ))
                 }
             }
 
@@ -399,10 +415,22 @@ nonisolated enum TranscriptParser {
                 messageIndexByUUID: state.messageIndexByUUID,
                 parentByUUID: state.parentByUUID,
                 logicalParentByUUID: state.logicalParentByUUID,
+                apiMessageIDByUUID: state.apiMessageIDByUUID,
+                toolUseIDsByAPIMessageID: state.toolUseIDsByAPIMessageID,
                 tipUUID: state.tipUUID
             )
             TranscriptParser.nameSubagentMessages(in: &transcript.messages)
             return transcript
+        }
+
+        private static func toolResultIDs(in entry: TranscriptEntry) -> [String]? {
+            let blocks = entry.message?.content?.blocks ?? []
+            var ids: [String] = []
+            for block in blocks {
+                guard case .toolResult(let toolUseId, _, _, _) = block else { return nil }
+                ids.append(toolUseId)
+            }
+            return ids.isEmpty ? nil : ids
         }
 
         /// One user line's text, classified: prose, an injected marker, or
@@ -562,8 +590,9 @@ nonisolated enum TranscriptParser {
         return live
     }
 
-    /// A parent with >=2 real children (attachments never count, and a
-    /// matched `api_error` retry pair doesn't either) forked. Exactly one
+    /// A parent with >=2 real children (attachments never count, nor do a
+    /// matched `api_error` retry pair or one response's parallel tool calls)
+    /// forked. Exactly one
     /// child sits on the live path traced from the file's last row back to
     /// the root; every other child, and everything descending from it, is
     /// an abandoned branch.
@@ -574,6 +603,8 @@ nonisolated enum TranscriptParser {
         messageIndexByUUID: [String: Int],
         parentByUUID: [String: String],
         logicalParentByUUID: [String: String],
+        apiMessageIDByUUID: [String: String],
+        toolUseIDsByAPIMessageID: [String: Set<String>],
         tipUUID: String?
     ) {
         let live = liveUUIDs(upTo: tipUUID, parentByUUID: parentByUUID, logicalParentByUUID: logicalParentByUUID)
@@ -582,6 +613,14 @@ nonisolated enum TranscriptParser {
 
         for (parentUuid, children) in childrenByParent {
             guard children.count >= 2, !isApiErrorRetryPair(children) else { continue }
+            if let apiMessageID = apiMessageIDByUUID[parentUuid],
+               continuesOneResponse(
+                   children,
+                   apiMessageID: apiMessageID,
+                   toolUseIDs: toolUseIDsByAPIMessageID[apiMessageID] ?? []
+               ) {
+                continue
+            }
             transcript.forkPoints.insert(parentUuid)
             // A fork inside an abandoned branch, or one the live walk never
             // reached. Abandoning every child would hide the conversation.
@@ -656,6 +695,24 @@ nonisolated enum TranscriptParser {
         let types = Set(children.map(\.type))
         guard types == ["assistant", "system"] else { return false }
         return children.contains { $0.type == "assistant" && $0.isApiErrorMessage }
+    }
+
+    /// Parallel tool calls in one response: the CLI writes each call as its
+    /// own assistant row chained to the previous one, hangs each call's
+    /// result off its own row, and continues from any one of the results.
+    /// So a row of the response has the next row and a result as children.
+    private static func continuesOneResponse(
+        _ children: [BranchChild],
+        apiMessageID: String,
+        toolUseIDs: Set<String>
+    ) -> Bool {
+        children.allSatisfy { child in
+            switch child.type {
+            case "assistant": child.apiMessageID == apiMessageID
+            case "user": child.toolResultIDs?.allSatisfy(toolUseIDs.contains) ?? false
+            default: false
+            }
+        }
     }
 
     private static func prettyPrint(_ input: [String: JSONValue]) -> String {

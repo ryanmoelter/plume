@@ -709,4 +709,73 @@ struct TranscriptParserForkTests {
         #expect(transcript.messages.map(\.id) == ["u1", "msg_1"])
         #expect(transcript.messages.last?.blocks.count == 2)
     }
+
+    // Mirror the CLI's rows for one response with two parallel tool calls:
+    // a second row per call, and each result hanging off its own call's row.
+    private static let call1 = #"{"type":"assistant","uuid":"a1","parentUuid":"u1","isSidechain":false,"message":{"id":"msg_x","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#
+    private static let call2 = #"{"type":"assistant","uuid":"a2","parentUuid":"a1","isSidechain":false,"message":{"id":"msg_x","role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"/a"}}]}}"#
+    private static let result2 = #"{"type":"user","uuid":"r2","parentUuid":"a2","sourceToolAssistantUUID":"a2","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"file"}]}}"#
+    private static let result1 = #"{"type":"user","uuid":"r1","parentUuid":"a1","sourceToolAssistantUUID":"a1","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"listing"}]}}"#
+    private static let prompt = #"{"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":"look"}}"#
+
+    private static func reply(after parent: String) -> String {
+        #"{"type":"assistant","uuid":"a3","parentUuid":"\#(parent)","isSidechain":false,"message":{"id":"msg_y","role":"assistant","content":[{"type":"text","text":"done"}]}}"#
+    }
+
+    private func expectBothCallsKept(_ transcript: Transcript) {
+        #expect(transcript.forkPoints.isEmpty)
+        #expect(transcript.abandonedBranches.isEmpty)
+        #expect(transcript.messages.map(\.id) == ["u1", "msg_x", "msg_y"])
+        let calls = transcript.messages[1].blocks.compactMap { block -> ToolCall? in
+            if case .toolCall(let call) = block { return call }
+            return nil
+        }
+        #expect(calls.map(\.id) == ["t1", "t2"])
+        #expect(calls.map(\.result) == ["listing", "file"])
+    }
+
+    @Test func parallelToolCallsContinuingFromTheFirstResultAreNotAFork() {
+        expectBothCallsKept(TranscriptParser.parse(data([
+            Self.prompt, Self.call1, Self.call2, Self.result2, Self.result1, Self.reply(after: "r1"),
+        ])))
+    }
+
+    @Test func parallelToolCallsContinuingFromTheSecondResultAreNotAFork() {
+        expectBothCallsKept(TranscriptParser.parse(data([
+            Self.prompt, Self.call1, Self.call2, Self.result1, Self.result2, Self.reply(after: "r2"),
+        ])))
+    }
+
+    @Test func parallelToolCallsWithoutAPIIdsStayAFork() {
+        let lines = [Self.prompt, Self.call1, Self.call2, Self.result2, Self.result1, Self.reply(after: "r1")]
+            .map { $0.replacingOccurrences(of: #""id":"msg_x","#, with: "") }
+        #expect(TranscriptParser.parse(data(lines)).forkPoints == ["a1"])
+    }
+
+    /// The response's second row leads on to an old prompt, and a new prompt
+    /// hangs off its first row, so the first row forked.
+    @Test func aSameResponseRowBesideARealPromptStaysAFork() {
+        let transcript = TranscriptParser.parse(data([
+            Self.prompt,
+            Self.call1,
+            Self.call2,
+            #"{"type":"user","uuid":"old","parentUuid":"a2","isSidechain":false,"message":{"role":"user","content":"old prompt"}}"#,
+            #"{"type":"user","uuid":"new","parentUuid":"a1","isSidechain":false,"message":{"role":"user","content":"new prompt"}}"#,
+        ]))
+
+        #expect(transcript.forkPoints == ["a1"])
+        #expect(transcript.messages.contains { $0.id == "new" })
+        #expect(!transcript.messages.contains { $0.id == "old" })
+    }
+
+    @Test func parallelToolCallsMatchAFullParseAtEverySplit() {
+        let lines = [Self.prompt, Self.call1, Self.call2, Self.result2, Self.result1, Self.reply(after: "r1")]
+        for split in 0...lines.count {
+            var state = TranscriptParser.State()
+            TranscriptParser.decodedEntries(in: data(Array(lines[..<split]))).forEach { state.consume($0) }
+            #expect(state.finished() == TranscriptParser.parse(data(Array(lines[..<split]))), "split \(split)")
+            TranscriptParser.decodedEntries(in: data(Array(lines[split...]))).forEach { state.consume($0) }
+            #expect(state.finished() == TranscriptParser.parse(data(lines)), "split \(split)")
+        }
+    }
 }
