@@ -33,18 +33,10 @@ nonisolated enum SimulatorCatalog {
         var simulators: [Simulator]
     }
 
-    /// The runtimes a device tab can drive: iPadOS simulators run the iOS runtime. tvOS and visionOS
-    /// take input the connection doesn't send.
-    static let tabPlatforms: Set<String> = ["iOS", "watchOS"]
-
-    static func isDrivableInTab(_ simulator: Simulator) -> Bool {
-        simulator.runtime.split(separator: " ").first.map { tabPlatforms.contains(String($0)) } ?? false
-    }
-
     /// Booted simulators first, then the rest by form, each in simctl's preferred order: phones,
     /// tablets, watches, newest runtime first. Only those a tab can drive are listed.
     static func pickerGroups(_ simulators: [Simulator]) -> (booted: [Simulator], available: [Group]) {
-        let sorted = simulators.filter(isDrivableInTab).sorted(by: SimctlDeviceList.preferred)
+        let sorted = simulators.filter(\.isDrivableInTab).sorted(by: SimctlDeviceList.preferred)
         let rest = sorted.filter { !$0.isUp }
         let forms: [SimulatorForm?] = SimulatorForm.allCases + [nil]
         let available = forms.compactMap { form -> Group? in
