@@ -450,6 +450,20 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.activity(of: work[...], status: status) == expected)
     }
 
+    @Test func aPendingCallWithADescriptionNamesOnlyThat() {
+        let call = ToolCall(
+            id: "t1",
+            name: "Bash",
+            summary: ToolCallSummary(name: "Bash", detail: "swift test", description: "Run the unit tests"),
+            input: .json("{}")
+        )
+        let work = [message("a1", .assistant, [.toolCall(call)], at: 1)]
+        #expect(
+            ChatTurnCollapse.activity(of: work[...], status: .working)
+                == .tool(name: "Run the unit tests", detail: nil)
+        )
+    }
+
     @Test func aCollapsedLiveRowStandsInForTheWorkingIndicator() {
         for status in [TaskStatus.working, .waitingOnSubagents] {
             let collapsed = pieces(liveTurn, status: status)

@@ -213,6 +213,7 @@ enum ChatTurnCollapse {
         if status == .waitingOnSubagents { return .waitingOnSubagents }
         if status.wantsAttention { return .waitingForYou }
         if let call = lastToolCall(in: work), call.result == nil, call.resultImages.isEmpty {
+            if let description = call.summary.description { return .tool(name: description, detail: nil) }
             return .tool(name: call.summary.name, detail: call.summary.shortDetail)
         }
         return .working

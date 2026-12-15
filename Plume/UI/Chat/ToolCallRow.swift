@@ -14,6 +14,8 @@ struct ToolCallRow: View, ThemedView {
     /// open, as inside a subagent's own transcript, or where there is no
     /// plan to show.
     var onOpenPlan: (() -> Void)? = nil
+    /// Pins the description layout, for previews; nil follows the setting.
+    var descriptionLayout: ToolDescriptionLayout? = nil
 
     @Environment(\.chatSubagentOpener) private var subagentOpener
     @Environment(\.chatProposalBoard) private var proposalBoard
@@ -84,17 +86,27 @@ struct ToolCallRow: View, ThemedView {
             }
             .padding(.top, 4)
         } label: {
-            HStack(spacing: 4) {
-                Label {
-                    Text(summaryText)
-                } icon: {
-                    icon
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Label {
+                        Text(summaryText)
+                    } icon: {
+                        icon
+                    }
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if isAwaitingResult {
+                        WorkingEllipsis(color: colors.activity)
+                            .fixedSize()
+                    }
                 }
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if isAwaitingResult {
-                    WorkingEllipsis(color: colors.activity)
-                        .fixedSize()
+                if let command = commandLine {
+                    Text(command)
+                        .font(typography.caption.mono)
+                        .emphasis(.subtle)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.leading, Self.commandIndent)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -108,6 +120,10 @@ struct ToolCallRow: View, ThemedView {
     /// whichever face suits it.
     private var summaryText: AttributedString {
         var text = AttributedString(call.summary.name)
+        if let description = call.summary.description {
+            text.append(AttributedString(": \(description)"))
+            return text
+        }
         guard let detail = call.summary.detail else { return text }
         text.append(AttributedString(": "))
         var tail = AttributedString(detail)
@@ -117,6 +133,16 @@ struct ToolCallRow: View, ThemedView {
         text.append(tail)
         return text
     }
+
+    /// The command under the description, in the two-line layout only.
+    private var commandLine: String? {
+        guard (descriptionLayout ?? AppSettings.shared.toolDescriptionLayout) == .twoLines,
+              call.summary.description != nil else { return nil }
+        return call.summary.detail
+    }
+
+    /// Roughly the label's icon column, so the command lines up under the text.
+    private static let commandIndent: CGFloat = 18
 
     /// Whether the call has been sent and nothing has come back, which the
     /// collapsed line says with a working indicator so a slow command reads
@@ -257,6 +283,26 @@ struct ToolCallRow: View, ThemedView {
         default: "wrench.and.screwdriver"
         }
     }
+}
+
+#Preview("Tool descriptions") {
+    let call = ToolCall(
+        id: "d1",
+        name: "Bash",
+        summary: ToolCallSummary(
+            name: "Bash", detail: "xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests",
+            description: "Run the unit tests"
+        ),
+        input: .code(language: "sh", text: "xcodebuild -scheme Plume test"),
+        result: "Test run passed"
+    )
+    return VStack(alignment: .leading, spacing: 16) {
+        Text("replace").font(.caption)
+        ToolCallRow(call: call, descriptionLayout: .replace)
+        Text("twoLines").font(.caption)
+        ToolCallRow(call: call, descriptionLayout: .twoLines)
+    }
+    .padding()
 }
 
 #Preview {

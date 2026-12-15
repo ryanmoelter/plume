@@ -24,15 +24,21 @@ nonisolated struct ToolCallSummary: Equatable {
     /// one line and truncates what does not fit its width.
     let detail: String?
     let detailStyle: DetailStyle
+    /// The call's own account of what it does, when its input carries one:
+    /// Bash and Monitor `description`, SendMessage `summary`. Prose, capped
+    /// like `detail`.
+    let description: String?
 
-    init(name: String, detail: String? = nil, detailStyle: DetailStyle = .code) {
+    init(name: String, detail: String? = nil, detailStyle: DetailStyle = .code, description: String? = nil) {
         self.name = name
         self.detail = detail
         self.detailStyle = detailStyle
+        self.description = description
     }
 
     init(name: String, input: [String: JSONValue]) {
         self.name = name
+        self.description = Self.description(name: name, input: input)
         guard let detail = Self.detail(name: name, input: input) else {
             self.detail = nil
             self.detailStyle = .prose
@@ -50,8 +56,27 @@ nonisolated struct ToolCallSummary: Equatable {
 
     /// The one-liner as plain text, for anywhere that cannot carry fonts.
     var plainText: String {
+        if let description {
+            let short = Self.elide(description, to: Self.maxDetailLength)
+            return "\(name): \(short)\(short.count < description.count ? "…" : "")"
+        }
         guard let shortDetail else { return name }
         return "\(name): \(shortDetail)…"
+    }
+
+    private static func description(name: String, input: [String: JSONValue]) -> String? {
+        let key: String
+        switch name {
+        case "Bash", "Monitor": key = "description"
+        case "SendMessage": key = "summary"
+        default: return nil
+        }
+        guard let text = input[key]?.stringValue else { return nil }
+        let firstLine = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "\n", maxSplits: 1).first
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let firstLine, !firstLine.isEmpty else { return nil }
+        return elide(firstLine, to: maxFullDetailLength)
     }
 
     private static func detail(

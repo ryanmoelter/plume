@@ -290,6 +290,7 @@ Called with no point, `drag` instead surveys the window: every registered destin
   To make a short conversation overflow the rail, shrink the window with `windowSize`, as in `c windowSize width=900 height=420`.
 
   Settings ▸ Debug ▸ Minimap holds the tuning sliders, which start hidden; `invoke` `settings-minimap-tuning-toggle` (value `shown` or `hidden`) to show them. Each slider then registers as `settings-minimap-tuning-<key>` and takes a number through `setValue`, clamped to its range. The keys are `genie-radius`, `genie-width`, `genie-thickness`, `preview-width`, `preview-lines`, `fade-in`, `fade-out`, `slide`, `crossfade`, `snap`, `indirect-slide`, `catch-up-gain` and `dead-zone`. `settings-minimap-tuning-reset` restores the defaults.
+  Settings ▸ Debug ▸ Tool rows holds a picker, `settings-debug-tool-description-layout` (value `replace` or `twoLines`), for how a tool row shows its description; `defaults write com.ryanmoelter.Plume.debug PlumeToolDescriptionLayout twoLines` sets it before launch.
 - **A split is driven through `split-toggle` and `split-divider`.** The Split Right menu item reads disabled in a scratch instance, so `invoke` `split-toggle` instead. It splits the selected task to the right, or closes its split, and its label says which one it would do. While the task is split, `split-divider` registers the divider's grip with its frame. `invoke` on it resets the split to even, like a double-click. To test the gestures themselves, use `click` with `clickCount=2` on the grip's center, or `pointerDrag` from it.
 
   ```

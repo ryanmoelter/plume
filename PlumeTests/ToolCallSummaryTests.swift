@@ -180,4 +180,70 @@ struct ToolCallInputRenderingTests {
         let rendering = ToolCallInputRendering.render(name: "Bash", input: [:], prettyJSON: json)
         #expect(rendering == .json(json))
     }
+
+    @Test func bashAndMonitorReadTheirDescription() {
+        let bash = ToolCallSummary(
+            name: "Bash", input: ["command": .string("swift test"), "description": .string("Run the unit tests")]
+        )
+        #expect(bash.description == "Run the unit tests")
+        #expect(bash.detail == "swift test")
+        let monitor = ToolCallSummary(
+            name: "Monitor", input: ["command": .string("tail -f log"), "description": .string("Watch the log")]
+        )
+        #expect(monitor.description == "Watch the log")
+    }
+
+    @Test func sendMessageReadsItsSummary() {
+        let summary = ToolCallSummary(
+            name: "SendMessage", input: ["to": .string("a"), "summary": .string("Asked for a status")]
+        )
+        #expect(summary.description == "Asked for a status")
+    }
+
+    @Test func otherToolsReadNoDescription() {
+        let agent = ToolCallSummary(
+            name: "Agent", input: ["subagent_type": .string("Explore"), "description": .string("find it")]
+        )
+        #expect(agent.description == nil)
+    }
+
+    @Test func aBlankOrMissingDescriptionIsNil() {
+        for input: [String: JSONValue] in [
+            ["command": .string("ls")],
+            ["command": .string("ls"), "description": .string("  \n ")],
+            ["command": .string("ls"), "description": .string("")]
+        ] {
+            #expect(ToolCallSummary(name: "Bash", input: input).description == nil)
+        }
+    }
+
+    @Test func aDescriptionIsTrimmedToItsFirstLineAndCapped() {
+        let multiline = ToolCallSummary(
+            name: "Bash", input: ["command": .string("ls"), "description": .string("\n Run it \nthen more")]
+        )
+        #expect(multiline.description == "Run it")
+        let long = ToolCallSummary(
+            name: "Bash",
+            input: ["command": .string("ls"), "description": .string(String(repeating: "x", count: 900))]
+        )
+        #expect(long.description?.count == ToolCallSummary.maxFullDetailLength)
+    }
+
+    @Test func plainTextPrefersTheDescription() {
+        let summary = ToolCallSummary(
+            name: "Bash", input: ["command": .string("swift test"), "description": .string("Run the unit tests")]
+        )
+        #expect(summary.plainText == "Bash: Run the unit tests")
+        let long = ToolCallSummary(
+            name: "Bash",
+            input: ["command": .string("ls"), "description": .string(String(repeating: "x", count: 100))]
+        )
+        #expect(long.plainText == "Bash: \(String(repeating: "x", count: 60))…")
+    }
+
+    @Test func plainTextWithoutADescriptionIsUnchanged() {
+        let summary = ToolCallSummary(name: "Bash", input: ["command": .string("swift test")])
+        #expect(summary.plainText == "Bash: swift test…")
+        #expect(summary.shortDetail == "swift test")
+    }
 }
