@@ -159,7 +159,11 @@ nonisolated extension ShortcutBindings {
         for action in ShortcutAction.allCases {
             let key = ActionKey(action)
             guard container.contains(key) else { continue }
-            overrides[action] = try container.decodeIfPresent(MenuShortcut.self, forKey: key)
+            let shortcut = try container.decodeIfPresent(MenuShortcut.self, forKey: key)
+            // Recorded before the chord was reserved; the action falls back
+            // to its default.
+            if let shortcut, PlumeShortcuts.reserved.contains(shortcut) { continue }
+            overrides[action] = shortcut
         }
         let held = overrides.values.compactMap { $0 }
         for action in ShortcutAction.allCases where overrides[action] == nil {

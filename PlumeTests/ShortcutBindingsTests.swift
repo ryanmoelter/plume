@@ -97,6 +97,16 @@ struct ShortcutBindingsTests {
         #expect(!PlumeShortcuts.all(with: bindings).contains(PlumeShortcuts.findNext))
     }
 
+    @Test func aFindChordStoredBeforeItWasReservedFallsBackToTheDefault() throws {
+        let stored = ShortcutBindings(overrides: [.nextTab: PlumeShortcuts.findNext, .sendNow: PlumeShortcuts.findInChat])
+        let bindings = try JSONDecoder().decode(ShortcutBindings.self, from: JSONEncoder().encode(stored))
+
+        #expect(bindings[.nextTab] == ShortcutAction.nextTab.defaultShortcut)
+        #expect(bindings[.sendNow] == nil)
+        #expect(!bindings.isCustomized(.nextTab))
+        #expect(PlumeShortcuts.all(with: bindings).allSatisfy { !PlumeShortcuts.reserved.contains($0) })
+    }
+
     @Test func homeShipsWithCommandShiftH() {
         #expect(ShortcutAction.showHome.defaultShortcut == MenuShortcut("h", modifiers: [.command, .shift]))
         #expect(ShortcutBindings().conflict(for: ShortcutAction.showHome.defaultShortcut!, excluding: .showHome) == nil)

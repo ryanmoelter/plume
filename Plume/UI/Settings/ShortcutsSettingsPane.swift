@@ -1,7 +1,11 @@
+import AppKit
 import SwiftUI
 
 struct ShortcutsSettingsPane: View {
     @State private var settings = AppSettings.shared
+    /// The last chord a recorder refused, shown under its action until the
+    /// next assignment or reset.
+    @State private var refusal: (action: ShortcutAction, shortcut: MenuShortcut)?
 
     var body: some View {
         Form {
@@ -31,7 +35,10 @@ struct ShortcutsSettingsPane: View {
                     recorderRow(action)
                 }
 
-                Button("Reset all") { settings.shortcutBindings.resetAll() }
+                Button("Reset all") {
+                    settings.shortcutBindings.resetAll()
+                    refusal = nil
+                }
                     .plumeID(AccessibilityID.shortcutResetAllButton)
             } header: {
                 Text("Keyboard shortcuts")
@@ -61,10 +68,10 @@ struct ShortcutsSettingsPane: View {
     }
 
     private func recorderRow(_ action: ShortcutAction) -> some View {
-            LabeledContent(action.label) {
+            LabeledContent {
                 HStack(spacing: 6) {
                     ShortcutRecorder(shortcut: settings.shortcutBindings[action]) { shortcut in
-                        settings.shortcutBindings.assign(shortcut, to: action)
+                        assign(shortcut, to: action)
                     }
                     .frame(width: 120, height: 22)
                     .plumeID(
@@ -73,12 +80,13 @@ struct ShortcutsSettingsPane: View {
                         value: settings.shortcutBindings[action]?.displayName ?? "Unassigned",
                         setValue: { chord in
                             guard let shortcut = MenuShortcut(displayName: chord) else { return }
-                            settings.shortcutBindings.assign(shortcut, to: action)
+                            assign(shortcut, to: action)
                         }
                     )
 
                     Button {
                         settings.shortcutBindings.reset(action)
+                        refusal = nil
                     } label: {
                         Image(systemName: "arrow.uturn.backward")
                     }
@@ -86,6 +94,21 @@ struct ShortcutsSettingsPane: View {
                     .disabled(!settings.shortcutBindings.isCustomized(action))
                     .plumeID(AccessibilityID.shortcutResetButton, label: action.label)
                 }
+            } label: {
+                Text(action.label)
+                if let refusal, refusal.action == action {
+                    Text("\(refusal.shortcut.displayName) is reserved for Find")
+                        .foregroundStyle(.secondary)
+                }
             }
+    }
+
+    private func assign(_ shortcut: MenuShortcut, to action: ShortcutAction) {
+        if settings.shortcutBindings.assign(shortcut, to: action) {
+            refusal = nil
+        } else {
+            NSSound.beep()
+            refusal = (action, shortcut)
+        }
     }
 }
