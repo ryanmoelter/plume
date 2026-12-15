@@ -24,21 +24,34 @@ nonisolated struct ToolCallSummary: Equatable {
     /// one line and truncates what does not fit its width.
     let detail: String?
     let detailStyle: DetailStyle
-    /// The call's own account of what it does, when its input carries one:
-    /// Bash and Monitor `description`, SendMessage `summary`. Prose, capped
-    /// like `detail`.
+    /// The row's first line: a plain-English action. The call's own
+    /// `description` or `summary` where its input carries one, else the
+    /// per-tool pattern in `ToolCallDescriber`. Nil only for a tool with no
+    /// pattern, which the row names instead. Prose, capped like `detail`.
     let description: String?
+    /// The row's second line, beneath the description. Nil when the
+    /// description says everything.
+    let specifics: String?
+    let specificsStyle: DetailStyle
 
-    init(name: String, detail: String? = nil, detailStyle: DetailStyle = .code, description: String? = nil) {
+    init(
+        name: String, detail: String? = nil, detailStyle: DetailStyle = .code, description: String? = nil,
+        specifics: String? = nil, specificsStyle: DetailStyle = .code
+    ) {
         self.name = name
         self.detail = detail
         self.detailStyle = detailStyle
         self.description = description
+        self.specifics = specifics
+        self.specificsStyle = specificsStyle
     }
 
     init(name: String, input: [String: JSONValue]) {
         self.name = name
-        self.description = Self.description(name: name, input: input)
+        let lines = ToolCallDescriber.lines(name: name, input: input)
+        self.description = lines.map { Self.elide($0.description, to: Self.maxFullDetailLength) }
+        self.specifics = lines?.specifics.map { Self.elide($0, to: Self.maxFullDetailLength) }
+        self.specificsStyle = lines?.specificsStyle ?? .code
         guard let detail = Self.detail(name: name, input: input) else {
             self.detail = nil
             self.detailStyle = .prose
@@ -62,21 +75,6 @@ nonisolated struct ToolCallSummary: Equatable {
         }
         guard let shortDetail else { return name }
         return "\(name): \(shortDetail)…"
-    }
-
-    private static func description(name: String, input: [String: JSONValue]) -> String? {
-        let key: String
-        switch name {
-        case "Bash", "Monitor": key = "description"
-        case "SendMessage": key = "summary"
-        default: return nil
-        }
-        guard let text = input[key]?.stringValue else { return nil }
-        let firstLine = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(separator: "\n", maxSplits: 1).first
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let firstLine, !firstLine.isEmpty else { return nil }
-        return elide(firstLine, to: maxFullDetailLength)
     }
 
     private static func detail(
@@ -121,7 +119,7 @@ nonisolated struct ToolCallSummary: Equatable {
 
     /// A call names its workflow directly, inside the script it sends, or
     /// through the file a run saved its script to, `<name>-<runId>.js`.
-    private static func workflowName(input: [String: JSONValue]) -> String? {
+    static func workflowName(input: [String: JSONValue]) -> String? {
         if let name = input["name"]?.stringValue, !name.isEmpty { return name }
         if let script = input["script"]?.stringValue, let name = WorkflowScriptMeta(script: script)?.name {
             return name
@@ -132,7 +130,7 @@ nonisolated struct ToolCallSummary: Equatable {
         return String(stem[..<runSuffix.lowerBound])
     }
 
-    private static func elide(_ text: String, to length: Int) -> String {
+    static func elide(_ text: String, to length: Int) -> String {
         guard text.count > length else { return text }
         let cutoff = text.index(text.startIndex, offsetBy: length)
         return String(text[..<cutoff])

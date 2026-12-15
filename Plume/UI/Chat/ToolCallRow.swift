@@ -99,9 +99,9 @@ struct ToolCallRow: View, ThemedView {
                             .fixedSize()
                     }
                 }
-                if let command = commandLine {
-                    Text(command)
-                        .font(typography.caption.mono)
+                if let specifics = specificsLine {
+                    Text(specifics)
+                        .font(call.summary.specificsStyle == .code ? typography.caption.mono : typography.caption.font)
                         .emphasis(.subtle)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -134,11 +134,19 @@ struct ToolCallRow: View, ThemedView {
         return text
     }
 
-    /// The command under the description, in the two-line layout only.
-    private var commandLine: String? {
+    /// The specifics under the description, in the two-line layout only. The
+    /// expanded body repeats them, except a multi-file change, whose diff
+    /// carries no single path.
+    private var specificsLine: String? {
         guard (descriptionLayout ?? AppSettings.shared.toolDescriptionLayout) == .twoLines,
-              call.summary.description != nil else { return nil }
-        return call.summary.detail
+              call.summary.description != nil,
+              !expanded || !expandedBodyRepeatsSpecifics else { return nil }
+        return call.summary.specifics
+    }
+
+    private var expandedBodyRepeatsSpecifics: Bool {
+        if case .diff(let diff) = call.input { return diff.path != nil }
+        return true
     }
 
     private static let iconWidth: CGFloat = 16
@@ -318,7 +326,8 @@ private struct FirstLineChevronStyle: DisclosureGroupStyle {
         name: "Bash",
         summary: ToolCallSummary(
             name: "Bash", detail: "xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests",
-            description: "Run the unit tests"
+            description: "Run the unit tests",
+            specifics: "xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests"
         ),
         input: .code(language: "sh", text: "xcodebuild -scheme Plume test"),
         result: "Test run passed"

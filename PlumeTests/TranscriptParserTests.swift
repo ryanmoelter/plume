@@ -132,7 +132,7 @@ struct TranscriptParserTests {
         }
         #expect(call.result == "hi")
         #expect(!call.didFail)
-        #expect(call.summary.plainText == "Bash: echo hi…")
+        #expect(call.summary.plainText == "Bash: echo hi")
     }
 
     @Test func aFailedResultMarksItsCall() {

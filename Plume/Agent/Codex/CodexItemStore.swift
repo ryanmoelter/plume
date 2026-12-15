@@ -547,7 +547,7 @@ final class CodexItemStore {
         case "commandExecution":
             let command = item["command"]?.stringValue ?? ""
             let exit = item["exitCode"]?.intValue.map { "Exit code \($0)" }
-            return call(id, "Bash", summary: summarize("Bash", command), input: .code(language: "sh", text: command), result: joined(exit, item["aggregatedOutput"]?.stringValue))
+            return call(id, "Bash", summary: summarize("Bash", command), lines: ToolCallDescriber.lines(name: "Bash", input: ["command": .string(command)]), input: .code(language: "sh", text: command), result: joined(exit, item["aggregatedOutput"]?.stringValue))
         case "fileChange":
             let changes = item["changes"]?.arrayValue ?? []
             let blocks = changes.map { change -> FileDiff in
@@ -559,7 +559,11 @@ final class CodexItemStore {
                 truncatedLineCount: max(0, blocks.reduce(0) { $0 + $1.lines.count + $1.truncatedLineCount } - FileDiffBuilder.maxRenderedLines)
             )
             let paths = changes.compactMap { $0["path"]?.stringValue }.joined(separator: ", ")
-            return call(id, "Edit", summary: summarize("Edit", paths), input: .diff(combined), result: item["status"]?.stringValue)
+            let lines = ToolCallDescriber.fileChange(
+                paths: changes.compactMap { $0["path"]?.stringValue },
+                added: blocks.reduce(0) { $0 + $1.addedCount }, removed: blocks.reduce(0) { $0 + $1.removedCount }
+            )
+            return call(id, "Edit", summary: summarize("Edit", paths), lines: lines, input: .diff(combined), result: item["status"]?.stringValue)
         case "mcpToolCall":
             let server = item["server"]?.stringValue ?? "MCP"
             let tool = item["tool"]?.stringValue ?? "tool"
@@ -567,7 +571,10 @@ final class CodexItemStore {
             let status = item["status"]?.stringValue
             return ToolCall(
                 id: id, name: "mcp__\(server)__\(tool)",
-                summary: ToolCallSummary(name: "MCP", detail: "\(server).\(tool)", detailStyle: .prose),
+                summary: Self.summary(
+                    ToolCallSummary(name: "MCP", detail: "\(server).\(tool)", detailStyle: .prose),
+                    lines: ToolCallDescriber.lines(name: "mcp__\(server)__\(tool)", input: item["arguments"]?.objectValue ?? [:])
+                ),
                 input: .json(pretty(item["arguments"])),
                 result: prettyResult(output.text) ?? (status == "completed" || status == "failed" ? "{}" : nil),
                 didFail: status == "failed" || item["error"].map { $0 != .null } == true
@@ -595,7 +602,7 @@ final class CodexItemStore {
             return call(id, "Agent", summary: "Agent(\(tool))", input: .json(pretty(item["prompt"])), result: prettyResult(item["agentsStates"] ?? item["status"]))
         case "webSearch":
             let query = item["query"]?.stringValue ?? ""
-            return call(id, "WebSearch", summary: summarize("WebSearch", query), input: .json(pretty(item["action"])), result: prettyResult(item["results"]))
+            return call(id, "WebSearch", summary: summarize("WebSearch", query), lines: ToolCallDescriber.lines(name: "WebSearch", input: ["query": .string(query)]), input: .json(pretty(item["action"])), result: prettyResult(item["results"]))
         case "plan":
             return call(id, "Plan", summary: "Plan", input: .json("{}"), result: item["text"]?.stringValue)
         case "functionCallOutput":
@@ -617,13 +624,21 @@ final class CodexItemStore {
         }
     }
 
-    private static func call(_ id: String, _ name: String, summary: String, input: ToolCallInput, result: String?, images: [ChatImage] = []) -> ToolCall {
+    private static func summary(_ base: ToolCallSummary, lines: ToolCallLines?) -> ToolCallSummary {
+        guard let lines else { return base }
+        return ToolCallSummary(
+            name: base.name, detail: base.detail, detailStyle: base.detailStyle,
+            description: lines.description, specifics: lines.specifics, specificsStyle: lines.specificsStyle
+        )
+    }
+
+    private static func call(_ id: String, _ name: String, summary: String, lines: ToolCallLines? = nil, input: ToolCallInput, result: String?, images: [ChatImage] = []) -> ToolCall {
         let detail = summary == name ? nil : summary
         let detailStyle: ToolCallSummary.DetailStyle = ["Bash", "Edit", "Read"].contains(name) ? .code : .prose
         return ToolCall(
             id: id,
             name: name,
-            summary: ToolCallSummary(name: name, detail: detail, detailStyle: detailStyle),
+            summary: Self.summary(ToolCallSummary(name: name, detail: detail, detailStyle: detailStyle), lines: lines),
             input: input,
             result: result,
             resultImages: images

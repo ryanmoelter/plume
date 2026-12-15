@@ -35,6 +35,12 @@ struct FileDiffView: View, ThemedView {
                 .foregroundStyle(colors.success)
             Text("−\(diff.removedCount)")
                 .foregroundStyle(colors.danger)
+            if let path = diff.path {
+                Text(path)
+                    .emphasis(.subtle)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
         }
         .font(typography.caption.mono)
     }
