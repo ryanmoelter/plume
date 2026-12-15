@@ -154,6 +154,21 @@ struct MarkdownTabTests {
 
     // MARK: Alerts
 
+    @Test func onlyAnExistingMarkdownFileOpensAsATab() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "MarkdownTabTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory.appending(path: "folder.md"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let notes = directory.appending(path: "notes.md")
+        let text = directory.appending(path: "notes.txt")
+        try Data("hi".utf8).write(to: notes)
+        try Data("hi".utf8).write(to: text)
+
+        #expect(MarkdownFileKind.opensAsTab(path: notes.path))
+        #expect(!MarkdownFileKind.opensAsTab(path: directory.appending(path: "missing.md").path))
+        #expect(!MarkdownFileKind.opensAsTab(path: directory.appending(path: "folder.md").path))
+        #expect(!MarkdownFileKind.opensAsTab(path: text.path))
+    }
+
     @Test func theAlertsNameTheFiles() {
         let close = MarkdownUnsavedChanges.closeAlertText(fileName: "README.md")
         #expect(close.title == "Save changes to README.md?")

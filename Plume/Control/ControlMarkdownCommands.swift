@@ -26,7 +26,8 @@ nonisolated struct MarkdownStateResult: Encodable, Equatable {
     let tabID: UUID
     let taskID: UUID?
     let path: String
-    /// `loading`, `loaded` or `failed`; `error` says why it failed.
+    /// `loading`, `loaded` or `failed`; `error` says why it failed, or why
+    /// a reload couldn't read the file.
     let loadState: String
     let error: String?
     let isDirty: Bool
@@ -43,7 +44,7 @@ enum ControlMarkdownCommands {
     static func open(_ params: MarkdownOpenParams) async throws -> MarkdownStateResult {
         let path = (params.path as NSString).expandingTildeInPath
         guard path.hasPrefix("/") else { throw ControlError.badParams("path must be absolute") }
-        guard FileManager.default.fileExists(atPath: path) else { throw ControlError.notFound("file \(path)") }
+        guard MarkdownFileKind.isRegularFile(path: path) else { throw ControlError.notFound("file \(path)") }
         guard let window = CLICommandHandler.shared.frontmostWindow else { throw ControlError.noWindow }
         let task: WorkTask
         if let name = params.taskID {
@@ -97,7 +98,7 @@ enum ControlMarkdownCommands {
 
     private static func state(of tab: TaskTab, document: MarkdownDocument?) -> MarkdownStateResult {
         let selection = document?.editor.textView.selectedRange() ?? NSRange(location: 0, length: 0)
-        var error: String?
+        var error = document?.diskError
         if case .failed(let message) = document?.loadState { error = message }
         return MarkdownStateResult(
             tabID: tab.id,

@@ -132,11 +132,12 @@ enum ChatLinkOpener {
                 NSWorkspace.shared.open(destination.openingURL(for: rawURL))
             }
         case .file(let url):
-            if allowsPlume, !NSEvent.modifierFlags.contains(.command), MarkdownFileKind.isMarkdown(path: url.path),
-               MarkdownTabOpening.shared.open(path: url.path) {
-                return
-            }
+            let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
             Task.detached(priority: .userInitiated) {
+                if routesToPlume, MarkdownFileKind.opensAsTab(path: url.path),
+                   await MainActor.run(body: { MarkdownTabOpening.shared.open(path: url.path) }) {
+                    return
+                }
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         case .unopenable:
