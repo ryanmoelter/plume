@@ -113,6 +113,8 @@ final class CLICommandHandler {
             return .success
         case .newTab(let params):
             return await newTab(params)
+        case .openMarkdown(let params):
+            return openMarkdown(params)
         case .newTask(let params):
             return await newTask(params)
         case .openSettings(let params):
@@ -556,6 +558,38 @@ final class CLICommandHandler {
         var response = CLIResponse.success
         response.taskID = task.id
         response.issue = identifier
+        return response
+    }
+
+    /// Unless asked to select it, the tab opens behind the user's selection.
+    private func openMarkdown(_ params: CLIRequest.OpenMarkdown) -> CLIResponse {
+        guard params.path.hasPrefix("/") else { return .failure("path must be absolute: \(params.path)") }
+        guard MarkdownFileKind.isMarkdown(path: params.path) else { return .failure("not a markdown file: \(params.path)") }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: params.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            return .failure("no such file: \(params.path)")
+        }
+        let found: (task: WorkTask, context: ModelContext)?
+        if let taskID = params.taskID {
+            found = frontmostFirst.lazy.compactMap { window in window.task(taskID).map { (task: $0, context: window.context) } }.first
+        } else if let tabID = params.tabID {
+            found = currentTask(ofTab: tabID)
+        } else {
+            return .failure("markdown.open needs a taskID or tabID")
+        }
+        guard let (task, context) = found else {
+            return .failure("no Plume task for \((params.taskID ?? params.tabID)?.uuidString ?? "")")
+        }
+        guard TaskStore.canAddTab(.markdown, to: task) else {
+            return .failure("task \(task.id.uuidString) takes no markdown tabs")
+        }
+        let existed = TaskStore.markdownTab(path: params.path, in: task) != nil
+        let tab = TaskStore.openMarkdownTab(path: params.path, in: task, selecting: params.select, context: context)
+        if params.select { frontmostFirst.first?.reveal(task.id) }
+        var response = CLIResponse.success
+        response.tabID = tab.id
+        response.taskID = task.id
+        response.created = !existed
         return response
     }
 

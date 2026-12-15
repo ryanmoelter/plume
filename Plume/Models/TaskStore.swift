@@ -509,15 +509,13 @@ enum TaskStore {
         return tab
     }
 
-    /// Selects the task's markdown tab for `path`, or adds one right after
-    /// the selected tab, in its pane, and selects that.
+    /// The task's markdown tab for `path`, or a new one right after the
+    /// selected tab, in its pane. Selects it unless `selecting` is false.
     @discardableResult
-    static func openMarkdownTab(path: String, in task: WorkTask, context: ModelContext) -> TaskTab {
+    static func openMarkdownTab(path: String, in task: WorkTask, selecting: Bool = true, context: ModelContext) -> TaskTab {
         let path = (path as NSString).standardizingPath
-        if let existing = task.orderedLiveTabs.first(where: {
-            $0.kind == .markdown && $0.markdownPath.map { ($0 as NSString).standardizingPath } == path
-        }) {
-            selectTab(existing, in: task)
+        if let existing = markdownTab(path: path, in: task) {
+            if selecting { selectTab(existing, in: task) }
             return existing
         }
         let previous = focusedTab(of: task)
@@ -529,8 +527,15 @@ enum TaskStore {
             pane.insert(tab, at: index)
             reindex(pane)
         }
-        selectTab(tab, in: task)
+        if selecting { selectTab(tab, in: task) }
         return tab
+    }
+
+    static func markdownTab(path: String, in task: WorkTask) -> TaskTab? {
+        let path = (path as NSString).standardizingPath
+        return task.orderedLiveTabs.first {
+            $0.kind == .markdown && $0.markdownPath.map { ($0 as NSString).standardizingPath } == path
+        }
     }
 
     /// Turns a device tab, or a VM tab, into a VM tab showing `slot`. The tab keeps its place, and

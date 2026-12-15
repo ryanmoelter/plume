@@ -26,6 +26,8 @@ func run(_ invocation: CLIInvocation) -> Int32 {
         }
     case .newTab(let directory, let taskID, let select):
         return NewTab.run(directory: directory, taskID: taskID, select: select)
+    case .open(let path, let taskID, let select):
+        return OpenMarkdown.run(path: path, taskID: taskID, select: select)
     case .issue(let action, let issue, let taskID):
         return IssueLink.run(action, issue: issue, taskID: taskID)
     case .shellInit(let aliasNames):
@@ -103,6 +105,56 @@ enum NewTab {
             let response = try CLISocket.send(request, to: path, replyTimeout: 30)
             guard response.ok, let tabID = response.tabID else {
                 printError("plume: \(response.error ?? "Plume could not open the tab")")
+                return CLIExitCode.failure
+            }
+            print(tabID.uuidString)
+            return CLIExitCode.success
+        } catch CLISocket.ClientError.unreachable {
+            printError("plume: Plume isn't running")
+            return CLIExitCode.failure
+        } catch {
+            printError("plume: \(error.localizedDescription)")
+            return CLIExitCode.failure
+        }
+    }
+}
+
+enum OpenMarkdown {
+    /// Names the task the way `tab new` does. Prints the tab's ID.
+    static func run(path: String, taskID: String?, select: Bool) -> Int32 {
+        let absolute = CLIPath.absolute(path)
+        guard MarkdownFileKind.isMarkdown(path: absolute) else {
+            printError("plume: not a markdown file: \(path) (expected .md, .markdown, .mdown or .mkd)")
+            return CLIExitCode.failure
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: absolute, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            printError("plume: no such file: \(path)")
+            return CLIExitCode.failure
+        }
+        var params = CLIRequest.OpenMarkdown(path: absolute, select: select)
+        if let taskID {
+            guard let taskUUID = UUID(uuidString: taskID) else {
+                printError("plume: '\(taskID)' is not a task ID")
+                return CLIExitCode.usage
+            }
+            params.taskID = taskUUID
+        } else if let tabID = environment[CLISocket.tabIDEnvironmentKey].flatMap(UUID.init(uuidString:)) {
+            params.tabID = tabID
+        } else if let taskUUID = environment[CLISocket.taskIDEnvironmentKey].flatMap(UUID.init(uuidString:)) {
+            params.taskID = taskUUID
+        } else {
+            printError("plume: not inside a Plume task; pass --task ID")
+            return CLIExitCode.failure
+        }
+        guard let socket = CLISocket.resolvedPath(environment: environment) else {
+            printError("plume: this tab's Plume exported no \(CLISocket.pathEnvironmentKey), so it can't be reached")
+            return CLIExitCode.failure
+        }
+        do {
+            let response = try CLISocket.send(.openMarkdown(params), to: socket, replyTimeout: 30)
+            guard response.ok, let tabID = response.tabID else {
+                printError("plume: \(response.error ?? "Plume could not open the file")")
                 return CLIExitCode.failure
             }
             print(tabID.uuidString)

@@ -165,6 +165,9 @@ enum ControlDispatcher {
                 await backend.closeMenus()
                 result = .empty
             case .menuScreenshot(let params): result = .screenshot(try backend.menuScreenshot(params))
+            case .openMarkdown(let params): result = .markdown(try await ControlMarkdownCommands.open(params))
+            case .markdownState(let params): result = .markdown(try ControlMarkdownCommands.state(params))
+            case .saveMarkdown(let params): result = .markdown(try await ControlMarkdownCommands.save(params))
             }
             return .success(id: request.id, result)
         } catch {
