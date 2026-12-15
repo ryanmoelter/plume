@@ -117,12 +117,13 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
         Never quote a command or code. No preamble, no headings, no "Summary:" line, nothing but the bullets.
         """
 
-    /// The most bullets a finished turn gets. A turn of a few steps gets one
-    /// a step; a longer one gets few enough that the model has to merge
-    /// steps that served one goal, and never more than six.
+    /// The most bullets a finished turn gets. A turn of up to three steps gets
+    /// one a step; a longer one gets three, plus one for every eight steps
+    /// past that, never more than six, so the model has to merge steps that
+    /// served one goal.
     static func bulletLimit(forDigest digest: String) -> Int {
         let steps = digest.split(separator: "\n").count { $0.hasPrefix("Step: ") }
-        return steps <= 3 ? max(steps, 1) : min(TurnSummaryReply.maximumBullets, 2 + steps / 8)
+        return steps <= 3 ? max(steps, 1) : max(3, min(TurnSummaryReply.maximumBullets, 2 + steps / 8))
     }
 
     /// Reads the model's availability, which is observable, so a view that
@@ -235,7 +236,7 @@ nonisolated enum TurnSummaryReply {
     /// final period. Anything else inside stays: a file name like `.env` is
     /// part of the summary.
     static func cleaned(_ line: String) -> String {
-        var text = withoutFinalPeriod(line.replacing("`", with: "").replacing("**", with: "").trimmingCharacters(in: .whitespaces))
+        var text = withoutFinalPeriod(line.replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/, with: { $0.output.1 }).trimmingCharacters(in: .whitespaces))
         for (open, close) in [("\"", "\""), ("“", "”"), ("*", "*")]
         where text.count > open.count + close.count && text.hasPrefix(open) && text.hasSuffix(close) {
             let inner = text.dropFirst(open.count).dropLast(close.count)

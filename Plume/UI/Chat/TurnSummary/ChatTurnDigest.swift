@@ -17,8 +17,7 @@ nonisolated enum ChatTurnDigest {
             case note
             case input
             case reply
-            /// A finished turn that wrote no closing prose, as one the user
-            /// interrupted does.
+            /// A finished turn that was cut off before its closing prose.
             case noReply
         }
 
@@ -105,10 +104,19 @@ nonisolated enum ChatTurnDigest {
             }
         }
         guard workEntries > 0 else { return [] }
-        if isFinished, !result.contains(where: { $0.kind == .reply }) {
+        if isFinished, !result.contains(where: { $0.kind == .reply }), stoppedEarly(work) {
             result.append(Entry(kind: .noReply, text: ""))
         }
         return result
+    }
+
+    /// Whether the turn was cut off: the user interrupted it, or its last
+    /// reply did not end it. A turn that ended normally without prose, as one
+    /// whose last message is an image, is complete.
+    static func stoppedEarly(_ work: some BidirectionalCollection<ChatMessage>) -> Bool {
+        if work.contains(where: \.isInterruption) { return true }
+        guard let last = work.last(where: { $0.role == .assistant }) else { return false }
+        return !last.endsTurn
     }
 
     /// The model's own description, else the tool's name and detail. A command's
@@ -117,24 +125,31 @@ nonisolated enum ChatTurnDigest {
     static func label(of call: ToolCall) -> String {
         let summary = call.summary
         if summary.descriptionIsModelWritten, let description = summary.description { return description }
-        let name = toolName(summary.name)
+        let name = toolName(call)
         guard let detail = detail(of: call) else { return name }
         return "\(name): \(trimmed(detail, to: ToolCallSummary.maxDetailLength))"
     }
 
-    private static func toolName(_ name: String) -> String {
+    private static func toolName(_ call: ToolCall) -> String {
+        let name = isMCP(call) ? call.name : call.summary.name
         let parts = name.split(separator: "__", omittingEmptySubsequences: true)
         guard name.hasPrefix("mcp__"), parts.count == 3 else { return name }
         return "\(parts[1]) \(parts[2].replacing("_", with: " "))"
     }
 
+    /// Claude's MCP calls are named `mcp__server__tool`; Codex's carry that
+    /// name too, under a summary named "MCP".
+    private static func isMCP(_ call: ToolCall) -> Bool {
+        call.summary.name.hasPrefix("mcp__") || (call.summary.name == "MCP" && call.name.hasPrefix("mcp__"))
+    }
+
     private static func detail(of call: ToolCall) -> String? {
-        if call.summary.name.hasPrefix("mcp__"), case .json(let json) = call.input,
+        if isMCP(call), case .json(let json) = call.input,
            let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] {
             return ["title", "query", "id"].lazy.compactMap { object[$0] as? String }.first
         }
         guard var detail = call.summary.detail else { return nil }
-        if call.summary.name == "Bash", let range = detail.firstRange(of: /^cd\s+("[^"]*"|\S+)\s*&&\s*/) {
+        if call.summary.name == "Bash", let range = detail.firstRange(of: /^cd\s+("[^"]*"|'[^']*'|\S+)\s*&&\s*/) {
             detail.removeSubrange(range)
         }
         if detail.hasPrefix("?: ") { detail.removeFirst(3) }

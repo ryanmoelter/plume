@@ -321,6 +321,45 @@ struct ChatTurnSummaryTests {
         #expect(lines.last == "Final reply: none, the turn stopped first")
     }
 
+    @Test func aTurnThatEndedWithoutProseSaysNothingOfIt() {
+        let messages = [
+            message("u1", .user, [.markdown("Release")]),
+            message("a1", .assistant, [call("t1")]),
+            message("a2", .assistant, [], stop: "end_turn")
+        ]
+        let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).split(separator: "\n")
+        #expect(lines == ["Request: Release", "Step: Read: a.swift"])
+    }
+
+    @Test func anInterruptedTurnSaysSo() {
+        let messages = [
+            message("u1", .user, [.markdown("Release")]),
+            message("a1", .assistant, [call("t1")], stop: "end_turn"),
+            message("i1", .user, [.injected(.interrupted, text: "[Request interrupted by user]")])
+        ]
+        let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).split(separator: "\n")
+        #expect(lines.last == "Final reply: none, the turn stopped first")
+    }
+
+    @Test func aCommandLabelDropsAQuotedCd() {
+        func label(_ command: String) -> String {
+            ChatTurnDigest.label(of: ToolCall(
+                id: "b", name: "Bash", summary: ToolCallSummary(name: "Bash", detail: command), input: .json("{}")
+            ))
+        }
+        #expect(label("cd '/a b' && make") == "Bash: make")
+        #expect(label("cd \"/a b\" && make") == "Bash: make")
+    }
+
+    @Test func aCodexMCPCallReadsAsServerAndTool() {
+        let call = ToolCall(
+            id: "m", name: "mcp__linear__get_issue",
+            summary: ToolCallSummary(name: "MCP", detail: "linear.get_issue"),
+            input: .json(#"{"id":"PLUME-1"}"#)
+        )
+        #expect(ChatTurnDigest.label(of: call) == "linear get issue: PLUME-1")
+    }
+
     @Test func injectedInputReadsAsWhatItIs() {
         let notification = "<task-notification><task-id>a1</task-id><summary>Agent \"Explore\" finished</summary></task-notification>"
         let messages = [
@@ -337,13 +376,15 @@ struct ChatTurnSummaryTests {
             """)
     }
 
-    /// A few steps get a bullet each; past that, a turn gets fewer bullets
-    /// than steps, and never more than six.
+    /// A few steps get a bullet each; past that, the cap never falls as steps
+    /// grow, and never exceeds six.
     @Test func theBulletLimitShrinksWithTheTurn() {
         func limit(_ steps: Int) -> Int {
             OnDeviceTurnSummaryModel.bulletLimit(forDigest: (0..<steps).map { "Step: s\($0)" }.joined(separator: "\n"))
         }
-        #expect([0, 1, 3, 4, 8, 16, 24, 32, 100].map(limit) == [1, 1, 3, 2, 3, 4, 5, 6, 6])
+        #expect([0, 1, 3, 4, 7, 8, 16, 24, 32, 100].map(limit) == [1, 1, 3, 3, 3, 3, 4, 5, 6, 6])
+        let limits = (1...120).map(limit)
+        #expect(zip(limits, limits.dropFirst()).allSatisfy { $0 <= $1 })
     }
 
     // MARK: - Replies
@@ -355,6 +396,11 @@ struct ChatTurnSummaryTests {
 
     /// Backticks go wherever they are; only a final period goes, and quotes
     /// only when they wrap the whole line.
+    @Test func cleaningStripsOnlyBoldPairs() {
+        #expect(TurnSummaryReply.oneLine("Fixed **the login** bug") == "Fixed the login bug")
+        #expect(TurnSummaryReply.oneLine("Edited **/*.swift files") == "Edited **/*.swift files")
+    }
+
     @Test func cleaningKeepsWhatIsInsideTheLine() {
         #expect(TurnSummaryReply.oneLine("Ran `npm test` and fixed .env loading.") == "Ran npm test and fixed .env loading")
         #expect(TurnSummaryReply.oneLine("`make` passed after bumping v1.2.") == "Make passed after bumping v1.2")
