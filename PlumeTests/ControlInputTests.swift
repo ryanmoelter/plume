@@ -85,30 +85,53 @@ struct ControlInputTests {
         let window = makeWindow(content: view, size: view.frame.size)
         defer { window.close() }
 
-        try await withTaskCancellationHandler {
-            try await press("k", modifiers: ["command", "control", "option"], in: window)
-        } onCancel: {
-            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { view.isReleased = true } }
+        while !Task.isCancelled {
+            view.wasInsideMainQueueWork = false
+            view.isReleased = false
+            try await withTaskCancellationHandler {
+                try await press("k", modifiers: ["command", "control", "option"], in: window)
+            } onCancel: {
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { view.isReleased = true } }
+            }
+            if view.wasInsideMainQueueWork {
+                try? await Task.sleep(for: .milliseconds(50))
+                continue
+            }
+            #expect(view.isInModal)
+            view.isReleased = true
+            await eventually { !view.isInModal }
+            return
         }
-        #expect(view.isInModal)
-
-        view.isReleased = true
-        await eventually { !view.isInModal }
     }
 
     /// Spins a modal run loop on its chord, as `NSApp.runModal` does for ⌘Q
     /// with an agent running. A real modal session would disable every other
     /// test's menu chords while it runs.
+    ///
+    /// A parallel test can leave a nested run loop running inside main-queue
+    /// work, and inside that the main queue never drains, so no press could
+    /// return mid-modal. The view ends its modal when the main queue stays
+    /// stuck, and the test retries.
     private final class ModalChordView: NSView {
         var isInModal = false
         var isReleased = false
+        var wasInsideMainQueueWork = false
+        private var drained = false
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard event.charactersIgnoringModifiers == "k",
                   event.modifierFlags.isSuperset(of: [.command, .control, .option])
             else { return super.performKeyEquivalent(with: event) }
             isInModal = true
-            while !isReleased {
+            drained = false
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.drained = true } }
+            // The main queue drains on the loop's first pass when it can at
+            // all, so twenty passes without it means it is stuck.
+            for _ in 0..<20 where !drained {
+                RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
+            }
+            wasInsideMainQueueWork = !drained
+            while drained, !isReleased {
                 RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
             }
             isInModal = false
