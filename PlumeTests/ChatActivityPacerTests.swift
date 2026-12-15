@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -24,6 +25,36 @@ struct ChatActivityPacerTests {
         #expect(pacer.nextChange(after: at(0.5)) == at(ChatActivityPacer.hold))
         #expect(pacer.displayed(at: at(ChatActivityPacer.hold)) == tool("Bash"))
         #expect(pacer.latest == tool("Bash"))
+    }
+
+    /// A pacer snapshot outlives its due dates when no new build arrives, as
+    /// during a long Bash, so the row's schedule must not keep returning one.
+    @Test func nextChangeAfterTheBacklogDrainsIsNil() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Read"), turn: "u1", at: at(0))
+        pacer.receive(tool("Bash"), turn: "u1", at: at(0.5))
+        #expect(pacer.nextChange(after: at(ChatActivityPacer.hold)) == nil)
+        #expect(pacer.nextChange(after: at(60)) == nil)
+    }
+
+    @Test func nextChangePastOneDueDateNamesTheNext() throws {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("A"), turn: "u1", at: at(0))
+        pacer.receive(tool("B"), turn: "u1", at: at(0.1))
+        pacer.receive(tool("C"), turn: "u1", at: at(0.2))
+        let first = try #require(pacer.nextChange(after: at(0.2)))
+        let second = try #require(pacer.nextChange(after: first))
+        #expect(second > first)
+        #expect(pacer.displayed(at: second) == tool("C"))
+        #expect(pacer.nextChange(after: second) == nil)
+    }
+
+    @Test func theScheduleStopsOnceTheLabelSettles() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("A"), turn: "u1", at: at(0))
+        pacer.receive(tool("B"), turn: "u1", at: at(0.1))
+        let entries = Array(ChatActivityPacerSchedule(pacer: pacer).entries(from: at(5), mode: .normal).prefix(10))
+        #expect(entries == [at(5)])
     }
 
     @Test func anActivityAfterAQuietSpellShowsAtOnce() {

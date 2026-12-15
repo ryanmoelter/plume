@@ -55,9 +55,14 @@ struct ChatActivityPacer: Equatable {
     }
 
     /// When the label next changes on its own, or nil while nothing waits.
+    ///
+    /// Advances a copy first: the row keeps one snapshot for as long as no
+    /// build replaces it, so the snapshot's own queue soon names past dates.
     func nextChange(after now: Date) -> Date? {
-        guard let front = queue.first else { return nil }
-        return min(shownAt.addingTimeInterval(holdForBacklog), front.at.addingTimeInterval(Self.maximumLag))
+        var copy = self
+        copy.advance(to: now)
+        guard let front = copy.queue.first else { return nil }
+        return min(copy.shownAt.addingTimeInterval(copy.holdForBacklog), front.at.addingTimeInterval(Self.maximumLag))
     }
 
     private var holdForBacklog: TimeInterval {
