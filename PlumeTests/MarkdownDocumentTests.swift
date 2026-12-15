@@ -190,6 +190,88 @@ struct MarkdownDocumentTests {
         #expect(try String(contentsOf: target, encoding: .utf8) == "hello big world\n")
     }
 
+    @Test func aReloadThatCantReadTheFileKeepsTheEditsSavable() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        type("big ", at: 6, in: document)
+        try Data([0xFF, 0xFE, 0x00, 0xC3, 0x28]).write(to: url)
+
+        await document.reload()
+
+        #expect(document.loadState == .loaded)
+        #expect(document.diskState == .unreadableOnDisk)
+        #expect(document.diskError != nil)
+        #expect(document.text == "hello big world\n")
+        #expect(document.needsSave)
+
+        try await document.save()
+        #expect(!document.needsSave)
+        #expect(document.diskState == .inSync)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "hello big world\n")
+    }
+
+    @Test func aCleanBufferWhoseFileWasDeletedNeedsSaving() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        #expect(!document.needsSave)
+
+        let checks = document.diskCheckCount
+        try FileManager.default.removeItem(at: url)
+        await document.diskCheck(after: checks)
+
+        #expect(!document.isDirty)
+        #expect(document.needsSave)
+    }
+
+    @Test func aFileMissingWhenOpenedNeedsSavingOnlyOnceEdited() async throws {
+        let (document, window) = await open(directory.appending(path: "absent.md"))
+        defer { close(document, window) }
+        #expect(!document.needsSave)
+
+        type("new", at: 0, in: document)
+        #expect(document.needsSave)
+    }
+
+    @Test func overlappingSavesRaiseNoBanner() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        let checks = document.diskCheckCount
+
+        type("big ", at: 6, in: document)
+        let first = Task { try await document.save() }
+        await Task.yield()
+        type("very ", at: 6, in: document)
+        try await document.save()
+        try await first.value
+        await document.diskCheck(after: checks)
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(document.diskState == .inSync)
+        #expect(document.reloadCount == 0)
+        #expect(!document.isDirty)
+        #expect(document.text == "hello very big world\n")
+        #expect(try String(contentsOf: url, encoding: .utf8) == "hello very big world\n")
+    }
+
+    @Test func savingKeepsTheFilesPermissions() async throws {
+        let url = try file("hello world\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+
+        type("big ", at: 6, in: document)
+        try await document.save()
+        type("very ", at: 6, in: document)
+        try document.saveNow()
+
+        let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        #expect(permissions == 0o600)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "hello very big world\n")
+    }
+
     @Test func theEditorStaysOnTextKit2() throws {
         let editor = MarkdownEditorView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         editor.setText("- a\n`b`\n```\nc\n```")

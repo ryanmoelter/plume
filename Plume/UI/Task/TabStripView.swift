@@ -278,7 +278,7 @@ private struct TabChip: View {
     }
 
     private var hasUnsavedChanges: Bool {
-        tab.kind == .markdown && MarkdownDocumentStore.shared.isDirty(tabID: tab.id)
+        tab.kind == .markdown && MarkdownDocumentStore.shared.needsSave(tabID: tab.id)
     }
 
     /// An attached child needs no marker: the strip's underline groups it.

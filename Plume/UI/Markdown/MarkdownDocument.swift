@@ -29,12 +29,12 @@ final class MarkdownDocumentStore {
         documents[tabID]
     }
 
-    func isDirty(tabID: UUID) -> Bool {
-        documents[tabID]?.isDirty ?? false
+    func needsSave(tabID: UUID) -> Bool {
+        documents[tabID]?.needsSave ?? false
     }
 
-    var dirtyDocuments: [MarkdownDocument] {
-        documents.values.filter(\.isDirty).sorted { $0.path < $1.path }
+    var unsavedDocuments: [MarkdownDocument] {
+        documents.values.filter(\.needsSave).sorted { $0.path < $1.path }
     }
 
     func forget(tabID: UUID) {
@@ -65,6 +65,8 @@ final class MarkdownDocument {
         case inSync
         case changedOnDisk
         case deletedOnDisk
+        /// A reload couldn't read the file; `diskError` says why.
+        case unreadableOnDisk
     }
 
     let tabID: UUID
@@ -72,6 +74,7 @@ final class MarkdownDocument {
     private(set) var loadState: LoadState = .loading
     private(set) var isDirty = false
     private(set) var diskState: DiskState = .inSync
+    private(set) var diskError: String?
 
     /// Created once and handed back on every remount.
     @ObservationIgnored let editor: MarkdownEditorView
@@ -79,7 +82,12 @@ final class MarkdownDocument {
     /// What the file held when last read or written, so a watcher event for
     /// our own save changes nothing.
     @ObservationIgnored private var lastDiskText: String?
-    @ObservationIgnored private var savingText: String?
+    /// Every save still writing, oldest first: a watcher event can land
+    /// while any of them is in flight.
+    @ObservationIgnored private var savingTexts: [String] = []
+    /// Counts finished writes, so a disk check can tell a save finished
+    /// while it read.
+    @ObservationIgnored private var writeCount = 0
     /// The disk text a `changedOnDisk` banner is about.
     @ObservationIgnored private var changedDiskText: String?
     /// Counts edits without copying the text, so a save can tell whether
@@ -109,6 +117,13 @@ final class MarkdownDocument {
     var fileName: String { (path as NSString).lastPathComponent }
     var text: String { editor.textView.string }
 
+    /// Whether closing would lose anything: unsaved edits, or a file deleted
+    /// on disk whose only copy is the buffer. A file that was missing when
+    /// opened and is still empty loses nothing.
+    var needsSave: Bool {
+        isDirty || (diskState == .deletedOnDisk && (editor.textView.textStorage?.length ?? 0) > 0)
+    }
+
     /// Atomic writes replace the file, so a symlink is written through to
     /// its target rather than replaced.
     private var writeURL: URL { url.resolvingSymlinksInPath() }
@@ -127,13 +142,13 @@ final class MarkdownDocument {
         switch read {
         case .text(let text):
             lastDiskText = text
-            diskState = .inSync
+            setDiskState(.inSync)
             editor.setText(text)
             loadState = .loaded
         case .missing:
             // Saving recreates it.
             lastDiskText = nil
-            diskState = .deletedOnDisk
+            setDiskState(.deletedOnDisk)
             editor.setText("")
             loadState = .loaded
         case .failed(let message):
@@ -173,8 +188,8 @@ final class MarkdownDocument {
         guard loadState == .loaded else { throw SaveError(message: "\(fileName) isn't open.") }
         let text = text
         let edits = editCount
-        savingText = text
-        defer { savingText = nil }
+        savingTexts.append(text)
+        defer { savingTexts.remove(at: savingTexts.firstIndex(of: text)!) }
         do {
             try await Self.write(text, to: writeURL)
         } catch {
@@ -188,7 +203,7 @@ final class MarkdownDocument {
         guard loadState == .loaded else { throw SaveError(message: "\(fileName) isn't open.") }
         let text = text
         do {
-            try Data(text.utf8).write(to: writeURL, options: .atomic)
+            try Self.writeFile(text, to: writeURL)
         } catch {
             throw SaveError(message: "Couldn't save \(fileName): \(error.localizedDescription)")
         }
@@ -196,9 +211,10 @@ final class MarkdownDocument {
     }
 
     private func didWrite(_ text: String, edits: Int) {
+        writeCount += 1
         lastDiskText = text
         changedDiskText = nil
-        diskState = .inSync
+        setDiskState(.inSync)
         if editCount == edits, isDirty { isDirty = false }
         if watcher == nil { startWatching() }
     }
@@ -217,11 +233,12 @@ final class MarkdownDocument {
             changedDiskText = nil
             replaceInPlace(with: text)
             isDirty = false
-            diskState = .inSync
+            setDiskState(.inSync)
         case .missing:
-            diskState = .deletedOnDisk
+            setDiskState(.deletedOnDisk)
         case .failed(let message):
-            loadState = .failed(message)
+            // The buffer stays editable, so its edits can still be saved.
+            setDiskState(.unreadableOnDisk, error: message)
         }
     }
 
@@ -229,7 +246,12 @@ final class MarkdownDocument {
     func keepMine() {
         if let changedDiskText { lastDiskText = changedDiskText }
         changedDiskText = nil
-        diskState = .inSync
+        setDiskState(.inSync)
+    }
+
+    private func setDiskState(_ state: DiskState, error: String? = nil) {
+        if diskState != state { diskState = state }
+        if diskError != error { diskError = error }
     }
 
     private func startWatching() {
@@ -246,10 +268,14 @@ final class MarkdownDocument {
         pendingCheck = Task { [debounce, url] in
             try? await Task.sleep(for: debounce)
             guard !Task.isCancelled else { return }
-            let known = [lastDiskText, savingText].compactMap { $0 }
-            let change = await Self.diskChange(at: url, known: known)
+            let writes = writeCount
+            let read = await Self.read(url)
             guard !Task.isCancelled else { return }
-            handle(change)
+            // A save that finished during the read may have replaced what
+            // was read, and its own watcher event checks again.
+            if writeCount == writes {
+                handle(Self.diskChange(read, known: [lastDiskText].compactMap { $0 } + savingTexts))
+            }
             diskCheckCount += 1
             let ready = diskCheckWaiters.filter { $0.after < diskCheckCount }
             diskCheckWaiters.removeAll { $0.after < diskCheckCount }
@@ -264,18 +290,18 @@ final class MarkdownDocument {
         }
         switch change {
         case .known:
-            if diskState == .deletedOnDisk { diskState = .inSync }
+            if diskState == .deletedOnDisk || diskState == .unreadableOnDisk { setDiskState(.inSync) }
         case .changed(let text):
             if isDirty {
                 changedDiskText = text
-                if diskState != .changedOnDisk { diskState = .changedOnDisk }
+                setDiskState(.changedOnDisk)
             } else {
                 lastDiskText = text
                 replaceInPlace(with: text)
-                diskState = .inSync
+                setDiskState(.inSync)
             }
         case .missing:
-            if diskState != .deletedOnDisk { diskState = .deletedOnDisk }
+            setDiskState(.deletedOnDisk)
         case .unreadable:
             break
         }
@@ -323,9 +349,8 @@ final class MarkdownDocument {
         return .text(text)
     }
 
-    @concurrent
-    nonisolated static func diskChange(at url: URL, known: [String]) async -> DiskChange {
-        switch await read(url) {
+    nonisolated static func diskChange(_ read: FileRead, known: [String]) -> DiskChange {
+        switch read {
         case .text(let text): known.contains(text) ? .known : .changed(text)
         case .missing: .missing
         case .failed: .unreadable
@@ -334,6 +359,20 @@ final class MarkdownDocument {
 
     @concurrent
     nonisolated static func write(_ text: String, to url: URL) async throws {
-        try Data(text.utf8).write(to: url, options: .atomic)
+        try writeFile(text, to: url)
+    }
+
+    /// Replaces an existing file through `replaceItemAt`, which keeps its
+    /// permissions; a plain atomic write would reset them.
+    nonisolated static func writeFile(_ text: String, to url: URL) throws {
+        let data = Data(text.utf8)
+        let files = FileManager.default
+        guard files.fileExists(atPath: url.path),
+              let scratch = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+        else { return try data.write(to: url, options: .atomic) }
+        defer { try? files.removeItem(at: scratch) }
+        let replacement = scratch.appending(path: url.lastPathComponent)
+        try data.write(to: replacement)
+        _ = try files.replaceItemAt(url, withItemAt: replacement)
     }
 }

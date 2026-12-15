@@ -73,15 +73,15 @@ enum MarkdownUnsavedChanges {
     }
 
     /// Runs `close` once the tab's unsaved changes are saved or discarded. A
-    /// failed save keeps the tab open.
+    /// failed save keeps the tab open, and typing during the save asks again.
     static func confirmClose(_ tab: TaskTab, then close: @escaping () -> Void) {
-        guard let document = dirtyDocument(of: tab) else { return close() }
+        guard let document = unsavedDocument(of: tab) else { return close() }
         switch ask(closeAlertText(fileName: document.fileName)) {
         case .save:
             Task {
                 do {
                     try await document.save()
-                    close()
+                    confirmClose(tab, then: close)
                 } catch {
                     showError(error)
                 }
@@ -92,16 +92,16 @@ enum MarkdownUnsavedChanges {
     }
 
     /// Runs `proceed` once every unsaved markdown tab of `task` is saved or
-    /// discarded.
+    /// discarded. Typing during the save asks again.
     static func confirmRemoval(of task: WorkTask, verb: String, then proceed: @escaping () -> Void) {
-        let documents = task.tabs.compactMap(dirtyDocument(of:))
+        let documents = task.tabs.compactMap(unsavedDocument(of:))
         guard !documents.isEmpty else { return proceed() }
         switch ask(removalAlertText(fileNames: documents.map(\.fileName), verb: verb)) {
         case .save:
             Task {
                 do {
                     for document in documents { try await document.save() }
-                    proceed()
+                    confirmRemoval(of: task, verb: verb, then: proceed)
                 } catch {
                     showError(error)
                 }
@@ -114,7 +114,7 @@ enum MarkdownUnsavedChanges {
     /// Whether quitting may go on. Saves on the main thread, since the quit
     /// can't wait on a task.
     static func confirmQuit(store: MarkdownDocumentStore = .shared) -> Bool {
-        let documents = store.dirtyDocuments
+        let documents = store.unsavedDocuments
         guard !documents.isEmpty else { return true }
         switch ask(quitAlertText(fileNames: documents.map(\.fileName))) {
         case .save:
@@ -130,9 +130,9 @@ enum MarkdownUnsavedChanges {
         }
     }
 
-    private static func dirtyDocument(of tab: TaskTab) -> MarkdownDocument? {
+    private static func unsavedDocument(of tab: TaskTab) -> MarkdownDocument? {
         guard tab.kind == .markdown, let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id),
-              document.isDirty else { return nil }
+              document.needsSave else { return nil }
         return document
     }
 }

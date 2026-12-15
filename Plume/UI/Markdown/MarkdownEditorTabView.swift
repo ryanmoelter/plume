@@ -84,11 +84,21 @@ private struct MarkdownDiskBanner: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: document.diskState == .deletedOnDisk ? "trash" : "arrow.triangle.2.circlepath")
+            Image(systemName: symbol)
                 .foregroundStyle(.secondary)
-            if document.diskState == .deletedOnDisk {
+            switch document.diskState {
+            case .deletedOnDisk:
                 Text("This file was deleted. Save to recreate it.")
-            } else {
+            case .unreadableOnDisk:
+                Text("This file couldn't be read: \(document.diskError ?? "unknown error")")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer()
+                Button("Try Again", action: document.reloadFromDisk)
+                    .plumeID(AccessibilityID.markdownReloadButton, invoke: document.reloadFromDisk)
+                Button("Keep Mine", action: document.keepMine)
+                    .plumeID(AccessibilityID.markdownKeepMineButton, invoke: document.keepMine)
+            case .changedOnDisk, .inSync:
                 Text("This file changed on disk.")
                 Spacer()
                 Button("Reload", action: document.reloadFromDisk)
@@ -106,6 +116,14 @@ private struct MarkdownDiskBanner: View {
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
         .plumeID(AccessibilityID.markdownDiskBanner, value: document.diskState.rawValue)
+    }
+
+    private var symbol: String {
+        switch document.diskState {
+        case .deletedOnDisk: "trash"
+        case .unreadableOnDisk: "exclamationmark.triangle"
+        case .changedOnDisk, .inSync: "arrow.triangle.2.circlepath"
+        }
     }
 }
 
