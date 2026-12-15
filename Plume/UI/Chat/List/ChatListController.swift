@@ -735,7 +735,9 @@ final class ChatListController: NSObject {
     /// the piece is realized and the `Text` holding `range` has laid out.
     private func lineRect(of range: Range<Int>, in pieceID: String) -> CGRect? {
         guard let host = hosts[pieceID] else { return nil }
-        let entry = selection.layouts.sortedEntries(of: pieceID).last { $0.offset <= range.lowerBound && $0.layout != nil }
+        let entry = selection.layouts.sortedEntries(of: pieceID).last {
+            $0.offset <= range.lowerBound && $0.layout != nil && !$0.frame.isEmpty
+        }
         guard let entry, let layout = entry.layout, let origin = ChatTextGeometry.origin(of: layout),
               range.lowerBound < entry.offset + max(entry.text.utf16.count, 1) else { return nil }
         let local = range.lowerBound - entry.offset
