@@ -78,6 +78,8 @@ extension InfoPaneFacts {
 
         var count: Int { rows.count }
         var needsRestackCount: Int { rows.count { $0.needsRestack } }
+        /// The trunk has commits the stack's root doesn't sit on.
+        var isTrunkAhead: Bool { rows.contains { $0.parent == nil && $0.isBehindTrunk } }
 
         /// Each pull request once, folded branches included.
         var pullRequestURLs: [String] {

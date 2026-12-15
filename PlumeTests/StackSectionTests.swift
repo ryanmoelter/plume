@@ -427,7 +427,7 @@ struct StackFactsTests {
         #expect(side.rows.first?.isCurrent == true)
         #expect(side.rows.first?.url == URL(string: own.url ?? ""))
         // The checks row starts at the fork's node, clear of lane 1's line.
-        #expect(StackGraphLayout.nodeLeading(lane: side.lane) == StackGraphLayout.laneWidth)
+        #expect(StackGraphLayout.nodeLeading(lane: side.lane) == StackGraphLayout.laneStep)
     }
 
     @Test func pullRequestsCountOnceEach() throws {
@@ -441,7 +441,17 @@ struct StackFactsTests {
         #expect(facts.pullRequestURLs.sorted() == ["https://github.com/o/r/pull/5", "https://github.com/o/r/pull/6"])
     }
 
-    @Test func aForksLineBendsAcrossItsRowsBottomEdge() {
+    @Test func theTrunkIsAheadOnlyWhenTheRootIsBehindIt() throws {
+        let behind = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d", behindTrunk: ["a"]), pullRequests: nil, forge: .github))
+        #expect(behind.isTrunkAhead)
+        let even = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d"), pullRequests: nil, forge: .github))
+        #expect(!even.isTrunkAhead)
+        // Only a root is ever behind the trunk; a mark on another branch doesn't count.
+        let notRoot = try #require(InfoPaneFacts.stack(snapshot: snapshot(current: "d", behindTrunk: ["b"]), pullRequests: nil, forge: .github))
+        #expect(!notRoot.isTrunkAhead)
+    }
+
+    @Test func aForksLineBendsWithinItsRow() {
         let edge = StackGraphLayout.edge(from: CGPoint(x: 20, y: 10), to: CGPoint(x: 10, y: 40), joinY: 22)
         #expect(edge.currentPoint == CGPoint(x: 10, y: 40))
         let bounds = edge.boundingRect
@@ -471,9 +481,43 @@ struct StackGraphGeometryTests {
     @Test func theTrunkNeverShiftsLaneOne() {
         #expect(StackGraphLayout.nodeLeading(lane: 0) == 0)
         #expect(StackGraphLayout.nodeLeading(lane: 1) == 0)
-        #expect(StackGraphLayout.nodeLeading(lane: 2) == InfoPaneLayout.iconColumnWidth)
         #expect(StackGraphLayout.labelLeading(lane: 0) == StackGraphLayout.labelLeading(lane: 1))
         #expect(StackGraphLayout.labelLeading(lane: 1) == InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
+    }
+
+    @Test func aForksTrackRunsUnderItsParentsName() {
+        for lane in 1...4 {
+            let center = StackGraphLayout.nodeLeading(lane: lane + 1) + StackGraphLayout.laneWidth / 2
+            #expect(center == StackGraphLayout.labelLeading(lane: lane))
+        }
+        let indent = StackGraphLayout.labelLeading(lane: 1) - StackGraphLayout.laneWidth / 2
+        #expect(StackGraphLayout.labelLeading(lane: 3) - StackGraphLayout.nodeLeading(lane: 3) - StackGraphLayout.laneWidth / 2 == indent)
+    }
+
+    @Test func aForksBendSpansFromItsNodeToItsRowsBottom() throws {
+        let child = CGRect(x: 16, y: 0, width: 12, height: 12)
+        let parent = CGRect(x: 2, y: 40, width: 12, height: 12)
+        let joinY: CGFloat = 30
+        var elements: [Path.Element] = []
+        StackGraphLayout.edge(fromNode: child, toNode: parent, joinY: joinY).forEach { elements.append($0) }
+        #expect(elements.count == 3)
+        guard case .move(let start) = elements[0],
+              case .curve(let end, let control1, let control2) = elements[1],
+              case .line(let last) = elements[2]
+        else {
+            Issue.record("expected a move, a curve and a line, got \(elements)")
+            return
+        }
+        #expect(start == CGPoint(x: child.midX, y: child.maxY + StackGraphLayout.nodeGap))
+        #expect(end == CGPoint(x: parent.midX, y: joinY))
+        #expect(control1.x == child.midX && control2.x == parent.midX)
+        #expect(last == CGPoint(x: parent.midX, y: parent.minY - StackGraphLayout.nodeGap))
+    }
+
+    @Test func theTrunksLineRisesFromItsDotToItsRowsTop() {
+        let dot = CGRect(x: 0, y: 50, width: 5, height: 5)
+        let bounds = StackGraphLayout.trunkContinuation(fromNode: dot, rowTop: 44).boundingRect
+        #expect(bounds == CGRect(x: dot.midX, y: 44, width: 0, height: dot.minY - StackGraphLayout.nodeGap - 44))
     }
 
     @Test func anEdgeStopsShortOfBothNodes() {

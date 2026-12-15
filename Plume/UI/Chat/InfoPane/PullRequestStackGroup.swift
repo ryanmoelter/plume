@@ -15,17 +15,17 @@ enum StackGraphLayout {
     /// Lane 1 is the pane's icon column, so a linear stack keeps its glyphs
     /// where every other row has its icon.
     static let laneWidth = InfoPaneLayout.iconColumnWidth
+    /// From a node's center to where its row's text starts, so each fork's
+    /// track runs under its parent's name.
+    static let laneStep = laneWidth / 2 + InfoPaneLayout.columnSpacing
     static let trunkNodeDiameter: CGFloat = 5
     /// Between a node and the lines touching it.
     static let nodeGap: CGFloat = 2
-    /// How far above and below a row's bottom edge a fork's line bends into
-    /// its parent's lane.
-    static let joinRise: CGFloat = 5
 
     /// The space before a row's node. The trunk shares lane 1's column, its
     /// dot at the column's leading edge, so it never pushes lane 1 right.
     static func nodeLeading(lane: Int) -> CGFloat {
-        CGFloat(max(lane - 1, 0)) * laneWidth
+        CGFloat(max(lane - 1, 0)) * laneStep
     }
 
     static func labelLeading(lane: Int) -> CGFloat {
@@ -50,23 +50,31 @@ enum StackGraphLayout {
         )
     }
 
-    /// A fork's line runs down its own lane, bends into its parent's lane
-    /// across `joinY`, the bottom of the fork's row, and runs on down to the
+    /// A fork's line bends from its node into its parent's lane, reaching it
+    /// by `joinY`, the bottom of the fork's row, and runs on down to the
     /// parent, so a second fork below it still has its lane to itself.
     static func edge(from child: CGPoint, to parent: CGPoint, joinY: CGFloat) -> Path {
         Path { path in
             path.move(to: child)
             if child.x != parent.x {
-                let bendTop = max(child.y, joinY - joinRise)
-                let bendBottom = min(parent.y, joinY + joinRise)
-                path.addLine(to: CGPoint(x: child.x, y: bendTop))
+                let bendBottom = max(child.y, min(joinY, parent.y))
+                let midY = (child.y + bendBottom) / 2
                 path.addCurve(
                     to: CGPoint(x: parent.x, y: bendBottom),
-                    control1: CGPoint(x: child.x, y: joinY),
-                    control2: CGPoint(x: parent.x, y: joinY)
+                    control1: CGPoint(x: child.x, y: midY),
+                    control2: CGPoint(x: parent.x, y: midY)
                 )
             }
             path.addLine(to: parent)
+        }
+    }
+
+    /// The trunk's line on up past its dot to the top of its row, for trunk
+    /// commits the stack's base lacks.
+    static func trunkContinuation(fromNode node: CGRect, rowTop: CGFloat) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: node.midX, y: node.minY - nodeGap))
+            path.addLine(to: CGPoint(x: node.midX, y: rowTop))
         }
     }
 }
@@ -146,7 +154,7 @@ struct PullRequestStackGroup: View, ThemedView {
         }
         // Above the rows, so a hover wash never hides a line.
         .overlayPreferenceValue(StackGraphAnchors.self) { anchors in
-            StackGraphLines(rows: rows, anchors: anchors, color: colors.surface(.disabled))
+            StackGraphLines(rows: rows, anchors: anchors, isTrunkAhead: stack.isTrunkAhead, color: colors.surface(.disabled))
         }
         .transformPreference(StackGraphAnchors.self) { $0 = [:] }
     }
@@ -176,7 +184,11 @@ struct PullRequestStackGroup: View, ThemedView {
             .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
             .contentShape(Rectangle())
             .help("\(name), the trunk this stack is based on")
-            .plumeID(AccessibilityID.infoPaneStackTrunkRow, label: name, value: "lane=\(row.lane)")
+            .plumeID(
+                AccessibilityID.infoPaneStackTrunkRow,
+                label: name,
+                value: ((stack.isTrunkAhead ? ["trunk-ahead"] : []) + ["lane=\(row.lane)"]).joined(separator: " ")
+            )
         }
     }
 
@@ -218,19 +230,19 @@ struct PullRequestStackGroup: View, ThemedView {
                 StackNode(graphRow: graphRow) {
                     Image(systemName: "ellipsis").foregroundStyle(colors.selection)
                 }
-                Text("\(rows.count) more")
-                    .emphasis(.subtle)
+                HStack(spacing: 4) {
+                    Text("\(rows.count) more")
+                    if needsRestack {
+                        Image(systemName: StackGraphLayout.restackSymbol)
+                            .help(StackGraphLayout.restackHelp(count: rows.count { $0.needsRestack }))
+                    }
+                    if isBehindTrunk {
+                        Image(systemName: StackGraphLayout.behindTrunkSymbol)
+                            .help("Behind \(stack.trunk)")
+                    }
+                }
+                .emphasis(.subtle)
                 Spacer(minLength: 4)
-                if needsRestack {
-                    Image(systemName: StackGraphLayout.restackSymbol)
-                        .emphasis(.subtle)
-                        .help(StackGraphLayout.restackHelp(count: rows.count { $0.needsRestack }))
-                }
-                if isBehindTrunk {
-                    Image(systemName: StackGraphLayout.behindTrunkSymbol)
-                        .emphasis(.subtle)
-                        .help("Behind \(stack.trunk)")
-                }
                 LinkOpenIcon()
                     .frame(width: InfoPaneLayout.iconColumnWidth)
                     .hidden()
@@ -284,10 +296,12 @@ private struct StackGraphAnchors: PreferenceKey {
 }
 
 /// The lines between the nodes, each stopping short of the glyphs it joins.
-/// Lines into or out of a fold row are dashed, for the branches it hides.
+/// Lines into or out of a fold row are dashed, for the branches it hides,
+/// and so is the trunk's line above its dot.
 private struct StackGraphLines: View {
     let rows: [InfoPaneFacts.StackFacts.GraphRow]
     let anchors: [String: StackGraphAnchors.Entry]
+    let isTrunkAhead: Bool
     let color: Color
 
     var body: some View {
@@ -305,13 +319,19 @@ private struct StackGraphLines: View {
         var solid = Path()
         var dashed = Path()
         let folds = Set(rows.filter { if case .fold = $0.kind { true } else { false } }.map(\.id))
+        let trunkID = rows.first { if case .trunk = $0.kind { true } else { false } }?.id
+        if isTrunkAhead, let trunkID, let node = anchors[trunkID]?.node, let block = anchors[trunkID]?.block {
+            dashed.addPath(StackGraphLayout.trunkContinuation(fromNode: proxy[node], rowTop: proxy[block].minY))
+        }
         for row in rows {
             guard let parentID = row.parentID,
                   let node = anchors[row.id]?.node,
                   let parentNode = anchors[parentID]?.node,
                   let block = anchors[row.id]?.block
             else { continue }
-            let edge = StackGraphLayout.edge(fromNode: proxy[node], toNode: proxy[parentNode], joinY: proxy[block].maxY)
+            // The root's line bends all the way into the trunk's dot, leaving the trunk's own line above it clear.
+            let joinY = parentID == trunkID ? proxy[parentNode].minY : proxy[block].maxY
+            let edge = StackGraphLayout.edge(fromNode: proxy[node], toNode: proxy[parentNode], joinY: joinY)
             if folds.contains(row.id) || folds.contains(parentID) {
                 dashed.addPath(edge)
             } else {
@@ -337,7 +357,7 @@ private struct StackNode<Glyph: View>: View {
 }
 
 /// One branch of the stack, on two lines like the other pull request rows:
-/// its pull request's state as its node on its lane, the name and markers
+/// its pull request's state as its node on its lane, or a dot without one, the name and markers
 /// for what needs doing, then the pull request's number under it.
 private struct StackBranchRow: View {
     @Environment(\.chatLinkDirectory) private var linkDirectory
@@ -426,8 +446,9 @@ private struct StackBranchRow: View {
         if let pullRequest = row.pullRequest {
             PullRequestGlyphImage(glyph: PullRequestRowContent.leadingWithoutChecks(PullRequestSummary(pullRequest)))
         } else {
-            Image(systemName: "arrow.triangle.branch")
-                .emphasis(.subtle)
+            Circle()
+                .fill(Emphasis.primary.textHierarchy)
+                .frame(width: StackGraphLayout.trunkNodeDiameter, height: StackGraphLayout.trunkNodeDiameter)
         }
     }
 
