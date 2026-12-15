@@ -51,6 +51,7 @@ Plume/
   Control/    The debug control server: PlumeID, ControlRegistry, ControlServer, InProcessControlBackend (DEBUG)
   Resources/  Fonts, Themes, Mermaid, Skills (flat `<name>.skill.md` files plus the formatting rule; docs/agent-skills.md)
   UI/         Sidebar/, Task/, Settings/, Device/, Review/ (the diff review and pull request tabs, behind the Review lab)
+  UI/Markdown/  MarkdownTextView and its coordinator (shared with the composer), the markdown tab's editor and MarkdownDocumentStore
 PlumeCLI/     The `plume` tool's entry point and command dispatch (target PlumeCLI)
 Shared/CLI/   Compiled into both the app and PlumeCLI: wire types, socket path, Presence, argument parsing
   Devices/    `plume devices`: the lease registry, DevicePool, and the command
@@ -135,6 +136,10 @@ for l in $(pgrep -P $PID); do pgrep -P $l; done   # shell pids, stable across sw
 Stable PIDs across many switches is the real proof that hide/show doesn't kill processes. Compare the PID *sets* and ttys, not the counts: a teardown and respawn keeps the count identical. Take the PID from `$!` or from `pgrep -f` on the bundle path, never `pgrep -x Plume`, which has come back empty with Plume running. `SmokeHarness` (DEBUG only) drives this from env vars.
 
 Always walk down from Plume's own PID. A global `pgrep`/`grep` for `claude` matches the Claude desktop app's helper processes and will convince you an agent launched when none did.
+
+## Markdown tabs
+
+A markdown tab (`TabKind.markdown`) edits one file, `TaskTab.markdownPath`, with the composer's WYSIWYM editing. **`docs/markdown-editor.md` is the reference.** Its text lives only in the editor's text storage, and `MarkdownDocumentStore` keeps the editor's views per tab ID across remounts, the way `SurfaceManager` keeps terminals. Closing, archiving and quitting ask about unsaved changes through `MarkdownUnsavedChanges`, never inside `TaskStore`.
 
 ## Android device tabs
 
