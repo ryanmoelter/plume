@@ -96,6 +96,11 @@ nonisolated enum AppPaths {
             .appending(path: "\(tabID.uuidString).jsonl")
     }
 
+    /// `TurnInFlightMarkers` keeps a file per running headless Claude turn here.
+    static var turnsInFlightDirectory: URL {
+        applicationSupport.appending(path: "turns-in-flight")
+    }
+
     /// Notes a parent session and the sessions it started share, outside
     /// any repository. `docs/child-sessions.md` is the reference.
     static func sideSessionNotesDirectory(parentTabID: UUID) -> URL {

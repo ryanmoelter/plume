@@ -64,7 +64,7 @@ nonisolated struct MarkTurnCutOffParams: Decodable, Equatable {
     var clear: Bool?
 }
 
-/// `turnInFlightSince` in epoch seconds, nil once cleared.
+/// `turnInFlightSince` in epoch seconds, read back from the marker; nil once cleared.
 nonisolated struct MarkTurnCutOffResult: Encodable, Equatable {
     let tabID: UUID
     let turnInFlightSince: Double?
@@ -108,15 +108,18 @@ enum ControlTurnRecoveryCommands {
         )
     }
 
-    /// Sets or clears the tab's turn-in-flight flag, as a quit mid-turn
+    /// Writes or removes the tab's turn-in-flight marker, as a quit mid-turn
     /// leaves it, so the next launch of the app finds a cut-off turn.
-    static func markTurnCutOff(_ params: MarkTurnCutOffParams, in context: ModelContext) throws -> MarkTurnCutOffResult {
+    static func markTurnCutOff(
+        _ params: MarkTurnCutOffParams,
+        in context: ModelContext,
+        markers: TurnInFlightMarkers = .shared
+    ) async throws -> MarkTurnCutOffResult {
         let tab = try target(tabID: params.tabID, label: params.label, in: context)
-        tab.turnInFlightSince = params.clear == true
-            ? nil
-            : Date().addingTimeInterval(-(params.ageMinutes ?? 5) * 60)
-        try context.save()
-        return MarkTurnCutOffResult(tabID: tab.id, turnInFlightSince: tab.turnInFlightSince?.timeIntervalSince1970)
+        let since = params.clear == true ? nil : Date().addingTimeInterval(-(params.ageMinutes ?? 5) * 60)
+        markers.record(since, tabID: tab.id)
+        let written = await markers.start(tabID: tab.id)
+        return MarkTurnCutOffResult(tabID: tab.id, turnInFlightSince: written?.timeIntervalSince1970)
     }
 
     private static func target(tabID: UUID?, label: String?, in context: ModelContext) throws -> TaskTab {

@@ -393,7 +393,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         self.quotaStore = quotaStore
         self.usagePoller = usagePoller
         self.backgroundTasks = backgroundTasks
-        turnRecovery.send = { [weak self] text in self?.submit(text: text) }
+        turnRecovery.send = { [weak self] text in
+            self?.submit(QueuedMessage(parts: [.user([.text(text)])], isRecoveryContinue: true))
+        }
     }
 
     #if DEBUG
@@ -518,6 +520,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// process instead of launching a second `--resume`. Messages the CLI had
     /// not yet taken join the front of that queue.
     func stopForRestart() -> AgentProcess? {
+        if isWorking { turnRecovery.recordTurnInFlight(nil) }
         isRestarting = true
         requeue(delivering: deliveringMessages.filter { $0.state != .absorbed })
         turnHostMessages = HostMessageTally()
@@ -532,7 +535,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         endBackgroundTaskWakeHold()
         isClosed = true
         clearPendingRestart()
-        turnRecovery.clear()
+        if markingExited { turnRecovery.clear() } else { turnRecovery.suspend() }
         mcpServer?.cancelAllCalls()
         let closing = process
         process = nil
@@ -666,6 +669,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func startTurn(carrying messages: [QueuedMessage], requeueAtFront: Bool = true) -> Bool {
         // The previous turn's reply may still be unread, and `beginTurn` forgets it.
         let liveMessageID = streamingMessageID
+        turnRecovery.messageSent(isContinue: messages.allSatisfy(\.isRecoveryContinue))
         beginTurn()
         let turn = outgoing(messages)
         // The CLI writes the prompt row under this uuid, which is how a fork learns it.
@@ -673,6 +677,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, uuid: uuid)) else {
             requeue(turn, atFront: requeueAtFront)
             isWorking = false
+            turnRecovery.recordTurnInFlight(nil)
             return false
         }
         // A slash command may write no row under the uuid.
@@ -1677,7 +1682,6 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
-        turnRecovery.messageSent()
         beginUnpromptedTurn()
     }
 
@@ -1972,7 +1976,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             return
         }
         reportStatus(reported, notifiable: reported != .error || hasUserSubmitted)
-        if unfinished, !wasInterrupted { turnRecovery.show(.stoppedEarly(.exitedMidTurn), error: lastError) }
+        turnRecovery.processExited(
+            midTurn: unfinished && !wasInterrupted,
+            afterStarting: hasReportedModeAndModel || sessionID != nil || hasCompletedTurn,
+            error: lastError
+        )
         if unfinished {
             onTurnFinished?(AgentTurnOutcome(
                 text: lastError ?? "claude exited with status \(status)",
@@ -2128,10 +2136,13 @@ struct QueuedMessage: Identifiable, Equatable {
 
     let id: UUID
     let parts: [Part]
+    /// A continue `TurnRecovery` sent, whose turn doesn't reset its cap.
+    var isRecoveryContinue = false
 
-    init(id: UUID = UUID(), parts: [Part]) {
+    init(id: UUID = UUID(), parts: [Part], isRecoveryContinue: Bool = false) {
         self.id = id
         self.parts = parts
+        self.isRecoveryContinue = isRecoveryContinue
     }
 
     var display: [UserContentBlock] { parts.map(\.display).mergedIntoOneTurn }

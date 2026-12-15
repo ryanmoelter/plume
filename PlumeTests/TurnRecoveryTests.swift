@@ -291,7 +291,7 @@ struct TurnRecoveryStoppedEarlyTests {
     private func stopAndAutoContinue(_ recovery: TurnRecovery) async {
         recovery.show(.stoppedEarly(.maxTokens), error: nil)
         await recovery.autoContinueTask?.value
-        recovery.messageSent()
+        recovery.messageSent(isContinue: true)
         recovery.turnBegan()
     }
 
@@ -335,7 +335,7 @@ struct TurnRecoveryStoppedEarlyTests {
         #expect(recovery.reason == .stoppedEarly(.maxTokens))
         #expect(recovery.autoContinueTask == nil)
 
-        recovery.messageSent()
+        recovery.messageSent(isContinue: false)
         recovery.turnBegan()
         recovery.show(.stoppedEarly(.maxTokens), error: nil)
 
@@ -351,7 +351,7 @@ struct TurnRecoveryStoppedEarlyTests {
         recovery.show(.stoppedEarly(.maxTokens), error: nil)
         recovery.cancelAutoContinue()
         recovery.continueNow()
-        recovery.messageSent()
+        recovery.messageSent(isContinue: true)
 
         #expect(recovery.consecutiveAutoContinues == 1)
     }
@@ -392,7 +392,7 @@ struct TurnRecoveryStoppedEarlyTests {
         #expect(recovery.autoContinueTask != nil)
     }
 
-    @Test func turnsRecordTheFlagAndDismissingAnEarlyStopClearsIt() {
+    @Test func turnsRecordTheMarkerAndDismissingAnEarlyStopClearsIt() {
         let harness = Harness()
         harness.autoContinues = false
         let recovery = makeRecovery(harness)
@@ -406,7 +406,7 @@ struct TurnRecoveryStoppedEarlyTests {
         #expect(recovery.reason == nil)
     }
 
-    @Test func dismissingAnotherBannerLeavesTheFlag() {
+    @Test func dismissingAnotherBannerLeavesTheMarker() {
         let harness = Harness()
         let recovery = makeRecovery(harness)
         recovery.show(.classifierAbort, error: nil)
@@ -424,17 +424,58 @@ struct TurnRecoveryStoppedEarlyTests {
 
         let next = makeRecovery(harness)
         next.inherit(from: previous)
-        next.messageSent()
+        next.messageSent(isContinue: true)
 
         #expect(next.consecutiveAutoContinues == 1)
+    }
+
+    @Test func aRestartTakesOverTheBannerAndItsPendingContinue() async {
+        let harness = Harness()
+        let previous = makeRecovery(harness)
+        let resetsAt = harness.now.addingTimeInterval(120)
+        previous.show(.usageLimit(rateLimitType: "five_hour", resetsAt: resetsAt), error: "limit")
+        let pendingAt = previous.autoContinueAt
+        let previousTask = previous.autoContinueTask
+        previous.suspend()
+
+        let next = makeRecovery(harness)
+        next.inherit(from: previous)
+        await previousTask?.value
+
+        #expect(next.reason == .usageLimit(rateLimitType: "five_hour", resetsAt: resetsAt))
+        #expect(next.covers(error: "limit"))
+        #expect(next.autoContinueAt == pendingAt)
+        #expect(previous.autoContinueTask == nil)
+
+        await next.autoContinueTask?.value
+        #expect(harness.sent == [TurnRecovery.continuePrompt])
+    }
+
+    @Test func anExitBeforeTheSessionStartedShowsNothingAndContinuesNothing() async {
+        let harness = Harness()
+        let recovery = makeRecovery(harness)
+        recovery.show(.stoppedEarly(.cutOffByRelaunch), error: nil)
+        let task = recovery.autoContinueTask
+
+        recovery.processExited(midTurn: true, afterStarting: false, error: "claude: bad flag")
+        await task?.value
+
+        #expect(recovery.reason == .stoppedEarly(.cutOffByRelaunch))
+        #expect(recovery.autoContinueTask == nil)
+        #expect(harness.sent.isEmpty)
     }
 }
 
 /// A tab's first resume after a relaunch shows a turn the relaunch cut off,
-/// read from `TaskTab.turnInFlightSince`, and only that first resume does.
-/// The flag follows the session's turns.
+/// read from its turn-in-flight marker, and only that first resume does. The
+/// marker follows the session's turns; only a deliberate close or the user
+/// letting go of an early stop removes it outside a turn.
 @MainActor
 struct TurnCutOffTests {
+    private let markers = TurnInFlightMarkers(
+        directory: FileManager.default.temporaryDirectory.appending(path: "turns-in-flight-\(UUID().uuidString)")
+    )
+
     private func makeSession(tab: TaskTab) -> HeadlessSession {
         let session = HeadlessSession(tabID: tab.id, taskID: UUID(), statusEngine: StatusEngine(), quotaStore: QuotaStore())
         session.debugLineSink = { _ in }
@@ -449,7 +490,7 @@ struct TurnCutOffTests {
         )
     }
 
-    @Test func recentIsMeasuredFromTheLaterOfTheFlagAndTheTranscript() {
+    @Test func recentIsMeasuredFromTheLaterOfTheMarkerAndTheTranscript() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let minutes: (Double) -> Date = { now.addingTimeInterval(-$0 * 60) }
         #expect(TurnCutOff.isRecent(turnStarted: minutes(10), transcriptModified: nil, now: now))
@@ -460,73 +501,96 @@ struct TurnCutOffTests {
         #expect(TurnCutOff.isRecent(turnStarted: minutes(5), transcriptModified: minutes(300), now: now))
     }
 
-    @Test func theFirstResumeShowsTheCutOffTurnAndALaterOneDoesNot() {
+    @Test func aMarkerReadsBackItsStartUntilRemoved() async {
+        let tabID = UUID()
+        let since = Date(timeIntervalSince1970: 1_797_335_400)
+
+        markers.record(since, tabID: tabID)
+        #expect(await markers.start(tabID: tabID) == since)
+
+        markers.record(nil, tabID: tabID)
+        #expect(await markers.start(tabID: tabID) == nil)
+    }
+
+    @Test func theFirstResumeShowsTheCutOffTurnAndALaterOneDoesNot() async {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
-        tab.turnInFlightSince = Date().addingTimeInterval(-60)
+        markers.record(Date().addingTimeInterval(-60), tabID: tab.id)
 
         let first = makeSession(tab: tab)
-        TurnCutOff.attach(to: first, tab: tab, isResuming: true)
+        await TurnCutOff.attach(to: first, tab: tab, isResuming: true, markers: markers)?.value
         #expect(first.turnRecovery.reason == .stoppedEarly(.cutOffByRelaunch))
 
         let second = makeSession(tab: tab)
-        TurnCutOff.attach(to: second, tab: tab, isResuming: true)
+        #expect(TurnCutOff.attach(to: second, tab: tab, isResuming: true, markers: markers) == nil)
         #expect(second.turnRecovery.reason == nil)
     }
 
     @Test func aLaunchCarryingAMessageShowsNothing() {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
-        tab.turnInFlightSince = Date().addingTimeInterval(-60)
+        markers.record(Date().addingTimeInterval(-60), tabID: tab.id)
         let session = makeSession(tab: tab)
 
-        TurnCutOff.attach(to: session, tab: tab, isResuming: false)
+        #expect(TurnCutOff.attach(to: session, tab: tab, isResuming: false, markers: markers) == nil)
+        #expect(session.turnRecovery.reason == nil)
+    }
+
+    @Test func aTabWithNoMarkerShowsNothing() async {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let session = makeSession(tab: tab)
+
+        await TurnCutOff.attach(to: session, tab: tab, isResuming: true, markers: markers)?.value
 
         #expect(session.turnRecovery.reason == nil)
     }
 
-    @Test func aTabWithNoTurnInFlightShowsNothing() {
+    @Test func theMarkerIsWrittenForATurnAndRemovedAtItsEnd() async {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let session = makeSession(tab: tab)
-
-        TurnCutOff.attach(to: session, tab: tab, isResuming: true)
-
-        #expect(session.turnRecovery.reason == nil)
-    }
-
-    @Test func theFlagIsSetForATurnAndClearedAtItsEnd() {
-        let tab = TaskTab(kind: .agent, orderIndex: 0)
-        let session = makeSession(tab: tab)
-        TurnCutOff.attach(to: session, tab: tab, isResuming: false)
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false, markers: markers)
 
         session.submit(text: "go")
-        #expect(tab.turnInFlightSince != nil)
+        #expect(await markers.start(tabID: tab.id) != nil)
 
         session.handle(.result(completed()))
-        #expect(tab.turnInFlightSince == nil)
+        #expect(await markers.start(tabID: tab.id) == nil)
     }
 
-    @Test func anExitMidTurnKeepsTheFlagUntilDismissed() {
+    @Test func anExitMidTurnKeepsTheMarkerUntilDismissed() async {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let session = makeSession(tab: tab)
-        TurnCutOff.attach(to: session, tab: tab, isResuming: false)
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false, markers: markers)
         session.submit(text: "go")
+        session.handle(.result(completed()))
+        session.submit(text: "again")
 
         session.debugExit(status: 1, errorLine: "boom")
         #expect(session.turnRecovery.reason == .stoppedEarly(.exitedMidTurn))
-        #expect(tab.turnInFlightSince != nil)
+        #expect(await markers.start(tabID: tab.id) != nil)
 
         session.turnRecovery.dismiss()
-        #expect(tab.turnInFlightSince == nil)
+        #expect(await markers.start(tabID: tab.id) == nil)
     }
 
-    @Test func closingTheSessionKeepsTheFlag() {
+    @Test func stoppingTheSessionKeepsTheMarker() async {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let session = makeSession(tab: tab)
-        TurnCutOff.attach(to: session, tab: tab, isResuming: false)
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false, markers: markers)
         session.submit(text: "go")
 
         session.stop()
 
-        #expect(tab.turnInFlightSince != nil)
+        #expect(await markers.start(tabID: tab.id) != nil)
+    }
+
+    @Test func aSendThatFailsLeavesNoMarker() async {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        let session = HeadlessSession(tabID: tab.id, taskID: UUID(), statusEngine: StatusEngine(), quotaStore: QuotaStore())
+        TurnCutOff.attach(to: session, tab: tab, isResuming: false, markers: markers)
+
+        session.submit(text: "go")
+
+        #expect(!session.isWorking)
+        #expect(await markers.start(tabID: tab.id) == nil)
     }
 }
 
@@ -606,15 +670,98 @@ struct HeadlessSessionTurnRecoveryTests {
         #expect(session.turnRecovery.reason == nil)
     }
 
+    private func completed() -> TurnResult {
+        TurnResult(
+            subtype: "success", isError: false, text: "Done.", totalCostUSD: nil, contextWindow: nil, inputTokens: nil,
+            cacheReadInputTokens: nil, cacheCreationInputTokens: nil, outputTokens: nil, terminalReason: "completed"
+        )
+    }
+
     @Test func anExitMidTurnIsAnEarlyStopThatCoversTheError() {
         let (session, _) = makeSession(rejected: false)
         session.turnRecovery.autoContinuesStoppedReplies = { false }
         session.submit(text: "go")
+        session.handle(.result(completed()))
+        session.submit(text: "again")
 
         session.debugExit(status: 1, errorLine: "boom")
 
         #expect(session.turnRecovery.reason == .stoppedEarly(.exitedMidTurn))
         #expect(session.turnRecovery.covers(error: session.lastError))
+    }
+
+    @Test func aLaunchThatDiesBeforeStartingIsNotAnEarlyStop() {
+        let (session, _) = makeSession(rejected: false)
+        session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.submit(text: "go")
+
+        session.debugExit(status: 1, errorLine: "error: unknown option '--bogus'")
+
+        #expect(session.turnRecovery.reason == nil)
+        #expect(session.lastError == "error: unknown option '--bogus'")
+        #expect(!session.turnRecovery.covers(error: session.lastError))
+    }
+
+    @Test func aRestartCarriesTheBannerToTheNewSession() {
+        let (session, _) = makeSession()
+        session.submit(text: "go")
+        session.handle(.result(limitResult()))
+        let banner = session.turnRecovery.reason
+
+        _ = session.stopForRestart()
+        let resumed = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: StatusEngine(), quotaStore: QuotaStore())
+        resumed.inherit(from: session)
+
+        #expect(banner != nil)
+        #expect(resumed.turnRecovery.reason == banner)
+        #expect(resumed.turnRecovery.autoContinueTask != nil)
+        #expect(session.turnRecovery.autoContinueTask == nil)
+        resumed.turnRecovery.clear()
+    }
+
+    private final class Clock {
+        var now = Date(timeIntervalSince1970: 1_000_000)
+    }
+
+    /// A count of one, from an automatic continue on another recovery.
+    private func countOneAutoContinue(into session: HeadlessSession) async {
+        let clock = Clock()
+        let counted = TurnRecovery(
+            now: { clock.now },
+            sleep: { clock.now = clock.now.addingTimeInterval(Double($0.components.seconds)) }
+        )
+        counted.autoContinuesStoppedReplies = { true }
+        counted.show(.stoppedEarly(.maxTokens), error: nil)
+        await counted.autoContinueTask?.value
+        session.turnRecovery.inherit(from: counted)
+    }
+
+    @Test func aQueuedContinueKeepsTheCountWhenItsTurnStarts() async {
+        let (session, _) = makeSession(rejected: false)
+        session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.queuedMessageDelivery = { .endOfTurn }
+        session.submit(text: "go")
+        await countOneAutoContinue(into: session)
+
+        session.submit(QueuedMessage(parts: [.user([.text(TurnRecovery.stoppedEarlyPrompt)])], isRecoveryContinue: true))
+        session.handle(.result(completed()))
+
+        #expect(session.isWorking)
+        #expect(session.turnRecovery.consecutiveAutoContinues == 1)
+    }
+
+    @Test func aQueuedMessageFromTheUserResetsTheCount() async {
+        let (session, _) = makeSession(rejected: false)
+        session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.queuedMessageDelivery = { .endOfTurn }
+        session.submit(text: "go")
+        await countOneAutoContinue(into: session)
+
+        session.submit(text: "and then this")
+        session.handle(.result(completed()))
+
+        #expect(session.isWorking)
+        #expect(session.turnRecovery.consecutiveAutoContinues == 0)
     }
 
     @Test func anExitAfterAnInterruptShowsNoRecovery() {

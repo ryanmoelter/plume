@@ -136,9 +136,7 @@ final class TurnRecovery {
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let sleep: Sleep
     @ObservationIgnored private(set) var autoContinueTask: Task<Void, Never>?
-    /// Set as a continue goes out, so the turn it starts doesn't count as
-    /// the user sending.
-    @ObservationIgnored private var nextTurnIsContinue = false
+    @ObservationIgnored private var autoContinueCountsTowardCap = false
 
     init(
         now: @escaping @MainActor () -> Date = { Date() },
@@ -159,14 +157,21 @@ final class TurnRecovery {
         recordTurnInFlight(now())
     }
 
-    /// A message went out to start a turn. Anything but a continue is the
-    /// user (or a host) moving the conversation on, which resets the cap.
-    func messageSent() {
-        if nextTurnIsContinue {
-            nextTurnIsContinue = false
-        } else {
-            consecutiveAutoContinues = 0
+    /// Anything but a continue starting a turn is the user (or a host)
+    /// moving the conversation on, which resets the cap.
+    func messageSent(isContinue: Bool) {
+        if !isContinue { consecutiveAutoContinues = 0 }
+    }
+
+    /// An exit before the session reported itself is a launch that failed,
+    /// which the chat's own error and Reconnect explain, and which no
+    /// continue can fix.
+    func processExited(midTurn: Bool, afterStarting: Bool, error: String?) {
+        guard afterStarting else {
+            cancelAutoContinue()
+            return
         }
+        if midTurn { show(.stoppedEarly(.exitedMidTurn), error: error) }
     }
 
     /// `allowsAutoContinue` false shows an early stop without continuing it,
@@ -215,6 +220,13 @@ final class TurnRecovery {
         if wasStoppedEarly { recordTurnInFlight(nil) }
     }
 
+    /// Stops the pending continue but keeps what `inherit(from:)` needs to
+    /// take it over, for a session closing to restart.
+    func suspend() {
+        autoContinueTask?.cancel()
+        autoContinueTask = nil
+    }
+
     /// A new turn, or the session closing, ends everything this held.
     func clear() {
         cancel()
@@ -224,7 +236,6 @@ final class TurnRecovery {
     func continueNow() {
         guard let prompt = reason?.continuePrompt else { return }
         cancel()
-        nextTurnIsContinue = true
         send(prompt)
     }
 
@@ -232,14 +243,23 @@ final class TurnRecovery {
         error != nil && error == coveredError
     }
 
-    /// What a relaunched session needs to keep counting toward the cap.
+    /// Takes over the banner, its pending continue and the cap's count from
+    /// the session this one replaces. The previous one's timer is stopped, so
+    /// only this one sends.
     func inherit(from previous: TurnRecovery) {
         consecutiveAutoContinues = previous.consecutiveAutoContinues
-        nextTurnIsContinue = previous.nextTurnIsContinue
+        guard reason == nil, let inherited = previous.reason else { return }
+        let pendingAt = previous.autoContinueAt
+        let countsTowardCap = previous.autoContinueCountsTowardCap
+        previous.suspend()
+        reason = inherited
+        coveredError = previous.coveredError
+        if let pendingAt { scheduleContinue(at: pendingAt, countsTowardCap: countsTowardCap) }
     }
 
     private func scheduleContinue(at date: Date, countsTowardCap: Bool) {
         autoContinueAt = date
+        autoContinueCountsTowardCap = countsTowardCap
         autoContinueTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 let remaining = date.timeIntervalSince(self.now())

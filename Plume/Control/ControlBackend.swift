@@ -160,7 +160,7 @@ enum ControlDispatcher {
                 )
             case .markTurnCutOff(let params):
                 result = .turnCutOff(
-                    try ControlTurnRecoveryCommands.markTurnCutOff(params, in: try ControlTabCommands.frontmostContext())
+                    try await ControlTurnRecoveryCommands.markTurnCutOff(params, in: try ControlTabCommands.frontmostContext())
                 )
             case .scrollTo(let params): result = .scrollTo(try backend.scrollTo(params))
             case .sidebarWidth(let params): result = .sidebarWidth(try backend.sidebarWidth(params))

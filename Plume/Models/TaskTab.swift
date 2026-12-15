@@ -100,10 +100,6 @@ final class TaskTab {
     /// The tab's status as of `StatusPersistence`'s last debounced snapshot.
     /// Read back at launch through `TaskStatus.afterRelaunch`.
     var lastStatusRaw: String = TaskStatus.notStarted.rawValue
-    /// When the headless Claude turn now running began. A quit or crash
-    /// leaves it set, which is how a relaunch finds a reply it cut off;
-    /// `TurnCutOff` owns it.
-    var turnInFlightSince: Date? = nil
 
     /// Reserved for extra launch args and statusline preferences.
     var launchArgumentsData: Data?

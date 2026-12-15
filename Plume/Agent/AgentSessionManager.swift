@@ -78,9 +78,12 @@ final class AgentSessionManager {
         return sessions.removeValue(forKey: tabID)
     }
 
+    /// A deliberate close, so a turn it cuts short is not offered again
+    /// after a relaunch. Quitting goes through `closeAll`, which keeps it.
     func closeSession(for tabID: UUID) {
         sessions.removeValue(forKey: tabID)?.stop()
         codexThreadClaims.removeValue(forKey: tabID)
+        TurnInFlightMarkers.shared.record(nil, tabID: tabID)
     }
 
     func closeAll() {
