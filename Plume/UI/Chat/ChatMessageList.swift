@@ -347,16 +347,20 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
 
     private func rebuildPiecesNow() {
         let merged = ChatStreamHandoff.merge(messages, live: live)
+        let movedTurns = turnExpansion.handOver(departing: Array(shownOptimisticRows.values), shown: shownPieces, to: merged)
+        if !movedTurns.isEmpty { builtTurnPolicy?.moveOverrides(movedTurns) }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
         let revision = referenceRevision
         let policy = turnPolicy
         var turns = ChatTurnCollapse.Plan.empty
         let replyIsFinal = !status.isActive && !status.wantsAttention
+        let workStartedAt = tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) }
         let pacing = tabID.map(ChatActivityPacing.forTab)
         let turnSummaries = turnSummaries
         let split = { (status: TaskStatus) in
             turns = cache.turnPlans.plan(for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal)
+            turns.anchorLiveClock(workStartedAt: workStartedAt)
             pacing?.pace(&turns)
             turnSummaries?.annotate(&turns, messages: merged, mode: settings.labsTurnSummaryMode)
             return cache.pieces(

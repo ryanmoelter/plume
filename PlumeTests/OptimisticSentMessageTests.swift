@@ -383,6 +383,35 @@ struct OptimisticSentMessageTests {
         #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0", "u1/turn": oldToggle])
     }
 
+    /// The turn's key changes with the row that opened it, so the reader's
+    /// override moves to the copy's key, and an older row with the same
+    /// text is never mistaken for the copy.
+    @Test func anExpandedTurnStaysOpenWhenTheCopyReplacesItsRow() {
+        let optimistic = sent("next")
+        let expansion = ChatTurnExpansion()
+        expansion.setExpanded(true, turn: optimistic.id)
+        expansion.setExpanded(false, turn: "u0")
+        let shown = [piece("u0/0", message: "u0", role: .user), piece("\(optimistic.id)/0", message: optimistic.id, role: .user)]
+        let work = ChatMessage(id: "a1", role: .assistant, blocks: [.thinking("hm"), .markdown("y")], timestamp: nil)
+        let messages = [user("u0", "next"), assistant("a0", "x"), user("u1", "next"), work]
+
+        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: messages) == [optimistic.id: "u1"])
+        #expect(expansion.overrides == ["u0": false, "u1": true])
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(overrides: expansion.overrides))
+        #expect(plan.toggle(before: "a1")?.isExpanded == true)
+    }
+
+    @Test func aRowStillShowingOrWithoutAnOverrideMovesNothing() {
+        let optimistic = sent("next", uuid: "s1")
+        let expansion = ChatTurnExpansion()
+        let shown = [piece("\(optimistic.id)/0", message: optimistic.id, role: .user)]
+        let copy = user("u1", "next", sentID: "s1")
+        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: [copy]).isEmpty)
+        expansion.setExpanded(true, turn: optimistic.id)
+        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: [optimistic.message]).isEmpty)
+        #expect(expansion.overrides == [optimistic.id: true])
+    }
+
     @Test func noOptimisticRowLeavingMeansNoHandoff() {
         let previous = [piece("a/0", message: "a", role: .assistant)]
         let current = previous + [piece("u1/0", message: "u1", role: .user)]

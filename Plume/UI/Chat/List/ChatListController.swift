@@ -63,8 +63,8 @@ final class ChatListCommands {
     /// turn, then jumps once the piece is in the list. `turnKey` comes from
     /// `ChatTurnCollapse.turnKey(containing:in:)`.
     ///
-    /// Only a collapsed turn gets an override: one on a turn that hides
-    /// nothing yet would keep it open after the next send.
+    /// Only a collapsed turn gets an override: an open turn needs none, and
+    /// one on a turn with no row yet would open it once it gains one.
     func reveal(pieceID: String, turnKey: String?) {
         if let turnKey, let controller, let tabID = controller.inputs.tabID,
            controller.isCollapsed(turn: turnKey) {
@@ -463,8 +463,9 @@ final class ChatListController: NSObject {
         return Set(inputs.pieces.filter { self.hosts[$0.id] != nil && before[$0.id] != $0 }.map(\.id))
     }
 
-    /// Moves the pin and the reader's anchor from an optimistic piece onto
-    /// the transcript's piece that replaces it, so the swap moves nothing.
+    /// Moves the pin, a pending jump and the reader's anchor from an
+    /// optimistic piece onto the transcript's piece that replaces it, so the
+    /// swap moves nothing.
     private func handAnchorsOver(among next: [String: Item]) {
         guard !inputs.handoffs.isEmpty else { return }
         var successors: [String: String] = [:]
@@ -474,6 +475,7 @@ final class ChatListController: NSObject {
         }
         if let pin = model.anchorID, let successor = successors[pin] { model.moveAnchor(to: successor) }
         if let pin = pendingPin, let successor = successors[pin] { pendingPin = successor }
+        if let jump = pendingJump, let successor = successors[jump] { pendingJump = successor }
         if let anchor = readerAnchor, let successor = successors[anchor.id] {
             readerAnchor = (id: successor, distance: anchor.distance)
         }

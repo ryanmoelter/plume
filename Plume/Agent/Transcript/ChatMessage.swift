@@ -30,7 +30,7 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     /// that reply above it while it streams.
     var followsMessageID: String?
     /// Set only on an optimistic sent row placed after a transcript row,
-    /// rather than at the end. `ChatTurnCollapse.openerIndices` has why.
+    /// rather than at the end. `ChatTurnCollapse.sentRowOpens` has why.
     var isAnchored = false
 
     init(

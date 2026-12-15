@@ -30,6 +30,14 @@ enum ChatTurnCollapse {
 
         static let disabled = Policy(isEnabled: false)
 
+        /// Renames turns, old key to new, as `ChatTurnExpansion.handOver`
+        /// does.
+        mutating func moveOverrides(_ moves: [String: String]) {
+            for (old, new) in moves {
+                if let value = overrides.removeValue(forKey: old) { overrides[new] = value }
+            }
+        }
+
         func mayFoldDifferently(than other: Policy, turn key: String) -> Bool {
             isEnabled != other.isEnabled
                 || collapsesFinishedTurns != other.collapsesFinishedTurns
@@ -91,6 +99,21 @@ enum ChatTurnCollapse {
         var finishedMessageIDs: Set<String> {
             earlier.finishedMessageIDs.union(newest.finishedMessageIDs)
         }
+
+        /// Moves the live turn's clock up to `workStartedAt`, the tab's
+        /// working clock, where the turn had paused before the work under
+        /// way: the transcript has yet to write what woke the agent, so the
+        /// turn's opening message is old. A turn that had not paused keeps
+        /// its start, since answering a permission prompt restarts the tab's
+        /// clock mid-turn.
+        mutating func anchorLiveClock(workStartedAt: Date?) {
+            guard newest.liveTurnHadPaused, let workStartedAt, let started = newest.liveStartedAt,
+                  workStartedAt > started else { return }
+            newest.liveStartedAt = workStartedAt
+            for (id, toggle) in newest.toggles where toggle.startedAt != nil {
+                newest.toggles[id]?.startedAt = workStartedAt
+            }
+        }
     }
 
     struct Turns: Equatable {
@@ -101,6 +124,9 @@ enum ChatTurnCollapse {
         var toggles: [String: Toggle] = [:]
         var finishedMessageIDs: Set<String> = []
         var liveStartedAt: Date?
+        /// The live turn's latest finished assistant message paused, or it
+        /// has none. See `Plan.anchorLiveClock(workStartedAt:)`.
+        var liveTurnHadPaused = false
     }
 
     struct Member: Equatable {
@@ -201,7 +227,11 @@ enum ChatTurnCollapse {
         replyIsFinal: Bool
     ) -> Turns {
         var turns = Turns()
-        if status.isActive || status.wantsAttention { turns.liveStartedAt = messages[opener].timestamp }
+        if status.isActive || status.wantsAttention {
+            turns.liveStartedAt = messages[opener].timestamp
+            let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
+            turns.liveTurnHadPaused = latest.map(pauses) ?? true
+        }
         guard opener + 1 < messages.count else { return turns }
         add(
             opener + 1..<messages.count, of: messages, isNewest: true,
@@ -231,7 +261,8 @@ enum ChatTurnCollapse {
             replyIsFinal: isFinished || replyIsFinal,
             keepsPendingCall: isNewest && !isFinished && status.wantsAttention
         )
-        let hidden = folded.hiddenBlocks
+        // A turn with no row has nothing to show hidden blocks again.
+        let hidden = folded.hidesWork ? folded.hiddenBlocks : [:]
         for message in work {
             var member = Member(turnKey: key)
             if !isExpanded, let blocks = hidden[message.id] {
@@ -284,9 +315,10 @@ enum ChatTurnCollapse {
     ///
     /// A message the user sent opens one, except an optimistic row at the end
     /// that the transcript already holds a reply newer than (`sentRowOpens`).
-    /// Any other user-role input opens one only after the agent paused: its
-    /// last message ended its turn, or an interruption cut it off. Input that
-    /// lands before the pause joins the turn under way.
+    /// Any other user-role input opens one only after the agent paused
+    /// (`pauses`), or an interruption cut it off. Input that lands before the
+    /// pause, which arrives after tool results rather than after text, joins
+    /// the turn under way.
     static func openerIndices(in messages: [ChatMessage]) -> [Int] {
         let sentRowOpens = sentRowOpens(in: messages)
         var openers: [Int] = []
@@ -301,7 +333,7 @@ enum ChatTurnCollapse {
             }
             switch message.role {
             case .assistant:
-                isPaused = message.endsTurn
+                isPaused = pauses(message)
             case .user where isPaused:
                 openers.append(index)
                 isPaused = false
@@ -310,6 +342,28 @@ enum ChatTurnCollapse {
             }
         }
         return openers
+    }
+
+    /// Whether the agent paused after `message`: it ended its turn, or it
+    /// ends in text with no call left to answer. The second covers a closing
+    /// row written with `stop_reason: null` and a Codex agent message with no
+    /// `phase`, since text ends a turn only when nothing follows it.
+    static func pauses(_ message: ChatMessage) -> Bool {
+        guard message.role == .assistant else { return false }
+        if message.endsTurn { return true }
+        guard message.stopReason != "tool_use" else { return false }
+        for block in message.blocks.reversed() {
+            switch block {
+            case .markdown, .image:
+                return !message.blocks.contains { block in
+                    if case .toolCall(let call) = block { return call.result == nil && call.resultImages.isEmpty }
+                    return false
+                }
+            default:
+                guard !ChatBlockSpacing.isRendered(block) else { return false }
+            }
+        }
+        return false
     }
 
     /// Whether a row the user sent opens a turn: every one, except an
@@ -396,15 +450,16 @@ enum ChatTurnCollapse {
     /// Kept: the final reply, every notice, every question or plan, which
     /// was the user's turn to answer, and every user-role line, which draws
     /// as a one-line marker. The reply is the closing run of text and images
-    /// of the message that ended the turn. Without one, a finished turn,
-    /// such as one interrupted, keeps the closing text of its last assistant
-    /// message, so a cut-off answer stays; a live turn keeps no text, since
-    /// any of it may yet be followed by a tool call. With `keepsPendingCall`,
-    /// the call the turn is parked on, the last block of its last message,
-    /// stays too.
+    /// of the message that ended the turn: the last to carry `end_turn`, or
+    /// in a finished turn the last that `pauses`. Without one, a finished
+    /// turn, such as one interrupted, keeps the closing text of its last
+    /// assistant message, so a cut-off answer stays; a live turn keeps no
+    /// text, since any of it may yet be followed by a tool call. With
+    /// `keepsPendingCall`, the call the turn is parked on, the last block of
+    /// its last message, stays too.
     static func fold(of work: ArraySlice<ChatMessage>, replyIsFinal: Bool, keepsPendingCall: Bool = false) -> Fold {
         let last = work.last { $0.role == .assistant }
-        let ending = work.last(where: \.endsTurn)
+        let ending = work.last { $0.endsTurn || (replyIsFinal && pauses($0)) }
         let replyID = ending?.id ?? (replyIsFinal ? last?.id : nil)
         var fold = Fold()
         let pendingMessageID = keepsPendingCall ? work.last.flatMap { $0.role == .assistant ? $0.id : nil } : nil

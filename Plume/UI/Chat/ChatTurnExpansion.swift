@@ -17,6 +17,34 @@ final class ChatTurnExpansion {
         overrides[key] = isExpanded
     }
 
+    /// Moves the override of a turn an optimistic row opened to the key of
+    /// the transcript copy replacing it, since a turn is keyed by the
+    /// message that opened it. Call it before planning the build the copy
+    /// arrives in, so the turn never folds shut in between.
+    ///
+    /// `departing` are the optimistic rows the last build showed, and
+    /// `shown` its pieces, so a row already on screen with the same text is
+    /// never taken for the copy. Returns each moved key's new key.
+    func handOver(departing rows: [ChatMessage], shown: [ChatPiece], to messages: [ChatMessage]) -> [String: String] {
+        let candidates = rows.filter { overrides[$0.id] != nil }
+        guard !candidates.isEmpty else { return [:] }
+        let present = Set(messages.lazy.filter { $0.role == .user }.map(\.id))
+        let departed = candidates.filter { !present.contains($0.id) }
+        guard !departed.isEmpty else { return [:] }
+        let shownIDs = Set(shown.map(\.messageID))
+        let order = Dictionary(shown.enumerated().map { ($1.messageID, $0) }) { first, _ in first }
+        let arrived = messages.filter {
+            $0.role == .user && !OptimisticRow.isOptimistic(messageID: $0.id) && !shownIDs.contains($0.id)
+        }
+        var moved: [String: String] = [:]
+        let ordered = departed.sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
+        for (old, new) in ChatListMotion.pairs(departed: ordered, arrived: arrived) {
+            overrides[new] = overrides.removeValue(forKey: old)
+            moved[old] = new
+        }
+        return moved
+    }
+
     private static var byTab: [UUID: ChatTurnExpansion] = [:]
 
     static func forTab(_ tabID: UUID) -> ChatTurnExpansion {

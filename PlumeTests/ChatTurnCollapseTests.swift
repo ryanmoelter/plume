@@ -229,18 +229,46 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.turnKey(containing: "a2", in: messages) == "note")
     }
 
-    /// Prose written between calls hides even where input followed it;
-    /// only the reply that ended the turn stays.
+    /// Prose written between calls hides; only the reply that ended the
+    /// turn stays.
     @Test func aCollapsedTurnShowsOnlyTheReplyThatEndedIt() {
         let messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
-            message("a1", .assistant, [.markdown("Still going.")], at: 1),
+            message("a1", .assistant, [.markdown("Looking."), toolCall("t0", result: "ok")], at: 1, stop: "tool_use"),
             injected("note", .taskNotification, at: 2),
             message("a2", .assistant, [.markdown("Checking again."), toolCall("t1", result: "ok")], at: 3, stop: "tool_use"),
             message("a3", .assistant, [.markdown("All done.")], at: 9, stop: endTurn),
             message("u2", .user, [.markdown("Thanks")], at: 20)
         ]
         #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "note/0", "a3/0/0", "u2/0/0"])
+    }
+
+    /// The closing row of "Done." lost its stop reason, as streamed rows
+    /// often do, but nothing was left to run, so the notification after it
+    /// opens a turn and the reply the reader saw stays.
+    @Test func inputAfterAReplyWithNoStopReasonOpensATurn() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok")], at: 1, stop: "tool_use"),
+            message("a2", .assistant, [.markdown("Done.")], at: 2),
+            injected("note", .taskNotification, at: 60),
+            message("a3", .assistant, [toolCall("t2", result: "ok"), .markdown("Checked.")], at: 61, stop: endTurn)
+        ]
+        #expect(ChatTurnCollapse.openerIndices(in: messages) == [0, 3])
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a2/0/0", "note/0", "note/turn", "a3/1/0"])
+    }
+
+    /// The agent wrote a reply, then went on after a notice and was cut off
+    /// mid-call: the finished turn keeps the reply rather than nothing.
+    @Test func aFinishedTurnKeepsItsLatestReplyWithoutAStopReason() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok"), .markdown("Here's the plan.")], at: 1),
+            message("n", .notice, [.notice(ChatNotice(kind: .error, title: "Overloaded", detail: nil))], at: 2),
+            message("a2", .assistant, [toolCall("t2")], at: 3),
+            injected("i", .interrupted, at: 4)
+        ]
+        #expect(pieces(messages, status: .interrupted).map(\.id) == ["u1/0/0", "u1/turn", "a1/1/0", "n/0", "i/0"])
     }
 
     /// No row ended the turn, so the text it was cut off writing stays.
@@ -524,6 +552,18 @@ struct ChatTurnCollapseTests {
         #expect(result.last?.id == ChatPieceSplitter.workingID)
     }
 
+    /// With no toggle row there is nothing to show a hidden reply again, so
+    /// a tool-less answer streams as it would without collapsing.
+    @Test func aTextOnlyLiveTurnHidesNothing() {
+        let messages = [
+            message("u1", .user, [.markdown("Hi")], at: 0),
+            message("a1", .assistant, [.markdown("Hel")], at: 1, isLive: true)
+        ]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        #expect(plan.member("a1")?.hiddenBlocks.isEmpty == true)
+        #expect(pieces(messages, status: .working).contains { $0.messageID == "a1" && $0.id != ChatPieceSplitter.workingID })
+    }
+
     /// The row keeps its id, so finishing wipes its label in place.
     @Test func finishingKeepsTheTurnCollapsed() {
         let live = pieces(Array(conversation.prefix(4)), status: .working)
@@ -591,6 +631,28 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.plan(for: conversation, status: .awaitingReply, policy: .init()).liveTurnStartedAt == nil)
     }
 
+    /// The tab started working before the transcript wrote what woke it, so
+    /// the newest turn is still the one that paused long ago.
+    @Test func aWakeUpBeforeItsRowCountsFromTheWork() {
+        var plan = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .working, policy: .init())
+        let workStart = start.addingTimeInterval(600)
+        plan.anchorLiveClock(workStartedAt: workStart)
+        #expect(plan.liveTurnStartedAt == workStart)
+        #expect(plan.toggle(before: "a1")?.startedAt == workStart)
+    }
+
+    /// Answering a permission prompt restarts the tab's working clock, but
+    /// the turn it was parked in carries on.
+    @Test func aRestartedWorkingClockMidTurnKeepsTheTurnsStart() {
+        var plan = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init())
+        plan.anchorLiveClock(workStartedAt: start.addingTimeInterval(30))
+        #expect(plan.liveTurnStartedAt == start)
+        #expect(plan.toggle(before: "a1")?.startedAt == start)
+        var sent = ChatTurnCollapse.plan(for: Array(liveTurn.prefix(1)), status: .working, policy: .init())
+        sent.anchorLiveClock(workStartedAt: start.addingTimeInterval(-1))
+        #expect(sent.liveTurnStartedAt == start)
+    }
+
     /// Parked on a permission prompt, the turn keeps the call it waits on.
     @Test func aTurnParkedOnAPermissionKeepsItsPendingCall() {
         let messages = [
@@ -632,15 +694,15 @@ struct ChatTurnCollapseTests {
         #expect(finished.first { $0.id == "a1/1/0" }?.messageCopySource == "Almost")
     }
 
-    /// Live text waits under the working indicator until it ends the turn,
-    /// and the first call brings the row, which takes over from it.
+    /// Live text streams above the working indicator while the turn has no
+    /// row, and the first call brings the row, which folds the text away.
     @Test func theFirstToolCallSwapsTheIndicatorForTheRow() {
         var messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
             message("a1", .assistant, [.markdown("Let me look")], at: 1)
         ]
         let before = pieces(messages, status: .working)
-        #expect(before.map(\.id) == ["u1/0/0", ChatPieceSplitter.workingID])
+        #expect(before.map(\.id) == ["u1/0/0", "a1/0/0", ChatPieceSplitter.workingID])
 
         messages[1].blocks.append(toolCall("t1"))
         let after = pieces(messages, status: .working)
@@ -756,8 +818,21 @@ struct ChatTurnCollapseTests {
         #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["m"]) { _ in 100 } == ["m": 100])
         let first = [textPiece("m/1", offset: 0, length: 40), textPiece("m/2", offset: 40, length: 10)]
         let uncovered = ChatReveal.rebasedPositions(previous: [textPiece("m/2", offset: 0, length: 10)], current: first, changed: ["m"]) { _ in 10 }
-        #expect(uncovered == ["m": 0])
+        #expect(uncovered == ["m": 50])
         #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: []) { _ in 100 }.isEmpty)
+    }
+
+    /// The reader already saw the text after the uncovered block, so the
+    /// block shows at once rather than replaying that text after it.
+    @Test func uncoveringABlockBeforeSeenTextKeepsThatTextShown() {
+        let before = [textPiece("m/0", offset: 0, length: 100), textPiece("m/3", offset: 100, length: 50)]
+        let after = [
+            textPiece("m/0", offset: 0, length: 100), textPiece("m/1", offset: 100, length: 40),
+            textPiece("m/3", offset: 140, length: 50), textPiece("m/4", offset: 190, length: 10)
+        ]
+        #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["m"]) { _ in 130 } == ["m": 170])
+        #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["m"]) { _ in 150 } == ["m": 190])
+        #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["m"]) { _ in 100 } == ["m": 100])
     }
 
     @Test func aRebasedRevealPicksUpFromItsNewPosition() {

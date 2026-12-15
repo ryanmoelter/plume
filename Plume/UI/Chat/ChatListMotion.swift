@@ -42,11 +42,33 @@ enum ChatListMotion {
         }.compactMap(rows)
         guard !departed.isEmpty else { return [:] }
         let previousMessageIDs = Set(previous.map(\.messageID))
-        var arrived = orderedMessageIDs(of: current) {
+        let arrived = orderedMessageIDs(of: current) {
             $0.role == .user && !OptimisticRow.isOptimistic(messageID: $0.messageID)
                 && !previousMessageIDs.contains($0.messageID)
-        }.compactMap(rows).filter(\.isSentByUser)
+        }.compactMap(rows)
 
+        var handoffs: [String: String] = [:]
+        let previousIDs = Set(previous.map(\.id))
+        for (old, new) in pairs(departed: departed, arrived: arrived) {
+            let oldPieces = previous.filter { $0.messageID == old }.map(\.id)
+            let newPieces = current.filter { $0.messageID == new }.map(\.id)
+            for (id, oldID) in zip(newPieces, oldPieces) {
+                handoffs[id] = oldID
+            }
+            let oldToggle = ChatTurnCollapse.toggleID(old)
+            let newToggle = ChatTurnCollapse.toggleID(new)
+            if previousIDs.contains(oldToggle), currentIDs.contains(newToggle) {
+                handoffs[newToggle] = oldToggle
+            }
+        }
+        return handoffs
+    }
+
+    /// Each departed optimistic row paired with the arrived row that is its
+    /// transcript copy: first the row its `sentID` names, then the earliest
+    /// carrying its text, and only ever a row the user sent.
+    static func pairs(departed: [ChatMessage], arrived: [ChatMessage]) -> [(old: String, new: String)] {
+        var arrived = arrived.filter(\.isSentByUser)
         var pairs: [(old: String, new: String)] = []
         var unnamed: [ChatMessage] = []
         for row in departed {
@@ -62,22 +84,7 @@ enum ChatListMotion {
             guard let index = arrived.firstIndex(where: { OptimisticRow.carries($0, text: text) }) else { continue }
             pairs.append((row.id, arrived.remove(at: index).id))
         }
-
-        var handoffs: [String: String] = [:]
-        let previousIDs = Set(previous.map(\.id))
-        for (old, new) in pairs {
-            let oldPieces = previous.filter { $0.messageID == old }.map(\.id)
-            let newPieces = current.filter { $0.messageID == new }.map(\.id)
-            for (id, oldID) in zip(newPieces, oldPieces) {
-                handoffs[id] = oldID
-            }
-            let oldToggle = ChatTurnCollapse.toggleID(old)
-            let newToggle = ChatTurnCollapse.toggleID(new)
-            if previousIDs.contains(oldToggle), currentIDs.contains(newToggle) {
-                handoffs[newToggle] = oldToggle
-            }
-        }
-        return handoffs
+        return pairs
     }
 
     /// `new`, plus the pairs of `carried` whose new piece is still in

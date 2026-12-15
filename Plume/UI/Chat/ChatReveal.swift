@@ -910,6 +910,9 @@ enum ChatReveal {
     /// position runs through the new pieces in order for as long as each was
     /// already fully revealed, and stops inside the first one the old reveal
     /// was partway through, or at the start of the first one it never drew.
+    /// A piece the fold uncovered counts as revealed when the reader already
+    /// saw text after it, so that text never replays; otherwise the position
+    /// stops at its start, and it reveals.
     static func rebasedPositions(
         previous: [ChatPiece],
         current: [ChatPiece],
@@ -921,21 +924,29 @@ enum ChatReveal {
         for piece in previous where changed.contains(piece.messageID) { old[piece.id] = piece }
         var result: [String: Double] = [:]
         var stopped: Set<String> = []
+        // Where each message's run of uncovered pieces since the last old
+        // piece starts.
+        var uncoveredFrom: [String: Double] = [:]
         for piece in current where changed.contains(piece.messageID) && piece.role == .assistant
             && !piece.content.isActivityIndicator {
             let id = piece.messageID
             guard !stopped.contains(id), let reached = position(id) else { continue }
             guard let before = old[piece.id] else {
-                result[id] = Double(piece.revealOffset)
-                stopped.insert(id)
+                if uncoveredFrom[id] == nil { uncoveredFrom[id] = Double(piece.revealOffset) }
                 continue
             }
             let start = Double(before.revealOffset)
             let length = Double(before.revealLength)
             let revealed = min(max(reached - start, 0), length)
-            result[id] = Double(piece.revealOffset) + revealed
+            if revealed > 0 || length == 0 && reached >= start {
+                result[id] = Double(piece.revealOffset) + revealed
+                uncoveredFrom[id] = nil
+            } else {
+                result[id] = uncoveredFrom[id] ?? Double(piece.revealOffset)
+            }
             if reached < start || revealed < length { stopped.insert(id) }
         }
+        for (id, from) in uncoveredFrom where !stopped.contains(id) { result[id] = from }
         return result
     }
 
