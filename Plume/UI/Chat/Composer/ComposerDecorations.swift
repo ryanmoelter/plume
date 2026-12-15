@@ -227,7 +227,7 @@ enum ComposerDecorations {
 
         var decorations = Decorations()
         decorations.chips = chipRects(structure.inlineCode.filter(isShown), context)
-        let references = references ?? (textView as? ComposerNSTextView)?.referenceChips ?? []
+        let references = references ?? (textView as? MarkdownTextView)?.referenceChips ?? []
         decorations.referenceChips = referenceChipRects(references.filter { isShown($0.range) }, context)
         decorations.codeBoxes = structure.codeRuns.filter { $0.overlaps(shown) }.compactMap { run in
             codeBoxRect(lines[run.lowerBound], lines[run.upperBound], context)

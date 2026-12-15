@@ -95,7 +95,7 @@ final class InProcessControlBackend: ControlBackend {
         }
     }
 
-    private func checkboxes(in composer: ComposerNSTextView) throws -> [CheckboxDescription] {
+    private func checkboxes(in composer: MarkdownTextView) throws -> [CheckboxDescription] {
         let window = try window(for: nil)
         let height = contentHeight(of: window)
         let text = composer.string as NSString
@@ -106,7 +106,7 @@ final class InProcessControlBackend: ControlBackend {
         }
     }
 
-    private func referenceChips(in composer: ComposerNSTextView) throws -> [ReferenceChipDescription] {
+    private func referenceChips(in composer: MarkdownTextView) throws -> [ReferenceChipDescription] {
         let height = contentHeight(of: try window(for: nil))
         let columnMaxX = composer.convert(NSPoint(x: ComposerDecorations.columnEnd(of: composer), y: 0), to: nil).x
         return composer.visibleReferenceChips.map { chip in
