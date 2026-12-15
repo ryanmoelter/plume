@@ -6,9 +6,9 @@ enum FadeWipeWidth {
     /// ends. Whatever follows waits where the wider text ends.
     case widest
     /// Moves from the old text's width to the new one's with the wipe,
-    /// which clips the old text's tail, so whatever follows rides along.
-    /// The old text clears as the new one arrives, and both finish
-    /// together.
+    /// staying just past whatever text shows, so whatever follows rides
+    /// along. The old text clears right behind the new one's edge, and
+    /// both finish together.
     case follows
 }
 
@@ -253,11 +253,14 @@ private struct FadeWipe<Outgoing: View, Incoming: View>: View, Animatable {
 
 /// Where a wipe's soft edges sit, in points from the leading edge: the old
 /// text shows right of `lead` and left of `end`, the new one left of `trail`.
-struct FadeWipeEdges: Equatable {
+nonisolated struct FadeWipeEdges: Equatable {
     var lead: CGFloat
     var trail: CGFloat
     /// Nil when the old text keeps its whole width.
     var end: CGFloat?
+    /// In `.follows`, how wide the wipe is, so whatever follows it sits
+    /// right after the text on screen. Nil in `.widest`.
+    var width: CGFloat?
 
     /// Sized for the sidebar's title and caption lines: the gap reads as a
     /// clean break, and the edges stay soft without smearing a short word.
@@ -272,27 +275,35 @@ struct FadeWipeEdges: Equatable {
             lead = -softness + progress * travel
             trail = lead - gap
             end = nil
+            width = nil
         case .follows:
             // The new text is whole, and the old one gone, at the same moment.
             trail = -softness - gap + progress * (incomingWidth + 2 * softness + gap)
-            lead = max(-softness + progress * (outgoingWidth + 2 * softness), trail + gap)
-            end = outgoingWidth + progress * (incomingWidth - outgoingWidth) + softness * (1 - progress)
+            lead = trail + gap
+            // The width reaches the new text's once `trail` does, so it is
+            // never wider than what shows: a longer new text pushes it out
+            // as it reveals, and a shorter one's width closes in on the
+            // old text's tail, which it clips.
+            let arrival = (incomingWidth + softness + gap) / (incomingWidth + 2 * softness + gap)
+            let closed = min(progress / arrival, 1)
+            let revealed = min(max(trail, 0), incomingWidth)
+            let width = max(revealed, outgoingWidth + min(incomingWidth - outgoingWidth, 0) * closed)
+            self.width = width
+            end = width + softness * (1 - closed)
         }
     }
 }
 
-/// Lays both texts out at their own widths, leading-aligned, and reports a
-/// width that moves from the first's to the second's with `progress`.
+/// Lays both texts out at their own widths, leading-aligned, and reports
+/// `FadeWipeEdges.width` for `progress`.
 private struct FadeWipeLayout: Layout {
     var progress: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(proposal) }
         guard let first = sizes.first, let last = sizes.last else { return .zero }
-        return CGSize(
-            width: first.width + (last.width - first.width) * progress,
-            height: sizes.map(\.height).max() ?? 0
-        )
+        let edges = FadeWipeEdges(progress: progress, mode: .follows, outgoingWidth: first.width, incomingWidth: last.width)
+        return CGSize(width: edges.width ?? last.width, height: sizes.map(\.height).max() ?? 0)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

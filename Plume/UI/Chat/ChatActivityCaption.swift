@@ -43,6 +43,10 @@ struct ChatActivityCaption: View, ThemedView {
     @State private var shownGlyph: Glyph
     @State private var clockPresence: Double
     @State private var shownClockStart: Date?
+    /// The clock's width, eased when the figure changes length.
+    @State private var clockWidth: CGFloat = 0
+
+    private static var clockResize: Animation { .easeOut(duration: 0.25) }
 
     init(
         glyph: Glyph,
@@ -81,10 +85,18 @@ struct ChatActivityCaption: View, ThemedView {
                     FadeWipeText(Line(text: text(at: context.date), trailing: trailing), key: wipeKey, width: .follows) { line in
                         Self.line(line)
                     }
-                    CaptionPresenceSlot(presence: clockPresence) {
+                    CaptionPresenceSlot(presence: clockPresence, width: clockWidth) {
                         if let start = clockStart ?? shownClockStart {
                             Text(ElapsedTime.formatted(context.date.timeIntervalSince(start)))
                                 .padding(.leading, 4)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                                    // A figure gaining a digit slides what follows over rather than pushing it.
+                                    if clockWidth > 0, clockPresence > 0 {
+                                        withAnimation(Self.clockResize) { clockWidth = width }
+                                    } else {
+                                        clockWidth = width
+                                    }
+                                }
                         }
                     }
                     .opacity(clockPresence)
@@ -155,19 +167,20 @@ struct ChatActivityCaption: View, ThemedView {
 }
 
 /// Lays its content out at its own width and reports `presence` of that
-/// width. Animating `presence` re-lays the line every frame, so what
-/// follows the slot moves with it.
+/// width, or of `width` when it is positive. Animating either re-lays the
+/// line every frame, so what follows the slot moves with it.
 private struct CaptionPresenceSlot: Layout {
     var presence: Double
+    var width: CGFloat = 0
 
-    var animatableData: Double {
-        get { presence }
-        set { presence = newValue }
+    var animatableData: AnimatablePair<Double, CGFloat> {
+        get { AnimatablePair(presence, width) }
+        set { (presence, width) = (newValue.first, newValue.second) }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let size = subviews.first?.sizeThatFits(.unspecified) else { return .zero }
-        return CGSize(width: size.width * presence, height: size.height)
+        return CGSize(width: (width > 0 ? width : size.width) * presence, height: size.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

@@ -3,9 +3,9 @@ import AppKit
 import SwiftUI
 
 /// `PLUME_CAPTION_HARNESS=1` opens a small window with a real collapsed
-/// `ChatTurnToggleRow` that loops a scripted live turn: four Bash labels
-/// sharing a prefix, the finish, then a one-line summary. It lets the
-/// control server record the row's wipes (`recordStart` with
+/// `ChatTurnToggleRow` that loops a scripted live turn: the working verb,
+/// four Bash labels sharing a prefix, the finish, then a one-line summary.
+/// It lets the control server record the row's wipes (`recordStart` with
 /// `target={"id":"caption-harness"}`) without a live agent.
 @MainActor
 enum CaptionWipeHarness {
@@ -50,8 +50,10 @@ private struct CaptionWipeHarnessView: View {
         var cycle = 0
         while !Task.isCancelled {
             // Off the whole second, so clock ticks land mid-wipe.
-            let started = Date().addingTimeInterval(-5.4)
+            let started = Date().addingTimeInterval(-3.4)
             toggle = ChatTurnCollapse.Toggle(turnKey: "harness-\(cycle)", isExpanded: false, startedAt: started)
+            toggle.activity = .working
+            try? await Task.sleep(for: .seconds(2))
             for label in Self.labels {
                 toggle.activity = .describedTool(name: "Bash", description: label)
                 try? await Task.sleep(for: .seconds(2.6))

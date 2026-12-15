@@ -101,7 +101,8 @@ struct FadeWipeEdgesTests {
 
         let end = FadeWipeEdges(progress: 1, mode: .follows, outgoingWidth: old, incomingWidth: new)
         #expect(end.trail - softness >= new)
-        #expect(end.lead >= old)
+        #expect(end.lead >= min(old, try #require(end.end)))
+        #expect(end.width == new)
     }
 
     @Test(arguments: [(240.0, 90.0), (90.0, 240.0)])
@@ -118,6 +119,21 @@ struct FadeWipeEdgesTests {
         let midway = FadeWipeEdges(progress: 0.8, mode: .follows, outgoingWidth: 240, incomingWidth: 90)
         #expect(midway.trail - softness < 90)
         #expect(midway.lead < 240)
+    }
+
+    /// Whatever follows the wipe sits right after the text on screen: never
+    /// past both texts' visible ends, and never over the new one.
+    @Test(arguments: [(240.0, 90.0), (90.0, 240.0), (200.0, 210.0)])
+    func theWidthHugsTheTextOnScreen(old: CGFloat, new: CGFloat) throws {
+        var previous = old
+        for step in 0...40 {
+            let edges = FadeWipeEdges(progress: CGFloat(step) / 40, mode: .follows, outgoingWidth: old, incomingWidth: new)
+            let width = try #require(edges.width)
+            #expect(width >= min(max(edges.trail, 0), new))
+            #expect(width <= max(old, min(max(edges.trail, 0), new)))
+            #expect(new > old ? width >= previous : width <= previous)
+            previous = width
+        }
     }
 
     @Test func theWidestWidthKeepsTheOldTextWhole() {
