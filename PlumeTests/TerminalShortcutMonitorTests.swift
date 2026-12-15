@@ -42,7 +42,7 @@ struct TerminalShortcutMonitorTests {
     /// ⌘H and ⌘Q are absent here on purpose — AppKit's own Hide and Quit
     /// items claim those, covered by `systemMenuShortcutsAreClaimedEvenWithAnEmptyShortcutList` below.
     @Test func commandChordsPlumeDoesNotBindPassThrough() {
-        for character in "bcdefgijklmpruvxyz" {
+        for character in "bcdefgijklmopruvxyz" {
             #expect(
                 !TerminalShortcutMonitor.isClaimed(shortcuts: defaults, characters: String(character), flags: [.command]),
                 "⌘\(character) is unbound and should pass through"

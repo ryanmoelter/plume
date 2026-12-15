@@ -129,12 +129,11 @@ enum PlumeShortcuts {
 
     static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
-    static let openMarkdownFile = MenuShortcut("o")
     static let save = MenuShortcut("s")
 
     private static let fixed: [MenuShortcut] = [
         showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
-        openMarkdownFile, save,
+        save,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -190,7 +189,6 @@ struct PlumeCommands: Commands {
             Divider()
 
             Button("Open Markdown File…") { task?.openMarkdownFile?() }
-                .keyboardShortcut(PlumeShortcuts.openMarkdownFile)
                 .plumeID(AccessibilityID.openMarkdownCommand)
                 .disabled(task?.openMarkdownFile == nil)
         }
