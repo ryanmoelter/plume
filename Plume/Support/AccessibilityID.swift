@@ -278,6 +278,7 @@ enum AccessibilityID {
     static let markdownReloadButton = "markdown-reload-button"
     static let markdownKeepMineButton = "markdown-keep-mine-button"
     static let markdownRevealButton = "markdown-reveal-button"
+    static let markdownShowHereButton = "markdown-show-here-button"
     static let markdownSaveMenuItem = "markdown-save-menu-item"
     static let markdownRevealMenuItem = "markdown-reveal-menu-item"
     /// The dot on a markdown tab's chip while it has unsaved changes.

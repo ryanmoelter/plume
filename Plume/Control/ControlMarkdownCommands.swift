@@ -35,6 +35,9 @@ nonisolated struct MarkdownStateResult: Encodable, Equatable {
     /// In UTF-16 code units, as `selection` counts.
     let length: Int
     let selection: Selection
+    /// Set by `markdown.save` only: whether the save replaced a change made
+    /// outside Plume, which File ▸ Save would have asked about first.
+    var overwroteOutsideChange: Bool?
 }
 
 /// `markdown.open`, `markdown.state` and `markdown.save`. The File menu's
@@ -44,6 +47,7 @@ enum ControlMarkdownCommands {
     static func open(_ params: MarkdownOpenParams) async throws -> MarkdownStateResult {
         let path = (params.path as NSString).expandingTildeInPath
         guard path.hasPrefix("/") else { throw ControlError.badParams("path must be absolute") }
+        guard MarkdownFileKind.isMarkdown(path: path) else { throw ControlError.badParams("not a markdown file: \(path)") }
         guard MarkdownFileKind.isRegularFile(path: path) else { throw ControlError.notFound("file \(path)") }
         guard let window = CLICommandHandler.shared.frontmostWindow else { throw ControlError.noWindow }
         let task: WorkTask
@@ -72,12 +76,15 @@ enum ControlMarkdownCommands {
         guard let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id) else {
             throw ControlError.notFound("an open document for tab \(tab.id)")
         }
+        let overwrites = document.saveReplacesOutsideChange
         do {
             try await document.save()
         } catch {
             throw ControlError.io(error.localizedDescription)
         }
-        return state(of: tab, document: document)
+        var result = state(of: tab, document: document)
+        result.overwroteOutsideChange = overwrites
+        return result
     }
 
     private static func markdownTab(_ params: MarkdownTabParams) throws -> TaskTab {

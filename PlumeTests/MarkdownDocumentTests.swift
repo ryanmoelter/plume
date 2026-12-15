@@ -141,6 +141,58 @@ struct MarkdownDocumentTests {
         #expect(document.text == "hello big world\n")
     }
 
+    @Test func aFileReturningToTheKnownTextClearsTheBanner() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        type("big ", at: 6, in: document)
+
+        var checks = document.diskCheckCount
+        try Data("someone else\n".utf8).write(to: url, options: .atomic)
+        await document.diskCheck(after: checks)
+        #expect(document.diskState == .changedOnDisk)
+        #expect(document.saveReplacesOutsideChange)
+
+        checks = document.diskCheckCount
+        try Data("hello world\n".utf8).write(to: url, options: .atomic)
+        await document.diskCheck(after: checks)
+        #expect(document.diskState == .inSync)
+        #expect(!document.saveReplacesOutsideChange)
+        #expect(document.isDirty)
+    }
+
+    @Test func keepMineLetsASaveReplaceTheOutsideChangeWithoutAsking() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        type("big ", at: 6, in: document)
+
+        let checks = document.diskCheckCount
+        try Data("someone else\n".utf8).write(to: url, options: .atomic)
+        await document.diskCheck(after: checks)
+        #expect(document.saveReplacesOutsideChange)
+
+        document.keepMine()
+        #expect(!document.saveReplacesOutsideChange)
+    }
+
+    @Test func savingNowDuringAnAsyncSaveLeavesTheNewerTextOnDisk() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+
+        type("big ", at: 6, in: document)
+        let older = Task { try await document.save() }
+        await Task.yield()
+        type("very ", at: 6, in: document)
+        try document.saveNow()
+        try await older.value
+
+        #expect(try String(contentsOf: url, encoding: .utf8) == "hello very big world\n")
+        #expect(!document.isDirty)
+        #expect(document.diskState == .inSync)
+    }
+
     @Test func deletingTheFileIsReportedAndSavingRecreatesIt() async throws {
         let url = try file("hello world\n")
         let (document, window) = await open(url)

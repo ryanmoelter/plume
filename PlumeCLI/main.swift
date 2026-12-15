@@ -120,7 +120,7 @@ enum NewTab {
 }
 
 enum OpenMarkdown {
-    /// Names the task the way `tab new` does. Prints the tab's ID.
+    /// Prints the tab's ID.
     static func run(path: String, taskID: String?, select: Bool) -> Int32 {
         let absolute = CLIPath.absolute(path)
         guard MarkdownFileKind.isMarkdown(path: absolute) else {

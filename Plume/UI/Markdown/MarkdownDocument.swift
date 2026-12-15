@@ -78,6 +78,9 @@ final class MarkdownDocument {
 
     /// Created once and handed back on every remount.
     @ObservationIgnored let editor: MarkdownEditorView
+    /// The mounted editor slot holding `editor`. A tab shown in two windows
+    /// has two slots, and the editor can be in only one of them.
+    var editorOwner: UUID?
 
     /// What the file held when last read or written, so a watcher event for
     /// our own save changes nothing.
@@ -88,6 +91,12 @@ final class MarkdownDocument {
     /// Counts finished writes, so a disk check can tell a save finished
     /// while it read.
     @ObservationIgnored private var writeCount = 0
+    /// Numbers every save in the order it was asked for.
+    @ObservationIgnored private var requestedGeneration = 0
+    /// The newest save `didWrite` has recorded, so an older one finishing
+    /// later can't roll back what is recorded.
+    @ObservationIgnored private var recordedGeneration = 0
+    @ObservationIgnored private let writeGate = MarkdownWriteGate()
     /// The latest save's write. Each write waits for the one before, so an
     /// older text never lands after a newer one.
     @ObservationIgnored private var lastWrite: Task<Void, Never>?
@@ -125,6 +134,12 @@ final class MarkdownDocument {
     /// opened and is still empty loses nothing.
     var needsSave: Bool {
         isDirty || (diskState == .deletedOnDisk && (editor.textView.textStorage?.length ?? 0) > 0)
+    }
+
+    /// Whether saving now would replace a change made outside Plume. A
+    /// user's save asks first; Keep Mine clears it.
+    var saveReplacesOutsideChange: Bool {
+        diskState == .changedOnDisk
     }
 
     /// Atomic writes replace the file, so a symlink is written through to
@@ -191,36 +206,45 @@ final class MarkdownDocument {
         guard loadState == .loaded else { throw SaveError(message: "\(fileName) isn't open.") }
         let text = text
         let edits = editCount
+        requestedGeneration += 1
+        let generation = requestedGeneration
         savingTexts.append(text)
         defer { savingTexts.remove(at: savingTexts.firstIndex(of: text)!) }
         let previous = lastWrite
-        let write = Task { [writeURL] in
+        let write = Task { [writeURL, writeGate] in
             await previous?.value
-            try await Self.write(text, to: writeURL)
+            return try await Self.write(text, to: writeURL, generation: generation, through: writeGate)
         }
         lastWrite = Task { _ = try? await write.value }
+        let wrote: Bool
         do {
-            try await write.value
+            wrote = try await write.value
         } catch {
             throw SaveError(message: "Couldn't save \(fileName): \(error.localizedDescription)")
         }
-        didWrite(text, edits: edits)
+        if wrote { didWrite(text, edits: edits, generation: generation) }
     }
 
     /// Writes on the main thread, for quitting, which can't wait on a task.
+    /// A save still in flight finishes first or skips itself, so its older
+    /// text never lands after this.
     func saveNow() throws {
         guard loadState == .loaded else { throw SaveError(message: "\(fileName) isn't open.") }
         let text = text
+        requestedGeneration += 1
+        let generation = requestedGeneration
         do {
-            try Self.writeFile(text, to: writeURL)
+            _ = try writeGate.write(text, to: writeURL, generation: generation)
         } catch {
             throw SaveError(message: "Couldn't save \(fileName): \(error.localizedDescription)")
         }
-        didWrite(text, edits: editCount)
+        didWrite(text, edits: editCount, generation: generation)
     }
 
-    private func didWrite(_ text: String, edits: Int) {
+    private func didWrite(_ text: String, edits: Int, generation: Int) {
         writeCount += 1
+        guard generation > recordedGeneration else { return }
+        recordedGeneration = generation
         lastDiskText = text
         changedDiskText = nil
         setDiskState(.inSync)
@@ -299,7 +323,8 @@ final class MarkdownDocument {
         }
         switch change {
         case .known:
-            if diskState == .deletedOnDisk || diskState == .unreadableOnDisk { setDiskState(.inSync) }
+            changedDiskText = nil
+            setDiskState(.inSync)
         case .changed(let text):
             if isDirty {
                 changedDiskText = text
@@ -367,8 +392,10 @@ final class MarkdownDocument {
     }
 
     @concurrent
-    nonisolated static func write(_ text: String, to url: URL) async throws {
-        try writeFile(text, to: url)
+    nonisolated static func write(
+        _ text: String, to url: URL, generation: Int, through gate: MarkdownWriteGate
+    ) async throws -> Bool {
+        try gate.write(text, to: url, generation: generation)
     }
 
     /// Replaces an existing file through `replaceItemAt`, which keeps its
@@ -383,5 +410,23 @@ final class MarkdownDocument {
         let replacement = scratch.appending(path: url.lastPathComponent)
         try data.write(to: replacement)
         _ = try files.replaceItemAt(url, withItemAt: replacement)
+    }
+}
+
+/// One document's writes, one at a time on any thread. A write older than
+/// one already on disk is dropped, so a quit's main-thread save can't be
+/// overtaken by an async save that started before it.
+nonisolated final class MarkdownWriteGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var writtenGeneration = 0
+
+    /// False when a newer generation is already on disk, so nothing was written.
+    func write(_ text: String, to url: URL, generation: Int) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard generation > writtenGeneration else { return false }
+        try MarkdownDocument.writeFile(text, to: url)
+        writtenGeneration = generation
+        return true
     }
 }

@@ -58,6 +58,20 @@ struct MarkdownTabTests {
         #expect(task.selectedTabID == tab.id)
     }
 
+    @Test(arguments: [false, true])
+    func aNewMarkdownTabLandsPastTheSelectedTabsChildSessions(selectingTheChild: Bool) {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let parent = task.orderedTabs[0]
+        let child = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
+        child.parentTabID = parent.id
+        let terminal = TaskStore.addTab(to: task, kind: .terminal, selecting: false, in: context)
+        TaskStore.selectTab(selectingTheChild ? child : parent, in: task)
+
+        let tab = TaskStore.openMarkdownTab(path: "/tmp/a.md", in: task, context: context)
+
+        #expect(task.orderedTabs.map(\.id) == [parent.id, child.id, tab.id, terminal.id])
+    }
+
     // MARK: plume open
 
     private func makeHandler(task: WorkTask, revealed: @escaping () -> Void = {}) -> CLICommandHandler {
@@ -186,5 +200,10 @@ struct MarkdownTabTests {
         let removal = MarkdownUnsavedChanges.removalAlertText(fileNames: ["a.md", "b.md"], verb: "Archive")
         #expect(removal.title == "Archive this task with unsaved changes in 2 files?")
         #expect(removal.message.contains("• a.md\n• b.md"))
+
+        let overwrite = MarkdownUnsavedChanges.overwriteAlertText(fileName: "README.md")
+        #expect(overwrite.title == "README.md changed on disk.")
+        #expect(overwrite.message == "Saving will replace the changes made outside Plume.")
+        #expect(overwrite.saveTitle == "Save Anyway")
     }
 }

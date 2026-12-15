@@ -585,7 +585,7 @@ final class CLICommandHandler {
         }
         let existed = TaskStore.markdownTab(path: params.path, in: task) != nil
         let tab = TaskStore.openMarkdownTab(path: params.path, in: task, selecting: params.select, context: context)
-        if params.select { frontmostFirst.first?.reveal(task.id) }
+        if params.select { frontmostFirst.first { $0.context === context }?.reveal(task.id) }
         var response = CLIResponse.success
         response.tabID = tab.id
         response.taskID = task.id

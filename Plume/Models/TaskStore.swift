@@ -509,8 +509,9 @@ enum TaskStore {
         return tab
     }
 
-    /// The task's markdown tab for `path`, or a new one right after the
-    /// selected tab, in its pane. Selects it unless `selecting` is false.
+    /// The task's markdown tab for `path`, or a new one in the selected
+    /// tab's pane, just past the child-session group the selected tab is in.
+    /// Selects it unless `selecting` is false.
     @discardableResult
     static func openMarkdownTab(path: String, in task: WorkTask, selecting: Bool = true, context: ModelContext) -> TaskTab {
         let path = (path as NSString).standardizingPath
@@ -523,7 +524,9 @@ enum TaskStore {
         tab.markdownPath = path
         if let previous {
             var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
-            let index = pane.firstIndex { $0.id == previous.id }.map { $0 + 1 } ?? pane.count
+            let grouping = TabStripGrouping(pane.map { TabStripGrouping.Entry(id: $0.id, parentID: $0.parentTabID) })
+            let index = pane.firstIndex { $0.id == previous.id }
+                .map { grouping.landingGap(forChildOf: nil, near: $0 + 1) } ?? pane.count
             pane.insert(tab, at: index)
             reindex(pane)
         }

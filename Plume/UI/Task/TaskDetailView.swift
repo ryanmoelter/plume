@@ -41,7 +41,7 @@ struct TaskDetailView: View {
 
     private func registerPullRequestOpening() {
         if task.isSurface {
-            MarkdownTabOpening.shared.unregister(owner: openingOwner)
+            MarkdownTabOpening.shared.suspend(owner: openingOwner)
         } else {
             MarkdownTabOpening.shared.register(owner: openingOwner) { [task, context] path in
                 TaskStore.openMarkdownTab(path: path, in: task, context: context)

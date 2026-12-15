@@ -60,19 +60,7 @@ private struct MarkdownDocumentView: View {
                         }
                 }
             case .loaded:
-                MarkdownEditorHost(
-                    document: document,
-                    fontSize: CGFloat(AppSettings.shared.chatFontSize),
-                    accentTint: AppSettings.shared.accentTint
-                )
-                .plumeID(
-                    AccessibilityID.markdownEditor,
-                    label: document.fileName,
-                    value: document.isDirty ? "dirty" : nil
-                )
-                .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
-                    document.editor.focus()
-                }
+                MarkdownEditorSlot(document: document, isVisible: isVisible, isFocused: isFocused)
             }
         }
         .animation(.snappy(duration: 0.2), value: document.diskState)
@@ -124,6 +112,58 @@ private struct MarkdownDiskBanner: View {
         case .unreadableOnDisk: "exclamationmark.triangle"
         case .changedOnDisk, .inSync: "arrow.triangle.2.circlepath"
         }
+    }
+}
+
+/// Where the document's editor mounts. It holds the editor only while no
+/// other window's slot does; otherwise it offers to move it here.
+private struct MarkdownEditorSlot: View {
+    let document: MarkdownDocument
+    let isVisible: Bool
+    let isFocused: Bool
+
+    @State private var id = UUID()
+
+    var body: some View {
+        // A container, not a `Group`, so appearing and disappearing follow
+        // the slot rather than each branch.
+        ZStack {
+            if document.editorOwner == id {
+                MarkdownEditorHost(
+                    document: document,
+                    fontSize: CGFloat(AppSettings.shared.chatFontSize),
+                    accentTint: AppSettings.shared.accentTint
+                )
+                .plumeID(
+                    AccessibilityID.markdownEditor,
+                    label: document.fileName,
+                    value: document.isDirty ? "dirty" : nil
+                )
+                .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
+                    document.editor.focus()
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("Open in another window", systemImage: "macwindow.on.rectangle")
+                } actions: {
+                    Button("Show Here", action: showHere)
+                        .plumeID(AccessibilityID.markdownShowHereButton, invoke: showHere)
+                }
+            }
+        }
+        .onAppear(perform: claimIfFree)
+        .onChange(of: document.editorOwner) { claimIfFree() }
+        .onDisappear {
+            if document.editorOwner == id { document.editorOwner = nil }
+        }
+    }
+
+    private func claimIfFree() {
+        if document.editorOwner == nil { document.editorOwner = id }
+    }
+
+    private func showHere() {
+        document.editorOwner = id
     }
 }
 
