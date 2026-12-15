@@ -144,11 +144,10 @@ struct ComposerReferenceChipTests {
         #expect(view.textStorage?.attribute(.foregroundColor, at: 5, effectiveRange: nil) as? NSColor != .clear)
     }
 
-    @Test func aLongTitleIsCutLikeTheChats() {
+    @Test func aLongTitleIsKeptWhole() {
         let long = ResolvedMention(target: "x", title: String(repeating: "word ", count: 20), state: .linear(.started, progress: .half, colorHex: "#000000"))
         let title = found("@PLUME-1", [issue: long]).first?.title
-        #expect(title == ReferenceChipText.truncatedTitle(String(repeating: "word ", count: 20)))
-        #expect(title?.hasSuffix("…") == true)
+        #expect(title == ReferenceChipText.collapsedTitle(String(repeating: "word ", count: 20)))
     }
 
     @Test func iconsThatNameAKindTakeTheTextColor() {

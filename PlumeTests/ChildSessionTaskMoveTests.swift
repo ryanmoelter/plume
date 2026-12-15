@@ -218,6 +218,15 @@ struct ChildSessionTaskMoveTests {
         #expect(header.controlValue(isFocused: true, isHovered: false) == "\(header.statusText); detached child; focused")
     }
 
+    @Test func aTaskRowIgnoresItsChildrensUnreadMarks() throws {
+        let family = try makeFamily()
+        let ids = TaskStore.unreadSourceTabIDs(of: family.task)
+        #expect(ids.contains(family.parent.id))
+        #expect(ids.contains(family.other.id))
+        #expect(!ids.contains(family.child.id))
+        #expect(!ids.contains(family.grandchild.id))
+    }
+
     // MARK: - Move Next to Parent
 
     @Test func moveNextToParentIsOfferedOnlyToADetachedChildWithAnOpenParent() throws {

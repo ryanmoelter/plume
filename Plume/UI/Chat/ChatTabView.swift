@@ -104,14 +104,15 @@ struct ChatTabView: View, ThemedView {
         transcript?.messages ?? []
     }
 
-    /// What the chat renders: the transcript, plus the first message while it
-    /// is still in flight. `OptimisticChatReconciler` decides which — the
+    /// What the chat renders: the transcript, plus every sent message it
+    /// does not carry yet. `OptimisticChatReconciler` decides which — a
     /// pending copy disappears the moment the transcript carries the line, so
     /// the two are never both on screen.
     private var conversationMessages: [ChatMessage] {
         OptimisticChatReconciler.messages(
             transcript: inheritedForkMessages + transcriptMessages,
-            pending: pendingFirstMessage
+            pending: pendingFirstMessage,
+            sent: headlessSession?.sentMessages ?? []
         )
     }
 
@@ -367,6 +368,17 @@ struct ChatTabView: View, ThemedView {
             ? InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
             : []
         let workflowTaskIDs = Set(workflowRuns.compactMap(\.taskID))
+        var stack = InfoPaneFacts.stack(
+            snapshot: StackStore.shared.snapshot(for: gitDirectory),
+            pullRequests: settings.showsPullRequestStatus ? StackStore.shared.pullRequests(for: gitDirectory) : nil,
+            currentPullRequest: pullRequest.flatMap { if case .pullRequest(let pull) = $0.state { pull } else { nil } },
+            currentPullRequestSource: PullRequestStore.shared.pullRequestSource(for: gitDirectory),
+            repository: StackStore.shared.lookupIdentity(for: gitDirectory),
+            commonDirectory: StackStore.shared.commonDirectory(for: gitDirectory),
+            pullRequestsFailed: settings.showsPullRequestStatus && StackStore.shared.pullRequestLookupFailed(for: gitDirectory),
+            forge: StackStore.shared.forge(for: gitDirectory)
+        )
+        stack?.ignoredChecks = PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
         return InfoPaneFacts(
             tabID: tab.id,
             parentSession: relations.parent.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
@@ -391,11 +403,12 @@ struct ChatTabView: View, ThemedView {
                 ? InfoPaneFacts.linkedPullRequests(
                     pinned: TaskStore.pinnedPullRequests(of: task),
                     mentioned: LinkedPullRequestStore.shared.references(for: task),
-                    branchPullRequestURL: pullRequest?.url,
+                    branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
                     detail: { LinkedPullRequestStore.shared.detail(for: $0) }
                 )
                 : [],
             canPinPullRequests: settings.showsPullRequestStatus,
+            stack: stack,
             linear: InfoPaneFacts.linear(
                 isEnabled: settings.showsLinearIssues,
                 isConfigured: LinearStore.shared.isConfigured,
@@ -543,7 +556,8 @@ struct ChatTabView: View, ThemedView {
                     messages: transcriptMessages,
                     startFailure: headlessSession?.startFailure,
                     tabID: tab.id,
-                    pending: pendingFirstMessageBinding
+                    pending: pendingFirstMessageBinding,
+                    session: headlessSession
                 ))
                 .onDrop(
                     of: ComposerImageDropDelegate.acceptedTypes,
@@ -581,6 +595,7 @@ struct ChatTabView: View, ThemedView {
             releaseGitDirectory()
         }
         .pullRequestWatch(directory: gitDirectory, isEnabled: settings.showsPullRequestStatus)
+        .stackWatch(directory: gitDirectory, fetchesPullRequests: settings.showsPullRequestStatus)
         .linearIssueWatch(Set(linearLinks.map(\.identifier)))
         .onChange(of: planFilePath, initial: true) { _, path in
             if let path { planFile.watch(path: path) } else { planFile.stop() }
@@ -1144,8 +1159,14 @@ struct ChatTabView: View, ThemedView {
         .decisionField(isFilled: !planRejectionReason.isEmpty, isFocused: planFeedbackFocused)
         .plumeID(AccessibilityID.planFeedbackField, value: planRejectionReason, setValue: { planRejectionReason = $0 })
         .onAppear {
+            if planRejectionReason.isEmpty {
+                planRejectionReason = DraftStore.shared.planFeedback(forTab: tab.id)
+            }
             guard planApproval.showsApprovalOptions else { return }
             DispatchQueue.main.async { planFeedbackFocused = true }
+        }
+        .onChange(of: planRejectionReason) { _, text in
+            DraftStore.shared.setPlanFeedback(text, forTab: tab.id)
         }
     }
 
@@ -1176,6 +1197,7 @@ struct ChatTabView: View, ThemedView {
                 settledPlan = .init(toolUseID: codexPlan.id, decision: .rejected)
             }
             planRejectionReason = ""
+            DraftStore.shared.setPlanFeedback("", forTab: tab.id)
             planPresentation = .hidden(.closed)
             return
         }
@@ -1195,6 +1217,7 @@ struct ChatTabView: View, ThemedView {
             settledPlan = .init(toolUseID: pendingPlan.id, decision: .approved)
         }
         planRejectionReason = ""
+        DraftStore.shared.setPlanFeedback("", forTab: tab.id)
         planPresentation = .hidden(.closed)
     }
 

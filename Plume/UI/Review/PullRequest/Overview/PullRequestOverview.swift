@@ -90,6 +90,7 @@ struct PullRequestOverview: View, ThemedView {
             } else {
                 MarkdownView(detail.body)
                     .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.markdownSourceTrust, .forge)
                     .environment(\.markdownHeadingDemotion, 2)
             }
         }

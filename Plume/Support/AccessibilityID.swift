@@ -127,6 +127,7 @@ enum AccessibilityID {
     static let settingsExtendedPaletteToggle = "settings-extended-palette-toggle"
     static let settingsOtherPaletteButton = "settings-other-palette-button"
     static let settingsSidebarShowsTaskColorBarToggle = "settings-sidebar-shows-task-color-bar-toggle"
+    static let settingsCollapseFinishedTurnsToggle = "settings-collapse-finished-turns-toggle"
     static let settingsSidebarColorsTaskNamesToggle = "settings-sidebar-colors-task-names-toggle"
     static let settingsSidebarBoldTaskNamesToggle = "settings-sidebar-bold-task-names-toggle"
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
@@ -473,6 +474,13 @@ enum AccessibilityID {
 
     static let mermaidExpandButton = "mermaid-expand-button"
     static let mermaidFullScreenClose = "mermaid-full-screen-close"
+    /// A `<details>` section's disclosure, labeled with its summary. Value
+    /// `expanded` or `collapsed`.
+    static let markdownDetailsToggle = "markdown-details-toggle"
+    /// An image or video, labeled with its alt text or the URL's last path
+    /// component. Value `loading`, `loaded`, `failed` or `video`.
+    static let markdownMedia = "markdown-media"
+    static let markdownMediaOpenInBrowser = "markdown-media-open-in-browser"
 
     // MARK: Tool calls
 
@@ -523,6 +531,7 @@ enum AccessibilityID {
     static let infoPanePullRequestCheck = "info-pane-pull-request-check"
     static let infoPaneLinkedPullRequestRow = "info-pane-linked-pull-request-row"
     static let infoPaneLinkedPullRequestsToggle = "info-pane-linked-pull-requests-toggle"
+    static let infoPaneLinkedPullRequestsCount = "info-pane-linked-pull-requests-count"
     static let infoPaneLinkedPullRequestsMentionedToggle = "info-pane-linked-pull-requests-mentioned-toggle"
     static let infoPaneLinkedPullRequestsPinnedToggle = "info-pane-linked-pull-requests-pinned-toggle"
     static let infoPaneLinkedPullRequestsEditedToggle = "info-pane-linked-pull-requests-edited-toggle"
@@ -541,6 +550,7 @@ enum AccessibilityID {
     static let infoPaneLinkedPullRequestPinField = "info-pane-linked-pull-request-pin-field"
     static let infoPaneLinkedPullRequestPinSubmit = "info-pane-linked-pull-request-pin-submit"
     static let infoPaneLinearToggle = "info-pane-linear-toggle"
+    static let infoPaneLinearCount = "info-pane-linear-count"
     static let infoPaneLinearCapToggle = "info-pane-linear-cap-toggle"
     static let infoPaneLinearMentionedToggle = "info-pane-linear-mentioned-toggle"
     static let infoPaneLinearPinnedToggle = "info-pane-linear-pinned-toggle"
@@ -559,6 +569,11 @@ enum AccessibilityID {
     static let infoPaneLinearLinkButton = "info-pane-linear-link-button"
     static let infoPaneArtifactsToggle = "info-pane-artifacts-toggle"
     static let infoPaneArtifactRow = "info-pane-artifact-row"
+    static let infoPaneStackToggle = "info-pane-stack-toggle"
+    static let infoPaneStackRow = "info-pane-stack-row"
+    static let infoPaneStackRowMenu = "info-pane-stack-row-menu"
+    static let infoPaneStackFoldRow = "info-pane-stack-fold-row"
+    static let infoPaneStackTrunkRow = "info-pane-stack-trunk-row"
     static let infoPaneFoldersToggle = "info-pane-folders-toggle"
     static let infoPaneFoldersAddMenu = "info-pane-folders-add-menu"
     static let infoPaneToolsToggle = "info-pane-tools-toggle"
@@ -587,6 +602,10 @@ enum AccessibilityID {
     static let slashCommandPrompt = "slash-command-prompt"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
+    /// A finished turn's "Worked for" row, labelled with its turn key (the
+    /// id of the user message that opened it). `value` reads
+    /// `collapsed: Worked for 1m 34s` or `expanded: …`; invoking toggles it.
+    static let chatTurnToggle = "chat-turn-toggle"
     /// The other agent's row beside a message between agents, labelled
     /// with its title. `value` is its status once it is found, or the
     /// relation ("To subagent") when it can't be; invoking it opens the
@@ -608,6 +627,9 @@ enum AccessibilityID {
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
+    /// A sent message the transcript does not carry yet, labelled with its
+    /// row's message id.
+    static let optimisticMessage = "optimistic-message"
 
     // MARK: Review
 

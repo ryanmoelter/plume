@@ -27,6 +27,15 @@ Invoke the `roadmap` skill to list the To do queue, and read each issue's descri
 - S-only groups (estimate 2) go to **Sonnet**; anything M or larger (estimate 3+), unsized, or touching the headless wire protocol, goes to **Opus**. Always set `model` explicitly.
 - Cross-cutting passes (accessibility identifiers, a styling sweep) touch every view. Run them **after** the merge, on the release branch, not in parallel.
 - Note the seams where packages share a file anyway (`ChatTabView`, `ChatComposer` are the usual ones) and tell each agent which other agents are in that file so they keep their footprint minimal.
+- Skip a provider-specific issue whose CLI isn't installed on this machine (`command -v codex`), and say which ones you skipped.
+
+### Schedule
+
+- **Run at most 6 packages at once**, subagents and child sessions together, to spare the machine. Order the packages by priority, and keep a child queue and a subagent queue.
+- **Keep at least one subagent running** while subagent work remains, so the work that needs no input keeps moving while the user iterates in child sessions. If the next child package is blocked on another merge, give its slot to a subagent.
+- **Put large, low-value work last**, such as test infrastructure or an L item at Medium priority. The high-priority items should reach a beta first.
+- **Plan betas at milestones.** Cut one with `release-beta` once the high-priority set has merged and been verified, and again after each later batch of significant work.
+- Refer to Linear issues by their full ID (`PLUME-123`), never a bare number. Plume renders the full ID as a chip.
 
 Write the package table into the plan file before launching anything, with a column for each package's runner and model. Plan mode refuses `start_session`, so leave plan mode before starting a child session.
 
@@ -123,7 +132,7 @@ git worktree prune
 git branch -D <prefix>/<slug> worktree-agent-<id>
 ```
 
-A child session's worktree and branch go the same way. Once both are gone, ask the user to close the child session's tab, and not before.
+A child session's worktree and branch go the same way. Close the child session's tab yourself with `mcp__plume__close_session` once three things are true: the user has approved its work, the work has merged into the release branch, and no more rounds are planned for it. Close it then, not before. A tab whose package is done only clutters the task. Its freed slot goes to the next queued package.
 
 **`git branch --merged` is the check, but it answers about commits, not content.** A branch whose work reached the release branch by cherry-pick or by a re-signing rebase reads as *unmerged*, because its original SHAs are not ancestors. Confirm with `git diff <branch>..HEAD --stat` instead — an empty diff means the content landed and the branch is safe to delete.
 

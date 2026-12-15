@@ -201,12 +201,22 @@ struct InfoPaneHeaderPlus: View {
 
 struct InfoPaneHeaderCount: View {
     let count: Int?
+    /// Lets a driver read the count, which no toggle's value carries.
+    var accessibilityID: String?
 
     var body: some View {
         if let count {
-            Text("\(count)")
-                .emphasis(.subtle)
+            if let accessibilityID {
+                text(count).plumeID(accessibilityID, value: "\(count)")
+            } else {
+                text(count)
+            }
         }
+    }
+
+    private func text(_ count: Int) -> some View {
+        Text("\(count)")
+            .emphasis(.subtle)
     }
 }
 
@@ -259,7 +269,7 @@ struct InfoPaneSubgroupHeader: View {
 }
 
 /// Room for the bracket's stub.
-private struct InfoPaneHeaderIcon: View {
+struct InfoPaneHeaderIcon: View {
     var body: some View {
         InfoPaneIcon { Color.clear.frame(height: 0) }
     }

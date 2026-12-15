@@ -75,26 +75,51 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     }
 }
 
-/// The section's rows split into Pinned, Edited (the branch's own), and
-/// Mentioned, each its own labeled subsection.
+/// The section's rows split into Stack, Pinned, Edited (the branch's own),
+/// and Mentioned, each its own labeled subsection. A branch in a stack shows
+/// its own pull request as the stack's current row, so Stack replaces Edited.
 struct InfoPanePullRequestGroups: Equatable {
+    let stack: InfoPaneFacts.StackFacts?
+    /// The branch's own, whose checks follow its row wherever it is drawn.
+    let branch: InfoPanePullRequestItem?
     let pinned: [InfoPanePullRequestItem]
     let edited: [InfoPanePullRequestItem]
+    /// Leaves out any the stack already shows.
     let mentioned: [InfoPanePullRequestItem]
 
-    init(_ items: [InfoPanePullRequestItem]) {
+    init(_ items: [InfoPanePullRequestItem], stack: InfoPaneFacts.StackFacts? = nil) {
+        self.stack = stack
+        let stackURLs = stack?.pullRequestURLs ?? []
+        func inStack(_ item: InfoPanePullRequestItem) -> Bool {
+            guard let reference = item.reference else { return false }
+            return stackURLs.contains { reference.matches(url: $0) }
+        }
+        branch = items.first { $0.role == .branch }
         pinned = items.filter { $0.role == .pinned }
-        edited = items.filter { $0.role == .branch }
-        mentioned = items.filter { $0.role == .mentioned }
+        edited = stack == nil ? items.filter { $0.role == .branch } : []
+        mentioned = items.filter { $0.role == .mentioned && !inStack($0) }
+        pinnedOutsideStackCount = pinned.count { !inStack($0) }
     }
+
+    private let pinnedOutsideStackCount: Int
 
     /// A lone row has no header to hold a subsection label, for either
     /// pinned or edited. A lone mentioned pull request still forms its own
-    /// labeled group, the precedent this keeps.
+    /// labeled group, the precedent this keeps, and so does a stack.
     var isGrouped: Bool {
         let total = pinned.count + edited.count + mentioned.count
-        return total > 1 || (total == 1 && mentioned.count == 1)
+        return stack != nil || total > 1 || (total == 1 && mentioned.count == 1)
     }
+
+    /// What the tab owns or the user added: each pull request in the stack,
+    /// or the branch's own, plus pinned ones. Mentioned ones never count.
+    /// Nil rather than zero, so an empty count draws nothing.
+    var headerCount: Int? {
+        let owned = stack.map { $0.pullRequestURLs.count + pinnedOutsideStackCount } ?? edited.count + pinned.count
+        return owned > 0 ? owned : nil
+    }
+
+    var isEmpty: Bool { stack == nil && pinned.isEmpty && edited.isEmpty && mentioned.isEmpty }
 }
 
 /// Open, then draft, then unknown, then closed, then merged.
@@ -125,13 +150,17 @@ private extension InfoPanePullRequestItem.Role {
     }
 }
 
-/// The branch's pull request, then pull requests pinned to the task, then
-/// ones the conversation names.
+/// The branch's stack or its own pull request, then pull requests pinned to
+/// the task, then ones the conversation names.
 struct PullRequestsSection: View, ThemedView {
     @Environment(\.theme) var theme
 
     let items: [InfoPanePullRequestItem]
     var branchForge: ForgeKind? = nil
+    var stack: InfoPaneFacts.StackFacts? = nil
+    /// False while PR status is off, which shows a stack but no pins.
+    var canPin = true
+    let tabID: UUID
     let actions: InfoPanePullRequestActions
     @Binding var showsPinned: Bool
     @Binding var showsEdited: Bool
@@ -145,7 +174,12 @@ struct PullRequestsSection: View, ThemedView {
     @State private var checksPopoverItemID: String?
 
     private var sectionForge: ForgeKind? {
-        let forges = Set(items.compactMap(\.forge))
+        Self.sectionForge(itemForges: items.compactMap(\.forge), branchForge: branchForge, stackForge: stack?.forge)
+    }
+
+    /// Nil, for the neutral title, when the rows span more than one forge.
+    static func sectionForge(itemForges: [ForgeKind], branchForge: ForgeKind?, stackForge: ForgeKind?) -> ForgeKind? {
+        let forges = Set(itemForges + [stackForge].compactMap(\.self))
         return forges.isEmpty ? branchForge : forges.count == 1 ? forges.first : nil
     }
 
@@ -159,15 +193,17 @@ struct PullRequestsSection: View, ThemedView {
 
     private var linkedReferences: [PullRequestReference] { items.compactMap(\.reference) }
 
+    private var groups: InfoPanePullRequestGroups { InfoPanePullRequestGroups(items, stack: stack) }
+
     var body: some View {
         InfoPaneGroup(
-            isGrouped: InfoPanePullRequestGroups(items).isGrouped,
+            isGrouped: groups.isGrouped,
             expand: { settings.infoPaneLinkedPullRequestsExpanded = true }
         ) {
             if let only = items.first {
                 row(only, isLone: true)
             } else {
-                header(count: nil, isExpanded: false) { showsPinPopover = true }
+                header(groups, isExpanded: false) { showsPinPopover = true }
             }
         } grouped: {
             grouped
@@ -189,13 +225,20 @@ struct PullRequestsSection: View, ThemedView {
 
     private var grouped: some View {
         let isExpanded = settings.infoPaneLinkedPullRequestsExpanded
-        let groups = InfoPanePullRequestGroups(items)
+        let groups = self.groups
         return InfoPaneBracketedSection(isExpanded: isExpanded) {
-            header(count: items.count, isExpanded: isExpanded) {
+            header(groups, isExpanded: isExpanded) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneLinkedPullRequestsExpanded.toggle() }
             }
         } rows: {
             if isExpanded {
+                if let stack = groups.stack {
+                    PullRequestStackGroup(
+                        stack: stack,
+                        branchItem: groups.branch,
+                        checksPopoverItemID: $checksPopoverItemID
+                    )
+                }
                 if !groups.pinned.isEmpty {
                     collapsibleGroup(
                         title: "Pinned",
@@ -269,19 +312,30 @@ struct PullRequestsSection: View, ThemedView {
         }
     }
 
-    private func header(count: Int?, isExpanded: Bool, action: @escaping () -> Void) -> some View {
-        InfoPaneSectionHeader(
+    private func header(_ groups: InfoPanePullRequestGroups, isExpanded: Bool, action: @escaping () -> Void) -> some View {
+        let restackCount = groups.stack?.needsRestackCount ?? 0
+        return InfoPaneSectionHeader(
             title: sectionTitle,
             icon: sectionForge.flatMap(\.markImageName).map(InfoPaneSectionIcon.brand) ?? .symbol("arrow.triangle.pull"),
-            count: count,
             isExpanded: isExpanded,
             accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsToggle,
-            accessibilityValue: count == nil ? "empty" : nil,
+            accessibilityValue: groups.isEmpty ? "empty" : nil,
             suppressesWash: isHoveringAdd,
-            reservesTrailingControl: true,
+            reservesTrailingControl: canPin,
             action: action
-        )
-        .overlay(alignment: .trailing) { addButton }
+        ) {
+            if groups.isGrouped {
+                InfoPaneHeaderCount(count: groups.headerCount, accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsCount)
+            }
+            if !isExpanded, restackCount > 0 {
+                Image(systemName: StackGraphLayout.restackSymbol)
+                    .emphasis(.subtle)
+                    .help(StackGraphLayout.restackHelp(count: restackCount))
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if canPin { addButton }
+        }
     }
 
     private var addButton: some View {
@@ -296,6 +350,53 @@ struct PullRequestsSection: View, ThemedView {
         .padding(-OverlaidControlWash.inset)
     }
 
+}
+
+/// The open and copy actions every pull request row's menu offers.
+enum PullRequestMenuEntries {
+    static func forgeName(_ forge: ForgeKind?) -> String {
+        forge == .gitlab ? "GitLab" : "GitHub"
+    }
+
+    /// Plume's review opens GitHub pull requests only. A row with no
+    /// reference, such as the branch's own, is parsed from its URL.
+    static func plumeReference(url: URL?, reference: PullRequestReference?, forge: ForgeKind?) -> PullRequestReference? {
+        guard forge != .gitlab else { return nil }
+        if let reference { return reference.forge == .github ? reference : nil }
+        return url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
+    }
+
+    static func opening(
+        url: URL?,
+        reference: PullRequestReference?,
+        forge: ForgeKind?,
+        directory: URL?,
+        openSettings: OpenSettingsAction
+    ) -> [RowMenu.Entry] {
+        let plumeReference = plumeReference(url: url, reference: reference, forge: forge)
+        let showsPlume = plumeReference != nil && AppSettings.shared.labsReviewEnabled
+        var entries: [RowMenu.Entry] = []
+        if let plumeReference, showsPlume {
+            entries.append(.action("Open in Plume", AccessibilityID.infoPaneLinkedPullRequestOpenInPlumeButton, isEnabled: PullRequestOpening.shared.isAvailable) {
+                PullRequestOpening.shared.open(plumeReference)
+            })
+        }
+        entries.append(.action("Open on \(forgeName(forge))", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: url != nil) {
+            if let url { ChatLinkOpener.open(.web(url), directory: directory, allowsPlume: false) }
+        })
+        entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: url != nil) {
+            guard let url else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        })
+        if showsPlume {
+            entries.append(.action("Always Open PRs In…", AccessibilityID.infoPaneLinkedPullRequestAlwaysOpenInButton, isEnabled: true) {
+                UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
+                openSettings()
+            })
+        }
+        return entries
+    }
 }
 
 /// Clicking opens the pull request. The open mark tops the trailing edge
@@ -398,31 +499,11 @@ private struct PullRequestRow: View, ThemedView {
     private var titleEmphasis: Emphasis { item.role == .mentioned ? .secondary : .primary }
 
     private var help: String {
-        PullRequestRowContent.tooltip(item.summary, number: item.number, forgeName: forgeName)
-    }
-
-    private var forgeName: String {
-        item.forge == .gitlab ? "GitLab" : "GitHub"
+        PullRequestRowContent.tooltip(item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge))
     }
 
     private func open() {
         if let url = item.url { ChatLinkOpener.open(.web(url), directory: linkDirectory) }
-    }
-
-    /// The branch's own row carries no reference, only a URL.
-    private var plumeReference: PullRequestReference? {
-        guard item.forge != .gitlab else { return nil }
-        if let reference = item.reference { return reference.forge == .github ? reference : nil }
-        return item.url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
-    }
-
-    private func openInBrowser() {
-        if let url = item.url { ChatLinkOpener.open(.web(url), directory: linkDirectory, allowsPlume: false) }
-    }
-
-    private func openProjectsSettings() {
-        UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
-        openSettings()
     }
 
     private var actionsMenu: some View {
@@ -443,19 +524,12 @@ private struct PullRequestRow: View, ThemedView {
         .background { RowMenuItemRegistrations(entries: menuEntries, label: label) }
     }
 
-    private func copyURL() {
-        guard let url = item.url else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-    }
-
     private var menuItems: some View { RowMenuItems(entries: menuEntries) }
 
     /// The branch's own pull request keeps a pinned one's menu, with Unpin
     /// greyed out since the branch, not a pin, puts it here.
     private var menuEntries: [RowMenu.Entry] {
         let reference = item.reference
-        let hasURL = item.url != nil
         var entries: [RowMenu.Entry] = []
         if item.role == .mentioned, let reference {
             entries.append(.action("Pin to Conversation", AccessibilityID.infoPaneLinkedPullRequestPinButton, isEnabled: true) {
@@ -463,16 +537,13 @@ private struct PullRequestRow: View, ThemedView {
             })
             entries.append(.divider)
         }
-        if let reference = plumeReference, AppSettings.shared.labsReviewEnabled {
-            entries.append(.action("Open in Plume", AccessibilityID.infoPaneLinkedPullRequestOpenInPlumeButton, isEnabled: PullRequestOpening.shared.isAvailable) {
-                PullRequestOpening.shared.open(reference)
-            })
-        }
-        entries.append(.action("Open on \(forgeName)", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: hasURL, perform: openInBrowser))
-        entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: hasURL, perform: copyURL))
-        if plumeReference != nil, AppSettings.shared.labsReviewEnabled {
-            entries.append(.action("Always Open PRs In…", AccessibilityID.infoPaneLinkedPullRequestAlwaysOpenInButton, isEnabled: true, perform: openProjectsSettings))
-        }
+        entries += PullRequestMenuEntries.opening(
+            url: item.url,
+            reference: reference,
+            forge: item.forge,
+            directory: linkDirectory,
+            openSettings: openSettings
+        )
         if item.role != .mentioned {
             entries.append(.divider)
             entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {
@@ -492,7 +563,7 @@ private struct PullRequestRow: View, ThemedView {
 
 /// A pull request's checks under its row, folded to the rollup. Clicking
 /// lists them one per line in a popover.
-private struct PullRequestChecksRow: View, ThemedView {
+struct PullRequestChecksRow: View, ThemedView {
     @Environment(\.theme) var theme
 
     let item: InfoPanePullRequestItem

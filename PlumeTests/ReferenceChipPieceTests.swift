@@ -126,10 +126,10 @@ struct ReferenceChipPieceTests {
         #expect(paragraphText(pieces) == "See [\(chip)old deck](\(url)) or [\(chip)claude.ai/artifact/xyz](\(url)).")
     }
 
-    @Test func aLongBareArtifactURLIsTruncated() {
+    @Test func aLongBareArtifactURLIsKeptWhole() {
         let url = "https://claude.ai/code/artifact/0f2c1d9e-8a7b-4c3d-9e1f-123456789abc"
         let pieces = build(ChatPieceCache(), url)
-        #expect(paragraphText(pieces) == "[\(chip)claude.ai/code/artifact/0f2c1d9e-8a7b-4…](\(url))")
+        #expect(paragraphText(pieces) == "[\(chip)claude.ai/code/artifact/0f2c1d9e-8a7b-4c3d-9e1f-123456789abc](\(url))")
     }
 
     @Test func aResolvedReferenceIsRewrittenAndCopiesAsWritten() throws {

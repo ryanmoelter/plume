@@ -5,6 +5,10 @@ private struct ChatHugsContentKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// Set inside an item that already took a column, such as a `<details>`
+    /// body, so the blocks in it fill that column instead of taking another.
+    @Entry var chatItemIsNested = false
+
     /// Set on the user's bubble, where the container sizes to its text rather
     /// than the text filling a column. `ListItemPadding` reads it so a short
     /// message stays short instead of stretching to reading measure.
@@ -35,7 +39,18 @@ private struct ListItemPadding: ViewModifier, ThemedView {
     let bleed: Bool
     let vertical: Bool
 
+    @Environment(\.chatItemIsNested) private var isNested
+
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if isNested {
+            content.frame(maxWidth: hugsContent ? nil : .infinity, alignment: .leading)
+        } else {
+            columned(content)
+        }
+    }
+
+    private func columned(_ content: Content) -> some View {
         content
             // Fill the column and left-align inside it, so a one-line
             // paragraph starts at the same left edge as a wrapped one rather

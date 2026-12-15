@@ -370,6 +370,101 @@ struct DevicePoolTests {
         #expect(claimed.lease.kind == .physical)
     }
 
+    // MARK: One lease per phone
+
+    let wifi = "192.168.1.20:41234"
+
+    @Test func aWifiLeaseIsKeyedByThePhonesSerialNumber() throws {
+        env.connect(wifi)
+        env.hardwareSerials[wifi] = "R5"
+        let claimed = try pool.acquire(claimant: me, ttl: hour, kind: .physical, form: nil)
+        #expect(claimed.key == "R5")
+        #expect(claimed.serial == wifi)
+        #expect(try registry().devices.keys.sorted() == ["R5"])
+        #expect(try registry().devices["R5"]?.serial == wifi)
+    }
+
+    @Test func aPhoneOnUSBAndWifiIsLeasedOnce() throws {
+        env.connect(wifi)
+        env.connect("R5")
+        env.hardwareSerials[wifi] = "R5"
+        let claimed = try pool.acquire(claimant: me, ttl: hour, kind: .physical, form: nil)
+        #expect(claimed.key == "R5")
+        #expect(claimed.serial == "R5")
+        #expect(exhausted { _ = try pool.acquire(claimant: other, ttl: hour, kind: .physical, form: nil) })
+        #expect(conflict { _ = try pool.claimSerial(wifi, claimant: other, ttl: hour) } == "R5")
+        #expect(try pool.claimSerial(wifi, claimant: me, ttl: hour).reused)
+    }
+
+    @Test func onlyWifiDevicesHaveTheirSerialNumberRead() throws {
+        env.connect(wifi)
+        env.connect("R6")
+        env.connect("192.168.1.30:5555", state: .offline)
+        env.connect("emulator-5554", avd: "Pixel_8")
+        _ = try pool.listing()
+        #expect(env.hardwareSerialReads == [wifi])
+    }
+
+    @Test func aWifiLeaseSurvivesItsPortChanging() throws {
+        env.connect(wifi)
+        env.hardwareSerials[wifi] = "R5"
+        _ = try pool.acquire(claimant: me, ttl: hour, kind: .physical, form: nil)
+
+        env.devices = []
+        env.connect("192.168.1.20:39001")
+        env.hardwareSerials["192.168.1.20:39001"] = "R5"
+        #expect(exhausted { _ = try pool.acquire(claimant: other, ttl: hour, kind: .physical, form: nil) })
+        let lease = try #require(try registry().devices["R5"])
+        #expect(lease.owner == me.owner)
+        #expect(lease.serial == "192.168.1.20:39001")
+        #expect(try pool.leaseKey(for: "192.168.1.20:39001") == "R5")
+        #expect(warnings.isEmpty)
+    }
+
+    /// A lease written before leases keyed by phone keeps its owner across the move.
+    @Test func aLeaseKeyedByAnAddressMovesToItsPhone() throws {
+        env.connect(wifi)
+        env.hardwareSerials[wifi] = "R5"
+        try store.withLock {
+            var registry = try store.load()
+            registry.devices[wifi] = DeviceLease(
+                kind: .physical, serial: wifi, owner: other.owner, claimedAt: env.clock, expiresAt: env.clock.addingTimeInterval(hour)
+            )
+            try store.save(registry)
+        }
+        env.clock += 1
+        #expect(exhausted { _ = try pool.acquire(claimant: me, ttl: hour, kind: .physical, form: nil) })
+        #expect(try registry().devices.keys.sorted() == ["R5"])
+        #expect(try registry().devices["R5"]?.owner == other.owner)
+        #expect(try pool.release(pool.leaseKey(for: wifi), owner: other.owner, force: false)?.serial == wifi)
+    }
+
+    @Test func aPlaceholderSerialNumberKeysByTheAdbSerial() throws {
+        env.connect(wifi)
+        env.hardwareSerials[wifi] = "unknown"
+        #expect(try pool.acquire(claimant: me, ttl: hour, kind: .physical, form: nil).key == wifi)
+    }
+
+    @Test func releasingByEitherConnectionReleasesThePhone() throws {
+        env.connect("R5")
+        env.connect(wifi)
+        env.hardwareSerials[wifi] = "R5"
+        _ = try pool.claimSerial("R5", claimant: me, ttl: hour)
+        #expect(try pool.leaseKey(for: wifi) == "R5")
+        #expect(try pool.release(pool.leaseKey(for: wifi), owner: me.owner, force: false) != nil)
+        #expect(try registry().devices.isEmpty)
+    }
+
+    @Test func listingShowsThePhonesLeaseOnEachConnection() throws {
+        env.connect("R5")
+        env.connect(wifi)
+        env.hardwareSerials[wifi] = "R5"
+        _ = try pool.claimSerial(wifi, claimant: me, ttl: hour)
+        let rows = try pool.listing()
+        #expect(rows.map(\.serial) == ["R5", wifi])
+        #expect(rows.map { $0.lease?.owner } == [me.owner, me.owner])
+    }
+
     @Test func offlineDevicesAreNotReused() throws {
         env.connect("R5", state: .offline)
         #expect(exhausted { _ = try pool.acquire(claimant: me, ttl: hour, kind: .physical, form: nil) })

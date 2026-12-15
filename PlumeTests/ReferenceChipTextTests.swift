@@ -15,29 +15,13 @@ struct ReferenceChipTextTests {
 
     // MARK: - Titles
 
-    @Test func aTitleAtTheLimitIsKept() {
-        let title = String(repeating: "a", count: 40)
-        #expect(ReferenceChipText.truncatedTitle(title) == title)
-    }
-
-    @Test func aTitlePastTheLimitIsCutToAnEllipsis() {
-        let cut = ReferenceChipText.truncatedTitle(String(repeating: "a", count: 41))
-        #expect(cut == String(repeating: "a", count: 39) + "…")
-        #expect(cut.count == 40)
-    }
-
-    @Test func theCutNeverEndsOnASpace() {
-        let title = String(repeating: "a", count: 38) + " b" + String(repeating: "c", count: 10)
-        #expect(ReferenceChipText.truncatedTitle(title) == String(repeating: "a", count: 38) + "…")
-    }
-
-    @Test func theCutKeepsAnEmojiWhole() {
-        let title = String(repeating: "a", count: 38) + "👨‍👩‍👧" + String(repeating: "b", count: 5)
-        #expect(ReferenceChipText.truncatedTitle(title) == String(repeating: "a", count: 38) + "👨‍👩‍👧…")
+    @Test func aLongTitleIsKeptWhole() {
+        let title = String(repeating: "a", count: 200)
+        #expect(ReferenceChipText.collapsedTitle(title) == title)
     }
 
     @Test func whitespaceRunsCollapse() {
-        #expect(ReferenceChipText.truncatedTitle("  Fix\nthe \t layout  ") == "Fix the layout")
+        #expect(ReferenceChipText.collapsedTitle("  Fix\nthe \t layout  ") == "Fix the layout")
     }
 
     @Test(arguments: ["Fix *bold* and _em_", "Use `code` here", "A [bracket] \\ slash", "<tag> & | pipe!", "~~struck~~"])

@@ -34,6 +34,7 @@ final class AppSettings {
         /// only row heights, so an existing preference still reads.
         static let animateChatMotion = "animateRowHeight"
         static let animateCharacterReveal = "animateCharacterReveal"
+        static let collapsesFinishedTurns = "collapsesFinishedTurns"
         /// Written alongside `accentTintRaw` for older builds, which read only
         /// this key. It wins over `accentTintRaw` unless it still holds
         /// `extendedAccentSentinel`, since an older build may have changed it.
@@ -67,6 +68,8 @@ final class AppSettings {
         static let infoPaneParentSessionExpanded = "infoPaneParentSessionExpanded"
         static let infoPaneLinkedPullRequestsExpanded = "infoPaneLinkedPullRequestsExpanded"
         static let infoPaneFoldersExpanded = "infoPaneFoldersExpanded"
+        static let infoPaneStackExpanded = "infoPaneStackExpanded"
+        static let openedStackFolds = "openedStackFolds"
         /// The retired Settings ▸ Integrations list, read only to migrate it.
         static let legacyIgnoredPendingChecks = "ignoredPendingChecks"
         static let notifiesOnTurnEnd = "notifiesOnTurnEnd"
@@ -196,6 +199,9 @@ final class AppSettings {
         self.animateCharacterReveal = defaults.object(forKey: Key.animateCharacterReveal) == nil
             ? true
             : defaults.bool(forKey: Key.animateCharacterReveal)
+        self.collapsesFinishedTurns = defaults.object(forKey: Key.collapsesFinishedTurns) == nil
+            ? true
+            : defaults.bool(forKey: Key.collapsesFinishedTurns)
         let storedTint = defaults.string(forKey: Key.accentTintRaw).map(Self.accentTint(rawValue:))
         let storedSlot = defaults.object(forKey: Key.accentPaletteSlot) as? Int
         if let storedTint, storedTint?.isExtended == true, storedSlot == Self.extendedAccentSentinel {
@@ -273,6 +279,11 @@ final class AppSettings {
         self.infoPaneFoldersExpanded = defaults.object(forKey: Key.infoPaneFoldersExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneFoldersExpanded)
+        self.infoPaneStackExpanded = defaults.object(forKey: Key.infoPaneStackExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneStackExpanded)
+        self.openedStackFolds = (defaults.array(forKey: Key.openedStackFolds) as? [[String: String]] ?? [])
+            .compactMap(OpenedStackFold.init(plist:))
 
         // Unset reads as false, which is the wanted default.
         self.notifiesOnTurnEnd = defaults.bool(forKey: Key.notifiesOnTurnEnd)
@@ -599,6 +610,15 @@ final class AppSettings {
         }
     }
 
+    /// Whether a finished turn folds its work behind a "Worked for" row
+    /// once the next turn starts. Off, every turn starts expanded, and its
+    /// row still folds it by hand.
+    var collapsesFinishedTurns: Bool {
+        didSet {
+            defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
+        }
+    }
+
     static let accentPaletteSlotRange = ThemeChrome.paletteSlots
     /// Stored for the system accent, so an absent key still means first launch.
     private static let systemAccentSentinel = -1
@@ -831,6 +851,38 @@ final class AppSettings {
         didSet {
             defaults.set(infoPaneFoldersExpanded, forKey: Key.infoPaneFoldersExpanded)
         }
+    }
+
+    var infoPaneStackExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneStackExpanded, forKey: Key.infoPaneStackExpanded)
+        }
+    }
+
+    nonisolated static let openedStackFoldLimit = 200
+
+    /// Branches in stack folds the user opened, oldest first. One flat list,
+    /// so the oldest across every repository goes first past the limit.
+    private(set) var openedStackFolds: [OpenedStackFold] {
+        didSet {
+            defaults.set(openedStackFolds.map(\.plist), forKey: Key.openedStackFolds)
+        }
+    }
+
+    func openedStackBranches(in commonDirectory: String) -> Set<String> {
+        Set(openedStackFolds.filter { $0.commonDirectory == commonDirectory }.map(\.branch))
+    }
+
+    func openStackFold(_ branches: [String], in commonDirectory: String) {
+        let added = branches.map { OpenedStackFold(commonDirectory: commonDirectory, branch: $0) }
+        var folds = openedStackFolds.filter { !added.contains($0) } + added
+        folds.removeFirst(max(0, folds.count - Self.openedStackFoldLimit))
+        openedStackFolds = folds
+    }
+
+    func closeStackFold(_ branches: [String], in commonDirectory: String) {
+        let removed = Set(branches)
+        openedStackFolds.removeAll { $0.commonDirectory == commonDirectory && removed.contains($0.branch) }
     }
 
     /// How much say Plume has over system sleep. `auto` holds the Mac awake
@@ -1191,3 +1243,19 @@ enum QueuedMessageDelivery: String, CaseIterable {
     case afterToolCall
 }
 
+nonisolated struct OpenedStackFold: Equatable, Sendable {
+    let commonDirectory: String
+    let branch: String
+
+    var plist: [String: String] { ["commonDirectory": commonDirectory, "branch": branch] }
+
+    init(commonDirectory: String, branch: String) {
+        self.commonDirectory = commonDirectory
+        self.branch = branch
+    }
+
+    init?(plist: [String: String]) {
+        guard let commonDirectory = plist["commonDirectory"], let branch = plist["branch"] else { return nil }
+        self.init(commonDirectory: commonDirectory, branch: branch)
+    }
+}

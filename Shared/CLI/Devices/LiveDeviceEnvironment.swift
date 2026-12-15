@@ -3,6 +3,8 @@ import Foundation
 /// The real adb, emulator and git behind `plume devices`.
 nonisolated final class LiveDeviceEnvironment: DeviceEnvironment {
     static let adbTimeout: TimeInterval = 15
+    /// Read before the lock on every command, for each Wi-Fi device, so kept short.
+    static let serialNumberTimeout: TimeInterval = 5
 
     private let processEnvironment: [String: String]
     private let workingDirectory: String?
@@ -39,6 +41,16 @@ nonisolated final class LiveDeviceEnvironment: DeviceEnvironment {
             throw CLIFailure("`adb devices` failed or timed out")
         }
         return ADBDeviceList.parseIncludingEmulators(result.stdout)
+    }
+
+    func hardwareSerial(of serial: String) -> String? {
+        guard let adb = try? adbURL(),
+              let result = try? ChildProcess.run(
+                  executable: adb.path, arguments: ["-s", serial, "shell", "getprop", "ro.serialno"], timeout: .seconds(Self.serialNumberTimeout)
+              ),
+              !result.timedOut, result.status == 0
+        else { return nil }
+        return ADBWireless.parseSerialNumber(result.stdout)
     }
 
     func emulatorAVDs() -> [String: String] {

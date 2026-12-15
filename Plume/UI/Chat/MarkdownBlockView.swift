@@ -21,7 +21,7 @@ struct MarkdownBlockView: View, ThemedView {
 
     var body: some View {
         content
-            .textSelection(.enabled)
+            .markdownTextSelection()
     }
 
     /// The scale this view's prose renders in.
@@ -95,6 +95,14 @@ struct MarkdownBlockView: View, ThemedView {
             Rectangle()
                 .fill(colors.divider)
                 .frame(height: 1)
+
+        case let .media(items):
+            MarkdownMediaGroup(items: items)
+                .listItemPadding(vertical: false)
+
+        case let .details(summary, blocks, isOpen):
+            MarkdownDetailsView(summary: summary, blocks: blocks, isOpen: isOpen, isAgentVoice: isAgentVoice)
+                .listItemPadding(vertical: false)
         }
     }
 
@@ -167,10 +175,7 @@ struct MarkdownBlockView: View, ThemedView {
         isFirstRow: Bool,
         fill: Color
     ) -> some View {
-        InlineMarkdownText(source: text)
-            .font(font)
-            .lineSpacing(prose.body.lineSpacing)
-            .fixedSize(horizontal: false, vertical: true)
+        tableCellContent(text, font: font)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             // Fills the width and height `TableLayout` hands down, which is
@@ -194,6 +199,22 @@ struct MarkdownBlockView: View, ThemedView {
                 }
             }
     }
+
+    /// A cell of only images draws them, at a fixed width unless they carry
+    /// their own size, so `TableLayout` can measure the column.
+    @ViewBuilder
+    private func tableCellContent(_ text: String, font: Font) -> some View {
+        if let media = MarkdownHTML.mediaOnly(text) {
+            MarkdownMediaGroup(items: media, defaultWidth: Self.tableMediaWidth)
+        } else {
+            InlineMarkdownText(source: text)
+                .font(font)
+                .lineSpacing(prose.body.lineSpacing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private static let tableMediaWidth: CGFloat = 200
 
     /// A column's alignment, defaulting to leading for a ragged delimiter row.
     private func alignment(
@@ -361,7 +382,7 @@ struct ListSegmentView: View, ThemedView {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .textSelection(.enabled)
+        .markdownTextSelection()
         .listItemPadding(vertical: false)
     }
 
@@ -386,6 +407,14 @@ struct ListSegmentView: View, ThemedView {
 }
 
 extension EnvironmentValues {
+    /// False where markdown must not become SwiftUI-selectable: a
+    /// `<details>` body in the transcript, whose own selection needs the
+    /// mouse-up that SwiftUI's tracking loop would swallow.
+    @Entry var markdownTextSelectable = true
+
+    /// True inside the chat transcript, whose selection owns prose there.
+    @Entry var markdownIsInTranscript = false
+
     /// Levels added to every heading, so a document nested under a title of
     /// its own keeps its headings below that title.
     @Entry var markdownHeadingDemotion = 0
@@ -465,7 +494,7 @@ struct CodeSegmentView: View, ThemedView {
                 code
             }
         }
-        .textSelection(.enabled)
+        .markdownTextSelection()
         .plumeHover { isHovered = $0 }
         .listItemPadding(bleed: true, vertical: false, enabled: bleeds)
     }
@@ -587,6 +616,26 @@ struct CodeBlockCopyButton: View, ThemedView {
         Task {
             try? await Task.sleep(for: .seconds(1.2))
             didCopy = false
+        }
+    }
+}
+
+extension View {
+    /// `.textSelection(.enabled)`, unless `markdownTextSelectable` is off.
+    func markdownTextSelection() -> some View {
+        modifier(MarkdownTextSelection())
+    }
+}
+
+private struct MarkdownTextSelection: ViewModifier {
+    @Environment(\.markdownTextSelectable) private var isSelectable
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isSelectable {
+            content.textSelection(.enabled)
+        } else {
+            content
         }
     }
 }

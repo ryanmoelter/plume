@@ -30,6 +30,9 @@ final class DraftStore {
 
     private var drafts: [UUID: String] = [:]
     private var attachments: [UUID: [ChatImage]] = [:]
+    /// The unsent note in a tab's plan feedback box. Not part of `draftedTabs`:
+    /// it never blocks closing a tab.
+    @ObservationIgnored private var planFeedbacks: [UUID: String] = [:]
     /// Tabs with non-blank text or an image. Changes only when a tab gains or
     /// loses its draft, so a status view reading it is not redrawn per keystroke.
     private var draftedTabs: Set<UUID> = []
@@ -145,6 +148,21 @@ final class DraftStore {
         scheduleWrite()
     }
 
+    func planFeedback(forTab id: UUID) -> String {
+        planFeedbacks[id] ?? ""
+    }
+
+    func setPlanFeedback(_ text: String, forTab id: UUID) {
+        guard planFeedbacks[id] ?? "" != text else { return }
+        if text.isEmpty {
+            planFeedbacks.removeValue(forKey: id)
+        } else {
+            planFeedbacks[id] = text
+        }
+        noteEdit(id)
+        scheduleWrite()
+    }
+
     func isCommandMode(forTab id: UUID) -> Bool {
         commandModeTabs.contains(id)
     }
@@ -158,6 +176,7 @@ final class DraftStore {
 
     func forget(tabID: UUID) {
         drafts.removeValue(forKey: tabID)
+        planFeedbacks.removeValue(forKey: tabID)
         attachments.removeValue(forKey: tabID)
         commandModeTabs.remove(tabID)
         updateDrafted(tabID)
@@ -178,6 +197,7 @@ final class DraftStore {
         restoredTabIDs.removeAll()
         for id in gone {
             drafts.removeValue(forKey: id)
+            planFeedbacks.removeValue(forKey: id)
             attachments.removeValue(forKey: id)
             commandModeTabs.remove(id)
             updateDrafted(id)
@@ -194,6 +214,7 @@ final class DraftStore {
         editedBeforeLoad.removeAll()
         attachmentsEditedBeforeLoad.removeAll()
         drafts.removeAll()
+        planFeedbacks.removeAll()
         attachments.removeAll()
         commandModeTabs.removeAll()
         draftedTabs.removeAll()
@@ -234,12 +255,14 @@ final class DraftStore {
             isFileKept = true
         }
         var drafts = drafts
+        var planFeedbacks = planFeedbacks
         var commandModeTabs = commandModeTabs
         var attachments = attachments
         var restored: Set<UUID> = []
         for (id, entry) in stored where !editedBeforeLoad.contains(id) {
             restored.insert(id)
             if !entry.text.isEmpty { drafts[id] = entry.text }
+            if let feedback = entry.planFeedback, !feedback.isEmpty { planFeedbacks[id] = feedback }
             if entry.isCommandMode { commandModeTabs.insert(id) }
         }
         for (id, images) in storedAttachments where !attachmentsEditedBeforeLoad.contains(id) {
@@ -249,6 +272,7 @@ final class DraftStore {
         editedBeforeLoad.removeAll()
         attachmentsEditedBeforeLoad.removeAll()
         self.drafts = drafts
+        self.planFeedbacks = planFeedbacks
         self.commandModeTabs = commandModeTabs
         self.attachments = attachments
         restored.forEach(updateDrafted)
@@ -268,12 +292,14 @@ final class DraftStore {
     nonisolated struct Entry: Codable, Equatable, Sendable {
         var text: String
         var isCommandMode: Bool
+        var planFeedback: String?
     }
 
     private func snapshot() -> [UUID: Entry] {
         var stored: [UUID: Entry] = [:]
         for (id, text) in drafts { stored[id] = Entry(text: text, isCommandMode: false) }
         for id in commandModeTabs { stored[id, default: Entry(text: "", isCommandMode: true)].isCommandMode = true }
+        for (id, text) in planFeedbacks { stored[id, default: Entry(text: "", isCommandMode: false)].planFeedback = text }
         return stored
     }
 

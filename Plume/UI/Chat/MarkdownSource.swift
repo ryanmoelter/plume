@@ -19,6 +19,8 @@ enum MarkdownSource {
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .notice, .image, .working,
              .waitingOnSubagents, .agentPeer, .agentMessageToggle:
             nil
+        case .turnToggle:
+            nil
         }
     }
 
@@ -40,7 +42,66 @@ enum MarkdownSource {
             table(header: header, alignments: alignments, rows: rows)
         case .rule:
             "---"
+        case let .media(items):
+            items.map(markdown(of:)).joined(separator: "\n")
+        case let .details(summary, blocks, isOpen):
+            ([isOpen ? "<details open>" : "<details>", "<summary>\(escapeHTML(summary))</summary>", ""]
+                + [blocks.map(markdown(of:)).joined(separator: "\n\n"), "</details>"])
+                .joined(separator: "\n")
         }
+    }
+
+    /// An image with a size, which markdown can't say, goes back to `<img>`.
+    /// A video goes back to its bare URL where that re-parses as a video,
+    /// and to `<video>` where it wouldn't.
+    static func markdown(of media: MarkdownMedia) -> String {
+        switch media.kind {
+        case .unknown:
+            return media.source
+        case .video:
+            if size(of: media.width) == nil, size(of: media.height) == nil, media.link == nil, rereadsAsVideo(media.source) {
+                return media.source
+            }
+            let tag = "<video\(attributes([("src", media.source), ("title", media.alt.isEmpty ? nil : media.alt)], size: media))></video>"
+            return linked(tag, to: media.link, html: true)
+        case .image:
+            guard size(of: media.width) != nil || size(of: media.height) != nil else {
+                return linked("![\(media.alt)](\(media.source))", to: media.link, html: false)
+            }
+            let tag = "<img\(attributes([("alt", media.alt), ("src", media.source)], size: media)) />"
+            return linked(tag, to: media.link, html: true)
+        }
+    }
+
+    private static func rereadsAsVideo(_ source: String) -> Bool {
+        MarkdownMedia.hasVideoExtension(source) || URL(string: source).map(MarkdownMedia.isGitHubAttachment) == true
+    }
+
+    private static func attributes(_ pairs: [(String, String?)], size media: MarkdownMedia) -> String {
+        let all = pairs + [("width", size(of: media.width)), ("height", size(of: media.height))]
+        return all.compactMap { name, value in value.map { " \(name)=\"\(escapeAttribute($0))\"" } }.joined()
+    }
+
+    /// Total over any value, since a `MarkdownMedia` can be built with one
+    /// the parser would have refused.
+    private static func size(of dimension: CGFloat?) -> String? {
+        dimension.flatMap(MarkdownHTML.validDimension).map { String(Int($0.rounded())) }
+    }
+
+    private static func linked(_ media: String, to link: String?, html: Bool) -> String {
+        guard let link else { return media }
+        return html ? "<a href=\"\(escapeAttribute(link))\">\(media)</a>" : "[\(media)](\(link))"
+    }
+
+    static func escapeAttribute(_ value: String) -> String {
+        escapeHTML(value).replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    static func escapeHTML(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 
     static func markdown(of segment: CodeSegment) -> String {

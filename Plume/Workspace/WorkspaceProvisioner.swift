@@ -110,15 +110,26 @@ nonisolated enum WorkspaceProvisioner {
             return base.appending(path: directoryName).path
         }
         return base
-            .appending(path: repositoryURL.lastPathComponent)
+            .appending(path: namespace(for: repository))
             .appending(path: directoryName)
             .path
     }
 
-    /// The folder worktree locations resolve against: the project folder
-    /// holding a bare layout's `.bare`, else the repository itself.
+    /// The folder worktree locations resolve against: the one holding a bare
+    /// repository, else the repository itself.
     private static func placementFolder(for repository: String) -> String {
-        ProjectRoot.isBareLayoutRepository(repository) ? (repository as NSString).deletingLastPathComponent : repository
+        ProjectRoot.isBareLayoutRepository(repository) ? BareRepository.worktreesFolder(of: repository) : repository
+    }
+
+    /// The folder name that keeps one repository's worktrees apart from
+    /// another's under a shared base path. Two bare repositories in one
+    /// folder share a placement folder, so it can't be that folder's name.
+    private static func namespace(for repository: String) -> String {
+        guard ProjectRoot.isBareLayoutRepository(repository) else {
+            return URL(fileURLWithPath: repository).standardizedFileURL.lastPathComponent
+        }
+        let name = (BareRepository.projectRoot(of: repository) as NSString).lastPathComponent
+        return name.hasSuffix(".git") && name.count > 4 ? String(name.dropLast(4)) : name
     }
 
     private static func isInside(_ path: String, _ directory: String) -> Bool {

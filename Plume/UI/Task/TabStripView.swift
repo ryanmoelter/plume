@@ -162,11 +162,17 @@ struct TabStripView: View {
     }
 
     /// One bar per shown group, under its parent through its last shown
-    /// chip, each level of nesting a step lower. Every group holding the
+    /// chip. A group enclosing another shown group sits a step lower, so the
+    /// innermost bar is the nearest to the chips. Every group holding the
     /// pane's selected tab is highlighted.
     private func groupBars(_ grouping: TabStripGrouping) -> [TabStripGroupBars.Bar] {
         let highlighted = tabs.first { shown.contains($0.id) }.map { grouping.groupParents(containing: $0.id) } ?? []
-        return grouping.visibleGroups.compactMap { group in
+        let visible = grouping.visibleGroups
+        func levels(_ group: TabStripGrouping.Group) -> Int {
+            let inner = visible.filter { $0.range != group.range && group.range.contains($0.range.lowerBound) && group.range.contains($0.range.upperBound) }
+            return 1 + (inner.map(levels).max() ?? 0)
+        }
+        return visible.compactMap { group in
             guard let parent = chipFrames[group.parentID],
                   let last = chipFrames[grouping.lastVisibleID(in: group)] else { return nil }
             let end = max(last.maxX, toggleFrames[group.parentID]?.maxX ?? last.maxX)
@@ -176,7 +182,7 @@ struct TabStripView: View {
                     + (paneCount > 1 ? " (pane \(pane + 1))" : ""),
                 minX: parent.minX,
                 maxX: end,
-                y: parent.maxY + 2 + CGFloat(group.depth) * 3,
+                y: parent.maxY + 2 + CGFloat(levels(group) - 1) * 3,
                 isHighlighted: highlighted.contains(group.parentID)
             )
         }

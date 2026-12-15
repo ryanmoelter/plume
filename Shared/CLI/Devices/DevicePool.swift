@@ -13,6 +13,8 @@ nonisolated protocol DeviceEnvironment: AnyObject {
     func now() -> Date
     /// Every device adb lists, emulators included. Throws when adb can't be run.
     func adbDevices() throws -> [PhysicalDevice]
+    /// The device's `ro.serialno`, or nil when the read fails.
+    func hardwareSerial(of serial: String) -> String?
     /// The AVD behind each running emulator's serial, booting ones included.
     func emulatorAVDs() -> [String: String]
     func emulatorInstanceIDs() -> [String: String]
@@ -119,7 +121,36 @@ nonisolated final class DevicePool {
         var devices: Result<[PhysicalDevice], any Error>
         var emulatorAVDs: [String: String]
         var emulatorInstanceIDs: [String: String] = [:]
+        /// Each listed physical device's lease key, by adb serial.
+        var phoneKeys: [String: String] = [:]
         var readAt: Date
+
+        func key(of serial: String) -> String { phoneKeys[serial] ?? serial }
+
+        /// The listed serials and their lease keys, which `reap` keeps leases on.
+        var liveKeys: Set<String> {
+            let serials = ((try? devices.get()) ?? []).map(\.serial)
+            return Set(serials).union(serials.map(key(of:)))
+        }
+
+        /// Each phone's ready serials by lease key, USB first, then an mDNS name, then an address.
+        var connections: [String: [String]] {
+            func rank(_ serial: String) -> Int {
+                !ADBWireless.isNetworkSerial(serial) ? 0 : ADBWireless.address(serial) == nil ? 1 : 2
+            }
+            let ready = ((try? devices.get()) ?? []).filter { $0.isReady && phoneKeys[$0.serial] != nil }.map(\.serial)
+            return Dictionary(grouping: ready, by: key(of:)).mapValues { serials in
+                serials.enumerated()
+                    .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+                    .map(\.element)
+            }
+        }
+
+        /// Whether a claim may hand out `serial`: not a phone, or the phone's preferred connection.
+        func isPreferredConnection(_ serial: String) -> Bool {
+            guard phoneKeys[serial] != nil else { return true }
+            return connections[key(of: serial)]?.first == serial
+        }
     }
 
     private struct Snapshot {
@@ -128,6 +159,8 @@ nonisolated final class DevicePool {
         var reaped: [String]
         /// `booted.json`, saved after the body when it changed.
         var boots: BootRegistry
+        /// Set when `trackPhones` changed a lease, which the registry must save.
+        var tracked = false
 
         var emulatorAVDs: [String: String] { live.emulatorAVDs }
 
@@ -137,7 +170,24 @@ nonisolated final class DevicePool {
 
     func readLive() -> Live {
         let readAt = environment.now()
-        return Live(devices: Result { try environment.adbDevices() }, emulatorAVDs: environment.emulatorAVDs(), emulatorInstanceIDs: environment.emulatorInstanceIDs(), readAt: readAt)
+        let devices = Result { try environment.adbDevices() }
+        return Live(
+            devices: devices,
+            emulatorAVDs: environment.emulatorAVDs(),
+            emulatorInstanceIDs: environment.emulatorInstanceIDs(),
+            phoneKeys: phoneKeys(of: (try? devices.get()) ?? []),
+            readAt: readAt
+        )
+    }
+
+    /// Reads `ro.serialno` only from a ready Wi-Fi device, since a USB serial already is one.
+    private func phoneKeys(of devices: [PhysicalDevice]) -> [String: String] {
+        var keys: [String: String] = [:]
+        for device in devices where !Self.isEmulator(device.serial) && !Self.isRemoteSerial(device.serial) {
+            let hardware = device.isReady && device.isNetwork ? environment.hardwareSerial(of: device.serial) : nil
+            keys[device.serial] = DeviceRegistry.phoneKey(adbSerial: device.serial, hardwareSerial: hardware)
+        }
+        return keys
     }
 
     /// Reaps, sweeps the emulator boot rows, then runs `body` under the lock. adb is read first,
@@ -159,8 +209,7 @@ nonisolated final class DevicePool {
             var registry = try store.load()
             let unreapedPending = registry.pendingAVDs
             let now = environment.now()
-            let serials = (try? live.devices.get()).map { Set($0.map(\.serial)) } ?? []
-            var reaped = registry.reap(liveSerials: serials, emulatorAVDs: live.emulatorAVDs, readAt: Date(timeIntervalSince1970: floor(live.readAt.timeIntervalSince1970)), now: now)
+            var reaped = registry.reap(liveKeys: live.liveKeys, emulatorAVDs: live.emulatorAVDs, readAt: Date(timeIntervalSince1970: floor(live.readAt.timeIntervalSince1970)), now: now)
             let loadedBoots = try store.loadBoots()
             var boots = loadedBoots
             for avd in registry.pendingAVDs {
@@ -169,10 +218,11 @@ nonisolated final class DevicePool {
                 reaped.append("reaped stale pending boot of \(avd)")
             }
             if !reapsLeases { reaped = [] }
+            let tracked = reapsLeases && registry.trackPhones(phoneKeys: live.phoneKeys, connections: live.connections)
             let swept = Self.sweepBoots(&boots, registry: registry, live: live, now: now, budget: limits.budget, shutsDown: shutsDown)
             shutdowns = swept.shutdowns
             if warnReaped { (reaped + swept.messages).forEach(warn) }
-            var snapshot = Snapshot(registry: registry, live: live, reaped: reaped + swept.messages, boots: boots)
+            var snapshot = Snapshot(registry: registry, live: live, reaped: reaped + swept.messages, boots: boots, tracked: tracked)
             let outcome = Result { try body(&snapshot) }
             var saved = if case .success = outcome { snapshot.boots } else { boots }
             if !reapsLeases {
@@ -188,7 +238,7 @@ nonisolated final class DevicePool {
     }
 
     private func saveIfReaped(_ snapshot: Snapshot) throws {
-        if !snapshot.reaped.isEmpty { try store.save(snapshot.registry) }
+        if !snapshot.reaped.isEmpty || snapshot.tracked { try store.save(snapshot.registry) }
     }
 
     private func newLease(
@@ -223,7 +273,7 @@ nonisolated final class DevicePool {
         let leased = (try? store.load())?.devices ?? [:]
         var forms: [String: DeviceForm] = [:]
         for device in devices where device.isReady && !Self.isRemoteSerial(device.serial) && serials(device) {
-            let held = leased[device.serial]
+            let held = leased[live.key(of: device.serial)]
             if let held, held.owner != claimant.owner { continue }
             if let form = held?.form ?? environment.form(of: device, avd: live.emulatorAVDs[device.serial]) {
                 forms[device.serial] = form
@@ -244,7 +294,8 @@ nonisolated final class DevicePool {
                 try saveIfReaped(snapshot)
                 throw CLIFailure("\(serial) is not a connected device (not in `adb devices`)")
             }
-            let key = snapshot.registry.leaseKey(for: serial) ?? serial
+            let phone = snapshot.live.key(of: serial)
+            let key = snapshot.registry.devices[phone] != nil ? phone : snapshot.registry.leaseKey(for: serial) ?? phone
             if var held = snapshot.registry.devices[key] {
                 guard held.owner == claimant.owner else { throw DevicePoolError.conflict(key: key, lease: held) }
                 held.expiresAt = now.addingTimeInterval(ttl)
@@ -271,15 +322,15 @@ nonisolated final class DevicePool {
                 throw CLIFailure("\(serial) (\(avd)) is shutting down; claim again in a moment")
             }
             let lease = newLease(for: device, avd: avd, form: cheapForm(avd: avd), claimant: claimant, ttl: ttl, now: now)
-            snapshot.registry.devices[serial] = lease
+            snapshot.registry.devices[key] = lease
             if let avd { snapshot.boots[.emulator, avd]?.idleSince = nil }
             try store.save(snapshot.registry)
-            return (serial, lease, false)
+            return (key, lease, false)
         }
     }
 
     private enum AcquirePlan {
-        case leased(serial: String, lease: DeviceLease, reused: Bool)
+        case leased(key: String, serial: String, lease: DeviceLease, reused: Bool)
         /// A boot must first count the other kinds, which is read outside the lock.
         case needsCensus
         case boot(BootTicket)
@@ -301,7 +352,7 @@ nonisolated final class DevicePool {
         ttl: TimeInterval,
         kind: DeviceKindFilter,
         form: DeviceForm?
-    ) throws -> (serial: String, lease: DeviceLease, reused: Bool) {
+    ) throws -> (key: String, serial: String, lease: DeviceLease, reused: Bool) {
         try withReaped(shutsDown: true) { try saveIfReaped($0) }
         var live = readLive()
         var forms = form == nil ? [:] : formsOutsideLock(live: live, claimant: claimant) { kind.admits(isEmulator: Self.isEmulator($0.serial)) }
@@ -319,8 +370,8 @@ nonisolated final class DevicePool {
         }
 
         switch chosen {
-        case .leased(let serial, let lease, let reused):
-            return (serial, lease, reused)
+        case .leased(let key, let serial, let lease, let reused):
+            return (key, serial, lease, reused)
         case .needsCensus:
             preconditionFailure("a counted plan never needs a census")
         case .boot(let ticket):
@@ -366,7 +417,7 @@ nonisolated final class DevicePool {
                 )
                 snapshot.registry.devices[serial] = lease
                 try store.save(snapshot.registry)
-                return (serial, lease, false)
+                return (serial, serial, lease, false)
             }
         }
     }
@@ -387,13 +438,17 @@ nonisolated final class DevicePool {
             let pendingAVDs = snapshot.registry.pendingAVDs
             let registry = snapshot.registry
             let boots = snapshot.boots
-            func isMine(_ device: PhysicalDevice) -> Bool { registry.devices[device.serial]?.owner == claimant.owner }
-            let ready = try snapshot.connected().filter { $0.isReady && !Self.isRemoteSerial($0.serial) }
+            let live = snapshot.live
+            func isMine(_ device: PhysicalDevice) -> Bool { registry.devices[live.key(of: device.serial)]?.owner == claimant.owner }
+            let ready = try snapshot.connected().filter {
+                $0.isReady && !Self.isRemoteSerial($0.serial) && live.isPreferredConnection($0.serial)
+            }
             // A device the claimant already holds comes first, so claiming again renews it.
             for device in ready.filter(isMine) + ready.filter({ !isMine($0) }) {
                 let isEmulator = Self.isEmulator(device.serial)
                 guard kind.admits(isEmulator: isEmulator) else { continue }
-                let held = snapshot.registry.devices[device.serial]
+                let key = live.key(of: device.serial)
+                let held = snapshot.registry.devices[key]
                 if let held, held.owner != claimant.owner { continue }
                 let avd = snapshot.emulatorAVDs[device.serial]
                 // Booted for another claimant who hasn't leased it yet. The claimant's own boot is
@@ -409,13 +464,13 @@ nonisolated final class DevicePool {
 
                 var lease = held ?? newLease(for: device, avd: avd, form: deviceForm, claimant: claimant, ttl: ttl, now: now)
                 lease.expiresAt = now.addingTimeInterval(ttl)
-                snapshot.registry.devices[device.serial] = lease
+                snapshot.registry.devices[key] = lease
                 if let avd {
                     snapshot.registry.pending[DeviceRegistry.pendingKey(avd: avd)] = nil
                     snapshot.boots[.emulator, avd]?.idleSince = nil
                 }
                 try store.save(snapshot.registry)
-                return .leased(serial: device.serial, lease: lease, reused: held != nil)
+                return .leased(key: key, serial: lease.serial ?? device.serial, lease: lease, reused: held != nil)
             }
 
             guard let avdList else {
@@ -614,9 +669,12 @@ nonisolated final class DevicePool {
             .map { (key: $0.key, lease: $0.value) }
     }
 
-    /// The registry key a command names: a key itself, or a remote lease's current adb serial.
+    /// The registry key a command names: a key itself, a remote or physical lease's current adb
+    /// serial, or a Wi-Fi serial of a phone leased under another connection.
     func leaseKey(for serial: String) throws -> String {
-        try store.load().leaseKey(for: serial) ?? serial
+        if let key = try store.load().leaseKey(for: serial) { return key }
+        guard ADBWireless.isNetworkSerial(serial) else { return serial }
+        return DeviceRegistry.phoneKey(adbSerial: serial, hardwareSerial: environment.hardwareSerial(of: serial))
     }
 
     /// The remote lease `owner` holds, not yet renewed, since the reservation behind it has to be
@@ -710,7 +768,7 @@ nonisolated final class DevicePool {
         let remoteBySerial = registry.remoteLeasesBySerial
         var rows: [DeviceListingRow] = connected.map { device in
             let remote = remoteBySerial[device.serial]?.lease
-            let lease = registry.devices[device.serial] ?? remote
+            let lease = registry.devices[snapshot.live.key(of: device.serial)] ?? remote
             let avd = snapshot.emulatorAVDs[device.serial]
             return DeviceListingRow(
                 serial: device.serial,
@@ -721,8 +779,8 @@ nonisolated final class DevicePool {
                 lease: lease
             )
         }
-        let live = Set(connected.map(\.serial))
-        for (key, lease) in registry.devices.sorted(by: { $0.key < $1.key }) where !live.contains(lease.serial ?? key) {
+        let live = snapshot.live.liveKeys
+        for (key, lease) in registry.devices.sorted(by: { $0.key < $1.key }) where !live.contains(lease.serial ?? key) && !live.contains(key) {
             let state = lease.kind == .remote ? "remote" : "absent"
             rows.append(DeviceListingRow(serial: lease.serial ?? key, kind: lease.kind, avd: lease.avd, form: lease.form, state: state, lease: lease))
         }

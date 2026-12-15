@@ -155,9 +155,11 @@ nonisolated enum SubagentSpawnScanner {
 /// spawning call's `tool_use_id`, which `signal(forAgentID:toolUseID:)` joins
 /// to the agent through the sidecar's `toolUseId`.
 ///
-/// Of the named records, the notification is the one current CLI builds
-/// actually write. `task_status` appears nowhere in the sampled corpus, which
-/// is what left finished subagents reading `working`.
+/// Of the named records, the notification is what reports a finish.
+/// `task_status` is a snapshot the CLI writes right after a compaction, one per
+/// background task still alive, so most of them say `running`. That is why it
+/// shares the notification's mapping: a status it does not recognize yields no
+/// signal, rather than ending an agent that is still at work.
 nonisolated struct SubagentSpawnResults: Sendable, Equatable {
     private var signalsByAgentID: [String: SubagentParentSignal] = [:]
     private var interruptedToolUseIDs: Set<String> = []
@@ -186,8 +188,9 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
            let signal = Self.signal(forNotificationStatus: output.status) {
             record(signal, for: output.taskID)
         }
-        if let task = entry.attachment?.taskStatus {
-            record(Self.signal(forStatus: task.status), for: task.taskID)
+        if let task = entry.attachment?.taskStatus,
+           let signal = Self.signal(forNotificationStatus: task.status) {
+            record(signal, for: task.taskID)
         }
         if let notification = entry.taskNotification,
            let signal = Self.signal(forNotificationStatus: notification.status) {
@@ -216,11 +219,9 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
         return .stopped
     }
 
-    /// Anything that is not a launch acknowledgement and not an outright
-    /// failure is a real report, so an unfamiliar status reads as done rather
-    /// than pinning the row at working forever.
-    /// A notification's status is a word lifted out of a plain string, so an
-    /// unrecognized one yields no signal at all rather than a wrong one.
+    /// Shared by notifications, `TaskOutput` results and `task_status`
+    /// snapshots, all of which can describe an agent still running, so an
+    /// unrecognized status yields no signal at all rather than a wrong one.
     ///
     /// `killed` and `stopped` say the agent is no longer running without
     /// saying what it did. The CLI writes them only once it has stopped, so
@@ -236,6 +237,9 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
         }
     }
 
+    /// A spawn result's status. Anything that is not a launch acknowledgement
+    /// and not an outright failure is a real report, so an unfamiliar status
+    /// reads as done rather than pinning the row at working forever.
     private static func signal(forStatus status: String?) -> SubagentParentSignal {
         switch status {
         case "async_launched", "forked": .launched

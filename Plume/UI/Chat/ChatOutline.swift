@@ -210,8 +210,9 @@ enum ChatOutlineBuilder {
     /// under that role that the user never typed — an interruption marker, a
     /// slash command's caveat and output, a background task reporting back —
     /// and anchoring on those would put a landmark where nothing was said.
-    /// `InjectedContent.isUserProse` already draws that line for the chat, so
-    /// the map follows it rather than inventing a second rule.
+    /// `InjectedContent.isSentByUser` draws that line, and
+    /// `ChatMessage.isSentByUser` applies it to whole messages for the
+    /// chat's turns, so the map and the turns agree on what the user sent.
     private static func userInputKind(of piece: ChatPiece) -> ChatOutline.Kind? {
         if case .toolCall(let call, _) = piece.content, let interactive = call.interactive {
             // Neither is the user's message, but both are the user's turn,
@@ -229,6 +230,7 @@ enum ChatOutlineBuilder {
         guard piece.wash != .agentBubble else { return nil }
         switch piece.content {
         case .injected(let content, let text):
+            guard content.isSentByUser else { return nil }
             // An interruption is the user reaching for the conversation
             // rather than writing in it, and it marks where a turn was cut
             // short — which is exactly what a reader scans back for.
@@ -239,7 +241,7 @@ enum ChatOutlineBuilder {
             if case .shellCommand(let command) = content {
                 return .shellCommand(firstLine(of: command))
             }
-            return content.isUserProse ? .prompt(firstLine(of: text)) : nil
+            return .prompt(firstLine(of: text))
         case .markdown, .codeSegment, .listSegment, .image:
             return .prompt(firstLine(of: promptText(of: piece).replacingOccurrences(of: String(ReferenceChipText.placeholder), with: "")))
         default:
@@ -285,6 +287,8 @@ enum ChatOutlineBuilder {
             toolCallWeight
         case .agentMessageToggle:
             0
+        case .turnToggle:
+            0
         case .notice(let notice):
             proseWeight(of: notice.title, block: nil)
         case .image:
@@ -313,6 +317,8 @@ enum ChatOutlineBuilder {
         case .table(let header, _, let rows):
             (header + rows.flatMap { $0 }).joined(separator: " ")
         case .rule: ""
+        case .media(let items): items.map(\.alt).filter { !$0.isEmpty }.joined(separator: " ")
+        case .details(let summary, _, _): summary
         }
     }
 }

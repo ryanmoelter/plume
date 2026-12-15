@@ -454,7 +454,7 @@ nonisolated enum Devices {
                 claimed = (result.key, serial, result.lease, result.reused)
             } else {
                 let result = try pool.acquire(claimant: claimant, ttl: ttl, kind: kind, form: form)
-                claimed = (result.serial, result.serial, result.lease, result.reused)
+                claimed = (result.key, result.serial, result.lease, result.reused)
             }
             if case .tab(let tabID, let socket) = claimant.owner {
                 showDeviceTab(key: claimed.key, lease: claimed.lease, callerTab: tabID, socket: socket, pool: pool, app: app, console: console)

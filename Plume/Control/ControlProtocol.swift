@@ -925,13 +925,37 @@ nonisolated struct TextResult: Codable, Equatable {
     /// The composer's checkboxes in its visible area, where a `click`
     /// toggles them.
     var checkboxes: [CheckboxDescription]?
+    /// The composer's reference chips in its visible area.
+    var referenceChips: [ReferenceChipDescription]?
 
-    init(text: String, rows: [TextRow]?, selection: TextRange? = nil, checkboxes: [CheckboxDescription]? = nil) {
+    init(
+        text: String,
+        rows: [TextRow]?,
+        selection: TextRange? = nil,
+        checkboxes: [CheckboxDescription]? = nil,
+        referenceChips: [ReferenceChipDescription]? = nil
+    ) {
         self.text = text
         self.rows = rows
         self.selection = selection
         self.checkboxes = checkboxes
+        self.referenceChips = referenceChips
     }
+}
+
+nonisolated struct ReferenceChipDescription: Codable, Equatable {
+    /// The token, trigger included, in UTF-16 offsets into the text.
+    var range: TextRange
+    /// The title as drawn, ending in an ellipsis when cut. Nil for a chip
+    /// that shows its token.
+    var title: String?
+    var fullTitle: String?
+    var isCut: Bool
+    /// One per line the token takes, so more than one means it broke.
+    var rects: [Rect]
+    /// Where the text column ends, which no rect passes.
+    var columnMaxX: Double
+    var toolTip: String?
 }
 
 nonisolated struct CheckboxDescription: Codable, Equatable {

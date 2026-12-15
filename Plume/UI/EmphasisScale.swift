@@ -25,9 +25,8 @@ nonisolated enum Emphasis: CaseIterable {
 
     /// Alpha for fills, strokes and washes drawn over the chat surface.
     ///
-    /// Dark themes need a slightly stronger wash for the same apparent
-    /// separation: a light foreground over a dark ground reads dimmer than the
-    /// reverse at equal alpha.
+    /// Only dividers are stronger in dark themes; a dark-mode wash at the
+    /// light-mode alpha already separates a card from its surface.
     func fillOpacity(for colorScheme: ColorScheme) -> Double {
         let isDark = colorScheme == .dark
         switch self {
@@ -36,7 +35,7 @@ nonisolated enum Emphasis: CaseIterable {
         case .subtle: return 0.6
         case .disabled: return 0.35
         case .divider: return isDark ? 0.20 : 0.15
-        case .backgroundTint: return isDark ? 0.15 : 0.10
+        case .backgroundTint: return 0.10
         }
     }
 

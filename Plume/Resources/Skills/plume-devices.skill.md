@@ -13,7 +13,7 @@ If `plume` is not on PATH, run `"$PLUME_CLI"` instead.
 
 1. Claim before you touch. Any adb, maestro or other direct use of a device must target a serial you hold. `plume devices claim` leases a free device and prints its serial, reusing a booted one or else booting a stopped emulator. `plume devices claim <serial>` claims that device.
 2. Target the device with `ANDROID_SERIAL`, as in `ANDROID_SERIAL=<serial> adb shell ...`. `claim` prints only the serial on stdout, so `ANDROID_SERIAL=$(plume devices claim)` is safe.
-3. `claim` picks emulators only by default. `--kind=any` also allows physical devices, and `--kind=physical` requires one. `--form=phone|tablet|foldable` picks a form factor.
+3. `claim` picks emulators only by default. `--kind=any` also allows physical devices, and `--kind=physical` requires one. `--form=phone|tablet|foldable` picks a form factor. A phone has one lease over USB and Wi-Fi alike. If your Wi-Fi serial stops working, run `plume devices claim --kind=physical` again: it renews your lease and prints the phone's current serial.
 4. Parse `--json` (`plume devices ls --json`, `plume devices claim --json`) rather than the human output. Its keys are camelCase, such as `expiresAt`.
 5. Exit code 2 means another owner holds the lease: tell the user who. Never `release --force` someone else's lease unless the user says so. Exit code 3 means nothing free matches or a boot cap is reached. The refusal names the cap. List the leases, then wait or ask; never bypass the cap by booting a device yourself.
 6. Leases expire after an hour. Run `plume devices renew <serial>` in a long session, and `plume devices release <serial>` (or `--mine`) when you are done.

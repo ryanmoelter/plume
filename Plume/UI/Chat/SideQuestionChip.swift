@@ -110,6 +110,7 @@ struct SideQuestionChip: View, ThemedView {
                     // Each block pads itself off the chat list's edges, which
                     // would indent the answer from the question above it.
                     .padding(.horizontal, -dimensions.horizontalEdgePadding)
+                    .environment(\.markdownSourceTrust, .local)
             }
         case let .failed(message):
             scrolling {
