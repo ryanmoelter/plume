@@ -69,31 +69,33 @@ nonisolated protocol TurnSummaryModel: Sendable {
 
 /// Apple's on-device model.
 nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
+    /// No instruction gives an example summary: the model copies an
+    /// example's nouns into turns that never touched them.
     static let oneLineInstructions = """
-        You summarize one turn of work by an AI coding agent, from a log of what it did. \
-        Reply with a single short sentence of at most ten words saying what the agent actually did, \
-        in plain past tense, such as "Fixed the flaky login test" or "Added image paste to the composer". \
-        Be specific: name the feature, file or bug. Never quote a command or code. \
-        No preamble, no quotes, no final period.
+        You summarize one turn of work by an AI coding agent, from a log of it. \
+        Reply with a single short sentence of at most twelve words saying what the whole turn accomplished, \
+        covering all of its steps, not only the first. Use plain past tense. \
+        Use only what the log says: never add a file, feature or task it doesn't name. \
+        Never quote a command or code. No preamble, no quotes, no final period.
         """
 
     static let bulletsInstructions = """
-        You summarize one turn of work by an AI coding agent, from a log of what it did. \
+        You summarize one turn of work by an AI coding agent, from a log of it. \
         Reply with two to five bullets, one per line, each starting with "- ". \
-        Each bullet is a short phrase of a few words in plain past tense saying what the agent did, \
-        such as "- Read the login tests" or "- Fixed a race in the session cache". \
-        Be specific: name files, features and bugs, but never quote a command or code. \
-        No preamble, no headings, no summary line, nothing but the bullets.
+        Each bullet is a short phrase in plain past tense for a step the log lists, or for the outcome its final reply gives. \
+        Use only what the log says: never add a file, feature or task it doesn't name. \
+        Never describe waiting, tools or how the agent works, only what got done. \
+        Never quote a command or code. No preamble, no headings, no summary line, nothing but the bullets.
         """
 
     static let liveBulletsInstructions = """
         You summarize the work so far of one turn by an AI coding agent that is still running, from a log of it. \
         The "Goal" line is what the agent was asked to do. It is not done yet, so never describe it as done. \
-        Reply with one to four bullets, one per line, each starting with "- ". \
-        Each bullet is a short phrase of a few words in plain past tense describing only steps the log lists as "Done", \
-        such as "- Read the login tests" or "- Ran the unit tests". Never quote a command or code. \
-        Never mention a step the log does not list as done. \
-        No preamble, no headings, no "Summary:" line, nothing but the bullets.
+        Reply with one bullet per "Done" line, at most four, one per line, each starting with "- ". \
+        Each bullet restates one done step as a short phrase in plain past tense. \
+        Use only what the log says: never add a file, feature or task it doesn't name. \
+        Never describe waiting, tools, upcoming steps or how the agent works. \
+        Never quote a command or code. No preamble, no headings, no "Summary:" line, nothing but the bullets.
         """
 
     /// Reads the model's availability, which is observable, so a view that
@@ -149,15 +151,20 @@ nonisolated enum TurnSummaryReply {
 
     /// Up to `maximumBullets` bullets, each without its marker. A "Summary:"
     /// line restates the bullets, and in a live turn it tends to claim the
-    /// goal as done.
+    /// goal as done. A bullet about the agent's process, such as "Awaiting
+    /// next call", names no step.
     static func bullets(_ reply: String) -> [String] {
         let bullets = lines(of: reply)
-            .filter { !$0.hasSuffix(":") && !$0.lowercased().hasPrefix("summary:") }
+            .filter { !$0.hasSuffix(":") && !$0.lowercased().hasPrefix("summary:") && !describesProcess($0) }
             .map(cleaned)
             .filter { !$0.isEmpty }
             .map { $0.prefix(1).uppercased() + $0.dropFirst() }
         var seen: Set<String> = []
         return Array(bullets.filter { seen.insert($0).inserted }.prefix(maximumBullets))
+    }
+
+    static func describesProcess(_ line: String) -> Bool {
+        line.lowercased().contains(/\b(awaiting|waiting|wait for|next call|next step|tool call)\b|\busing\b.*\btools?\b/)
     }
 
     /// Without backticks, which the row draws as plain text, and without

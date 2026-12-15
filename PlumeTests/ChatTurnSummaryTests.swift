@@ -229,6 +229,42 @@ struct ChatTurnSummaryTests {
         #expect(model.digests.first?.contains("Goal, not done yet: ") == true)
     }
 
+    @Test func everyStepOfAFinishedTurnReachesTheModel() async {
+        let model = StubTurnSummaryModel()
+        let store = makeStore(model)
+        let messages = [
+            message("u1", .user, [.markdown("List, count and read the scratch files")]),
+            message("a1", .assistant, [call("t1", "Bash", description: "List scratch files", result: "ok")]),
+            message("a2", .assistant, [call("t2", "Bash", description: "Count scratch files", result: "4")]),
+            message("a3", .assistant, [call("t3", detail: "notes.txt", result: "TODO")]),
+            message("a4", .assistant, [.markdown("Four files.")], stop: "end_turn")
+        ]
+        await annotate(store, messages, status: .awaitingReply, mode: .oneLine)
+        #expect(model.digests == ["""
+            Request: List, count and read the scratch files
+            Step: List scratch files
+            Step: Count scratch files
+            Step: Read: notes.txt
+            Final reply: Four files.
+            """])
+    }
+
+    /// The model copies an example's nouns into turns that never touched
+    /// them, so no instruction may quote an example phrase.
+    @Test func theInstructionsQuoteNoExample() {
+        for instructions in [
+            OnDeviceTurnSummaryModel.oneLineInstructions,
+            OnDeviceTurnSummaryModel.bulletsInstructions,
+            OnDeviceTurnSummaryModel.liveBulletsInstructions
+        ] {
+            #expect(!instructions.contains("such as"))
+            #expect(!instructions.contains("e.g."))
+            let quoted = instructions.split(separator: "\"", omittingEmptySubsequences: false).enumerated()
+                .filter { $0.offset.isMultiple(of: 2) == false }.map(\.element)
+            #expect(quoted.allSatisfy { !$0.contains(/[A-Za-z] [A-Za-z]/) }, "\(quoted)")
+        }
+    }
+
     // MARK: - Replies
 
     @Test func aOneLineReplyLosesItsDressing() {
@@ -255,6 +291,33 @@ struct ChatTurnSummaryTests {
     @Test func bulletsDropASummaryLine() {
         let reply = "- Created d1 and d2\n- Summary: Created d1 and d2, and removed d3"
         #expect(TurnSummaryReply.bullets(reply) == ["Created d1 and d2"])
+    }
+
+    @Test func bulletsDropLinesAboutTheProcess() {
+        let reply = """
+            - Awaiting next call
+            - Using Bash tool sequentially with specified parameters
+            - Waiting for the build
+            - Checked alpha
+            """
+        #expect(TurnSummaryReply.bullets(reply) == ["Checked alpha"])
+        #expect(TurnSummaryReply.bullets("- Ran the tool installer\n- Fixed the tooltip") == ["Ran the tool installer", "Fixed the tooltip"])
+    }
+
+    @Test func aReplyOfOnlyProcessKeepsTheLastBullets() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.success("- Read a.swift")]
+        let clock = Clock(start)
+        let store = makeStore(model, clock: clock)
+        await annotate(store, liveTurn, status: .working, mode: .bullets)
+
+        clock.now = start.addingTimeInterval(21)
+        model.replies = [.success("- Awaiting next call")]
+        var grown = liveTurn
+        grown.append(message("a3", .assistant, [call("t2", detail: "b.swift", result: "ok")]))
+        let toggle = await annotate(store, grown, status: .working, mode: .bullets)
+        #expect(model.digests.count == 2)
+        #expect(toggle?.summary == .bullets(["Read a.swift"]))
     }
 
     // MARK: - Job
