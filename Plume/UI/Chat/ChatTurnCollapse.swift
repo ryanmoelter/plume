@@ -171,7 +171,7 @@ enum ChatTurnCollapse {
         /// Paces the activity the row shows. Set by `ChatActivityPacing`;
         /// nil shows `activity` as it is.
         var pacer: ChatActivityPacer?
-        /// Labs' on-device summary of the turn. Set by `ChatTurnSummaries`.
+        /// The on-device summary of the turn. Set by `ChatTurnSummaries`.
         var summary: TurnSummaryDisplay?
     }
 
