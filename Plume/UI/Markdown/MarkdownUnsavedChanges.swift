@@ -48,7 +48,18 @@ enum MarkdownUnsavedChanges {
         )
     }
 
-    static func ask(_ text: AlertText) -> UnsavedChangesChoice {
+    /// A sheet on `window`, which keeps the main run loop running while it
+    /// waits; app-modal only when there is no window.
+    static func ask(_ text: AlertText, in window: NSWindow?) async -> UnsavedChangesChoice {
+        choice(for: await present(choiceAlert(text), in: window))
+    }
+
+    /// App-modal, for a caller that can't wait on a task.
+    static func askModally(_ text: AlertText) -> UnsavedChangesChoice {
+        choice(for: choiceAlert(text).runModal())
+    }
+
+    private static func choiceAlert(_ text: AlertText) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = text.title
         alert.informativeText = text.message
@@ -57,10 +68,32 @@ enum MarkdownUnsavedChanges {
         let discard = alert.addButton(withTitle: "Don't Save")
         discard.hasDestructiveAction = true
         alert.alertStyle = .warning
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: return .save
-        case .alertThirdButtonReturn: return .discard
-        default: return .cancel
+        return alert
+    }
+
+    private static func choice(for response: NSApplication.ModalResponse) -> UnsavedChangesChoice {
+        switch response {
+        case .alertFirstButtonReturn: .save
+        case .alertThirdButtonReturn: .discard
+        default: .cancel
+        }
+    }
+
+    #if DEBUG
+    /// The sheets `present` is waiting on, in the order they were shown, for
+    /// the control server's `markdown.alert`.
+    private(set) static var shownSheets: [NSAlert] = []
+    #endif
+
+    @discardableResult
+    private static func present(_ alert: NSAlert, in window: NSWindow?) async -> NSApplication.ModalResponse {
+        guard let window else { return alert.runModal() }
+        #if DEBUG
+        shownSheets.append(alert)
+        defer { shownSheets.removeAll { $0 === alert } }
+        #endif
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
         }
     }
 
@@ -74,43 +107,74 @@ enum MarkdownUnsavedChanges {
 
     /// Whether a save the user asked for may go on. Saving over a change
     /// made outside Plume asks first.
-    static func confirmOverwrite(_ document: MarkdownDocument) -> Bool {
+    static func confirmOverwrite(_ document: MarkdownDocument, in window: NSWindow?) async -> Bool {
         guard document.saveReplacesOutsideChange else { return true }
-        let text = overwriteAlertText(fileName: document.fileName)
+        return await present(overwriteAlert(fileName: document.fileName), in: window) == .alertFirstButtonReturn
+    }
+
+    private static func confirmOverwriteModally(_ document: MarkdownDocument) -> Bool {
+        guard document.saveReplacesOutsideChange else { return true }
+        return overwriteAlert(fileName: document.fileName).runModal() == .alertFirstButtonReturn
+    }
+
+    private static func overwriteAlert(fileName: String) -> NSAlert {
+        let text = overwriteAlertText(fileName: fileName)
         let alert = NSAlert()
         alert.messageText = text.title
         alert.informativeText = text.message
         alert.addButton(withTitle: text.saveTitle)
         alert.addButton(withTitle: "Cancel")
         alert.alertStyle = .warning
-        return alert.runModal() == .alertFirstButtonReturn
+        return alert
     }
 
-    static func showError(_ error: Error) {
+    static func showError(_ error: Error, in window: NSWindow?) async {
+        await present(errorAlert(error), in: window)
+    }
+
+    private static func errorAlert(_ error: Error) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "The file couldn't be saved."
         alert.informativeText = error.localizedDescription
         alert.alertStyle = .warning
-        alert.runModal()
+        return alert
     }
+
+    /// The window an alert about `task` attaches to.
+    static func window(for task: WorkTask?) -> NSWindow? {
+        CLICommandHandler.shared.window(showing: task?.id) ?? NSApp.keyWindow ?? NSApp.mainWindow
+    }
+
+    /// Tabs and tasks with a question already on screen, so a second request
+    /// doesn't queue a second sheet behind it.
+    private static var asking: Set<UUID> = []
 
     /// Runs `close` once the tab's unsaved changes are saved or discarded. A
     /// failed save keeps the tab open, and typing during the save asks again.
     static func confirmClose(_ tab: TaskTab, then close: @escaping () -> Void) {
+        guard unsavedDocument(of: tab) != nil else { return close() }
+        guard asking.insert(tab.id).inserted else { return }
+        Task {
+            await askToClose(tab, then: close)
+            asking.remove(tab.id)
+        }
+    }
+
+    private static func askToClose(_ tab: TaskTab, then close: () -> Void) async {
+        guard isLive(tab) else { return }
         guard let document = unsavedDocument(of: tab) else { return close() }
-        switch ask(closeAlertText(fileName: document.fileName)) {
+        let window = window(for: tab.task)
+        switch await ask(closeAlertText(fileName: document.fileName), in: window) {
         case .save:
-            guard confirmOverwrite(document) else { return }
-            Task {
-                do {
-                    try await document.save()
-                    guard isLive(tab) else { return }
-                    confirmClose(tab, then: close)
-                } catch {
-                    showError(error)
-                }
+            guard await confirmOverwrite(document, in: window) else { return }
+            do {
+                try await document.save()
+            } catch {
+                return await showError(error, in: window)
             }
-        case .discard: close()
+            await askToClose(tab, then: close)
+        case .discard:
+            if isLive(tab) { close() }
         case .cancel: break
         }
     }
@@ -118,38 +182,49 @@ enum MarkdownUnsavedChanges {
     /// Runs `proceed` once every unsaved markdown tab of `task` is saved or
     /// discarded. Typing during the save asks again.
     static func confirmRemoval(of task: WorkTask, verb: String, then proceed: @escaping () -> Void) {
+        guard task.tabs.contains(where: { unsavedDocument(of: $0) != nil }) else { return proceed() }
+        guard asking.insert(task.id).inserted else { return }
+        Task {
+            await askToRemove(task, verb: verb, then: proceed)
+            asking.remove(task.id)
+        }
+    }
+
+    private static func askToRemove(_ task: WorkTask, verb: String, then proceed: () -> Void) async {
+        guard isLive(task) else { return }
         let documents = task.tabs.compactMap(unsavedDocument(of:))
         guard !documents.isEmpty else { return proceed() }
-        switch ask(removalAlertText(fileNames: documents.map(\.fileName), verb: verb)) {
+        let window = window(for: task)
+        switch await ask(removalAlertText(fileNames: documents.map(\.fileName), verb: verb), in: window) {
         case .save:
-            guard documents.allSatisfy(confirmOverwrite) else { return }
-            Task {
-                do {
-                    for document in documents { try await document.save() }
-                    guard isLive(task) else { return }
-                    confirmRemoval(of: task, verb: verb, then: proceed)
-                } catch {
-                    showError(error)
-                }
+            for document in documents {
+                guard await confirmOverwrite(document, in: window) else { return }
             }
-        case .discard: proceed()
+            do {
+                for document in documents { try await document.save() }
+            } catch {
+                return await showError(error, in: window)
+            }
+            await askToRemove(task, verb: verb, then: proceed)
+        case .discard:
+            if isLive(task) { proceed() }
         case .cancel: break
         }
     }
 
-    /// Whether quitting may go on. Saves on the main thread, since the quit
-    /// can't wait on a task.
+    /// Whether quitting may go on. App-modal, and saves on the main thread,
+    /// since `applicationShouldTerminate` can't wait on a task.
     static func confirmQuit(store: MarkdownDocumentStore = .shared) -> Bool {
         let documents = store.unsavedDocuments
         guard !documents.isEmpty else { return true }
-        switch ask(quitAlertText(fileNames: documents.map(\.fileName))) {
+        switch askModally(quitAlertText(fileNames: documents.map(\.fileName))) {
         case .save:
-            guard documents.allSatisfy(confirmOverwrite) else { return false }
+            guard documents.allSatisfy(confirmOverwriteModally) else { return false }
             do {
                 for document in documents { try document.saveNow() }
                 return true
             } catch {
-                showError(error)
+                errorAlert(error).runModal()
                 return false
             }
         case .discard: return true
@@ -175,13 +250,14 @@ enum MarkdownTabActions {
     /// A no-op unless the document `canSave`, since a menu item's enabled
     /// state can lag the document.
     static func save(_ tab: TaskTab) {
-        guard let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id), document.canSave,
-              MarkdownUnsavedChanges.confirmOverwrite(document) else { return }
+        guard let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id), document.canSave else { return }
+        let window = MarkdownUnsavedChanges.window(for: tab.task)
         Task {
+            guard await MarkdownUnsavedChanges.confirmOverwrite(document, in: window) else { return }
             do {
                 try await document.save()
             } catch {
-                MarkdownUnsavedChanges.showError(error)
+                await MarkdownUnsavedChanges.showError(error, in: window)
             }
         }
     }

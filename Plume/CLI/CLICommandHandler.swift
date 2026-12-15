@@ -83,6 +83,13 @@ final class CLICommandHandler {
 
     var frontmostWindow: WindowRegistration? { frontmostFirst.first }
 
+    /// The frontmost window showing `taskID`, else the frontmost window.
+    func window(showing taskID: UUID?) -> NSWindow? {
+        let windows = frontmostFirst
+        let showing = windows.first { taskID != nil && $0.selectedTaskID() == taskID }?.window()
+        return showing ?? windows.lazy.compactMap { $0.window() }.first
+    }
+
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
         TerminalAlerts.shared.notify(tabID: tabID, title: title, body: body)
     }

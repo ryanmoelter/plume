@@ -11,10 +11,39 @@ nonisolated struct MarkdownOpenParams: Decodable, Equatable {
 }
 
 /// Names a markdown tab by `tabID`, or by a substring of its title; without
-/// either, the frontmost window's selected tab.
+/// either, the frontmost window's selected tab. `maxLength` caps the `text`
+/// `markdown.state` returns, in UTF-16 units.
 nonisolated struct MarkdownTabParams: Decodable, Equatable {
     var tabID: UUID?
     var label: String?
+    var maxLength: Int?
+}
+
+/// `press` names a button of the shown unsaved-changes alert by its title.
+nonisolated struct MarkdownAlertParams: Decodable, Equatable {
+    var press: String?
+}
+
+nonisolated struct MarkdownAlertResult: Encodable, Equatable {
+    struct Alert: Encodable, Equatable {
+        let messageText: String
+        let informativeText: String
+        let buttons: [String]
+        let windowNumber: Int
+    }
+
+    /// Set only when a press was asked for.
+    var pressed: String?
+    /// The alert shown after any press; null when none is.
+    var alert: Alert?
+
+    private enum CodingKeys: String, CodingKey { case pressed, alert }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(pressed, forKey: .pressed)
+        try container.encode(alert, forKey: .alert)
+    }
 }
 
 nonisolated struct MarkdownStateResult: Encodable, Equatable {
@@ -35,13 +64,17 @@ nonisolated struct MarkdownStateResult: Encodable, Equatable {
     /// In UTF-16 code units, as `selection` counts.
     let length: Int
     let selection: Selection
+    /// The editor's text, set by `markdown.state` only, and cut to its
+    /// `maxLength` when one is given.
+    var text: String?
     /// Set by `markdown.save` only: whether the save replaced a change made
     /// outside Plume, which File ▸ Save would have asked about first.
     var overwroteOutsideChange: Bool?
 }
 
-/// `markdown.open`, `markdown.state` and `markdown.save`. The File menu's
-/// open panel is modal, so a driver opens a file here instead.
+/// `markdown.open`, `markdown.state`, `markdown.save` and `markdown.alert`.
+/// The File menu's open panel is modal, so a driver opens a file here
+/// instead.
 @MainActor
 enum ControlMarkdownCommands {
     static func open(_ params: MarkdownOpenParams) async throws -> MarkdownStateResult {
@@ -67,8 +100,46 @@ enum ControlMarkdownCommands {
     }
 
     static func state(_ params: MarkdownTabParams) throws -> MarkdownStateResult {
+        if let maxLength = params.maxLength, maxLength < 0 { throw ControlError.badParams("maxLength must be at least 0") }
         let tab = try markdownTab(params)
-        return state(of: tab, document: MarkdownDocumentStore.shared.existingDocument(for: tab.id))
+        let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id)
+        var result = state(of: tab, document: document)
+        if let text = document?.text as NSString? {
+            let end = min(text.length, params.maxLength ?? text.length)
+            // A zero-length range still widens to the character at 0.
+            result.text = end == 0 ? "" : text.substring(with: text.rangeOfComposedCharacterSequences(for: NSRange(location: 0, length: end)))
+        }
+        return result
+    }
+
+    /// Reads, or presses a button of, the unsaved-changes alert shown as a
+    /// sheet. When several are waiting, the one attached to its window.
+    static func alert(_ params: MarkdownAlertParams) async throws -> MarkdownAlertResult {
+        guard let title = params.press else { return MarkdownAlertResult(alert: shownAlert()) }
+        guard let alert = attachedAlert() else { throw ControlError.notFound("a shown alert") }
+        guard let button = alert.buttons.first(where: { $0.title == title }) else {
+            throw ControlError.notFound("button \"\(title)\" among \(alert.buttons.map(\.title))")
+        }
+        button.performClick(nil)
+        // Lets the sheet's continuation resume, and whatever it asks next
+        // be shown, before reading.
+        try? await Task.sleep(for: .milliseconds(100))
+        return MarkdownAlertResult(pressed: title, alert: shownAlert())
+    }
+
+    private static func attachedAlert() -> NSAlert? {
+        let sheets = MarkdownUnsavedChanges.shownSheets
+        return sheets.first { $0.window.sheetParent != nil } ?? sheets.first
+    }
+
+    private static func shownAlert() -> MarkdownAlertResult.Alert? {
+        guard let alert = attachedAlert() else { return nil }
+        return .init(
+            messageText: alert.messageText,
+            informativeText: alert.informativeText,
+            buttons: alert.buttons.map(\.title),
+            windowNumber: alert.window.sheetParent?.windowNumber ?? alert.window.windowNumber
+        )
     }
 
     static func save(_ params: MarkdownTabParams) async throws -> MarkdownStateResult {

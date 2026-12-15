@@ -28,13 +28,13 @@ The text lives only in the text view's storage. A keystroke never writes it to a
 
 ## Unsaved changes
 
-`MarkdownUnsavedChanges` owns the alerts; `TaskStore.closeTab` stays free of UI.
+`MarkdownUnsavedChanges` owns the alerts; `TaskStore.closeTab` stays free of UI. Each alert is a sheet on the window showing the tab's task, awaited from a task, so the main run loop keeps running while it waits. With no window it falls back to `runModal`. A second close or removal of the same tab or task while its question is up does nothing.
 
 A document needs saving (`MarkdownDocument.needsSave`) when it is dirty, or when its file was deleted on disk and the buffer has text, since the buffer is then the only copy. A file that was missing when the tab opened and is still empty needs nothing. Every alert below and the chip's dot use this one rule.
 
 - Closing a tab that needs saving, by its chip's close button or ⌘W, asks Save / Don't Save / Cancel. A failed save keeps the tab open and shows the error. Typing during the save asks again.
 - Archiving or deleting a task with tabs that need saving asks once, listing the files, before the existing removal flow. `CLICommandHandler.deleteTask`, which app code calls without a user to ask, keeps such a task instead.
-- Quitting with any document that needs saving asks Save All / Don't Save / Cancel before the agents-and-VMs alert. Quitting saves on the main thread, since it can't wait on a task.
+- Quitting with any document that needs saving asks Save All / Don't Save / Cancel before the agents-and-VMs alert. This alert alone is app-modal (`runModal`), and quitting saves on the main thread, since `applicationShouldTerminate` can't wait on a task.
 
 The chip shows a neutral dot while the tab needs saving, and its tooltip is the full path.
 
@@ -48,7 +48,7 @@ The editor obeys the composer's TextKit 2 rules: it never overrides `draw(_:)` a
 
 ## Driving it from an agent
 
-The open panel and the unsaved-changes alerts are modal, so an agent can't drive them. Use these instead:
+The open panel and the quit alert are modal, so an agent can't drive them. Use these instead:
 
 - `plume open <file.md>` from a tab.
-- The debug control server's `markdown.open`, `markdown.state` and `markdown.save` (`docs/control-server.md`). `markdown.save` never asks before overwriting an outside change; its result's `overwroteOutsideChange` says whether it did. The editor is `markdown-editor`, with `value` `dirty` while unsaved; the banner is `markdown-disk-banner`, with `markdown-reload-button` and `markdown-keep-mine-button`.
+- The debug control server's `markdown.open`, `markdown.state` (which returns the buffer as `text`), `markdown.save` and `markdown.alert`, which reads and presses the close, removal and overwrite sheets (`docs/control-server.md`). `markdown.save` never asks before overwriting an outside change; its result's `overwroteOutsideChange` says whether it did. The editor is `markdown-editor`, with `value` `dirty` while unsaved; the banner is `markdown-disk-banner`, with `markdown-reload-button` and `markdown-keep-mine-button`.
