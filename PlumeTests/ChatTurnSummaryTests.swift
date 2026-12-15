@@ -199,20 +199,20 @@ struct ChatTurnSummaryTests {
         #expect(text == ChatTurnDigest.render(entries))
     }
 
-    /// A live turn names its request as the goal, lists only the calls that
-    /// answered, and reads its trailing prose as something said, not as a
-    /// final reply.
+    /// A live turn names its request as the goal and lists only the calls
+    /// that answered. Its prose, which often announces the next step, stays
+    /// out.
     @Test func aLiveDigestListsOnlyWhatIsDone() {
         let messages = [
             message("u1", .user, [.markdown("Run four checks")]),
             message("a1", .assistant, [call("t1", "Bash", detail: "make lint", result: "ok"), call("t2", "Bash", detail: "make test")]),
-            message("a2", .assistant, [.markdown("Lint is clean.")])
+            message("i1", .user, [.markdown("Also check lint")]),
+            message("a2", .assistant, [.markdown("Now I'll remove d3.")])
         ]
         let entries = ChatTurnDigest.entries(opener: messages[0], work: messages[1...], isFinished: false)
         #expect(ChatTurnDigest.render(entries) == """
             Goal, not done yet: Run four checks
             Done: Bash: make lint
-            Said: Lint is clean.
             """)
         let nothingDone = [messages[0], message("a1", .assistant, [call("t1", "Bash", detail: "make lint")])]
         #expect(ChatTurnDigest.entries(opener: nothingDone[0], work: nothingDone[1...], isFinished: false).isEmpty)
@@ -236,20 +236,25 @@ struct ChatTurnSummaryTests {
         #expect(TurnSummaryReply.oneLine("  \n") == nil)
     }
 
-    /// Only a final period goes, and quotes or backticks only when they wrap
-    /// the whole line.
+    /// Backticks go wherever they are; only a final period goes, and quotes
+    /// only when they wrap the whole line.
     @Test func cleaningKeepsWhatIsInsideTheLine() {
-        #expect(TurnSummaryReply.oneLine("Ran `npm test` and fixed .env loading.") == "Ran `npm test` and fixed .env loading")
-        #expect(TurnSummaryReply.oneLine("`make` passed after bumping v1.2.") == "`make` passed after bumping v1.2")
+        #expect(TurnSummaryReply.oneLine("Ran `npm test` and fixed .env loading.") == "Ran npm test and fixed .env loading")
+        #expect(TurnSummaryReply.oneLine("`make` passed after bumping v1.2.") == "Make passed after bumping v1.2")
         #expect(TurnSummaryReply.oneLine("`swift test`") == "Swift test")
         #expect(TurnSummaryReply.oneLine("\"Fixed it\".") == "Fixed it")
         #expect(TurnSummaryReply.oneLine("Waiting on CI...") == "Waiting on CI...")
-        #expect(TurnSummaryReply.bullets("- Edited `a.swift` and `b.swift`.") == ["Edited `a.swift` and `b.swift`"])
+        #expect(TurnSummaryReply.bullets("- Edited `a.swift` and `b.swift`.") == ["Edited a.swift and b.swift"])
     }
 
     @Test func bulletsLoseTheirMarkersAndRepeats() {
         let reply = "Here is what happened:\n- read the tests\n* Read the tests\n2. fixed the race.\n• Ran tests\n- a\n- b\n- c"
         #expect(TurnSummaryReply.bullets(reply) == ["Read the tests", "Fixed the race", "Ran tests", "A", "B"])
+    }
+
+    @Test func bulletsDropASummaryLine() {
+        let reply = "- Created d1 and d2\n- Summary: Created d1 and d2, and removed d3"
+        #expect(TurnSummaryReply.bullets(reply) == ["Created d1 and d2"])
     }
 
     // MARK: - Job

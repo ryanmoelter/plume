@@ -3,10 +3,10 @@ import Foundation
 /// A turn reduced to the text a summarizer reads: what opened it, each tool
 /// call's label, the prose between calls, and the start of the final reply.
 ///
-/// A live turn's digest names the request as its goal, lists only the calls
-/// that have answered, and has no final reply. Given the request as if it
-/// were work, or a call still running, the model lists steps the agent has
-/// yet to take as done.
+/// A live turn's digest names the request as its goal and lists only the
+/// calls that have answered: no prose, no input and no final reply. Given the
+/// request as if it were work, a call still running, or the agent's "Now
+/// I'll …", the model lists steps the agent has yet to take as done.
 nonisolated enum ChatTurnDigest {
     struct Entry: Equatable, Sendable {
         enum Kind: Equatable, Sendable {
@@ -59,7 +59,7 @@ nonisolated enum ChatTurnDigest {
         for message in work {
             switch message.role {
             case .user:
-                if let text = prose(of: message) {
+                if isFinished, let text = prose(of: message) {
                     result.append(Entry(kind: .input, text: trimmed(text, to: noteLimit)))
                 }
             case .notice:
@@ -80,7 +80,7 @@ nonisolated enum ChatTurnDigest {
                         workEntries += 1
                     case .markdown(let text):
                         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !text.isEmpty else { continue }
+                        guard isFinished, !text.isEmpty else { continue }
                         if index >= replyStart {
                             reply.append(text)
                         } else {
