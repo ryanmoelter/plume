@@ -89,7 +89,9 @@ final class MarkdownDocument {
     @ObservationIgnored private var pendingCheck: Task<Void, Never>?
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private var loadWaiters: [CheckedContinuation<Void, Never>] = []
-    @ObservationIgnored private var diskCheckWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var diskCheckWaiters: [(after: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    /// Watcher events handled so far. Read by tests.
+    @ObservationIgnored private(set) var diskCheckCount = 0
     /// Reloads in place after an outside change. Read by tests.
     @ObservationIgnored private(set) var reloadCount = 0
 
@@ -148,9 +150,11 @@ final class MarkdownDocument {
         await withCheckedContinuation { loadWaiters.append($0) }
     }
 
-    /// Returns after the next watcher event has been handled. For tests.
-    func nextDiskCheck() async {
-        await withCheckedContinuation { diskCheckWaiters.append($0) }
+    /// Returns once a watcher event after the `count`th has been handled.
+    /// For tests.
+    func diskCheck(after count: Int) async {
+        guard diskCheckCount <= count else { return }
+        await withCheckedContinuation { diskCheckWaiters.append((count, $0)) }
     }
 
     private func markEdited() {
@@ -201,22 +205,23 @@ final class MarkdownDocument {
 
     // MARK: Disk changes
 
-    /// Discards edits for what the file holds now.
     func reloadFromDisk() {
-        let url = url
-        Task {
-            switch await Self.read(url) {
-            case .text(let text):
-                lastDiskText = text
-                changedDiskText = nil
-                replaceInPlace(with: text)
-                isDirty = false
-                diskState = .inSync
-            case .missing:
-                diskState = .deletedOnDisk
-            case .failed(let message):
-                loadState = .failed(message)
-            }
+        Task { await reload() }
+    }
+
+    /// Discards edits for what the file holds now.
+    func reload() async {
+        switch await Self.read(url) {
+        case .text(let text):
+            lastDiskText = text
+            changedDiskText = nil
+            replaceInPlace(with: text)
+            isDirty = false
+            diskState = .inSync
+        case .missing:
+            diskState = .deletedOnDisk
+        case .failed(let message):
+            loadState = .failed(message)
         }
     }
 
@@ -245,9 +250,10 @@ final class MarkdownDocument {
             let change = await Self.diskChange(at: url, known: known)
             guard !Task.isCancelled else { return }
             handle(change)
-            let waiters = diskCheckWaiters
-            diskCheckWaiters = []
-            for waiter in waiters { waiter.resume() }
+            diskCheckCount += 1
+            let ready = diskCheckWaiters.filter { $0.after < diskCheckCount }
+            diskCheckWaiters.removeAll { $0.after < diskCheckCount }
+            for waiter in ready { waiter.continuation.resume() }
         }
     }
 

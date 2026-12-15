@@ -95,7 +95,7 @@ struct ReviewsSurfaceTests {
         let context = try makeContext()
         let surface = TaskStore.reviewsSurface(in: context)
         let task = TaskStore.createTask(in: context, siblings: [])
-        for kind in [TabKind.agent, .terminal, .device, .reviewQueue] {
+        for kind in [TabKind.agent, .terminal, .device, .reviewQueue, .markdown] {
             #expect(!TaskStore.canAddTab(kind, to: surface))
             #expect(TaskStore.canAddTab(kind, to: task))
         }

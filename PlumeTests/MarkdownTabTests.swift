@@ -1,0 +1,175 @@
+import AppKit
+import Foundation
+import SwiftData
+import Testing
+
+@testable import Plume
+
+/// A markdown tab is named for its file, opens once per file per task, opens
+/// from `plume open` behind the selection unless asked to select it, and
+/// guards unsaved changes with alerts whose text names the files.
+@MainActor
+struct MarkdownTabTests {
+    private let context: ModelContext
+
+    init() throws {
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        context = ModelContext(container)
+    }
+
+    private func markdownFile() throws -> String {
+        let url = FileManager.default.temporaryDirectory.appending(path: "MarkdownTabTests-\(UUID().uuidString).md")
+        try Data("# Notes\n".utf8).write(to: url)
+        return url.path
+    }
+
+    @Test func aTabHasNoFileByDefaultAndIsNamedForItsFile() {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = TaskStore.addTab(to: task, kind: .markdown, in: context)
+        #expect(tab.markdownPath == nil)
+        #expect(tab.displayTitle == "Markdown")
+        tab.markdownPath = "/tmp/docs/README.md"
+        #expect(tab.displayTitle == "README.md")
+    }
+
+    @Test func openingTheSameFileTwiceSelectsTheOneTab() {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let first = TaskStore.openMarkdownTab(path: "/tmp/docs/README.md", in: task, context: context)
+        TaskStore.addTab(to: task, kind: .terminal, in: context)
+
+        let second = TaskStore.openMarkdownTab(path: "/tmp/docs/../docs/README.md", in: task, context: context)
+
+        #expect(second.id == first.id)
+        #expect(task.tabs.filter { $0.kind == .markdown }.count == 1)
+        #expect(task.selectedTabID == first.id)
+    }
+
+    @Test func aNewMarkdownTabLandsAfterTheSelectedTab() {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let selected = task.orderedTabs[0]
+        let terminal = TaskStore.addTab(to: task, kind: .terminal, selecting: false, in: context)
+
+        let tab = TaskStore.openMarkdownTab(path: "/tmp/a.md", in: task, context: context)
+
+        #expect(task.orderedTabs.map(\.id) == [selected.id, tab.id, terminal.id])
+        #expect(task.selectedTabID == tab.id)
+    }
+
+    // MARK: plume open
+
+    private func makeHandler(task: WorkTask, revealed: @escaping () -> Void = {}) -> CLICommandHandler {
+        let handler = CLICommandHandler()
+        handler.orderedWindows = { [] }
+        handler.directories = TabDirectoryStore()
+        handler.registerWindow(UUID(), .init(
+            window: { nil },
+            task: { id in task.id == id ? task : nil },
+            taskIDForTab: { tabID in task.tabs.contains { $0.id == tabID } ? task.id : nil },
+            context: context,
+            reveal: { _ in revealed() }
+        ))
+        return handler
+    }
+
+    @Test func openingFromTheCommandLineAddsATabBehindTheSelection() async throws {
+        let path = try markdownFile()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let selected = task.selectedTabID
+        let handler = makeHandler(task: task)
+
+        let response = await handler.handle(.openMarkdown(.init(path: path, tabID: caller.id, select: false)))
+
+        #expect(response.ok)
+        #expect(response.created == true)
+        let tab = try #require(task.tabs.first { $0.id == response.tabID })
+        #expect(tab.kind == .markdown)
+        #expect(tab.markdownPath == path)
+        #expect(task.selectedTabID == selected)
+
+        let again = await handler.handle(.openMarkdown(.init(path: path, taskID: task.id, select: false)))
+        #expect(again.tabID == tab.id)
+        #expect(again.created == false)
+    }
+
+    @Test func selectingFromTheCommandLineRevealsTheTab() async throws {
+        let path = try markdownFile()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let task = TaskStore.createTask(in: context, siblings: [])
+        var revealed = false
+        let handler = makeHandler(task: task) { revealed = true }
+
+        let response = await handler.handle(.openMarkdown(.init(path: path, taskID: task.id, select: true)))
+
+        #expect(task.selectedTabID == response.tabID)
+        #expect(revealed)
+    }
+
+    @Test func theCommandLineRefusesOtherFilesAndMissingOnes() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let handler = makeHandler(task: task)
+        let text = FileManager.default.temporaryDirectory.appending(path: "MarkdownTabTests-\(UUID().uuidString).txt")
+        try Data("x".utf8).write(to: text)
+        defer { try? FileManager.default.removeItem(at: text) }
+
+        let other = await handler.handle(.openMarkdown(.init(path: text.path, taskID: task.id, select: false)))
+        let missing = await handler.handle(.openMarkdown(.init(path: "/nonexistent/\(UUID()).md", taskID: task.id, select: false)))
+        let relative = await handler.handle(.openMarkdown(.init(path: "notes.md", taskID: task.id, select: false)))
+
+        #expect(other.error?.contains("not a markdown file") == true)
+        #expect(missing.error?.contains("no such file") == true)
+        #expect(!relative.ok)
+        #expect(task.tabs.allSatisfy { $0.kind != .markdown })
+    }
+
+    @Test func openParsesItsOptions() throws {
+        func parse(_ arguments: [String]) throws -> CLIInvocation {
+            try CLICommandLine.parse(arguments, executableName: "plume")
+        }
+        #expect(try parse(["open", "README.md"]) == .open(path: "README.md", taskID: nil, select: false))
+        #expect(try parse(["open", "--task", "T", "docs/a.md", "--select"]) == .open(path: "docs/a.md", taskID: "T", select: true))
+        #expect(throws: CLIUsageError.self) { try parse(["open"]) }
+        #expect(throws: CLIUsageError.self) { try parse(["open", "a.md", "b.md"]) }
+        #expect(throws: CLIUsageError.self) { try parse(["open", "--bogus", "a.md"]) }
+        #expect(throws: CLIUsageError.self) { try parse(["open", "a.md", "--task"]) }
+    }
+
+    @Test func theOpenRequestRoundTrips() throws {
+        let request = CLIRequest.openMarkdown(.init(path: "/tmp/a b.md", tabID: UUID(), select: true))
+        let line = try CLILineCodec.encode(request)
+        #expect(String(decoding: line, as: UTF8.self).contains("\"command\":\"markdown.open\""))
+        #expect(try CLILineCodec.decode(CLIRequest.self, from: line.dropLast()) == request)
+    }
+
+    @Test func onlyMarkdownExtensionsCount() {
+        #expect(MarkdownFileKind.isMarkdown(path: "/a/README.md"))
+        #expect(MarkdownFileKind.isMarkdown(path: "/a/notes.MARKDOWN"))
+        #expect(!MarkdownFileKind.isMarkdown(path: "/a/notes.txt"))
+        #expect(!MarkdownFileKind.isMarkdown(path: "/a/md"))
+    }
+
+    // MARK: Alerts
+
+    @Test func theAlertsNameTheFiles() {
+        let close = MarkdownUnsavedChanges.closeAlertText(fileName: "README.md")
+        #expect(close.title == "Save changes to README.md?")
+        #expect(close.saveTitle == "Save")
+
+        let one = MarkdownUnsavedChanges.quitAlertText(fileNames: ["README.md"])
+        #expect(one.title == "You have unsaved changes in 1 file.")
+        #expect(one.message.contains("• README.md"))
+        #expect(one.saveTitle == "Save")
+
+        let two = MarkdownUnsavedChanges.quitAlertText(fileNames: ["a.md", "b.md"])
+        #expect(two.title == "You have unsaved changes in 2 files.")
+        #expect(two.saveTitle == "Save All")
+
+        let removal = MarkdownUnsavedChanges.removalAlertText(fileNames: ["a.md", "b.md"], verb: "Archive")
+        #expect(removal.title == "Archive this task with unsaved changes in 2 files?")
+        #expect(removal.message.contains("• a.md\n• b.md"))
+    }
+}

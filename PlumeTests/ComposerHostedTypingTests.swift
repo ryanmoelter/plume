@@ -344,7 +344,7 @@ private struct KeystrokeSample {
 /// before a chip whose title is cut to fit its line. Opt-in: pass
 /// `TEST_RUNNER_PLUME_COMPOSER_BENCH=<results file>` to `xcodebuild test`.
 extension ComposerHostedTypingTests {
-    private nonisolated static let benchmarkOutput = ProcessInfo.processInfo.environment["PLUME_COMPOSER_BENCH"]
+    nonisolated static let benchmarkOutput = ProcessInfo.processInfo.environment["PLUME_COMPOSER_BENCH"]
 
     @Test(.enabled(if: benchmarkOutput != nil))
     func keystrokeCostOnLongText() async throws {
@@ -457,7 +457,7 @@ extension ComposerHostedTypingTests {
             + "decorations=\(median { $0.decorations }) draw=\(median { $0.draw }) height=\(median { $0.height }) scroll=\(median { $0.scroll })"
     }
 
-    private static func benchmarkText(lineCount: Int, withChips: Bool) -> String {
+    static func benchmarkText(lineCount: Int, withChips: Bool) -> String {
         let block = [
             withChips ? "Tracked in @PLUME-1 for now." : "Tracked in PLUME-1 for now.",
             "## Section",
