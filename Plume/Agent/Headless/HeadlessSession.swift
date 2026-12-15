@@ -408,10 +408,18 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         handleExit(status: status, errorLine: errorLine)
     }
 
-    /// Ends the process as if it died mid-turn, which its exit then reports.
-    func debugTerminateMidTurn() -> AgentProcess? {
-        isWorking = true
-        process?.terminate()
+    /// Starts a turn with nothing sent, as the CLI's own turns do, so an
+    /// injected end finds the state a real turn leaves.
+    func debugBeginTurn() {
+        beginUnpromptedTurn()
+    }
+
+    /// Kills the process mid-turn, which its exit then reports. `terminate()`
+    /// would not do: a process it ends never reports its exit.
+    func debugKillMidTurn() -> AgentProcess? {
+        guard let process, let pid = process.processIdentifier else { return nil }
+        beginUnpromptedTurn()
+        kill(pid, SIGKILL)
         return process
     }
 

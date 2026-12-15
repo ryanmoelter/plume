@@ -85,9 +85,10 @@ enum ControlTurnRecoveryCommands {
             throw ControlError.unsupported("tab \(tab.id) has no live Claude headless session")
         }
         if params.exitedMidTurn == true {
-            if let exiting = session.debugTerminateMidTurn() {
+            if let exiting = session.debugKillMidTurn() {
                 await exiting.waitUntilExited()
             } else {
+                session.debugBeginTurn()
                 session.debugExit(status: 1, errorLine: "claude exited unexpectedly")
             }
             // The exit reaches the session through a main-actor task of its own.
@@ -95,6 +96,7 @@ enum ControlTurnRecoveryCommands {
                 try await Task.sleep(for: .milliseconds(100))
             }
         } else {
+            session.debugBeginTurn()
             session.handle(.result(params.turnResult))
         }
         await UsageInjection.settle(NSApp.windows)
