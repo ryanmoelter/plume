@@ -17,7 +17,11 @@ nonisolated final class TextMemo<Value: Sendable>: Sendable {
     }
 
     func value(for text: String, compute: (String) -> Value) -> Value {
-        value(for: text) { text, _ in compute(text) }
+        let (hit, _) = lookUp(text, findingClosest: false)
+        if let hit { return hit }
+        let value = compute(text)
+        insert(value, for: text)
+        return value
     }
 
     /// An entry for a text that shares `prefix` units at its start and
@@ -33,9 +37,18 @@ nonisolated final class TextMemo<Value: Sendable>: Sendable {
     /// `text`, to update rather than start over. Not simply the latest: two
     /// texts edited side by side take turns at the front.
     func value(for text: String, compute: (String, Base?) -> Value) -> Value {
+        let (hit, base) = lookUp(text, findingClosest: true)
+        if let hit { return hit }
+        let value = compute(text, base)
+        insert(value, for: text)
+        return value
+    }
+
+    private func lookUp(_ text: String, findingClosest: Bool) -> (hit: Value?, base: Base?) {
         let ns = text as NSString
-        let (hit, base) = entries.withLock { entries -> (Value?, Base?) in
+        return entries.withLock { entries -> (Value?, Base?) in
             guard let index = entries.firstIndex(where: { TextDiff.isIdentical($0.text as NSString, ns) }) else {
+                guard findingClosest else { return (nil, nil) }
                 let closest = TextDiff.closest(to: ns, among: entries.map { $0.text as NSString })
                 return (nil, closest.map { Base(text: entries[$0.index].text, value: entries[$0.index].value, prefix: $0.prefix, suffix: $0.suffix) })
             }
@@ -43,13 +56,13 @@ nonisolated final class TextMemo<Value: Sendable>: Sendable {
             entries.insert(entry, at: 0)
             return (entry.value, nil)
         }
-        if let hit { return hit }
-        let value = compute(text, base)
+    }
+
+    private func insert(_ value: Value, for text: String) {
         entries.withLock { entries in
             entries.insert((text, value), at: 0)
             if entries.count > capacity { entries.removeLast() }
         }
-        return value
     }
 }
 
