@@ -123,6 +123,10 @@ enum PlumeShortcuts {
     /// ⌘1 through ⌘9, selecting a tab by position.
     static let selectTab: [MenuShortcut] = (1...9).map { MenuShortcut(Character("\($0)")) }
 
+    static let findInChat = MenuShortcut("f")
+    static let findNext = MenuShortcut("g")
+    static let findPrevious = MenuShortcut("g", modifiers: [.command, .shift])
+
     static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
 
@@ -148,6 +152,7 @@ struct PlumeCommands: Commands {
     @FocusedValue(\.taskCommands) private var task
     @FocusedValue(\.selectAdjacentTask) private var selectAdjacentTask
     @FocusedValue(\.sendNowAction) private var sendNow
+    @FocusedValue(\.chatFindCommands) private var chatFind
 
     /// The chord this menu is *built* with. SwiftUI never re-evaluates a
     /// `Commands` body for a changed binding, so `ShortcutMenuApplier` writes
@@ -179,6 +184,23 @@ struct PlumeCommands: Commands {
             Button("New Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
                 .disabled(task?.addTab == nil)
+        }
+
+        // A focused terminal keeps ⌘F and ⌘G: they are not in
+        // `PlumeShortcuts.fixed`, so the shortcut monitor never claims them.
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Menu("Find") {
+                Button("Find…") { chatFind?.open() }
+                    .keyboardShortcut(PlumeShortcuts.findInChat)
+                    .disabled(chatFind == nil)
+                Button("Find Next") { chatFind?.next() }
+                    .keyboardShortcut(PlumeShortcuts.findNext)
+                    .disabled(chatFind == nil)
+                Button("Find Previous") { chatFind?.previous() }
+                    .keyboardShortcut(PlumeShortcuts.findPrevious)
+                    .disabled(chatFind == nil)
+            }
         }
 
         CommandGroup(after: .importExport) {

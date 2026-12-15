@@ -161,6 +161,17 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// within.
     var body: some View {
         list
+            .overlay {
+                // Under the side pane, which opens over it.
+                if let tabID {
+                    ChatFindOverlay(
+                        model: ChatFindModel.forTab(tabID),
+                        commands: commands,
+                        trailingReserve: trailingReserve,
+                        glass: panelGlass
+                    )
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if mountsChrome {
                     sidePane.transition(.opacity)
@@ -367,6 +378,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let workStartedAt = tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) }
         let pacing = tabID.map(ChatActivityPacing.forTab)
         let turnSummaries = turnSummaries
+        let linearIssueURL = { (identifier: String) -> URL? in
+            guard case .linear(let issue) = store.detail(for: .linear(identifier: identifier)) else { return nil }
+            return URL(string: issue.url)
+        }
         let split = { (status: TaskStatus) in
             turns = cache.turnPlans.plan(
                 for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal, workStartedAt: workStartedAt
@@ -385,13 +400,24 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 linkBase: linkDirectory,
                 teamKeys: LinearStore.shared.teamKeys,
                 referenceTitle: { store.title(for: $0) },
-                linearIssueURL: { identifier in
-                    guard case .linear(let issue) = store.detail(for: .linear(identifier: identifier)) else { return nil }
-                    return URL(string: issue.url)
-                }
+                linearIssueURL: linearIssueURL
             )
         }
         var rebuilt = split(status)
+        if let tabID {
+            ChatFindModel.forTab(tabID).transcriptChanged(ChatFindCorpusInputs(
+                messages: merged,
+                status: status,
+                hiddenToolUseIDs: pendingToolUseIDs,
+                expandedAgentMessages: expandedAgentMessages,
+                dimensions: dimensions,
+                referenceRevision: revision,
+                linkBase: linkDirectory,
+                teamKeys: LinearStore.shared.teamKeys,
+                referenceTitle: { store.title(for: $0) },
+                linearIssueURL: linearIssueURL
+            ))
+        }
         builtUserRows = userRows(of: merged)
         if let tabID { store.want(cache.referenceTargets, owner: tabID, mount: chipMount) }
         // A title arriving grows a finished message without anything new

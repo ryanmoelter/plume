@@ -1,0 +1,254 @@
+import Foundation
+import Observation
+import Testing
+@testable import Plume
+
+struct ChatFindMatcherTests {
+    private func source(_ text: String, piece: String = "p", offset: Int = 0) -> ChatFindSource {
+        ChatFindSource(pieceID: piece, text: text, offset: offset)
+    }
+
+    private func ranges(_ query: String, _ sources: [ChatFindSource]) -> [Range<Int>] {
+        ChatFindMatcher.matches(query: query, in: sources).map(\.range)
+    }
+
+    @Test func emptyQueryMatchesNothing() {
+        #expect(ChatFindMatcher.matches(query: "", in: [source("anything")]).isEmpty)
+    }
+
+    @Test func ignoresCase() {
+        #expect(ranges("hello", [source("Hello HELLO")]) == [0..<5, 6..<11])
+    }
+
+    @Test func ignoresDiacriticsBothWays() {
+        #expect(ranges("cafe", [source("un café")]) == [3..<7])
+        #expect(ranges("café", [source("a cafe")]) == [2..<6])
+    }
+
+    @Test func overlappingOccurrencesResumeAfterEachMatch() {
+        #expect(ranges("aa", [source("aaaaa")]) == [0..<2, 2..<4])
+    }
+
+    /// 👋 is two UTF-16 units and each CJK character one, so "text" starts at
+    /// 2 + 1 + 3 + 1.
+    @Test func offsetsCountUTF16() {
+        #expect(ranges("text", [source("👋 日本語 text")]) == [7..<11])
+        #expect(ranges("本", [source("👋 日本語 text")]) == [4..<5])
+    }
+
+    @Test func offsetsStartAtTheSourcesOffset() {
+        let found = ChatFindMatcher.matches(
+            query: "two",
+            in: [source("one two", piece: "a"), source("two", piece: "b", offset: 12)]
+        )
+        #expect(found == [
+            ChatFindMatch(pieceID: "a", range: 4..<7),
+            ChatFindMatch(pieceID: "b", range: 12..<15),
+        ])
+    }
+
+    /// A table's cells are fragments of one piece, each its own source.
+    @MainActor
+    @Test func fragmentSourcesUseTheSelectionOffsets() throws {
+        MarkdownCache.reset()
+        let pieces = ChatSelectionFixtures.pieces("| a | b |\n|---|---|\n| one item | two item |")
+        let piece = try #require(pieces.first { ChatSelectableText(piece: $0).fragments.count > 1 })
+        let text = ChatSelectableText(piece: piece)
+        let found = ChatFindMatcher.matches(query: "item", in: ChatFindMatcher.sources(of: piece.id, text))
+        #expect(found.count == 2)
+        let plain = text.plainText as NSString
+        for match in found {
+            #expect(plain.substring(with: NSRange(location: match.range.lowerBound, length: match.range.count)) == "item")
+        }
+    }
+}
+
+struct ChatFindCursorTests {
+    private let matches = [
+        ChatFindMatch(pieceID: "a", range: 0..<1),
+        ChatFindMatch(pieceID: "c", range: 0..<1),
+        ChatFindMatch(pieceID: "c", range: 5..<6),
+        ChatFindMatch(pieceID: "e", range: 0..<1),
+    ]
+    private let pieceIndex = ["a": 0, "b": 1, "c": 2, "d": 3, "e": 4]
+
+    @Test func initialIndexIsTheFirstMatchAtOrBelowTheStart() {
+        #expect(ChatFindCursor.initialIndex(of: matches, pieceIndex: pieceIndex, from: nil) == 0)
+        #expect(ChatFindCursor.initialIndex(of: matches, pieceIndex: pieceIndex, from: 1) == 1)
+        #expect(ChatFindCursor.initialIndex(of: matches, pieceIndex: pieceIndex, from: 3) == 3)
+    }
+
+    @Test func initialIndexWrapsPastTheLastMatch() {
+        #expect(ChatFindCursor.initialIndex(of: Array(matches.prefix(3)), pieceIndex: pieceIndex, from: 4) == 0)
+        #expect(ChatFindCursor.initialIndex(of: [], pieceIndex: pieceIndex, from: 0) == nil)
+    }
+
+    @Test func stepWrapsBothWays() {
+        #expect(ChatFindCursor.step(3, by: 1, count: 4) == 0)
+        #expect(ChatFindCursor.step(0, by: -1, count: 4) == 3)
+        #expect(ChatFindCursor.step(nil, by: -1, count: 4) == 3)
+        #expect(ChatFindCursor.step(1, by: 1, count: 0) == nil)
+    }
+
+    @Test func carriedKeepsTheSameMatchOrTheNextOne() {
+        let current = ChatFindMatch(pieceID: "c", range: 5..<6)
+        #expect(ChatFindCursor.carried(current, into: matches, pieceIndex: pieceIndex) == 2)
+        let gone = ChatFindMatch(pieceID: "d", range: 0..<1)
+        #expect(ChatFindCursor.carried(gone, into: matches, pieceIndex: pieceIndex) == 3)
+        let pastTheEnd = ChatFindMatch(pieceID: "e", range: 9..<10)
+        #expect(ChatFindCursor.carried(pastTheEnd, into: matches, pieceIndex: pieceIndex) == 0)
+    }
+
+    @Test func startSkipsShownPiecesTheCorpusLacks() {
+        let shown = ["a", "turn-toggle", "c"]
+        #expect(ChatFindCursor.startPieceIndex(topID: "turn-toggle", shownIDs: shown, pieceIndex: pieceIndex) == 2)
+        #expect(ChatFindCursor.startPieceIndex(topID: nil, shownIDs: shown, pieceIndex: pieceIndex) == nil)
+    }
+}
+
+@MainActor
+struct ChatFindModelTests {
+    init() { MarkdownCache.reset() }
+
+    private func message(_ id: String, _ role: ChatMessage.Role, _ markdown: String) -> ChatMessage {
+        ChatMessage(id: id, role: role, blocks: [.markdown(markdown)], timestamp: nil, isLive: false)
+    }
+
+    private func model(_ messages: [ChatMessage]) -> ChatFindModel {
+        let model = ChatFindModel()
+        model.transcriptChanged(ChatFindCorpusInputs(
+            messages: messages,
+            status: .awaitingReply,
+            hiddenToolUseIDs: [],
+            expandedAgentMessages: [],
+            dimensions: Dimensions(bodySize: 13),
+            referenceRevision: 0,
+            linkBase: nil,
+            teamKeys: [],
+            referenceTitle: { _ in nil },
+            linearIssueURL: { _ in nil }
+        ))
+        return model
+    }
+
+    private let transcript = [
+        ChatMessage(id: "u1", role: .user, blocks: [.markdown("Find the needle")], timestamp: nil, isLive: false),
+        ChatMessage(id: "a1", role: .assistant, blocks: [.markdown("A needle here.\n\nAnother Needle there.")], timestamp: nil, isLive: false),
+        ChatMessage(id: "u2", role: .user, blocks: [.markdown("And one more needle")], timestamp: nil, isLive: false),
+    ]
+
+    @Test func openingWithAQueryFindsEveryMatchInTranscriptOrder() {
+        let model = model(transcript)
+        model.open(query: "needle")
+        #expect(model.matchCount == 4)
+        #expect(model.currentIndex == 0)
+        #expect(model.countText == "1 of 4")
+        let messageOrder = model.matches.map { $0.pieceID.split(separator: "/").first.map(String.init) }
+        #expect(messageOrder == ["u1", "a1", "a1", "u2"])
+    }
+
+    @Test func nextAndPreviousWrap() {
+        let model = model(transcript)
+        model.open(query: "needle")
+        model.previous()
+        #expect(model.currentIndex == 3)
+        model.next()
+        #expect(model.currentIndex == 0)
+        model.next()
+        model.next()
+        #expect(model.countText == "3 of 4")
+    }
+
+    @Test func focusingAMessageStartsAtItsFirstMatch() {
+        let model = model(transcript)
+        model.open(query: "needle", focusingMessageID: "u2")
+        #expect(model.current?.pieceID.hasPrefix("u2") == true)
+    }
+
+    @Test func noMatchesReadsNoResults() {
+        let model = model(transcript)
+        model.open(query: "haystack")
+        #expect(model.matchCount == 0)
+        #expect(model.currentIndex == nil)
+        #expect(model.countText == "No results")
+    }
+
+    @Test func closingClearsTheMatchesAndKeepsTheQuery() {
+        let model = model(transcript)
+        model.open(query: "needle")
+        model.close()
+        #expect(!model.isOpen)
+        #expect(model.matchCount == 0)
+        #expect(model.query == "needle")
+        model.open()
+        #expect(model.matchCount == 4)
+    }
+
+    @Test func aTranscriptChangeKeepsTheCurrentMatch() async throws {
+        let model = model(transcript)
+        model.open(query: "needle")
+        model.next()
+        let current = try #require(model.current)
+        model.transcriptChanged(ChatFindCorpusInputs(
+            messages: transcript + [message("a2", .assistant, "needle again")],
+            status: .awaitingReply,
+            hiddenToolUseIDs: [],
+            expandedAgentMessages: [],
+            dimensions: Dimensions(bodySize: 13),
+            referenceRevision: 0,
+            linkBase: nil,
+            teamKeys: [],
+            referenceTitle: { _ in nil },
+            linearIssueURL: { _ in nil }
+        ))
+        try await Task.sleep(for: ChatFindModel.refreshDelay * 3)
+        #expect(model.matchCount == 5)
+        #expect(model.current == current)
+    }
+}
+
+@MainActor
+struct ChatFindHighlightStoreTests {
+    @Test func distributesRangesIntoExistingAndNewBoxes() {
+        let store = ChatSelectionStore()
+        let a = store.box(for: "a")
+        let b = store.box(for: "b")
+        store.setFindMatches(["a": [0..<2, 4..<6], "c": [1..<3]], current: ChatFindMatch(pieceID: "a", range: 4..<6))
+        #expect(a.findMatches == [0..<2, 4..<6])
+        #expect(a.currentFindMatch == 4..<6)
+        #expect(b.findMatches.isEmpty)
+        #expect(b.currentFindMatch == nil)
+        let c = store.box(for: "c")
+        #expect(c.findMatches == [1..<3])
+        #expect(c.currentFindMatch == nil)
+    }
+
+    @Test func leavesUnchangedBoxesUnwritten() {
+        let store = ChatSelectionStore()
+        _ = store.box(for: "a")
+        let b = store.box(for: "b")
+        store.setFindMatches(["a": [0..<2], "b": [0..<2]], current: ChatFindMatch(pieceID: "a", range: 0..<2))
+        let bChanged = Flag()
+        withObservationTracking {
+            _ = b.findMatches
+            _ = b.currentFindMatch
+        } onChange: {
+            bChanged.isSet = true
+        }
+        store.setFindMatches(["a": [0..<2], "b": [0..<2]], current: ChatFindMatch(pieceID: "a", range: 0..<2))
+        #expect(!bChanged.isSet)
+    }
+
+    @Test func clearingEmptiesEveryBox() {
+        let store = ChatSelectionStore()
+        let a = store.box(for: "a")
+        store.setFindMatches(["a": [0..<2]], current: ChatFindMatch(pieceID: "a", range: 0..<2))
+        store.setFindMatches([:], current: nil)
+        #expect(a.findMatches.isEmpty)
+        #expect(a.currentFindMatch == nil)
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    var isSet = false
+}
