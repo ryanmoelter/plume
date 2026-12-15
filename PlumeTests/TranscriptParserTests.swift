@@ -44,6 +44,21 @@ struct TranscriptParserTests {
         ])
     }
 
+    /// Only the row closing a response carries a stop reason, and the
+    /// message keeps the last one its rows gave.
+    @Test func anAssistantMessageKeepsItsStopReason() {
+        let transcript = TranscriptParser.parse(data([
+            #"{"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":"go"}}"#,
+            #"{"type":"assistant","uuid":"a1","parentUuid":"u1","isSidechain":false,"message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"Checking."}]}}"#,
+            #"{"type":"assistant","uuid":"a2","parentUuid":"a1","isSidechain":false,"message":{"id":"msg_1","role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}}]}}"#,
+            #"{"type":"user","uuid":"r1","parentUuid":"a2","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}"#,
+            #"{"type":"assistant","uuid":"a3","parentUuid":"r1","isSidechain":false,"message":{"id":"msg_2","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}"#,
+        ]))
+
+        #expect(transcript.messages.map(\.stopReason) == [nil, "tool_use", "end_turn"])
+        #expect(transcript.messages.map(\.endsTurn) == [false, false, true])
+    }
+
     @Test func aBareStringUserMessageDecodesAsMarkdown() {
         let transcript = TranscriptParser.parse(data([
             #"{"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":"just a string"}}"#,

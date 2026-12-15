@@ -16,6 +16,10 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     let role: Role
     var blocks: [ChatBlock]
     let timestamp: Date?
+    /// The API's `stop_reason` from the last row folded into an assistant
+    /// message that carried one: `end_turn` once the agent paused, `tool_use`
+    /// when it went on to call a tool.
+    var stopReason: String?
     /// Set while the stream is still writing this message.
     var isLive = false
     /// The uuid the host sent this line under, where the transcript wrote it
@@ -26,8 +30,30 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     /// that reply above it while it streams.
     var followsMessageID: String?
     /// Set only on an optimistic sent row placed after a transcript row,
-    /// rather than at the end. `ChatTurnCollapse.turnOpeners` has why.
+    /// rather than at the end. `ChatTurnCollapse.openerIndices` has why.
     var isAnchored = false
+
+    init(
+        id: String,
+        role: Role,
+        blocks: [ChatBlock],
+        timestamp: Date?,
+        stopReason: String? = nil,
+        isLive: Bool = false,
+        sentID: String? = nil,
+        followsMessageID: String? = nil,
+        isAnchored: Bool = false
+    ) {
+        self.id = id
+        self.role = role
+        self.blocks = blocks
+        self.timestamp = timestamp
+        self.stopReason = stopReason
+        self.isLive = isLive
+        self.sentID = sentID
+        self.followsMessageID = followsMessageID
+        self.isAnchored = isAnchored
+    }
 }
 
 nonisolated extension ChatMessage {
@@ -42,6 +68,18 @@ nonisolated extension ChatMessage {
             case .injected(let kind, _): kind.isSentByUser
             case .thinking, .toolCall, .notice: false
             }
+        }
+    }
+
+    /// Whether the agent paused here, so any input after it opens a new turn.
+    var endsTurn: Bool {
+        role == .assistant && stopReason == "end_turn"
+    }
+
+    var isInterruption: Bool {
+        role == .user && blocks.contains { block in
+            if case .injected(.interrupted, _) = block { return true }
+            return false
         }
     }
 }

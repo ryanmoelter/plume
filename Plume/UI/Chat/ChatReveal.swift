@@ -315,7 +315,9 @@ final class ChatRevealModel: NSObject {
             var wasSettled = false
             if let existing = reveals[id] {
                 reveal = existing
-                wasSettled = existing.isSettled
+                // A message that showed nothing has nothing to keep still:
+                // a fold uncovering its reply reveals it.
+                wasSettled = existing.isSettled && existing.target > 0
             } else if let claimed = unclaimed {
                 reveal = claimed
                 unclaimed = nil

@@ -506,7 +506,10 @@ final class CodexItemStore {
             guard !blocks.isEmpty else { return nil }
             return ChatMessage(id: id, role: .user, blocks: blocks, timestamp: nil)
         case "agentMessage":
-            return textMessage(id: id, role: .assistant, block: .markdown(item["text"]?.stringValue ?? ""), isLive: isLive)
+            var message = textMessage(id: id, role: .assistant, block: .markdown(item["text"]?.stringValue ?? ""), isLive: isLive)
+            // Codex's counterpart of Claude's `end_turn`, which ends a collapsed turn's work.
+            if item["phase"]?.stringValue == "final_answer" { message?.stopReason = "end_turn" }
+            return message
         case "plan":
             let text = item["text"]?.stringValue ?? item["proposed_plan"]?.stringValue ?? ""
             return textMessage(

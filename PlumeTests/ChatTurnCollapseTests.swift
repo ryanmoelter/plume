@@ -2,10 +2,11 @@ import Foundation
 import Testing
 @testable import Plume
 
-/// Every turn folds its work behind one toggle row, live or finished: the
-/// final reply, notices and questions stay, the live turn's row names what
-/// it is doing in place of the working indicator, finishing keeps the state,
-/// and the setting turns the default off.
+/// Every turn folds its work behind one toggle row, live or finished: a turn
+/// ends where the agent paused, so input after the pause opens the next one;
+/// only the reply that ended it, notices and questions stay; the live turn's
+/// row names what it is doing in place of the working indicator; finishing
+/// keeps the state; and the setting turns the default off.
 @MainActor
 struct ChatTurnCollapseTests {
     private typealias Toggle = ChatTurnCollapse.Toggle
@@ -18,10 +19,16 @@ struct ChatTurnCollapseTests {
         _ role: ChatMessage.Role,
         _ blocks: [ChatBlock],
         at seconds: TimeInterval? = nil,
+        stop: String? = nil,
         isLive: Bool = false
     ) -> ChatMessage {
-        ChatMessage(id: id, role: role, blocks: blocks, timestamp: seconds.map { start.addingTimeInterval($0) }, isLive: isLive)
+        ChatMessage(
+            id: id, role: role, blocks: blocks, timestamp: seconds.map { start.addingTimeInterval($0) },
+            stopReason: stop, isLive: isLive
+        )
     }
+
+    private let endTurn = "end_turn"
 
     private func toolCall(_ id: String, interactive: InteractiveToolPayload? = nil, result: String? = nil) -> ChatBlock {
         .toolCall(ToolCall(
@@ -40,9 +47,9 @@ struct ChatTurnCollapseTests {
             message("u1", .user, [.markdown("Fix the build")], at: 0),
             message("a1", .assistant, [.thinking("hm"), .markdown("Looking."), toolCall("t1")], at: 2),
             message("a2", .assistant, [toolCall("t2")], at: 30),
-            message("a3", .assistant, [.thinking("ok"), .markdown("Fixed it.\n\nAll green.")], at: 94),
+            message("a3", .assistant, [.thinking("ok"), .markdown("Fixed it.\n\nAll green.")], at: 94, stop: endTurn),
             message("u2", .user, [.markdown("Thanks")], at: 200),
-            message("a4", .assistant, [toolCall("t3"), .markdown("You're welcome.")], at: 205)
+            message("a4", .assistant, [toolCall("t3"), .markdown("You're welcome.")], at: 205, stop: endTurn)
         ]
     }
 
@@ -160,18 +167,116 @@ struct ChatTurnCollapseTests {
         }
     }
 
-    /// "Fixed it." ended the work the user asked for, and a background task
-    /// woke the agent after it, so both replies stay.
-    @Test func eachReplyBeforeAWakeUpStaysVisible() {
+    /// "Fixed it." ended the turn, so the background task waking the agent
+    /// after it opens a turn of its own, and each keeps its reply.
+    @Test func aWakeUpAfterThePauseOpensItsOwnTurn() {
         let messages = [
             message("u1", .user, [.markdown("Fix the build")], at: 0),
-            message("a1", .assistant, [.thinking("hm"), toolCall("t1")], at: 1),
-            message("a2", .assistant, [.markdown("Fixed it.")], at: 5),
+            message("a1", .assistant, [.thinking("hm"), toolCall("t1")], at: 1, stop: "tool_use"),
+            message("a2", .assistant, [.markdown("Fixed it.")], at: 5, stop: endTurn),
             injected("note", .taskNotification, at: 60),
-            message("a3", .assistant, [toolCall("t2"), .markdown("The build passed.")], at: 61),
+            message("a3", .assistant, [toolCall("t2"), .markdown("The build passed.")], at: 61, stop: endTurn),
             message("u2", .user, [.markdown("Thanks")], at: 90)
         ]
-        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a2/0/0", "note/0", "a3/1/0", "u2/0/0"])
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a2/0/0", "note/0", "note/turn", "a3/1/0", "u2/0/0"])
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.toggle(before: "a1")?.duration == 5)
+        #expect(plan.toggle(before: "a3")?.duration == 1)
+        #expect(ChatTurnCollapse.turnKey(containing: "a3", in: messages) == "note")
+        #expect(ChatTurnCollapse.turnKey(containing: "note", in: messages) == nil)
+    }
+
+    /// The task reported back while the agent was still working, so it
+    /// joins that turn rather than opening one.
+    @Test func inputBeforeThePauseStaysInTheTurn() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.markdown("Checking."), toolCall("t1", result: "ok")], at: 1, stop: "tool_use"),
+            injected("note", .taskNotification, at: 2),
+            message("a2", .assistant, [toolCall("t2", result: "ok"), .markdown("Done.")], at: 5, stop: endTurn)
+        ]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.member("note")?.turnKey == "u1")
+        #expect(plan.member("a2")?.turnKey == "u1")
+        #expect(ChatTurnCollapse.openerIndices(in: messages) == [0])
+    }
+
+    @Test func anAgentsMessageAfterThePauseOpensATurn() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok"), .markdown("Done.")], at: 1, stop: endTurn),
+            injected("peer", .agentMessage(name: "child"), at: 30),
+            message("a2", .assistant, [toolCall("t2"), .markdown("Thanks, child.")], at: 31, stop: endTurn)
+        ]
+        #expect(ChatTurnCollapse.openerIndices(in: messages) == [0, 2])
+        #expect(ChatTurnCollapse.turnKey(containing: "a2", in: messages) == "peer")
+        let working = Array(messages.prefix(3)) + [message("a2", .assistant, [toolCall("t2")], at: 31)]
+        let live = ChatTurnCollapse.plan(for: working, status: .working, policy: .init())
+        #expect(live.toggle(before: "a1")?.activity == nil)
+        #expect(live.toggle(before: "a2")?.activity != nil)
+    }
+
+    /// An interruption ends the turn too, so input after it opens the next.
+    @Test func inputAfterAnInterruptionOpensATurn() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.markdown("Starting"), toolCall("t1")], at: 1, stop: "tool_use"),
+            injected("i", .interrupted, at: 4),
+            injected("note", .taskNotification, at: 9),
+            message("a2", .assistant, [toolCall("t2"), .markdown("Stopped.")], at: 10)
+        ]
+        #expect(ChatTurnCollapse.openerIndices(in: messages) == [0, 2, 3])
+        #expect(ChatTurnCollapse.turnKey(containing: "a2", in: messages) == "note")
+    }
+
+    /// Prose written between calls hides even where input followed it;
+    /// only the reply that ended the turn stays.
+    @Test func aCollapsedTurnShowsOnlyTheReplyThatEndedIt() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.markdown("Still going.")], at: 1),
+            injected("note", .taskNotification, at: 2),
+            message("a2", .assistant, [.markdown("Checking again."), toolCall("t1", result: "ok")], at: 3, stop: "tool_use"),
+            message("a3", .assistant, [.markdown("All done.")], at: 9, stop: endTurn),
+            message("u2", .user, [.markdown("Thanks")], at: 20)
+        ]
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "note/0", "a3/0/0", "u2/0/0"])
+    }
+
+    /// No row ended the turn, so the text it was cut off writing stays.
+    @Test func anInterruptedTurnShowsItsLastText() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.thinking("hm"), toolCall("t1", result: "ok")], at: 1, stop: "tool_use"),
+            message("a2", .assistant, [.markdown("The answer is")], at: 3),
+            injected("i", .interrupted, at: 4)
+        ]
+        #expect(pieces(messages, status: .interrupted).map(\.id) == ["u1/0/0", "u1/turn", "a2/0/0", "i/0"])
+    }
+
+    /// Text on a row that went on to a tool call is never the reply, and
+    /// live text shows only once its row ends the turn.
+    @Test func aLiveCollapsedTurnHidesTextUntilItEndsTheTurn() {
+        var messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.thinking("hm"), .markdown("Let me check."), toolCall("t1", result: "ok")], at: 1, stop: "tool_use"),
+            message("a2", .assistant, [.markdown("Found it.")], at: 3, isLive: true)
+        ]
+        #expect(pieces(messages, status: .working).map(\.id) == ["u1/0/0", "u1/turn"])
+        messages[2].stopReason = endTurn
+        #expect(pieces(messages, status: .working).map(\.id) == ["u1/0/0", "u1/turn", "a2/0/0"])
+    }
+
+    /// Once the tab's turn is over the reply shows, though the list holds
+    /// the status open while it reveals.
+    @Test func aReplyHeldOpenByItsRevealStaysShown() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok"), .markdown("Done.")], at: 1)
+        ]
+        let held = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(), replyIsFinal: true)
+        #expect(held.member("a1")?.hiddenBlocks == [0])
+        #expect(ChatTurnCollapse.plan(for: messages, status: .working, policy: .init()).member("a1")?.hiddenBlocks == [0, 1])
     }
 
     @Test func aTurnWithNothingToHideGetsNoRow() {
@@ -340,21 +445,24 @@ struct ChatTurnCollapseTests {
         #expect(finished.toggles["a1"]?.duration == 5)
     }
 
-    /// A background task reporting back after the reply neither reopens the
-    /// turn nor stretches its duration.
+    /// A background task reporting back after the reply opens a turn of
+    /// its own, so the finished one keeps its duration.
     @Test func aLateNotificationLeavesTheTurnAsItWas() {
         let messages = Array(conversation.prefix(4)) + [injected("note", .taskNotification, at: 600)]
         let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
         #expect(plan.toggles["a1"] == Toggle(turnKey: "u1", isExpanded: false, duration: 94))
-        #expect(plan.members["note"]?.turnKey == "u1")
+        #expect(plan.members["note"] == nil)
     }
 
-    @Test func aNotificationThatWakesTheAgentKeepsTheTurnLive() {
+    @Test func aNotificationThatWakesTheAgentLeavesTheEarlierTurnFinished() {
         let messages = Array(conversation.prefix(4)) + [
             injected("note", .taskNotification, at: 600),
             message("a9", .assistant, [toolCall("t9")], at: 601)
         ]
-        #expect(ChatTurnCollapse.plan(for: messages, status: .working, policy: .init()).toggles["a1"]?.activity != nil)
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        #expect(plan.toggles["a1"] == Toggle(turnKey: "u1", isExpanded: false, duration: 94))
+        #expect(plan.toggles["a9"]?.activity != nil)
+        #expect(plan.toggles["a9"]?.startedAt == start.addingTimeInterval(600))
     }
 
     @Test func aCollapsedTurnKeepsItsUserRoleLinesVisible() {
@@ -480,24 +588,25 @@ struct ChatTurnCollapseTests {
     @Test func aSuppressedIndicatorLeavesTheReplyInFlight() {
         let messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
-            message("a1", .assistant, [toolCall("t1", result: "ok"), .markdown("Almost")], at: 1)
+            message("a1", .assistant, [toolCall("t1", result: "ok"), .markdown("Almost")], at: 1, stop: endTurn)
         ]
         let live = pieces(messages, status: .working)
         #expect(!live.contains { $0.content.isActivityIndicator })
+        #expect(live.contains { $0.id == "a1/1/0" })
         #expect(live.first { $0.id == "a1/1/0" }?.messageCopySource == nil)
         let finished = pieces(messages, status: .awaitingReply)
         #expect(finished.first { $0.id == "a1/1/0" }?.messageCopySource == "Almost")
     }
 
-    /// The first call hides the prose before it and brings the row, which
-    /// takes over from the working indicator.
+    /// Live text waits under the working indicator until it ends the turn,
+    /// and the first call brings the row, which takes over from it.
     @Test func theFirstToolCallSwapsTheIndicatorForTheRow() {
         var messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
             message("a1", .assistant, [.markdown("Let me look")], at: 1)
         ]
         let before = pieces(messages, status: .working)
-        #expect(before.map(\.id) == ["u1/0/0", "a1/0/0", ChatPieceSplitter.workingID])
+        #expect(before.map(\.id) == ["u1/0/0", ChatPieceSplitter.workingID])
 
         messages[1].blocks.append(toolCall("t1"))
         let after = pieces(messages, status: .working)
@@ -529,7 +638,7 @@ struct ChatTurnCollapseTests {
         var messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
             message("a1", .assistant, [.thinking("hm"), .markdown("Looking."), toolCall("t1", result: "ok")], at: 1),
-            message("a2", .assistant, [.markdown("Partial")], at: 2, isLive: true)
+            message("a2", .assistant, [.markdown("Partial")], at: 2, stop: endTurn, isLive: true)
         ]
         let model = ChatRevealModel()
         model.screensDidWake()

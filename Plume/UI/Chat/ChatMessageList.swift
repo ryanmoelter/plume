@@ -326,8 +326,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let revision = referenceRevision
         let policy = turnPolicy
         var turns = ChatTurnCollapse.Plan.empty
+        let replyIsFinal = !status.isActive && !status.wantsAttention
         let split = { (status: TaskStatus) in
-            turns = cache.turnPlans.plan(for: merged, status: status, policy: policy)
+            turns = cache.turnPlans.plan(for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal)
             return cache.pieces(
                 for: merged,
                 status: status,
