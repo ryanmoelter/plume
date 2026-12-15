@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import os
+import Synchronization
 import Testing
 
 @testable import Plume
@@ -55,11 +57,15 @@ struct ControlInputTests {
 
         let mouseUps = MouseUpCounter(window: window)
         defer { mouseUps.stop() }
+        trace("click start")
         await SyntheticClick.perform(at: center, in: window)
+        trace("click end")
         let needle = (textView.string as NSString).range(of: "needle 150")
         // A loaded run can deliver the mouse-up after the click returns, and
         // the text view then moves the caret back under the click.
+        trace("mouse-up wait start")
         await eventually { mouseUps.count == 1 }
+        trace("mouse-up wait end")
         #expect(NSLocationInRange(textView.selectedRange().location, needle))
 
         let start = needle.location + 3
@@ -95,11 +101,20 @@ struct ControlInputTests {
                 Issue.record("A parallel test held the main queue through 100 attempts, so no press was tested")
                 return
             }
-            guard await ModalChordView.probe() else {
+            trace("modal probe start")
+            let probe = await ModalChordView.probe()
+            trace("modal probe end: \(probe)")
+            guard probe != .cancelled else {
+                Issue.record("Cancelled while waiting for the probe's run-loop block")
+                return
+            }
+            guard probe == .drains else {
                 try? await Task.sleep(for: .milliseconds(50))
                 continue
             }
             view.isReleased = false
+            trace("modal press start")
+            defer { trace("modal press end") }
             try await withTaskCancellationHandler {
                 try await press("k", modifiers: ["command", "control", "option"], in: window)
             } onCancel: {
@@ -115,7 +130,9 @@ struct ControlInputTests {
             guard !view.wasInsideMainQueueWork else { continue }
             #expect(view.isInModal)
             view.isReleased = true
+            trace("modal exit wait start")
             await eventually { !view.isInModal }
+            trace("modal exit wait end")
             return
         }
     }
@@ -135,13 +152,48 @@ struct ControlInputTests {
         private(set) var wasInsideMainQueueWork = false
         private(set) var wasDeliveredFromMainQueue = false
 
+        enum Probe: Sendable { case drains, stuck, cancelled }
+
         /// Whether the main queue drains inside a nested run loop started the
         /// way the key request starts its press.
-        static func probe() async -> Bool {
-            await withCheckedContinuation { continuation in
-                RunLoop.main.perform(inModes: [.common]) {
-                    MainActor.assumeIsolated { continuation.resume(returning: mainQueueDrains()) }
+        static func probe() async -> Probe {
+            let answer = AnswerOnce()
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    answer.attach(continuation)
+                    RunLoop.main.perform(inModes: [.common]) {
+                        MainActor.assumeIsolated { answer.resume(mainQueueDrains() ? .drains : .stuck) }
+                    }
                 }
+            } onCancel: {
+                answer.resume(.cancelled)
+            }
+        }
+
+        private nonisolated final class AnswerOnce: Sendable {
+            private struct State {
+                var continuation: CheckedContinuation<Probe, Never>?
+                var answer: Probe?
+            }
+
+            private let state = Mutex(State())
+
+            func attach(_ continuation: CheckedContinuation<Probe, Never>) {
+                let early = state.withLock { state -> Probe? in
+                    if state.answer == nil { state.continuation = continuation }
+                    return state.answer
+                }
+                if let early { continuation.resume(returning: early) }
+            }
+
+            func resume(_ answer: Probe) {
+                let pending = state.withLock { state -> CheckedContinuation<Probe, Never>? in
+                    guard state.answer == nil else { return nil }
+                    state.answer = answer
+                    defer { state.continuation = nil }
+                    return state.continuation
+                }
+                pending?.resume(returning: answer)
             }
         }
 
@@ -193,6 +245,11 @@ struct ControlInputTests {
             monitor.map(NSEvent.removeMonitor)
             monitor = nil
         }
+    }
+
+    /// Brackets a wait in the run's output, so a hung run names the one that never ended.
+    private func trace(_ tag: String) {
+        Log.control.debug("ControlInputTests wait: \(tag, privacy: .public)")
     }
 
     private func press(_ key: String, modifiers: [String] = [], in window: NSWindow) async throws {
