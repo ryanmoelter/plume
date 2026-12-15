@@ -258,16 +258,16 @@ enum TaskRowDetails {
         }
     }
 
-    /// Where each agent's links show. `sets` come in `TaskStore.nestedByParent`
-    /// order, with `depths` as `lines(agents:taskLines:activity:)` reads them.
+    /// Where each agent's links show. `parents` holds each agent's parent index
+    /// within `sets`, or nil for a top-level agent as `TaskStore.topLevelAgentTabs`
+    /// defines it, so a detached child follows its parent like an attached one.
     ///
     /// The task level shows what every top-level agent has, which for a sole
     /// top-level agent is all of its links. With several, each also shows
     /// the links the others lack. A child session shows nothing when its
     /// links match its parent's, and its whole set otherwise. Child sessions
     /// never count toward what the top-level agents share.
-    static func linkPlacement(_ sets: [LinkSet], depths: [Int]) -> (task: LinkSet, agents: [LinkSet]) {
-        let parents = parentIndices(depths: depths)
+    static func linkPlacement(_ sets: [LinkSet], parents: [Int?]) -> (task: LinkSet, agents: [LinkSet]) {
         let topLevel = sets.indices.filter { parents[$0] == nil }
         guard let first = topLevel.first else { return (LinkSet(), sets.map { _ in LinkSet() }) }
         var shared = sets[first]

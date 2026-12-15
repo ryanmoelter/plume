@@ -151,13 +151,17 @@ struct TaskRowView: View {
         nestedAgentTabs: [(item: TaskTab, depth: Int)],
         links: [TaskRowDetails.LinkSet]
     ) -> [TaskRowDetails.Line] {
-        let placement = TaskRowDetails.linkPlacement(links, depths: nestedAgentTabs.map(\.depth))
+        let tabIDs = nestedAgentTabs.map(\.item.id)
+        let parents = nestedAgentTabs.map { entry -> Int? in
+            guard let parent = entry.item.parentTabID, parent != entry.item.id else { return nil }
+            return tabIDs.firstIndex(of: parent)
+        }
+        let placement = TaskRowDetails.linkPlacement(links, parents: parents)
         if nestedAgentTabs.count <= 1 {
             let groups = directories.map(group(for:))
             return TaskRowDetails.lines(groups: groups) + linkLines(placement.task, groups: groups)
         }
         let agents = agentGroups(for: nestedAgentTabs, links: placement.agents)
-        let tabIDs = nestedAgentTabs.map(\.item.id)
         return TaskRowDetails.lines(
             agents: agents,
             taskLines: linkLines(placement.task, groups: agents.map(\.workspace)),

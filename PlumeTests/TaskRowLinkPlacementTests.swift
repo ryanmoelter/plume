@@ -21,13 +21,13 @@ struct TaskRowLinkPlacementTests {
     }
 
     @Test func aSoleAgentShowsItsLinksAtTheTaskLevel() {
-        let placement = TaskRowDetails.linkPlacement([set(["A-1"], [1])], depths: [0])
+        let placement = TaskRowDetails.linkPlacement([set(["A-1"], [1])], parents: [nil])
         #expect(placement.task == set(["A-1"], [1]))
         #expect(placement.agents == [set([])])
     }
 
     @Test func aSoleTopLevelAgentWithChildrenKeepsItsLinksAtTheTaskLevel() {
-        let placement = TaskRowDetails.linkPlacement([set(["A-1"]), set(["A-1"])], depths: [0, 1])
+        let placement = TaskRowDetails.linkPlacement([set(["A-1"]), set(["A-1"])], parents: [nil, 0])
         #expect(placement.task == set(["A-1"]))
         #expect(placement.agents == [set([]), set([])])
     }
@@ -35,7 +35,7 @@ struct TaskRowLinkPlacementTests {
     @Test func severalTopLevelAgentsShareTheCommonLinksAndKeepTheirOwn() {
         let placement = TaskRowDetails.linkPlacement(
             [set(["A-1", "A-2"], [1, 2]), set(["A-3", "A-1"], [2])],
-            depths: [0, 0]
+            parents: [nil, nil]
         )
         #expect(placement.task == set(["A-1"], [2]))
         #expect(placement.agents == [set(["A-2"], [1]), set(["A-3"])])
@@ -44,25 +44,43 @@ struct TaskRowLinkPlacementTests {
     @Test func childSessionsNeverCountTowardWhatIsShared() {
         let placement = TaskRowDetails.linkPlacement(
             [set(["A-1"]), set([]), set(["A-1"])],
-            depths: [0, 1, 0]
+            parents: [nil, 0, nil]
         )
         #expect(placement.task == set(["A-1"]))
     }
 
     @Test func aChildMatchingItsParentShowsNothing() {
-        let placement = TaskRowDetails.linkPlacement([set(["A-1"], [1]), set(["a-1"], [1])], depths: [0, 1])
+        let placement = TaskRowDetails.linkPlacement([set(["A-1"], [1]), set(["a-1"], [1])], parents: [nil, 0])
         #expect(placement.agents[1] == set([]))
     }
 
     @Test func aChildSharingSomeLinksShowsItsWholeSet() {
-        let placement = TaskRowDetails.linkPlacement([set(["A-1"]), set(["A-1", "A-2"])], depths: [0, 1])
+        let placement = TaskRowDetails.linkPlacement([set(["A-1"]), set(["A-1", "A-2"])], parents: [nil, 0])
         #expect(placement.agents[1] == set(["A-1", "A-2"]))
+    }
+
+    @Test func aDetachedChildMatchingItsParentShowsNothingAndDoesNotCount() {
+        let placement = TaskRowDetails.linkPlacement(
+            [set(["A-1"]), set(["A-2"]), set(["A-1"])],
+            parents: [nil, nil, 0]
+        )
+        #expect(placement.task == set([]))
+        #expect(placement.agents == [set(["A-1"]), set(["A-2"]), set([])])
+    }
+
+    @Test func aDetachedChildDifferingFromItsParentShowsItsWholeSetAndDoesNotCount() {
+        let placement = TaskRowDetails.linkPlacement(
+            [set(["A-1"]), set(["A-2"]), set(["A-1", "A-3"])],
+            parents: [nil, nil, 0]
+        )
+        #expect(placement.task == set([]))
+        #expect(placement.agents[2] == set(["A-1", "A-3"]))
     }
 
     @Test func aGrandchildComparesWithItsImmediateParent() {
         let placement = TaskRowDetails.linkPlacement(
             [set(["A-1"]), set(["A-2"]), set(["A-2"]), set(["A-1"])],
-            depths: [0, 1, 2, 2]
+            parents: [nil, 0, 1, 1]
         )
         #expect(placement.agents[1] == set(["A-2"]))
         #expect(placement.agents[2] == set([]))
