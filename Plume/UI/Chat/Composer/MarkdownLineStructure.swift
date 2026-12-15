@@ -194,7 +194,7 @@ nonisolated enum MarkdownLineStructure {
                 let markerLength = min(level + 1, body.length)
                 line.marker = NSRange(location: body.location, length: markerLength)
                 listStack.removeAll()
-            } else if isRule(ns.substring(with: body)) {
+            } else if isRule(in: ns, body) {
                 line.kind = .rule
                 line.marker = body
                 listStack.removeAll()
@@ -240,6 +240,23 @@ nonisolated enum MarkdownLineStructure {
         let compact = trimmed.filter { $0 != " " && $0 != "\t" }
         guard compact.count >= 3, let first = compact.first, "-*_".contains(first) else { return false }
         return compact.allSatisfy { $0 == first } && trimmed.first == first
+    }
+
+    /// `isRule` over the text in place, which runs on every line of every
+    /// parse; bridging each line out to a `String` dominated the parse.
+    private static func isRule(in ns: NSString, _ body: NSRange) -> Bool {
+        let first = ns.character(at: body.location)
+        guard first == ascii("-") || first == ascii("*") || first == ascii("_") else { return false }
+        var count = 0
+        for location in body.location..<NSMaxRange(body) {
+            let unit = ns.character(at: location)
+            if unit == first {
+                count += 1
+            } else if whitespaceWidth(unit) == nil {
+                return false
+            }
+        }
+        return count >= 3
     }
 
     // MARK: - Lines
