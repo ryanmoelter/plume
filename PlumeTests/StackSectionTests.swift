@@ -514,10 +514,47 @@ struct StackGraphGeometryTests {
         #expect(last == CGPoint(x: parent.midX, y: parent.minY - StackGraphLayout.nodeGap))
     }
 
-    @Test func theTrunksLineRisesFromItsDotToItsRowsTop() {
-        let dot = CGRect(x: 0, y: 50, width: 5, height: 5)
-        let bounds = StackGraphLayout.trunkContinuation(fromNode: dot, rowTop: 44).boundingRect
-        #expect(bounds == CGRect(x: dot.midX, y: 44, width: 0, height: dot.minY - StackGraphLayout.nodeGap - 44))
+    /// The root's glyph sits in lane 1 (x 2...14) of a row spanning y 0...40;
+    /// the trunk's dot sits at the column's leading edge in the row below.
+    private let root = CGRect(x: 2, y: 14, width: 12, height: 12)
+    private let rootRowTop: CGFloat = 0
+    private let dot = CGRect(x: 0, y: 50, width: 5, height: 5)
+
+    @Test func theRootsLineHooksIntoTheTrunkDotsRightSide() {
+        var elements: [Path.Element] = []
+        StackGraphLayout.trunkEdge(fromNode: root, toTrunkNode: dot).forEach { elements.append($0) }
+        guard elements.count == 3,
+              case .move(let start) = elements[0],
+              case .line(let hookTop) = elements[1],
+              case .quadCurve(let end, let control) = elements[2]
+        else {
+            Issue.record("expected a move, a line and a curve, got \(elements)")
+            return
+        }
+        #expect(start == CGPoint(x: root.midX, y: root.maxY + StackGraphLayout.nodeGap))
+        #expect(hookTop.x == root.midX && hookTop.y < dot.minY)
+        #expect(end == CGPoint(x: dot.maxX + StackGraphLayout.nodeGap, y: dot.midY))
+        #expect(control == CGPoint(x: root.midX, y: dot.midY))
+    }
+
+    @Test func theTrunksLineRisesFromItsDotToTheRootsGlyph() {
+        let bounds = StackGraphLayout.trunkContinuation(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop).boundingRect
+        let top = root.maxY + StackGraphLayout.nodeGap
+        #expect(bounds == CGRect(x: dot.midX, y: top, width: 0, height: dot.minY - StackGraphLayout.nodeGap - top))
+    }
+
+    @Test func theTrunksLineNeverLeavesTheRootsRow() {
+        let bounds = StackGraphLayout.trunkContinuation(fromNode: dot, toRootNode: root, rootRowTop: 30).boundingRect
+        #expect(bounds.minY == 30)
+    }
+
+    /// A quad curve stays inside its points' hull, so the bounds hold every x
+    /// the root's line reaches.
+    @Test func theRootsLineStaysClearOfTheTrunksLine() {
+        let dashed = StackGraphLayout.trunkContinuation(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop).boundingRect
+        let edge = StackGraphLayout.trunkEdge(fromNode: root, toTrunkNode: dot).boundingRect
+        #expect(edge.minY < dashed.maxY && edge.maxY > dashed.minY)
+        #expect(edge.minX > dashed.maxX)
     }
 
     @Test func anEdgeStopsShortOfBothNodes() {
