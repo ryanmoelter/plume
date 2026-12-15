@@ -458,6 +458,7 @@ enum AccessibilityID {
 
     static let questionOption = "question-option"
     static let questionFreeTextField = "question-free-text-field"
+    static let interactiveToolSubmit = "interactive-tool-submit"
 
     // MARK: Permission request
 
