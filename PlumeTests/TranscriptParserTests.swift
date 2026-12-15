@@ -768,6 +768,20 @@ struct TranscriptParserForkTests {
         #expect(!transcript.messages.contains { $0.id == "old" })
     }
 
+    @Test func twoResultsForOneToolCallStayAFork() {
+        let transcript = TranscriptParser.parse(data([
+            Self.prompt,
+            Self.call1,
+            Self.result1,
+            #"{"type":"assistant","uuid":"a3","parentUuid":"r1","isSidechain":false,"message":{"id":"msg_y","role":"assistant","content":[{"type":"text","text":"first"}]}}"#,
+            #"{"type":"user","uuid":"r1b","parentUuid":"a1","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"again"}]}}"#,
+            #"{"type":"assistant","uuid":"a4","parentUuid":"r1b","isSidechain":false,"message":{"id":"msg_z","role":"assistant","content":[{"type":"text","text":"second"}]}}"#,
+        ]))
+
+        #expect(transcript.forkPoints == ["a1"])
+        #expect(transcript.messages.map(\.id) == ["u1", "msg_x", "msg_z"])
+    }
+
     @Test func parallelToolCallsMatchAFullParseAtEverySplit() {
         let lines = [Self.prompt, Self.call1, Self.call2, Self.result2, Self.result1, Self.reply(after: "r1")]
         for split in 0...lines.count {

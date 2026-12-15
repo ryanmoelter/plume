@@ -706,11 +706,17 @@ nonisolated enum TranscriptParser {
         apiMessageID: String,
         toolUseIDs: Set<String>
     ) -> Bool {
-        children.allSatisfy { child in
+        // Two rows answering one call are two branches, not two results.
+        var answered = Set<String>()
+        return children.allSatisfy { child in
             switch child.type {
-            case "assistant": child.apiMessageID == apiMessageID
-            case "user": child.toolResultIDs?.allSatisfy(toolUseIDs.contains) ?? false
-            default: false
+            case "assistant":
+                return child.apiMessageID == apiMessageID
+            case "user":
+                guard let results = child.toolResultIDs else { return false }
+                return results.allSatisfy { toolUseIDs.contains($0) && answered.insert($0).inserted }
+            default:
+                return false
             }
         }
     }
