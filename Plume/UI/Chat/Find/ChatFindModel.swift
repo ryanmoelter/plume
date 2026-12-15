@@ -14,15 +14,41 @@ struct ChatFindCorpusInputs {
     var teamKeys: Set<String>
     var referenceTitle: (ReferenceTarget) -> String?
     var linearIssueURL: (String) -> URL?
+
+    /// Everything but the closures, which `referenceRevision` stands for.
+    /// A rebuild that only expands a turn or moves the viewport changes
+    /// nothing here, so the corpus survives it.
+    func hasSameContent(as other: ChatFindCorpusInputs) -> Bool {
+        status == other.status
+            && referenceRevision == other.referenceRevision
+            && dimensions == other.dimensions
+            && linkBase == other.linkBase
+            && teamKeys == other.teamKeys
+            && hiddenToolUseIDs == other.hiddenToolUseIDs
+            && expandedAgentMessages == other.expandedAgentMessages
+            && messages == other.messages
+    }
+}
+
+/// The searchable text of a transcript, as a value the matcher can take
+/// off the main actor.
+nonisolated struct ChatFindCorpus {
+    var sources: [ChatFindSource] = []
+    var pieceIndex: [String: Int] = [:]
+    var messageIDs: [String: String] = [:]
 }
 
 /// Find in one chat tab: the bar's state, the matches, and which is current.
 ///
-/// Kept per tab in memory, like `ChatTurnExpansion`, and never persisted.
-/// The corpus is built with every turn expanded, because a collapsed turn
-/// builds no pieces for its hidden work; it has its own `ChatPieceCache`,
-/// since a second turn plan through the tab's own cache would thrash it.
-/// The corpus and its cache exist only while the bar is open with a query.
+/// Kept per tab in memory and never persisted. The corpus is built with
+/// every turn expanded, because a collapsed turn builds no pieces for its
+/// hidden work; it has its own `ChatPieceCache`, since a second turn plan
+/// through the tab's own cache would thrash it. The corpus and its cache
+/// exist only while the bar is open with a query, and are rebuilt only when
+/// the transcript changes. Matching runs off the main actor.
+///
+/// Only a new query, or a reopen whose current match has gone, picks the
+/// current match afresh. Every other search keeps it.
 @MainActor
 @Observable
 final class ChatFindModel {
@@ -37,8 +63,11 @@ final class ChatFindModel {
     @ObservationIgnored weak var commands: ChatListCommands?
     /// How far down the list the bar covers, measured from the list's top.
     @ObservationIgnored var obstructedTop: CGFloat = 0
+    /// Called each time a search publishes its matches.
+    @ObservationIgnored var didSearch: (() -> Void)?
+    @ObservationIgnored private var handledFocusRequest = 0
     @ObservationIgnored private var inputs: ChatFindCorpusInputs?
-    @ObservationIgnored private var corpus: Corpus?
+    @ObservationIgnored private var corpus: ChatFindCorpus?
     /// Kept until the next search rebuilds it, so stepping in the meantime
     /// still finds each match's message.
     @ObservationIgnored private var corpusIsStale = false
@@ -48,18 +77,26 @@ final class ChatFindModel {
     @ObservationIgnored private var sourcesByPiece: [String: (content: ChatPiece.Content, sources: [ChatFindSource])] = [:]
     @ObservationIgnored private var pendingSearch: Task<Void, Never>?
     @ObservationIgnored private var pendingRefresh: Task<Void, Never>?
-    @ObservationIgnored private var focusMessageID: String?
+    @ObservationIgnored private var searchJob: Task<Void, Never>?
+    /// Bumped for every search, so only the latest one publishes.
+    @ObservationIgnored private var generation = 0
+    /// How the next search to publish picks the current match. Nil keeps it.
+    @ObservationIgnored private var pendingPlacement: Placement?
+    /// The current match when the bar last closed, for a reopen.
+    @ObservationIgnored private var closedCurrent: ChatFindMatch?
 
     static let searchDelay = Duration.milliseconds(100)
     /// A streamed reply rebuilds the list every 100 ms; the corpus follows
     /// at a slower pace.
     static let refreshDelay = Duration.milliseconds(300)
 
-    private struct Corpus {
-        var sources: [ChatFindSource] = []
-        var pieceIndex: [String: Int] = [:]
-        var messageIDs: [String: String] = [:]
-        var pieceIDs: Set<String> { Set(pieceIndex.keys) }
+    /// Worked out when the search starts, from the viewport the reader was
+    /// looking at, so a scroll or rebuild while matching cannot move it.
+    private enum Placement {
+        /// The first match at or after this corpus index; nil is the top.
+        case fromPiece(Int?)
+        case inMessage(String, otherwise: Int?)
+        case keeping(ChatFindMatch, otherwise: Int?)
     }
 
     var current: ChatFindMatch? {
@@ -71,6 +108,13 @@ final class ChatFindModel {
         guard !query.isEmpty else { return "" }
         guard let currentIndex, matchCount > 0 else { return "No results" }
         return "\(currentIndex + 1) of \(matchCount)"
+    }
+
+    /// Whether the field still owes the last `focusRequest` the keyboard.
+    var wantsFieldFocus: Bool { isOpen && handledFocusRequest < focusRequest }
+
+    func fieldDidTakeFocus() {
+        handledFocusRequest = focusRequest
     }
 
     private var isSearching: Bool { isOpen && !query.isEmpty }
@@ -95,28 +139,36 @@ final class ChatFindModel {
     /// Opens the bar, or puts the keyboard back in it with the query
     /// selected. A `query` replaces the current one and searches at once;
     /// `focusingMessageID` makes the first match in that message current
-    /// rather than the first one below the reader.
+    /// rather than the first one below the reader. Reopening with the same
+    /// query keeps the match that was current when the bar closed.
     func open(query newQuery: String? = nil, focusingMessageID: String? = nil) {
         let wasOpen = isOpen
         isOpen = true
         focusRequest += 1
-        focusMessageID = focusingMessageID
-        if let newQuery, newQuery != query {
-            query = newQuery
-            search(repositioning: true)
-        } else if !wasOpen || focusingMessageID != nil {
-            search(repositioning: true)
+        let isNewQuery = newQuery.map { $0 != query } ?? false
+        if let newQuery { query = newQuery }
+        if let focusingMessageID {
+            search(placing: { .inMessage(focusingMessageID, otherwise: $0) })
+        } else if isNewQuery {
+            search(placing: { .fromPiece($0) })
+        } else if !wasOpen {
+            let kept = closedCurrent
+            search(placing: { start in kept.map { .keeping($0, otherwise: start) } ?? .fromPiece(start) })
         }
+        closedCurrent = nil
     }
 
     /// Keeps the query for the next open, as a browser does.
     func close() {
         guard isOpen else { return }
+        closedCurrent = current
         isOpen = false
+        handledFocusRequest = focusRequest
         pendingSearch?.cancel()
         pendingSearch = nil
         pendingRefresh?.cancel()
         pendingRefresh = nil
+        cancelSearchJob()
         dropCorpus()
         setMatches([], current: nil)
         commands?.focusComposer()
@@ -125,12 +177,13 @@ final class ChatFindModel {
     func setQuery(_ newQuery: String) {
         guard newQuery != query else { return }
         query = newQuery
+        closedCurrent = nil
         pendingSearch?.cancel()
         pendingSearch = Task { [weak self] in
             try? await Task.sleep(for: Self.searchDelay)
             guard !Task.isCancelled else { return }
             self?.pendingSearch = nil
-            self?.search(repositioning: true)
+            self?.search(placing: { .fromPiece($0) })
         }
     }
 
@@ -147,9 +200,11 @@ final class ChatFindModel {
         if pendingSearch != nil {
             pendingSearch?.cancel()
             pendingSearch = nil
-            search(repositioning: true)
+            search(placing: { .fromPiece($0) })
             return
         }
+        // The search in flight places and reveals the match itself.
+        guard pendingPlacement == nil else { return }
         guard let index = ChatFindCursor.step(currentIndex, by: delta, count: matches.count) else { return }
         setMatches(matches, current: index)
         revealCurrent()
@@ -166,48 +221,87 @@ final class ChatFindModel {
     /// Called on every rebuild of the list's pieces. Cheap while the bar is
     /// closed: the inputs are only kept for the next open.
     func transcriptChanged(_ inputs: ChatFindCorpusInputs) {
+        let previous = self.inputs
         self.inputs = inputs
+        guard isSearching else {
+            corpusIsStale = true
+            return
+        }
+        if let previous, previous.hasSameContent(as: inputs) { return }
         corpusIsStale = true
-        guard isSearching, pendingRefresh == nil else { return }
+        guard pendingRefresh == nil else { return }
         pendingRefresh = Task { [weak self] in
             try? await Task.sleep(for: Self.refreshDelay)
             guard !Task.isCancelled, let self else { return }
             pendingRefresh = nil
-            search(repositioning: false)
+            search(placing: nil)
         }
     }
 
     // MARK: - Searching
 
-    /// `repositioning` picks the current match afresh, for a new query;
-    /// otherwise the current match stays where it is as the transcript
-    /// changes, and the viewport is left alone.
-    private func search(repositioning: Bool) {
+    /// Builds the corpus if the transcript changed, then matches off the
+    /// main actor. `placing` turns the reader's starting corpus index into
+    /// how the result picks its current match; nil keeps the current one,
+    /// and leaves the viewport alone.
+    private func search(placing: ((Int?) -> Placement)?) {
         guard isSearching else {
+            cancelSearchJob()
             dropCorpus()
             setMatches([], current: nil)
             return
         }
         let corpus = currentCorpus()
-        let found = ChatFindMatcher.matches(query: query, in: corpus.sources)
+        if let placing {
+            pendingPlacement = placing(ChatFindCursor.startPieceIndex(
+                topID: commands?.topPieceID,
+                shownIDs: commands?.shownPieceIDs ?? [],
+                pieceIndex: corpus.pieceIndex
+            ))
+        }
+        generation += 1
+        let searched = generation
+        let query = query
+        let sources = corpus.sources
+        searchJob?.cancel()
+        searchJob = Task { [weak self] in
+            let found = await Task.detached(priority: .userInitiated) {
+                ChatFindMatcher.matches(query: query, in: sources)
+            }.value
+            guard let self, searched == generation else { return }
+            searchJob = nil
+            // A newer query is waiting out its delay.
+            guard query == self.query else { return }
+            publish(found, in: corpus)
+        }
+    }
+
+    private func publish(_ found: [ChatFindMatch], in corpus: ChatFindCorpus) {
+        let placement = pendingPlacement
+        pendingPlacement = nil
         let index: Int?
-        if repositioning {
-            if let focusMessageID, let inMessage = found.firstIndex(where: { corpus.messageIDs[$0.pieceID] == focusMessageID }) {
-                index = inMessage
-            } else {
-                let start = ChatFindCursor.startPieceIndex(
-                    topID: commands?.topPieceID,
-                    shownIDs: commands?.shownPieceIDs ?? [],
-                    pieceIndex: corpus.pieceIndex
-                )
-                index = ChatFindCursor.initialIndex(of: found, pieceIndex: corpus.pieceIndex, from: start)
-            }
-            focusMessageID = nil
-        } else {
+        switch placement {
+        case nil:
             index = ChatFindCursor.carried(current, into: found, pieceIndex: corpus.pieceIndex)
+        case let .fromPiece(start):
+            index = ChatFindCursor.initialIndex(of: found, pieceIndex: corpus.pieceIndex, from: start)
+        case let .inMessage(messageID, start):
+            index = found.firstIndex { corpus.messageIDs[$0.pieceID] == messageID }
+                ?? ChatFindCursor.initialIndex(of: found, pieceIndex: corpus.pieceIndex, from: start)
+        case let .keeping(match, start):
+            index = found.firstIndex(of: match)
+                ?? ChatFindCursor.initialIndex(of: found, pieceIndex: corpus.pieceIndex, from: start)
         }
         setMatches(found, current: index)
-        if repositioning { revealCurrent() }
+        if placement != nil { revealCurrent() }
+        didSearch?()
+    }
+
+    private func cancelSearchJob() {
+        generation += 1
+        searchJob?.cancel()
+        searchJob = nil
+        pendingPlacement = nil
     }
 
     private func setMatches(_ found: [ChatFindMatch], current index: Int?) {
@@ -232,10 +326,10 @@ final class ChatFindModel {
         sourcesByPiece = [:]
     }
 
-    private func currentCorpus() -> Corpus {
+    private func currentCorpus() -> ChatFindCorpus {
         if let corpus, !corpusIsStale { return corpus }
         corpusIsStale = false
-        guard let inputs else { return Corpus() }
+        guard let inputs else { return ChatFindCorpus() }
         let cache = corpusCache ?? ChatPieceCache()
         corpusCache = cache
         let pieces = cache.pieces(
@@ -251,7 +345,7 @@ final class ChatFindModel {
             referenceTitle: inputs.referenceTitle,
             linearIssueURL: inputs.linearIssueURL
         )
-        var built = Corpus()
+        var built = ChatFindCorpus()
         var kept: [String: (content: ChatPiece.Content, sources: [ChatFindSource])] = [:]
         for (index, piece) in pieces.enumerated() where piece.selectableLength > 0 {
             let sources: [ChatFindSource]
@@ -273,11 +367,27 @@ final class ChatFindModel {
 
 #if DEBUG
 extension ChatFindModel {
-    /// Seeds the corpus without a list, for tests.
+    /// Searches for the current query now, as a new query does.
     func searchNow() {
         pendingSearch?.cancel()
         pendingSearch = nil
-        search(repositioning: true)
+        search(placing: { .fromPiece($0) })
+    }
+
+    /// Runs the refresh a transcript change scheduled, now.
+    func refreshNow() {
+        guard let pendingRefresh else { return }
+        pendingRefresh.cancel()
+        self.pendingRefresh = nil
+        search(placing: nil)
+    }
+
+    /// Returns once no search is in flight.
+    func settle() async {
+        while let job = searchJob {
+            await job.value
+            if searchJob == job { return }
+        }
     }
 }
 #endif

@@ -106,6 +106,9 @@ struct ChatFindCursorTests {
     }
 }
 
+/// Searching finds every match in transcript order, and the current match
+/// is picked once per query: a transcript refresh, a rebuild that changes
+/// nothing, or a reopen with the same query keeps it.
 @MainActor
 struct ChatFindModelTests {
     init() { MarkdownCache.reset() }
@@ -114,9 +117,8 @@ struct ChatFindModelTests {
         ChatMessage(id: id, role: role, blocks: [.markdown(markdown)], timestamp: nil, isLive: false)
     }
 
-    private func model(_ messages: [ChatMessage]) -> ChatFindModel {
-        let model = ChatFindModel()
-        model.transcriptChanged(ChatFindCorpusInputs(
+    private func inputs(_ messages: [ChatMessage]) -> ChatFindCorpusInputs {
+        ChatFindCorpusInputs(
             messages: messages,
             status: .awaitingReply,
             hiddenToolUseIDs: [],
@@ -127,7 +129,12 @@ struct ChatFindModelTests {
             teamKeys: [],
             referenceTitle: { _ in nil },
             linearIssueURL: { _ in nil }
-        ))
+        )
+    }
+
+    private func model(_ messages: [ChatMessage]) -> ChatFindModel {
+        let model = ChatFindModel()
+        model.transcriptChanged(inputs(messages))
         return model
     }
 
@@ -137,9 +144,10 @@ struct ChatFindModelTests {
         ChatMessage(id: "u2", role: .user, blocks: [.markdown("And one more needle")], timestamp: nil, isLive: false),
     ]
 
-    @Test func openingWithAQueryFindsEveryMatchInTranscriptOrder() {
+    @Test func openingWithAQueryFindsEveryMatchInTranscriptOrder() async {
         let model = model(transcript)
         model.open(query: "needle")
+        await model.settle()
         #expect(model.matchCount == 4)
         #expect(model.currentIndex == 0)
         #expect(model.countText == "1 of 4")
@@ -147,9 +155,10 @@ struct ChatFindModelTests {
         #expect(messageOrder == ["u1", "a1", "a1", "u2"])
     }
 
-    @Test func nextAndPreviousWrap() {
+    @Test func nextAndPreviousWrap() async {
         let model = model(transcript)
         model.open(query: "needle")
+        await model.settle()
         model.previous()
         #expect(model.currentIndex == 3)
         model.next()
@@ -159,51 +168,96 @@ struct ChatFindModelTests {
         #expect(model.countText == "3 of 4")
     }
 
-    @Test func focusingAMessageStartsAtItsFirstMatch() {
+    @Test func focusingAMessageStartsAtItsFirstMatch() async {
         let model = model(transcript)
         model.open(query: "needle", focusingMessageID: "u2")
+        await model.settle()
         #expect(model.current?.pieceID.hasPrefix("u2") == true)
     }
 
-    @Test func noMatchesReadsNoResults() {
+    @Test func noMatchesReadsNoResults() async {
         let model = model(transcript)
         model.open(query: "haystack")
+        await model.settle()
         #expect(model.matchCount == 0)
         #expect(model.currentIndex == nil)
         #expect(model.countText == "No results")
     }
 
-    @Test func closingClearsTheMatchesAndKeepsTheQuery() {
+    @Test func closingClearsTheMatchesAndKeepsTheQuery() async {
         let model = model(transcript)
         model.open(query: "needle")
+        await model.settle()
         model.close()
         #expect(!model.isOpen)
         #expect(model.matchCount == 0)
         #expect(model.query == "needle")
         model.open()
+        await model.settle()
         #expect(model.matchCount == 4)
+    }
+
+    @Test func reopeningWithTheSameQueryKeepsTheCurrentMatch() async throws {
+        let model = model(transcript)
+        model.open(query: "needle")
+        await model.settle()
+        model.next()
+        model.next()
+        let current = try #require(model.current)
+        model.close()
+        model.open()
+        await model.settle()
+        #expect(model.current == current)
+        #expect(model.countText == "3 of 4")
     }
 
     @Test func aTranscriptChangeKeepsTheCurrentMatch() async throws {
         let model = model(transcript)
         model.open(query: "needle")
+        await model.settle()
         model.next()
         let current = try #require(model.current)
-        model.transcriptChanged(ChatFindCorpusInputs(
-            messages: transcript + [message("a2", .assistant, "needle again")],
-            status: .awaitingReply,
-            hiddenToolUseIDs: [],
-            expandedAgentMessages: [],
-            dimensions: Dimensions(bodySize: 13),
-            referenceRevision: 0,
-            linkBase: nil,
-            teamKeys: [],
-            referenceTitle: { _ in nil },
-            linearIssueURL: { _ in nil }
-        ))
-        try await Task.sleep(for: ChatFindModel.refreshDelay * 3)
+        model.transcriptChanged(inputs([message("u0", .user, "a needle first")] + transcript))
+        model.refreshNow()
+        await model.settle()
         #expect(model.matchCount == 5)
         #expect(model.current == current)
+    }
+
+    /// The refresh supersedes the search still matching, and must place
+    /// the current match the way that search would have.
+    @Test func aRefreshDuringASearchKeepsThatSearchsPlacement() async throws {
+        let model = model(transcript)
+        model.open(query: "needle", focusingMessageID: "u2")
+        model.transcriptChanged(inputs(transcript + [message("a2", .assistant, "needle again")]))
+        model.refreshNow()
+        await model.settle()
+        #expect(model.matchCount == 5)
+        #expect(model.current?.pieceID.hasPrefix("u2") == true)
+    }
+
+    @Test func aRebuildWithTheSameContentSchedulesNoRefresh() async {
+        let model = model(transcript)
+        model.open(query: "needle")
+        await model.settle()
+        var searches = 0
+        model.didSearch = { searches += 1 }
+        model.transcriptChanged(inputs(transcript))
+        model.refreshNow()
+        await model.settle()
+        #expect(searches == 0)
+    }
+
+    @Test func fieldFocusIsOwedOncePerRequest() {
+        let model = model(transcript)
+        model.open()
+        #expect(model.wantsFieldFocus)
+        model.fieldDidTakeFocus()
+        #expect(!model.wantsFieldFocus)
+        model.open()
+        #expect(model.wantsFieldFocus)
+        model.close()
+        #expect(!model.wantsFieldFocus)
     }
 }
 
