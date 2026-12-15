@@ -116,10 +116,15 @@ enum ChatListMotion {
     /// `current`. A second rebuild before the list updates finds nothing
     /// departing, so it would otherwise drop the first rebuild's pairs. The
     /// list ignores a pair whose old piece it no longer holds.
+    ///
+    /// The working indicator's pair is never carried: its id comes back
+    /// every turn, so a carried pair would hand a later turn's indicator,
+    /// and any anchor on it, to an old turn's row.
     static func handoffs(_ new: [String: String], carrying carried: [String: String], current: [String]) -> [String: String] {
         guard !carried.isEmpty else { return new }
         let currentIDs = Set(current)
-        return new.merging(carried.filter { currentIDs.contains($0.key) }) { new, _ in new }
+        let kept = carried.filter { currentIDs.contains($0.key) && $0.value != ChatPieceSplitter.workingID }
+        return new.merging(kept) { new, _ in new }
     }
 
     private static func orderedMessageIDs(of pieces: [ChatPiece], where include: (ChatPiece) -> Bool) -> [String] {

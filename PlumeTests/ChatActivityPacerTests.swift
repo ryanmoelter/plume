@@ -201,6 +201,53 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(3 + ChatActivityPacer.workingDelay)) == .working)
     }
 
+    private func labels(of pacer: ChatActivityPacer, from start: TimeInterval) -> [Activity] {
+        var seen: [Activity] = []
+        for step in 0...100 {
+            guard let shown = pacer.displayed(at: at(start + 0.05 * Double(step))), shown != seen.last else { continue }
+            seen.append(shown)
+        }
+        return seen
+    }
+
+    /// A running task opened after launch: the calls it made before the
+    /// pacer saw it are history, not a backlog.
+    @Test func aTurnMetPartwayShowsOnlyItsNewestCall() {
+        var pacer = ChatActivityPacer()
+        let calls = ["A", "B", "C", "D", "E"].map(call)
+        pacer.receive(.working, calls: calls, turn: "u1", at: at(0))
+        #expect(pacer.displayed(at: at(0)) == tool("E"))
+        #expect(labels(of: pacer, from: 0).prefix(1) == [tool("E")])
+        #expect(!labels(of: pacer, from: 0).contains(tool("A")))
+    }
+
+    /// The tab drops the turn's key between the turn stopping and waking
+    /// again, which must not replay the calls it already showed.
+    @Test func aTurnThatWakesAgainShowsOnlyItsNewCalls() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(nil, turn: nil, at: at(-10))
+        pacer.receive(tool("A"), calls: [call("A")], turn: "u1", at: at(0))
+        pacer.receive(.working, calls: ["A", "B"].map(call), turn: "u1", at: at(5))
+        pacer.receive(nil, turn: nil, at: at(10))
+        pacer.receive(.working, calls: ["A", "B", "C"].map(call), turn: "u1", at: at(20))
+        #expect(pacer.displayed(at: at(20)) == tool("C"))
+        let shown = labels(of: pacer, from: 20)
+        #expect(!shown.contains(tool("A")))
+        #expect(!shown.contains(tool("B")))
+    }
+
+    /// A genuinely new turn still leads in on the verb, even after another
+    /// turn's calls.
+    @Test func aNewTurnAfterAnotherStillLeadsIn() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(nil, turn: nil, at: at(-10))
+        pacer.receive(tool("A"), calls: ["A", "B"].map(call), turn: "u1", at: at(-5))
+        pacer.receive(nil, turn: nil, at: at(-1))
+        pacer.receive(tool("Read"), calls: [call("Read")], turn: "u2", at: at(0))
+        #expect(pacer.displayed(at: at(0)) == .working)
+        #expect(pacer.displayed(at: at(ChatActivityPacer.leadIn)) == tool("Read"))
+    }
+
     /// A quick call answered beside a long one shows, then the long one is
     /// named again.
     @Test func aQuickCallBesideALongOneShowsThenYieldsBack() {

@@ -35,8 +35,7 @@ enum ChatTurnCollapse {
 
         static let disabled = Policy(isEnabled: false)
 
-        /// Renames turns, old key to new, as `ChatTurnExpansion.handOver`
-        /// does.
+        /// Renames turns, old key to new.
         mutating func moveOverrides(_ moves: [String: String]) {
             for (old, new) in moves {
                 if let value = overrides.removeValue(forKey: old) { overrides[new] = value }

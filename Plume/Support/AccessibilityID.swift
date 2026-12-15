@@ -609,9 +609,12 @@ enum AccessibilityID {
     static let slashCommandPrompt = "slash-command-prompt"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
-    /// A finished turn's "Worked for" row, labelled with its turn key (the
-    /// id of the user message that opened it). `value` reads
-    /// `collapsed: Worked for 1m 34s` or `expanded: …`; invoking toggles it.
+    /// A turn's row, labelled with its turn key: the id of the message that
+    /// opened it, which the user sent or, after the agent paused, any other
+    /// user-role input such as a task notification. A finished turn's
+    /// `value` reads `collapsed: Worked for 1m 34s` or `expanded: …`; a live
+    /// one's reads `collapsed, live: <activity>`, with ` | latest: <activity>`
+    /// while the paced label catches up. Invoking toggles it.
     static let chatTurnToggle = "chat-turn-toggle"
     /// A collapsed turn's bulleted summary (Labs), labelled with its turn
     /// key. `value` is the bullets, one per line.

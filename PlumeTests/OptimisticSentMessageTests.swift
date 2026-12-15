@@ -399,6 +399,15 @@ struct OptimisticSentMessageTests {
         #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false, live: false)], rows: rows([])).isEmpty)
     }
 
+    /// The indicator's id returns every turn, so its pair lives only for
+    /// the build it departs in.
+    @Test func theWorkingIndicatorsHandoffIsNeverCarried() {
+        let carried = ["u1/turn": ChatPieceSplitter.workingID, "u2/0": "optimistic/0"]
+        let current = ["u1/0", "u1/turn", "u2/0", ChatPieceSplitter.workingID]
+
+        #expect(ChatListMotion.handoffs([:], carrying: carried, current: current) == ["u2/0": "optimistic/0"])
+    }
+
     /// So does the turn's summary, under its row.
     @Test func theTurnSummaryHandsOffWithItsRow() {
         let optimistic = sent("next", uuid: "s1")

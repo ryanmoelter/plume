@@ -14,6 +14,9 @@ import Foundation
 /// nothing new, so the label doesn't flicker to the verb and back. Waiting
 /// for the user, waiting on subagents and the turn finishing show at once.
 /// A new turn's first call reads as the working verb for `leadIn` first.
+/// A turn met partway through, as when a running task opens after launch,
+/// shows only its newest call, and a turn that stops and wakes again picks
+/// up after the calls it already showed.
 ///
 /// A value, so the row reads what to show at any moment with
 /// `displayed(at:)` and never writes state from its body. The per-tab
@@ -46,8 +49,11 @@ struct ChatActivityPacer: Equatable {
     /// When the turn went back to working with no call running. The verb
     /// shows once nothing new has arrived for `workingDelay`.
     private(set) var workingSince: Date?
-    /// The calls of this turn that have arrived, so each arrives once.
+    /// The calls of `seenCallsTurn` that have arrived, so each arrives once.
     private(set) var seenCalls: Set<String> = []
+    /// The turn `seenCalls` belongs to. Outlives `turnKey` going nil, so a
+    /// turn that wakes again keeps its calls.
+    private(set) var seenCallsTurn: String?
     /// Until when the label reads the working verb in place of what it
     /// shows, so a new turn's row takes over from the working indicator on
     /// the same words and wipes to its first call like any other.
@@ -61,13 +67,20 @@ struct ChatActivityPacer: Equatable {
     mutating func receive(_ activity: Activity?, calls: [Call] = [], turn key: String?, at now: Date) {
         advance(to: now)
         if key != turnKey {
+            let isNewTurn = key != nil && key != seenCallsTurn
+            // A new turn is first seen at its first call; more than one means
+            // the pacer met it partway through.
+            let isMetPartway = isNewTurn && calls.count > 1
             turnKey = key
-            seenCalls = []
+            if isNewTurn {
+                seenCallsTurn = key
+                seenCalls = isMetPartway ? Set(calls.dropLast().map(\.id)) : []
+            }
             queue = []
             workingSince = nil
             shown = nil
             shownAt = .distantPast
-            leadInUntil = activity.map { $0 != .working && !Self.bypassesQueue($0) } == true
+            leadInUntil = isNewTurn && !isMetPartway && activity.map { $0 != .working && !Self.bypassesQueue($0) } == true
                 ? now.addingTimeInterval(Self.leadIn)
                 : nil
         }
@@ -96,6 +109,7 @@ struct ChatActivityPacer: Equatable {
     /// the swap doesn't count as a new turn and drop the queue.
     mutating func moveTurn(_ moves: [String: String]) {
         if let key = turnKey, let new = moves[key] { turnKey = new }
+        if let key = seenCallsTurn, let new = moves[key] { seenCallsTurn = new }
     }
 
     /// What the label shows at `now`.
