@@ -294,9 +294,9 @@ enum AgentLauncher {
     ) {
         // `claude -p` skips the folder-trust prompt outright rather than
         // blocking on it, so a directory the user never accepted would run
-        // unasked. Refuse instead, and point at the terminal transport, where
-        // the prompt can actually be answered. Never write the trust flag
-        // here — that would grant the very trust the prompt exists to ask for.
+        // unasked. Refuse instead, so the chat can ask the user. Never write
+        // the trust flag here — that would grant the very trust the prompt
+        // exists to ask for.
         guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else { return }
 
         guard ClaudeTrustStore.isTrusted(workingDirectory) else {

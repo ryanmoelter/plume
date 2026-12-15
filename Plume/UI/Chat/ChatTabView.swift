@@ -719,7 +719,12 @@ struct ChatTabView: View, ThemedView {
                 HStack(alignment: .top) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
-                    if headlessSession?.hasExited == true {
+                    if case let .trustDirectory(path) = headlessSession?.startFailure?.remedy {
+                        TrustFolderActions(
+                            path: path, layout: .inline,
+                            onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab
+                        )
+                    } else if headlessSession?.hasExited == true {
                         Button("Reconnect") { reconnectAgent() }
                             .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
                     }
@@ -1608,8 +1613,7 @@ struct ChatTabView: View, ThemedView {
     /// Shown instead of the composer when `AgentLauncher` refused to spawn
     /// because Claude Code has not been told to trust this directory. The
     /// headless transport can't surface the real folder-trust prompt, so the
-    /// fix is a terminal tab, where it can be answered — never granting the
-    /// trust on the user's behalf.
+    /// user grants trust here or answers the prompt in a terminal tab.
     private func untrustedDirectoryState(path: String) -> some View {
         VStack(spacing: 12) {
             Spacer()
@@ -1623,10 +1627,7 @@ struct ChatTabView: View, ThemedView {
                 .emphasis(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
-            Button("Open Terminal Tab") {
-                TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
-            }
-            .buttonStyle(.borderedProminent)
+            TrustFolderActions(path: path, onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1663,8 +1664,6 @@ struct ChatTabView: View, ThemedView {
                     .frame(maxWidth: 360)
             }
             HStack(spacing: 12) {
-                // Answering the folder-trust prompt is what unblocks this, so
-                // the terminal tab leads and the retry follows it.
                 // A retry would re-run the same refused flags, so this
                 // offers to drop the empty fork tab instead.
                 if failure.remedy == .redoInstead {
@@ -1673,14 +1672,13 @@ struct ChatTabView: View, ThemedView {
                     }
                     .buttonStyle(.borderedProminent)
                     .plumeID(AccessibilityID.chatForkFailureCloseTab)
-                } else if failure.remedy == .trustDirectory {
-                    Button("Open Terminal Tab") {
-                        TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .plumeID(AccessibilityID.chatTrustOpenTerminal)
-                    Button("Try Again", action: retryAfterStartFailure)
-                        .plumeID(AccessibilityID.chatStartFailureRetry)
+                } else if case let .trustDirectory(path) = failure.remedy {
+                    TrustFolderActions(
+                        path: path,
+                        onTrusted: relaunchAfterTrust,
+                        onOpenTerminal: openTerminalTab,
+                        onRetry: retryAfterStartFailure
+                    )
                 } else {
                     Button("Try Again", action: retryAfterStartFailure)
                         .buttonStyle(.borderedProminent)
@@ -1694,6 +1692,23 @@ struct ChatTabView: View, ThemedView {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The refused launch never queued the first message, so it is sent again
+    /// rather than lost. With no message and nothing to resume, the tab just
+    /// returns to its empty state, ready to launch on the next message.
+    private func relaunchAfterTrust() {
+        guard let unsent = pendingFirstMessage?.text, transcriptMessages.isEmpty else {
+            if tab.agentSessionID?.isEmpty == false { reconnectAgent() } else { retryAfterStartFailure() }
+            return
+        }
+        retryAfterStartFailure()
+        pendingFirstMessages.set(OptimisticFirstMessage(text: unsent), forTab: tab.id)
+        AgentLauncher.launch(blocks: [.text(unsent)], task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+    }
+
+    private func openTerminalTab() {
+        TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
     }
 
     /// Drops the dead session so the tab returns to its empty state, ready to
