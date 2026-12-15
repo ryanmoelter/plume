@@ -306,7 +306,15 @@ struct CLIServerTests {
         #expect(try await send(.ping, to: path).ok)
 
         first.stop()
-        try second.start(path: path)
+        // A child that another test forks shares the lock until it execs.
+        while true {
+            do {
+                try second.start(path: path)
+                break
+            } catch CLIServer.ServerError.alreadyServing where !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
         defer { second.stop() }
         #expect(try await send(.ping, to: path).ok)
     }
