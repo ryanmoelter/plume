@@ -11,7 +11,6 @@ enum StackGraphLayout {
     ]
     static let restackRowHelp = "Needs restack"
     static let lookupFailedSymbol = "wifi.exclamationmark"
-    static let behindTrunkSymbol = "arrow.down.to.line"
     /// Lane 1 is the pane's icon column, so a linear stack keeps its glyphs
     /// where every other row has its icon.
     static let laneWidth = InfoPaneLayout.iconColumnWidth
@@ -181,7 +180,7 @@ struct PullRequestStackGroup: View, ThemedView {
     private func row(_ row: InfoPaneFacts.StackFacts.GraphRow) -> some View {
         switch row.kind {
         case .branch(let branch):
-            StackBranchRow(row: branch, graphRow: row, trunk: stack.trunk, forge: stack.forge)
+            StackBranchRow(row: branch, graphRow: row, forge: stack.forge)
         case .fold(let branches):
             foldRow(branches, graphRow: row)
         case .foldHeader(let branches):
@@ -235,13 +234,11 @@ struct PullRequestStackGroup: View, ThemedView {
     private func foldRow(_ rows: [InfoPaneFacts.StackFacts.Row], graphRow: InfoPaneFacts.StackFacts.GraphRow) -> some View {
         let first = rows.first?.name ?? ""
         let needsRestack = graphRow.needsRestack
-        let isBehindTrunk = graphRow.isBehindTrunk
         let open = {
             withAnimation(InfoPaneLayout.sectionAnimation) { settings.openStackFold(rows.map(\.name), in: foldScope) }
         }
         let value = [String(rows.count)]
             + (needsRestack ? ["restack"] : [])
-            + (isBehindTrunk ? ["behind"] : [])
             + ["lane=\(graphRow.lane)"]
         return Button(action: open) {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
@@ -253,10 +250,6 @@ struct PullRequestStackGroup: View, ThemedView {
                     if needsRestack {
                         Image(systemName: StackGraphLayout.restackSymbol)
                             .help(StackGraphLayout.restackHelp(count: rows.count { $0.needsRestack }))
-                    }
-                    if isBehindTrunk {
-                        Image(systemName: StackGraphLayout.behindTrunkSymbol)
-                            .help("Behind \(stack.trunk)")
                     }
                 }
                 .emphasis(.subtle)
@@ -412,7 +405,6 @@ private struct StackBranchRow: View {
 
     let row: InfoPaneFacts.StackFacts.Row
     let graphRow: InfoPaneFacts.StackFacts.GraphRow
-    let trunk: String
     let forge: ForgeKind
 
     @State private var isHoveringMenu = false
@@ -450,11 +442,6 @@ private struct StackBranchRow: View {
                         Image(systemName: StackGraphLayout.restackSymbol)
                             .emphasis(.subtle)
                             .help(StackGraphLayout.restackRowHelp)
-                    }
-                    if row.isBehindTrunk {
-                        Image(systemName: StackGraphLayout.behindTrunkSymbol)
-                            .emphasis(.subtle)
-                            .help("Behind \(trunk)")
                     }
                 }
                 .alignmentGuide(.stackRowFirstLine) { $0[VerticalAlignment.center] }
@@ -522,7 +509,7 @@ private struct StackBranchRow: View {
     }
 
     /// What a driver reads back: `current`, the pull request and its state,
-    /// `restack` and `behind` when they apply, then the row's lane.
+    /// `restack` when it applies, then the row's lane.
     private var value: String {
         var words: [String] = []
         if row.isCurrent { words.append("current") }
@@ -532,7 +519,6 @@ private struct StackBranchRow: View {
             words.append("no-pr")
         }
         if row.needsRestack { words.append("restack") }
-        if row.isBehindTrunk { words.append("behind") }
         words.append("lane=\(graphRow.lane)")
         return words.joined(separator: " ")
     }
