@@ -307,7 +307,11 @@ enum ChatPieceSplitter {
                 role: message.role,
                 content: activity,
                 wash: context.wash,
-                topInset: result.isEmpty ? context.leadingInset : context.dimensions.workingIndicatorSpacing
+                topInset: result.isEmpty
+                    ? context.leadingInset
+                    : previousBlockKind == .toolCall
+                        ? context.dimensions.messageBlockSpacing
+                        : context.dimensions.workingIndicatorSpacing
             ))
         }
 

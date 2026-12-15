@@ -6,6 +6,9 @@ import SwiftUI
 ///
 /// The text stays one `FadeWipeText` whatever the caption shows, so a turn
 /// finishing wipes its activity to "Worked for …" rather than swapping rows.
+/// The clock rides inside the wipe, right after its text. Outside it, the
+/// clock would wait where the wider text ends for the whole wipe, then slide
+/// back, and a label changing every second or two would never settle.
 struct ChatActivityCaption: View, ThemedView {
     enum Glyph: Equatable {
         case none
@@ -40,9 +43,11 @@ struct ChatActivityCaption: View, ThemedView {
                 EmptyView()
             case .ellipsis:
                 WorkingEllipsis(color: colors.activity)
+                    .transition(.opacity)
             case .subagents:
                 Image(systemName: StatusSymbol.subagents.filled)
                     .foregroundStyle(colors.activity)
+                    .transition(.opacity)
             }
             // Ticks only while something in it changes with time. The digits
             // change without an animation on purpose: animating a `Text` on
@@ -51,17 +56,13 @@ struct ChatActivityCaption: View, ThemedView {
             TimelineView(ChatActivitySchedule(clockStart: clockStart, verbSeed: caption == .verb ? verbSeed : nil)) { context in
                 HStack(spacing: 4) {
                     FadeWipeText(text(at: context.date), key: wipeKey) { text in
-                        Text(text).lineLimit(1)
+                        Self.line(text, clock: clockStart.map { ElapsedTime.formatted(context.date.timeIntervalSince($0)) })
                     }
                     if let trailing {
                         Text(trailing)
                             .fixedSize()
                             .emphasis(.subtle)
                             .transition(.opacity)
-                    }
-                    if let clockStart {
-                        Text(ElapsedTime.formatted(context.date.timeIntervalSince(clockStart)))
-                            .fixedSize()
                     }
                 }
                 .emphasis(.secondary)
@@ -70,6 +71,18 @@ struct ChatActivityCaption: View, ThemedView {
         }
         .font(typography.caption.font)
         .monospacedDigit()
+        // A turn finishing drops the glyph as its text wipes; easing it out
+        // keeps the line from jumping left under the wipe.
+        .animation(FadeWipeText<Text>.wipe, value: glyph)
+    }
+
+    private static func line(_ text: String, clock: String?) -> some View {
+        HStack(spacing: 4) {
+            Text(text).lineLimit(1)
+            if let clock {
+                Text(clock).fixedSize()
+            }
+        }
     }
 
     private func text(at now: Date) -> String {
