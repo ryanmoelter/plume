@@ -178,10 +178,9 @@ nonisolated enum MarkdownLineStructure {
     }
 
     static func parse(of text: String) -> Parse {
-        memo.value(for: text) { text, latest in
-            guard let latest else { return parse(text as NSString) }
-            let ends = TextDiff.unchangedEnds(latest.text as NSString, text as NSString)
-            return parse(text as NSString, after: latest.value, prefix: ends.prefix, suffix: ends.suffix)
+        memo.value(for: text) { text, base in
+            guard let base else { return parse(text as NSString) }
+            return parse(text as NSString, after: base.value, prefix: base.prefix, suffix: base.suffix)
         }
     }
 

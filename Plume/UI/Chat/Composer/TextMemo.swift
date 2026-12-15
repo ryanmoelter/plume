@@ -20,19 +20,31 @@ nonisolated final class TextMemo<Value: Sendable>: Sendable {
         value(for: text) { text, _ in compute(text) }
     }
 
-    /// `compute` also gets the most recent entry, to update rather than
-    /// start over.
-    func value(for text: String, compute: (String, _ latest: (text: String, value: Value)?) -> Value) -> Value {
-        let (hit, latest) = entries.withLock { entries -> (Value?, (text: String, value: Value)?) in
-            guard let index = entries.firstIndex(where: { TextDiff.isIdentical($0.text as NSString, text as NSString) }) else {
-                return (nil, entries.first)
+    /// An entry for a text that shares `prefix` units at its start and
+    /// `suffix` at its end with the one asked for.
+    struct Base {
+        let text: String
+        let value: Value
+        let prefix: Int
+        let suffix: Int
+    }
+
+    /// `compute` also gets the entry whose text shares the most with
+    /// `text`, to update rather than start over. Not simply the latest: two
+    /// texts edited side by side take turns at the front.
+    func value(for text: String, compute: (String, Base?) -> Value) -> Value {
+        let ns = text as NSString
+        let (hit, base) = entries.withLock { entries -> (Value?, Base?) in
+            guard let index = entries.firstIndex(where: { TextDiff.isIdentical($0.text as NSString, ns) }) else {
+                let closest = TextDiff.closest(to: ns, among: entries.map { $0.text as NSString })
+                return (nil, closest.map { Base(text: entries[$0.index].text, value: entries[$0.index].value, prefix: $0.prefix, suffix: $0.suffix) })
             }
             let entry = entries.remove(at: index)
             entries.insert(entry, at: 0)
             return (entry.value, nil)
         }
         if let hit { return hit }
-        let value = compute(text, latest)
+        let value = compute(text, base)
         entries.withLock { entries in
             entries.insert((text, value), at: 0)
             if entries.count > capacity { entries.removeLast() }
@@ -46,12 +58,22 @@ nonisolated enum TextDiff {
     /// The lengths of the longest shared start and end of two texts. They
     /// never overlap in the shorter text.
     static func unchangedEnds(_ old: NSString, _ new: NSString) -> (prefix: Int, suffix: Int) {
-        withUnits(old) { old in
-            withUnits(new) { new in
-                let shorter = min(old.count, new.count)
-                let prefix = sharedPrefix(old, new, limit: shorter)
-                return (prefix, sharedSuffix(old, new, limit: shorter - prefix))
+        withUnits(old) { old in withUnits(new) { new in ends(old, new) } }
+    }
+
+    /// The candidate sharing the longest start and end with `text`, nil
+    /// when none shares any.
+    static func closest(to text: NSString, among candidates: [NSString]) -> (index: Int, prefix: Int, suffix: Int)? {
+        guard !candidates.isEmpty else { return nil }
+        return withUnits(text) { new in
+            var best: (index: Int, prefix: Int, suffix: Int)?
+            for (index, candidate) in candidates.enumerated() {
+                let shared = withUnits(candidate) { old in ends(old, new) }
+                if shared.prefix + shared.suffix > (best.map { $0.prefix + $0.suffix } ?? 0) {
+                    best = (index, shared.prefix, shared.suffix)
+                }
             }
+            return best
         }
     }
 
@@ -59,6 +81,12 @@ nonisolated enum TextDiff {
         if lhs === rhs { return true }
         guard lhs.length == rhs.length else { return false }
         return unchangedEnds(lhs, rhs).prefix == lhs.length
+    }
+
+    private static func ends(_ old: UnsafeBufferPointer<unichar>, _ new: UnsafeBufferPointer<unichar>) -> (prefix: Int, suffix: Int) {
+        let shorter = min(old.count, new.count)
+        let prefix = sharedPrefix(old, new, limit: shorter)
+        return (prefix, sharedSuffix(old, new, limit: shorter - prefix))
     }
 
     private static let block = 256

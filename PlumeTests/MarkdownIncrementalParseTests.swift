@@ -79,7 +79,8 @@ struct MarkdownIncrementalParseTests {
         for step in 0..<40 {
             let previous = text
             text = Self.randomEdit(of: text, using: &random).text
-            highlight = MarkdownHighlighter.highlight(of: text, after: (previous, highlight))
+            let ends = TextDiff.unchangedEnds(previous as NSString, text as NSString)
+            highlight = MarkdownHighlighter.highlight(of: text, after: (highlight, ends.prefix, ends.suffix))
             let full = MarkdownHighlighter.highlight(of: text, after: nil)
             let context = "seed \(seed), step \(step): \(text.debugDescription)"
             #expect(highlight.spans(inLines: nil) == full.spans(inLines: nil), "\(context)")

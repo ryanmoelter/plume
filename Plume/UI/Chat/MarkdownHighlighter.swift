@@ -78,12 +78,15 @@ nonisolated enum MarkdownHighlighter {
     private static let highlightMemo = TextMemo<Highlight>()
 
     static func highlight(in text: String) -> Highlight {
-        highlightMemo.value(for: text) { highlight(of: $0, after: $1) }
+        highlightMemo.value(for: text) { text, base in
+            highlight(of: text, after: base.map { ($0.value, $0.prefix, $0.suffix) })
+        }
     }
 
     /// Highlights `text`, rescanning only the lines whose parse changed
-    /// since `latest`, an earlier version.
-    static func highlight(of text: String, after latest: (text: String, value: Highlight)?) -> Highlight {
+    /// since `base`, the highlight of a text sharing `prefix` units at its
+    /// start and `suffix` at its end.
+    static func highlight(of text: String, after base: (highlight: Highlight, prefix: Int, suffix: Int)?) -> Highlight {
         let ns = text as NSString
         let parse = MarkdownLineStructure.parse(of: text)
         let lines = parse.lines
@@ -91,11 +94,10 @@ nonisolated enum MarkdownHighlighter {
         lineSpans.reserveCapacity(lines.count)
         var rescan = 0..<lines.count
         var trailing: ArraySlice<[Span]> = []
-        if let latest {
-            let ends = TextDiff.unchangedEnds(latest.text as NSString, ns)
-            let unchanged = parse.unchangedLines(since: latest.value.parse, prefix: ends.prefix, suffix: ends.suffix)
-            lineSpans += latest.value.lineSpans[..<unchanged.leading]
-            trailing = latest.value.lineSpans.suffix(unchanged.trailing)
+        if let base {
+            let unchanged = parse.unchangedLines(since: base.highlight.parse, prefix: base.prefix, suffix: base.suffix)
+            lineSpans += base.highlight.lineSpans[..<unchanged.leading]
+            trailing = base.highlight.lineSpans.suffix(unchanged.trailing)
             rescan = unchanged.leading..<(lines.count - unchanged.trailing)
         }
         for index in rescan {
