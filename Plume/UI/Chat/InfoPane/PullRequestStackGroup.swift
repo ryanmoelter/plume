@@ -55,27 +55,85 @@ enum StackGraphLayout {
     static func edge(from child: CGPoint, to parent: CGPoint, joinY: CGFloat) -> Path {
         Path { path in
             path.move(to: child)
-            if child.x != parent.x {
-                let bendBottom = max(child.y, min(joinY, parent.y))
-                let midY = (child.y + bendBottom) / 2
-                path.addCurve(
-                    to: CGPoint(x: parent.x, y: bendBottom),
-                    control1: CGPoint(x: child.x, y: midY),
-                    control2: CGPoint(x: parent.x, y: midY)
-                )
+            if let bend = Bend(from: child, to: parent, joinY: joinY) {
+                path.addCurve(to: bend.end, control1: bend.control1, control2: bend.control2)
             }
             path.addLine(to: parent)
         }
     }
 
+    /// The cubic of a fork's S-curve, which exists only when the two lanes differ.
+    struct Bend {
+        let start: CGPoint
+        let control1: CGPoint
+        let control2: CGPoint
+        let end: CGPoint
+
+        init?(from child: CGPoint, to parent: CGPoint, joinY: CGFloat) {
+            guard child.x != parent.x else { return nil }
+            let bendBottom = max(child.y, min(joinY, parent.y))
+            let midY = (child.y + bendBottom) / 2
+            start = child
+            control1 = CGPoint(x: child.x, y: midY)
+            control2 = CGPoint(x: parent.x, y: midY)
+            end = CGPoint(x: parent.x, y: bendBottom)
+        }
+
+        func point(at t: CGFloat) -> CGPoint {
+            let u = 1 - t
+            let (a, b, c, d) = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
+            return CGPoint(
+                x: a * start.x + b * control1.x + c * control2.x + d * end.x,
+                y: a * start.y + b * control1.y + c * control2.y + d * end.y
+            )
+        }
+
+        /// Both coordinates only move one way along the curve, so a bisection finds it.
+        func x(atY y: CGFloat) -> CGFloat {
+            var (low, high): (CGFloat, CGFloat) = (0, 1)
+            for _ in 0..<40 {
+                let mid = (low + high) / 2
+                if point(at: mid).y < y { low = mid } else { high = mid }
+            }
+            return point(at: (low + high) / 2).x
+        }
+
+        /// The y, walking up from the end, where the curve's x is `distance`
+        /// from the end's x. Nil when the curve never gets that far.
+        func y(whereXLeavesEndBy distance: CGFloat) -> CGFloat? {
+            guard abs(start.x - end.x) >= distance else { return nil }
+            var (low, high): (CGFloat, CGFloat) = (0, 1)
+            for _ in 0..<40 {
+                let mid = (low + high) / 2
+                if abs(point(at: mid).x - end.x) >= distance { low = mid } else { high = mid }
+            }
+            return point(at: low).y
+        }
+    }
+
+    /// How far the trunk's line must lie from the root's curve before it starts.
+    static let trunkLineSeparation: CGFloat = 1.5
+
     /// The trunk's line on up past its dot into the root's row, for trunk
-    /// commits the stack's base lacks. It stops short of the root's glyph and
-    /// never leaves the root's row.
+    /// commits the stack's base lacks. It starts where it leaves the root's
+    /// curve, stops short of the root's glyph and never leaves the root's row.
     static func trunkContinuation(fromNode dot: CGRect, toRootNode root: CGRect, rootRowTop: CGFloat) -> Path {
         Path { path in
-            path.move(to: CGPoint(x: dot.midX, y: dot.minY - nodeGap))
+            path.move(to: CGPoint(x: dot.midX, y: trunkContinuationStart(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)))
             path.addLine(to: CGPoint(x: dot.midX, y: trunkContinuationTop(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)))
         }
+    }
+
+    static func trunkContinuationStart(fromNode dot: CGRect, toRootNode root: CGRect, rootRowTop: CGFloat) -> CGFloat {
+        let dotTop = dot.minY - nodeGap
+        let bend = Bend(
+            from: CGPoint(x: root.midX, y: root.maxY + nodeGap),
+            to: CGPoint(x: dot.midX, y: dotTop),
+            joinY: dot.minY
+        )
+        let top = trunkContinuationTop(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)
+        guard let separated = bend?.y(whereXLeavesEndBy: trunkLineSeparation) else { return dotTop }
+        return min(dotTop, max(separated, top))
     }
 
     static func trunkContinuationTop(fromNode dot: CGRect, toRootNode root: CGRect, rootRowTop: CGFloat) -> CGFloat {

@@ -548,7 +548,29 @@ struct StackGraphGeometryTests {
     @Test func theTrunksLineRisesFromItsDotToTheRootsGlyph() {
         let bounds = StackGraphLayout.trunkContinuation(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop).boundingRect
         let top = root.maxY + StackGraphLayout.nodeGap
-        #expect(bounds == CGRect(x: dot.midX, y: top, width: 0, height: dot.minY - StackGraphLayout.nodeGap - top))
+        let start = StackGraphLayout.trunkContinuationStart(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)
+        #expect(start < dot.minY - StackGraphLayout.nodeGap)
+        #expect(bounds.minX == dot.midX && bounds.width == 0)
+        #expect(bounds.minY == top)
+        #expect(abs(bounds.height - (start - top)) < 1e-3)
+    }
+
+    @Test func theTrunksLineStartsWhereTheRootsCurveLeavesIt() throws {
+        let bend = try #require(StackGraphLayout.Bend(
+            from: CGPoint(x: root.midX, y: root.maxY + StackGraphLayout.nodeGap),
+            to: CGPoint(x: dot.midX, y: dot.minY - StackGraphLayout.nodeGap),
+            joinY: dot.minY
+        ))
+        let start = StackGraphLayout.trunkContinuationStart(fromNode: dot, toRootNode: root, rootRowTop: rootRowTop)
+        let separation = StackGraphLayout.trunkLineSeparation
+        #expect(abs(bend.x(atY: start) - dot.midX) >= separation - 1e-6)
+        #expect(abs(bend.x(atY: start + 0.05) - dot.midX) < separation)
+    }
+
+    @Test func theTrunksLineStartsAtTheDotWhenTheCurveNeverLeavesIt() {
+        let nearRoot = CGRect(x: -2.5, y: 14, width: 12, height: 12)
+        let start = StackGraphLayout.trunkContinuationStart(fromNode: dot, toRootNode: nearRoot, rootRowTop: rootRowTop)
+        #expect(start == dot.minY - StackGraphLayout.nodeGap)
     }
 
     @Test func theTrunksLineNeverLeavesTheRootsRow() {
