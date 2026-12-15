@@ -82,8 +82,8 @@ private struct MarkdownDiskBanner: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer()
-                Button("Try Again", action: document.reloadFromDisk)
-                    .plumeID(AccessibilityID.markdownReloadButton, invoke: document.reloadFromDisk)
+                Button("Try Again", action: document.checkDiskAgain)
+                    .plumeID(AccessibilityID.markdownReloadButton, invoke: document.checkDiskAgain)
                 Button("Keep Mine", action: document.keepMine)
                     .plumeID(AccessibilityID.markdownKeepMineButton, invoke: document.keepMine)
             case .changedOnDisk, .inSync:

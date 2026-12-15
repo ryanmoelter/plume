@@ -447,6 +447,15 @@ enum TaskStore {
         task.tabs.first { $0.id == task.selectedTabID }
     }
 
+    /// The tab `pane` shows, or the selected tab when `pane` is nil.
+    static func shownTab(inPane pane: Int?, of task: WorkTask) -> TaskTab? {
+        guard let pane else { return focusedTab(of: task) }
+        let panes = task.panes
+        guard panes.indices.contains(pane) else { return focusedTab(of: task) }
+        let ids = task.paneTabIDs(in: panes)
+        return panes[pane].first { ids.contains($0.id) }
+    }
+
     enum DeviceTabPlacement: Equatable {
         case newPane
         case pane(Int)
@@ -509,18 +518,21 @@ enum TaskStore {
         return tab
     }
 
-    /// The task's markdown tab for `path`, or a new one in the selected
-    /// tab's pane, just past the child-session group the selected tab is in.
-    /// Selects it unless `selecting` is false.
+    /// The task's markdown tab for `path`, wherever it is, or a new one in
+    /// `pane` (the selected tab's pane when nil), just past the child-session
+    /// group of the tab that pane shows. Selects it unless `selecting` is
+    /// false.
     @discardableResult
-    static func openMarkdownTab(path: String, in task: WorkTask, selecting: Bool = true, context: ModelContext) -> TaskTab {
+    static func openMarkdownTab(
+        path: String, in task: WorkTask, pane: Int? = nil, selecting: Bool = true, context: ModelContext
+    ) -> TaskTab {
         let path = (path as NSString).standardizingPath
         if let existing = markdownTab(path: path, in: task) {
             if selecting { selectTab(existing, in: task) }
             return existing
         }
-        let previous = focusedTab(of: task)
-        let tab = addTab(to: task, kind: .markdown, pane: previous?.paneIndex, selecting: false, in: context)
+        let previous = shownTab(inPane: pane, of: task)
+        let tab = addTab(to: task, kind: .markdown, pane: pane ?? previous?.paneIndex, selecting: false, in: context)
         tab.markdownPath = path
         if let previous {
             var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }

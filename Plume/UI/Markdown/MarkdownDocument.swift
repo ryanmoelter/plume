@@ -65,7 +65,7 @@ final class MarkdownDocument {
         case inSync
         case changedOnDisk
         case deletedOnDisk
-        /// A reload couldn't read the file; `diskError` says why.
+        /// The file exists but couldn't be read; `diskError` says why.
         case unreadableOnDisk
     }
 
@@ -92,11 +92,11 @@ final class MarkdownDocument {
     /// while it read.
     @ObservationIgnored private var writeCount = 0
     /// Numbers every save in the order it was asked for.
-    @ObservationIgnored private var requestedGeneration = 0
+    @ObservationIgnored private(set) var requestedGeneration = 0
     /// The newest save `didWrite` has recorded, so an older one finishing
     /// later can't roll back what is recorded.
     @ObservationIgnored private var recordedGeneration = 0
-    @ObservationIgnored private let writeGate = MarkdownWriteGate()
+    @ObservationIgnored let writeGate = MarkdownWriteGate()
     /// The latest save's write. Each write waits for the one before, so an
     /// older text never lands after a newer one.
     @ObservationIgnored private var lastWrite: Task<Void, Never>?
@@ -136,10 +136,16 @@ final class MarkdownDocument {
         isDirty || (diskState == .deletedOnDisk && (editor.textView.textStorage?.length ?? 0) > 0)
     }
 
-    /// Whether saving now would replace a change made outside Plume. A
-    /// user's save asks first; Keep Mine clears it.
+    /// What ⌘S and the chip's Save act on.
+    var canSave: Bool {
+        loadState == .loaded && needsSave
+    }
+
+    /// Whether saving now would replace a change made outside Plume, or a
+    /// file whose content can't be read. A user's save asks first; Keep
+    /// Mine clears it.
     var saveReplacesOutsideChange: Bool {
-        diskState == .changedOnDisk
+        diskState == .changedOnDisk || diskState == .unreadableOnDisk
     }
 
     /// Atomic writes replace the file, so a symlink is written through to
@@ -275,6 +281,24 @@ final class MarkdownDocument {
         }
     }
 
+    /// Try Again on the unreadable banner. Edits are never discarded here: a
+    /// dirty buffer whose file now reads differently gets the changed-on-disk
+    /// banner instead, and only a clean buffer reloads in place.
+    func checkDiskAgain() {
+        Task { await checkDisk() }
+    }
+
+    func checkDisk() async {
+        let writes = writeCount
+        let read = await Self.read(url)
+        guard writeCount == writes else { return }
+        handle(Self.diskChange(read, known: knownDiskTexts))
+    }
+
+    private var knownDiskTexts: [String] {
+        [lastDiskText].compactMap { $0 } + savingTexts
+    }
+
     /// Keeps the edits; the next save overwrites the file.
     func keepMine() {
         if let changedDiskText { lastDiskText = changedDiskText }
@@ -307,7 +331,7 @@ final class MarkdownDocument {
             // A save that finished during the read may have replaced what
             // was read, and its own watcher event checks again.
             if writeCount == writes {
-                handle(Self.diskChange(read, known: [lastDiskText].compactMap { $0 } + savingTexts))
+                handle(Self.diskChange(read, known: knownDiskTexts))
             }
             diskCheckCount += 1
             let ready = diskCheckWaiters.filter { $0.after < diskCheckCount }
@@ -336,8 +360,8 @@ final class MarkdownDocument {
             }
         case .missing:
             setDiskState(.deletedOnDisk)
-        case .unreadable:
-            break
+        case .unreadable(let message):
+            setDiskState(.unreadableOnDisk, error: message)
         }
     }
 
@@ -365,7 +389,7 @@ final class MarkdownDocument {
         case known
         case changed(String)
         case missing
-        case unreadable
+        case unreadable(String)
     }
 
     @concurrent
@@ -387,7 +411,7 @@ final class MarkdownDocument {
         switch read {
         case .text(let text): known.contains(text) ? .known : .changed(text)
         case .missing: .missing
-        case .failed: .unreadable
+        case .failed(let message): .unreadable(message)
         }
     }
 
@@ -419,9 +443,14 @@ final class MarkdownDocument {
 nonisolated final class MarkdownWriteGate: @unchecked Sendable {
     private let lock = NSLock()
     private var writtenGeneration = 0
+    /// Called with each write's generation before it takes the lock, so a
+    /// test can hold one write while a newer one is asked for. Set it before
+    /// any write starts.
+    var willWrite: (@Sendable (Int) -> Void)?
 
     /// False when a newer generation is already on disk, so nothing was written.
     func write(_ text: String, to url: URL, generation: Int) throws -> Bool {
+        willWrite?(generation)
         lock.lock()
         defer { lock.unlock() }
         guard generation > writtenGeneration else { return false }

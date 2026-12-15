@@ -46,6 +46,22 @@ struct MarkdownDocumentTests {
         textView.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
+    /// Holds the write of `generation` until the returned release runs, and
+    /// returns once that write is waiting.
+    private func holdWrite(_ generation: Int, of document: MarkdownDocument, until start: () -> Void) async -> @Sendable () -> Void {
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        document.writeGate.willWrite = { written in
+            guard written == generation else { return }
+            signal.yield()
+            release.wait()
+        }
+        start()
+        var waiting = entered.makeAsyncIterator()
+        _ = await waiting.next()
+        return { release.signal() }
+    }
+
     private func close(_ document: MarkdownDocument, _ window: NSWindow) {
         document.close()
         window.contentView = nil
@@ -182,11 +198,12 @@ struct MarkdownDocumentTests {
         defer { close(document, window) }
 
         type("big ", at: 6, in: document)
-        let older = Task { try await document.save() }
-        await Task.yield()
+        var older: Task<Void, Error>?
+        let release = await holdWrite(1, of: document) { older = Task { try await document.save() } }
         type("very ", at: 6, in: document)
         try document.saveNow()
-        try await older.value
+        release()
+        try await older?.value
 
         #expect(try String(contentsOf: url, encoding: .utf8) == "hello very big world\n")
         #expect(!document.isDirty)
@@ -256,11 +273,90 @@ struct MarkdownDocumentTests {
         #expect(document.diskError != nil)
         #expect(document.text == "hello big world\n")
         #expect(document.needsSave)
+        #expect(document.saveReplacesOutsideChange)
 
         try await document.save()
         #expect(!document.needsSave)
         #expect(document.diskState == .inSync)
         #expect(try String(contentsOf: url, encoding: .utf8) == "hello big world\n")
+    }
+
+    @Test(arguments: [false, true])
+    func aFileTheWatcherCantReadAsksBeforeASave(edited: Bool) async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        if edited { type("big ", at: 6, in: document) }
+
+        let checks = document.diskCheckCount
+        try Data([0xFF, 0xFE, 0x00, 0xC3, 0x28]).write(to: url, options: .atomic)
+        await document.diskCheck(after: checks)
+
+        #expect(document.diskState == .unreadableOnDisk)
+        #expect(document.diskError != nil)
+        #expect(document.saveReplacesOutsideChange)
+        #expect(document.text == (edited ? "hello big world\n" : "hello world\n"))
+
+        document.keepMine()
+        #expect(!document.saveReplacesOutsideChange)
+    }
+
+    @Test func tryingAgainUnderEditsOffersTheChoiceRatherThanReloading() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        document.close()
+        type("big ", at: 6, in: document)
+        try Data([0xFF, 0xFE, 0x00, 0xC3, 0x28]).write(to: url)
+        await document.reload()
+        #expect(document.diskState == .unreadableOnDisk)
+        type("very ", at: 6, in: document)
+
+        try Data("someone else\n".utf8).write(to: url)
+        await document.checkDisk()
+        #expect(document.diskState == .changedOnDisk)
+        #expect(document.text == "hello very big world\n")
+        #expect(document.isDirty)
+        #expect(document.reloadCount == 0)
+
+        try Data("hello world\n".utf8).write(to: url)
+        await document.checkDisk()
+        #expect(document.diskState == .inSync)
+        #expect(document.text == "hello very big world\n")
+    }
+
+    @Test func tryingAgainOnACleanBufferReloadsInPlace() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        let checks = document.diskCheckCount
+        try Data([0xFF, 0xFE, 0x00, 0xC3, 0x28]).write(to: url, options: .atomic)
+        await document.diskCheck(after: checks)
+        #expect(document.diskState == .unreadableOnDisk)
+
+        document.close()
+        try Data("someone else\n".utf8).write(to: url)
+        await document.checkDisk()
+
+        #expect(document.diskState == .inSync)
+        #expect(document.text == "someone else\n")
+        #expect(!document.isDirty)
+    }
+
+    @Test func onlyALoadedDocumentThatNeedsSavingCanSave() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+        #expect(!document.canSave)
+
+        type("big ", at: 6, in: document)
+        #expect(document.canSave)
+
+        let binary = directory.appending(path: "binary.md")
+        try Data([0xFF, 0xFE]).write(to: binary)
+        let (failed, failedWindow) = await open(binary)
+        defer { close(failed, failedWindow) }
+        #expect(!failed.canSave)
     }
 
     @Test func aCleanBufferWhoseFileWasDeletedNeedsSaving() async throws {
@@ -293,11 +389,14 @@ struct MarkdownDocumentTests {
         let checks = document.diskCheckCount
 
         type("big ", at: 6, in: document)
-        let first = Task { try await document.save() }
-        await Task.yield()
+        var first: Task<Void, Error>?
+        let release = await holdWrite(1, of: document) { first = Task { try await document.save() } }
         type("very ", at: 6, in: document)
-        try await document.save()
-        try await first.value
+        let second = Task { try await document.save() }
+        while document.requestedGeneration < 2 { await Task.yield() }
+        release()
+        try await first?.value
+        try await second.value
         await document.diskCheck(after: checks)
         try await Task.sleep(for: .milliseconds(300))
 

@@ -172,8 +172,10 @@ enum MarkdownUnsavedChanges {
 /// What a markdown tab's chip and the menu bar do to it.
 @MainActor
 enum MarkdownTabActions {
+    /// A no-op unless the document `canSave`, since a menu item's enabled
+    /// state can lag the document.
     static func save(_ tab: TaskTab) {
-        guard let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id),
+        guard let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id), document.canSave,
               MarkdownUnsavedChanges.confirmOverwrite(document) else { return }
         Task {
             do {
@@ -196,20 +198,20 @@ enum MarkdownTabActions {
         }
     }
 
-    /// Asks for a markdown file with a modal panel starting in `directory`,
-    /// and opens it as a tab of `task`.
-    static func chooseAndOpen(in task: WorkTask, context: ModelContext) {
+    /// Asks for a markdown file with a modal panel starting in the folder of
+    /// the tab `pane` shows, or the selected tab when nil, and opens it as a
+    /// tab of `task` in that pane.
+    static func chooseAndOpen(in task: WorkTask, pane: Int? = nil, context: ModelContext) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = MarkdownFileKind.extensions.compactMap { UTType(filenameExtension: $0) } + [.plainText]
-        let selected = task.orderedTabs.first { $0.id == task.selectedTabID }
-        if let directory = selected.flatMap({ TabDirectoryStore.shared.directory(for: $0) }) {
+        if let directory = TaskStore.shownTab(inPane: pane, of: task).flatMap({ TabDirectoryStore.shared.directory(for: $0) }) {
             panel.directoryURL = URL(fileURLWithPath: directory, isDirectory: true)
         }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        TaskStore.openMarkdownTab(path: url.path, in: task, context: context)
+        TaskStore.openMarkdownTab(path: url.path, in: task, pane: pane, context: context)
     }
 }
 

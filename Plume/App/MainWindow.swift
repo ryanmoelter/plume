@@ -356,7 +356,10 @@ struct MainWindow: View {
                             MarkdownTabActions.chooseAndOpen(in: task, context: window.context)
                         },
                         saveSelectedTab: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
-                            tab.kind == .markdown ? { MarkdownTabActions.save(tab) } : nil
+                            guard tab.kind == .markdown,
+                                  MarkdownDocumentStore.shared.existingDocument(for: tab.id)?.canSave == true
+                            else { return nil }
+                            return { MarkdownTabActions.save(tab) }
                         }
                     )
                 })

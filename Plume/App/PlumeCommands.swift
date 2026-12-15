@@ -55,7 +55,7 @@ struct TaskCommands {
     let showPullRequestMode: ((ReviewMode) -> Void)?
     /// Nil where tabs can't be added.
     let openMarkdownFile: (() -> Void)?
-    /// Nil unless the selected tab is a markdown tab.
+    /// Nil unless the selected tab is a markdown tab that needs saving.
     let saveSelectedTab: (() -> Void)?
 }
 

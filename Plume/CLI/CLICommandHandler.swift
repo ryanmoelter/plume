@@ -461,12 +461,15 @@ final class CLICommandHandler {
     }
 
     /// Deletes a task through `TaskStore`, which closes its terminals. A no-op when no open
-    /// window's store has it.
+    /// window's store has it, or when it has a markdown tab that needs saving, since nothing
+    /// here can ask the user; deleting it from the sidebar asks.
     func deleteTask(_ id: UUID) {
         for registration in frontmostFirst {
             let tasks = (try? registration.context.fetch(FetchDescriptor<WorkTask>())) ?? []
             guard let task = tasks.first(where: { $0.id == id }) else { continue }
             guard !task.isSurface else { return }
+            let store = MarkdownDocumentStore.shared
+            guard !task.tabs.contains(where: { $0.kind == .markdown && store.needsSave(tabID: $0.id) }) else { return }
             TaskStore.delete(task, in: registration.context)
             return
         }
@@ -582,6 +585,9 @@ final class CLICommandHandler {
         }
         guard TaskStore.canAddTab(.markdown, to: task) else {
             return .failure("task \(task.id.uuidString) takes no markdown tabs")
+        }
+        guard !task.isArchived else {
+            return .failure("task \(task.id.uuidString) is archived")
         }
         let existed = TaskStore.markdownTab(path: params.path, in: task) != nil
         let tab = TaskStore.openMarkdownTab(path: params.path, in: task, selecting: params.select, context: context)

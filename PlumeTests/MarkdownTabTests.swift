@@ -72,6 +72,27 @@ struct MarkdownTabTests {
         #expect(task.orderedTabs.map(\.id) == [parent.id, child.id, tab.id, terminal.id])
     }
 
+    @Test func aPaneOpensItsMarkdownTabThereButAnOpenFileStaysPut() {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let left = task.orderedTabs[0]
+        let right = TaskStore.addTab(to: task, kind: .terminal, in: context)
+        TaskStore.splitRight(in: task)
+        let trailing = TaskStore.addTab(to: task, kind: .terminal, pane: 1, selecting: false, in: context)
+        TaskStore.selectTab(left, in: task)
+        #expect(task.panes.map { $0.map(\.id) } == [[left.id], [right.id, trailing.id]])
+
+        let tab = TaskStore.openMarkdownTab(path: "/tmp/a.md", in: task, pane: 1, context: context)
+
+        #expect(task.panes.map { $0.map(\.id) } == [[left.id], [right.id, tab.id, trailing.id]])
+        #expect(task.selectedTabID == tab.id)
+
+        TaskStore.selectTab(left, in: task)
+        let again = TaskStore.openMarkdownTab(path: "/tmp/a.md", in: task, pane: 0, context: context)
+        #expect(again.id == tab.id)
+        #expect(again.paneIndex == 1)
+        #expect(task.selectedTabID == tab.id)
+    }
+
     // MARK: plume open
 
     private func makeHandler(task: WorkTask, revealed: @escaping () -> Void = {}) -> CLICommandHandler {
@@ -138,6 +159,46 @@ struct MarkdownTabTests {
         #expect(missing.error?.contains("no such file") == true)
         #expect(!relative.ok)
         #expect(task.tabs.allSatisfy { $0.kind != .markdown })
+    }
+
+    @Test func theCommandLineRefusesAnArchivedTask() async throws {
+        let path = try markdownFile()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        task.isArchived = true
+        let handler = makeHandler(task: task)
+
+        let byTask = await handler.handle(.openMarkdown(.init(path: path, taskID: task.id, select: false)))
+        let byTab = await handler.handle(.openMarkdown(.init(path: path, tabID: caller.id, select: false)))
+
+        #expect(byTask.error?.contains("is archived") == true)
+        #expect(byTab.error?.contains("is archived") == true)
+        #expect(task.tabs.allSatisfy { $0.kind != .markdown })
+    }
+
+    @Test func deletingATaskFromCodeKeepsOneWithUnsavedMarkdown() async throws {
+        let path = try markdownFile()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = TaskStore.openMarkdownTab(path: path, in: task, context: context)
+        let handler = makeHandler(task: task)
+        let store = MarkdownDocumentStore.shared
+        let document = store.document(for: tab.id, path: path)
+        defer { store.forget(tabID: tab.id) }
+        await document.loaded()
+        document.editor.textView.insertText("more ", replacementRange: NSRange(location: 0, length: 0))
+        #expect(document.needsSave)
+
+        let taskID = task.id
+        func exists() throws -> Bool { try context.fetch(FetchDescriptor<WorkTask>()).contains { $0.id == taskID } }
+
+        handler.deleteTask(taskID)
+        #expect(try exists())
+
+        store.forget(tabID: tab.id)
+        handler.deleteTask(taskID)
+        #expect(try !exists())
     }
 
     @Test func openParsesItsOptions() throws {
