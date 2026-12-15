@@ -62,7 +62,10 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
             guard device.isBooted else {
                 throw SimulatorNativeError("\(device.name) isn't booted (state: \(device.stateString))")
             }
-            guard let io = device.object.perform(NSSelectorFromString("io"))?.takeUnretainedValue() as? NSObject else {
+            let ioSelector = NSSelectorFromString("io")
+            guard device.object.responds(to: ioSelector),
+                  let io = device.object.perform(ioSelector)?.takeUnretainedValue() as? NSObject
+            else {
                 throw SimulatorNativeError("Couldn't reach \(device.name)'s IO client")
             }
             stopOnQueue()
@@ -106,7 +109,8 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     /// what makes SimulatorKit wire the display to this client and fill in `framebufferSurface`.
     private func wireUp() throws {
         guard let io else { return }
-        io.perform(NSSelectorFromString("updateIOPorts"))
+        let updateSelector = NSSelectorFromString("updateIOPorts")
+        if io.responds(to: updateSelector) { io.perform(updateSelector) }
         let found = displayDescriptors(io: io)
         guard !found.isEmpty else {
             throw SimulatorNativeError("\(device.name) has no framebuffer display")
@@ -121,7 +125,7 @@ nonisolated final class SimulatorDisplayConnection: @unchecked Sendable {
     }
 
     private func displayDescriptors(io: NSObject) -> [NSObject] {
-        let ports = io.value(forKey: "deviceIOPorts") as? [NSObject] ?? []
+        let ports = io.simulatorValue(forKey: "deviceIOPorts") as? [NSObject] ?? []
         let identifierSelector = NSSelectorFromString("portIdentifier")
         let descriptorSelector = NSSelectorFromString("descriptor")
         let surfaceSelector = NSSelectorFromString("framebufferSurface")

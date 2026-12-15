@@ -30,7 +30,7 @@ nonisolated final class SimulatorDevice: @unchecked Sendable {
         var error: NSError?
         let contextSelector = NSSelectorFromString("sharedServiceContextForDeveloperDir:error:")
         typealias ContextFunc = @convention(c) (AnyClass, Selector, NSString, AutoreleasingUnsafeMutablePointer<NSError?>) -> AnyObject?
-        guard let contextIMP = class_getMethodImplementation(object_getClass(contextClass), contextSelector),
+        guard let contextIMP = simulatorImplementation(of: contextSelector, in: object_getClass(contextClass)),
               let context = unsafeBitCast(contextIMP, to: ContextFunc.self)(contextClass, contextSelector, developerDirectory as NSString, &error) as? NSObject
         else {
             throw SimulatorNativeError("Couldn't open CoreSimulator's service context: \(error?.localizedDescription ?? "no error")")
@@ -44,25 +44,25 @@ nonisolated final class SimulatorDevice: @unchecked Sendable {
             throw SimulatorNativeError("Couldn't read the default device set: \(error?.localizedDescription ?? "no error")")
         }
 
-        let devices = deviceSet.value(forKey: "devices") as? [NSObject] ?? []
-        guard let device = devices.first(where: { ($0.value(forKey: "UDID") as? NSUUID)?.uuidString == udid.uppercased() }) else {
+        let devices = deviceSet.simulatorValue(forKey: "devices") as? [NSObject] ?? []
+        guard let device = devices.first(where: { ($0.simulatorValue(forKey: "UDID") as? NSUUID)?.uuidString == udid.uppercased() }) else {
             throw SimulatorNativeError("No simulator with UDID \(udid)")
         }
         return SimulatorDevice(udid: udid, object: device)
     }
 
-    var name: String { object.value(forKey: "name") as? String ?? udid }
+    var name: String { object.simulatorValue(forKey: "name") as? String ?? udid }
 
-    var stateString: String { object.value(forKey: "stateString") as? String ?? "unknown" }
+    var stateString: String { object.simulatorValue(forKey: "stateString") as? String ?? "unknown" }
 
-    var isBooted: Bool { (object.value(forKey: "state") as? NSNumber)?.intValue == Self.bootedState }
+    var isBooted: Bool { (object.simulatorValue(forKey: "state") as? NSNumber)?.intValue == Self.bootedState }
 
     /// Native pixel sizes of every integrated touch display of the device type, from its
     /// `capabilities.plist`, else `mainScreenSize`. Empty when neither can be read.
     var nativeScreenSizes: [SimulatorSurfaceSize] {
-        guard let deviceType = object.value(forKey: "deviceType") as? NSObject else { return [] }
-        let bundlePath = deviceType.value(forKey: "bundlePath") as? String
-            ?? (deviceType.value(forKey: "bundleURL") as? URL)?.path
+        guard let deviceType = object.simulatorValue(forKey: "deviceType") as? NSObject else { return [] }
+        let bundlePath = deviceType.simulatorValue(forKey: "bundlePath") as? String
+            ?? (deviceType.simulatorValue(forKey: "bundleURL") as? URL)?.path
         if let bundlePath,
            let data = try? Data(contentsOf: URL(fileURLWithPath: bundlePath).appendingPathComponent("Contents/Resources/capabilities.plist")) {
             let sizes = SimulatorDisplaySizes.nativeSizes(fromCapabilitiesPlist: data)

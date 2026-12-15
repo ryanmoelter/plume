@@ -3,6 +3,21 @@
 
 import Darwin
 import Foundation
+import ObjectiveC
+
+nonisolated extension NSObject {
+    /// `value(forKey:)` raises on a key the object lacks, and any Xcode may drop one from these
+    /// private classes.
+    func simulatorValue(forKey key: String) -> Any? {
+        responds(to: NSSelectorFromString(key)) ? value(forKey: key) : nil
+    }
+}
+
+/// Unlike `class_getMethodImplementation`, nil for a missing method rather than a forwarding stub
+/// that raises when called.
+nonisolated func simulatorImplementation(of selector: Selector, in cls: AnyClass?) -> IMP? {
+    class_getInstanceMethod(cls, selector).map(method_getImplementation)
+}
 
 nonisolated struct SimulatorNativeError: LocalizedError, Equatable {
     let message: String
