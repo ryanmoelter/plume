@@ -33,26 +33,30 @@ nonisolated enum ChatTurnSummaryJob {
         opener: ChatMessage,
         work: ArraySlice<ChatMessage>,
         isFinished: Bool = true,
+        isInterrupted: Bool = false,
         mode: TurnSummaryMode,
         model: any TurnSummaryModel,
         previousHash: Int?
     ) async -> Outcome {
-        let entries = ChatTurnDigest.entries(opener: opener, work: work, isFinished: isFinished)
+        let entries = ChatTurnDigest.entries(opener: opener, work: work, isFinished: isFinished, isInterrupted: isInterrupted)
         guard !entries.isEmpty else { return .nothingToSummarize }
         let digestHash = ChatTurnDigest.render(entries).hashValue
         if digestHash == previousHash { return .unchanged }
+        let bulletLimit = isFinished
+            ? OnDeviceTurnSummaryModel.bulletLimit(steps: entries.count { $0.kind == .tool })
+            : TurnSummaryReply.maximumBullets
         let budget = max(model.contextSize - reservedTokens, 400)
         do {
             let reply: String
             do {
                 let digest = try await ChatTurnDigest.fitted(entries, budget: budget, count: { try await model.tokenCount(for: $0) })
-                reply = try await model.summarize(digest: digest, mode: mode, isFinished: isFinished)
+                reply = try await model.summarize(digest: digest, mode: mode, isFinished: isFinished, bulletLimit: bulletLimit)
             } catch TurnSummaryError.contextSizeExceeded {
                 let digest = try await ChatTurnDigest.fitted(entries, budget: budget / 2, count: { try await model.tokenCount(for: $0) })
-                reply = try await model.summarize(digest: digest, mode: mode, isFinished: isFinished)
+                reply = try await model.summarize(digest: digest, mode: mode, isFinished: isFinished, bulletLimit: bulletLimit)
             }
             let doneLabels = isFinished ? nil : entries.filter { $0.kind == .done }.map(\.text)
-            guard let display = display(of: reply, mode: mode, doneLabels: doneLabels) else { return .failed("unusable reply") }
+            guard let display = display(of: reply, mode: mode, doneLabels: doneLabels, bulletLimit: bulletLimit) else { return .failed("unusable reply") }
             return .summary(digestHash: digestHash, display: display)
         } catch {
             return .failed(String(describing: error))
@@ -62,14 +66,14 @@ nonisolated enum ChatTurnSummaryJob {
     /// A live turn's bullets keep only those `doneLabels` back, so none
     /// that names a step still to come survives. With none left the reply
     /// is unusable, and the turn keeps its last summary.
-    static func display(of reply: String, mode: TurnSummaryMode, doneLabels: [String]? = nil) -> TurnSummaryDisplay? {
+    static func display(of reply: String, mode: TurnSummaryMode, doneLabels: [String]? = nil, bulletLimit: Int = TurnSummaryReply.maximumBullets) -> TurnSummaryDisplay? {
         switch mode {
         case .off:
             return nil
         case .oneLine:
             return TurnSummaryReply.oneLine(reply).map(TurnSummaryDisplay.oneLine)
         case .bullets:
-            var bullets = TurnSummaryReply.bullets(reply)
+            var bullets = TurnSummaryReply.bullets(reply, limit: bulletLimit)
             if let doneLabels { bullets = TurnSummaryReply.bullets(bullets, backedBy: doneLabels) }
             return bullets.isEmpty ? nil : .bullets(bullets)
         }

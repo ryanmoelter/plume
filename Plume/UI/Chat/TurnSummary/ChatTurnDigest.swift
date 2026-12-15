@@ -50,7 +50,8 @@ nonisolated enum ChatTurnDigest {
     static func entries(
         opener: ChatMessage,
         work: some BidirectionalCollection<ChatMessage>,
-        isFinished: Bool = true
+        isFinished: Bool = true,
+        isInterrupted: Bool = false
     ) -> [Entry] {
         var result: [Entry] = []
         if isFinished, let request = prose(of: opener) {
@@ -104,19 +105,21 @@ nonisolated enum ChatTurnDigest {
             }
         }
         guard workEntries > 0 else { return [] }
-        if isFinished, !result.contains(where: { $0.kind == .reply }), stoppedEarly(work) {
+        if isFinished, !result.contains(where: { $0.kind == .reply }), stoppedEarly(work, isInterrupted: isInterrupted) {
             result.append(Entry(kind: .noReply, text: ""))
         }
         return result
     }
 
-    /// Whether the turn was cut off: the user interrupted it, or its last
-    /// reply did not end it. A turn that ended normally without prose, as one
-    /// whose last message is an image, is complete.
-    static func stoppedEarly(_ work: some BidirectionalCollection<ChatMessage>) -> Bool {
-        if work.contains(where: \.isInterruption) { return true }
-        guard let last = work.last(where: { $0.role == .assistant }) else { return false }
-        return !last.endsTurn
+    /// Whether the turn was cut off: the user interrupted it (the interruption
+    /// opens the next turn, so the caller passes it in), or its last reply
+    /// stopped for a reason other than `end_turn`. A turn that ended normally
+    /// without prose, as one whose last message is an image, is complete, and
+    /// so is one whose last reply names no stop reason.
+    static func stoppedEarly(_ work: some BidirectionalCollection<ChatMessage>, isInterrupted: Bool) -> Bool {
+        if isInterrupted { return true }
+        guard let last = work.last(where: { $0.role == .assistant }), let reason = last.stopReason else { return false }
+        return reason != "end_turn"
     }
 
     /// The model's own description, else the tool's name and detail. A command's
@@ -149,6 +152,10 @@ nonisolated enum ChatTurnDigest {
             return ["title", "query", "id"].lazy.compactMap { object[$0] as? String }.first
         }
         guard var detail = call.summary.detail else { return nil }
+        let wrapper = "\(call.summary.name)("
+        if detail.hasPrefix(wrapper), detail.hasSuffix(")") {
+            detail = String(detail.dropFirst(wrapper.count).dropLast())
+        }
         if call.summary.name == "Bash", let range = detail.firstRange(of: /^cd\s+("[^"]*"|'[^']*'|\S+)\s*&&\s*/) {
             detail.removeSubrange(range)
         }

@@ -111,7 +111,7 @@ struct TurnSummaryEvalTests {
         instructions: String?,
         model: OnDeviceTurnSummaryModel
     ) async throws -> String {
-        guard let instructions else { return try await model.summarize(digest: digest, mode: mode, isFinished: true) }
+        guard let instructions else { return try await model.summarize(digest: digest, mode: mode, isFinished: true, bulletLimit: OnDeviceTurnSummaryModel.bulletLimit(forDigest: digest)) }
         let session = LanguageModelSession(model: .default, instructions: instructions)
         let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: mode == .bullets ? 160 : 40)
         return try await session.respond(to: "Log of the turn:\n" + digest, options: options).content

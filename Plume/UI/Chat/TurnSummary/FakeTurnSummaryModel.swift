@@ -55,7 +55,7 @@ nonisolated final class FakeTurnSummaryModel: TurnSummaryModel, @unchecked Senda
         ChatTurnDigest.estimatedTokens(text)
     }
 
-    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String {
+    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool, bulletLimit: Int) async throws -> String {
         let shouldRefuse = lock.withLock {
             _digests.append(digest)
             guard scenario == .overflow else { return false }

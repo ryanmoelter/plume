@@ -32,6 +32,7 @@ final class ChatTurnSummaries {
         var opener: ChatMessage
         var work: ArraySlice<ChatMessage>
         var stamp: ChatTurnSummaryStamp
+        var isInterrupted: Bool
         var isExpanded: Bool
     }
 
@@ -210,10 +211,14 @@ final class ChatTurnSummaries {
         while end < messages.count, context.plan.member(messages[end].id)?.turnKey == key { end += 1 }
         guard end > opener + 1 else { return nil }
         let work = messages[(opener + 1)..<end]
+        let isInterrupted = end < messages.count && messages[end].isInterruption
         return Candidate(
             opener: messages[opener],
             work: work,
-            stamp: ChatTurnSummaryStamp(work: work, isFinished: toggle.activity == nil && work.last?.isLive != true),
+            stamp: ChatTurnSummaryStamp(
+                work: work, isFinished: toggle.activity == nil && work.last?.isLive != true, isInterrupted: isInterrupted
+            ),
+            isInterrupted: isInterrupted,
             isExpanded: toggle.isExpanded
         )
     }
@@ -291,6 +296,7 @@ final class ChatTurnSummaries {
                 opener: candidate.opener,
                 work: candidate.work,
                 isFinished: candidate.stamp.isFinished,
+                isInterrupted: candidate.isInterrupted,
                 mode: mode,
                 model: model,
                 previousHash: previous
@@ -324,8 +330,9 @@ nonisolated struct ChatTurnSummaryStamp: Hashable, Sendable {
     /// A result lands inside its call's block, which changes no count above.
     var answeredCallCount: Int
     var isFinished: Bool
+    var isInterrupted: Bool
 
-    init(work: ArraySlice<ChatMessage>, isFinished: Bool) {
+    init(work: ArraySlice<ChatMessage>, isFinished: Bool, isInterrupted: Bool = false) {
         messageCount = work.count
         blockCount = work.reduce(0) { $0 + $1.blocks.count }
         answeredCallCount = work.reduce(0) { count, message in
@@ -340,6 +347,7 @@ nonisolated struct ChatTurnSummaryStamp: Hashable, Sendable {
         default: 0
         }
         self.isFinished = isFinished
+        self.isInterrupted = isInterrupted
     }
 }
 

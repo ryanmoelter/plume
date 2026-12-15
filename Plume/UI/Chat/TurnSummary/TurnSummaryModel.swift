@@ -69,7 +69,7 @@ nonisolated protocol TurnSummaryModel: Sendable {
     /// when the digest didn't fit. A digest of a turn that isn't finished
     /// (`ChatTurnDigest`) needs instructions that keep to what it lists as
     /// done.
-    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String
+    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool, bulletLimit: Int) async throws -> String
 }
 
 /// Apple's on-device model.
@@ -122,8 +122,11 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
     /// past that, never more than six, so the model has to merge steps that
     /// served one goal.
     static func bulletLimit(forDigest digest: String) -> Int {
-        let steps = digest.split(separator: "\n").count { $0.hasPrefix("Step: ") }
-        return steps <= 3 ? max(steps, 1) : max(3, min(TurnSummaryReply.maximumBullets, 2 + steps / 8))
+        bulletLimit(steps: digest.split(separator: "\n").count { $0.hasPrefix("Step: ") })
+    }
+
+    static func bulletLimit(steps: Int) -> Int {
+        steps <= 3 ? max(steps, 1) : max(3, min(TurnSummaryReply.maximumBullets, 2 + steps / 8))
     }
 
     /// Reads the model's availability, which is observable, so a view that
@@ -145,9 +148,9 @@ nonisolated struct OnDeviceTurnSummaryModel: TurnSummaryModel {
         return false
     }
 
-    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String {
+    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool, bulletLimit: Int) async throws -> String {
         let instructions = switch mode {
-        case .bullets: isFinished ? Self.bulletsInstructions(limit: Self.bulletLimit(forDigest: digest)) : Self.liveBulletsInstructions
+        case .bullets: isFinished ? Self.bulletsInstructions(limit: bulletLimit) : Self.liveBulletsInstructions
         case .off, .oneLine: Self.oneLineInstructions
         }
         let session = LanguageModelSession(model: .default, instructions: instructions)
@@ -178,18 +181,23 @@ nonisolated enum TurnSummaryReply {
         return first.uppercased() + text.dropFirst()
     }
 
+    /// A `**pair**` that opens at a line start, whitespace or punctuation other
+    /// than `/`, and closes before whitespace, punctuation or the line end, so
+    /// a glob like `src/**/Chat/**/*.swift` is no bold, and `**/` opens none.
+    private static var boldPair: Regex<(Substring, Substring, Substring)> { /(^|\s|[\p{P}--[\/]])\*\*(?!\/)(\S|\S.*?\S)\*\*(?![^\s\p{P}])/ }
+
     /// Up to `maximumBullets` bullets, each without its marker. A "Summary:"
     /// line restates the bullets, and in a live turn it tends to claim the
     /// goal as done. A bullet about the agent's process, such as "Awaiting
     /// next call", names no step.
-    static func bullets(_ reply: String) -> [String] {
+    static func bullets(_ reply: String, limit: Int = maximumBullets) -> [String] {
         let bullets = lines(of: reply)
             .filter { !$0.hasSuffix(":") && !$0.lowercased().hasPrefix("summary:") && !describesProcess($0) }
             .map(cleaned)
             .filter { !$0.isEmpty }
             .map { $0.prefix(1).uppercased() + $0.dropFirst() }
         var seen: Set<String> = []
-        return Array(bullets.filter { seen.insert($0).inserted }.prefix(maximumBullets))
+        return Array(bullets.filter { seen.insert($0).inserted }.prefix(min(limit, maximumBullets)))
     }
 
     /// The bullets that share a word with some done step's label, so a
@@ -236,7 +244,7 @@ nonisolated enum TurnSummaryReply {
     /// final period. Anything else inside stays: a file name like `.env` is
     /// part of the summary.
     static func cleaned(_ line: String) -> String {
-        var text = withoutFinalPeriod(line.replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/, with: { $0.output.1 }).trimmingCharacters(in: .whitespaces))
+        var text = withoutFinalPeriod(line.replacing("`", with: "").replacing(boldPair, with: { $0.output.1 + $0.output.2 }).trimmingCharacters(in: .whitespaces))
         for (open, close) in [("\"", "\""), ("“", "”"), ("*", "*")]
         where text.count > open.count + close.count && text.hasPrefix(open) && text.hasSuffix(close) {
             let inner = text.dropFirst(open.count).dropLast(close.count)

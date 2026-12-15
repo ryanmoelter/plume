@@ -37,7 +37,7 @@ private nonisolated final class StubTurnSummaryModel: TurnSummaryModel, @uncheck
     private var _finished: [Bool] = []
     var finished: [Bool] { lock.withLock { _finished } }
 
-    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool) async throws -> String {
+    func summarize(digest: String, mode: TurnSummaryMode, isFinished: Bool, bulletLimit: Int) async throws -> String {
         let onMain = Self.isMainThread()
         let reply = lock.withLock { () -> Result<String, any Error> in
             _ranOnMainThread = _ranOnMainThread || onMain
@@ -316,7 +316,7 @@ struct ChatTurnSummaryTests {
     /// An interrupted turn writes no closing prose, and without saying so
     /// the model reports its last step as done.
     @Test func aTurnThatStoppedSaysSo() {
-        let messages = [message("u1", .user, [.markdown("Release")]), message("a1", .assistant, [call("t1")])]
+        let messages = [message("u1", .user, [.markdown("Release")]), message("a1", .assistant, [call("t1")], stop: "tool_use")]
         let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).split(separator: "\n")
         #expect(lines.last == "Final reply: none, the turn stopped first")
     }
@@ -334,10 +334,10 @@ struct ChatTurnSummaryTests {
     @Test func anInterruptedTurnSaysSo() {
         let messages = [
             message("u1", .user, [.markdown("Release")]),
-            message("a1", .assistant, [call("t1")], stop: "end_turn"),
-            message("i1", .user, [.injected(.interrupted, text: "[Request interrupted by user]")])
+            message("a1", .assistant, [call("t1")], stop: "end_turn")
         ]
-        let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).split(separator: "\n")
+        let entries = ChatTurnDigest.entries(opener: messages[0], work: messages[1...], isInterrupted: true)
+        let lines = ChatTurnDigest.render(entries).split(separator: "\n")
         #expect(lines.last == "Final reply: none, the turn stopped first")
     }
 
@@ -378,6 +378,60 @@ struct ChatTurnSummaryTests {
 
     /// A few steps get a bullet each; past that, the cap never falls as steps
     /// grow, and never exceeds six.
+    @Test func codexStepsReadLikeClaudes() {
+        let messages = [
+            message("u1", .user, [.markdown("Run it")]),
+            message("a1", .assistant, [
+                call("t1", "Bash", detail: "Bash(cd /repo && swift test)"),
+                call("t2", "Read", detail: "Read(file.swift)")
+            ], stop: "end_turn")
+        ]
+        let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...]))
+        #expect(lines.contains("Step: Bash: swift test"))
+        #expect(lines.contains("Step: Read: file.swift"))
+    }
+
+    @Test func aTurnStoppedEarlyIsInterruptedOrStoppedForAReason() {
+        func noReply(stop: String?, isInterrupted: Bool = false) -> Bool {
+            let messages = [message("u1", .user, [.markdown("Go")]), message("a1", .assistant, [call("t1")], stop: stop)]
+            let entries = ChatTurnDigest.entries(opener: messages[0], work: messages[1...], isInterrupted: isInterrupted)
+            return entries.contains { $0.kind == .noReply }
+        }
+        #expect(noReply(stop: "end_turn", isInterrupted: true))
+        #expect(noReply(stop: "max_tokens"))
+        #expect(!noReply(stop: nil))
+        #expect(!noReply(stop: "end_turn"))
+    }
+
+    @Test func theBulletCapComesFromTheUntrimmedStepsAndLimitsTheReply() async {
+        let steps = (0..<40).map { call("t\($0)", "Read", detail: "Sources/Feature/Module/Deeply/Nested/file\($0).swift") }
+        let messages = [message("u1", .user, [.markdown("Go")]), message("a1", .assistant, steps, stop: "end_turn")]
+        let model = StubTurnSummaryModel(contextSize: 400)
+        model.replies = [.success((1...9).map { "- Did thing \($0)" }.joined(separator: "\n"))]
+        let outcome = await ChatTurnSummaryJob.run(
+            opener: messages[0], work: messages[1...], mode: .bullets, model: model, previousHash: nil
+        )
+        guard case .summary(_, .bullets(let bullets)) = outcome else {
+            Issue.record("no bullets: \(outcome)")
+            return
+        }
+        #expect(!model.digests[0].contains("file0.swift"))
+        #expect(bullets.count == 6)
+    }
+
+    @Test func aBulletLimitCapsTheReply() {
+        let reply = (1...9).map { "- Did thing \($0)" }.joined(separator: "\n")
+        #expect(TurnSummaryReply.bullets(reply, limit: 2).count == 2)
+        #expect(TurnSummaryReply.bullets(reply).count == 6)
+    }
+
+    @Test func boldStrippingLeavesGlobsAlone() {
+        #expect(TurnSummaryReply.oneLine("Edited src/**/Chat/**/*.swift") == "Edited src/**/Chat/**/*.swift")
+        #expect(TurnSummaryReply.oneLine("Matched **/Chat/** files") == "Matched **/Chat/** files")
+        #expect(TurnSummaryReply.oneLine("**Done**") == "Done")
+        #expect(TurnSummaryReply.oneLine("Marked **Done**, finally") == "Marked Done, finally")
+    }
+
     @Test func theBulletLimitShrinksWithTheTurn() {
         func limit(_ steps: Int) -> Int {
             OnDeviceTurnSummaryModel.bulletLimit(forDigest: (0..<steps).map { "Step: s\($0)" }.joined(separator: "\n"))
