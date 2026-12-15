@@ -70,7 +70,7 @@ final class TranscriptStore {
     /// directory separately from the transcript, before or after it, and until
     /// it lands the tab keeps the subagents it last published rather than
     /// dropping them.
-    private var awaitingSubagents: [UUID: (directory: String, watcher: FileWatcher, expiry: Task<Void, Never>)] = [:]
+    private var awaitingSubagents: [UUID: (directory: String, watcher: FileWatcher, cancelExpiry: @Sendable () -> Void)] = [:]
     /// The subagents each tab shows only because an earlier read had them: the
     /// latest read could not read their files.
     private var carriedSubagentIDs: [UUID: Set<String>] = [:]
@@ -80,6 +80,7 @@ final class TranscriptStore {
     private let projectsDirectory: URL
     /// How long carried subagents wait for their directory before they go.
     private let carriedSubagentExpiry: Duration
+    private let expiryScheduler: any TimeoutScheduler
 
     #if DEBUG
     /// Awaited by every read between loading a file and parsing it, with the
@@ -162,6 +163,7 @@ final class TranscriptStore {
         statusOverrides: SubagentStatusOverrides = .shared,
         projectsDirectory: URL = SessionJSONLReader.projectsDirectory,
         carriedSubagentExpiry: Duration = .seconds(60),
+        expiryScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
         isTabLive: @escaping @MainActor (UUID) -> Bool = TranscriptStore.hasLiveSession
     ) {
         self.debounce = debounce
@@ -174,6 +176,7 @@ final class TranscriptStore {
         self.statusOverrides = statusOverrides
         self.projectsDirectory = projectsDirectory
         self.carriedSubagentExpiry = carriedSubagentExpiry
+        self.expiryScheduler = expiryScheduler
         self.isTabLive = isTabLive
     }
 
@@ -271,7 +274,7 @@ final class TranscriptStore {
         rereadRequested.removeAll()
         for awaiting in awaitingSubagents.values {
             awaiting.watcher.stop()
-            awaiting.expiry.cancel()
+            awaiting.cancelExpiry()
         }
         awaitingSubagents.removeAll()
         carriedSubagentIDs.removeAll()
@@ -346,12 +349,15 @@ final class TranscriptStore {
             self?.scheduleRead(tabID: tabID)
         }
         watcher.start()
-        let expiry = Task { [weak self, carriedSubagentExpiry] in
-            try? await Task.sleep(for: carriedSubagentExpiry)
-            guard !Task.isCancelled else { return }
-            self?.expireCarriedSubagents(tabID: tabID)
+        let watch = ObjectIdentifier(watcher)
+        let cancelExpiry = expiryScheduler.schedule(after: carriedSubagentExpiry) {
+            Task { @MainActor [weak self] in
+                // A watch that replaced this one owns the expiry now.
+                guard let self, awaitingSubagents[tabID].map({ ObjectIdentifier($0.watcher) }) == watch else { return }
+                expireCarriedSubagents(tabID: tabID)
+            }
         }
-        awaitingSubagents[tabID] = (directory, watcher, expiry)
+        awaitingSubagents[tabID] = (directory, watcher, cancelExpiry)
         // Back already, between the read that missed it and this watch, which
         // only reports an arrival it waits for. This runs while a read is
         // publishing, so the next read starts after that finishes.
@@ -363,7 +369,7 @@ final class TranscriptStore {
     private func stopAwaitingSubagents(tabID: UUID) {
         guard let awaiting = awaitingSubagents.removeValue(forKey: tabID) else { return }
         awaiting.watcher.stop()
-        awaiting.expiry.cancel()
+        awaiting.cancelExpiry()
     }
 
     /// The directory never came, so the carried rows describe agents nothing

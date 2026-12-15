@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Synchronization
 
 /// Owns one agent subprocess and frames NDJSON in both directions.
 ///
@@ -50,15 +51,20 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     private let onExit: @Sendable (Int32, String?) -> Void
     private let ledger: AgentProcessLedger?
     private var launchedPID: pid_t?
+    /// Times the output drain and the termination grace periods.
+    private let scheduler: any TimeoutScheduler
+    private var cancelDrainTimeout: (@Sendable () -> Void)?
 
     init(
         label: String,
         ledger: AgentProcessLedger? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
         onLine: @escaping @Sendable (String) -> Void,
         onExit: @escaping @Sendable (Int32, String?) -> Void
     ) {
         self.label = label
         self.ledger = ledger
+        self.scheduler = scheduler
         self.onLine = onLine
         self.onExit = onExit
     }
@@ -253,8 +259,10 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     }
 
     private func waitForExit(within timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        let expired = Mutex(false)
+        let cancel = scheduler.schedule(after: .seconds(timeout)) { expired.withLock { $0 = true } }
+        defer { cancel() }
+        while !expired.withLock({ $0 }) {
             if !process.isRunning { return true }
             Thread.sleep(forTimeInterval: 0.05)
         }
@@ -291,7 +299,9 @@ nonisolated final class AgentProcess: @unchecked Sendable {
             if self.hasOutputEnded && self.hasErrorOutputEnded {
                 self.deliverExit()
             } else {
-                self.queue.asyncAfter(deadline: .now() + Self.outputDrainGrace) { self.deliverExit() }
+                self.cancelDrainTimeout = self.scheduler.schedule(after: .seconds(Self.outputDrainGrace)) {
+                    self.queue.async { self.deliverExit() }
+                }
             }
         }
     }
@@ -317,6 +327,8 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     private func deliverExit() {
         guard let status = pendingExitStatus else { return }
         pendingExitStatus = nil
+        cancelDrainTimeout?()
+        cancelDrainTimeout = nil
         guard isRunning else { return }
         isRunning = false
         hasDeliveredExit = true

@@ -111,11 +111,13 @@ struct AgentProcessCloseOnExecTests {
     /// libghostty forks each terminal's shell without closing descriptors.
     /// `posix_spawn` with no file actions inherits the same way, so a child
     /// spawned like that must not keep the agent's stdin open: closing it has
-    /// to reach the agent as EOF, well inside `terminate()`'s grace period
-    /// before it escalates to `SIGTERM`.
-    @Test(.timeLimit(.minutes(1))) func anInheritingChildDoesNotHoldTheAgentsStdinOpen() async throws {
+    /// to reach the agent as EOF. `terminate()`'s grace period never ends
+    /// here, so only that EOF can end the agent.
+    @Test(.hangGuard) func anInheritingChildDoesNotHoldTheAgentsStdinOpen() async throws {
         let (lines, continuation) = AsyncStream.makeStream(of: String.self)
-        let agent = AgentProcess(label: "cat", onLine: { continuation.yield($0) }, onExit: { _, _ in })
+        let agent = AgentProcess(
+            label: "cat", scheduler: ManualTimeoutScheduler(), onLine: { continuation.yield($0) }, onExit: { _, _ in }
+        )
         try agent.start(arguments: ["/bin/cat"], workingDirectory: nil, environment: [:])
         agent.send(line: "ready")
         for await line in lines where line.contains("ready") { break }
@@ -130,10 +132,16 @@ struct AgentProcessCloseOnExecTests {
             waitpid(inheritor, nil, 0)
         }
 
-        let started = ContinuousClock.now
+        let inheritorPID = inheritor
         agent.terminate()
-        await agent.waitUntilExited()
-        #expect(ContinuousClock.now - started < .seconds(1.5))
+        // Killing the inheritor on a hang frees the stdin it holds, so the
+        // time limit's cancellation can end the wait.
+        await withTaskCancellationHandler {
+            await agent.waitUntilExited()
+        } onCancel: {
+            kill(inheritorPID, SIGKILL)
+        }
+        #expect(!Task.isCancelled)
     }
 
     @Test func marksBothEndsOfAPipe() {

@@ -57,20 +57,26 @@ struct CodexSideQuestionTests {
         }
     }
 
-    @Test func hungHistoryReadTimesOut() async {
+    @Test(.hangGuard) func hungHistoryReadTimesOut() async {
+        let scheduler = ManualTimeoutScheduler()
         let client = CodexAppServerClient { _ in true }
-        await #expect(throws: CodexAppServerClient.SideQuestionHistoryTimeout.self) {
-            try await client.readSideQuestionTurns(threadID: "thread", timeout: .milliseconds(10))
-        }
+        let pending = Task { try await client.readSideQuestionTurns(threadID: "thread", timeout: .seconds(15), scheduler: scheduler) }
+        await scheduler.waitUntilScheduled()
+        scheduler.advance(by: .seconds(15) - .milliseconds(1))
+        #expect(scheduler.pendingCount == 1)
+        scheduler.advance(by: .milliseconds(1))
+        await #expect(throws: CodexAppServerClient.SideQuestionHistoryTimeout.self) { try await pending.value }
     }
 
-    @Test func cancelingHistoryReadReleasesItsWaiter() async {
+    /// The timeout never fires, so only the cancel can end the read.
+    @Test(.hangGuard) func cancelingHistoryReadReleasesItsWaiter() async {
         let (requests, requestWriter) = AsyncStream.makeStream(of: String.self)
         let client = CodexAppServerClient { line in
             requestWriter.yield(line)
             return true
         }
-        let pending = Task { try await client.readSideQuestionTurns(threadID: "thread") }
+        let scheduler = ManualTimeoutScheduler()
+        let pending = Task { try await client.readSideQuestionTurns(threadID: "thread", scheduler: scheduler) }
         var requestIterator = requests.makeAsyncIterator()
         _ = await requestIterator.next()
         pending.cancel()

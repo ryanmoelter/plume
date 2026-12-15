@@ -7,7 +7,7 @@ import Testing
 /// it, stops when none does, and a stopped download caches nothing, so the
 /// next load starts a fresh one.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .hangGuard)
 struct RemoteMediaStoreTests {
     private static func withGatedFetcher(_ body: (GatedFetcher, MarkdownMedia) async throws -> Void) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plume-store-test-\(UUID().uuidString)")

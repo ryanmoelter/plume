@@ -7,6 +7,7 @@ import Foundation
 /// `<dir>/<session>/subagents/` separately, sometimes twice within a
 /// millisecond. These cover what the store publishes across such a move.
 @MainActor
+@Suite(.hangGuard)
 struct TranscriptRelocationTests {
     enum Sequence: String, CaseIterable, CustomTestStringConvertible {
         /// A → B → C, `subagents/` and the send all land before the store
@@ -27,7 +28,7 @@ struct TranscriptRelocationTests {
     func messagesMatchTheRelocatedFileAfterAMove(_ sequence: Sequence) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root)
+        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root, expiryScheduler: ManualTimeoutScheduler())
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
 
@@ -65,7 +66,7 @@ struct TranscriptRelocationTests {
         }
 
         let expected = TranscriptParser.parse(try Data(contentsOf: URL(fileURLWithPath: fixture.pathC)))
-        let settled = await recorder.wait(timeout: .seconds(5)) {
+        let settled = await recorder.wait {
             store.transcript(forTab: fixture.tab) == expected
         }
         let published = store.transcript(forTab: fixture.tab)
@@ -83,7 +84,7 @@ struct TranscriptRelocationTests {
     func aMoveNeverEmptiesOrShrinksTheTranscript(_ sequence: Sequence) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root)
+        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root, expiryScheduler: ManualTimeoutScheduler())
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
 
@@ -103,7 +104,7 @@ struct TranscriptRelocationTests {
         try fixture.moveSubagents(from: fixture.dirA, to: fixture.dirC)
         fixture.appendSend(to: fixture.pathC)
         let expected = TranscriptParser.parse(try Data(contentsOf: URL(fileURLWithPath: fixture.pathC)))
-        #expect(await recorder.wait(timeout: .seconds(5)) { store.transcript(forTab: fixture.tab) == expected })
+        #expect(await recorder.wait { store.transcript(forTab: fixture.tab) == expected })
 
         let counts = recorder.reads[firstRead...].map(\.messageCount)
         #expect(!counts.contains(nil), "a read left the tab with no transcript: \(counts)")
@@ -118,7 +119,8 @@ struct TranscriptRelocationTests {
         defer { fixture.remove() }
         let tracker = SubagentCompletionTracker()
         let store = TranscriptStore(
-            debounce: .milliseconds(10), completionTracker: tracker, projectsDirectory: fixture.root
+            debounce: .milliseconds(10), completionTracker: tracker, projectsDirectory: fixture.root,
+            expiryScheduler: ManualTimeoutScheduler()
         )
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
@@ -157,7 +159,8 @@ struct TranscriptRelocationTests {
         defer { fixture.remove() }
         let tracker = SubagentCompletionTracker()
         let store = TranscriptStore(
-            debounce: .milliseconds(10), completionTracker: tracker, projectsDirectory: fixture.root
+            debounce: .milliseconds(10), completionTracker: tracker, projectsDirectory: fixture.root,
+            expiryScheduler: ManualTimeoutScheduler()
         )
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
@@ -191,7 +194,8 @@ struct TranscriptRelocationTests {
         defer { fixture.remove() }
         let tracker = SubagentCompletionTracker()
         let store = TranscriptStore(
-            debounce: .milliseconds(10), completionTracker: tracker, projectsDirectory: fixture.root
+            debounce: .milliseconds(10), completionTracker: tracker, projectsDirectory: fixture.root,
+            expiryScheduler: ManualTimeoutScheduler()
         )
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
@@ -250,7 +254,7 @@ struct TranscriptRelocationTests {
     func aFinishedSubagentNeverReadsAsNotStarted(_ move: SubagentMove) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root)
+        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root, expiryScheduler: ManualTimeoutScheduler())
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
 
@@ -259,7 +263,7 @@ struct TranscriptRelocationTests {
         let firstRead = recorder.reads.count - 1
 
         try await self.move(move, fixture, recorder)
-        #expect(await recorder.wait(timeout: .seconds(5)) {
+        #expect(await recorder.wait {
             store.subagents(forTab: fixture.tab).first?.status == .done
                 && store.transcript(forTab: fixture.tab)?.messages.count == fixture.expectedMessageCount
         })
@@ -278,7 +282,8 @@ struct TranscriptRelocationTests {
         defer { fixture.remove() }
         let tracker = SubagentCompletionTracker()
         let store = TranscriptStore(
-            debounce: .milliseconds(10), completionTracker: tracker, projectsDirectory: fixture.root
+            debounce: .milliseconds(10), completionTracker: tracker, projectsDirectory: fixture.root,
+            expiryScheduler: ManualTimeoutScheduler()
         )
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
@@ -289,7 +294,7 @@ struct TranscriptRelocationTests {
         #expect(tracker.hasSettled(before, tabID: fixture.tab))
 
         try await self.move(move, fixture, recorder)
-        #expect(await recorder.wait(timeout: .seconds(5)) {
+        #expect(await recorder.wait {
             store.subagents(forTab: fixture.tab).first?.status == .done
                 && store.transcript(forTab: fixture.tab)?.messages.count == fixture.expectedMessageCount
         })
@@ -305,7 +310,7 @@ struct TranscriptRelocationTests {
     @Test func subagentsSurviveTheirDirectoryArrivingLate() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root)
+        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root, expiryScheduler: ManualTimeoutScheduler())
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
 
@@ -331,10 +336,12 @@ struct TranscriptRelocationTests {
     @Test func carriedSubagentsExpireWhenTheirDirectoryNeverArrives() async throws {
         let fixture = try Fixture(parentReportsCompletion: false)
         defer { fixture.remove() }
+        let scheduler = ManualTimeoutScheduler()
         let store = TranscriptStore(
             debounce: .milliseconds(10),
             projectsDirectory: fixture.root,
-            carriedSubagentExpiry: .milliseconds(100)
+            carriedSubagentExpiry: .seconds(60),
+            expiryScheduler: scheduler
         )
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
@@ -344,7 +351,11 @@ struct TranscriptRelocationTests {
         try fixture.renameAToB()
         try fixture.renameBToC()
         #expect(await recorder.wait { recorder.hasRead(fixture.pathC) })
+        await scheduler.waitUntilScheduled()
+        scheduler.advance(by: .seconds(60) - .milliseconds(1))
+        #expect(store.subagents(forTab: fixture.tab).count == 1)
 
+        scheduler.advance(by: .milliseconds(1))
         #expect(await recorder.wait { store.subagents(forTab: fixture.tab).isEmpty })
     }
 
@@ -352,7 +363,7 @@ struct TranscriptRelocationTests {
     @Test func anUnreadableSubagentFileStillLetsOthersUpdate() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root)
+        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: fixture.root, expiryScheduler: ManualTimeoutScheduler())
         defer { store.stopAll() }
         let recorder = ReadRecorder(store: store, tab: fixture.tab)
 
@@ -380,6 +391,7 @@ struct TranscriptRelocationTests {
         let store = TranscriptStore(
             debounce: .milliseconds(10),
             projectsDirectory: fixture.root,
+            expiryScheduler: ManualTimeoutScheduler(),
             isTabLive: { _ in liveness.isLive }
         )
         defer { store.stopAll() }
@@ -408,7 +420,9 @@ private final class Liveness {
 }
 
 /// Records what the store published after every read of one tab, and lets a
-/// test wait on that signal with a ceiling for the case where reads stop.
+/// test wait on that signal. A wait has no deadline: reads come from the main
+/// queue and the cooperative pool, which a full run can hold for a minute, so
+/// only the suite's time limit ends a wait whose read never comes.
 @MainActor
 private final class ReadRecorder {
     struct Read {
@@ -482,22 +496,26 @@ private final class ReadRecorder {
         }
     }
 
-    /// False when no read satisfied `condition` before `timeout`.
-    func wait(timeout: Duration = .seconds(10), until condition: @escaping () -> Bool) async -> Bool {
+    /// False when the wait was cancelled before a read satisfied `condition`.
+    func wait(until condition: @escaping () -> Bool) async -> Bool {
         guard !condition() else { return true }
-        return await withCheckedContinuation { continuation in
-            var resumed = false
-            let resume: (Bool) -> Void = { [weak self] value in
-                guard !resumed else { return }
-                resumed = true
-                self?.waiter = nil
-                continuation.resume(returning: value)
+        let cancelled = { @MainActor [weak self] in
+            guard let self, let waiter else { return }
+            waiter.resume(condition())
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                var resumed = false
+                waiter = (condition, { [weak self] value in
+                    guard !resumed else { return }
+                    resumed = true
+                    self?.waiter = nil
+                    continuation.resume(returning: value)
+                })
+                if Task.isCancelled { cancelled() }
             }
-            waiter = (condition, resume)
-            Task { @MainActor in
-                try? await Task.sleep(for: timeout)
-                resume(condition())
-            }
+        } onCancel: {
+            Task { @MainActor in cancelled() }
         }
     }
 }

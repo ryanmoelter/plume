@@ -73,7 +73,7 @@ struct ChildProcessTests {
         #expect(result.stdout == "partial\n")
     }
 
-    @Test(.timeLimit(.minutes(1))) func cancellingKillsTheChildsChildrenToo() async throws {
+    @Test(.hangGuard) func cancellingKillsTheChildsChildrenToo() async throws {
         let grandchild = Mutex<pid_t?>(nil)
         let run = Task {
             try await ChildProcess.run(executable: "/bin/sh", arguments: ["-c", "sleep 30 & echo $!; wait"]) { text in

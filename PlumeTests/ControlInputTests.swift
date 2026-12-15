@@ -12,6 +12,7 @@ import Testing
 ///
 /// Needs a GUI session, like `ControlHierarchyTests`.
 @MainActor
+@Suite(.hangGuard)
 struct ControlInputTests {
     @Test func namedKeysAndCapitalsResolve() throws {
         let left = try InProcessControlBackend.shortcut(from: KeyParams(key: "left", modifiers: ["shift", "option"]))
@@ -41,9 +42,6 @@ struct ControlInputTests {
         #expect(defaults.live == false && defaults.steps == 8)
     }
 
-    /// One test rather than two: with no key window, AppKit sends a posted
-    /// key to whichever window was last made key, so a parallel test's
-    /// window would take this one's keys.
     @Test func clicksAndArrowKeysDriveAScrolledTextView() async throws {
         let (window, textView) = makeScrolledTextView()
         defer { window.close() }
@@ -57,20 +55,20 @@ struct ControlInputTests {
 
         await SyntheticClick.perform(at: center, in: window)
         let needle = (textView.string as NSString).range(of: "needle 150")
-        #expect(await eventually { NSLocationInRange(textView.selectedRange().location, needle) }, "caret \(textView.selectedRange()), span \(needle)")
+        await eventually { NSLocationInRange(textView.selectedRange().location, needle) }
 
         let start = needle.location + 3
         textView.setSelectedRange(NSRange(location: start, length: 0))
         try await press("left", in: window)
-        #expect(await eventually { textView.selectedRange() == NSRange(location: start - 1, length: 0) }, "\(textView.selectedRange())")
+        #expect(textView.selectedRange() == NSRange(location: start - 1, length: 0))
         try await press("right", modifiers: ["shift"], in: window)
-        #expect(await eventually { textView.selectedRange() == NSRange(location: start - 1, length: 1) }, "\(textView.selectedRange())")
+        #expect(textView.selectedRange() == NSRange(location: start - 1, length: 1))
         try await press("down", in: window)
-        #expect(await eventually { textView.selectedRange().location > NSMaxRange(needle) }, "\(textView.selectedRange())")
+        #expect(textView.selectedRange().location > NSMaxRange(needle))
 
         if SyntheticKey.keyCode(for: "@") == nil, SyntheticKey.shiftedKeyCode(for: "@") != nil {
             try await press("@", in: window)
-            #expect(await eventually { textView.string.contains("@") })
+            #expect(textView.string.contains("@"))
         }
     }
 
@@ -128,14 +126,14 @@ struct ControlInputTests {
         }
     }
 
-    /// A posted event is handled on a later run-loop pass than the one that
-    /// posted it, and under a parallel test run that can be several.
-    private func eventually(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<100 {
-            if condition() { return true }
+    /// A posted click is handled on a later run-loop pass than the one that
+    /// posted it, and under a parallel test run that can be many, so this
+    /// counts no passes. The suite's time limit ends a click that never lands.
+    private func eventually(_ condition: () -> Bool) async {
+        while !condition(), !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        return condition()
+        #expect(condition())
     }
 
     private func makeScrolledTextView() -> (NSWindow, NSTextView) {

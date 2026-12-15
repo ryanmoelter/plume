@@ -12,7 +12,7 @@ import Testing
 /// for seconds, so a client waiting on it sets no deadline of its own; the
 /// time limit catches a server that never answers.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct CLIServerTests {
     /// A socket in its own directory, which the server makes private.
     private func temporarySocketPath() -> String {

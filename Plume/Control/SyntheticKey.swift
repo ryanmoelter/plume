@@ -2,7 +2,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Posts a key press into a window from inside the process, without activating
+/// Sends a key press to a window from inside the process, without activating
 /// the app.
 ///
 /// This is the only way to test a keyboard shortcut for real. A menu item's
@@ -108,10 +108,12 @@ enum SyntheticKey {
             throw ControlError.unsupported("could not build a key event")
         }
         window.makeKey()
-        NSApp.postEvent(down, atStart: false)
-        NSApp.postEvent(up, atStart: false)
-        // Two yields: the first lets AppKit pump the posted events, the second
-        // lets whatever they triggered settle before the caller reads state.
+        // Sent rather than posted: AppKit routes a key event to whichever
+        // window is key when it is dequeued, and another window can take key
+        // status before then.
+        NSApp.sendEvent(down)
+        NSApp.sendEvent(up)
+        // Lets whatever the press triggered settle before the caller reads state.
         await Task.yield()
         await Task.yield()
         return code

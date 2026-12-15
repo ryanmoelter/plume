@@ -134,9 +134,13 @@ final class CodexAppServerClient {
         return try await sendDirect(method, params, id: id)
     }
 
-    func readSideQuestionTurns(threadID: String, timeout: Duration = .seconds(15)) async throws -> JSONValue {
+    func readSideQuestionTurns(
+        threadID: String,
+        timeout: Duration = .seconds(15),
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+    ) async throws -> JSONValue {
         if let sharedServer {
-            return try await sharedServer.readSideQuestionTurns(from: self, threadID: threadID, timeout: timeout)
+            return try await sharedServer.readSideQuestionTurns(from: self, threadID: threadID, timeout: timeout, scheduler: scheduler)
         }
         let params: JSONValue = .object([
             "threadId": .string(threadID),
@@ -147,8 +151,11 @@ final class CodexAppServerClient {
         return try await withThrowingTaskGroup(of: JSONValue.self) { group in
             group.addTask { try await self.sendCancellable("thread/turns/list", params) }
             group.addTask {
-                try await Task.sleep(for: timeout)
-                throw SideQuestionHistoryTimeout()
+                let (expiry, expired) = AsyncStream.makeStream(of: Void.self)
+                let cancel = scheduler.schedule(after: timeout) { expired.yield() }
+                defer { cancel() }
+                for await _ in expiry { throw SideQuestionHistoryTimeout() }
+                throw CancellationError()
             }
             defer { group.cancelAll() }
             guard let result = try await group.next() else { throw CancellationError() }
