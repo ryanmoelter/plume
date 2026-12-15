@@ -44,6 +44,31 @@ struct ArtifactToolCallTests {
         #expect(call?.title == "Roadmap")
     }
 
+    @Test func anMCPPublishPrefersItsInputTitleOverTheHTMLs() {
+        let call = ArtifactToolCall(name: "mcp__claude-artifacts__publish_version", input: [
+            "title": .string("Input title"),
+            "content": .string("<title>HTML title</title>"),
+        ])
+        #expect(call?.title == "Input title")
+    }
+
+    @Test func publishFilesReadsTheTitleOfItsIndexHTMLAfterTheInputTitle() {
+        let files: JSONValue = .array([
+            .object(["as": .string("app.js"), "path": .string("/tmp/app.js")]),
+            .object(["as": .string("index.html"), "path": .string("/tmp/index.html")]),
+        ])
+        let name = "mcp__claude-artifacts__publish_files"
+        let read: (String) -> String? = { $0 == "/tmp/index.html" ? "Disk title" : nil }
+        #expect(ArtifactToolCall(name: name, input: ["files": files], readsPageTitle: read)?.title == "Disk title")
+        #expect(ArtifactToolCall(name: name, input: ["files": files, "title": .string("Input")], readsPageTitle: read)?.title == "Input")
+    }
+
+    @Test func aPluginPrefixedArtifactsServerStillMatches() {
+        #expect(ArtifactToolCall(name: "mcp__plugin_foo_claude-artifacts__publish_files", input: [:]) != nil)
+        #expect(ArtifactToolCall(name: "mcp__plugin_foo_claude-artifacts__list_artifacts", input: [:]) == nil)
+        #expect(ArtifactToolCall(name: "mcp__other__publish_files", input: [:]) == nil)
+    }
+
     @Test func aRepublishFallsBackToTheInputURLWhenTheResultNamesNone() {
         let call = ArtifactToolCall(name: "Artifact", input: ["url": .string(existing)])
         #expect(call?.url(result: "Publish refused: conflict")?.absoluteString == existing)
