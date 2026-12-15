@@ -422,6 +422,107 @@ struct SimulatorSessionTests {
         #expect(reads.count == 1)
     }
 
+    @Test func bootOnASimulatorBootedMeanwhileShowsItInsteadOfBooting() async {
+        let reads = ReadCounter()
+        let session = session(states: ["Shutdown", "Booted"], reads: reads)
+        session.start()
+        await waitUntil { session.state == .notRunning }
+        session.bootChosenDevice()
+        await waitUntil { session.state == .connected }
+        #expect(session.state == .connected)
+        #expect(reads.count == 2)
+    }
+
+    /// A session whose catalog fails with "read N" for its first `failures` reads, then lists the
+    /// simulator booted.
+    private func session(failures: Int, reads: ReadCounter, sleep: @escaping (Duration) async -> Void = { _ in await Task.yield() }) -> DeviceSession {
+        DeviceSession(
+            tabID: UUID(),
+            target: .simulator(udid: udid),
+            displayName: "iPhone 17",
+            makeConnection: { _ in FakeConnection() },
+            simulatorCatalog: { [udid] in
+                defer { reads.count += 1 }
+                if reads.count < failures { return .failed("read \(reads.count)") }
+                return .listed(developerDirectory: "/Xcode", simulators: [Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")])
+            },
+            simulatorBootSleep: sleep
+        )
+    }
+
+    @Test func aFailedListingIsReadAgain() async {
+        let reads = ReadCounter()
+        let session = session(failures: DeviceSession.simulatorFailedReads - 1, reads: reads)
+        session.start()
+        await waitUntil { session.state == .connected }
+        #expect(session.state == .connected)
+        #expect(reads.count == DeviceSession.simulatorFailedReads)
+    }
+
+    @Test func aListingThatKeepsFailingShowsTheLastError() async {
+        let reads = ReadCounter()
+        let session = session(failures: .max, reads: reads)
+        session.start()
+        await waitUntil { if case .failed = session.state { true } else { false } }
+        #expect(session.state == .failed("read \(DeviceSession.simulatorFailedReads - 1)"))
+        #expect(reads.count == DeviceSession.simulatorFailedReads)
+    }
+
+    @Test func closingTheTabStopsRetryingAFailedListing() async {
+        let reads = ReadCounter()
+        let gate = SleepGate()
+        let session = session(failures: .max, reads: reads, sleep: { _ in await gate.wait() })
+        session.start()
+        await waitUntil { reads.count == 1 }
+        for _ in 0..<100 { await Task.yield() }
+        session.close()
+        gate.open()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(reads.count == 1)
+        #expect(session.state == .locating)
+    }
+
+    @Test func aSinkAddedBeforeTheConnectionFinishesIsToldItConnected() async {
+        let simulator = Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        let session = session(listing: .listed(developerDirectory: "/Xcode", simulators: [simulator]))
+        let sink = FakeSink(size: CGSize(width: 100, height: 200))
+        session.addSink(sink)
+        session.start()
+        await waitUntil { session.state == .connected }
+        #expect(sink.connects == 1)
+    }
+
+    private func capsLockSyncs(_ connection: FakeConnection) -> Int {
+        connection.inputs.filter { if case .simulatorCapsLock = $0 { true } else { false } }.count
+    }
+
+    /// Caps Lock may change in another app while the surface keeps focus, and the connection may
+    /// finish after the surface took focus; both sync the guest again, but only while focused.
+    @Test func aFocusedSurfaceSyncsCapsLockOnConnectAndWhenItsWindowBecomesKey() async {
+        let simulator = Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        let connection = FakeConnection()
+        let session = session(listing: .listed(developerDirectory: "/Xcode", simulators: [simulator]), connection: connection)
+        session.start()
+        await waitUntil { session.state == .connected }
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        let surface = DeviceSurfaceView(frame: NSRect(x: 0, y: 0, width: 200, height: 400))
+        window.contentView?.addSubview(surface)
+        surface.session = session
+        defer { surface.detach() }
+
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        surface.deviceDidConnect()
+        #expect(capsLockSyncs(connection) == 0)
+
+        window.makeFirstResponder(surface)
+        #expect(capsLockSyncs(connection) == 1)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        #expect(capsLockSyncs(connection) == 2)
+        surface.deviceDidConnect()
+        #expect(capsLockSyncs(connection) == 3)
+    }
+
     @Test func aMissingSimulatorOrXcodeFails() async {
         let other = Simulator(udid: "other", name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
         let missing = DeviceSession(

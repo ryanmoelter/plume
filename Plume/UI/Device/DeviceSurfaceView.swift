@@ -29,6 +29,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     private var scrollDrag = SimulatorScrollDrag()
     private var occlusionObserver: NSObjectProtocol?
     private var resignKeyObserver: NSObjectProtocol?
+    private var becomeKeyObserver: NSObjectProtocol?
     private var keyUpMonitor: Any?
     private var resizeWork: DispatchWorkItem?
 
@@ -93,6 +94,12 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.releaseHeldKeys() }
             }
+            // Caps Lock may have changed in another app, and focus stays on the surface across it.
+            becomeKeyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncCapsLockIfFocused() }
+            }
         }
         updateSink()
     }
@@ -115,11 +122,12 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     }
 
     private func removeWindowObservers() {
-        for observer in [occlusionObserver, resignKeyObserver].compactMap({ $0 }) {
+        for observer in [occlusionObserver, resignKeyObserver, becomeKeyObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(observer)
         }
         occlusionObserver = nil
         resignKeyObserver = nil
+        becomeKeyObserver = nil
     }
 
     private var isWindowVisible: Bool {
@@ -286,10 +294,22 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         installKeyUpMonitor()
-        if let session, session.isSimulator {
-            session.send(SimulatorPressedKeys.capsLockSync(modifierFlags: NSEvent.modifierFlags))
-        }
+        syncCapsLock()
         return true
+    }
+
+    func deviceDidConnect() {
+        syncCapsLockIfFocused()
+    }
+
+    private func syncCapsLockIfFocused() {
+        guard window?.firstResponder === self else { return }
+        syncCapsLock()
+    }
+
+    private func syncCapsLock() {
+        guard let session, session.isSimulator else { return }
+        session.send(SimulatorPressedKeys.capsLockSync(modifierFlags: NSEvent.modifierFlags))
     }
 
     override func resignFirstResponder() -> Bool {

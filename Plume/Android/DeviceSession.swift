@@ -10,6 +10,12 @@ import ScrcpyControl
 protocol DeviceFrameSink: AnyObject {
     var requestedPixelSize: CGSize { get }
     func present(_ frame: DeviceFrame)
+    /// Input sent before the connection finished was dropped, so a sink re-sends any state it syncs.
+    func deviceDidConnect()
+}
+
+extension DeviceFrameSink {
+    func deviceDidConnect() {}
 }
 
 enum DeviceSessionState: Equatable {
@@ -307,14 +313,17 @@ final class DeviceSession {
     static let simulatorShutdownPolls = 60
     /// How many lists that name other simulators but not this one a tab reads before failing.
     static let simulatorMissingReads = 3
+    /// How many failed `simctl list` runs in a row a tab retries before showing the last error.
+    static let simulatorFailedReads = 3
 
     /// A shut-down simulator shows Boot rather than an error, since booting it is one click, unless
     /// `bootsIfDown` and the first read finds it down. One that is booting, by hand or for another
     /// claim, is waited on, and so is one shutting down, which simctl can't boot until it is down.
     /// A cold CoreSimulatorService lists nothing at all, so an empty list is read again rather than
-    /// taken to mean the simulator is gone.
+    /// taken to mean the simulator is gone, and a failed listing is retried, since simctl can fail
+    /// while CoreSimulatorService restarts.
     private func locateSimulator(_ udid: String, bootsIfDown: Bool = false) async {
-        var (bootPolls, shutdownPolls, missingReads) = (0, 0, 0)
+        var (bootPolls, shutdownPolls, missingReads, failedReads) = (0, 0, 0, 0)
         var isFirstRead = true
         while !Task.isCancelled {
             let listing = await simulatorCatalog()
@@ -324,9 +333,13 @@ final class DeviceSession {
                 state = .failed("No Xcode is selected. Install Xcode, then select it with `xcode-select -s`.")
                 return
             case .failed(let message):
-                state = .failed(message)
-                return
+                failedReads += 1
+                guard failedReads < Self.simulatorFailedReads else {
+                    state = .failed(message)
+                    return
+                }
             case .listed(let developerDirectory, let simulators):
+                failedReads = 0
                 guard let simulator = simulators.first(where: { $0.udid == udid }) else {
                     if simulators.isEmpty { bootPolls += 1 } else { missingReads += 1 }
                     guard bootPolls <= Self.simulatorBootPolls, missingReads < Self.simulatorMissingReads else {
@@ -368,13 +381,17 @@ final class DeviceSession {
     }
 
     /// Shows a simulator the picker listed, booting it first when it is down. The picker's list may
-    /// be stale, so the simulator's state is read again before choosing, and a booted simulator is
-    /// never booted, which would lease it.
+    /// be stale, so the simulator's state is read again before choosing, and one found booted is
+    /// shown rather than booted.
     func show(_ simulator: Simulator) {
         choose(.simulator(udid: simulator.udid), displayName: simulator.name)
         simulatorForm = simulator.form
+        bootOrShowSimulator(simulator.udid)
+    }
+
+    private func bootOrShowSimulator(_ udid: String) {
         state = .locating
-        runWork { [weak self] in await self?.locateSimulator(simulator.udid, bootsIfDown: true) }
+        runWork { [weak self] in await self?.locateSimulator(udid, bootsIfDown: true) }
     }
 
     private func bootSimulator(_ udid: String) {
@@ -629,7 +646,7 @@ final class DeviceSession {
     }
 
     func bootChosenDevice() {
-        if case .simulator(let udid) = target { return bootSimulator(udid) }
+        if case .simulator(let udid) = target { return bootOrShowSimulator(udid) }
         guard case .emulator(let avdID) = target else { return }
         state = .booting
         runWork { [weak self] in
@@ -889,6 +906,7 @@ final class DeviceSession {
                 EmulatorLog.info("\(logPrefix) connected, display \(String(describing: info.deviceSize))")
                 state = .connected
                 updateStreaming()
+                for entry in sinks.values { entry.sink?.deviceDidConnect() }
                 if self.isRemote { await self.refreshAutoRotate(from: connection) }
                 if !self.postures.isEmpty { await self.refreshPosture(from: connection) }
             } catch {

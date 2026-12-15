@@ -78,8 +78,10 @@ nonisolated final class FakeConnection: DeviceConnecting, @unchecked Sendable {
 final class FakeSink: DeviceFrameSink {
     var requestedPixelSize: CGSize
     private(set) var presented: [DeviceFrame] = []
+    private(set) var connects = 0
     init(size: CGSize) { requestedPixelSize = size }
     func present(_ frame: DeviceFrame) { presented.append(frame) }
+    func deviceDidConnect() { connects += 1 }
 }
 
 /// Stands in for the idle-stop clock: every sleep waits until the test fires it. A cancelled sleep
