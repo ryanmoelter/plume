@@ -26,6 +26,7 @@ import SwiftUI
 enum SmokeHarness {
     static func runIfRequested(context: ModelContext, selection: Binding<UUID?>) async {
         let environment = ProcessInfo.processInfo.environment
+        CaptionWipeHarness.openIfRequested(environment: environment)
         if let fixtures = environment["PLUME_SEED_SIDEBAR_FIXTURES"], fixtures == "1" || fixtures == "linear" {
             let groups = (try? context.fetch(FetchDescriptor<TaskGroup>(sortBy: [SortDescriptor(\.orderIndex)]))) ?? []
             SidebarFixtures.seed(in: context, existingGroups: groups)
