@@ -469,12 +469,12 @@ enum ChatTurnCollapse {
         return remainder == 0 ? "\(hours)h" : "\(hours)h \(remainder)m"
     }
 
-    /// From when the turn started to the last of the agent's messages in it.
-    /// Input that arrived mid-turn is not the agent working. Nil where either
-    /// end has no time.
+    /// From when the turn started to when the last of the agent's messages
+    /// in it was written. Input that arrived mid-turn is not the agent
+    /// working. Nil where either end has no time.
     static func duration(from start: Date?, through work: ArraySlice<ChatMessage>) -> TimeInterval? {
         guard let start,
-              let end = work.lazy.filter({ $0.role != .user }).compactMap(\.timestamp).max()
+              let end = work.lazy.filter({ $0.role != .user }).compactMap({ $0.lastWrittenAt ?? $0.timestamp }).max()
         else { return nil }
         return max(0, end.timeIntervalSince(start))
     }

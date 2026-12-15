@@ -322,6 +322,42 @@ struct ChatTurnCollapseTests {
         #expect(held.newest.isEndedByReply)
     }
 
+    /// The tab reports the turn over before the transcript has the reply the
+    /// stream finished, then the transcript catches up. Both builds read the
+    /// duration the live clock last showed, so the row wipes once. The times
+    /// are from a real Haiku turn: its last call at 11.14 s, its reply's row
+    /// at 15.42 s, and the stream's copy of that row a moment later.
+    @Test func aFinishedReplyStillOnTheStreamCountsToWhenItWasWritten() throws {
+        let work = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok")], at: 6, stop: "tool_use"),
+            message("a2", .assistant, [toolCall("t2", result: "ok")], at: 11.14, stop: "tool_use")
+        ]
+        let live = ChatStreamHandoff.LiveMessage(id: "a3", text: "Done.", writtenAt: start.addingTimeInterval(15.45))
+        let streamed = ChatStreamHandoff.merge(work, live: live)
+        let first = try #require(
+            ChatTurnCollapse.plan(for: streamed, status: .awaitingReply, policy: .init(), replyIsFinal: true)
+                .newest.toggles["a1"]?.duration
+        )
+        let written = work + [message("a3", .assistant, [.markdown("Done.")], at: 15.42, stop: endTurn)]
+        let settled = try #require(
+            ChatTurnCollapse.plan(for: written, status: .awaitingReply, policy: .init(), replyIsFinal: true)
+                .newest.toggles["a1"]?.duration
+        )
+        #expect(ChatTurnCollapse.formatted(first) == "15s")
+        #expect(ChatTurnCollapse.formatted(settled) == "15s")
+    }
+
+    /// A reply written as a thinking row and then a text row ends the turn
+    /// at the text, which the clock counted up to.
+    @Test func aTurnEndsWhenItsReplysLastRowWasWritten() {
+        let reply = ChatMessage(
+            id: "a1", role: .assistant, blocks: [.thinking("hm"), .markdown("Done.")],
+            timestamp: start.addingTimeInterval(4), lastWrittenAt: start.addingTimeInterval(9), stopReason: endTurn
+        )
+        #expect(ChatTurnCollapse.duration(from: start, through: [reply][...]) == 9)
+    }
+
     @Test func aTurnWithNothingToHideGetsNoRow() {
         let messages = [
             message("u1", .user, [.markdown("Hi")], at: 0),

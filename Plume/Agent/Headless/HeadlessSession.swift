@@ -144,6 +144,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private(set) var streamingThinking = ""
     /// The API id of the message `streamingText` belongs to.
     private(set) var streamingMessageID: String?
+    /// When the stream last wrote a block of `streamingMessageID`.
+    private(set) var streamingWrittenAt: Date?
     /// The API id of the turn's last main-thread message, which the
     /// transcript keys that message by.
     @ObservationIgnored private var lastAssistantMessageID: String?
@@ -1197,6 +1199,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         // Straight into the draft rather than left for the view to consume:
         // the composer reads `DraftStore` for its text already, and a tab the
         // user has switched away from still gets its message back.
@@ -1421,6 +1424,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 streamingText = ""
                 streamingThinking = ""
                 streamingMessageID = event.messageID
+                streamingWrittenAt = nil
             }
             if let delta = event.textDelta { streamingText += delta }
             if let delta = event.thinkingDelta { streamingThinking += delta }
@@ -1437,6 +1441,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             forkCutPoint.assistant(envelope)
             if !isWorking, !hasExited { beginUnpromptedTurn() }
             if let id = envelope.raw["id"]?.stringValue {
+                if id == streamingMessageID { streamingWrittenAt = Date() }
                 lastAssistantMessageID = id
                 if envelope.raw["content"]?.arrayValue?.contains(where: { $0["type"]?.stringValue == "text" }) == true {
                     lastReplyMessageID = id
@@ -1676,6 +1681,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         beginUnpromptedTurn()
     }
 
@@ -1932,6 +1938,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         exitStatus = status
         process = nil
         if let errorLine, lastError == Self.unexplainedTurnFailure {

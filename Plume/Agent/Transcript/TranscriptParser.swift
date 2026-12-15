@@ -127,6 +127,7 @@ nonisolated enum TranscriptParser {
         private var pendingAssistantBlocks: [ChatBlock] = []
         private var pendingAssistantID: String?
         private var pendingAssistantTimestamp: Date?
+        private var pendingAssistantLastWrittenAt: Date?
         private var pendingAssistantStopReason: String?
         private var pendingTextReplyIDs: [String] = []
 
@@ -345,6 +346,7 @@ nonisolated enum TranscriptParser {
                     }
                 }
                 if pendingAssistantTimestamp == nil { pendingAssistantTimestamp = entry.timestamp }
+                if let timestamp = entry.timestamp { pendingAssistantLastWrittenAt = timestamp }
                 if let stopReason = message.stopReason { pendingAssistantStopReason = stopReason }
 
             case ("user", "user"):
@@ -476,6 +478,7 @@ nonisolated enum TranscriptParser {
                 role: .assistant,
                 blocks: pendingAssistantBlocks,
                 timestamp: pendingAssistantTimestamp,
+                lastWrittenAt: pendingAssistantLastWrittenAt,
                 stopReason: pendingAssistantStopReason
             ))
             if let id = pendingAssistantID {
@@ -496,6 +499,7 @@ nonisolated enum TranscriptParser {
             rowUUIDsInPendingRun = []
             pendingAssistantID = nil
             pendingAssistantTimestamp = nil
+            pendingAssistantLastWrittenAt = nil
             pendingAssistantStopReason = nil
         }
 

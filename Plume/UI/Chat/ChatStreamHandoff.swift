@@ -14,13 +14,17 @@ enum ChatStreamHandoff {
         var id: String?
         var thinking: String = ""
         var text: String = ""
+        /// When the stream last wrote a block of the message, which the
+        /// transcript's own row for it carries too.
+        var writtenAt: Date?
 
         var isEmpty: Bool { thinking.isEmpty && text.isEmpty }
 
-        init(id: String? = nil, thinking: String = "", text: String = "") {
+        init(id: String? = nil, thinking: String = "", text: String = "", writtenAt: Date? = nil) {
             self.id = id
             self.thinking = thinking
             self.text = text
+            self.writtenAt = writtenAt
         }
 
         /// Claude exposes the in-flight reply as a trailing text overlay.
@@ -28,14 +32,15 @@ enum ChatStreamHandoff {
         /// items through their own transcript store and therefore contribute
         /// an empty overlay here.
         init(session: (any AgentSession)?) {
-            guard let session, session is HeadlessSession else {
+            guard let session = session as? HeadlessSession else {
                 self.init(id: nil)
                 return
             }
             self.init(
-                id: (session as? HeadlessSession)?.streamingMessageID,
+                id: session.streamingMessageID,
                 thinking: session.streamingThinking,
-                text: session.streamingText
+                text: session.streamingText,
+                writtenAt: session.streamingWrittenAt
             )
         }
     }
@@ -69,6 +74,7 @@ enum ChatStreamHandoff {
             role: .assistant,
             blocks: blocks,
             timestamp: nil,
+            lastWrittenAt: live.writtenAt,
             isLive: true
         )
         // A row sent while this reply streamed belongs below it.
@@ -94,6 +100,9 @@ enum ChatStreamHandoff {
             let index = message.blocks.firstIndex(where: \.isToolCall) ?? message.blocks.endIndex
             message.blocks.insert(.markdown(live.text), at: index)
             message.isLive = true
+            if let writtenAt = live.writtenAt {
+                message.lastWrittenAt = max(message.lastWrittenAt ?? writtenAt, writtenAt)
+            }
         }
         return message
     }

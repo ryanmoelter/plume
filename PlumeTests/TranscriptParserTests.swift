@@ -59,6 +59,18 @@ struct TranscriptParserTests {
         #expect(transcript.messages.map(\.endsTurn) == [false, false, true])
     }
 
+    /// A message starts at its first row and was last written at its last.
+    @Test func anAssistantMessageKeepsWhenItsLastRowWasWritten() {
+        let transcript = TranscriptParser.parse(data([
+            #"{"type":"assistant","uuid":"a1","isSidechain":false,"timestamp":"2026-12-15T15:28:12.000Z","message":{"id":"msg_1","role":"assistant","content":[{"type":"thinking","thinking":"hm"}]}}"#,
+            #"{"type":"assistant","uuid":"a2","parentUuid":"a1","isSidechain":false,"timestamp":"2026-12-15T15:28:16.500Z","message":{"id":"msg_1","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}"#,
+        ]))
+
+        let message = transcript.messages.first
+        #expect(transcript.messages.count == 1)
+        #expect(message.flatMap { $0.lastWrittenAt?.timeIntervalSince($0.timestamp ?? .distantFuture) } == 4.5)
+    }
+
     @Test func aBareStringUserMessageDecodesAsMarkdown() {
         let transcript = TranscriptParser.parse(data([
             #"{"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":"just a string"}}"#,

@@ -16,6 +16,10 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     let role: Role
     var blocks: [ChatBlock]
     let timestamp: Date?
+    /// When the last row folded into an assistant message was written, or
+    /// the stream finished writing a reply the transcript has yet to. A
+    /// turn's duration ends here rather than at `timestamp`, the first row.
+    var lastWrittenAt: Date?
     /// The API's `stop_reason` from the last row folded into an assistant
     /// message that carried one: `end_turn` once the agent paused, `tool_use`
     /// when it went on to call a tool.
@@ -38,6 +42,7 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
         role: Role,
         blocks: [ChatBlock],
         timestamp: Date?,
+        lastWrittenAt: Date? = nil,
         stopReason: String? = nil,
         isLive: Bool = false,
         sentID: String? = nil,
@@ -48,6 +53,7 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
         self.role = role
         self.blocks = blocks
         self.timestamp = timestamp
+        self.lastWrittenAt = lastWrittenAt
         self.stopReason = stopReason
         self.isLive = isLive
         self.sentID = sentID
