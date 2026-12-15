@@ -63,7 +63,18 @@ struct ToolCallRow: View, ThemedView {
         return opener.subagent(forToolUseID: call.id)
     }
 
+    @ViewBuilder
     private var collapsibleBody: some View {
+        if commandLine != nil {
+            disclosure
+                .disclosureGroupStyle(FirstLineChevronStyle())
+                .listItemPadding(vertical: false)
+        } else {
+            disclosure.listItemPadding(vertical: false)
+        }
+    }
+
+    private var disclosure: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 8) {
                 if let shell = shellTranscript {
@@ -113,7 +124,6 @@ struct ToolCallRow: View, ThemedView {
             .font(typography.caption.font)
             .emphasis(.secondary)
         }
-        .listItemPadding(vertical: false)
     }
 
     /// The one-liner: the tool's name in prose, then the detail it carries in
@@ -281,6 +291,32 @@ struct ToolCallRow: View, ThemedView {
         case "Skill": "sparkles"
         case "WebFetch", "WebSearch": "globe"
         default: "wrench.and.screwdriver"
+        }
+    }
+}
+
+/// Puts the chevron on the label's first line, for a label with a second
+/// line beneath it.
+private struct FirstLineChevronStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .frame(width: 12)
+                    configuration.label
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if configuration.isExpanded {
+                configuration.content
+                    .padding(.leading, 16)
+            }
         }
     }
 }

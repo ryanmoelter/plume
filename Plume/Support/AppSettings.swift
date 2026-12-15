@@ -205,7 +205,7 @@ final class AppSettings {
             ? true
             : defaults.bool(forKey: Key.collapsesFinishedTurns)
         self.toolDescriptionLayout = defaults.string(forKey: Key.toolDescriptionLayoutRaw)
-            .flatMap(ToolDescriptionLayout.init(rawValue:)) ?? .replace
+            .flatMap(ToolDescriptionLayout.init(rawValue:)) ?? .twoLines
         let storedTint = defaults.string(forKey: Key.accentTintRaw).map(Self.accentTint(rawValue:))
         let storedSlot = defaults.object(forKey: Key.accentPaletteSlot) as? Int
         if let storedTint, storedTint?.isExtended == true, storedSlot == Self.extendedAccentSentinel {
@@ -630,7 +630,7 @@ final class AppSettings {
     }
 
     /// How a tool row's header shows the call's own description. A debug
-    /// comparison, set with `defaults write <domain> PlumeToolDescriptionLayout`.
+    /// comparison (default `twoLines`), set with `defaults write <domain> PlumeToolDescriptionLayout`.
     var toolDescriptionLayout: ToolDescriptionLayout {
         didSet {
             defaults.set(toolDescriptionLayout.rawValue, forKey: Key.toolDescriptionLayoutRaw)
