@@ -126,6 +126,8 @@ enum ChatTurnCollapse {
         /// Paces the activity the row shows. Set by `ChatActivityPacing`;
         /// nil shows `activity` as it is.
         var pacer: ChatActivityPacer?
+        /// Labs' on-device summary of the turn. Set by `ChatTurnSummaries`.
+        var summary: TurnSummaryDisplay?
     }
 
     /// What a live turn is doing, as its row names it. The working verb and

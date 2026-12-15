@@ -83,6 +83,7 @@ final class AppSettings {
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
         static let labsVMsEnabled = "labsVMsEnabled"
         static let labsReviewEnabled = "labsReviewEnabled"
+        static let labsTurnSummaryMode = "labsTurnSummaryMode"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
         static let showsKeepAwakeDebugReadout = "showsKeepAwakeDebugReadout"
@@ -318,6 +319,12 @@ final class AppSettings {
         #if DEBUG
         // Set in init, so the forced value never reaches the defaults.
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
+        #endif
+        self.labsTurnSummaryMode = defaults.string(forKey: Key.labsTurnSummaryMode).flatMap(TurnSummaryMode.init(rawValue:)) ?? .off
+        #if DEBUG
+        if let forced = ProcessInfo.processInfo.environment["PLUME_LABS_TURN_SUMMARY"].flatMap(TurnSummaryMode.init(rawValue:)) {
+            self.labsTurnSummaryMode = forced
+        }
         #endif
         self.maxConcurrentSimulators = DeviceLimits.storedMaxSimulators(in: defaults)
         self.maxConcurrentEmulators = DeviceLimits.storedMaxEmulators(in: defaults)
@@ -960,6 +967,13 @@ final class AppSettings {
     var labsReviewEnabled: Bool {
         didSet {
             defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
+        }
+    }
+
+    /// Labs: what the on-device model says about a collapsed turn.
+    var labsTurnSummaryMode: TurnSummaryMode {
+        didSet {
+            defaults.set(labsTurnSummaryMode.rawValue, forKey: Key.labsTurnSummaryMode)
         }
     }
 

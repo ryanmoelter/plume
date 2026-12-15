@@ -38,6 +38,7 @@ enum ChatPieceSplitter {
             let messageHiddenToolUseIDs = isLast ? hiddenToolUseIDs : []
             if let toggle = turns.toggle(before: message.id) {
                 result.append(turnTogglePiece(toggle, previous: previousMessageKind, dimensions: dimensions))
+                if let summary = ChatTurnSummaryPiece.piece(after: toggle, dimensions: dimensions) { result.append(summary) }
                 previousMessageKind = .toolCall
             }
             let member = turns.member(message.id)

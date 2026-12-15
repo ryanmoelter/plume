@@ -1,0 +1,413 @@
+import Foundation
+import Testing
+@testable import Plume
+
+private nonisolated final class StubTurnSummaryModel: TurnSummaryModel, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _availability: TurnSummaryAvailability = .available
+    private var _replies: [Result<String, any Error>] = []
+    private var _digests: [String] = []
+    let contextSize: Int
+
+    init(contextSize: Int = 4096) {
+        self.contextSize = contextSize
+    }
+
+    var availability: TurnSummaryAvailability {
+        get { lock.withLock { _availability } }
+        set { lock.withLock { _availability = newValue } }
+    }
+
+    /// Answered in order; the last one repeats.
+    var replies: [Result<String, any Error>] {
+        get { lock.withLock { _replies } }
+        set { lock.withLock { _replies = newValue } }
+    }
+
+    var digests: [String] { lock.withLock { _digests } }
+    private var _ranOnMainThread = false
+    var ranOnMainThread: Bool { lock.withLock { _ranOnMainThread } }
+
+    private static func isMainThread() -> Bool { Thread.isMainThread }
+
+    func tokenCount(for text: String) async throws -> Int {
+        ChatTurnDigest.estimatedTokens(text)
+    }
+
+    func summarize(digest: String, mode: TurnSummaryMode) async throws -> String {
+        let onMain = Self.isMainThread()
+        let reply = lock.withLock { () -> Result<String, any Error> in
+            _ranOnMainThread = _ranOnMainThread || onMain
+            _digests.append(digest)
+            let reply = _replies.first ?? .success("- Did the work")
+            if _replies.count > 1 { _replies.removeFirst() }
+            return reply
+        }
+        return try reply.get()
+    }
+}
+
+private struct StubFailure: Error {}
+
+/// Labs' turn summary: the digest a turn reduces to and how it is trimmed;
+/// the model's reply cleaned for a row; and the per-tab store, which shows
+/// today's label with the setting off or the model unavailable, lands one
+/// line only once a turn finishes, throttles bullets on a live turn and
+/// asks again only when the work changed, and never asks twice for a turn
+/// it already summarized.
+@MainActor
+struct ChatTurnSummaryTests {
+    private let start = Date(timeIntervalSinceReferenceDate: 1_000)
+
+    private final class Clock {
+        var now: Date
+        init(_ now: Date) { self.now = now }
+    }
+
+    private func message(
+        _ id: String,
+        _ role: ChatMessage.Role,
+        _ blocks: [ChatBlock],
+        stop: String? = nil,
+        isLive: Bool = false
+    ) -> ChatMessage {
+        ChatMessage(id: id, role: role, blocks: blocks, timestamp: start, stopReason: stop, isLive: isLive)
+    }
+
+    private func call(_ id: String, _ name: String = "Read", detail: String? = "a.swift", description: String? = nil, result: String? = nil) -> ChatBlock {
+        .toolCall(ToolCall(
+            id: id,
+            name: name,
+            summary: ToolCallSummary(name: name, detail: detail, description: description),
+            input: .json("{}"),
+            result: result
+        ))
+    }
+
+    private var liveTurn: [ChatMessage] {
+        [
+            message("u1", .user, [.markdown("Fix the flaky login test")]),
+            message("a1", .assistant, [.thinking("hm"), call("t1")])
+        ]
+    }
+
+    private var finishedTurn: [ChatMessage] {
+        liveTurn + [message("a2", .assistant, [.markdown("Fixed the race.")], stop: "end_turn")]
+    }
+
+    private func plan(_ messages: [ChatMessage], status: TaskStatus, expanded: Bool = false) -> ChatTurnCollapse.Plan {
+        ChatTurnCollapse.plan(
+            for: messages,
+            status: status,
+            policy: ChatTurnCollapse.Policy(overrides: expanded ? ["u1": true] : [:])
+        )
+    }
+
+    private func toggle(of plan: ChatTurnCollapse.Plan) -> ChatTurnCollapse.Toggle? {
+        plan.toggle(before: "a1")
+    }
+
+    private func makeStore(
+        _ model: StubTurnSummaryModel,
+        clock: Clock? = nil,
+        scheduled: ((TimeInterval) -> Void)? = nil
+    ) -> ChatTurnSummaries {
+        let clock = clock ?? Clock(start)
+        let store = ChatTurnSummaries(model: model, now: { clock.now }, schedule: { delay, _ in scheduled?(delay) })
+        store.setVisiblePieceIDs([ChatTurnCollapse.toggleID("u1")])
+        return store
+    }
+
+    /// Annotates a plan of `messages` and waits for any summary it asked for.
+    @discardableResult
+    private func annotate(
+        _ store: ChatTurnSummaries,
+        _ messages: [ChatMessage],
+        status: TaskStatus,
+        mode: TurnSummaryMode
+    ) async -> ChatTurnCollapse.Toggle? {
+        var built = plan(messages, status: status)
+        store.annotate(&built, messages: messages, mode: mode)
+        await store.idle()
+        built = plan(messages, status: status)
+        store.annotate(&built, messages: messages, mode: mode)
+        return toggle(of: built)
+    }
+
+    // MARK: - Digest
+
+    @Test func theDigestNamesTheRequestEachStepAndTheReply() {
+        let messages = [
+            message("u1", .user, [.markdown("Fix   the\nbuild")]),
+            message("a1", .assistant, [
+                .thinking("private"),
+                .markdown("Looking at the log."),
+                call("t1", "Bash", detail: "npm test", description: "Run the unit tests"),
+                call("t2")
+            ]),
+            message("i1", .user, [.markdown("Also check lint")]),
+            message("a2", .assistant, [call("t3", "Grep", detail: "TODO"), .markdown("All green now.")], stop: "end_turn")
+        ]
+        let entries = ChatTurnDigest.entries(opener: messages[0], work: messages[1...])
+        #expect(ChatTurnDigest.render(entries) == """
+            Request: Fix the build
+            Said: Looking at the log.
+            Step: Run the unit tests
+            Step: Read: a.swift
+            Input: Also check lint
+            Step: Grep: TODO
+            Final reply: All green now.
+            """)
+    }
+
+    @Test func aTurnWithNoStepsHasNothingToSummarize() {
+        let messages = [message("u1", .user, [.markdown("Hi")]), message("a1", .assistant, [.thinking("hm"), .markdown("Hello")])]
+        #expect(ChatTurnDigest.entries(opener: messages[0], work: messages[1...]).isEmpty)
+    }
+
+    @Test func longTextIsTrimmed() {
+        let long = String(repeating: "word ", count: 200)
+        let messages = [message("u1", .user, [.markdown(long)]), message("a1", .assistant, [call("t1")])]
+        let request = ChatTurnDigest.entries(opener: messages[0], work: messages[1...])[0]
+        #expect(request.text.count <= ChatTurnDigest.requestLimit + 1)
+        #expect(request.text.hasSuffix("…"))
+    }
+
+    @Test func overBudgetTheOldestStepsGoFirst() async throws {
+        var entries = [ChatTurnDigest.Entry(kind: .request, text: "Fix it")]
+        entries += (0..<50).map { ChatTurnDigest.Entry(kind: .tool, text: "Read: file\($0).swift") }
+        entries.append(ChatTurnDigest.Entry(kind: .reply, text: "Done"))
+        let text = try await ChatTurnDigest.fitted(entries, budget: 60, count: { ChatTurnDigest.estimatedTokens($0) })
+        let lines = text.split(separator: "\n").map(String.init)
+        #expect(ChatTurnDigest.estimatedTokens(text) <= 60)
+        #expect(lines.first == "Request: Fix it")
+        #expect(lines[1] == ChatTurnDigest.omittedLine)
+        #expect(lines.last == "Final reply: Done")
+        #expect(lines[lines.count - 2] == "Step: Read: file49.swift")
+        #expect(!text.contains("file0.swift"))
+    }
+
+    @Test func aDigestWithinBudgetIsWhole() async throws {
+        let entries = [ChatTurnDigest.Entry(kind: .request, text: "Fix it"), ChatTurnDigest.Entry(kind: .tool, text: "Read")]
+        let text = try await ChatTurnDigest.fitted(entries, budget: 1_000, count: { ChatTurnDigest.estimatedTokens($0) })
+        #expect(text == ChatTurnDigest.render(entries))
+    }
+
+    // MARK: - Replies
+
+    @Test func aOneLineReplyLosesItsDressing() {
+        #expect(TurnSummaryReply.oneLine("Summary: \"fixed the flaky login test.\"\nMore") == "Fixed the flaky login test")
+        #expect(TurnSummaryReply.oneLine("  \n") == nil)
+    }
+
+    @Test func bulletsLoseTheirMarkersAndRepeats() {
+        let reply = "Here is what happened:\n- read the tests\n* Read the tests\n2. fixed the race.\n• Ran tests\n- a\n- b\n- c"
+        #expect(TurnSummaryReply.bullets(reply) == ["Read the tests", "Fixed the race", "Ran tests", "A", "B"])
+    }
+
+    // MARK: - Job
+
+    @Test func anOverflowTrimsHarderOnce() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.failure(TurnSummaryError.contextSizeExceeded), .success("Fixed it")]
+        let messages = finishedTurn
+        let outcome = await ChatTurnSummaryJob.run(
+            opener: messages[0], work: messages[1...], mode: .oneLine, model: model, previousHash: nil
+        )
+        guard case .summary(_, let display) = outcome else {
+            Issue.record("expected a summary, got \(outcome)")
+            return
+        }
+        #expect(display == .oneLine("Fixed it"))
+        #expect(model.digests.count == 2)
+    }
+
+    @Test func anUnchangedDigestSkipsTheModel() async {
+        let model = StubTurnSummaryModel()
+        let messages = finishedTurn
+        let hash = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).hashValue
+        let outcome = await ChatTurnSummaryJob.run(
+            opener: messages[0], work: messages[1...], mode: .oneLine, model: model, previousHash: hash
+        )
+        #expect(outcome == .unchanged)
+        #expect(model.digests.isEmpty)
+    }
+
+    // MARK: - Store
+
+    @Test func offShowsTodaysLabel() async {
+        let model = StubTurnSummaryModel()
+        let store = makeStore(model)
+        let toggle = await annotate(store, finishedTurn, status: .awaitingReply, mode: .off)
+        #expect(toggle?.summary == nil)
+        #expect(model.digests.isEmpty)
+        #expect(toggle.map { ChatTurnToggleRow.controlValue(of: $0) } == "collapsed: Worked for 0s")
+    }
+
+    @Test func oneLineLandsOnlyOnceTheTurnFinishes() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.success("Fixed the flaky login test")]
+        let store = makeStore(model)
+        let live = await annotate(store, liveTurn, status: .working, mode: .oneLine)
+        #expect(live?.summary == nil)
+        #expect(model.digests.isEmpty)
+
+        let finished = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(finished?.summary == .oneLine("Fixed the flaky login test"))
+        #expect(model.digests.count == 1)
+        #expect(finished.map { ChatTurnToggleRow.controlValue(of: $0) }
+            == "collapsed: Worked for 0s, summary: Fixed the flaky login test")
+    }
+
+    @Test func aTurnOffScreenIsNotAskedAbout() async {
+        let model = StubTurnSummaryModel()
+        let store = makeStore(model)
+        store.setVisiblePieceIDs([])
+        let toggle = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(toggle?.summary == nil)
+        #expect(model.digests.isEmpty)
+
+        store.setVisiblePieceIDs([ChatTurnCollapse.toggleID("u1")])
+        await store.idle()
+        #expect(model.digests.count == 1)
+    }
+
+    @Test func bulletsFollowALiveTurnAtMostEveryInterval() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.success("- Read a.swift")]
+        let clock = Clock(start)
+        var delays: [TimeInterval] = []
+        let store = makeStore(model, clock: clock, scheduled: { delays.append($0) })
+
+        let first = await annotate(store, liveTurn, status: .working, mode: .bullets)
+        #expect(first?.summary == .bullets(["Read a.swift"]))
+        #expect(model.digests.count == 1)
+
+        clock.now = start.addingTimeInterval(5)
+        var grown = liveTurn
+        grown.append(message("a3", .assistant, [call("t2", detail: "b.swift")]))
+        await annotate(store, grown, status: .working, mode: .bullets)
+        #expect(model.digests.count == 1)
+        #expect(delays == [15])
+
+        clock.now = start.addingTimeInterval(21)
+        model.replies = [.success("- Read a.swift\n- Read b.swift")]
+        let later = await annotate(store, grown, status: .working, mode: .bullets)
+        #expect(model.digests.count == 2)
+        #expect(later?.summary == .bullets(["Read a.swift", "Read b.swift"]))
+    }
+
+    @Test func finishingAsksAtOnceInsideTheInterval() async {
+        let model = StubTurnSummaryModel()
+        let clock = Clock(start)
+        let store = makeStore(model, clock: clock)
+        await annotate(store, liveTurn, status: .working, mode: .bullets)
+        clock.now = start.addingTimeInterval(3)
+        await annotate(store, finishedTurn, status: .awaitingReply, mode: .bullets)
+        #expect(model.digests.count == 2)
+    }
+
+    @Test func workThatLeavesTheDigestAloneIsNotSummarizedAgain() async {
+        let model = StubTurnSummaryModel()
+        let clock = Clock(start)
+        let store = makeStore(model, clock: clock)
+        await annotate(store, liveTurn, status: .working, mode: .bullets)
+        clock.now = start.addingTimeInterval(30)
+        var thought = liveTurn
+        thought.append(message("a3", .assistant, [.thinking("more")]))
+        let toggle = await annotate(store, thought, status: .working, mode: .bullets)
+        #expect(store.requestCount == 2)
+        #expect(model.digests.count == 1)
+        #expect(toggle?.summary == .bullets(["Did the work"]))
+    }
+
+    @Test func aRemountReusesTheSummary() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.success("Fixed it")]
+        let store = makeStore(model)
+        await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(model.digests.count == 1)
+
+        store.setVisiblePieceIDs([])
+        store.setVisiblePieceIDs([ChatTurnCollapse.toggleID("u1")])
+        let remounted = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(remounted?.summary == .oneLine("Fixed it"))
+        #expect(!model.ranOnMainThread)
+        #expect(model.digests.count == 1)
+        #expect(store.requestCount == 1)
+    }
+
+    @Test func anUnavailableModelShowsTodaysLabel() async {
+        let model = StubTurnSummaryModel()
+        model.availability = .appleIntelligenceNotEnabled
+        let store = makeStore(model)
+        let toggle = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(toggle?.summary == nil)
+        #expect(model.digests.isEmpty)
+    }
+
+    @Test func aFailureShowsTodaysLabelAndIsNotRetried() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.failure(StubFailure())]
+        let store = makeStore(model)
+        let toggle = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(toggle?.summary == nil)
+        await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(model.digests.count == 1)
+    }
+
+    // MARK: - Pieces
+
+    @Test func bulletsSitUnderACollapsedToggleOnly() {
+        var toggle = ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: false)
+        toggle.summary = .bullets(["Read a.swift"])
+        let dimensions = Dimensions(bodySize: 13)
+        let piece = ChatTurnSummaryPiece.piece(after: toggle, dimensions: dimensions)
+        #expect(piece?.id == "u1/summary")
+        #expect(piece?.content == .turnSummary(["Read a.swift"]))
+        toggle.isExpanded = true
+        #expect(ChatTurnSummaryPiece.piece(after: toggle, dimensions: dimensions) == nil)
+        toggle.isExpanded = false
+        toggle.summary = .oneLine("Fixed it")
+        #expect(ChatTurnSummaryPiece.piece(after: toggle, dimensions: dimensions) == nil)
+    }
+
+    @Test func theSplitterPlacesBulletsAfterTheToggle() {
+        let messages = finishedTurn
+        var built = plan(messages, status: .awaitingReply)
+        built.newest.toggles["a1"]?.summary = .bullets(["Read a.swift"])
+        let ids = ChatPieceSplitter.pieces(
+            for: messages, status: .awaitingReply, hiddenToolUseIDs: [], turns: built, dimensions: Dimensions(bodySize: 13)
+        ).map(\.id)
+        let toggleIndex = ids.firstIndex(of: "u1/turn")
+        #expect(toggleIndex != nil)
+        #expect(toggleIndex.map { ids[$0 + 1] } == "u1/summary")
+    }
+
+    // MARK: - Throttle
+
+    @Test func theThrottleRules() {
+        let live = ChatTurnSummaryStamp(work: liveTurn[1...], isFinished: false)
+        var grown = live
+        grown.blockCount += 1
+        var finished = grown
+        finished.isFinished = true
+        #expect(ChatTurnSummaryThrottle.decide(stamp: live, last: nil, now: start) == .now)
+        #expect(ChatTurnSummaryThrottle.decide(stamp: live, last: (live, start), now: start.addingTimeInterval(60)) == .skip)
+        #expect(ChatTurnSummaryThrottle.decide(stamp: grown, last: (live, start), now: start.addingTimeInterval(5))
+            == .at(start.addingTimeInterval(20)))
+        #expect(ChatTurnSummaryThrottle.decide(stamp: grown, last: (live, start), now: start.addingTimeInterval(20)) == .now)
+        #expect(ChatTurnSummaryThrottle.decide(stamp: finished, last: (live, start), now: start.addingTimeInterval(1)) == .now)
+    }
+
+    #if DEBUG
+    @Test func theFakeAnswersFromTheDigestsSteps() {
+        let digest = "Request: Fix it\nStep: Read: a.swift\nStep: Run tests\nFinal reply: Done"
+        #expect(FakeTurnSummaryModel.reply(to: digest, mode: .oneLine) == "Ran Read: a.swift and 1 more steps")
+        #expect(FakeTurnSummaryModel.reply(to: digest, mode: .bullets) == "- Took 2 steps\n- Ran Read: a.swift\n- Ran Run tests")
+        #expect(FakeTurnSummaryModel.fromEnvironment(["PLUME_FAKE_TURN_SUMMARY": "unavailable"])?.availability
+            == .appleIntelligenceNotEnabled)
+        #expect(FakeTurnSummaryModel.fromEnvironment([:]) == nil)
+    }
+    #endif
+}

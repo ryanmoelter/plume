@@ -35,7 +35,8 @@ struct ChatTurnToggleRow: View, ThemedView {
                     clockStart: showsProgress && activity != .waitingForYou
                         ? toggle.startedAt ?? workStartedAt
                         : nil,
-                    verbSeed: workStartedAt ?? toggle.startedAt
+                    verbSeed: workStartedAt ?? toggle.startedAt,
+                    trailing: summaryTrailer(for: activity)
                 )
                 Image(systemName: "chevron.right")
                     .imageScale(.small)
@@ -67,14 +68,30 @@ struct ChatTurnToggleRow: View, ThemedView {
     /// `collapsed: Worked for 1m 34s`, or `collapsed, live: Bash: npm test`
     /// while the turn works, naming the activity on screen. While the label
     /// is still catching up, ` | latest: <activity>` names the newest one.
+    /// A summary the row shows adds `, summary: <text>`.
     static func controlValue(of toggle: ChatTurnCollapse.Toggle, at now: Date = Date()) -> String {
         let state = toggle.isExpanded ? "expanded" : "collapsed"
+        let summary = summaryControlSuffix(of: toggle)
         guard let latest = toggle.activity else {
-            return "\(state): \(ChatTurnCollapse.label(duration: toggle.duration))"
+            return "\(state): \(ChatTurnCollapse.label(duration: toggle.duration))\(summary)"
         }
         let shown = displayedActivity(of: toggle, at: now) ?? latest
         let value = "\(state), live: \(shown.controlDescription)"
-        return shown == latest ? value : "\(value) | latest: \(latest.controlDescription)"
+        return (shown == latest ? value : "\(value) | latest: \(latest.controlDescription)") + summary
+    }
+
+    private static func summaryControlSuffix(of toggle: ChatTurnCollapse.Toggle) -> String {
+        switch toggle.summary {
+        case .oneLine(let text): ", summary: \(text)"
+        case .bullets(let bullets) where !toggle.isExpanded: ", summary: \(bullets.joined(separator: "; "))"
+        case .bullets, nil: ""
+        }
+    }
+
+    /// The duration after a one-line summary, which takes "Worked"'s place.
+    private func summaryTrailer(for activity: ChatTurnCollapse.Activity?) -> String? {
+        guard activity == nil, toggle.summary?.oneLine != nil, let duration = toggle.duration else { return nil }
+        return "· \(ChatTurnCollapse.formatted(duration))"
     }
 
     private static func glyph(for activity: ChatTurnCollapse.Activity?) -> ChatActivityCaption.Glyph {
@@ -86,7 +103,9 @@ struct ChatTurnToggleRow: View, ThemedView {
     }
 
     private func caption(for activity: ChatTurnCollapse.Activity?) -> ChatActivityCaption.Caption {
-        guard let activity else { return .fixed(ChatTurnCollapse.label(duration: toggle.duration)) }
+        guard let activity else {
+            return .fixed(toggle.summary?.oneLine ?? ChatTurnCollapse.label(duration: toggle.duration))
+        }
         if let label = activity.toolLabel { return .fixed(label) }
         switch activity {
         case .waitingOnSubagents: return .fixed(ChatWorkingIndicator.waitingCaption)

@@ -173,6 +173,8 @@ struct ChatPieceView: View, ThemedView {
             AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
         case let .turnToggle(toggle):
             ChatTurnToggleRow(toggle: toggle, key: piece.turnKey ?? piece.id, onToggle: turnToggle)
+        case let .turnSummary(bullets):
+            ChatTurnSummaryRow(bullets: bullets, key: piece.turnKey ?? piece.id)
         case let .notice(notice):
             ChatNoticeRow(notice: notice)
         case let .image(image):

@@ -299,6 +299,9 @@ enum AccessibilityID {
     static let vmLabsOff = "vm-labs-off"
     static let labsVMsToggle = "labs-vms-toggle"
     static let labsReviewToggle = "labs-review-toggle"
+    /// Labs' turn summary picker. `value` is the mode's raw value (`off`,
+    /// `oneLine`, `bullets`); setting it picks one.
+    static let labsTurnSummaryPicker = "labs-turn-summary-picker"
     static let shutDownEmulatorMenuItem = "shut-down-emulator-menu-item"
     static let deviceSurface = "device-surface"
     static let deviceBackButton = "device-back-button"
@@ -609,6 +612,9 @@ enum AccessibilityID {
     /// id of the user message that opened it). `value` reads
     /// `collapsed: Worked for 1m 34s` or `expanded: …`; invoking toggles it.
     static let chatTurnToggle = "chat-turn-toggle"
+    /// A collapsed turn's bulleted summary (Labs), labelled with its turn
+    /// key. `value` is the bullets, one per line.
+    static let chatTurnSummary = "chat-turn-summary"
     /// The other agent's row beside a message between agents, labelled
     /// with its title. `value` is its status once it is found, or the
     /// relation ("To subagent") when it can't be; invoking it opens the

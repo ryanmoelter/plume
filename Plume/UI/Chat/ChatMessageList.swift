@@ -215,7 +215,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             onOpenPlan: onOpenPlan,
             onToggleAgentMessage: toggleAgentMessage,
             onToggleTurn: toggleTurn,
-            onVisiblePieceIDs: { visiblePieceIDs = $0 },
+            onVisiblePieceIDs: visiblePiecesChanged,
             onDetachedChange: { jumpButton.isDetached = $0 }
         )
         .onChange(of: messages, initial: true) { rebuildPieces() }
@@ -224,6 +224,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         .onChange(of: rebuildRequest) { rebuildPieces() }
         .onChange(of: turnExpansion.overrides) { rebuildPieces() }
         .onChange(of: settings.collapsesFinishedTurns) { rebuildPieces() }
+        .onChange(of: turnSummaryInputs) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
         .onChange(of: dimensions.contentWidth) { rebuildPieces() }
         .onChange(of: referenceRevision) { rebuildPieces() }
@@ -289,6 +290,25 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         tabID.map(ChatTurnExpansion.forTab) ?? untabbedTurns
     }
 
+    private func visiblePiecesChanged(_ ids: Set<String>) {
+        visiblePieceIDs = ids
+        turnSummaries?.setVisiblePieceIDs(ids)
+    }
+
+    private var turnSummaryInputs: TurnSummaryInputs {
+        TurnSummaryInputs(mode: settings.labsTurnSummaryMode, revision: turnSummaries?.revision ?? 0)
+    }
+
+    private struct TurnSummaryInputs: Equatable {
+        var mode: TurnSummaryMode
+        var revision: Int
+    }
+
+    /// Labs' turn summary, which a list without a tab goes without.
+    private var turnSummaries: ChatTurnSummaries? {
+        tabID.map(ChatTurnSummaries.forTab)
+    }
+
     private var turnPolicy: ChatTurnCollapse.Policy {
         ChatTurnCollapse.Policy(
             collapsesFinishedTurns: settings.collapsesFinishedTurns,
@@ -334,9 +354,11 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         var turns = ChatTurnCollapse.Plan.empty
         let replyIsFinal = !status.isActive && !status.wantsAttention
         let pacing = tabID.map(ChatActivityPacing.forTab)
+        let turnSummaries = turnSummaries
         let split = { (status: TaskStatus) in
             turns = cache.turnPlans.plan(for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal)
             pacing?.pace(&turns)
+            turnSummaries?.annotate(&turns, messages: merged, mode: settings.labsTurnSummaryMode)
             return cache.pieces(
                 for: merged,
                 status: status,

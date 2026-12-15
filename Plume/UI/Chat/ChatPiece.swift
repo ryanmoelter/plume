@@ -87,6 +87,8 @@ struct ChatPiece: Identifiable, Equatable {
         /// The row opening a turn whose work it folds: what the live turn is
         /// doing, then "Worked for 1m 34s".
         case turnToggle(ChatTurnCollapse.Toggle)
+        /// Labs' bullets under a collapsed turn's toggle row.
+        case turnSummary([String])
         case notice(ChatNotice)
         case image(ChatImage)
         case working
@@ -143,6 +145,7 @@ struct ChatPiece: Identifiable, Equatable {
         case .agentPeer: "agentPeer"
         case .agentMessageToggle: "agentMessageToggle"
         case .turnToggle: "turnToggle"
+        case .turnSummary: "turnSummary"
         case .notice: "notice"
         case .image: "image"
         case .working: "working"

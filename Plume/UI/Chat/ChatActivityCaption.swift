@@ -29,6 +29,9 @@ struct ChatActivityCaption: View, ThemedView {
     var clockStart: Date?
     /// Picks the verb, so every caption of one turn names the same one.
     var verbSeed: Date?
+    /// Dimmed text after the caption that never truncates, such as a
+    /// summarized turn's duration.
+    var trailing: String?
 
     var body: some View {
         HStack(spacing: 6) {
@@ -50,12 +53,19 @@ struct ChatActivityCaption: View, ThemedView {
                     FadeWipeText(text(at: context.date), key: wipeKey) { text in
                         Text(text).lineLimit(1)
                     }
+                    if let trailing {
+                        Text(trailing)
+                            .fixedSize()
+                            .emphasis(.subtle)
+                            .transition(.opacity)
+                    }
                     if let clockStart {
                         Text(ElapsedTime.formatted(context.date.timeIntervalSince(clockStart)))
                             .fixedSize()
                     }
                 }
                 .emphasis(.secondary)
+                .animation(.easeOut(duration: 0.3), value: trailing)
             }
         }
         .font(typography.caption.font)

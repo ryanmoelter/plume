@@ -4,6 +4,8 @@ import SwiftUI
 struct LabsSettingsPane: View {
     @State private var settings = AppSettings.shared
 
+    private let turnSummaryAvailability = ChatTurnSummaries.defaultModel.availability
+
     private static let vmSetupGuide = URL(string: "https://github.com/ryanmoelter/plume/blob/main/docs/vm-testing.md")!
 
     var body: some View {
@@ -37,6 +39,27 @@ struct LabsSettingsPane: View {
                     value: String(settings.labsReviewEnabled),
                     setValue: { settings.labsReviewEnabled = ($0 == "true" || $0 == "1") }
                 )
+            }
+            Section {
+                Picker(selection: $settings.labsTurnSummaryMode) {
+                    ForEach(TurnSummaryMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                } label: {
+                    Text("Turn summaries")
+                    Text("Apple Intelligence describes each collapsed turn's work on this Mac: one line in place of \"Worked\", or a few bullets under it.")
+                }
+                .plumeID(
+                    AccessibilityID.labsTurnSummaryPicker,
+                    value: settings.labsTurnSummaryMode.rawValue,
+                    setValue: { raw in TurnSummaryMode(rawValue: raw).map { settings.labsTurnSummaryMode = $0 } }
+                )
+                if let explanation = turnSummaryAvailability.explanation {
+                    Text(explanation)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .plumeID("labs-turn-summary-availability", value: explanation)
+                }
             }
         }
         .formStyle(.grouped)
