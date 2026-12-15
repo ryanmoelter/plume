@@ -268,6 +268,23 @@ struct ChatFindModelTests {
         #expect(searches == 0)
     }
 
+    @Test func aRebuildWhileClosedKeepsTheCorpusWhenContentIsUnchanged() async {
+        let model = model(transcript)
+        model.open(query: "needle")
+        await model.settle()
+        model.close()
+        model.transcriptChanged(inputs(transcript))
+        #expect(!model.holdsStaleCorpus)
+        model.transcriptChanged(inputs(transcript + [message("a2", .assistant, "x")]))
+        #expect(model.holdsStaleCorpus)
+    }
+
+    @Test func detachingDropsInputsUnlessACorpusIsHeld() {
+        let model = model(transcript)
+        model.detach()
+        #expect(!model.holdsInputs)
+    }
+
     @Test func onlyTheMostRecentlySearchedTabsKeepACorpus() async {
         let tabs = (0...ChatFindModel.retainedCorpusCount).map { _ in UUID() }
         defer { tabs.forEach { ChatFindModel.forget(tabID: $0) } }
@@ -280,6 +297,8 @@ struct ChatFindModelTests {
         }
         #expect(!ChatFindModel.forTab(tabs[0]).holdsCorpus)
         #expect(tabs.dropFirst().allSatisfy { ChatFindModel.forTab($0).holdsCorpus })
+        #expect(!ChatFindModel.forTab(tabs[0]).holdsInputs)
+        #expect(tabs.dropFirst().allSatisfy { ChatFindModel.forTab($0).holdsInputs })
     }
 
     @Test func fieldFocusIsOwedOncePerRequest() {

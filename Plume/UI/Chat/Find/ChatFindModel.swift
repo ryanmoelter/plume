@@ -157,6 +157,7 @@ final class ChatFindModel {
             }
             corpusTabs.remove(at: index)
             byTab[oldest]?.dropCorpus()
+            if byTab[oldest]?.commands == nil { byTab[oldest]?.inputs = nil }
         }
     }
 
@@ -245,18 +246,21 @@ final class ChatFindModel {
         commands.setFindHighlights(ChatFindHighlights(matches: matches, current: current))
     }
 
+    /// The list went away. Its transcript is pushed again on the next mount,
+    /// so only a tab holding a corpus keeps its inputs, to tell whether that
+    /// corpus is still current.
+    func detach() {
+        if corpus == nil { inputs = nil }
+    }
+
     /// Called on every rebuild of the list's pieces. Cheap while the bar is
     /// closed: the inputs are only kept for the next open.
     func transcriptChanged(_ inputs: ChatFindCorpusInputs) {
-        let previous = self.inputs
+        let isUnchanged = self.inputs?.hasSameContent(as: inputs) == true
         self.inputs = inputs
-        guard isSearching else {
-            corpusIsStale = true
-            return
-        }
-        if let previous, previous.hasSameContent(as: inputs) { return }
+        if isUnchanged { return }
         corpusIsStale = true
-        guard pendingRefresh == nil else { return }
+        guard isSearching, pendingRefresh == nil else { return }
         pendingRefresh = Task { [weak self] in
             try? await Task.sleep(for: Self.refreshDelay)
             guard !Task.isCancelled, let self else { return }
@@ -412,6 +416,8 @@ extension ChatFindModel {
     }
 
     var holdsCorpus: Bool { corpus != nil }
+    var holdsInputs: Bool { inputs != nil }
+    var holdsStaleCorpus: Bool { corpus != nil && corpusIsStale }
 
     /// Returns once no search is in flight.
     func settle() async {
