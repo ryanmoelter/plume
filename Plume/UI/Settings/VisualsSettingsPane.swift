@@ -91,8 +91,8 @@ struct VisualsSettingsPane: View {
                 }
 
                 Toggle(isOn: $settings.collapsesFinishedTurns) {
-                    Text("Collapse finished turns")
-                    Text("Folds a turn's work behind a “Worked for” row once you send the next message")
+                    Text("Collapse each turn's work")
+                    Text("Folds a turn's tool calls and thinking behind one row, while it works and after it finishes")
                         .foregroundStyle(.secondary)
                 }
                 .plumeID(

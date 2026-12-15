@@ -298,8 +298,10 @@ final class ChatRevealModel: NSObject {
     ///
     /// A message in `settling` whose reveal had already finished jumps to its
     /// new length instead of revealing the difference: it grew because a
-    /// chip's title arrived, not because more of it was written.
-    func update(targets: [(messageID: String, length: Int)], settling: Set<String> = []) {
+    /// chip's title arrived, not because more of it was written. A message
+    /// in `jumping` jumps whether or not its reveal had finished: folding
+    /// its turn moved its text along the reveal.
+    func update(targets: [(messageID: String, length: Int)], settling: Set<String> = [], jumping: Set<String> = []) {
         let animates = isPrimed && !screensAreAsleep && AppSettings.shared.animateCharacterReveal
         // A stream that never named its message, taken over by the
         // transcript's copy under a real id.
@@ -321,7 +323,9 @@ final class ChatRevealModel: NSObject {
                 reveal = MessageReveal(position: animates ? 0 : target, target: target)
             }
             reveal.target = target
-            if !animates || reveal.position > target || (wasSettled && settling.contains(id)) { reveal.settle() }
+            if !animates || reveal.position > target || (wasSettled && settling.contains(id)) || jumping.contains(id) {
+                reveal.settle()
+            }
             next[id] = reveal
         }
         reveals = next

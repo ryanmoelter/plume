@@ -2,10 +2,10 @@ import Foundation
 import Testing
 @testable import Plume
 
-/// A finished turn folds its work behind one toggle row once a later user
-/// message follows it: the final reply, notices and questions stay, the
-/// live turn and the newest turn stay open, and the setting turns the
-/// default off.
+/// Every turn folds its work behind one toggle row, live or finished: the
+/// final reply, notices and questions stay, the live turn's row names what
+/// it is doing in place of the working indicator, finishing keeps the state,
+/// and the setting turns the default off.
 @MainActor
 struct ChatTurnCollapseTests {
     private typealias Toggle = ChatTurnCollapse.Toggle
@@ -23,13 +23,14 @@ struct ChatTurnCollapseTests {
         ChatMessage(id: id, role: role, blocks: blocks, timestamp: seconds.map { start.addingTimeInterval($0) }, isLive: isLive)
     }
 
-    private func toolCall(_ id: String, interactive: InteractiveToolPayload? = nil) -> ChatBlock {
+    private func toolCall(_ id: String, interactive: InteractiveToolPayload? = nil, result: String? = nil) -> ChatBlock {
         .toolCall(ToolCall(
             id: id,
             name: "Read",
             summary: ToolCallSummary(name: "Read", detail: "a file"),
             input: .json("{}"),
-            interactive: interactive
+            interactive: interactive,
+            result: result
         ))
     }
 
@@ -89,10 +90,10 @@ struct ChatTurnCollapseTests {
         let result = pieces(conversation)
         #expect(result.map(\.id) == [
             "u1/0/0", "u1/turn", "a3/1/0", "a3/1/1",
-            "u2/0/0", "u2/turn", "a4/0", "a4/1/0"
+            "u2/0/0", "u2/turn", "a4/1/0"
         ])
-        #expect(result[1].content == .turnToggle(isExpanded: false, duration: 94))
-        #expect(result[5].content == .turnToggle(isExpanded: true, duration: 5))
+        #expect(result[1].content == .turnToggle(Toggle(turnKey: "u1", isExpanded: false, duration: 94)))
+        #expect(result[5].content == .turnToggle(Toggle(turnKey: "u2", isExpanded: false, duration: 5)))
     }
 
     @Test func aCollapsedTurnBuildsNoPiecesForItsHiddenMessages() {
@@ -101,7 +102,7 @@ struct ChatTurnCollapseTests {
     }
 
     @Test func expandingRestoresEveryPieceAfterTheRow() {
-        let expanded = pieces(conversation, policy: .init(overrides: ["u1": true]))
+        let expanded = pieces(conversation, policy: .init(overrides: ["u1": true, "u2": true]))
         let plain = ChatPieceSplitter.pieces(for: conversation, status: .awaitingReply, hiddenToolUseIDs: [], dimensions: dimensions)
         #expect(expanded.filter { $0.id != "u1/turn" && $0.id != "u2/turn" }.map(\.id) == plain.map(\.id))
         let collapsed = pieces(conversation)
@@ -146,8 +147,7 @@ struct ChatTurnCollapseTests {
         #expect(result.map(\.id) == ["u1/0/0", "u1/turn", "u2/0", "u3/0/0"])
     }
 
-    /// The reader is watching the work the interruption cut short.
-    @Test func anInterruptionFinishesTheTurnWithoutFoldingIt() {
+    @Test func anInterruptedTurnStaysCollapsed() {
         let messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
             message("a1", .assistant, [.markdown("Starting"), toolCall("t1")], at: 1),
@@ -155,8 +155,8 @@ struct ChatTurnCollapseTests {
         ]
         for status in [TaskStatus.interrupted, .working] {
             let plan = ChatTurnCollapse.plan(for: messages, status: status, policy: .init())
-            #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: true, duration: 1))
-            #expect(plan.member("a1")?.hiddenBlocks.isEmpty == true)
+            #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: false, duration: 1))
+            #expect(plan.member("a1")?.hiddenBlocks.isEmpty == false)
         }
     }
 
@@ -185,18 +185,10 @@ struct ChatTurnCollapseTests {
 
     // MARK: - When it collapses
 
-    @Test func theNewestTurnStaysOpenUntilTheNextMessage() {
+    @Test func theNewestTurnCollapsesAsSoonAsItFinishes() {
         let result = pieces(Array(conversation.prefix(4)))
-        #expect(result.first { $0.id == "u1/turn" }?.content == .turnToggle(isExpanded: true, duration: 94))
-        #expect(result.contains { $0.messageID == "a1" })
-    }
-
-    @Test func theLiveTurnNeverCollapsesNorShowsARow() {
-        for status in [TaskStatus.working, .waitingOnSubagents, .permissionNeeded, .planApproval] {
-            let result = pieces(Array(conversation.prefix(4)), status: status, policy: .init(overrides: ["u1": false]))
-            #expect(!result.contains { $0.id == "u1/turn" })
-            #expect(result.contains { $0.messageID == "a1" })
-        }
+        #expect(result.first { $0.id == "u1/turn" }?.content == .turnToggle(Toggle(turnKey: "u1", isExpanded: false, duration: 94)))
+        #expect(!result.contains { $0.messageID == "a1" })
     }
 
     /// A message sent into the running turn ends the turn there, the same
@@ -221,13 +213,15 @@ struct ChatTurnCollapseTests {
             message("plume.optimistic.sent.x", .user, [.markdown("/review")], at: 119)
         ]
         let plan = ChatTurnCollapse.plan(for: stale, status: .working, policy: .init())
-        #expect(plan.toggle(before: "a4") == nil)
+        #expect(plan.toggle(before: "a4")?.activity == .tool(name: "Read", detail: "a file"))
         #expect(plan.member("plume.optimistic.sent.x")?.turnKey == "u2")
         #expect(ChatTurnCollapse.turnKey(containing: "plume.optimistic.sent.x", in: stale) == "u2")
 
         var fresh = stale
         fresh[fresh.count - 1] = message("plume.optimistic.sent.x", .user, [.markdown("Next")], at: 130)
-        #expect(ChatTurnCollapse.plan(for: fresh, status: .working, policy: .init()).toggle(before: "a4")?.isExpanded == false)
+        let finished = ChatTurnCollapse.plan(for: fresh, status: .working, policy: .init()).toggle(before: "a4")
+        #expect(finished?.isExpanded == false)
+        #expect(finished?.activity == nil)
     }
 
     /// Codex items carry no timestamps, and later ones land below an
@@ -299,23 +293,27 @@ struct ChatTurnCollapseTests {
         #expect(plan.member("a5")?.turnKey == row.id)
     }
 
-    @Test func aTurnParkedOnAQuestionStaysOpen() {
+    @Test func aTurnParkedOnAQuestionWaitsForYou() {
         let plan = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .questionAsked, policy: .init())
-        #expect(plan.toggles.isEmpty)
+        #expect(plan.toggles["a1"]?.activity == .waitingForYou)
+        #expect(plan.toggles["a1"]?.isExpanded == false)
+        #expect(plan.finishedMessageIDs.isEmpty)
     }
 
-    @Test func aLiveMessageKeepsItsTurnOpen() {
+    /// Its streamed text still reveals rather than settling.
+    @Test func aLiveMessageKeepsItsTurnLive() {
         var messages = conversation
         messages[5].isLive = true
-        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init(overrides: ["u2": false]))
-        #expect(plan.toggles["a4"] == nil)
-        #expect(plan.members["a4"]?.hiddenBlocks.isEmpty == true)
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.toggles["a4"]?.activity == .tool(name: "Read", detail: "a file"))
+        #expect(plan.toggles["a4"]?.duration == nil)
+        #expect(!plan.finishedMessageIDs.contains("a4"))
     }
 
     @Test func anOptimisticRowCollapsesTheTurnBeforeIt() {
         let sent = conversation.prefix(4) + [message("plume.optimistic.sent.x", .user, [.markdown("Next")], at: 120)]
         let result = pieces(Array(sent), status: .working)
-        #expect(result.first { $0.id == "u1/turn" }?.content == .turnToggle(isExpanded: false, duration: 94))
+        #expect(result.first { $0.id == "u1/turn" }?.content == .turnToggle(Toggle(turnKey: "u1", isExpanded: false, duration: 94)))
     }
 
     // MARK: - Lines the user did not send
@@ -332,7 +330,7 @@ struct ChatTurnCollapseTests {
             message("a2", .assistant, [toolCall("t2"), .markdown("Done")], at: 5)
         ]
         let running = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
-        #expect(running.toggles.isEmpty)
+        #expect(running.toggles["a1"]?.activity == .tool(name: "Read", detail: "a file"))
         #expect(running.members["skill"]?.turnKey == "u1")
         #expect(running.members["a2"]?.turnKey == "u1")
         #expect(ChatTurnCollapse.turnKey(containing: "skill", in: messages) == "u1")
@@ -342,12 +340,12 @@ struct ChatTurnCollapseTests {
         #expect(finished.toggles["a1"]?.duration == 5)
     }
 
-    /// A background task reporting back after the reply was read neither
-    /// collapses the turn nor stretches its duration.
-    @Test func aLateNotificationLeavesTheReadTurnOpen() {
+    /// A background task reporting back after the reply neither reopens the
+    /// turn nor stretches its duration.
+    @Test func aLateNotificationLeavesTheTurnAsItWas() {
         let messages = Array(conversation.prefix(4)) + [injected("note", .taskNotification, at: 600)]
         let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
-        #expect(plan.toggles["a1"] == Toggle(turnKey: "u1", isExpanded: true, duration: 94))
+        #expect(plan.toggles["a1"] == Toggle(turnKey: "u1", isExpanded: false, duration: 94))
         #expect(plan.members["note"]?.turnKey == "u1")
     }
 
@@ -356,7 +354,7 @@ struct ChatTurnCollapseTests {
             injected("note", .taskNotification, at: 600),
             message("a9", .assistant, [toolCall("t9")], at: 601)
         ]
-        #expect(ChatTurnCollapse.plan(for: messages, status: .working, policy: .init()).toggles.isEmpty)
+        #expect(ChatTurnCollapse.plan(for: messages, status: .working, policy: .init()).toggles["a1"]?.activity != nil)
     }
 
     @Test func aCollapsedTurnKeepsItsUserRoleLinesVisible() {
@@ -393,6 +391,179 @@ struct ChatTurnCollapseTests {
         #expect(!message("a", .assistant, [.markdown("Hi")]).isSentByUser)
     }
 
+    // MARK: - Live turns
+
+    /// Still working: a2's call has no result yet.
+    private var liveTurn: [ChatMessage] { Array(conversation.prefix(3)) }
+
+    @Test func aLiveTurnWithHiddenWorkStartsCollapsed() {
+        let plan = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init())
+        #expect(plan.toggle(before: "a1") == Toggle(
+            turnKey: "u1", isExpanded: false, duration: nil,
+            activity: .tool(name: "Read", detail: "a file"), startedAt: start
+        ))
+        let off = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init(collapsesFinishedTurns: false))
+        #expect(off.toggle(before: "a1")?.isExpanded == true)
+    }
+
+    @Test func aLiveTurnWithNothingHiddenGetsNoRow() {
+        let messages = [
+            message("u1", .user, [.markdown("Hi")], at: 0),
+            message("a1", .assistant, [.markdown("Hel")], at: 1, isLive: true)
+        ]
+        let result = pieces(messages, status: .working)
+        #expect(!result.contains { $0.id == "u1/turn" })
+        #expect(result.last?.id == ChatPieceSplitter.workingID)
+    }
+
+    /// The row keeps its id, so finishing wipes its label in place.
+    @Test func finishingKeepsTheTurnCollapsed() {
+        let live = pieces(Array(conversation.prefix(4)), status: .working)
+        let finished = pieces(Array(conversation.prefix(4)), status: .awaitingReply)
+        #expect(live.first { $0.id == "u1/turn" }?.content == .turnToggle(Toggle(
+            turnKey: "u1", isExpanded: false, activity: .tool(name: "Read", detail: "a file"), startedAt: start
+        )))
+        #expect(finished.first { $0.id == "u1/turn" }?.content == .turnToggle(Toggle(turnKey: "u1", isExpanded: false, duration: 94)))
+        #expect(live.filter { $0.messageID != ChatPieceSplitter.workingID }.map(\.id) == finished.map(\.id))
+    }
+
+    @Test func anOverrideMadeWhileLiveOutlastsTheTurn() {
+        let policy = ChatTurnCollapse.Policy(overrides: ["u1": true])
+        #expect(ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: policy).toggle(before: "a1")?.isExpanded == true)
+        let finished = conversation.prefix(4) + [message("u2", .user, [.markdown("Next")], at: 200)]
+        #expect(ChatTurnCollapse.plan(for: Array(finished), status: .awaitingReply, policy: policy).toggle(before: "a1")?.isExpanded == true)
+    }
+
+    @Test(arguments: [
+        (TaskStatus.waitingOnSubagents, false, ChatTurnCollapse.Activity.waitingOnSubagents),
+        (.permissionNeeded, false, .waitingForYou),
+        (.questionAsked, false, .waitingForYou),
+        (.planApproval, false, .waitingForYou),
+        (.working, false, .tool(name: "Read", detail: "a file")),
+        (.working, true, .working)
+    ])
+    func theActivityNamesTheMostPressingState(status: TaskStatus, callAnswered: Bool, expected: ChatTurnCollapse.Activity) {
+        let work = [
+            message("a1", .assistant, [toolCall("t1", result: "done")], at: 1),
+            message("a2", .assistant, [.markdown("Next"), toolCall("t2", result: callAnswered ? "done" : nil)], at: 2)
+        ]
+        #expect(ChatTurnCollapse.activity(of: work[...], status: status) == expected)
+    }
+
+    @Test func aCollapsedLiveRowStandsInForTheWorkingIndicator() {
+        for status in [TaskStatus.working, .waitingOnSubagents] {
+            let collapsed = pieces(liveTurn, status: status)
+            #expect(!collapsed.contains { $0.content.isActivityIndicator })
+            #expect(collapsed.map(\.id) == ["u1/0/0", "u1/turn"])
+
+            let expanded = pieces(liveTurn, status: status, policy: .init(overrides: ["u1": true]))
+            #expect(expanded.last?.id == ChatPieceSplitter.workingID)
+        }
+    }
+
+    /// The reply streaming under a collapsed row is still in flight, so it
+    /// gets no copy footer until the turn ends.
+    @Test func aSuppressedIndicatorLeavesTheReplyInFlight() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok"), .markdown("Almost")], at: 1)
+        ]
+        let live = pieces(messages, status: .working)
+        #expect(!live.contains { $0.content.isActivityIndicator })
+        #expect(live.first { $0.id == "a1/1/0" }?.messageCopySource == nil)
+        let finished = pieces(messages, status: .awaitingReply)
+        #expect(finished.first { $0.id == "a1/1/0" }?.messageCopySource == "Almost")
+    }
+
+    /// The first call hides the prose before it and brings the row, which
+    /// takes over from the working indicator.
+    @Test func theFirstToolCallSwapsTheIndicatorForTheRow() {
+        var messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.markdown("Let me look")], at: 1)
+        ]
+        let before = pieces(messages, status: .working)
+        #expect(before.map(\.id) == ["u1/0/0", "a1/0/0", ChatPieceSplitter.workingID])
+
+        messages[1].blocks.append(toolCall("t1"))
+        let after = pieces(messages, status: .working)
+        #expect(after.map(\.id) == ["u1/0/0", "u1/turn"])
+    }
+
+    @Test func rapidTogglesAlternateTheIndicatorAndKeepIDsUnique() {
+        var expanded = false
+        for _ in 0..<6 {
+            expanded.toggle()
+            let result = pieces(liveTurn, status: .working, policy: .init(overrides: ["u1": expanded]))
+            #expect(Set(result.map(\.id)).count == result.count)
+            #expect(result.contains { $0.content.isActivityIndicator } == expanded)
+            #expect(result.contains { $0.messageID == "a1" } == expanded)
+        }
+    }
+
+    @Test func togglingATurnNamesOnlyItsMessages() {
+        let plan = ChatTurnCollapse.plan(for: conversation, status: .awaitingReply, policy: .init(overrides: ["u2": true]))
+        #expect(plan.messageIDs(toggledSince: .init(), by: .init(overrides: ["u2": true])) == ["a4"])
+        #expect(plan.messageIDs(toggledSince: .init(), by: .init()).isEmpty)
+        #expect(plan.messageIDs(toggledSince: .init(collapsesFinishedTurns: false), by: .init()) == ["a1", "a2", "a3", "a4"])
+    }
+
+    /// Expanding mid-stream puts a1's prose back ahead of the reveal; a jump
+    /// shows it whole rather than revealing it again.
+    @Test func expandingALiveTurnMidStreamDoesNotReplayItsProse() throws {
+        guard AppSettings.shared.animateCharacterReveal else { return }
+        var messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.thinking("hm"), .markdown("Looking."), toolCall("t1", result: "ok")], at: 1),
+            message("a2", .assistant, [.markdown("Partial")], at: 2, isLive: true)
+        ]
+        let model = ChatRevealModel()
+        model.screensDidWake()
+        let collapsed = ChatTurnCollapse.Policy()
+        model.update(targets: ChatReveal.targets(of: messages, pieces: pieces(messages, status: .working, policy: collapsed)))
+        messages[2].blocks = [.markdown("Partial reply, still streaming")]
+        model.update(targets: ChatReveal.targets(of: messages, pieces: pieces(messages, status: .working, policy: collapsed)))
+        #expect(model.reveal(for: "a2")?.isSettled == false)
+
+        let expanded = ChatTurnCollapse.Policy(overrides: ["u1": true])
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: expanded)
+        model.update(
+            targets: ChatReveal.targets(of: messages, pieces: pieces(messages, status: .working, policy: expanded)),
+            jumping: plan.messageIDs(toggledSince: collapsed, by: expanded)
+        )
+
+        let a1 = try #require(model.reveal(for: "a1"))
+        #expect(a1.position == Double("Looking.".utf16.count))
+        #expect(model.reveal(for: "a2")?.isSettled == true)
+    }
+
+    /// The minimap weighs a live collapsed turn as it would the finished one.
+    @Test func theOutlineWeighsALiveCollapsedTurnLikeAFinishedOne() {
+        let messages = Array(conversation.prefix(4))
+        let live = ChatOutlineBuilder.outline(from: pieces(messages, status: .working))
+        let finished = ChatOutlineBuilder.outline(from: pieces(messages, status: .awaitingReply))
+        #expect(live.entries.map(\.weight) == finished.entries.map(\.weight))
+        #expect(live.entries.map(\.pieceIDs) == finished.entries.map(\.pieceIDs))
+    }
+
+    @Test func theControlValueSaysWhetherTheTurnIsLive() {
+        #expect(ChatTurnToggleRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: false, duration: 94)) == "collapsed: Worked for 1m 34s")
+        #expect(ChatTurnToggleRow.controlValue(of: Toggle(
+            turnKey: "u1", isExpanded: false, activity: .tool(name: "Bash", detail: "npm test")
+        )) == "collapsed, live: Bash: npm test")
+        #expect(ChatTurnToggleRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: true, activity: .working)) == "expanded, live: working")
+    }
+
+    @Test func theCaptionScheduleTicksOnlyForWhatChangesWithTime() {
+        let seed = start
+        let idle = ChatActivitySchedule()
+        #expect(idle.nextTick(after: seed) == nil)
+        let verbOnly = ChatActivitySchedule(verbSeed: seed)
+        #expect(verbOnly.nextTick(after: seed.addingTimeInterval(5)) == seed.addingTimeInterval(WorkingVerb.slotDuration))
+        let clock = ChatActivitySchedule(clockStart: seed, verbSeed: seed)
+        #expect(clock.nextTick(after: seed.addingTimeInterval(5)) == seed.addingTimeInterval(6))
+    }
+
     // MARK: - Live status
 
     /// A plan can hide the newest message whole only by hand; the working
@@ -413,7 +584,7 @@ struct ChatTurnCollapseTests {
     @Test func settingOffCollapsesNothing() {
         let result = pieces(conversation, policy: .init(collapsesFinishedTurns: false))
         #expect(result.contains { $0.messageID == "a1" })
-        #expect(result.first { $0.id == "u1/turn" }?.content == .turnToggle(isExpanded: true, duration: 94))
+        #expect(result.first { $0.id == "u1/turn" }?.content == .turnToggle(Toggle(turnKey: "u1", isExpanded: true, duration: 94)))
     }
 
     @Test func aDisabledPolicyAddsNoRows() {
@@ -509,7 +680,7 @@ struct ChatTurnCollapseTests {
         if let toggleExpanded {
             pieces.insert(ChatPiece(
                 id: ChatTurnCollapse.toggleID("u1"), messageID: "a1", role: .assistant,
-                content: .turnToggle(isExpanded: toggleExpanded, duration: nil), wash: .none
+                content: .turnToggle(Toggle(turnKey: "u1", isExpanded: toggleExpanded)), wash: .none
             ), at: 0)
         }
         controller.update(ChatListInputs(pieces: pieces, tabID: tabID))

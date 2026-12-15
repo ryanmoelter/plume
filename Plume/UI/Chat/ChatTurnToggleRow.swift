@@ -1,43 +1,84 @@
 import SwiftUI
 
-/// "Worked for 1m 34s", opening a finished turn. A click folds or unfolds the
-/// turn's work, which sits in the rows below it rather than inside this one.
+/// The row opening a turn. A click folds or unfolds the turn's work, which
+/// sits in the rows below it rather than inside this one.
+///
+/// While the turn works, the row says what it is doing. Collapsed, it also
+/// draws the ellipsis and the clock, standing in for the working indicator
+/// the list then leaves out. Expanded, that indicator is back at the tail,
+/// so the row drops both and two clocks never disagree.
 struct ChatTurnToggleRow: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.workStartedAt) private var workStartedAt
 
-    let isExpanded: Bool
-    let duration: TimeInterval?
+    let toggle: ChatTurnCollapse.Toggle
     let key: String
-    let toggle: (() -> Void)?
+    let onToggle: (() -> Void)?
 
     var body: some View {
         Button {
-            toggle?()
+            onToggle?()
         } label: {
             HStack(spacing: 4) {
-                Text(label)
+                ChatActivityCaption(
+                    glyph: glyph,
+                    caption: caption,
+                    wipeKey: key,
+                    clockStart: showsProgress && toggle.activity != .waitingForYou
+                        ? toggle.startedAt ?? workStartedAt
+                        : nil,
+                    verbSeed: workStartedAt ?? toggle.startedAt
+                )
                 Image(systemName: "chevron.right")
                     .imageScale(.small)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .animation(.easeOut(duration: 0.2), value: isExpanded)
+                    .font(typography.caption.font)
+                    .emphasis(.secondary)
+                    .rotationEffect(.degrees(toggle.isExpanded ? 90 : 0))
+                    .animation(.easeOut(duration: 0.2), value: toggle.isExpanded)
             }
-            .font(typography.caption.font)
-            .emphasis(.secondary)
-            .monospacedDigit()
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(isExpanded ? "Hide this turn's work" : "Show this turn's work")
+        .help(toggle.isExpanded ? "Hide this turn's work" : "Show this turn's work")
         .plumeID(
             AccessibilityID.chatTurnToggle,
             label: key,
-            value: "\(isExpanded ? "expanded" : "collapsed"): \(label)",
-            invoke: toggle
+            value: Self.controlValue(of: toggle),
+            invoke: onToggle
         )
-        .disabled(toggle == nil)
+        .disabled(onToggle == nil)
         .listItemPadding(vertical: false)
     }
 
-    private var label: String { ChatTurnCollapse.label(duration: duration) }
+    /// `collapsed: Worked for 1m 34s`, or `collapsed, live: Bash: npm test`
+    /// while the turn works.
+    static func controlValue(of toggle: ChatTurnCollapse.Toggle) -> String {
+        let state = toggle.isExpanded ? "expanded" : "collapsed"
+        guard let activity = toggle.activity else {
+            return "\(state): \(ChatTurnCollapse.label(duration: toggle.duration))"
+        }
+        return "\(state), live: \(activity.controlDescription)"
+    }
+
+    private var showsProgress: Bool { toggle.activity != nil && !toggle.isExpanded }
+
+    private var glyph: ChatActivityCaption.Glyph {
+        guard showsProgress else { return .none }
+        switch toggle.activity {
+        case .waitingOnSubagents: return .subagents
+        case .waitingForYou, nil: return .none
+        case .tool, .working: return .ellipsis
+        }
+    }
+
+    private var caption: ChatActivityCaption.Caption {
+        switch toggle.activity {
+        case nil: .fixed(ChatTurnCollapse.label(duration: toggle.duration))
+        case .waitingOnSubagents: .fixed(ChatWorkingIndicator.waitingCaption)
+        case .waitingForYou: .fixed("Waiting for you")
+        case .tool(let name, let detail): .fixed(detail.map { "\(name): \($0)" } ?? name)
+        case .working: .verb
+        }
+    }
 }

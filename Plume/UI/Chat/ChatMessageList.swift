@@ -60,6 +60,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @State private var untabbedCache = ChatPieceCache()
     /// The reference revision the pieces were last built at.
     @State private var builtReferenceRevision = 0
+    @State private var builtTurnPolicy: ChatTurnCollapse.Policy?
     /// This view instance, to `ReferenceChipStore`.
     @State private var chipMount = UUID()
     /// The agent messages the reader has opened past their preview. View
@@ -271,11 +272,11 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// place: the turn's work opens and closes below it.
     private func toggleTurn(_ key: String) {
         let id = ChatTurnCollapse.toggleID(key)
-        guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let isExpanded, _) = row.content
+        guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let toggle) = row.content
         else { return }
         commands.hold(pieceID: id, overridingFollow: true)
         // The overrides changing rebuilds the pieces.
-        turnExpansion.setExpanded(!isExpanded, turn: key)
+        turnExpansion.setExpanded(!toggle.isExpanded, turn: key)
     }
 
     private var turnExpansion: ChatTurnExpansion {
@@ -354,9 +355,15 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         // being written.
         settling.formUnion(turns.finishedMessageIDs)
         builtReferenceRevision = revision
+        let jumping = builtTurnPolicy.map { turns.messageIDs(toggledSince: $0, by: policy) } ?? []
+        builtTurnPolicy = policy
         // Before the pieces reach the list, so a new message's rows mount
         // with its reveal already in place.
-        revealModel?.update(targets: ChatReveal.targets(of: merged, pieces: rebuilt), settling: settling)
+        revealModel?.update(
+            targets: ChatReveal.targets(of: merged, pieces: rebuilt),
+            settling: settling,
+            jumping: jumping
+        )
         let turnEnded = status == .awaitingReply || status == .waitingOnSubagents
         heldTurnTargets = turnEnded ? revealModel?.unsettledTargets ?? [:] : [:]
         if !heldTurnTargets.isEmpty { rebuilt = split(status == .waitingOnSubagents ? status : .working) }

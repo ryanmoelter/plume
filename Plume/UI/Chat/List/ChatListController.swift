@@ -614,8 +614,8 @@ final class ChatListController: NSObject {
     func isCollapsed(turn key: String) -> Bool {
         let id = ChatTurnCollapse.toggleID(key)
         return inputs.pieces.contains { piece in
-            guard piece.id == id, case .turnToggle(isExpanded: false, _) = piece.content else { return false }
-            return true
+            guard piece.id == id, case .turnToggle(let toggle) = piece.content else { return false }
+            return !toggle.isExpanded
         }
     }
 

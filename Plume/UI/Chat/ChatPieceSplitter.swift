@@ -26,6 +26,8 @@ enum ChatPieceSplitter {
         // has emptied neither takes space nor spaces what follows it.
         var previousMessageKind: ChatBlockSpacing.Kind?
         var previousMessage: ChatMessage?
+        let activity = Self.activity(for: status)
+        let indicator = turns.suppressesWorkingIndicator ? nil : activity
 
         for message in messages {
             defer { previousMessage = message }
@@ -41,11 +43,12 @@ enum ChatPieceSplitter {
             let member = turns.member(message.id)
             // The working indicator attaches to the newest message, so that
             // message is built even with every block of its own hidden.
-            if member?.isHidden == true, !(isLast && Self.activity(for: status) != nil) { continue }
+            if member?.isHidden == true, !(isLast && indicator != nil) { continue }
             let key = MessageSplitKey(
                 message: message,
                 needsInput: isLast && status.wantsAttention,
-                activity: isLast ? Self.activity(for: status) : nil,
+                activity: isLast ? activity : nil,
+                drawsIndicator: isLast && indicator != nil,
                 hiddenToolUseIDs: messageHiddenToolUseIDs,
                 previousMessageKind: previousMessageKind,
                 expandedAgentMessages: memo == nil
@@ -77,7 +80,7 @@ enum ChatPieceSplitter {
             memo?.store(MessageSplit(pieces: finished, previousMessageKind: previousMessageKind), for: key)
         }
 
-        if !attachesToLastMessage, let activity = Self.activity(for: status) {
+        if !attachesToLastMessage, let indicator {
             // The indicator stands in for the assistant message the turn
             // will become, so it takes that message's gap rather than
             // belonging to the user's bubble above.
@@ -85,7 +88,7 @@ enum ChatPieceSplitter {
                 id: Self.workingID,
                 messageID: Self.workingID,
                 role: .assistant,
-                content: activity,
+                content: indicator,
                 wash: .none,
                 topInset: ChatBlockSpacing.rowTopInset(
                     previous: previousMessageKind,
@@ -103,9 +106,13 @@ enum ChatPieceSplitter {
     struct MessageSplitKey: Equatable {
         let message: ChatMessage
         let needsInput: Bool
-        /// The indicator closing the message, when it is the newest one and
-        /// the tab is active.
+        /// The turn's activity, when the message is the newest one and the
+        /// tab is active.
         let activity: ChatPiece.Content?
+        /// Whether the working indicator closes the message. Not while the
+        /// live turn's collapsed row stands in for it, though the message
+        /// is still in flight.
+        let drawsIndicator: Bool
         let hiddenToolUseIDs: Set<String>
         let previousMessageKind: ChatBlockSpacing.Kind?
         let expandedAgentMessages: Set<String>
@@ -144,6 +151,7 @@ enum ChatPieceSplitter {
         let message: ChatMessage
         let needsInput: Bool
         let activity: ChatPiece.Content?
+        let drawsIndicator: Bool
         let hiddenToolUseIDs: Set<String>
         let previousMessageKind: ChatBlockSpacing.Kind?
         let expandedAgentMessages: Set<String>
@@ -157,6 +165,7 @@ enum ChatPieceSplitter {
             message = key.message
             needsInput = key.needsInput
             activity = key.activity
+            drawsIndicator = key.drawsIndicator
             hiddenToolUseIDs = key.hiddenToolUseIDs
             previousMessageKind = key.previousMessageKind
             expandedAgentMessages = key.expandedAgentMessages
@@ -290,7 +299,7 @@ enum ChatPieceSplitter {
             previousBlockKind = ChatBlockSpacing.kind(of: block)
         }
 
-        if let activity = context.activity, message.role == .assistant {
+        if context.drawsIndicator, let activity = context.activity, message.role == .assistant {
             result.append(ChatPiece(
                 id: Self.workingID,
                 messageID: message.id,
@@ -685,7 +694,7 @@ enum ChatPieceSplitter {
     /// the list keeps one row and moves it rather than swapping two.
     static func agentMessageToggleID(_ key: String) -> String { "\(key)/toggle" }
 
-    /// The row opening a finished turn. It stands apart from the user's
+    /// The row opening a turn. It stands apart from the user's
     /// message above and spaces what follows it like a tool row, so the
     /// turn's calls pack under it when it opens.
     private static func turnTogglePiece(
@@ -698,7 +707,7 @@ enum ChatPieceSplitter {
             id: id,
             messageID: id,
             role: .assistant,
-            content: .turnToggle(isExpanded: toggle.isExpanded, duration: toggle.duration),
+            content: .turnToggle(toggle),
             wash: .none,
             topInset: ChatBlockSpacing.rowTopInset(previous: previous, current: .toolCall, dimensions: dimensions)
         )

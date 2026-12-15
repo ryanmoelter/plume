@@ -1,0 +1,102 @@
+import SwiftUI
+
+/// One line saying what a turn is doing: a glyph, text that wipes as it
+/// changes, and a clock after it. The turn's toggle row and the working
+/// indicator both draw it, so the two read alike.
+///
+/// The text stays one `FadeWipeText` whatever the caption shows, so a turn
+/// finishing wipes its activity to "Worked for …" rather than swapping rows.
+struct ChatActivityCaption: View, ThemedView {
+    enum Glyph: Equatable {
+        case none
+        case ellipsis
+        case subagents
+    }
+
+    enum Caption: Equatable {
+        /// The working verb, which rotates over the turn.
+        case verb
+        case fixed(String)
+    }
+
+    @Environment(\.theme) var theme
+
+    var glyph: Glyph
+    var caption: Caption
+    /// What the text belongs to; a new key changes it without a wipe.
+    var wipeKey: AnyHashable?
+    /// Where the clock counts from. Nil draws no clock.
+    var clockStart: Date?
+    /// Picks the verb, so every caption of one turn names the same one.
+    var verbSeed: Date?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch glyph {
+            case .none:
+                EmptyView()
+            case .ellipsis:
+                WorkingEllipsis(color: colors.activity)
+            case .subagents:
+                Image(systemName: StatusSymbol.subagents.filled)
+                    .foregroundStyle(colors.activity)
+            }
+            // Ticks only while something in it changes with time. The digits
+            // change without an animation on purpose: animating a `Text` on
+            // every tick kept an interpolation running most of the time and
+            // cost a measurable share of the main thread.
+            TimelineView(ChatActivitySchedule(clockStart: clockStart, verbSeed: caption == .verb ? verbSeed : nil)) { context in
+                HStack(spacing: 4) {
+                    FadeWipeText(text(at: context.date), key: wipeKey) { text in
+                        Text(text).lineLimit(1)
+                    }
+                    if let clockStart {
+                        Text(ElapsedTime.formatted(context.date.timeIntervalSince(clockStart)))
+                            .fixedSize()
+                    }
+                }
+                .emphasis(.secondary)
+            }
+        }
+        .font(typography.caption.font)
+        .monospacedDigit()
+    }
+
+    private func text(at now: Date) -> String {
+        switch caption {
+        case .fixed(let caption):
+            return caption
+        case .verb:
+            guard let verbSeed else { return "Working…" }
+            return "\(WorkingVerb.forTurn(startedAt: verbSeed, elapsed: now.timeIntervalSince(verbSeed)))…"
+        }
+    }
+}
+
+/// Ticks for whichever of the clock and the verb is showing, and never when
+/// neither is, so a finished turn's row draws once.
+struct ChatActivitySchedule: TimelineSchedule {
+    var clockStart: Date?
+    var verbSeed: Date?
+
+    func entries(from startDate: Date, mode: Mode) -> AnyIterator<Date> {
+        var next: Date? = startDate
+        return AnyIterator {
+            guard let entry = next else { return nil }
+            next = nextTick(after: entry)
+            return entry
+        }
+    }
+
+    func nextTick(after date: Date) -> Date? {
+        var ticks: [Date] = []
+        if let clockStart {
+            ticks.append(date.addingTimeInterval(ElapsedTime.tickInterval(for: date.timeIntervalSince(clockStart))))
+        }
+        if let verbSeed {
+            let slot = (max(date.timeIntervalSince(verbSeed), 0) / WorkingVerb.slotDuration).rounded(.down) + 1
+            ticks.append(verbSeed.addingTimeInterval(slot * WorkingVerb.slotDuration))
+        }
+        return ticks.min()
+    }
+}

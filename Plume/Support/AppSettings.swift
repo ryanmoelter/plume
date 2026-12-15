@@ -610,9 +610,9 @@ final class AppSettings {
         }
     }
 
-    /// Whether a finished turn folds its work behind a "Worked for" row
-    /// once the next turn starts. Off, every turn starts expanded, and its
-    /// row still folds it by hand.
+    /// Whether every turn, live or finished, starts with its work folded
+    /// behind its toggle row. Off, every turn starts expanded, and its row
+    /// still folds it by hand.
     var collapsesFinishedTurns: Bool {
         didSet {
             defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)

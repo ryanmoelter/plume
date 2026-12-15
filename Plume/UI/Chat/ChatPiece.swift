@@ -84,8 +84,9 @@ struct ChatPiece: Identifiable, Equatable {
         case agentPeer(AgentPeerLink)
         /// "Show more" or "Hide message", closing a collapsible agent message.
         case agentMessageToggle(isExpanded: Bool)
-        /// "Worked for 1m 34s", opening a finished turn whose work it folds.
-        case turnToggle(isExpanded: Bool, duration: TimeInterval?)
+        /// The row opening a turn whose work it folds: what the live turn is
+        /// doing, then "Worked for 1m 34s".
+        case turnToggle(ChatTurnCollapse.Toggle)
         case notice(ChatNotice)
         case image(ChatImage)
         case working

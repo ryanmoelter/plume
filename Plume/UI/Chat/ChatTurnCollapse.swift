@@ -1,6 +1,7 @@
 import Foundation
 
-/// Folds a finished turn's work behind one "Worked for 1m 34s" row.
+/// Folds a turn's work behind one row: what the turn is doing while it
+/// works, then "Worked for 1m 34s".
 ///
 /// A turn is everything between one message the user sent
 /// (`ChatMessage.isSentByUser`) and the next. Its work is everything the
@@ -20,13 +21,19 @@ enum ChatTurnCollapse {
     struct Policy: Equatable {
         /// Off where a list shows no turns, such as a page over the chat.
         var isEnabled = true
-        /// `AppSettings.collapsesFinishedTurns`.
+        /// `AppSettings.collapsesFinishedTurns`, which covers live turns too.
         var collapsesFinishedTurns = true
         /// Turns the reader expanded (true) or collapsed (false) by hand,
         /// keyed by turn.
         var overrides: [String: Bool] = [:]
 
         static let disabled = Policy(isEnabled: false)
+
+        func mayFoldDifferently(than other: Policy, turn key: String) -> Bool {
+            isEnabled != other.isEnabled
+                || collapsesFinishedTurns != other.collapsesFinishedTurns
+                || overrides[key] != other.overrides[key]
+        }
     }
 
     /// One build's turns, as the splitter consumes them.
@@ -44,10 +51,23 @@ enum ChatTurnCollapse {
             newest.members[messageID] ?? earlier.members[messageID]
         }
 
-        /// The toggle row a finished turn opens with, before `messageID`,
-        /// the turn's first message.
+        /// The toggle row a turn opens with, before `messageID`, the turn's
+        /// first message.
         func toggle(before messageID: String) -> Toggle? {
             newest.toggles[messageID] ?? earlier.toggles[messageID]
+        }
+
+        /// The live turn's collapsed row says what the turn is doing, so the
+        /// list draws no working indicator of its own.
+        var suppressesWorkingIndicator: Bool {
+            newest.toggles.values.contains { $0.activity != nil && !$0.isExpanded }
+        }
+
+        /// The messages of every turn `old` may have folded differently.
+        func messageIDs(toggledSince old: Policy, by new: Policy) -> Set<String> {
+            guard old != new else { return [] }
+            let all = earlier.members.merging(newest.members) { $1 }
+            return Set(all.lazy.filter { new.mayFoldDifferently(than: old, turn: $0.value.turnKey) }.map(\.key))
         }
 
         /// The messages of every finished turn. Their reveal is over, so a
@@ -61,8 +81,8 @@ enum ChatTurnCollapse {
     struct Turns: Equatable {
         /// Every message in a turn's work, by id.
         var members: [String: Member] = [:]
-        /// The toggle row each finished turn opens with, keyed by the id of
-        /// the turn's first message.
+        /// The toggle row each turn opens with, keyed by the id of the
+        /// turn's first message.
         var toggles: [String: Toggle] = [:]
         var finishedMessageIDs: Set<String> = []
     }
@@ -79,22 +99,46 @@ enum ChatTurnCollapse {
     struct Toggle: Equatable {
         var turnKey: String
         var isExpanded: Bool
+        /// Set once the turn has stopped working.
         var duration: TimeInterval?
+        /// What the live turn is doing. Nil once it has stopped.
+        var activity: Activity?
+        /// When the live turn's opening message was sent, which its clock
+        /// counts from. Not the tab's working clock: answering a permission
+        /// prompt restarts that mid-turn.
+        var startedAt: Date?
+    }
+
+    /// What a live turn is doing, as its row names it. The working verb and
+    /// the clock are the view's, since they change with time alone.
+    enum Activity: Equatable {
+        case waitingOnSubagents
+        /// Paused on a permission prompt, a question or a plan.
+        case waitingForYou
+        /// A tool call still waiting on its result.
+        case tool(name: String, detail: String?)
+        case working
+
+        /// The activity for the control server, which can't read the verb.
+        var controlDescription: String {
+            switch self {
+            case .waitingOnSubagents: "waiting on subagents"
+            case .waitingForYou: "waiting for you"
+            case .tool(let name, let detail): detail.map { "\(name): \($0)" } ?? name
+            case .working: "working"
+            }
+        }
     }
 
     /// The turns of `messages`.
     ///
-    /// A turn is finished once nothing will write to it again. Only a
-    /// finished turn gets a toggle row. While the task works or waits on the
-    /// user, the last turn is still being written unless a message the user
-    /// sent follows it, an optimistic row or an interruption included: the
-    /// work under way then belongs to that message.
-    ///
-    /// A finished turn starts collapsed once a later message the user wrote
-    /// follows it. So the newest turn stays open while the reader reads its
-    /// reply, and folds away as the next prompt is sent, while the send
-    /// scroll moves the reader off it. An interruption alone does not fold
-    /// it: the reader is still looking at what the interruption cut short.
+    /// Every turn with work to hide gets a toggle row, and starts collapsed
+    /// while the setting is on, live or finished, so finishing never moves
+    /// it. A turn is finished once nothing will write to it again. While the
+    /// task works or waits on the user, the last turn is still being written
+    /// unless a message the user sent follows it, an optimistic row or an
+    /// interruption included: the work under way then belongs to that
+    /// message. Only the newest turn names an activity.
     static func plan(
         for messages: [ChatMessage],
         status: TaskStatus,
@@ -103,14 +147,9 @@ enum ChatTurnCollapse {
         guard policy.isEnabled else { return .empty }
         let opensTurn = turnOpeners(in: messages)
         guard let newestOpener = messages.lastIndex(where: opensTurn) else { return .empty }
-        let lastPrompt = messages[...newestOpener].lastIndex { opensTurn($0) && isPrompt($0) }
         var plan = Plan()
         for run in workRuns(in: messages, opensTurn: opensTurn) where run.lowerBound <= newestOpener {
-            add(
-                run, of: messages,
-                isFollowedByPrompt: lastPrompt.map { $0 >= run.upperBound } ?? false,
-                status: status, policy: policy, to: &plan.earlier
-            )
+            add(run, of: messages, isNewest: false, status: status, policy: policy, to: &plan.earlier)
         }
         plan.newest = newestTurn(of: messages, openedAt: newestOpener, status: status, policy: policy)
         return plan
@@ -125,14 +164,14 @@ enum ChatTurnCollapse {
     ) -> Turns {
         var turns = Turns()
         guard opener + 1 < messages.count else { return turns }
-        add(opener + 1..<messages.count, of: messages, isFollowedByPrompt: false, status: status, policy: policy, to: &turns)
+        add(opener + 1..<messages.count, of: messages, isNewest: true, status: status, policy: policy, to: &turns)
         return turns
     }
 
     private static func add(
         _ run: Range<Int>,
         of messages: [ChatMessage],
-        isFollowedByPrompt: Bool,
+        isNewest: Bool,
         status: TaskStatus,
         policy: Policy,
         to turns: inout Turns
@@ -143,8 +182,7 @@ enum ChatTurnCollapse {
         let isFollowedByUser = run.upperBound < messages.count
         let isActive = status.isActive || status.wantsAttention
         let isFinished = !work.contains(where: \.isLive) && !(isActive && !isFollowedByUser)
-        let defaultExpanded = !(policy.collapsesFinishedTurns && isFollowedByPrompt)
-        let isExpanded = !isFinished || (policy.overrides[key] ?? defaultExpanded)
+        let isExpanded = policy.overrides[key] ?? !policy.collapsesFinishedTurns
         let hidden = hiddenBlocks(in: work)
         for message in work {
             var member = Member(turnKey: key)
@@ -156,13 +194,35 @@ enum ChatTurnCollapse {
             }
             turns.members[message.id] = member
         }
-        guard isFinished, !hidden.isEmpty else { return }
+        guard !hidden.isEmpty else { return }
+        // An earlier turn still streaming its reply has stopped working: the
+        // user's next message already follows it.
+        let activity = isFinished || !isNewest ? nil : activity(of: work, status: status)
         turns.toggles[messages[run.lowerBound].id] = Toggle(
             turnKey: key,
             isExpanded: isExpanded,
-            duration: duration(from: opener, through: work)
+            duration: activity == nil ? duration(from: opener, through: work) : nil,
+            activity: activity,
+            startedAt: activity == nil ? nil : opener.timestamp
         )
-        turns.finishedMessageIDs.formUnion(work.map(\.id))
+        if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
+    }
+
+    /// What the live turn's row names, most pressing first.
+    static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus) -> Activity {
+        if status == .waitingOnSubagents { return .waitingOnSubagents }
+        if status.wantsAttention { return .waitingForYou }
+        if let call = lastToolCall(in: work), call.result == nil, call.resultImages.isEmpty {
+            return .tool(name: call.summary.name, detail: call.summary.shortDetail)
+        }
+        return .working
+    }
+
+    private static func lastToolCall(in work: ArraySlice<ChatMessage>) -> ToolCall? {
+        for message in work.reversed() where message.role == .assistant {
+            for case .toolCall(let call) in message.blocks.reversed() { return call }
+        }
+        return nil
     }
 
     /// Whether a message opens a turn: one the user sent, except an
@@ -181,18 +241,6 @@ enum ChatTurnCollapse {
             guard !message.isAnchored, let repliedAt, let sentAt = message.timestamp,
                   OptimisticRow.isOptimistic(messageID: message.id) else { return true }
             return sentAt >= repliedAt
-        }
-    }
-
-    /// A message the user wrote or ran, as opposed to an interruption. Only
-    /// one of these folds the turns before it.
-    private static func isPrompt(_ message: ChatMessage) -> Bool {
-        message.role == .user && message.blocks.contains { block in
-            switch block {
-            case .markdown, .image: true
-            case .injected(let kind, _): kind.isSentByUser && kind != .interrupted
-            case .thinking, .toolCall, .notice: false
-            }
         }
     }
 
