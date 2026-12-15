@@ -20,6 +20,30 @@ struct ArtifactToolCallTests {
         #expect(call?.url(result: "Published \(published) (private).")?.absoluteString == published)
     }
 
+    @Test(arguments: [
+        "mcp__claude-artifacts__publish_files",
+        "mcp__claude-artifacts__publish_version",
+        "mcp__claude-artifacts__edit_version",
+    ])
+    func theArtifactsMCPServerPublishToolsLinkToThePageTheirResultNames(tool: String) {
+        let call = ArtifactToolCall(name: tool, input: ["title": .string("Plan")])
+        #expect(call?.title == "Plan")
+        #expect(call?.url(result: "{\"url\": \"https://claude.ai/artifact/LSSYPYNaxbKoVpaBuVXrpM\"}")?.absoluteString
+            == "https://claude.ai/artifact/LSSYPYNaxbKoVpaBuVXrpM")
+    }
+
+    @Test func theArtifactsMCPServersOtherToolsAreNotPublishes() {
+        #expect(ArtifactToolCall(name: "mcp__claude-artifacts__list_artifacts", input: [:]) == nil)
+        #expect(ArtifactToolCall(name: "mcp__claude-artifacts__guide", input: [:]) == nil)
+    }
+
+    @Test func aPublishVersionTakesItsTitleFromTheHTMLContent() {
+        let call = ArtifactToolCall(name: "mcp__claude-artifacts__publish_version", input: [
+            "content": .string("<html><head><title>Roadmap</title></head></html>"),
+        ])
+        #expect(call?.title == "Roadmap")
+    }
+
     @Test func aRepublishFallsBackToTheInputURLWhenTheResultNamesNone() {
         let call = ArtifactToolCall(name: "Artifact", input: ["url": .string(existing)])
         #expect(call?.url(result: "Publish refused: conflict")?.absoluteString == existing)
@@ -116,6 +140,22 @@ struct ConversationArtifactTests {
         let artifacts = ConversationArtifact.artifacts(in: messages)
         #expect(artifacts.map(\.url.absoluteString) == [first, second])
         #expect(artifacts.map(\.title) == ["Final", "Other"])
+    }
+
+    @Test func anMCPPublishAppearsInTheConversationsArtifacts() {
+        let url = "https://claude.ai/artifact/LSSYPYNaxbKoVpaBuVXrpM"
+        let name = "mcp__claude-artifacts__publish_files"
+        let publish = ToolCall(
+            id: "t1",
+            name: name,
+            summary: ToolCallSummary(name: name),
+            input: .json("{}"),
+            result: "Published \(url)",
+            artifact: ArtifactToolCall(name: name, input: ["title": .string("Plan")])
+        )
+        let artifacts = ConversationArtifact.artifacts(in: [message(publish)])
+        #expect(artifacts.map(\.url.absoluteString) == [url])
+        #expect(artifacts.map(\.title) == ["Plan"])
     }
 
     @Test func aCallWithoutALinkIsLeftOut() {
