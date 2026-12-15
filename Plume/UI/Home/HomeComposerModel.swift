@@ -31,6 +31,12 @@ final class HomeComposerModel {
     private(set) var isStarting = false
     var errorMessage: String?
     private(set) var focusRequests = 0
+    /// Bumps when a refresh applies a prefill or group request, so a mounted
+    /// picker reloads the worktrees even when the project is unchanged.
+    private(set) var listingReloads = 0
+    /// False from Home's entry until its first refresh has chosen a
+    /// destination, so the picker titles settle instead of animating.
+    private(set) var isDestinationResolved = false
 
     private struct PrefillRequest {
         let taskID: UUID
@@ -165,7 +171,8 @@ final class HomeComposerModel {
 
     /// The next refresh starts from this task's group and project, and
     /// selects the worktree containing `directory`. Drops the cached listing
-    /// so the mount's `loadWorktrees` applies the directory to a fresh one.
+    /// so the reload that follows the refresh applies the directory to a
+    /// fresh one.
     func prefill(fromTaskID taskID: UUID, directory: String?) {
         pendingPrefill = PrefillRequest(taskID: taskID, directory: directory)
         pendingGroup = nil
@@ -178,7 +185,10 @@ final class HomeComposerModel {
         pendingGroup = groupID
         groupRequests += 1
         pendingPrefill = nil
-        worktreeListing = nil
+    }
+
+    func beginEntry() {
+        isDestinationResolved = false
     }
 
     func discardPrefill() {
@@ -275,13 +285,17 @@ final class HomeComposerModel {
             destination = catalog.defaultDestination(recentTaskID: recentTaskID)
             hasDefaulted = true
         }
+        if prefill != nil || groupRequest != nil { listingReloads += 1 }
+        isDestinationResolved = true
     }
 
     /// A folder chosen from the open panel, for a project no task uses yet.
     func addFolder(_ path: String) async {
         addedFolders.append(path)
         guard let inputs = lastInputs else { return }
+        let expectedCount = refreshCount + 1
         await refresh(inputs, recentTaskID: nil)
+        guard refreshCount == expectedCount else { return }
         guard let project = resolvedProjects[path] ?? nil else { return }
         chooseProject(project.path)
     }

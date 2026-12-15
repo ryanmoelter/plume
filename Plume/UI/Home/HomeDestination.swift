@@ -182,8 +182,7 @@ nonisolated struct HomeDestinationCatalog: Equatable, Sendable {
         )
     }
 
-    /// The group with its plurality project, else the default project. A
-    /// group that has gone falls back like `validated` does.
+    /// The group with its plurality project, else the default project.
     func destination(inGroup groupID: UUID?, recentTaskID: UUID?) -> HomeDestination {
         let projectPath = pluralityProject(inGroup: groupID)?.path
             ?? defaultDestination(recentTaskID: recentTaskID).projectPath

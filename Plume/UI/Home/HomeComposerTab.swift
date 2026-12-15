@@ -56,8 +56,8 @@ final class HomeComposerTab {
         model.requestFocus()
     }
 
-    /// Opens Home on `group` and its usual project, keeping any draft text,
-    /// and focuses the composer.
+    /// Queues `groupID` and its usual project for Home's next refresh, which
+    /// keeps any draft text, and asks the composer for focus.
     func compose(inGroup groupID: UUID) {
         model.startInGroup(groupID)
         model.requestFocus()

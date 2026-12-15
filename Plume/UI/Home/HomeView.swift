@@ -32,6 +32,7 @@ struct HomeView: View {
                     keepsDraftDestination: HomeComposerTab.shared.hasDraft
                 )
             }
+            .onAppear { composer.beginEntry() }
             .onDisappear { composer.discardPrefill() }
             .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
             .environment(\.chatFontSize, CGFloat(settings.chatFontSize))

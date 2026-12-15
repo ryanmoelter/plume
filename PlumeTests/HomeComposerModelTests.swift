@@ -382,6 +382,19 @@ struct HomeComposerModelTests {
         #expect(model.destination.projectPath == "/docs/notes")
     }
 
+    @Test func composingInAGroupOfTheShownProjectKeepsTheWorktreeListing() async {
+        let f = fixture()
+        disk.worktrees = [GitWorktree(path: "/repos/plume", branch: "main", isMain: true)]
+        let model = model()
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id, picksDefaults: true)
+        await model.loadWorktrees()
+        #expect(model.workspaceBranch != nil)
+        model.startInGroup(f.groupA.id)
+        await model.refresh(f.inputs, recentTaskID: f.inGroupA.id)
+        #expect(model.destination.projectPath == "/repos/plume")
+        #expect(model.workspaceBranch != nil)
+    }
+
     @Test func composingInAGroupIsConsumedOnce() async {
         let f = fixture()
         let model = model()

@@ -13,7 +13,7 @@ struct HomeDestinationPath: View, ThemedView {
         HStack(spacing: 2) {
             groupSegment(menus)
             gap
-            HomeDestinationSegment(glyph: .symbol("folder"), title: model.projectTitle, help: projectHelp) {
+            HomeDestinationSegment(glyph: .symbol("folder"), title: model.projectTitle, wipeKey: wipeKey, help: projectHelp) {
                 menus.projectItems
             }
             .plumeID(
@@ -21,7 +21,7 @@ struct HomeDestinationPath: View, ThemedView {
                 setValue: model.chooseProject(named:)
             )
             if model.offersSubfolders {
-                HomeDestinationSegment(glyph: .pathSeparator, title: model.subfolderTitle, help: subfolderHelp) {
+                HomeDestinationSegment(glyph: .pathSeparator, title: model.subfolderTitle, wipeKey: wipeKey, help: subfolderHelp) {
                     menus.subfolderItems
                 }
                 .plumeID(
@@ -31,7 +31,7 @@ struct HomeDestinationPath: View, ThemedView {
             }
             if model.offersWorktrees {
                 gap
-                HomeDestinationSegment(glyph: .symbol("tree"), title: model.workspaceTitle, help: worktreeHelp) {
+                HomeDestinationSegment(glyph: .symbol("tree"), title: model.workspaceTitle, wipeKey: wipeKey, help: worktreeHelp) {
                     menus.workspaceItems
                 }
                 .plumeID(
@@ -43,7 +43,7 @@ struct HomeDestinationPath: View, ThemedView {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.triangle.branch")
                             .imageScale(.small)
-                        FadeWipeText(branch) { Text($0).lineLimit(1) }
+                        FadeWipeText(branch, key: wipeKey) { Text($0).lineLimit(1) }
                     }
                     .emphasis(.secondary)
                     .padding(.leading, 2)
@@ -55,7 +55,7 @@ struct HomeDestinationPath: View, ThemedView {
         }
         .font(typography.caption.font)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: model.destination.projectPath) {
+        .task(id: ListingKey(projectPath: model.destination.projectPath, reloads: model.listingReloads)) {
             await model.loadWorktrees()
         }
         .task(id: model.subfolderCheckout) {
@@ -70,6 +70,7 @@ struct HomeDestinationPath: View, ThemedView {
         return HomeDestinationSegment(
             glyph: .symbol(group?.iconName ?? "rectangle.3.group"),
             title: model.groupTitle,
+            wipeKey: wipeKey,
             tint: group?.tintRaw.flatMap(SidebarTint.init(rawValue:)).flatMap(colors.color(for:)),
             isSidebarIcon: group?.iconName != nil
         ) {
@@ -80,6 +81,10 @@ struct HomeDestinationPath: View, ThemedView {
             setValue: model.chooseGroup(named:)
         )
     }
+
+    /// A new key settles the titles without a wipe, so the first destination
+    /// replaces the placeholder quietly.
+    private var wipeKey: AnyHashable { model.isDestinationResolved }
 
     private var gap: some View {
         Spacer().frame(width: dimensions.panelContentInset)
@@ -107,11 +112,17 @@ struct HomeDestinationPath: View, ThemedView {
     }
 }
 
+private struct ListingKey: Hashable {
+    let projectPath: String?
+    let reloads: Int
+}
+
 /// Reads as text until hovered, so the path reads as one line while each
 /// segment still shows it opens its own menu.
 private struct HomeDestinationSegment<Items: View>: View, ThemedView {
     let glyph: MenuLabelGlyph
     let title: String
+    var wipeKey: AnyHashable?
     var help: String?
     /// Colors the glyph and title, as the sidebar colors a group's header.
     var tint: Color?
@@ -133,7 +144,7 @@ private struct HomeDestinationSegment<Items: View>: View, ThemedView {
                         isSidebarIcon ? SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons) : nil
                     )
                     .foregroundStyle(titleStyle)
-                FadeWipeText(title) { text in
+                FadeWipeText(title, key: wipeKey) { text in
                     Text(text)
                         .lineLimit(1)
                         .foregroundStyle(titleStyle)
