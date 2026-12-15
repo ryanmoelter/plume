@@ -51,7 +51,8 @@ final class DeviceLeaseCoordinator {
             environment: LiveSimulatorEnvironment(),
             limits: DeviceLimits(),
             warn: { EmulatorLog.error("simulator leases: \($0)") },
-            log: { EmulatorLog.info("simulator leases: \($0)") }
+            log: { EmulatorLog.info("simulator leases: \($0)") },
+            onFreshGuest: { SimulatorGuestCapsLock.shared.reset(udid: $0) }
         )
     }
 
@@ -380,7 +381,7 @@ final class DeviceLeaseCoordinator {
             environment: LiveDeviceEnvironment(environment: ProcessInfo.processInfo.environment),
             limits: limits,
             otherKinds: [
-                SimulatorBootTracker(store: store, environment: LiveSimulatorEnvironment()),
+                SimulatorBootTracker(store: store, environment: LiveSimulatorEnvironment(), onFreshGuest: { SimulatorGuestCapsLock.shared.reset(udid: $0) }),
                 VMBootTracker(app: SocketDeviceAppClient(), socket: app),
             ],
             warn: { EmulatorLog.error("emulator leases: \($0)") },
@@ -442,7 +443,7 @@ final class DeviceLeaseCoordinator {
                     let evictions = try BootCensus.admit(
                         .vm, reservationID: key, claimID: claimID, own: own,
                         trackers: [
-                            SimulatorBootTracker(store: store, environment: LiveSimulatorEnvironment()),
+                            SimulatorBootTracker(store: store, environment: LiveSimulatorEnvironment(), onFreshGuest: { SimulatorGuestCapsLock.shared.reset(udid: $0) }),
                             EmulatorBootTracker(store: store, environment: environment),
                         ],
                         store: store, budget: limits.budget, now: Date.init
@@ -499,16 +500,16 @@ final class DeviceLeaseCoordinator {
                             limits: limits,
                             otherKinds: trackers(simulators.store, app),
                             warn: simulators.warn,
-                            log: simulators.log
+                            log: simulators.log,
+                            onFreshGuest: simulators.onFreshGuest
                         )
-                        let claim = try pool.acquire(
+                        _ = try pool.acquire(
                             claimant: DeviceClaimant(owner: owner),
                             ttl: Self.simulatorBootLeaseTTL,
                             udid: udid,
                             filter: SimulatorFilter(),
                             onlyApp: app
                         )
-                        if claim.bootedFromShutdown { SimulatorGuestCapsLock.shared.reset(udid: udid) }
                         // The boot succeeded, so a failed write only logs; the lease then lapses with its TTL.
                         do { try simulators.endBootLease(udid, owner: owner, showing: attempt.isActive) }
                         catch { EmulatorLog.error("simulator leases: couldn't end \(udid)'s boot lease: \(error)") }
@@ -520,7 +521,8 @@ final class DeviceLeaseCoordinator {
         }
     }
 
-    /// Change Device mid-boot: the boot still finishes, but starts the simulator's grace.
+    /// Change Device mid-boot: a boot still queued never starts, and one already running finishes
+    /// but starts the simulator's grace.
     func abandonSimulatorBoot(tabID: UUID) {
         simulatorBoots.removeValue(forKey: tabID)?.end()
     }

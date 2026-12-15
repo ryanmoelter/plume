@@ -57,6 +57,10 @@ nonisolated final class SimulatorDevice: @unchecked Sendable {
 
     var isBooted: Bool { (object.simulatorValue(forKey: "state") as? NSNumber)?.intValue == Self.bootedState }
 
+    /// Changes with each boot and nothing else that was tried: an app launch, HID input, a
+    /// screenshot or `simctl spawn` leave it alone. CoreSimulator updates it in a live process.
+    var bootIdentity: Date? { object.simulatorValue(forKey: "lastUsedAt") as? Date }
+
     /// Native pixel sizes of every integrated touch display of the device type, from its
     /// `capabilities.plist`, else `mainScreenSize`. Empty when neither can be read.
     var nativeScreenSizes: [SimulatorSurfaceSize] {

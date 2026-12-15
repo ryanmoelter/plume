@@ -111,6 +111,7 @@ final class DeviceSession {
     @ObservationIgnored private let makeConnection: (ResolvedDevice) -> DeviceConnecting
     @ObservationIgnored private let simulatorCatalog: () async -> SimulatorCatalog.Listing
     @ObservationIgnored private let simulatorBootSleep: (Duration) async -> Void
+    @ObservationIgnored private let simulatorCapsLock: SimulatorGuestCapsLock
     @ObservationIgnored private let idleSleep: (Duration) async -> Void
     @ObservationIgnored private let mdnsAvailable: @Sendable (_ adb: URL) async -> Bool
     @ObservationIgnored private var connection: DeviceConnecting?
@@ -148,7 +149,8 @@ final class DeviceSession {
         now: @escaping () -> Date = Date.init,
         recordReservation: @escaping @MainActor (_ modelID: String) -> Void = { AppSettings.shared.recordRemoteDeviceReservation($0) },
         simulatorCatalog: @escaping () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() },
-        simulatorBootSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        simulatorBootSleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        simulatorCapsLock: SimulatorGuestCapsLock = .shared
     ) {
         self.tabID = tabID
         self.target = target
@@ -165,6 +167,7 @@ final class DeviceSession {
         self.recordReservation = recordReservation
         self.simulatorCatalog = simulatorCatalog
         self.simulatorBootSleep = simulatorBootSleep
+        self.simulatorCapsLock = simulatorCapsLock
         state = target == nil ? .needsDevice : .locating
         // A quit ends every reservation, so a remote tab from an earlier run only offers Reserve Again.
         if case .remote = target {
@@ -354,6 +357,8 @@ final class DeviceSession {
                     connect(to: .simulator(udid: udid, developerDirectory: developerDirectory, form: simulator.form))
                     return
                 }
+                // Whatever brings it up next boots the guest fresh.
+                simulatorCapsLock.reset(udid: udid)
                 if simulator.isShuttingDown {
                     guard shutdownPolls < Self.simulatorShutdownPolls else {
                         state = .failed("The simulator did not finish shutting down within a minute.")

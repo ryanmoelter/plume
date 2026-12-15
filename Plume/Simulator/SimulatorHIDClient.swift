@@ -117,7 +117,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
             if !text.dropFirst(SimulatorKeyboardUsage.pasteLimit).isEmpty {
                 EmulatorLog.info("simulator \(device.name): typing only the first \(SimulatorKeyboardUsage.pasteLimit) characters of a paste")
             }
-            capsLock.withState(udid: device.udid) { isOn in
+            capsLock.withState(udid: device.udid, boot: device.bootIdentity) { isOn in
                 for event in SimulatorKeyboardUsage.keyEvents(typing: text, capsLockOn: isOn) {
                     sendKey(event.phase, usage: event.usage)
                 }
@@ -128,12 +128,10 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     /// Toggles the guest's Caps Lock when it differs from `on`, by `SimulatorGuestCapsLock`.
     func setCapsLock(_ on: Bool) {
         queue.async { [self] in
-            capsLock.withState(udid: device.udid) { isOn in
+            capsLock.withState(udid: device.udid, boot: device.bootIdentity) { isOn in
                 guard on != isOn else { return }
-                guard sendKey(.down, usage: SimulatorKeyboardUsage.capsLock),
-                      sendKey(.up, usage: SimulatorKeyboardUsage.capsLock)
-                else { return }
-                isOn = on
+                if sendKey(.down, usage: SimulatorKeyboardUsage.capsLock) { isOn = on }
+                sendKey(.up, usage: SimulatorKeyboardUsage.capsLock)
             }
         }
     }

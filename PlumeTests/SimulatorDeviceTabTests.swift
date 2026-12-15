@@ -422,6 +422,23 @@ struct SimulatorSessionTests {
         #expect(reads.count == 1)
     }
 
+    @Test func seeingTheSimulatorDownResetsItsCapsLock() async {
+        let capsLock = SimulatorGuestCapsLock()
+        capsLock.withState(udid: udid, boot: nil) { $0 = true }
+        let simulator = Simulator(udid: udid, name: "iPhone 17", runtime: "iOS 27.0", state: "Shutdown")
+        let session = DeviceSession(
+            tabID: UUID(),
+            target: .simulator(udid: udid),
+            displayName: "iPhone 17",
+            makeConnection: { _ in FakeConnection() },
+            simulatorCatalog: { .listed(developerDirectory: "/Xcode", simulators: [simulator]) },
+            simulatorCapsLock: capsLock
+        )
+        session.start()
+        await waitUntil { session.state == .notRunning }
+        #expect(!capsLock.withState(udid: udid, boot: nil) { $0 })
+    }
+
     @Test func bootOnASimulatorBootedMeanwhileShowsItInsteadOfBooting() async {
         let reads = ReadCounter()
         let session = session(states: ["Shutdown", "Booted"], reads: reads)
@@ -592,25 +609,34 @@ struct ShowDeviceWireTests {
 struct SimulatorGuestCapsLockTests {
     @Test func aNewClientSeesTheStateAnEarlierOneLeft() {
         let capsLock = SimulatorGuestCapsLock()
-        capsLock.withState(udid: "a1b2") { $0 = true }
-        #expect(capsLock.withState(udid: "A1B2") { $0 })
-        #expect(!capsLock.withState(udid: "C3D4") { $0 })
+        capsLock.withState(udid: "a1b2", boot: nil) { $0 = true }
+        #expect(capsLock.withState(udid: "A1B2", boot: nil) { $0 })
+        #expect(!capsLock.withState(udid: "C3D4", boot: nil) { $0 })
+    }
+
+    @Test func aNewBootDropsTheState() {
+        let capsLock = SimulatorGuestCapsLock()
+        let first = Date(timeIntervalSince1970: 1_000), second = Date(timeIntervalSince1970: 2_000)
+        capsLock.withState(udid: "A1B2", boot: first) { $0 = true }
+        #expect(capsLock.withState(udid: "A1B2", boot: first) { $0 })
+        #expect(capsLock.withState(udid: "A1B2", boot: nil) { $0 })
+        #expect(!capsLock.withState(udid: "A1B2", boot: second) { $0 })
     }
 
     @Test func aResetTurnsItOff() {
         let capsLock = SimulatorGuestCapsLock()
-        capsLock.withState(udid: "A1B2") { $0 = true }
+        capsLock.withState(udid: "A1B2", boot: nil) { $0 = true }
         capsLock.reset(udid: "A1B2")
-        #expect(!capsLock.withState(udid: "A1B2") { $0 })
+        #expect(!capsLock.withState(udid: "A1B2", boot: nil) { $0 })
     }
 
     @Test func aResetInsideAHeldStateDoesNotDeadlock() {
         let capsLock = SimulatorGuestCapsLock()
-        capsLock.withState(udid: "A1B2") { isOn in
+        capsLock.withState(udid: "A1B2", boot: nil) { isOn in
             isOn = true
             capsLock.reset(udid: "A1B2")
         }
-        #expect(!capsLock.withState(udid: "A1B2") { $0 })
+        #expect(!capsLock.withState(udid: "A1B2", boot: nil) { $0 })
     }
 
     @Test func toggleOperationsNeverInterleave() async {
@@ -618,7 +644,7 @@ struct SimulatorGuestCapsLockTests {
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<200 {
                 group.addTask {
-                    capsLock.withState(udid: "A1B2") { isOn in
+                    capsLock.withState(udid: "A1B2", boot: nil) { isOn in
                         let before = isOn
                         usleep(50)
                         isOn = !before
@@ -626,6 +652,6 @@ struct SimulatorGuestCapsLockTests {
                 }
             }
         }
-        #expect(!capsLock.withState(udid: "A1B2") { $0 })
+        #expect(!capsLock.withState(udid: "A1B2", boot: nil) { $0 })
     }
 }

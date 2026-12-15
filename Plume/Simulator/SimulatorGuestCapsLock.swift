@@ -2,8 +2,8 @@ import Foundation
 
 /// The Caps Lock state Plume assumes each simulator's guest has, keyed by UDID and shared by every
 /// HID client, since the guest's state outlives a client and two tabs can show one simulator.
-/// A key can only toggle it, never read it, so it starts off, as a fresh boot does; a guest booted
-/// before Plume launched with Caps Lock on reads inverted until it is toggled.
+/// A key can only toggle it, never read it, so it starts off, as a fresh boot does. A boot turns
+/// it off, so a state recorded under another boot is dropped.
 ///
 /// Each simulator's state has its own lock, held across a whole toggle or paste so two clients
 /// never interleave them.
@@ -14,6 +14,7 @@ nonisolated final class SimulatorGuestCapsLock: @unchecked Sendable {
         // Recursive: a send inside a held toggle can find the device gone, which resets it.
         let lock = NSRecursiveLock()
         var isOn = false
+        var boot: Date?
         var resets = 0
     }
 
@@ -30,18 +31,23 @@ nonisolated final class SimulatorGuestCapsLock: @unchecked Sendable {
         }
     }
 
-    func withState<T>(udid: String, _ body: (inout Bool) throws -> T) rethrows -> T {
+    /// `boot` identifies the guest's current boot, nil when it can't be read.
+    func withState<T>(udid: String, boot: Date?, _ body: (inout Bool) throws -> T) rethrows -> T {
         let entry = entry(for: udid)
         entry.lock.lock()
         defer { entry.lock.unlock() }
+        if let boot, boot != entry.boot {
+            if entry.boot != nil { entry.isOn = false }
+            entry.boot = boot
+        }
         var isOn = entry.isOn
         let resets = entry.resets
         defer { if entry.resets == resets { entry.isOn = isOn } }
         return try body(&isOn)
     }
 
-    /// For a guest that shut down or booted fresh, both of which turn its Caps Lock off. A reset
-    /// from inside `withState` wins over whatever that body writes.
+    /// For a guest seen shut down or about to boot, which leaves its Caps Lock off. A reset from
+    /// inside `withState` wins over whatever that body writes.
     func reset(udid: String) {
         let entry = entry(for: udid)
         entry.lock.withLock {

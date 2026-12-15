@@ -59,6 +59,9 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
     let otherKinds: [any BootTracker]
     let warn: (String) -> Void
     let log: (String) -> Void
+    /// Called with a simulator this pool shut down, or is about to boot from Shutdown, so its
+    /// guest starts fresh.
+    let onFreshGuest: (String) -> Void
 
     init(
         store: DeviceRegistryStore,
@@ -66,7 +69,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         limits: DeviceLimits,
         otherKinds: [any BootTracker] = [],
         warn: @escaping (String) -> Void,
-        log: @escaping (String) -> Void
+        log: @escaping (String) -> Void,
+        onFreshGuest: @escaping (String) -> Void = { _ in }
     ) {
         self.store = store
         self.environment = environment
@@ -74,6 +78,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         self.otherKinds = otherKinds
         self.warn = warn
         self.log = log
+        self.onFreshGuest = onFreshGuest
     }
 
     struct State: Equatable {
@@ -85,8 +90,6 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         var udid: String
         var lease: SimulatorLease
         var reused: Bool
-        /// The claim booted the simulator from Shutdown, rather than waiting on one already booting.
-        var bootedFromShutdown = false
     }
 
     private struct Live {
@@ -295,6 +298,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
             do {
                 log("shutting down simulator \(udid)…")
                 try environment.shutdown(udid: udid, developerDirectory: simctl.developerDirectory)
+                onFreshGuest(udid)
             } catch {
                 warn("couldn't shut down \(udid): \(Devices.describe(error))")
                 failed.append(udid)
@@ -386,6 +390,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 }
             }
             do {
+                if startsBoot { onFreshGuest(target.udid) }
                 try environment.boot(udid: target.udid, developerDirectory: simctl.developerDirectory, log: log)
             } catch {
                 abandonBoot(target.udid, pending: pending, recordedBoot: startsBoot, simctl: simctl)
@@ -397,7 +402,14 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 let now = environment.now()
                 if state.registry.pending[target.udid]?.isSameClaim(as: pending) == true { state.registry.pending[target.udid] = nil }
                 // Dated at the finish, so a sweep that read simctl mid-boot sees a row newer than its list.
-                if startsBoot { state.boots[.simulator, target.udid] = BootRecord(bootedAt: now, idleSince: nil) }
+                // A tab may have shown it mid-boot, so the rest of the row stays.
+                if startsBoot {
+                    if state.boots[.simulator, target.udid] == nil {
+                        state.boots[.simulator, target.udid] = BootRecord(bootedAt: now, idleSince: nil)
+                    } else {
+                        state.boots[.simulator, target.udid]?.bootedAt = now
+                    }
+                }
                 let held = state.registry.leases[target.udid]
                 if let held, held.owner != claimant.owner {
                     try save(state, over: loaded)
@@ -407,7 +419,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 state.registry.leases[target.udid] = lease
                 state.boots[.simulator, target.udid]?.idleSince = nil
                 try save(state, over: loaded)
-                return Claim(udid: target.udid, lease: lease, reused: held != nil, bootedFromShutdown: startsBoot)
+                return Claim(udid: target.udid, lease: lease, reused: held != nil)
             }
         }
     }

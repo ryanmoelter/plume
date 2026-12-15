@@ -320,15 +320,54 @@ struct SimulatorPoolTests {
         #expect(try store.loadSimulators().leases[udid]?.owner == .label("alice"))
     }
 
-    /// The app resets the guest's Caps Lock only after a boot from Shutdown, which turns it off.
-    @Test func onlyABootFromShutdownReportsIt() throws {
+    /// The app resets the guest's Caps Lock through `onFreshGuest` before the boot, so a tab's
+    /// sync during the boot stands.
+    @Test func aBootFromShutdownReportsAFreshGuestBeforeBooting() throws {
         let shut = env.add(1)
         let booting = env.add(2, state: "Booting")
         let booted = env.add(3, state: "Booted")
-        #expect(try claim(alice, shut, cap: 3).bootedFromShutdown)
-        #expect(try !claim(alice, booting, cap: 3).bootedFromShutdown)
-        #expect(try !claim(alice, booted, cap: 3).bootedFromShutdown)
-        #expect(try !claim(alice, shut, cap: 3).bootedFromShutdown)
+        var fresh: [(udid: String, bootedYet: Bool)] = []
+        let pool = SimulatorPool(
+            store: store, environment: env, limits: DeviceLimits(maxSimulators: 3, maxBootedDevices: 16),
+            warn: { _ in }, log: { _ in },
+            onFreshGuest: { [env] udid in fresh.append((udid, env.booted.contains(udid))) }
+        )
+        for udid in [shut, booting, booted, shut] {
+            _ = try pool.acquire(claimant: alice, ttl: 3600, udid: udid, filter: .init())
+        }
+        #expect(fresh.map(\.udid) == [shut])
+        #expect(fresh.first?.bootedYet == false)
+    }
+
+    @Test func aGraceShutdownReportsAFreshGuest() throws {
+        let udid = env.add(1)
+        var fresh: [String] = []
+        let pool = SimulatorPool(
+            store: store, environment: env, limits: DeviceLimits(maxSimulators: 2, maxBootedDevices: 16, simulatorGrace: 300),
+            warn: { _ in }, log: { _ in }, onFreshGuest: { fresh.append($0) }
+        )
+        _ = try pool.acquire(claimant: alice, ttl: 3600, udid: udid, filter: .init())
+        fresh = []
+        _ = try pool.release(udid, owner: alice.owner, force: false)
+        advance(300)
+        _ = try pool.sweep()
+        #expect(env.shutDown == [udid])
+        #expect(fresh == [udid])
+    }
+
+    @Test func aTabShowingTheSimulatorMidBootKeepsItsHold() throws {
+        let udid = env.add(1)
+        env.duringBoot = { [self] in
+            advance(5)
+            try? pool().markShown(udid)
+        }
+        _ = try claim(alice, udid)
+        let row = try store.loadBoots()[.simulator, udid]
+        #expect(row?.bootedAt == env.clock)
+        #expect(row?.shownUntil == env.clock.addingTimeInterval(DevicePool.shownHold))
+
+        _ = try pool().release(udid, owner: alice.owner, force: false)
+        #expect(try store.loadBoots()[.simulator, udid]?.idleSince == nil)
     }
 
     @Test func claimingAgainRenews() throws {

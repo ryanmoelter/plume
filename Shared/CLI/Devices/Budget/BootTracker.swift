@@ -188,8 +188,13 @@ nonisolated final class SimulatorBootTracker: BootTracker {
     private var readAt = Date.distantPast
     private var available = false
 
-    init(store: DeviceRegistryStore, environment: any SimulatorEnvironment, log: @escaping (String) -> Void = { _ in }) {
-        pool = SimulatorPool(store: store, environment: environment, limits: DeviceLimits(), warn: log, log: log)
+    init(
+        store: DeviceRegistryStore,
+        environment: any SimulatorEnvironment,
+        log: @escaping (String) -> Void = { _ in },
+        onFreshGuest: @escaping (String) -> Void = { _ in }
+    ) {
+        pool = SimulatorPool(store: store, environment: environment, limits: DeviceLimits(), warn: log, log: log, onFreshGuest: onFreshGuest)
     }
 
     /// Without an Xcode no simulator can be up, and only a boot in flight counts.
