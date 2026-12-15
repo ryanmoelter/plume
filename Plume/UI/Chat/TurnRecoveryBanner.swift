@@ -197,9 +197,6 @@ nonisolated struct CountdownSchedule: TimelineSchedule {
 enum TurnRecoveryText {
     static let classifierAbort = "Auto mode blocked too many actions, so Claude stopped. In Manual mode, Claude asks you before each action instead."
 
-    /// Past this, a countdown in hours reads worse than the reset's time.
-    static let clockTimeThreshold: TimeInterval = 12 * 3600
-
     static func limitName(_ rateLimitType: String?) -> String? {
         switch rateLimitType {
         case "five_hour": "5-hour limit"
@@ -214,10 +211,7 @@ enum TurnRecoveryText {
         // Whole seconds, so a tick a hair before its step still reads its own value.
         let remaining = continuesAt.timeIntervalSince(now).rounded()
         guard remaining > 0 else { return "\(reached) · Continuing…" }
-        guard remaining <= clockTimeThreshold else {
-            return "\(reached) · Continues \(clockTime(continuesAt, now: now, calendar: calendar))"
-        }
-        return "\(reached) · Continues in \(duration(remaining))"
+        return "\(reached) · Continues \(clockTime(continuesAt, now: now, calendar: calendar)), in \(duration(remaining))"
     }
 
     /// Rounded up, so the countdown never reads zero before the send.
@@ -225,6 +219,7 @@ enum TurnRecoveryText {
         guard remaining >= 60 else { return "\(max(1, Int(remaining.rounded(.up))))s" }
         let minutes = Int((remaining / 60).rounded(.up))
         let hours = minutes / 60
+        if hours >= 24 { return "\(hours / 24)d \(hours % 24)h" }
         return hours > 0 ? "\(hours)h \(minutes % 60)m" : "\(minutes)m"
     }
 

@@ -963,22 +963,36 @@ struct TurnRecoveryTextTests {
         #expect(TurnRecoveryText.duration(60) == "1m")
         #expect(TurnRecoveryText.duration(61) == "2m")
         #expect(TurnRecoveryText.duration(83 * 60) == "1h 23m")
+        #expect(TurnRecoveryText.duration((26 * 60 + 5) * 60) == "1d 2h")
     }
 
-    @Test func titleNamesTheWindowAndTheWait() {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        #expect(TurnRecoveryText.usageLimitTitle(limit: "5-hour limit", continuesAt: now.addingTimeInterval(83 * 60), now: now)
-            == "5-hour limit reached · Continues in 1h 23m")
-        #expect(TurnRecoveryText.usageLimitTitle(limit: nil, continuesAt: nil, now: now) == "Usage limit reached")
-        #expect(TurnRecoveryText.usageLimitTitle(limit: "weekly limit", continuesAt: now, now: now)
+    /// 9 AM today, so a short wait stays on the same day.
+    private let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_000_000))!
+
+    private func time(_ date: Date) -> String {
+        date.formatted(.dateTime.hour().minute())
+    }
+
+    @Test func titleNamesTheWindowTheResetAndTheWait() {
+        let reset = morning.addingTimeInterval(83 * 60)
+        #expect(TurnRecoveryText.usageLimitTitle(limit: "5-hour limit", continuesAt: reset, now: morning)
+            == "5-hour limit reached · Continues at \(time(reset)), in 1h 23m")
+        #expect(TurnRecoveryText.usageLimitTitle(limit: nil, continuesAt: nil, now: morning) == "Usage limit reached")
+        #expect(TurnRecoveryText.usageLimitTitle(limit: "weekly limit", continuesAt: morning, now: morning)
             == "Weekly limit reached · Continuing…")
     }
 
-    @Test func aResetMoreThanTwelveHoursOutReadsAsAClockTime() {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let title = TurnRecoveryText.usageLimitTitle(limit: nil, continuesAt: now.addingTimeInterval(13 * 3600), now: now)
-        #expect(title.hasPrefix("Usage limit reached · Continues "))
-        #expect(!title.contains(" in "))
+    @Test func theLastMinuteCountsSeconds() {
+        let reset = morning.addingTimeInterval(45)
+        #expect(TurnRecoveryText.usageLimitTitle(limit: "5-hour limit", continuesAt: reset, now: morning)
+            == "5-hour limit reached · Continues at \(time(reset)), in 45s")
+    }
+
+    @Test func aResetOnAnotherDayNamesTheWeekday() {
+        let reset = morning.addingTimeInterval((26 * 60 + 5) * 60)
+        let weekday = reset.formatted(.dateTime.weekday(.abbreviated))
+        #expect(TurnRecoveryText.usageLimitTitle(limit: nil, continuesAt: reset, now: morning)
+            == "Usage limit reached · Continues \(weekday) at \(time(reset)), in 1d 2h")
     }
 
     @Test func controlValueDescribesTheState() {
