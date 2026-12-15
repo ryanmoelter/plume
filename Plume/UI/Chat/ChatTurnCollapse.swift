@@ -27,6 +27,11 @@ enum ChatTurnCollapse {
         /// Turns the reader expanded (true) or collapsed (false) by hand,
         /// keyed by turn.
         var overrides: [String: Bool] = [:]
+        /// When the user sent each turn whose optimistic row the transcript's
+        /// copy replaced, keyed by the copy. The turn counts from it rather
+        /// than from when the CLI took the copy in, so its clock never jumps
+        /// back at the swap.
+        var sentAt: [String: Date] = [:]
 
         static let disabled = Policy(isEnabled: false)
 
@@ -72,9 +77,11 @@ enum ChatTurnCollapse {
         var liveTurnStartedAt: Date? { newest.liveStartedAt }
 
         /// The live turn's collapsed row says what the turn is doing, so the
-        /// list draws no working indicator of its own.
+        /// list draws no working indicator of its own. Nor does a turn whose
+        /// reply ended it, while the tab catches up: its row already reads
+        /// "Worked for".
         var suppressesWorkingIndicator: Bool {
-            newest.toggles.values.contains { $0.activity != nil && !$0.isExpanded }
+            newest.isEndedByReply || newest.toggles.values.contains { $0.activity != nil && !$0.isExpanded }
         }
 
         /// The messages of every turn `old` may have folded differently.
@@ -101,9 +108,9 @@ enum ChatTurnCollapse {
         }
 
         /// Moves the live turn's clock up to `workStartedAt`, the tab's
-        /// working clock, where the turn had paused before the work under
+        /// working clock, where the turn had ended before the work under
         /// way: the transcript has yet to write what woke the agent, so the
-        /// turn's opening message is old. A turn that had not paused keeps
+        /// turn's opening message is old. A turn that had not ended keeps
         /// its start, since answering a permission prompt restarts the tab's
         /// clock mid-turn.
         mutating func anchorLiveClock(workStartedAt: Date?) {
@@ -124,9 +131,13 @@ enum ChatTurnCollapse {
         var toggles: [String: Toggle] = [:]
         var finishedMessageIDs: Set<String> = []
         var liveStartedAt: Date?
-        /// The live turn's latest finished assistant message paused, or it
-        /// has none. See `Plan.anchorLiveClock(workStartedAt:)`.
+        /// The live turn's latest finished assistant message ended the turn,
+        /// or it has none. Not `pauses`: a row ending in text can land just
+        /// before the row with its call. See `Plan.anchorLiveClock`.
         var liveTurnHadPaused = false
+        /// The newest turn has a row, and its reply ended it before the tab
+        /// stopped working.
+        var isEndedByReply = false
     }
 
     struct Member: Equatable {
@@ -201,11 +212,13 @@ enum ChatTurnCollapse {
     ///
     /// `replyIsFinal` says the tab's turn has ended though `status` still
     /// holds it open, as `ChatMessageList` does while a reply reveals.
+    /// `workStartedAt` is the tab's working clock.
     static func plan(
         for messages: [ChatMessage],
         status: TaskStatus,
         policy: Policy,
-        replyIsFinal: Bool = false
+        replyIsFinal: Bool = false,
+        workStartedAt: Date? = nil
     ) -> Plan {
         guard policy.isEnabled else { return .empty }
         let openers = openerIndices(in: messages)
@@ -214,7 +227,10 @@ enum ChatTurnCollapse {
         for run in workRuns(between: openers, count: messages.count) where run.lowerBound <= newestOpener {
             add(run, of: messages, isNewest: false, status: status, policy: policy, replyIsFinal: true, to: &plan.earlier)
         }
-        plan.newest = newestTurn(of: messages, openedAt: newestOpener, status: status, policy: policy, replyIsFinal: replyIsFinal)
+        plan.newest = newestTurn(
+            of: messages, openedAt: newestOpener, status: status, policy: policy,
+            replyIsFinal: replyIsFinal, workStartedAt: workStartedAt
+        )
         return plan
     }
 
@@ -224,18 +240,20 @@ enum ChatTurnCollapse {
         openedAt opener: Int,
         status: TaskStatus,
         policy: Policy,
-        replyIsFinal: Bool
+        replyIsFinal: Bool,
+        workStartedAt: Date?
     ) -> Turns {
         var turns = Turns()
-        if status.isActive || status.wantsAttention {
-            turns.liveStartedAt = messages[opener].timestamp
+        let endedByReply = endedByReply(messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
+        if status.isActive || status.wantsAttention, !endedByReply {
+            turns.liveStartedAt = policy.sentAt[messages[opener].id] ?? messages[opener].timestamp
             let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
-            turns.liveTurnHadPaused = latest.map(pauses) ?? true
+            turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
         }
         guard opener + 1 < messages.count else { return turns }
         add(
             opener + 1..<messages.count, of: messages, isNewest: true,
-            status: status, policy: policy, replyIsFinal: replyIsFinal, to: &turns
+            status: status, policy: policy, replyIsFinal: replyIsFinal, endedByReply: endedByReply, to: &turns
         )
         return turns
     }
@@ -247,6 +265,7 @@ enum ChatTurnCollapse {
         status: TaskStatus,
         policy: Policy,
         replyIsFinal: Bool,
+        endedByReply: Bool = false,
         to turns: inout Turns
     ) {
         let opener = messages[run.lowerBound - 1]
@@ -261,6 +280,7 @@ enum ChatTurnCollapse {
             replyIsFinal: isFinished || replyIsFinal,
             keepsPendingCall: isNewest && !isFinished && status.wantsAttention
         )
+        let start = policy.sentAt[key] ?? opener.timestamp
         // A turn with no row has nothing to show hidden blocks again.
         let hidden = folded.hidesWork ? folded.hiddenBlocks : [:]
         for message in work {
@@ -275,16 +295,30 @@ enum ChatTurnCollapse {
         }
         guard folded.hidesWork else { return }
         // An earlier turn still streaming its reply has stopped working: the
-        // next turn already follows it.
-        let activity = isFinished || !isNewest ? nil : activity(of: work, status: status)
+        // next turn already follows it. So has one whose reply ended it, though
+        // the tab may not have said so yet.
+        let hasStopped = isFinished || !isNewest || endedByReply
+        let activity = hasStopped ? nil : activity(of: work, status: status)
         turns.toggles[messages[run.lowerBound].id] = Toggle(
             turnKey: key,
             isExpanded: isExpanded,
-            duration: activity == nil ? duration(from: opener, through: work) : nil,
+            duration: activity == nil ? duration(from: start, through: work) : nil,
             activity: activity,
-            startedAt: activity == nil ? nil : opener.timestamp
+            startedAt: activity == nil ? nil : start
         )
+        if isNewest, activity == nil, !isFinished { turns.isEndedByReply = true }
         if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
+    }
+
+    /// The turn's newest row ended it, so its label and clock stop there
+    /// rather than when the tab reports the turn over, which can be a second
+    /// later. Not where the tab started working after that row: something
+    /// the transcript has yet to write woke the agent.
+    static func endedByReply(_ work: ArraySlice<ChatMessage>, status: TaskStatus, workStartedAt: Date?) -> Bool {
+        guard status == .working, !work.contains(where: \.isLive),
+              let latest = work.last(where: { $0.role == .assistant }), latest.endsTurn else { return false }
+        guard let workStartedAt, let endedAt = latest.timestamp else { return true }
+        return workStartedAt <= endedAt
     }
 
     /// What the live turn's row names, most pressing first.
@@ -416,11 +450,11 @@ enum ChatTurnCollapse {
         return remainder == 0 ? "\(hours)h" : "\(hours)h \(remainder)m"
     }
 
-    /// From the message that opened the turn to the last of the agent's
-    /// messages in it. Input that arrived mid-turn is not the agent working.
-    /// Nil where either end has no time.
-    static func duration(from opener: ChatMessage, through work: ArraySlice<ChatMessage>) -> TimeInterval? {
-        guard let start = opener.timestamp,
+    /// From when the turn started to the last of the agent's messages in it.
+    /// Input that arrived mid-turn is not the agent working. Nil where either
+    /// end has no time.
+    static func duration(from start: Date?, through work: ArraySlice<ChatMessage>) -> TimeInterval? {
+        guard let start,
               let end = work.lazy.filter({ $0.role != .user }).compactMap(\.timestamp).max()
         else { return nil }
         return max(0, end.timeIntervalSince(start))
@@ -512,7 +546,13 @@ extension ChatTurnCollapse {
     final class PlanCache {
         private var built: (messages: [ChatMessage], opener: Int, policy: Policy, plan: Plan)?
 
-        func plan(for messages: [ChatMessage], status: TaskStatus, policy: Policy, replyIsFinal: Bool = false) -> Plan {
+        func plan(
+            for messages: [ChatMessage],
+            status: TaskStatus,
+            policy: Policy,
+            replyIsFinal: Bool = false,
+            workStartedAt: Date? = nil
+        ) -> Plan {
             guard policy.isEnabled, let opener = ChatTurnCollapse.openerIndices(in: messages).last else {
                 built = nil
                 return .empty
@@ -522,10 +562,13 @@ extension ChatTurnCollapse {
                built.messages[...opener] == messages[...opener] {
                 plan = built.plan
                 plan.newest = ChatTurnCollapse.newestTurn(
-                    of: messages, openedAt: opener, status: status, policy: policy, replyIsFinal: replyIsFinal
+                    of: messages, openedAt: opener, status: status, policy: policy,
+                    replyIsFinal: replyIsFinal, workStartedAt: workStartedAt
                 )
             } else {
-                plan = ChatTurnCollapse.plan(for: messages, status: status, policy: policy, replyIsFinal: replyIsFinal)
+                plan = ChatTurnCollapse.plan(
+                    for: messages, status: status, policy: policy, replyIsFinal: replyIsFinal, workStartedAt: workStartedAt
+                )
             }
             built = (messages, opener, policy, plan)
             return plan

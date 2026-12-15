@@ -566,13 +566,15 @@ struct ChatTurnCollapseTests {
 
     /// The row keeps its id, so finishing wipes its label in place.
     @Test func finishingKeepsTheTurnCollapsed() {
-        let live = pieces(Array(conversation.prefix(4)), status: .working)
+        let live = pieces(Array(conversation.prefix(3)), status: .working)
+        let ending = pieces(Array(conversation.prefix(4)), status: .working)
         let finished = pieces(Array(conversation.prefix(4)), status: .awaitingReply)
         #expect(live.first { $0.id == "u1/turn" }?.content == .turnToggle(Toggle(
             turnKey: "u1", isExpanded: false, activity: .tool(name: "Read", detail: "a file"), startedAt: start
         )))
         #expect(finished.first { $0.id == "u1/turn" }?.content == .turnToggle(Toggle(turnKey: "u1", isExpanded: false, duration: 94)))
-        #expect(live.filter { $0.messageID != ChatPieceSplitter.workingID }.map(\.id) == finished.map(\.id))
+        #expect(ending.first { $0.id == "u1/turn" }?.content == finished.first { $0.id == "u1/turn" }?.content)
+        #expect(ending.map(\.id) == finished.map(\.id))
     }
 
     @Test func anOverrideMadeWhileLiveOutlastsTheTurn() {
@@ -634,8 +636,10 @@ struct ChatTurnCollapseTests {
     /// The tab started working before the transcript wrote what woke it, so
     /// the newest turn is still the one that paused long ago.
     @Test func aWakeUpBeforeItsRowCountsFromTheWork() {
-        var plan = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .working, policy: .init())
         let workStart = start.addingTimeInterval(600)
+        var plan = ChatTurnCollapse.plan(
+            for: Array(conversation.prefix(4)), status: .working, policy: .init(), workStartedAt: workStart
+        )
         plan.anchorLiveClock(workStartedAt: workStart)
         #expect(plan.liveTurnStartedAt == workStart)
         #expect(plan.toggle(before: "a1")?.startedAt == workStart)
@@ -651,6 +655,48 @@ struct ChatTurnCollapseTests {
         var sent = ChatTurnCollapse.plan(for: Array(liveTurn.prefix(1)), status: .working, policy: .init())
         sent.anchorLiveClock(workStartedAt: start.addingTimeInterval(-1))
         #expect(sent.liveTurnStartedAt == start)
+    }
+
+    /// A row ending in text can land just before the row with its call, so
+    /// only a row that ended the turn moves the clock up to the tab's.
+    @Test func textBeforeItsCallKeepsTheTurnsStart() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok")], at: 1, stop: "tool_use"),
+            message("a2", .assistant, [.markdown("Now the tests.")], at: 2)
+        ]
+        var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        plan.anchorLiveClock(workStartedAt: start.addingTimeInterval(180))
+        #expect(plan.liveTurnStartedAt == start)
+        #expect(plan.toggle(before: "a1")?.startedAt == start)
+    }
+
+    /// The reply that ended the turn stops the row's clock and names the
+    /// duration at once, before the tab reports the turn over, and the
+    /// expanded turn draws no working indicator under it.
+    @Test func aReplyThatEndsTheTurnStopsItsClockBeforeTheStatus() {
+        let plan = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .working, policy: .init())
+        #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: false, duration: 94))
+        #expect(plan.liveTurnStartedAt == nil)
+        #expect(plan.suppressesWorkingIndicator)
+        #expect(plan.finishedMessageIDs.isEmpty)
+        let expanded = pieces(Array(conversation.prefix(4)), status: .working, policy: .init(overrides: ["u1": true]))
+        #expect(!expanded.contains { $0.content.isActivityIndicator })
+
+        let waiting = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .waitingOnSubagents, policy: .init())
+        #expect(waiting.toggle(before: "a1")?.activity == .waitingOnSubagents)
+    }
+
+    /// A sent row's copy keeps the row's send time, so the clock doesn't
+    /// jump back when the CLI's later intake time replaces it.
+    @Test func aTurnCountsFromWhenItsRowWasSent() {
+        let sent = start.addingTimeInterval(-3)
+        let policy = ChatTurnCollapse.Policy(sentAt: ["u1": sent])
+        let live = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: policy)
+        #expect(live.liveTurnStartedAt == sent)
+        #expect(live.toggle(before: "a1")?.startedAt == sent)
+        let finished = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .awaitingReply, policy: policy)
+        #expect(finished.toggle(before: "a1")?.duration == 97)
     }
 
     /// Parked on a permission prompt, the turn keeps the call it waits on.

@@ -401,12 +401,23 @@ struct OptimisticSentMessageTests {
         #expect(plan.toggle(before: "a1")?.isExpanded == true)
     }
 
-    @Test func aRowStillShowingOrWithoutAnOverrideMovesNothing() {
+    /// The turn moves even without an override, so its clock keeps the
+    /// row's send time.
+    @Test func aTurnWithoutAnOverrideStillMovesItsSendTime() throws {
         let optimistic = sent("next", uuid: "s1")
         let expansion = ChatTurnExpansion()
         let shown = [piece("\(optimistic.id)/0", message: optimistic.id, role: .user)]
         let copy = user("u1", "next", sentID: "s1")
-        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: [copy]).isEmpty)
+        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: [copy]) == [optimistic.id: "u1"])
+        #expect(expansion.overrides.isEmpty)
+        let sentAt = try #require(optimistic.message.timestamp)
+        #expect(expansion.sentAt == ["u1": sentAt])
+    }
+
+    @Test func aRowStillShowingMovesNothing() {
+        let optimistic = sent("next", uuid: "s1")
+        let expansion = ChatTurnExpansion()
+        let shown = [piece("\(optimistic.id)/0", message: optimistic.id, role: .user)]
         expansion.setExpanded(true, turn: optimistic.id)
         #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: [optimistic.message]).isEmpty)
         #expect(expansion.overrides == [optimistic.id: true])

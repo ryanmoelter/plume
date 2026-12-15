@@ -312,7 +312,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     private var turnPolicy: ChatTurnCollapse.Policy {
         ChatTurnCollapse.Policy(
             collapsesFinishedTurns: settings.collapsesFinishedTurns,
-            overrides: turnExpansion.overrides
+            overrides: turnExpansion.overrides,
+            sentAt: turnExpansion.sentAt
         )
     }
 
@@ -359,7 +360,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let pacing = tabID.map(ChatActivityPacing.forTab)
         let turnSummaries = turnSummaries
         let split = { (status: TaskStatus) in
-            turns = cache.turnPlans.plan(for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal)
+            turns = cache.turnPlans.plan(
+                for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal, workStartedAt: workStartedAt
+            )
             turns.anchorLiveClock(workStartedAt: workStartedAt)
             pacing?.pace(&turns)
             turnSummaries?.annotate(&turns, messages: merged, mode: settings.labsTurnSummaryMode)
