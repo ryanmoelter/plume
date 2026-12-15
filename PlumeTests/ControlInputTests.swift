@@ -85,17 +85,24 @@ struct ControlInputTests {
         let window = makeWindow(content: view, size: view.frame.size)
         defer { window.close() }
 
-        while !Task.isCancelled {
-            view.wasInsideMainQueueWork = false
+        for attempt in 1... {
+            guard attempt <= 100 else {
+                Issue.record("A parallel test held the main queue in every one of 100 probes, so no press was tried")
+                return
+            }
+            guard await ModalChordView.probe() else {
+                try? await Task.sleep(for: .milliseconds(50))
+                continue
+            }
             view.isReleased = false
             try await withTaskCancellationHandler {
                 try await press("k", modifiers: ["command", "control", "option"], in: window)
             } onCancel: {
                 RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { view.isReleased = true } }
             }
-            if view.wasInsideMainQueueWork {
-                try? await Task.sleep(for: .milliseconds(50))
-                continue
+            guard !view.wasInsideMainQueueWork else {
+                Issue.record("The press ran inside main-queue work, so the key request could only return after the modal ended")
+                return
             }
             #expect(view.isInModal)
             view.isReleased = true
@@ -110,28 +117,44 @@ struct ControlInputTests {
     ///
     /// A parallel test can leave a nested run loop running inside main-queue
     /// work, and inside that the main queue never drains, so no press could
-    /// return mid-modal. The view ends its modal when the main queue stays
-    /// stuck, and the test retries.
+    /// return mid-modal. `probe` checks for that before the test presses.
     private final class ModalChordView: NSView {
         var isInModal = false
         var isReleased = false
-        var wasInsideMainQueueWork = false
-        private var drained = false
+        private(set) var wasInsideMainQueueWork = false
+
+        /// Whether the main queue drains inside a nested run loop started the
+        /// way the key request starts its press.
+        static func probe() async -> Bool {
+            await withCheckedContinuation { continuation in
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated { continuation.resume(returning: mainQueueDrains()) }
+                }
+            }
+        }
+
+        /// The main queue drains on a nested loop's first pass when it can at
+        /// all, so twenty passes without it means it is stuck.
+        private static func mainQueueDrains() -> Bool {
+            let flag = Flag()
+            DispatchQueue.main.async { MainActor.assumeIsolated { flag.isSet = true } }
+            for _ in 0..<20 where !flag.isSet {
+                RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
+            }
+            return flag.isSet
+        }
+
+        @MainActor private final class Flag {
+            var isSet = false
+        }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard event.charactersIgnoringModifiers == "k",
                   event.modifierFlags.isSuperset(of: [.command, .control, .option])
             else { return super.performKeyEquivalent(with: event) }
             isInModal = true
-            drained = false
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.drained = true } }
-            // The main queue drains on the loop's first pass when it can at
-            // all, so twenty passes without it means it is stuck.
-            for _ in 0..<20 where !drained {
-                RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
-            }
-            wasInsideMainQueueWork = !drained
-            while drained, !isReleased {
+            wasInsideMainQueueWork = !Self.mainQueueDrains()
+            while !wasInsideMainQueueWork, !isReleased {
                 RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
             }
             isInModal = false
