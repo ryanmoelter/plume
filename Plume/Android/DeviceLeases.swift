@@ -501,13 +501,14 @@ final class DeviceLeaseCoordinator {
                             warn: simulators.warn,
                             log: simulators.log
                         )
-                        _ = try pool.acquire(
+                        let claim = try pool.acquire(
                             claimant: DeviceClaimant(owner: owner),
                             ttl: Self.simulatorBootLeaseTTL,
                             udid: udid,
                             filter: SimulatorFilter(),
                             onlyApp: app
                         )
+                        if claim.bootedFromShutdown { SimulatorGuestCapsLock.shared.reset(udid: udid) }
                         // The boot succeeded, so a failed write only logs; the lease then lapses with its TTL.
                         do { try simulators.endBootLease(udid, owner: owner, showing: attempt.isActive) }
                         catch { EmulatorLog.error("simulator leases: couldn't end \(udid)'s boot lease: \(error)") }

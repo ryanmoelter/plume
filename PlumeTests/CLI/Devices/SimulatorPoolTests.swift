@@ -320,6 +320,17 @@ struct SimulatorPoolTests {
         #expect(try store.loadSimulators().leases[udid]?.owner == .label("alice"))
     }
 
+    /// The app resets the guest's Caps Lock only after a boot from Shutdown, which turns it off.
+    @Test func onlyABootFromShutdownReportsIt() throws {
+        let shut = env.add(1)
+        let booting = env.add(2, state: "Booting")
+        let booted = env.add(3, state: "Booted")
+        #expect(try claim(alice, shut, cap: 3).bootedFromShutdown)
+        #expect(try !claim(alice, booting, cap: 3).bootedFromShutdown)
+        #expect(try !claim(alice, booted, cap: 3).bootedFromShutdown)
+        #expect(try !claim(alice, shut, cap: 3).bootedFromShutdown)
+    }
+
     @Test func claimingAgainRenews() throws {
         let udid = env.add(1)
         _ = try claim(alice)

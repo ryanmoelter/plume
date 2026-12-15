@@ -85,6 +85,8 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
         var udid: String
         var lease: SimulatorLease
         var reused: Bool
+        /// The claim booted the simulator from Shutdown, rather than waiting on one already booting.
+        var bootedFromShutdown = false
     }
 
     private struct Live {
@@ -405,7 +407,7 @@ nonisolated final class SimulatorPool: @unchecked Sendable {
                 state.registry.leases[target.udid] = lease
                 state.boots[.simulator, target.udid]?.idleSince = nil
                 try save(state, over: loaded)
-                return Claim(udid: target.udid, lease: lease, reused: held != nil)
+                return Claim(udid: target.udid, lease: lease, reused: held != nil, bootedFromShutdown: startsBoot)
             }
         }
     }

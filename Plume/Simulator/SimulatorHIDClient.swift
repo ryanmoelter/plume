@@ -87,14 +87,15 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-hid", qos: .userInteractive)
     private var client: NSObject?
     private var completion: AnyObject?
+    private let capsLock: SimulatorGuestCapsLock
     private var needsReconnect = false
-    private var isCapsLockOn = false
     private var closed = false
 
     /// Fails when the device isn't booted or this Xcode lacks the Indigo entry points. A send that
     /// finds the device no longer booted calls `onDeviceGone`, on a private queue.
-    init(device: SimulatorDevice, onDeviceGone: @escaping @Sendable () -> Void = {}) throws {
+    init(device: SimulatorDevice, capsLock: SimulatorGuestCapsLock = .shared, onDeviceGone: @escaping @Sendable () -> Void = {}) throws {
         self.device = device
+        self.capsLock = capsLock
         self.onDeviceGone = onDeviceGone
         functions = try Functions()
         client = try Self.makeClient(for: device)
@@ -116,20 +117,24 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
             if !text.dropFirst(SimulatorKeyboardUsage.pasteLimit).isEmpty {
                 EmulatorLog.info("simulator \(device.name): typing only the first \(SimulatorKeyboardUsage.pasteLimit) characters of a paste")
             }
-            for event in SimulatorKeyboardUsage.keyEvents(typing: text, capsLockOn: isCapsLockOn) {
-                sendKey(event.phase, usage: event.usage)
+            capsLock.withState(udid: device.udid) { isOn in
+                for event in SimulatorKeyboardUsage.keyEvents(typing: text, capsLockOn: isOn) {
+                    sendKey(event.phase, usage: event.usage)
+                }
             }
         }
     }
 
-    /// Toggles the guest's Caps Lock when it differs from `on`. The guest's state is assumed off
-    /// when the client starts, since a key can only toggle it, never read it.
+    /// Toggles the guest's Caps Lock when it differs from `on`, by `SimulatorGuestCapsLock`.
     func setCapsLock(_ on: Bool) {
         queue.async { [self] in
-            guard on != isCapsLockOn else { return }
-            sendKey(.down, usage: SimulatorKeyboardUsage.capsLock)
-            sendKey(.up, usage: SimulatorKeyboardUsage.capsLock)
-            isCapsLockOn = on
+            capsLock.withState(udid: device.udid) { isOn in
+                guard on != isOn else { return }
+                guard sendKey(.down, usage: SimulatorKeyboardUsage.capsLock),
+                      sendKey(.up, usage: SimulatorKeyboardUsage.capsLock)
+                else { return }
+                isOn = on
+            }
         }
     }
 
@@ -203,11 +208,12 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
 
     /// An iOS 27 guest ignores `IndigoHIDMessageForKeyboardArbitrary` but takes the same usage on
     /// the keyboard page sent to the digitizer, so that builder is only the fallback.
-    private func sendKey(_ phase: SimulatorKeyPhase, usage: UInt32) {
+    @discardableResult
+    private func sendKey(_ phase: SimulatorKeyPhase, usage: UInt32) -> Bool {
         let message = functions.hidArbitrary?(Self.digitizerTarget, Self.keyboardUsagePage, usage, phase.indigoDirection)
             ?? functions.keyboard?(usage, phase.indigoDirection)
-        guard let message else { return }
-        send(message)
+        guard let message else { return false }
+        return send(message)
     }
 
     /// An iOS 27 guest ignores `IndigoHIDMessageForButton` for power, and its Siri source crashes
@@ -227,12 +233,15 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
     }
 
     /// Hands `message` to the client, which frees it; frees it here when there is no client.
-    private func send(_ message: UnsafeMutableRawPointer) {
+    /// Whether it was handed over, not whether the guest took it.
+    @discardableResult
+    private func send(_ message: UnsafeMutableRawPointer) -> Bool {
         guard let client = currentClient(), let imp = simulatorImplementation(of: Self.sendSelector, in: object_getClass(client)) else {
             free(message)
-            return
+            return false
         }
         unsafeBitCast(imp, to: SendFunc.self)(client, Self.sendSelector, message, true, queue, completionBlock())
+        return true
     }
 
     private func currentClient() -> NSObject? {
@@ -240,7 +249,7 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         if needsReconnect || client == nil {
             client = try? Self.makeClient(for: device)
             needsReconnect = client == nil
-            if client == nil, !device.isBooted { onDeviceGone() }
+            if client == nil, !device.isBooted { deviceGone() }
         }
         return client
     }
@@ -251,10 +260,15 @@ nonisolated final class SimulatorHIDClient: @unchecked Sendable {
         let block: @convention(block) (NSError?) -> Void = { [weak self] error in
             guard let self, error != nil else { return }
             needsReconnect = true
-            if !device.isBooted { onDeviceGone() }
+            if !device.isBooted { deviceGone() }
         }
         completion = block as AnyObject
         return block as AnyObject
+    }
+
+    private func deviceGone() {
+        capsLock.reset(udid: device.udid)
+        onDeviceGone()
     }
 
     private static func makeClient(for device: SimulatorDevice) throws -> NSObject {

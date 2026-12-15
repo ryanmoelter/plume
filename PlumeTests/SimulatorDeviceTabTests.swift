@@ -586,3 +586,46 @@ struct ShowDeviceWireTests {
         #expect(decoded.udid == nil)
     }
 }
+
+/// The guest keeps its Caps Lock across HID clients (measured on iOS 27.0), so every client of
+/// one simulator reads and writes a single state.
+struct SimulatorGuestCapsLockTests {
+    @Test func aNewClientSeesTheStateAnEarlierOneLeft() {
+        let capsLock = SimulatorGuestCapsLock()
+        capsLock.withState(udid: "a1b2") { $0 = true }
+        #expect(capsLock.withState(udid: "A1B2") { $0 })
+        #expect(!capsLock.withState(udid: "C3D4") { $0 })
+    }
+
+    @Test func aResetTurnsItOff() {
+        let capsLock = SimulatorGuestCapsLock()
+        capsLock.withState(udid: "A1B2") { $0 = true }
+        capsLock.reset(udid: "A1B2")
+        #expect(!capsLock.withState(udid: "A1B2") { $0 })
+    }
+
+    @Test func aResetInsideAHeldStateDoesNotDeadlock() {
+        let capsLock = SimulatorGuestCapsLock()
+        capsLock.withState(udid: "A1B2") { isOn in
+            isOn = true
+            capsLock.reset(udid: "A1B2")
+        }
+        #expect(!capsLock.withState(udid: "A1B2") { $0 })
+    }
+
+    @Test func toggleOperationsNeverInterleave() async {
+        let capsLock = SimulatorGuestCapsLock()
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<200 {
+                group.addTask {
+                    capsLock.withState(udid: "A1B2") { isOn in
+                        let before = isOn
+                        usleep(50)
+                        isOn = !before
+                    }
+                }
+            }
+        }
+        #expect(!capsLock.withState(udid: "A1B2") { $0 })
+    }
+}
