@@ -14,11 +14,23 @@ struct ChatSelectionRenderer: TextRenderer {
     var highlight: Color
     var text: String
     var chips: InlineChips?
+    /// Find-in-chat matches, in this `Text`'s own offsets.
+    var findMatches: [Range<Int>] = []
+    var currentFindMatch: Range<Int>?
 
     var displayPadding: EdgeInsets { chips?.displayPadding ?? EdgeInsets() }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        if let selected, !selected.isEmpty { fillSelection(selected, layout: layout, in: &ctx) }
+        for match in findMatches where match != currentFindMatch {
+            fill(match, with: ChatFindHighlight.match, cornerRadius: 3, layout: layout, in: &ctx)
+        }
+        if let currentFindMatch {
+            fill(
+                currentFindMatch, with: ChatFindHighlight.current, stroke: ChatFindHighlight.currentStroke,
+                cornerRadius: 3, layout: layout, in: &ctx
+            )
+        }
+        if let selected, !selected.isEmpty { fill(selected, with: highlight, layout: layout, in: &ctx) }
         chips?.draw(layout: layout, reveal: reveal, in: &ctx)
         if let reveal {
             reveal.draw(layout: layout, in: &ctx)
@@ -27,9 +39,16 @@ struct ChatSelectionRenderer: TextRenderer {
         }
     }
 
-    /// One band per line, from the first selected glyph to the last, the
-    /// line's full height.
-    private func fillSelection(_ selected: Range<Int>, layout: Text.Layout, in ctx: inout GraphicsContext) {
+    /// One band per line, from the first glyph in `selected` to the last,
+    /// the line's full height.
+    private func fill(
+        _ selected: Range<Int>,
+        with color: Color,
+        stroke: Color? = nil,
+        cornerRadius: CGFloat = 0,
+        layout: Text.Layout,
+        in ctx: inout GraphicsContext
+    ) {
         guard let origin = ChatTextGeometry.origin(of: layout) else { return }
         let lineStarts = WordReveal.lineStarts(
             of: layout, from: origin, paragraphStarts: WordReveal.paragraphStarts(in: text)
@@ -46,7 +65,10 @@ struct ChatSelectionRenderer: TextRenderer {
             }
             guard let band else { continue }
             let lineRect = line.typographicBounds.rect
-            ctx.fill(Path(CGRect(x: band.minX, y: lineRect.minY, width: band.width, height: lineRect.height)), with: .color(highlight))
+            let rect = CGRect(x: band.minX, y: lineRect.minY, width: band.width, height: lineRect.height)
+            let path = Path(roundedRect: rect, cornerRadius: cornerRadius)
+            ctx.fill(path, with: .color(color))
+            if let stroke { ctx.stroke(path, with: .color(stroke), lineWidth: 1) }
         }
     }
 }
@@ -78,6 +100,16 @@ struct ChatSelectionRecorder: ViewModifier {
             }
             .onDisappear { registry.remove(pieceID, offset: offset, owner: owner) }
     }
+}
+
+/// Drawn under the selection, so a selected match still reads as selected.
+enum ChatFindHighlight {
+    static let match = Color(nsColor: .findHighlightColor).opacity(0.25)
+    /// Not opaque: the text draws in its own color over it, and white text
+    /// on solid yellow is unreadable in dark mode. The stroke carries the
+    /// difference from the other matches instead.
+    static let current = Color(nsColor: .findHighlightColor).opacity(0.55)
+    static let currentStroke = Color(nsColor: .findHighlightColor)
 }
 
 extension PieceSelection {

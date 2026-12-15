@@ -774,6 +774,8 @@ private struct RevealFade: ViewModifier {
         // An empty `Text`, such as a blank table cell, shares its offset with
         // the next one, so it stays out of the selection.
         if let span, length > 0 {
+            let findMatches = span.piece.findMatches.compactMap { selected(by: $0, from: span.offset, length: length) }
+            let currentFindMatch = span.piece.currentFindMatch.flatMap { selected(by: $0, from: span.offset, length: length) }
             let selected = span.piece.range.flatMap { selected(by: $0, from: span.offset, length: length) }
             content
                 .textRenderer(ChatSelectionRenderer(
@@ -783,7 +785,9 @@ private struct RevealFade: ViewModifier {
                     // re-renders only the text it recolors.
                     highlight: selected == nil ? .clear : span.piece.highlight(accent: theme.colors.selection),
                     text: text,
-                    chips: chips
+                    chips: chips,
+                    findMatches: findMatches,
+                    currentFindMatch: currentFindMatch
                 ))
                 .textSelection(.disabled)
                 .modifier(ChatSelectionRecorder(span: span, text: text))

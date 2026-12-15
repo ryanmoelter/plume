@@ -11,6 +11,9 @@ final class PieceSelection {
     /// False while the transcript is not the key window's first responder,
     /// which draws the selection in the inactive color.
     var isActive = true
+    /// Find-in-chat matches, in the same offsets as `range`.
+    var findMatches: [Range<Int>] = []
+    var currentFindMatch: Range<Int>?
 }
 
 /// Owns the transcript's selection, which lives in the model rather than in
@@ -26,6 +29,8 @@ final class ChatSelectionStore {
     private(set) var order = ChatPieceOrder([])
     private var lengths: [String: Int] = [:]
     private var boxes: [String: PieceSelection] = [:]
+    private var findMatches: [String: [Range<Int>]] = [:]
+    private var currentFindMatch: ChatFindMatch?
     let layouts = ChatTextLayoutRegistry()
 
     var hasSelection: Bool { selection.map { !$0.isCollapsed } ?? false }
@@ -35,6 +40,8 @@ final class ChatSelectionStore {
         let box = PieceSelection()
         box.range = range(in: pieceID)
         box.isActive = isActive
+        box.findMatches = findMatches[pieceID] ?? []
+        box.currentFindMatch = currentFindMatch?.pieceID == pieceID ? currentFindMatch?.range : nil
         boxes[pieceID] = box
         return box
     }
@@ -66,6 +73,21 @@ final class ChatSelectionStore {
         self.isActive = isActive
         for box in boxes.values where box.isActive != isActive { box.isActive = isActive }
     }
+
+    /// Writes only the boxes whose share changed, so only their pieces
+    /// redraw. Pieces not yet realized pick theirs up in `box(for:)`.
+    func setFindMatches(_ byPiece: [String: [Range<Int>]], current: ChatFindMatch?) {
+        findMatches = byPiece
+        currentFindMatch = current
+        for (id, box) in boxes {
+            let matches = byPiece[id] ?? []
+            if box.findMatches != matches { box.findMatches = matches }
+            let currentRange = current?.pieceID == id ? current?.range : nil
+            if box.currentFindMatch != currentRange { box.currentFindMatch = currentRange }
+        }
+    }
+
+    func findMatches(in pieceID: String) -> [Range<Int>] { findMatches[pieceID] ?? [] }
 
     func length(of pieceID: String) -> Int { lengths[pieceID] ?? 0 }
 
