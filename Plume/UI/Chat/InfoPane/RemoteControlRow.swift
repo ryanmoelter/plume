@@ -71,7 +71,7 @@ enum RemoteControlStatus: Equatable {
 struct RemoteControlRow: View, ThemedView {
     @Environment(\.theme) var theme
     let session: any AgentSession
-    var tabID: UUID?
+    var childTabIDs: [UUID] = []
     @State private var showsCodexDetails = false
 
     private var codexRemote: CodexRemoteControl? {
@@ -89,11 +89,11 @@ struct RemoteControlRow: View, ThemedView {
     }
 
     private var liveChildren: [RemoteControlEndpoint] {
-        tabID.map(RemoteControlEndpoint.liveChildren(of:)) ?? []
+        childTabIDs.compactMap { RemoteControlEndpoint(tabID: $0) }
     }
 
     private var childrenTitle: String {
-        "Turn \(isEnabled ? "Off" : "On") Remote Control for All Children"
+        "Turn \(isEnabled ? "Off" : "On") Remote Control for This Agent and Its Children"
     }
 
     private func toggleChildren() {

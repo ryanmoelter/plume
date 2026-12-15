@@ -42,10 +42,6 @@ struct RemoteControlEndpoint {
         }
     }
 
-    static func liveChildren(of tabID: UUID) -> [RemoteControlEndpoint] {
-        ChildSessionIndex.shared.children(of: tabID).compactMap { RemoteControlEndpoint(tabID: $0.id) }
-    }
-
     static func liveAgents(in task: WorkTask) -> [RemoteControlEndpoint] {
         task.orderedLiveTabs.filter { $0.kind == .agent }.compactMap { RemoteControlEndpoint(tabID: $0.id) }
     }
@@ -76,6 +72,5 @@ struct TaskRemoteControlAllButton: View {
             Label(Self.title(for: task), systemImage: StatusSymbol.remoteControl.name)
         }
         .plainMenuIcon()
-        .plumeID(AccessibilityID.taskRemoteControlAllButton, label: TitleStore.shared.displayTitle(for: task))
     }
 }
