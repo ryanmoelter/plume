@@ -43,8 +43,7 @@ struct HomeDestinationPath: View, ThemedView {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.triangle.branch")
                             .imageScale(.small)
-                        Text(branch)
-                            .lineLimit(1)
+                        FadeWipeText(branch) { Text($0).lineLimit(1) }
                     }
                     .emphasis(.secondary)
                     .padding(.leading, 2)
@@ -134,9 +133,11 @@ private struct HomeDestinationSegment<Items: View>: View, ThemedView {
                         isSidebarIcon ? SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons) : nil
                     )
                     .foregroundStyle(titleStyle)
-                Text(title)
-                    .lineLimit(1)
-                    .foregroundStyle(titleStyle)
+                FadeWipeText(title) { text in
+                    Text(text)
+                        .lineLimit(1)
+                        .foregroundStyle(titleStyle)
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .fixedSize()
