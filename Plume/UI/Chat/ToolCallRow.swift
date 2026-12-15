@@ -94,8 +94,10 @@ struct ToolCallRow: View, ThemedView {
                     .truncationMode(.tail)
                 if isAwaitingResult {
                     WorkingEllipsis(color: colors.activity)
+                        .fixedSize()
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .font(typography.caption.font)
             .emphasis(.secondary)
         }
