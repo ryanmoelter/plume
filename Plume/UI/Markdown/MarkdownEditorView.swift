@@ -72,9 +72,14 @@ final class MarkdownEditorView: NSView {
     }
 
     var fontSize: CGFloat = 13
+    /// Whether the window appears active. Only the caret and selection
+    /// follow it: the text keeps the active accent, so a window losing
+    /// focus never restyles the document.
+    private var appearsActive = true
 
     func setText(_ text: String) {
         coordinator.apply(text: text, fontSize: fontSize, to: textView, caret: 0)
+        applySelectionColors()
         textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
     }
 
@@ -87,6 +92,7 @@ final class MarkdownEditorView: NSView {
         let fits = min(textView.string.utf16.count, newLength)
         textView.setSelectedRange(Self.clamp(selection, to: fits))
         coordinator.apply(text: text, fontSize: fontSize, to: textView)
+        applySelectionColors()
         textView.setSelectedRange(Self.clamp(selection, to: newLength))
         scrollView.contentView.scroll(to: origin)
         scrollView.reflectScrolledClipView(scrollView.contentView)
@@ -99,12 +105,23 @@ final class MarkdownEditorView: NSView {
 
     /// Restyles for a new font size or accent.
     func update(fontSize: CGFloat, isActive: Bool, accentTint: SidebarTint?) {
-        let changed = fontSize != self.fontSize || isActive != coordinator.isActive || accentTint != coordinator.accentTint
+        let restyles = fontSize != self.fontSize || accentTint != coordinator.accentTint
+        let recolors = isActive != appearsActive
         self.fontSize = fontSize
-        coordinator.isActive = isActive
+        appearsActive = isActive
         coordinator.accentTint = accentTint
-        guard changed else { return }
-        coordinator.apply(text: textView.string, fontSize: fontSize, to: textView)
+        if restyles {
+            coordinator.apply(text: textView.string, fontSize: fontSize, to: textView)
+            applySelectionColors()
+        } else if recolors {
+            applySelectionColors()
+        }
+    }
+
+    private func applySelectionColors() {
+        let accent = ThemeChrome.accentNSColor(isActive: appearsActive)
+        textView.insertionPointColor = accent
+        textView.selectedTextAttributes = [.backgroundColor: accent.withAlphaComponent(0.3)]
     }
 
     func focus() {
