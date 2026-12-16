@@ -3,13 +3,13 @@
   <channel>
     <title>Plume</title>
     <item>
-      <title>Plume 0.22.0-beta.1</title>
-      <pubDate>Tue, 15 Dec 2026 03:30:12 +0000</pubDate>
+      <title>Plume 0.22.0-beta.2</title>
+      <pubDate>Wed, 16 Dec 2026 17:04:48 +0000</pubDate>
       <sparkle:channel>beta</sparkle:channel>
-      <sparkle:version>49</sparkle:version>
-      <sparkle:shortVersionString>0.22.0-beta.1</sparkle:shortVersionString>
+      <sparkle:version>50</sparkle:version>
+      <sparkle:shortVersionString>0.22.0-beta.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.22.0-beta.1</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.22.0-beta.2</sparkle:fullReleaseNotesLink>
       <description><![CDATA[
 <meta charset="utf-8">
 <style>
@@ -19,6 +19,47 @@ code, pre { font: 12px ui-monospace, Menlo, monospace; }
 a { color: #2a7de1; }
 .sparkle-installed-version, .sparkle-installed-version ~ div { display: none; }
 </style>
+<div data-sparkle-version="50" class="beta">
+<h2>0.22.0-beta.2</h2>
+<ul>
+<li>Collapse turns into one row<ul>
+<li>Show what the agent is doing in that row while it works</li>
+<li>Summarize a finished turn's work in one line or a few bullets, using Apple Intelligence on your Mac (Settings &gt; Visuals &gt; Collapsed turn summaries)</li>
+<li>Describe each tool call in plain words, like "Read ChatList.swift", with the command dimmed below</li>
+</ul>
+</li>
+<li>Open markdown files in their own tab, with the composer's live formatting<ul>
+<li>Find, open, and create markdown files with the file palette with ⌘O</li>
+<li>Let agents open a file from CLI with <code>plume open &lt;file.md&gt;</code></li>
+<li>Reload a file that changed on disk, or keep your edits</li>
+</ul>
+</li>
+<li>Find text in a chat with ⌘F</li>
+<li>Show iOS Simulators in a device tab, similar to Android devices</li>
+<li>Better child sessions<ul>
+<li>Keep a child's Linear issues and PRs on the child, not its parent</li>
+<li>Turn Remote Control on or off for an agent and all its children at once</li>
+</ul>
+</li>
+<li>Better Remote Control<ul>
+<li>Turn it on for new sessions in Settings &gt; Agents</li>
+<li>Reconnect Remote Control when a chat that had it on resumes</li>
+</ul>
+</li>
+<li>Trust a folder for Claude Code right from the error screen</li>
+<li>Show when an agent is waiting on background work, like a build or test run</li>
+<li>Send plan feedback right away, instead of waiting for the next turn</li>
+<li>Misc fixes<ul>
+<li>Keep a draft's group, project and folder when you leave Home and come back</li>
+<li>Open Home from a group's + button, instead of creating an empty task</li>
+<li>Show artifact links as chips with their titles, and list them in the info pane</li>
+<li>Find conversations in folders whose path has a space or accent</li>
+<li>Ignore a blank worktree folder setting</li>
+<li>Match <code>@</code> file mentions fuzzily, so <code>@frst</code> finds <code>first.md</code></li>
+</ul>
+</li>
+</ul>
+</div>
 <div data-sparkle-version="49" class="beta">
 <h2>0.22.0-beta.1</h2>
 <ul>
@@ -422,15 +463,9 @@ a { color: #2a7de1; }
 </li>
 </ul>
 </div>
-<div data-sparkle-version="40">
-<h2>0.19.1</h2>
-<ul>
-<li>Fix Beta updates</li>
-</ul>
-</div>
 
 ]]></description>
-      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.22.0-beta.1/Plume-0.22.0-beta.1.dmg" sparkle:edSignature="0sYxayj31yx6gqmfGqvbivASo5H/4GUWYmkm4V6qooLzpHe6mvsIDxdWeJSIM3UZWpl4xLWjOuzMefqG1Ys9Dg==" length="43002481" type="application/octet-stream" />
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.22.0-beta.2/Plume-0.22.0-beta.2.dmg" sparkle:edSignature="O4IHnCt5l59v4xwy8lT7xzg8paAwLt/6VZ2aeL3MrQW2TRHWuWY0uH76n3p4ZwvT8ik/Y/kmXjpFY4CtX9yqDA==" length="44129077" type="application/octet-stream" />
     </item>
     <item>
       <title>Plume 0.21.0</title>
