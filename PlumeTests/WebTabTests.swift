@@ -211,6 +211,9 @@ struct WebNavigationPolicyTests {
         #expect(WebAddress.savedURL(for: page, isProvisional: true) == nil)
         #expect(WebAddress.savedURL(for: url("about:blank"), isProvisional: false) == nil)
         #expect(WebAddress.savedURL(for: url("mailto:a@b.c"), isProvisional: false) == nil)
+        #expect(WebAddress.savedURL(for: url("blob:https://claude.ai/0b6c"), isProvisional: false) == nil)
+        #expect(WebAddress.savedURL(for: url("data:text/html,hi"), isProvisional: false) == nil)
+        #expect(WebAddress.savedURL(for: url("http://localhost:3000/x"), isProvisional: false) != nil)
         #expect(WebAddress.savedURL(for: nil, isProvisional: false) == nil)
     }
 

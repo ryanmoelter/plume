@@ -41,11 +41,12 @@ nonisolated enum WebAddress {
     }
 
     /// The URL a tab saves for its page, or nil to keep the saved one: a
-    /// navigation that hasn't committed may yet fail, and `about:` names no
-    /// page.
+    /// navigation that hasn't committed may yet fail, and only an http(s)
+    /// page can be loaded again after a relaunch. A `blob:` URL dies with its
+    /// page, and a `data:` URL can be megabytes long.
     static func savedURL(for url: URL?, isProvisional: Bool) -> URL? {
         guard !isProvisional, let url, let scheme = url.scheme?.lowercased(),
-              inTabSchemes.contains(scheme), scheme != "about" else { return nil }
+              scheme == "http" || scheme == "https" else { return nil }
         return url
     }
 
