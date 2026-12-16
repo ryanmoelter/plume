@@ -184,6 +184,7 @@ enum AgentLauncher {
                   AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession === previous
             else { return }
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
+            previous.onRemoteControlIntentChanged = nil
             resume(task: tab.task ?? task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }

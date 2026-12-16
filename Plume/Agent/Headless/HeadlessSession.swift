@@ -100,11 +100,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
     @ObservationIgnored var onAdoptDirectories: (([String]) -> Void)?
-    /// Fires when Remote Control is turned on or off, or it fails for good
+    /// Fires when the user turns Remote Control on or off, when an enable
+    /// Plume sent on its own succeeds, or when it fails for good
     /// (`policy_disabled`, or an error reply to the user's latest request),
-    /// with the name it was last asked for under while on. A transient failure or a process exit records
-    /// nothing, so a resume reconnects. Cleared when the session retires, so a
-    /// late event never writes to the tab.
+    /// with the name it was last asked for under while on. A transient
+    /// failure or a process exit records nothing, so a resume reconnects.
+    /// Cleared when the session closes, so a late event never writes to the
+    /// tab; a restart clears it when it hands the tab to the resumed session.
     @ObservationIgnored var onRemoteControlIntentChanged: ((RemoteControlIntent, String?) -> Void)?
     /// Handed the folders an accepted `addDirectories` suggestion granted.
     /// They join `launchAdditionalDirectories` too, so they take no restart.
@@ -531,24 +533,28 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The session stays live rather than exited, and stays registered until
     /// the new one replaces it: a send in the gap queues here for the new
     /// process instead of launching a second `--resume`. Messages the CLI had
-    /// not yet taken join the front of that queue.
+    /// not yet taken join the front of that queue. It keeps recording intent,
+    /// because a Remote Control toggle in the gap still targets it, but no
+    /// reply from the stopping process counts as an answer to the latest
+    /// request: a refusal may come from the shutdown itself.
     func stopForRestart() -> AgentProcess? {
         isRestarting = true
+        latestRemoteControlRequestID = nil
         requeue(delivering: deliveringMessages.filter { $0.state != .absorbed })
         turnHostMessages = HostMessageTally()
         hostMessagesAwaitingTurn = HostMessageTally()
-        let stopping = close(markingExited: false)
+        let stopping = close(markingExited: false, detachingIntent: false)
         stopping?.terminate()
         return stopping
     }
 
-    private func close(markingExited: Bool = true) -> AgentProcess? {
+    private func close(markingExited: Bool = true, detachingIntent: Bool = true) -> AgentProcess? {
         endSubagentWakeHold()
         endBackgroundTaskWakeHold()
         isClosed = true
         clearPendingRestart()
         mcpServer?.cancelAllCalls()
-        onRemoteControlIntentChanged = nil
+        if detachingIntent { onRemoteControlIntentChanged = nil }
         let closing = process
         process = nil
         processGeneration += 1
@@ -1127,14 +1133,17 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// disable is acknowledged with a bare success, so nothing corrects it
     /// and the optimistic value stands.
     ///
-    /// `userChosen` is false for the enable a launch sends on its own. Only
-    /// the user's request records off when it is refused: a refused automatic
-    /// enable may be transient, and recording off would stop every later
-    /// resume from retrying.
+    /// `userChosen` is false for an enable Plume sends on its own, at launch
+    /// or to follow Claude Code. The user's request records its intent when
+    /// sent, and off if it is refused. An automatic enable records on only
+    /// when it succeeds, so a tab nobody chose for never persists a bridge
+    /// that was refused. Its refusal records nothing, since it may be
+    /// transient: a tab already on keeps retrying on every resume.
     func setRemoteControl(enabled: Bool, name: String? = nil, userChosen: Bool = true) {
         enablesRemoteControlIfClaudeDefaultsOn = false
         if enabled { remoteControlName = name }
-        updateRemoteControl(enabled ? .connecting : .disconnected, chosen: enabled ? .on : .off)
+        let chosen: RemoteControlIntent? = userChosen ? (enabled ? .on : .off) : nil
+        updateRemoteControl(enabled ? .connecting : .disconnected, chosen: chosen)
         let requestID = nextRequestID()
         latestRemoteControlRequestID = requestID
         pendingControlRequests[requestID] = .remoteControl(enabled: enabled, userChosen: userChosen)
@@ -1639,11 +1648,18 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             }
         case .remoteControl(let enabled, let userChosen):
             let isLatest = response.requestID == latestRemoteControlRequestID
+            let chosen: RemoteControlIntent? = if !isLatest {
+                nil
+            } else if userChosen {
+                response.isError ? .off : nil
+            } else {
+                !response.isError && enabled ? .on : nil
+            }
             updateRemoteControl(RemoteControlState.applying(
                 response: response,
                 enabled: enabled,
                 current: remoteControl
-            ), chosen: response.isError && userChosen && isLatest ? .off : nil)
+            ), chosen: chosen)
         case .generateSessionTitle:
             applyGeneratedTitle(in: response)
         case .setPermissionMode(let mode):

@@ -4,10 +4,12 @@ import Testing
 @testable import Plume
 
 /// A tab's Remote Control intent is on, off, or never chosen. The user's
-/// choice and an unrecoverable failure (`policy_disabled`, an error reply) set
-/// it. A transient `failed` bridge and a process exit leave it alone, and a
-/// retired session never writes it. A refused `remote_control` records off
-/// only when it was the user's own, latest request. The new-session setting decides only for
+/// choice, an automatic enable's success, and an unrecoverable failure
+/// (`policy_disabled`, an error reply) set it. A transient `failed` bridge and
+/// a process exit leave it alone, and a closed session never writes it. A
+/// session stopped for a restart still records the user's choice. A
+/// `remote_control` reply counts only when it answers the latest request, and
+/// a refusal records off only when that request was the user's own. The new-session setting decides only for
 /// a tab with no intent, and never for a resume or a child; following Claude
 /// Code waits on the `initialize` reply's `remote_control_auto_enable`. A bulk toggle
 /// counts an exited headless tab with an `on` intent as on, turning it off
@@ -42,7 +44,7 @@ struct RemoteControlIntentTests {
         try replyToInitialize(session, lines, autoEnable: "true")
 
         #expect(lines.all.contains { $0.contains(#""remote_control""#) })
-        #expect(intents == [Intent(intent: .on, name: nil)])
+        #expect(intents.isEmpty)
         #expect(session.remoteControl == .connecting)
     }
 
@@ -200,6 +202,66 @@ struct RemoteControlIntentTests {
         var intents: [Intent] = []
         session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
 
+        try refuse(remoteControlRequests(lines).last?.id, in: session)
+
+        #expect(intents.isEmpty)
+    }
+
+    @Test func anAutomaticEnableRecordsOnOnlyWhenItSucceeds() throws {
+        let (session, lines) = makeSession()
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        session.setRemoteControl(enabled: true, name: "laptop", userChosen: false)
+        #expect(intents.isEmpty)
+        try accept(remoteControlRequests(lines).last?.id, in: session)
+
+        #expect(intents == [Intent(intent: .on, name: "laptop")])
+    }
+
+    @Test func aRefusedAutomaticEnableLeavesTheTabWithNoIntent() throws {
+        let (session, lines) = makeSession()
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        session.onRemoteControlIntentChanged = { intent, _ in tab.remoteControlIntent = intent }
+
+        session.setRemoteControl(enabled: true, userChosen: false)
+        try refuse(remoteControlRequests(lines).last?.id, in: session)
+
+        #expect(tab.remoteControlIntent == nil)
+    }
+
+    @Test func theUsersOffWinsOverAnAutomaticEnableAnsweredAfterIt() throws {
+        let (session, lines) = makeSession()
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        session.setRemoteControl(enabled: true, userChosen: false)
+        let automatic = remoteControlRequests(lines).last?.id
+        session.setRemoteControl(enabled: false)
+        try accept(automatic, in: session)
+
+        #expect(intents == [Intent(intent: .off, name: nil)])
+    }
+
+    @Test func aSessionStoppedForARestartStillRecordsTheUsersChoice() {
+        let (session, _) = makeSession()
+        session.setRemoteControl(enabled: true)
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        _ = session.stopForRestart()
+        session.setRemoteControl(enabled: false)
+
+        #expect(intents == [Intent(intent: .off, name: nil)])
+    }
+
+    @Test func aRefusalFromAProcessStoppedForARestartRecordsNothing() throws {
+        let (session, lines) = makeSession()
+        session.setRemoteControl(enabled: true)
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        _ = session.stopForRestart()
         try refuse(remoteControlRequests(lines).last?.id, in: session)
 
         #expect(intents.isEmpty)
@@ -398,6 +460,12 @@ struct RemoteControlIntentTests {
             else { return nil }
             return (id, enabled)
         }
+    }
+
+    private func accept(_ requestID: String?, in session: HeadlessSession) throws {
+        let requestID = try #require(requestID)
+        let reply = #"{"type":"control_response","response":{"subtype":"success","request_id":""# + requestID + #"","response":{}}}"#
+        session.handle(try #require(StreamJSONDecoder.decode(line: reply)))
     }
 
     private func refuse(_ requestID: String?, in session: HeadlessSession) throws {
