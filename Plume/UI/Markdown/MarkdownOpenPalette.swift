@@ -66,6 +66,9 @@ final class MarkdownOpenPaletteModel {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var finishedGeneration = 0
+    /// The query `rows` answer. A refresh that answers it again keeps the
+    /// selection, so Return opens the row the user arrowed to.
+    @ObservationIgnored private var rowsQuery: String?
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private let searchingDelay: Duration
     @ObservationIgnored private let listEntries: @Sendable (String) async -> [MentionCandidate.FileEntry]
@@ -165,6 +168,7 @@ final class MarkdownOpenPaletteModel {
             guard !Task.isCancelled, generation == self.generation else { return }
             guard let scope else {
                 rows = []
+                rowsQuery = query
                 listedRoot = nil
                 hasLoaded = true
                 finishedGeneration = generation
@@ -183,11 +187,13 @@ final class MarkdownOpenPaletteModel {
                 }.value
             }
             guard generation == self.generation else { return }
+            let selectedID = rowsQuery == query ? selectedRow?.id : nil
             rows = MarkdownOpenSearch.rows(
                 results: results, query: scope.text, existing: listing.existing, scopePrefix: scope.prefix)
+            rowsQuery = query
             listedRoot = scope.root
             hasLoaded = true
-            selectedIndex = 0
+            selectedIndex = selectedID.flatMap { id in rows.firstIndex { $0.id == id } } ?? 0
             finishedGeneration = generation
             isSearching = false
         }
@@ -584,6 +590,9 @@ final class MarkdownOpenPaletteMonitor {
             if !view.bounds.contains(view.convert(event.locationInWindow, from: nil)) { onClickOutside?() }
             return false
         }
+        // An input method's composition owns these keys: Return commits it
+        // and Esc cancels it.
+        if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad])
         let key: Key
         switch (event.keyCode, flags) {

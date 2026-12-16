@@ -137,6 +137,32 @@ struct MarkdownOpenPaletteTests {
         #expect(model.rows == [.file("new.md")])
     }
 
+    @Test func aRefreshKeepsTheSelectedRow() async throws {
+        let root = try temporaryRoot()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let model = MarkdownOpenPaletteModel(
+            directory: root,
+            debounce: .zero,
+            listEntries: { _ in ["a.md", "b.md", "c.md"].map { .init(path: $0, isDirectory: false) } },
+            refreshedEntries: { _ in
+                for await _ in gate { break }
+                return ["0.md", "a.md", "b.md", "c.md"].map { .init(path: $0, isDirectory: false) }
+            }
+        )
+        model.start()
+        await model.settle()
+        model.moveSelection(by: 2)
+        #expect(model.selectedRow == .file("c.md"))
+
+        release.yield()
+        for _ in 0..<200 where model.rows.count != 4 {
+            try await Task.sleep(for: .milliseconds(10))
+            await model.settle()
+        }
+        #expect(model.rows.first == .file("0.md"))
+        #expect(model.selectedRow == .file("c.md"))
+    }
+
     @Test func creatingWritesTheFileAndOpensItAsATab() async throws {
         let container = try ModelContainer(
             for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
