@@ -299,6 +299,9 @@ enum AccessibilityID {
     static let vmLabsOff = "vm-labs-off"
     static let labsVMsToggle = "labs-vms-toggle"
     static let labsReviewToggle = "labs-review-toggle"
+    /// The turn summary picker. `value` is the mode's raw value (`off`,
+    /// `oneLine`, `bullets`); setting it picks one.
+    static let turnSummaryPicker = "turn-summary-picker"
     static let shutDownEmulatorMenuItem = "shut-down-emulator-menu-item"
     static let deviceSurface = "device-surface"
     static let deviceBackButton = "device-back-button"
@@ -455,6 +458,7 @@ enum AccessibilityID {
 
     static let questionOption = "question-option"
     static let questionFreeTextField = "question-free-text-field"
+    static let interactiveToolSubmit = "interactive-tool-submit"
 
     // MARK: Permission request
 
@@ -487,6 +491,7 @@ enum AccessibilityID {
 
     // MARK: Tool calls
 
+    static let toolCallRow = "tool-call-row"
     static let toolCallArtifactLink = "tool-call-artifact-link"
     static let toolCallSubagentRow = "tool-call-subagent-row"
     static let sentFileImage = "sent-file-image"
@@ -605,10 +610,17 @@ enum AccessibilityID {
     static let slashCommandPrompt = "slash-command-prompt"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
-    /// A finished turn's "Worked for" row, labelled with its turn key (the
-    /// id of the user message that opened it). `value` reads
-    /// `collapsed: Worked for 1m 34s` or `expanded: …`; invoking toggles it.
+    /// A turn's row, labelled with its turn key: the id of the message that
+    /// opened it, which the user sent or, after the agent paused, any other
+    /// user-role input such as a task notification. A finished turn's
+    /// `value` reads `collapsed: Worked for 1m 34s` or `expanded: …`; a live
+    /// one's reads `collapsed, live: <activity>`, with ` | latest: <activity>`
+    /// while the paced label catches up. A one-line turn summary adds
+    /// `, summary: <text>`. Invoking toggles it.
     static let chatTurnToggle = "chat-turn-toggle"
+    /// A collapsed turn's bulleted summary, labelled with its turn key.
+    /// `value` is the bullets, one per line.
+    static let chatTurnSummary = "chat-turn-summary"
     /// The other agent's row beside a message between agents, labelled
     /// with its title. `value` is its status once it is found, or the
     /// relation ("To subagent") when it can't be; invoking it opens the

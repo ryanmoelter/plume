@@ -370,10 +370,100 @@ struct OptimisticSentMessageTests {
         #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0"])
     }
 
+    /// The turn the sent row opened is keyed by the row's id, so its toggle
+    /// row changes id with the copy and hands off rather than swapping.
+    @Test func theTurnRowHandsOffWithTheRowThatOpenedIt() {
+        let optimistic = sent("next", uuid: "s1")
+        let oldToggle = ChatTurnCollapse.toggleID(optimistic.id)
+        let previous = [piece("\(optimistic.id)/0/0", message: optimistic.id, role: .user), piece(oldToggle, message: oldToggle, role: .assistant)]
+        let current = [piece("u1/0/0", message: "u1", role: .user), piece("u1/turn", message: "u1/turn", role: .assistant)]
+
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current, rows: rows([optimistic.message, user("u1", "next", sentID: "s1")]))
+
+        #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0", "u1/turn": oldToggle])
+    }
+
+    /// So does the turn's summary, under its row.
+    @Test func theTurnSummaryHandsOffWithItsRow() {
+        let optimistic = sent("next", uuid: "s1")
+        let oldSummary = ChatTurnSummaryPiece.id(optimistic.id)
+        let previous = [piece("\(optimistic.id)/0/0", message: optimistic.id, role: .user), piece(oldSummary, message: oldSummary, role: .assistant)]
+        let current = [piece("u1/0/0", message: "u1", role: .user), piece("u1/summary", message: "u1/summary", role: .assistant)]
+
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current, rows: rows([optimistic.message, user("u1", "next", sentID: "s1")]))
+
+        #expect(handoffs["u1/summary"] == oldSummary)
+    }
+
+    /// The turn's key changes with the row that opened it, so the reader's
+    /// override moves to the copy's key, and an older row with the same
+    /// text is never mistaken for the copy.
+    @Test func anExpandedTurnStaysOpenWhenTheCopyReplacesItsRow() {
+        let optimistic = sent("next")
+        let expansion = ChatTurnExpansion()
+        expansion.setExpanded(true, turn: optimistic.id)
+        expansion.setExpanded(false, turn: "u0")
+        let shown = [piece("u0/0", message: "u0", role: .user), piece("\(optimistic.id)/0", message: optimistic.id, role: .user)]
+        let work = ChatMessage(id: "a1", role: .assistant, blocks: [.thinking("hm"), .markdown("y")], timestamp: nil)
+        let messages = [user("u0", "next"), assistant("a0", "x"), user("u1", "next"), work]
+
+        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: messages) == [optimistic.id: "u1"])
+        #expect(expansion.overrides == ["u0": false, "u1": true])
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(overrides: expansion.overrides))
+        #expect(plan.toggle(before: "a1")?.isExpanded == true)
+    }
+
+    /// The turn moves even without an override, so its clock keeps the
+    /// row's send time.
+    @Test func aTurnWithoutAnOverrideStillMovesItsSendTime() throws {
+        let optimistic = sent("next", uuid: "s1")
+        let expansion = ChatTurnExpansion()
+        let shown = [piece("\(optimistic.id)/0", message: optimistic.id, role: .user)]
+        let copy = user("u1", "next", sentID: "s1")
+        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: [copy]) == [optimistic.id: "u1"])
+        #expect(expansion.overrides.isEmpty)
+        let sentAt = try #require(optimistic.message.timestamp)
+        #expect(expansion.sentAt == ["u1": sentAt])
+    }
+
+    @Test func aRowStillShowingMovesNothing() {
+        let optimistic = sent("next", uuid: "s1")
+        let expansion = ChatTurnExpansion()
+        let shown = [piece("\(optimistic.id)/0", message: optimistic.id, role: .user)]
+        expansion.setExpanded(true, turn: optimistic.id)
+        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: [optimistic.message]).isEmpty)
+        #expect(expansion.overrides == [optimistic.id: true])
+    }
+
     @Test func noOptimisticRowLeavingMeansNoHandoff() {
         let previous = [piece("a/0", message: "a", role: .assistant)]
         let current = previous + [piece("u1/0", message: "u1", role: .user)]
         #expect(ChatListMotion.handoffs(previous: previous, current: current, rows: rows([user("u1", "hi")])).isEmpty)
+    }
+
+    /// The collapsed live turn's row takes the working indicator's place
+    /// rather than growing in beside it as it fades.
+    @Test func theWorkingIndicatorHandsOffToTheLiveRow() {
+        func row(expanded: Bool, live: Bool = true) -> ChatPiece {
+            let toggle = ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: expanded, activity: live ? .working : nil)
+            return ChatPiece(id: "u1/turn", messageID: "u1/turn", role: .assistant, content: .turnToggle(toggle), wash: .none)
+        }
+        let user = piece("u1/0", message: "u1", role: .user)
+        let indicator = ChatPiece(id: ChatPieceSplitter.workingID, messageID: ChatPieceSplitter.workingID, role: .assistant, content: .working, wash: .none)
+        let previous = [user, indicator]
+
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false)], rows: rows([])) == ["u1/turn": indicator.id])
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: true), indicator], rows: rows([])).isEmpty)
+        #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false, live: false)], rows: rows([])).isEmpty)
+    }
+
+    /// The indicator's id returns every turn, so its pair lives only for
+    /// the build it departs in.
+    @Test func theWorkingIndicatorsHandoffIsNeverCarried() {
+        let carried = ["u1/turn": ChatPieceSplitter.workingID, "u2/0": "optimistic/0"]
+        let current = ["u1/0", "u1/turn", "u2/0", ChatPieceSplitter.workingID]
+
+        #expect(ChatListMotion.handoffs([:], carrying: carried, current: current) == ["u2/0": "optimistic/0"])
     }
 
     /// A task notification landing in the same build as the copy grows in

@@ -57,6 +57,17 @@ final class MessageReveal {
         updateSpans()
     }
 
+    /// Moves the reveal to `newPosition` at rest, for a message whose shown
+    /// blocks changed under it.
+    fileprivate func rebase(to newPosition: Double) {
+        guard newPosition != position else { return }
+        velocity = 0
+        samples.removeAll()
+        position = newPosition
+        faded = newPosition
+        updateSpans()
+    }
+
     fileprivate func settle() {
         velocity = 0
         samples.removeAll()
@@ -298,8 +309,19 @@ final class ChatRevealModel: NSObject {
     ///
     /// A message in `settling` whose reveal had already finished jumps to its
     /// new length instead of revealing the difference: it grew because a
-    /// chip's title arrived, not because more of it was written.
-    func update(targets: [(messageID: String, length: Int)], settling: Set<String> = []) {
+    /// chip's title arrived, not because more of it was written. A message
+    /// in `jumping` jumps whether or not its reveal had finished: folding
+    /// its turn moved its text along the reveal.
+    ///
+    /// A message in `rebasing` first moves to the position given, so a fold
+    /// that changes which of its blocks show neither replays what was shown
+    /// nor skips what was uncovered (`ChatReveal.rebasedPositions`).
+    func update(
+        targets: [(messageID: String, length: Int)],
+        settling: Set<String> = [],
+        jumping: Set<String> = [],
+        rebasing: [String: Double] = [:]
+    ) {
         let animates = isPrimed && !screensAreAsleep && AppSettings.shared.animateCharacterReveal
         // A stream that never named its message, taken over by the
         // transcript's copy under a real id.
@@ -313,15 +335,20 @@ final class ChatRevealModel: NSObject {
             var wasSettled = false
             if let existing = reveals[id] {
                 reveal = existing
-                wasSettled = existing.isSettled
+                // A message that showed nothing has nothing to keep still:
+                // a fold uncovering its reply reveals it.
+                wasSettled = existing.isSettled && existing.target > 0
             } else if let claimed = unclaimed {
                 reveal = claimed
                 unclaimed = nil
             } else {
                 reveal = MessageReveal(position: animates ? 0 : target, target: target)
             }
+            if let rebased = rebasing[id] { reveal.rebase(to: rebased) }
             reveal.target = target
-            if !animates || reveal.position > target || (wasSettled && settling.contains(id)) { reveal.settle() }
+            if !animates || reveal.position > target || (wasSettled && settling.contains(id)) || jumping.contains(id) {
+                reveal.settle()
+            }
             next[id] = reveal
         }
         reveals = next
@@ -831,7 +858,7 @@ enum ChatReveal {
         case let .listSegment(segment): segment.items.reduce(0) { $0 + length(of: $1.text) }
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .agentPeer, .agentMessageToggle, .notice, .image,
              .working, .waitingOnSubagents: 0
-        case .turnToggle: 0
+        case .turnToggle, .turnSummary: 0
         }
     }
 
@@ -874,6 +901,53 @@ enum ChatReveal {
         var lengths: [String: Int] = [:]
         for piece in pieces { lengths[piece.messageID, default: 0] += piece.revealLength }
         return messages.map { ($0.id, lengths[$0.id] ?? 0) }
+    }
+
+    /// Where each message in `changed` stands along its new reveal, given
+    /// where it stood along its old one.
+    ///
+    /// Pieces keep their ids whichever blocks a fold hides, so the new
+    /// position runs through the new pieces in order for as long as each was
+    /// already fully revealed, and stops inside the first one the old reveal
+    /// was partway through, or at the start of the first one it never drew.
+    /// A piece the fold uncovered counts as revealed when the reader already
+    /// saw text after it, so that text never replays; otherwise the position
+    /// stops at its start, and it reveals.
+    static func rebasedPositions(
+        previous: [ChatPiece],
+        current: [ChatPiece],
+        changed: Set<String>,
+        position: (String) -> Double?
+    ) -> [String: Double] {
+        guard !changed.isEmpty else { return [:] }
+        var old: [String: ChatPiece] = [:]
+        for piece in previous where changed.contains(piece.messageID) { old[piece.id] = piece }
+        var result: [String: Double] = [:]
+        var stopped: Set<String> = []
+        // Where each message's run of uncovered pieces since the last old
+        // piece starts.
+        var uncoveredFrom: [String: Double] = [:]
+        for piece in current where changed.contains(piece.messageID) && piece.role == .assistant
+            && !piece.content.isActivityIndicator {
+            let id = piece.messageID
+            guard !stopped.contains(id), let reached = position(id) else { continue }
+            guard let before = old[piece.id] else {
+                if uncoveredFrom[id] == nil { uncoveredFrom[id] = Double(piece.revealOffset) }
+                continue
+            }
+            let start = Double(before.revealOffset)
+            let length = Double(before.revealLength)
+            let revealed = min(max(reached - start, 0), length)
+            if revealed > 0 || length == 0 && reached >= start {
+                result[id] = Double(piece.revealOffset) + revealed
+                uncoveredFrom[id] = nil
+            } else {
+                result[id] = uncoveredFrom[id] ?? Double(piece.revealOffset)
+            }
+            if reached < start || revealed < length { stopped.insert(id) }
+        }
+        for (id, from) in uncoveredFrom where !stopped.contains(id) { result[id] = from }
+        return result
     }
 
     /// A table's cells in the order the reveal crosses them: row-major, each

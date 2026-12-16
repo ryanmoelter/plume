@@ -60,6 +60,13 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @State private var untabbedCache = ChatPieceCache()
     /// The reference revision the pieces were last built at.
     @State private var builtReferenceRevision = 0
+    @State private var builtTurnPolicy: ChatTurnCollapse.Policy?
+    /// The blocks the last build's turns hid, per message, so the next can
+    /// rebase the reveal of a message whose shown blocks changed.
+    @State private var builtHiddenBlocks: [String: IndexSet] = [:]
+    /// When the live turn started, which its clocks count from in place of
+    /// the tab's working clock: answering a permission prompt restarts that.
+    @State private var liveTurnStartedAt: Date?
     /// This view instance, to `ReferenceChipStore`.
     @State private var chipMount = UUID()
     /// The agent messages the reader has opened past their preview. View
@@ -196,7 +203,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 animate: settings.animateChatMotion,
                 trailingInset: bottomPadding + floatingPanelHeight,
                 chatFontSize: chatFontSize,
-                workStartedAt: tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
+                workStartedAt: liveTurnStartedAt ?? tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
                 linkDirectory: linkDirectory,
                 arrivals: arrivals,
                 handoffs: handoffs
@@ -208,7 +215,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             onOpenPlan: onOpenPlan,
             onToggleAgentMessage: toggleAgentMessage,
             onToggleTurn: toggleTurn,
-            onVisiblePieceIDs: { visiblePieceIDs = $0 },
+            onVisiblePieceIDs: visiblePiecesChanged,
             onDetachedChange: { jumpButton.isDetached = $0 }
         )
         .onChange(of: messages, initial: true) { rebuildPieces() }
@@ -217,6 +224,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         .onChange(of: rebuildRequest) { rebuildPieces() }
         .onChange(of: turnExpansion.overrides) { rebuildPieces() }
         .onChange(of: settings.collapsesFinishedTurns) { rebuildPieces() }
+        .onChange(of: turnSummaryInputs) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
         .onChange(of: dimensions.contentWidth) { rebuildPieces() }
         .onChange(of: referenceRevision) { rebuildPieces() }
@@ -271,21 +279,45 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// place: the turn's work opens and closes below it.
     private func toggleTurn(_ key: String) {
         let id = ChatTurnCollapse.toggleID(key)
-        guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let isExpanded, _) = row.content
+        guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let toggle) = row.content
         else { return }
         commands.hold(pieceID: id, overridingFollow: true)
         // The overrides changing rebuilds the pieces.
-        turnExpansion.setExpanded(!isExpanded, turn: key)
+        turnExpansion.setExpanded(!toggle.isExpanded, turn: key)
     }
 
     private var turnExpansion: ChatTurnExpansion {
         tabID.map(ChatTurnExpansion.forTab) ?? untabbedTurns
     }
 
+    private func visiblePiecesChanged(_ ids: Set<String>) {
+        visiblePieceIDs = ids
+        turnSummaries?.setVisiblePieceIDs(ids)
+    }
+
+    private var summaryMode: TurnSummaryMode {
+        settings.turnSummaryMode.effective(collapsesTurns: settings.collapsesFinishedTurns)
+    }
+
+    private var turnSummaryInputs: TurnSummaryInputs {
+        TurnSummaryInputs(mode: summaryMode, revision: turnSummaries?.revision ?? 0)
+    }
+
+    private struct TurnSummaryInputs: Equatable {
+        var mode: TurnSummaryMode
+        var revision: Int
+    }
+
+    /// The turn summary, which a list without a tab goes without.
+    private var turnSummaries: ChatTurnSummaries? {
+        tabID.map(ChatTurnSummaries.forTab)
+    }
+
     private var turnPolicy: ChatTurnCollapse.Policy {
         ChatTurnCollapse.Policy(
             collapsesFinishedTurns: settings.collapsesFinishedTurns,
-            overrides: turnExpansion.overrides
+            overrides: turnExpansion.overrides,
+            sentAt: turnExpansion.sentAt
         )
     }
 
@@ -320,13 +352,28 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
 
     private func rebuildPiecesNow() {
         let merged = ChatStreamHandoff.merge(messages, live: live)
+        let movedTurns = turnExpansion.handOver(departing: Array(shownOptimisticRows.values), shown: shownPieces, to: merged)
+        if !movedTurns.isEmpty {
+            builtTurnPolicy?.moveOverrides(movedTurns)
+            tabID.map(ChatActivityPacing.forTab)?.moveTurn(movedTurns)
+            self.turnSummaries?.moveTurns(movedTurns)
+        }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
         let revision = referenceRevision
         let policy = turnPolicy
         var turns = ChatTurnCollapse.Plan.empty
+        let replyIsFinal = !status.isActive && !status.wantsAttention
+        let workStartedAt = tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) }
+        let pacing = tabID.map(ChatActivityPacing.forTab)
+        let turnSummaries = turnSummaries
         let split = { (status: TaskStatus) in
-            turns = cache.turnPlans.plan(for: merged, status: status, policy: policy)
+            turns = cache.turnPlans.plan(
+                for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal, workStartedAt: workStartedAt
+            )
+            turns.anchorLiveClock(workStartedAt: workStartedAt)
+            pacing?.pace(&turns)
+            turnSummaries?.annotate(&turns, messages: merged, mode: summaryMode)
             return cache.pieces(
                 for: merged,
                 status: status,
@@ -354,12 +401,31 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         // being written.
         settling.formUnion(turns.finishedMessageIDs)
         builtReferenceRevision = revision
+        let jumping = builtTurnPolicy.map { turns.messageIDs(toggledSince: $0, by: policy) } ?? []
+        builtTurnPolicy = policy
+        let hiddenBlocks = turns.hiddenBlocks
+        let refolded = Set(hiddenBlocks.keys).union(builtHiddenBlocks.keys)
+            .filter { hiddenBlocks[$0] != builtHiddenBlocks[$0] && !jumping.contains($0) }
+        let model = revealModel
+        let rebasing = ChatReveal.rebasedPositions(previous: pieces, current: rebuilt, changed: refolded) {
+            model?.reveal(for: $0)?.position
+        }
         // Before the pieces reach the list, so a new message's rows mount
         // with its reveal already in place.
-        revealModel?.update(targets: ChatReveal.targets(of: merged, pieces: rebuilt), settling: settling)
+        revealModel?.update(
+            targets: ChatReveal.targets(of: merged, pieces: rebuilt),
+            settling: settling,
+            jumping: jumping,
+            rebasing: rebasing
+        )
         let turnEnded = status == .awaitingReply || status == .waitingOnSubagents
         heldTurnTargets = turnEnded ? revealModel?.unsettledTargets ?? [:] : [:]
         if !heldTurnTargets.isEmpty { rebuilt = split(status == .waitingOnSubagents ? status : .working) }
+        // Only now is `turns` the plan whose pieces the list draws.
+        pacing?.commit()
+        turnSummaries?.commit()
+        liveTurnStartedAt = turns.liveTurnStartedAt
+        builtHiddenBlocks = turns.hiddenBlocks
         pieces = rebuilt
         showRevealedPieces()
         outline = cache.outline

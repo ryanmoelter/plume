@@ -82,6 +82,7 @@ final class AppSettings {
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
         static let labsVMsEnabled = "labsVMsEnabled"
         static let labsReviewEnabled = "labsReviewEnabled"
+        static let turnSummaryMode = "PlumeTurnSummaryMode"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
         static let showsKeepAwakeDebugReadout = "showsKeepAwakeDebugReadout"
@@ -315,6 +316,12 @@ final class AppSettings {
         #if DEBUG
         // Set in init, so the forced value never reaches the defaults.
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
+        #endif
+        self.turnSummaryMode = defaults.string(forKey: Key.turnSummaryMode).flatMap(TurnSummaryMode.init(rawValue:)) ?? .oneLine
+        #if DEBUG
+        if let forced = ProcessInfo.processInfo.environment["PLUME_TURN_SUMMARY"].flatMap(TurnSummaryMode.init(rawValue:)) {
+            self.turnSummaryMode = forced
+        }
         #endif
         self.maxConcurrentSimulators = DeviceLimits.storedMaxSimulators(in: defaults)
         self.maxConcurrentEmulators = DeviceLimits.storedMaxEmulators(in: defaults)
@@ -610,9 +617,9 @@ final class AppSettings {
         }
     }
 
-    /// Whether a finished turn folds its work behind a "Worked for" row
-    /// once the next turn starts. Off, every turn starts expanded, and its
-    /// row still folds it by hand.
+    /// Whether every turn, live or finished, starts with its work folded
+    /// behind its toggle row. Off, every turn starts expanded, and its row
+    /// still folds it by hand.
     var collapsesFinishedTurns: Bool {
         didSet {
             defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
@@ -949,6 +956,13 @@ final class AppSettings {
     var labsReviewEnabled: Bool {
         didSet {
             defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
+        }
+    }
+
+    /// What the on-device model says about a collapsed turn.
+    var turnSummaryMode: TurnSummaryMode {
+        didSet {
+            defaults.set(turnSummaryMode.rawValue, forKey: Key.turnSummaryMode)
         }
     }
 

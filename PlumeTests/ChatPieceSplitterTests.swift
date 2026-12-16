@@ -566,13 +566,19 @@ struct ChatPieceSplitterTests {
         #expect(result[2].topInset == dimensions.blockSpacing)
     }
 
-    @Test func theWorkingIndicatorSitsWellBelowWhateverPrecedesIt() {
+    /// Well below prose, so it never reads as more of the reply, and close
+    /// under a call, as the next step of the run.
+    @Test func theWorkingIndicatorSitsWellBelowProseAndCloseUnderACall() {
         let following = pieces(
             [message("m", .assistant, [.markdown("hi")])],
             status: .working
         )
         #expect(following.last?.topInset == dimensions.workingIndicatorSpacing)
         #expect(dimensions.workingIndicatorSpacing >= dimensions.messageSpacing)
+
+        let afterCall = pieces([message("m", .assistant, [toolCall("t1")])], status: .working)
+        #expect(afterCall.map(\.id) == ["m/0", "working"])
+        #expect(afterCall.last?.topInset == dimensions.messageBlockSpacing)
 
         let alone = pieces([message("m", .assistant, [])], status: .working)
         #expect(alone.map(\.id) == ["working"])

@@ -165,6 +165,7 @@ struct InteractiveToolRow: View, ThemedView {
                 }
                 .buttonStyle(.borderedProminent)
                 .paneKeyboardShortcut(.defaultAction)
+                .plumeID(AccessibilityID.interactiveToolSubmit, label: action.label)
                 .disabled(!answerState.isComplete(for: [question]))
             }
             .font(typography.caption.font)
