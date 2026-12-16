@@ -23,6 +23,18 @@ struct SessionJSONLReaderTests {
         #expect(repo != worktree)
     }
 
+    /// Matches the folders `claude -p` 2.1.348 created for paths holding
+    /// these characters.
+    @Test(arguments: [
+        ("/Users/me/Plume/ /ryanm-x", "-Users-me-Plume---ryanm-x"),
+        ("/Users/me/enc a_b+c~d@e(f)g,h'i#j", "-Users-me-enc-a-b-c-d-e-f-g-h-i-j"),
+        ("/Users/me/MixedCase09", "-Users-me-MixedCase09"),
+        ("/Users/me/j=é🙂k", "-Users-me-j----k"),
+    ])
+    func everyCharacterButAnASCIILetterOrDigitBecomesADash(path: String, encoded: String) {
+        #expect(SessionJSONLReader.encodedProjectDirectory(for: path) == encoded)
+    }
+
     @Test func trailingSlashesAreIgnored() {
         #expect(SessionJSONLReader.encodedProjectDirectory(for: "/Users/me/dev/")
             == SessionJSONLReader.encodedProjectDirectory(for: "/Users/me/dev"))
