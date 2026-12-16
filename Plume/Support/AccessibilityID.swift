@@ -267,9 +267,19 @@ enum AccessibilityID {
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
-    /// Opens a modal file panel, which drivers can't reach; `markdown.open` and `plume open` can.
+    /// Both show the markdown open palette.
     static let newMarkdownTabMenuItem = "new-markdown-tab-menu-item"
     static let openMarkdownCommand = "open-markdown-command"
+    /// `label` is the project root; `value` is "searching" or "ready".
+    static let markdownOpenPalette = "markdown-open-palette"
+    static let markdownOpenField = "markdown-open-field"
+    /// Labelled with the file's path relative to the project root.
+    static let markdownOpenRow = "markdown-open-row"
+    /// Labelled with the path it creates; `value` starts "refused:" when the name can't be created.
+    static let markdownOpenCreate = "markdown-open-create"
+    /// Shows the modal open panel, which drivers can't reach.
+    static let markdownOpenFolder = "markdown-open-folder"
+    static let markdownOpenError = "markdown-open-error"
     static let saveCommand = "save-command"
     /// A markdown tab's text view; `value` is "dirty" while it has unsaved changes.
     static let markdownEditor = "markdown-editor"

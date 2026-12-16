@@ -130,10 +130,12 @@ enum PlumeShortcuts {
     static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
     static let save = MenuShortcut("s")
+    /// Claimed from terminals too, so a terminal program never sees ⌘O.
+    static let open = MenuShortcut("o")
 
     private static let fixed: [MenuShortcut] = [
         showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
-        save,
+        save, open,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -188,7 +190,8 @@ struct PlumeCommands: Commands {
 
             Divider()
 
-            Button("Open Markdown File…") { task?.openMarkdownFile?() }
+            Button("Open…") { task?.openMarkdownFile?() }
+                .keyboardShortcut(PlumeShortcuts.open)
                 .plumeID(AccessibilityID.openMarkdownCommand)
                 .disabled(task?.openMarkdownFile == nil)
         }

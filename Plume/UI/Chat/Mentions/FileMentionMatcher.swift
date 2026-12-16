@@ -24,18 +24,20 @@ nonisolated enum FileMentionMatcher {
     static func matches(
         _ query: String,
         in entries: [MentionCandidate.FileEntry],
-        limit: Int = defaultLimit
+        limit: Int = defaultLimit,
+        matchesAnySubsequence: Bool = false
     ) -> [RankedMention] {
-        matches(query, in: entries.map(Prepared.init), limit: limit)
+        matches(query, in: entries.map(Prepared.init), limit: limit, matchesAnySubsequence: matchesAnySubsequence)
     }
 
     static func matches(
         _ query: String,
         in entries: [Prepared],
-        limit: Int = defaultLimit
+        limit: Int = defaultLimit,
+        matchesAnySubsequence: Bool = false
     ) -> [RankedMention] {
         guard limit > 0 else { return [] }
-        let pattern = Pattern(query)
+        let pattern = Pattern(query, matchesAnySubsequence: matchesAnySubsequence)
         // A bare `@` matches every entry, so keep only the best `limit` rather
         // than sorting a listing that can hold 200,000 paths.
         var best: [Scored] = []
@@ -79,9 +81,9 @@ nonisolated enum FileMentionMatcher {
         let folders: [String]
         let isPathLike: Bool
 
-        init(_ query: String) {
+        init(_ query: String, matchesAnySubsequence: Bool) {
             var text = query.trimmingCharacters(in: .whitespaces).lowercased()
-            isPathLike = text.contains("/") || text.contains(".") || text.hasPrefix("~")
+            isPathLike = matchesAnySubsequence || text.contains("/") || text.contains(".") || text.hasPrefix("~")
             if text.hasPrefix("./") { text.removeFirst(2) }
             whole = Array(text)
             let parts = text.split(separator: "/").map(String.init)

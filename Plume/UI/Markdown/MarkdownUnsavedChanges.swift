@@ -274,16 +274,15 @@ enum MarkdownTabActions {
         }
     }
 
-    /// Asks for a markdown file with a modal panel starting in the folder of
-    /// the tab `pane` shows, or the selected tab when nil, and opens it as a
-    /// tab of `task` in that pane.
-    static func chooseAndOpen(in task: WorkTask, pane: Int? = nil, context: ModelContext) {
+    /// Asks for a markdown file with a modal panel starting in `directory`,
+    /// and opens it as a tab of `task` in `pane`, or the focused pane when nil.
+    static func chooseAndOpen(in task: WorkTask, pane: Int? = nil, directory: String?, context: ModelContext) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = MarkdownFileKind.extensions.compactMap { UTType(filenameExtension: $0) } + [.plainText]
-        if let directory = TaskStore.shownTab(inPane: pane, of: task).flatMap({ TabDirectoryStore.shared.directory(for: $0) }) {
+        if let directory {
             panel.directoryURL = URL(fileURLWithPath: directory, isDirectory: true)
         }
         guard panel.runModal() == .OK, let url = panel.url else { return }

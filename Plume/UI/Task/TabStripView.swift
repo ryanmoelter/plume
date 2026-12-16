@@ -155,7 +155,7 @@ struct TabStripView: View {
     }
 
     private func openMarkdownFile() {
-        MarkdownTabActions.chooseAndOpen(in: task, pane: pane, context: context)
+        MarkdownOpenPrompt.shared.show(for: task, pane: pane)
     }
 
     /// The shown chips' horizontal extents, in strip order.

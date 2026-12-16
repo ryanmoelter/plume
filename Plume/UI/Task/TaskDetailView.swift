@@ -27,7 +27,10 @@ struct TaskDetailView: View {
             PullRequestOpening.shared.setWindow(window, for: openingOwner)
             MarkdownTabOpening.shared.setWindow(window, for: openingOwner)
         })
-        .onChange(of: task.id, initial: true) { registerPullRequestOpening() }
+        .onChange(of: task.id, initial: true) { old, _ in
+            registerPullRequestOpening()
+            if old != task.id, MarkdownOpenPrompt.shared.request?.taskID == old { MarkdownOpenPrompt.shared.dismiss() }
+        }
         .onAppear { registerPullRequestOpening() }
         .onDisappear {
             PullRequestOpening.shared.unregister(owner: openingOwner)
@@ -101,6 +104,7 @@ struct TaskDetailView: View {
                     committedLayout: committed,
                     draggedFraction: $draggedFraction
                 )
+                .overlay { MarkdownOpenPaletteHost(task: task) }
             }
         }
     }

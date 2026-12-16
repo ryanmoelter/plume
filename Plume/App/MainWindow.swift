@@ -353,7 +353,7 @@ struct MainWindow: View {
                             return { mode in ReviewModeStore.shared.setMode(mode, for: tab.id) }
                         },
                         openMarkdownFile: task.isSurface ? nil : {
-                            MarkdownTabActions.chooseAndOpen(in: task, context: window.context)
+                            MarkdownOpenPrompt.shared.show(for: task)
                         },
                         saveSelectedTab: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
                             guard tab.kind == .markdown,
