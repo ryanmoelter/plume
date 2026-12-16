@@ -17,6 +17,7 @@ struct TaskDetailView: View {
     /// new content in the one after, so no turn does two of the three.
     @State private var contentTask: WorkTask?
     @State private var contentRequest = ContentMountRequest()
+    @State private var readinessOwner = UUID()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -38,11 +39,11 @@ struct TaskDetailView: View {
         }
         .onAppear { registerPullRequestOpening() }
         .onChange(of: task.id, initial: true) { old, new in
-            if old != new { ContentReadiness.shared.setTaskContentMounted(false, taskID: old) }
+            if old != new { ContentReadiness.shared.setContent(nil, mountedBy: readinessOwner) }
             mountContent(of: task)
         }
         .onDisappear {
-            ContentReadiness.shared.setTaskContentMounted(false, taskID: task.id)
+            ContentReadiness.shared.setContent(nil, mountedBy: readinessOwner)
             contentRequest.taskID = nil
             contentTask = nil
             PullRequestOpening.shared.unregister(owner: openingOwner)
@@ -146,7 +147,7 @@ struct TaskDetailView: View {
         let mount: @MainActor () -> Void = {
             guard request.taskID == taskID else { return }
             contentTask = incoming
-            ContentReadiness.shared.setTaskContentMounted(true, taskID: taskID)
+            ContentReadiness.shared.setContent(taskID, mountedBy: readinessOwner)
         }
         AfterCommit.perform {
             guard request.taskID == taskID else { return }

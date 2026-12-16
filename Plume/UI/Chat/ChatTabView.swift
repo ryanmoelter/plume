@@ -591,7 +591,10 @@ struct ChatTabView: View, ThemedView {
         .chatLinkHandling(directory: gitDirectory.map { URL(fileURLWithPath: $0) })
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
         .onAppear { registerWatchIfNeeded() }
-        .onAppear { ChatSurfaceStage.mount(after: .rows, advanceSurface) }
+        .onAppear {
+            ContentReadiness.shared.chatMounted(tabID: tab.id)
+            ChatSurfaceStage.mount(after: .rows, advanceSurface)
+        }
         .onChange(of: readinessExpectation, initial: true) { _, expectation in
             if let expectation { ContentReadiness.shared.setChatSurface(expectation, tabID: tab.id) }
         }

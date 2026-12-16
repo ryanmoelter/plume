@@ -18,17 +18,28 @@ enum ChatRowsExpectation: Equatable {
 
 /// The facts readiness is decided from, keyed by tab or task ID. Pure, so
 /// the rules are testable without views.
+///
+/// Several windows can show one task, so a task stays mounted while any
+/// window's content holds it, and a chat stays mounted while any of its
+/// views does.
 struct ContentReadinessState: Equatable {
-    /// Tasks whose tab content is mounted.
-    private(set) var mountedTasks: Set<UUID> = []
+    /// The task each window's tab content has mounted, by the owner that
+    /// mounted it.
+    private(set) var mountedContent: [UUID: UUID] = [:]
+    /// How many views show each chat tab.
+    private(set) var chatMounts: [UUID: Int] = [:]
     /// Chat tabs whose surface has mounted every stage, with what the list
     /// is expected to show.
     private(set) var chatSurfaces: [UUID: ChatRowsExpectation] = [:]
     /// Chat tabs whose list has placed rows since the surface mounted.
     private(set) var rowsPlaced: Set<UUID> = []
 
+    func isTaskMounted(_ taskID: UUID) -> Bool {
+        mountedContent.values.contains(taskID)
+    }
+
     func isReady(tabID: UUID, taskID: UUID, kind: ContentReadinessKind) -> Bool {
-        guard mountedTasks.contains(taskID) else { return false }
+        guard isTaskMounted(taskID) else { return false }
         switch kind {
         case .mounted:
             return true
@@ -41,8 +52,9 @@ struct ContentReadinessState: Equatable {
         }
     }
 
-    mutating func setTaskContentMounted(_ mounted: Bool, taskID: UUID) {
-        if mounted { mountedTasks.insert(taskID) } else { mountedTasks.remove(taskID) }
+    /// `taskID` nil means `owner` shows no content.
+    mutating func setContent(_ taskID: UUID?, mountedBy owner: UUID) {
+        mountedContent[owner] = taskID
     }
 
     mutating func setChatSurface(_ expectation: ChatRowsExpectation?, tabID: UUID) {
@@ -56,8 +68,16 @@ struct ContentReadinessState: Equatable {
         rowsPlaced.insert(tabID).inserted
     }
 
-    /// A chat unmounting forgets its rows, so the next mount waits for its own.
+    mutating func chatMounted(tabID: UUID) {
+        chatMounts[tabID, default: 0] += 1
+    }
+
+    /// The last view of a chat unmounting forgets its rows, so the next
+    /// mount waits for its own.
     mutating func chatUnmounted(tabID: UUID) {
+        let remaining = (chatMounts[tabID] ?? 0) - 1
+        chatMounts[tabID] = remaining > 0 ? remaining : nil
+        guard remaining <= 0 else { return }
         chatSurfaces[tabID] = nil
         rowsPlaced.remove(tabID)
     }
@@ -147,9 +167,9 @@ final class ContentReadiness {
         return subscription
     }
 
-    func setTaskContentMounted(_ mounted: Bool, taskID: UUID) {
-        guard state.mountedTasks.contains(taskID) != mounted else { return }
-        state.setTaskContentMounted(mounted, taskID: taskID)
+    func setContent(_ taskID: UUID?, mountedBy owner: UUID) {
+        guard state.mountedContent[owner] != taskID else { return }
+        state.setContent(taskID, mountedBy: owner)
         scheduleDelivery()
     }
 
@@ -159,8 +179,11 @@ final class ContentReadiness {
         scheduleDelivery()
     }
 
+    func chatMounted(tabID: UUID) {
+        state.chatMounted(tabID: tabID)
+    }
+
     func chatUnmounted(tabID: UUID) {
-        guard state.chatSurfaces[tabID] != nil || state.rowsPlaced.contains(tabID) else { return }
         state.chatUnmounted(tabID: tabID)
     }
 

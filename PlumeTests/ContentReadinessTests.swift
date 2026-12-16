@@ -5,27 +5,29 @@ import Testing
 
 /// A tab is ready only once its task's content has mounted. A chat also
 /// needs its composer stage mounted and, when it has a conversation, rows
-/// placed; one still waiting on its transcript is never ready. Unmounting a
-/// chat forgets its rows, and the store calls back once, after a commit, or
-/// on its timeout.
+/// placed; one still waiting on its transcript is never ready. A task or chat
+/// stays mounted while any window shows it, the last unmount forgets a
+/// chat's rows, and the store calls back once, after a commit, or on its
+/// timeout.
 @MainActor
 struct ContentReadinessTests {
     let task = UUID()
     let tab = UUID()
+    let window = UUID()
 
     @Test func nothingIsReadyBeforeItsTaskMounts() {
         var state = ContentReadinessState()
         state.setChatSurface(.noRows, tabID: tab)
         #expect(!state.isReady(tabID: tab, taskID: task, kind: .mounted))
         #expect(!state.isReady(tabID: tab, taskID: task, kind: .chat))
-        state.setTaskContentMounted(true, taskID: task)
+        state.setContent(task, mountedBy: window)
         #expect(state.isReady(tabID: tab, taskID: task, kind: .mounted))
         #expect(state.isReady(tabID: tab, taskID: task, kind: .chat))
     }
 
     @Test func chatWaitsForItsSurfaceAndRows() {
         var state = ContentReadinessState()
-        state.setTaskContentMounted(true, taskID: task)
+        state.setContent(task, mountedBy: window)
         #expect(!state.isReady(tabID: tab, taskID: task, kind: .chat))
 
         state.setChatSurface(.waitingForTranscript, tabID: tab)
@@ -41,7 +43,7 @@ struct ContentReadinessTests {
 
     @Test func rowsPlacedBeforeTheSurfaceStillCount() {
         var state = ContentReadinessState()
-        state.setTaskContentMounted(true, taskID: task)
+        state.setContent(task, mountedBy: window)
         state.noteRowsPlaced(tabID: tab)
         state.setChatSurface(.showsRows, tabID: tab)
         #expect(state.isReady(tabID: tab, taskID: task, kind: .chat))
@@ -49,15 +51,37 @@ struct ContentReadinessTests {
 
     @Test func unmountingForgetsRowsAndUnmountedTasksAreNotReady() {
         var state = ContentReadinessState()
-        state.setTaskContentMounted(true, taskID: task)
+        state.setContent(task, mountedBy: window)
+        state.chatMounted(tabID: tab)
         state.setChatSurface(.showsRows, tabID: tab)
         state.noteRowsPlaced(tabID: tab)
         state.chatUnmounted(tabID: tab)
         state.setChatSurface(.showsRows, tabID: tab)
         #expect(!state.isReady(tabID: tab, taskID: task, kind: .chat))
 
-        state.setTaskContentMounted(false, taskID: task)
+        state.setContent(nil, mountedBy: window)
         #expect(!state.isReady(tabID: tab, taskID: task, kind: .mounted))
+    }
+
+    @Test func aTaskOrChatStaysMountedWhileAnotherWindowShowsIt() {
+        let otherWindow = UUID()
+        let otherTask = UUID()
+        var state = ContentReadinessState()
+        state.setContent(task, mountedBy: window)
+        state.setContent(task, mountedBy: otherWindow)
+        state.chatMounted(tabID: tab)
+        state.chatMounted(tabID: tab)
+        state.setChatSurface(.showsRows, tabID: tab)
+        state.noteRowsPlaced(tabID: tab)
+
+        state.setContent(otherTask, mountedBy: otherWindow)
+        state.chatUnmounted(tabID: tab)
+        #expect(state.isReady(tabID: tab, taskID: task, kind: .chat))
+
+        state.setContent(nil, mountedBy: window)
+        state.chatUnmounted(tabID: tab)
+        #expect(!state.isReady(tabID: tab, taskID: task, kind: .mounted))
+        #expect(state.chatSurfaces[tab] == nil && !state.rowsPlaced.contains(tab))
     }
 
     @Test func storeCallsBackOnceWhenReady() async {
@@ -70,7 +94,7 @@ struct ContentReadinessTests {
                 #expect(calls == 1)
                 continuation.resume(returning: outcome)
             }
-            store.setTaskContentMounted(true, taskID: task)
+            store.setContent(task, mountedBy: window)
         }
         #expect(outcome == .ready)
     }
@@ -90,7 +114,7 @@ struct ContentReadinessTests {
         var called = false
         let subscription = store.whenReady([target], timeout: 0.05) { _ in called = true }
         subscription.cancel()
-        store.setTaskContentMounted(true, taskID: task)
+        store.setContent(task, mountedBy: window)
         try await Task.sleep(for: .milliseconds(150))
         #expect(!called)
     }
