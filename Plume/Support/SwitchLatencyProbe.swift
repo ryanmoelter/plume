@@ -34,6 +34,9 @@ enum SwitchLatencyProbe {
         var awaitsReady = false
         var ready: CFTimeInterval?
         var visible: CFTimeInterval?
+        /// Waits for a switch transition to finish revealing the content.
+        var awaitsReveal = false
+        var revealed: CFTimeInterval?
     }
 
     private static var run: Run?
@@ -111,6 +114,19 @@ enum SwitchLatencyProbe {
         run?.ready = CACurrentMediaTime()
     }
 
+    /// A switch transition started, so the measurement runs on until it
+    /// has revealed the content and its animation has finished.
+    static func awaitReveal() {
+        guard run != nil else { return }
+        run?.awaitsReveal = true
+        run?.revealed = nil
+    }
+
+    static func noteRevealed() {
+        guard run != nil, run?.revealed == nil else { return }
+        run?.revealed = CACurrentMediaTime()
+    }
+
     private static func installObserver() {
         guard observer == nil else { return }
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Int.max) { _, _ in
@@ -149,7 +165,8 @@ enum SwitchLatencyProbe {
             current.visible = now
         }
         run = current
-        if current.visible != nil, current.ready != nil || !current.awaitsReady {
+        if current.visible != nil, current.ready != nil || !current.awaitsReady,
+           current.revealed != nil || !current.awaitsReveal {
             finish(at: now, timedOut: false)
         } else if now - current.start > current.timeout {
             finish(at: now, timedOut: true)
@@ -167,6 +184,7 @@ enum SwitchLatencyProbe {
             rowsPlacedMs: current.rowsPlaced.map(ms),
             visibleMs: ms(current.visible ?? now),
             readyMs: current.ready.map(ms),
+            revealedMs: current.revealed.map(ms),
             turns: current.turns,
             expectsRows: current.expectsRows,
             timedOut: timedOut,
@@ -205,6 +223,8 @@ nonisolated struct SwitchLatencyMeasurement: Codable, Equatable {
     var visibleMs: Double
     /// When `ContentReadiness` reported the tab ready, after its frame committed.
     var readyMs: Double? = nil
+    /// When the switch transition finished revealing the content.
+    var revealedMs: Double? = nil
     var turns: Int
     var expectsRows: Bool
     /// The tab placed no rows within the timeout, or another switch began first.
@@ -226,6 +246,7 @@ nonisolated struct SwitchLatencyMeasurement: Codable, Equatable {
         if let rowsPlacedMs { parts.append("rowsPlaced=\(round(rowsPlacedMs))ms") }
         parts.append(timedOut ? "timedOut" : "visible=\(round(visibleMs))ms")
         if let readyMs { parts.append("ready=\(round(readyMs))ms") }
+        if let revealedMs { parts.append("revealed=\(round(revealedMs))ms") }
         parts.append("turns=\(turns)")
         if let longestTurnMs { parts.append("longestTurn=\(round(longestTurnMs))ms") }
         if let hitchesOver16, let hitchesOver33 { parts.append("hitches=\(hitchesOver16)/\(hitchesOver33)") }
@@ -292,6 +313,7 @@ nonisolated struct SwitchLatencyReport: Codable, Equatable {
     var timedOut: Int
     var visibleMs: LatencySummary?
     var readyMs: LatencySummary?
+    var revealedMs: LatencySummary?
     var firstTurnMs: LatencySummary?
     var rowsPlacedMs: LatencySummary?
     var longestTurnMs: LatencySummary?
@@ -306,6 +328,7 @@ nonisolated struct SwitchLatencyReport: Codable, Equatable {
         timedOut = samples.count - complete.count
         visibleMs = LatencySummary(complete.map(\.visibleMs))
         readyMs = LatencySummary(complete.compactMap(\.readyMs))
+        revealedMs = LatencySummary(complete.compactMap(\.revealedMs))
         firstTurnMs = LatencySummary(complete.map(\.firstTurnMs))
         rowsPlacedMs = LatencySummary(complete.compactMap(\.rowsPlacedMs))
         longestTurnMs = LatencySummary(complete.compactMap(\.longestTurnMs))

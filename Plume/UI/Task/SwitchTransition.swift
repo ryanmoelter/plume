@@ -118,6 +118,9 @@ enum SwitchTransitionStyle {
     static let taskDuration: CFTimeInterval = 0.18
     static let tabDuration: CFTimeInterval = 0.15
     static let taskScale: CGFloat = 0.98
+    /// The tab strip's crossfade on a task switch. Short, so the new strip
+    /// has settled by the time a fast load reveals its content.
+    static let chromeDuration: CFTimeInterval = 0.12
     static let tabOffset: CGFloat = 10
 
     static var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -134,6 +137,16 @@ enum SwitchTransitionStyle {
     static func duration(_ base: CFTimeInterval) -> CFTimeInterval {
         (reducesMotion ? min(base, 0.12) : base) * slowFactor
     }
+
+    #if DEBUG
+    /// `PLUME_SWITCH_READY_DELAY=<seconds>` holds back every switch's
+    /// readiness, to show the loading indicator, or with a delay past
+    /// `ContentReadiness.defaultTimeout`, the timeout.
+    static let readyDelay: TimeInterval = ProcessInfo.processInfo.environment["PLUME_SWITCH_READY_DELAY"]
+        .flatMap(TimeInterval.init) ?? 0
+    #else
+    static let readyDelay: TimeInterval = 0
+    #endif
 
     #if DEBUG
     /// `PLUME_SWITCH_ANIMATION_SCALE` stretches every switch transition, so a
@@ -182,10 +195,12 @@ struct TabEntranceOffset: ViewModifier {
 /// Animates switching tasks and tabs from a snapshot of what was on screen.
 ///
 /// The snapshot and its animation go to the render server before the switch
-/// builds anything, so the motion starts on the click and runs while the
-/// main thread builds the incoming view. An opaque backdrop under the
-/// snapshot hides the outgoing view's live content until the incoming view
-/// has committed its first frame; then the backdrop fades out over it.
+/// builds anything, so the outgoing view leaves on the click while the main
+/// thread builds the incoming one. An opaque backdrop under the snapshot's
+/// content band hides the live content until `ContentReadiness` reports the
+/// incoming tabs ready, or gives up waiting; then the content enters and the
+/// backdrop fades out over it. Chrome bands, such as the tab strip, have no
+/// backdrop, so the old chrome crossfades with the new in place.
 /// Nothing here holds or unmounts a tab's view.
 @MainActor
 final class SwitchTransitionController {
@@ -199,12 +214,28 @@ final class SwitchTransitionController {
         return controller
     }
 
+    /// The tabs a switch to `task` reveals: every pane's shown tab.
+    static func readinessTargets(of task: WorkTask?) -> [ContentReadiness.Target] {
+        guard let task else { return [] }
+        let panes = task.panes
+        let shown = Set(task.paneTabIDs(in: panes))
+        return panes.joined().filter { shown.contains($0.id) }.compactMap(ContentReadiness.Target.init)
+    }
+
     private weak var window: NSWindow?
     weak var detailAnchor: NSView?
+    /// The tab content of the task on screen, which scales; the rest of the
+    /// detail column is chrome.
+    private weak var contentAnchor: NSView?
     private var ledger = SwitchTransitionLedger()
     private var overlay: SwitchOverlayView?
-    private weak var animatedDetailLayer: CALayer?
     private var enteringTabIDs: [UUID] = []
+    /// Whether the incoming task's content grows in when it is revealed.
+    private var entersByScale = false
+    private weak var animatedDetailLayer: CALayer?
+    private var reveal = SwitchReveal()
+    private var readiness: ContentReadiness.Subscription?
+    private var indicatorTimer: DispatchWorkItem?
     /// Set from a task switch's start until its first frame commits, so the
     /// tab selection a notification makes alongside it doesn't start a
     /// second transition.
@@ -214,9 +245,17 @@ final class SwitchTransitionController {
         self.window = window
     }
 
+    func setContentAnchor(_ anchor: NSView) {
+        contentAnchor = anchor
+    }
+
+    func releaseContentAnchor(_ anchor: NSView) {
+        if contentAnchor === anchor { contentAnchor = nil }
+    }
+
     // MARK: Task switch
 
-    func beginTaskSwitch() {
+    func beginTaskSwitch(revealing targets: [ContentReadiness.Target]) {
         guard SwitchTransitionStyle.isEnabled else { return }
         guard let anchor = detailAnchor, let contentView = window?.contentView,
               let rect = Self.visibleRect(of: anchor, in: contentView)
@@ -227,30 +266,33 @@ final class SwitchTransitionController {
         let overlay: SwitchOverlayView
         if let running = self.overlay, running.covers([rect]) {
             thaw()
-            token = retarget(running)
+            token = retarget(running, duration: duration)
             overlay = running
         } else {
             guard let snapshot = SwitchSnapshot.capture(rect, of: contentView) else { return cancel() }
             token = start()
-            overlay = install(snapshot: snapshot, panes: [CGRect(origin: .zero, size: rect.size)], frame: rect, in: contentView)
+            let content = contentAnchor.flatMap { Self.visibleRect(of: $0, in: contentView) }
+            let bands = SwitchBands.split(detail: rect, content: content).map {
+                SwitchBand(rect: $0.rect.offsetBy(dx: -rect.minX, dy: -rect.minY), hasBackdrop: $0.hasBackdrop)
+            }
+            overlay = install(snapshot: snapshot, bands: bands, frame: rect, covering: [rect], in: contentView)
             self.overlay = overlay
-            for layer in overlay.snapshotLayers {
+            for (layer, band) in zip(overlay.snapshotLayers, bands) where band.hasBackdrop {
                 Self.animateOut(layer, duration: duration, scale: reduced ? 1 : SwitchTransitionStyle.taskScale, offset: 0)
             }
+            overlay.fadeChromeSlices(duration: SwitchTransitionStyle.duration(SwitchTransitionStyle.chromeDuration))
+            let grown = content ?? rect
+            overlay.growCenter = CGPoint(x: grown.midX, y: grown.midY)
         }
+        entersByScale = !reduced
         isTaskSwitchPending = true
         CATransaction.flush()
 
         AfterCommit.perform { [weak self] in
             guard let self, self.ledger.isCurrent(token) else { return }
             self.isTaskSwitchPending = false
-            if !reduced, let anchor = self.detailAnchor, let host = self.detailColumnView(of: anchor), let layer = host.layer {
-                let center = contentView.convert(CGPoint(x: rect.midX, y: rect.midY), to: host)
-                layer.add(Self.growIn(layer: layer, about: center, duration: duration), forKey: Self.growKey)
-                self.animatedDetailLayer = layer
-            }
-            self.fadeBackdrops(of: overlay, duration: duration, token: token)
         }
+        awaitReveal(of: targets, overlay: overlay, duration: duration, token: token)
     }
 
     // MARK: Tab switch
@@ -289,7 +331,10 @@ final class SwitchTransitionController {
         guard let frame = Self.visibleRect(of: anchor, in: contentView),
               let snapshot = SwitchSnapshot.capture(frame, of: contentView)
         else { return }
-        let cover = install(snapshot: snapshot, panes: [CGRect(origin: .zero, size: frame.size)], frame: frame, in: contentView)
+        let whole = CGRect(origin: .zero, size: frame.size)
+        let cover = install(
+            snapshot: snapshot, bands: [SwitchBand(rect: whole, hasBackdrop: true)], frame: frame, covering: [frame], in: contentView
+        )
         frozen = Freeze(anchor: anchor, picture: .covered(snapshot: snapshot, frame: frame, cover: cover))
     }
 
@@ -306,7 +351,7 @@ final class SwitchTransitionController {
     }
 
     /// `paneRects` are in the frozen anchor's bounds, indexed by pane.
-    func beginTabSwitch(_ switches: [PaneSwitch], paneRects: [CGRect], anchor: NSView) {
+    func beginTabSwitch(_ switches: [PaneSwitch], paneRects: [CGRect], anchor: NSView, revealing targets: [ContentReadiness.Target]) {
         guard let frozen, frozen.anchor === anchor else { return }
         guard let contentView = window?.contentView else { return thaw() }
         thaw()
@@ -321,7 +366,7 @@ final class SwitchTransitionController {
                 paneRects.indices.contains(change.pane) ? anchor.convert(paneRects[change.pane], to: contentView) : nil
             }
             guard changed.count == switches.count, running.covers(changed) else { return cancel() }
-            token = retarget(running)
+            token = retarget(running, duration: duration)
             overlay = running
         case .covered(let snapshot, let frame, _):
             let local = switches.compactMap { change -> CGRect? in
@@ -329,8 +374,9 @@ final class SwitchTransitionController {
             }
             guard local.count == switches.count else { return cancel() }
             token = start()
-            let panes = local.map { anchor.convert($0, to: contentView).offsetBy(dx: -frame.minX, dy: -frame.minY) }
-            overlay = install(snapshot: snapshot, panes: panes, frame: frame, in: contentView)
+            let panes = local.map { anchor.convert($0, to: contentView) }
+            let bands = panes.map { SwitchBand(rect: $0.offsetBy(dx: -frame.minX, dy: -frame.minY), hasBackdrop: true) }
+            overlay = install(snapshot: snapshot, bands: bands, frame: frame, covering: panes, in: contentView)
             self.overlay = overlay
             for (layer, change) in zip(overlay.snapshotLayers, switches) {
                 let offset = reduced ? 0 : -change.direction.sign * SwitchTransitionStyle.tabOffset
@@ -342,65 +388,64 @@ final class SwitchTransitionController {
             enteringTabIDs.append(change.incomingTabID)
         }
         CATransaction.flush()
+        awaitReveal(of: targets, overlay: overlay, duration: duration, token: token)
+    }
 
-        AfterCommit.perform { [weak self] in
-            guard let self, self.ledger.isCurrent(token) else { return }
-            for id in self.enteringTabIDs { TabEntrance.shared.settle(id, duration: duration) }
-            self.enteringTabIDs = []
-            self.fadeBackdrops(of: overlay, duration: duration, token: token)
+    // MARK: Reveal
+
+    /// Reveals the incoming content once every target is ready, or once
+    /// readiness gives up, and fades the indicator in if that takes long.
+    private func awaitReveal(of targets: [ContentReadiness.Target], overlay: SwitchOverlayView, duration: CFTimeInterval, token: Int) {
+        #if DEBUG
+        SwitchLatencyProbe.awaitReveal()
+        #endif
+        let indicator = DispatchWorkItem { [weak self, weak overlay] in
+            guard let self, let overlay, self.ledger.isCurrent(token), self.reveal.indicatorDelayElapsed() else { return }
+            overlay.showIndicator(duration: duration)
+        }
+        indicatorTimer = indicator
+        DispatchQueue.main.asyncAfter(deadline: .now() + SwitchReveal.indicatorDelay * SwitchTransitionStyle.slowFactor, execute: indicator)
+        let settle: @MainActor (ContentReadiness.Outcome) -> Void = { [weak self, weak overlay] outcome in
+            guard let self, let overlay, self.ledger.isCurrent(token), self.reveal.contentSettled() else { return }
+            self.readiness = nil
+            self.indicatorTimer?.cancel()
+            self.indicatorTimer = nil
+            if outcome == .timedOut { Log.app.info("switch-reveal timed out waiting for content") }
+            self.revealContent(of: overlay, duration: duration, token: token)
+        }
+        if targets.isEmpty {
+            AfterCommit.perform { settle(.ready) }
+        } else if SwitchTransitionStyle.readyDelay > 0 {
+            let timeout = ContentReadiness.defaultTimeout
+            let delay = SwitchTransitionStyle.readyDelay
+            readiness = ContentReadiness.shared.whenReady(targets, timeout: timeout) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(0, min(delay, timeout) - 0.05)) {
+                    settle(delay >= timeout ? .timedOut : .ready)
+                }
+            }
+        } else {
+            readiness = ContentReadiness.shared.whenReady(targets, settle)
         }
     }
 
-    // MARK: Shared
-
-    /// Ends any transition in flight and returns the new one's token. The
-    /// caller has already captured the screen, so the outgoing overlay is
-    /// part of its snapshot and removing it shows no jump.
-    private func start() -> Int {
-        cancel()
-        return ledger.begin()
-    }
-
-    /// Carries a new switch on the running transition's overlay: its
-    /// snapshot keeps leaving, and its backdrops hold where they are until
-    /// the new switch's first frame commits.
-    private func retarget(_ running: SwitchOverlayView) -> Int {
-        let token = ledger.begin()
-        running.holdBackdrops()
-        if !enteringTabIDs.isEmpty {
-            TabEntrance.shared.reset()
-            enteringTabIDs = []
+    private func revealContent(of overlay: SwitchOverlayView, duration: CFTimeInterval, token: Int) {
+        var growDuration: CFTimeInterval?
+        if entersByScale {
+            // The strip's cover is a capture of the window, so it waits for
+            // the strip's own crossfade to end.
+            let wait = overlay.chromeSettledAt - CACurrentMediaTime()
+            if wait > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self, weak overlay] in
+                    guard let self, let overlay, self.ledger.isCurrent(token) else { return }
+                    self.revealContent(of: overlay, duration: duration, token: token)
+                }
+                return
+            }
+            entersByScale = false
+            growDuration = growDetailColumn(under: overlay, duration: duration)
         }
-        return token
-    }
-
-    func cancel() {
-        _ = ledger.begin()
-        thaw()
-        overlay?.removeFromSuperview()
-        overlay = nil
-        animatedDetailLayer?.removeAnimation(forKey: Self.growKey)
-        animatedDetailLayer = nil
-        isTaskSwitchPending = false
-        if !enteringTabIDs.isEmpty {
-            TabEntrance.shared.reset()
-            enteringTabIDs = []
-        }
-    }
-
-    /// Stacks above a running transition's overlay.
-    private func install(snapshot: CGImage, panes: [CGRect], frame: CGRect, in contentView: NSView) -> SwitchOverlayView {
-        // SwiftUI's hosting view doesn't attach a foreign subview's layer, so
-        // the overlay sits in the window's frame view, above the content.
-        let host = contentView.superview ?? contentView
-        let view = SwitchOverlayView(frame: contentView.convert(frame, to: host))
-        view.coveredRects = panes.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) }
-        view.configure(snapshot: snapshot, panes: panes, backdrop: Self.backdropColor(for: contentView))
-        host.addSubview(view, positioned: .above, relativeTo: host === contentView ? nil : (overlay ?? contentView))
-        return view
-    }
-
-    private func fadeBackdrops(of overlay: SwitchOverlayView, duration: CFTimeInterval, token: Int) {
+        for id in enteringTabIDs { TabEntrance.shared.settle(id, duration: duration) }
+        enteringTabIDs = []
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak overlay] in
             MainActor.assumeIsolated {
@@ -408,10 +453,14 @@ final class SwitchTransitionController {
                 overlay?.removeFromSuperview()
                 if self.overlay === overlay { self.overlay = nil }
                 self.animatedDetailLayer = nil
+                self.reveal.revealFinished()
+                #if DEBUG
+                SwitchLatencyProbe.noteRevealed()
+                #endif
             }
         }
-        for layer in overlay.backdropLayers {
-            let fade = Self.spring("opacity", from: layer.opacity, to: 0, duration: duration)
+        for layer in overlay.backdropLayers + overlay.indicatorLayers {
+            let fade = Self.fade(from: layer.presentation()?.opacity ?? layer.opacity, to: 0, duration: duration, timing: .easeInEaseOut)
             layer.opacity = 0
             layer.add(fade, forKey: "fade")
         }
@@ -419,9 +468,28 @@ final class SwitchTransitionController {
         let wait = CABasicAnimation(keyPath: "shadowOpacity")
         wait.fromValue = 0
         wait.toValue = 0
-        wait.duration = max(duration, overlay.remainingOutDuration)
+        wait.duration = SwitchReveal.overlayLifetime(reveal: max(duration, growDuration ?? 0), remainingOut: overlay.remainingOutDuration)
         overlay.layer?.add(wait, forKey: "lifetime")
         CATransaction.commit()
+    }
+
+    /// Grows the detail column in on the render server. The column holds
+    /// the tab strip too, which never scales, so a capture of the settled
+    /// strip covers it until the overlay goes.
+    /// Returns the grow's duration, or nil when the content can't grow.
+    private func growDetailColumn(under overlay: SwitchOverlayView, duration: CFTimeInterval) -> CFTimeInterval? {
+        guard let anchor = detailAnchor, let contentView = window?.contentView,
+              let host = detailColumnView(of: anchor), let layer = host.layer
+        else { return nil }
+        if overlay.hasChrome {
+            guard let picture = SwitchSnapshot.capture(overlay.frameInContent, of: contentView) else { return nil }
+            overlay.coverChrome(with: picture)
+        }
+        let center = contentView.convert(overlay.growCenter, to: host)
+        let grow = Self.growIn(layer: layer, about: center, duration: duration)
+        layer.add(grow, forKey: Self.growKey)
+        animatedDetailLayer = layer
+        return grow.duration
     }
 
     /// The detail column's own view: the split view item that holds
@@ -434,6 +502,77 @@ final class SwitchTransitionController {
             view = parent
         }
         return nil
+    }
+
+    // MARK: Shared
+
+    /// Ends any transition in flight and returns the new one's token. The
+    /// caller has already captured the screen, so the outgoing overlay is
+    /// part of its snapshot and removing it shows no jump.
+    private func start() -> Int {
+        cancel()
+        reveal = SwitchReveal()
+        return ledger.begin()
+    }
+
+    /// Carries a new switch on the running transition's overlay: its
+    /// snapshot keeps leaving, and content it had begun to reveal fades back
+    /// under its backdrops until the new switch's content is ready.
+    private func retarget(_ running: SwitchOverlayView, duration: CFTimeInterval) -> Int {
+        let token = ledger.begin()
+        readiness?.cancel()
+        readiness = nil
+        indicatorTimer?.cancel()
+        indicatorTimer = nil
+        reveal.retarget()
+        running.coverAgain(duration: duration)
+        if !enteringTabIDs.isEmpty || !TabEntrance.shared.offsets.isEmpty {
+            TabEntrance.shared.reset()
+            enteringTabIDs = []
+        }
+        animatedDetailLayer?.removeAnimation(forKey: Self.growKey)
+        animatedDetailLayer = nil
+        running.uncoverChrome(duration: SwitchTransitionStyle.duration(SwitchTransitionStyle.chromeDuration))
+        return token
+    }
+
+    func cancel() {
+        _ = ledger.begin()
+        thaw()
+        overlay?.removeFromSuperview()
+        overlay = nil
+        readiness?.cancel()
+        readiness = nil
+        indicatorTimer?.cancel()
+        indicatorTimer = nil
+        isTaskSwitchPending = false
+        if !enteringTabIDs.isEmpty {
+            TabEntrance.shared.reset()
+            enteringTabIDs = []
+        }
+        entersByScale = false
+        animatedDetailLayer?.removeAnimation(forKey: Self.growKey)
+        animatedDetailLayer = nil
+        #if DEBUG
+        SwitchLatencyProbe.noteRevealed()
+        #endif
+    }
+
+    /// Stacks above a running transition's overlay. `bands` are in the
+    /// overlay's own coordinates; `covering` is what a later switch may
+    /// carry on it, in the content view's.
+    private func install(
+        snapshot: CGImage, bands: [SwitchBand], frame: CGRect, covering: [CGRect], in contentView: NSView
+    ) -> SwitchOverlayView {
+        // SwiftUI's hosting view doesn't attach a foreign subview's layer, so
+        // the overlay sits in the window's frame view, above the content.
+        let host = contentView.superview ?? contentView
+        let view = SwitchOverlayView(frame: contentView.convert(frame, to: host))
+        view.coveredRects = covering
+        view.frameInContent = frame
+        view.configure(snapshot: snapshot, bands: bands, backdrop: Self.backdropColor(for: contentView))
+        host.addSubview(view, positioned: .above, relativeTo: host === contentView ? nil : (overlay ?? contentView))
+        return view
     }
 
     private static func visibleRect(of anchor: NSView, in contentView: NSView) -> CGRect? {
@@ -456,24 +595,15 @@ final class SwitchTransitionController {
 
     private static let growKey = "plume.switch.grow"
 
-    private static func spring(_ keyPath: String, from: Any, to: Any, duration: CFTimeInterval) -> CABasicAnimation {
-        let spring = CASpringAnimation(perceptualDuration: duration, bounce: 0)
-        spring.keyPath = keyPath
-        spring.fromValue = from
-        spring.toValue = to
-        spring.duration = spring.settlingDuration
-        return spring
-    }
-
-    private static func animateOut(_ layer: CALayer, duration: CFTimeInterval, scale: CGFloat, offset: CGFloat) {
-        var end = CATransform3DMakeScale(scale, scale, 1)
-        end = CATransform3DConcat(end, CATransform3DMakeTranslation(offset, 0, 0))
-        let move = spring("transform", from: NSValue(caTransform3D: CATransform3DIdentity), to: NSValue(caTransform3D: end), duration: duration)
-        let fade = spring("opacity", from: 1, to: 0, duration: duration)
-        layer.opacity = 0
-        layer.transform = end
-        layer.add(move, forKey: "move")
-        layer.add(fade, forKey: "fade")
+    /// Opacity eases over exactly `duration`: a spring's long tail would
+    /// leave a faint ghost of the outgoing view over the incoming one.
+    fileprivate static func fade(from: Any, to: Any, duration: CFTimeInterval, timing: CAMediaTimingFunctionName) -> CABasicAnimation {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = from
+        fade.toValue = to
+        fade.duration = duration
+        fade.timingFunction = CAMediaTimingFunction(name: timing)
+        return fade
     }
 
     /// Scales from `taskScale` up to identity about `point`, in the layer's
@@ -491,14 +621,43 @@ final class SwitchTransitionController {
         start = CATransform3DConcat(start, CATransform3DMakeTranslation(dx, dy, 0))
         return spring("transform", from: NSValue(caTransform3D: start), to: NSValue(caTransform3D: CATransform3DIdentity), duration: duration)
     }
+
+    fileprivate static func spring(_ keyPath: String, from: Any, to: Any, duration: CFTimeInterval) -> CABasicAnimation {
+        let spring = CASpringAnimation(perceptualDuration: duration, bounce: 0)
+        spring.keyPath = keyPath
+        spring.fromValue = from
+        spring.toValue = to
+        spring.duration = spring.settlingDuration
+        return spring
+    }
+
+    private static func animateOut(_ layer: CALayer, duration: CFTimeInterval, scale: CGFloat, offset: CGFloat) {
+        var end = CATransform3DMakeScale(scale, scale, 1)
+        end = CATransform3DConcat(end, CATransform3DMakeTranslation(offset, 0, 0))
+        let move = spring("transform", from: NSValue(caTransform3D: CATransform3DIdentity), to: NSValue(caTransform3D: end), duration: duration)
+        layer.opacity = 0
+        layer.transform = end
+        layer.add(move, forKey: "move")
+        layer.add(fade(from: 1, to: 0, duration: duration, timing: .easeOut), forKey: "fade")
+    }
 }
 
-/// Holds a switch's snapshot above the window's content: per pane, an opaque
-/// backdrop and the snapshot's slice of that pane.
+/// Holds a switch's snapshot above the window's content: per band, an opaque
+/// backdrop if it has one, and the snapshot's slice of that band.
 final class SwitchOverlayView: NSView {
     private(set) var backdropLayers: [CALayer] = []
     private(set) var snapshotLayers: [CALayer] = []
-    /// The panes' rects in the window content view's coordinates.
+    private var bands: [SwitchBand] = []
+    private var chromeCovers: [CALayer] = []
+    private var indicators: [NSProgressIndicator] = []
+    /// The overlay's frame in the window content view's coordinates.
+    var frameInContent: CGRect = .zero
+    /// Where the incoming content grows from, in the content view's coordinates.
+    var growCenter: CGPoint = .zero
+    /// When the chrome bands' crossfade ends, in `CACurrentMediaTime`.
+    private(set) var chromeSettledAt: CFTimeInterval = 0
+    /// What a later switch may carry on this overlay, in the window content
+    /// view's coordinates.
     var coveredRects: [CGRect] = []
 
     override var isFlipped: Bool { true }
@@ -514,8 +673,8 @@ final class SwitchOverlayView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// Whether a new switch can carry on this overlay: only if its panes
-    /// hide every area the switch changes.
+    /// Whether a new switch can carry on this overlay: only if it hides
+    /// every area the switch changes.
     func covers(_ areas: [CGRect]) -> Bool {
         SwitchOverlayCoverage.covers(coveredRects, areas: areas)
     }
@@ -526,28 +685,134 @@ final class SwitchOverlayView: NSView {
             .max() ?? 0
     }
 
-    /// Stops the backdrops' fade at the opacity it has reached.
-    func holdBackdrops() {
+    var indicatorLayers: [CALayer] { indicators.compactMap(\.layer) }
+
+    var hasChrome: Bool { bands.contains { !$0.hasBackdrop } }
+
+    private var chromeSlices: [CALayer] {
+        zip(snapshotLayers, bands).filter { !$0.1.hasBackdrop }.map(\.0)
+    }
+
+    /// Crossfades the old chrome with the live chrome beneath it.
+    func fadeChromeSlices(duration: CFTimeInterval) {
+        fadeOut(chromeSlices, duration: duration)
+    }
+
+    /// Covers each chrome band with its slice of `picture`, a capture of the
+    /// overlay's frame, at full opacity.
+    func coverChrome(with picture: CGImage) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for layer in backdropLayers {
-            layer.opacity = layer.presentation()?.opacity ?? layer.opacity
-            layer.removeAnimation(forKey: "fade")
+        if chromeCovers.isEmpty, let root = layer {
+            for band in bands where !band.hasBackdrop {
+                let cover = CALayer()
+                cover.frame = band.rect
+                cover.contentsGravity = .resize
+                cover.contentsRect = contentsRect(of: band.rect)
+                root.addSublayer(cover)
+                chromeCovers.append(cover)
+            }
+        }
+        for cover in chromeCovers {
+            cover.removeAnimation(forKey: "fade")
+            cover.contents = picture
+            cover.opacity = 1
         }
         CATransaction.commit()
     }
 
-    func configure(snapshot: CGImage, panes: [CGRect], backdrop: CGColor) {
+    /// Fades the chrome covers so a newer switch's chrome shows through.
+    func uncoverChrome(duration: CFTimeInterval) {
+        fadeOut(chromeCovers.filter { ($0.presentation()?.opacity ?? $0.opacity) > 0 }, duration: duration)
+    }
+
+    private func fadeOut(_ layers: [CALayer], duration: CFTimeInterval) {
+        guard !layers.isEmpty else { return }
+        CATransaction.begin()
+        for layer in layers {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
+            fade.toValue = 0
+            fade.duration = duration
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.opacity = 0
+            layer.add(fade, forKey: "fade")
+        }
+        CATransaction.commit()
+        chromeSettledAt = max(chromeSettledAt, CACurrentMediaTime() + duration)
+    }
+
+    private func contentsRect(of rect: CGRect) -> CGRect {
+        let size = bounds.size
+        // The overlay is flipped; contentsRect counts from the image's top.
+        return CGRect(
+            x: rect.minX / size.width, y: rect.minY / size.height,
+            width: rect.width / size.width, height: rect.height / size.height
+        )
+    }
+
+    /// Brings the backdrops back to opaque from wherever their fade reached.
+    func coverAgain(duration: CFTimeInterval) {
+        CATransaction.begin()
+        for layer in backdropLayers {
+            let current = layer.presentation()?.opacity ?? layer.opacity
+            layer.removeAnimation(forKey: "fade")
+            layer.opacity = 1
+            if current < 1 {
+                layer.add(SwitchTransitionController.fade(from: current, to: 1, duration: duration, timing: .easeInEaseOut), forKey: "fade")
+            }
+        }
+        CATransaction.commit()
+    }
+
+    /// A small spinner centered on each backdrop. It spins on its own
+    /// thread, so a busy main thread doesn't stop it.
+    func showIndicator(duration: CFTimeInterval) {
+        if indicators.isEmpty {
+            for band in backdropLayers.map(\.frame) {
+                let spinner = NSProgressIndicator()
+                spinner.style = .spinning
+                spinner.controlSize = .small
+                spinner.isIndeterminate = true
+                spinner.usesThreadedAnimation = true
+                spinner.isDisplayedWhenStopped = false
+                spinner.setAccessibilityElement(false)
+                spinner.sizeToFit()
+                spinner.wantsLayer = true
+                spinner.frame.origin = CGPoint(x: band.midX - spinner.frame.width / 2, y: band.midY - spinner.frame.height / 2)
+                addSubview(spinner)
+                spinner.startAnimation(nil)
+                indicators.append(spinner)
+            }
+        }
+        CATransaction.begin()
+        for layer in indicatorLayers {
+            let current = layer.presentation()?.opacity ?? 0
+            layer.opacity = 1
+            layer.add(SwitchTransitionController.fade(from: current, to: 1, duration: duration, timing: .easeInEaseOut), forKey: "fade")
+        }
+        CATransaction.commit()
+    }
+
+    override func removeFromSuperview() {
+        indicators.forEach { $0.stopAnimation(nil) }
+        super.removeFromSuperview()
+    }
+
+    func configure(snapshot: CGImage, bands: [SwitchBand], backdrop: CGColor) {
         guard let root = layer else { return }
+        self.bands = bands
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let size = bounds.size
-        for pane in panes {
-            let backdropLayer = CALayer()
-            backdropLayer.frame = pane
-            backdropLayer.backgroundColor = backdrop
-            root.addSublayer(backdropLayer)
-            backdropLayers.append(backdropLayer)
+        for band in bands {
+            let pane = band.rect
+            if band.hasBackdrop {
+                let backdropLayer = CALayer()
+                backdropLayer.frame = pane
+                backdropLayer.backgroundColor = backdrop
+                root.addSublayer(backdropLayer)
+                backdropLayers.append(backdropLayer)
+            }
 
             let clip = CALayer()
             clip.frame = pane
@@ -556,11 +821,7 @@ final class SwitchOverlayView: NSView {
             image.frame = clip.bounds
             image.contents = snapshot
             image.contentsGravity = .resize
-            // The overlay is flipped; contentsRect counts from the image's top.
-            image.contentsRect = CGRect(
-                x: pane.minX / size.width, y: pane.minY / size.height,
-                width: pane.width / size.width, height: pane.height / size.height
-            )
+            image.contentsRect = contentsRect(of: pane)
             clip.addSublayer(image)
             root.addSublayer(clip)
             snapshotLayers.append(image)
@@ -676,8 +937,16 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
-            if newWindow !== window { releaseFreeze() }
+            if newWindow !== window {
+                releaseFreeze()
+                controller?.releaseContentAnchor(self)
+            }
             super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            controller?.setContentAnchor(self)
         }
 
         func observe(_ task: WorkTask) {
@@ -784,7 +1053,9 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
             case .leaveRunning:
                 frozenIn.thaw(frozenBy: self)
             case .animate(let switches):
-                frozenIn.beginTabSwitch(switches, paneRects: paneRects, anchor: self)
+                let incoming = Set(switches.map(\.incomingTabID))
+                let targets = task.tabs.filter { incoming.contains($0.id) }.compactMap(ContentReadiness.Target.init)
+                frozenIn.beginTabSwitch(switches, paneRects: paneRects, anchor: self, revealing: targets)
             }
         }
     }
