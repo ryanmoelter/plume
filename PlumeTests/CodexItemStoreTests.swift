@@ -4,6 +4,22 @@ import Testing
 
 @MainActor
 struct CodexItemStoreTests {
+    @Test func restoreWithNoSavedHistoryReportsNone() async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = CodexItemStore(cache: CodexHistoryCache(directory: directory))
+        let tabID = UUID()
+        #expect(!store.restoreFoundNoHistory(forTab: tabID))
+        await store.restore(tabID: tabID, threadID: "thread")
+        #expect(store.restoreFoundNoHistory(forTab: tabID))
+        #expect(store.transcript(forTab: tabID) == nil)
+
+        store.upsert(tabID: tabID, item: item([
+            "id": .string("reply"), "type": .string("agentMessage"), "text": .string("Hi")
+        ]), turnID: "turn", lifecycle: .completed)
+        #expect(!store.restoreFoundNoHistory(forTab: tabID))
+    }
+
     @Test func completedPlanIsDockedAndRemainsInChatHistory() throws {
         let store = CodexItemStore()
         let tabID = UUID()

@@ -105,10 +105,30 @@ struct ChatTabView: View, ThemedView {
     /// surface has mounted; nil before that.
     private var readinessExpectation: ChatRowsExpectation? {
         guard surfaceStage.isReadyToReveal else { return nil }
-        if !conversationMessages.isEmpty { return .showsRows }
-        let source = tab.provider == .codex ? tab.agentSessionID : tab.sessionJSONLPath
-        let isComing = source?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
-        return transcript == nil && isComing ? .waitingForTranscript : .noRows
+        return contentBranch.rowsExpectation(
+            hasConversationMessages: !conversationMessages.isEmpty,
+            isTranscriptPending: transcript == nil && isTranscriptComing
+        )
+    }
+
+    private var isTranscriptComing: Bool {
+        switch tab.provider {
+        case .claudeCode:
+            tab.sessionJSONLPath?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
+        case .codex:
+            tab.agentSessionID?.isEmpty == false
+                && !(CodexItemStore.shared.restoreFoundNoHistory(forTab: tab.id)
+                    && AgentSessionManager.shared.existingSession(for: tab.id) == nil)
+        }
+    }
+
+    private var contentBranch: ChatContentBranch {
+        .pick(
+            forkFailedToStart: headlessSession?.startFailure?.remedy == .redoInstead,
+            hasTranscriptMessages: !transcriptMessages.isEmpty,
+            hasConversationMessages: !conversationMessages.isEmpty,
+            hasPlan: hasPlan
+        )
     }
 
     private func advanceSurface(to stage: ChatSurfaceStage) {
@@ -535,10 +555,10 @@ struct ChatTabView: View, ThemedView {
     private func content(linearLinks: [LinkedLinearIssue]) -> some View {
         // A fork that never started has only the inherited history to show,
         // which would hide why it failed and what to do instead.
-        if let startFailure = headlessSession?.startFailure, startFailure.remedy == .redoInstead,
-           transcriptMessages.isEmpty {
+        let branch = contentBranch
+        if branch == .forkStartFailure, let startFailure = headlessSession?.startFailure {
             startFailureState(startFailure)
-        } else if !conversationMessages.isEmpty || hasPlan {
+        } else if branch == .conversation {
             conversationView(messages: conversationMessages, linearLinks: linearLinks)
         } else if let untrustedPath {
             untrustedDirectoryState(path: untrustedPath)

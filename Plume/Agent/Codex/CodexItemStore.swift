@@ -69,6 +69,13 @@ final class CodexItemStore {
 
     func isSavedCopy(forTab tabID: UUID) -> Bool { savedCopies.contains(tabID) }
 
+    /// Whether the history cache finished loading with nothing saved and no
+    /// item has arrived since, so only a running app-server could still
+    /// supply history.
+    func restoreFoundNoHistory(forTab tabID: UUID) -> Bool {
+        restoredTabs.contains(tabID) && tabs[tabID] == nil
+    }
+
     func restore(tabID: UUID, threadID: String) async {
         bind(tabID: tabID, threadID: threadID)
         guard let cache, !hydratedTabs.contains(tabID), let binding = bindings[tabID] else {
