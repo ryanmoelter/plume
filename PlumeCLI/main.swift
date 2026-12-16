@@ -120,8 +120,9 @@ enum NewTab {
 }
 
 enum OpenMarkdown {
-    /// Prints the tab's ID.
+    /// Prints the tab's ID. An http(s) URL opens in a web tab instead.
     static func run(path: String, taskID: String?, select: Bool) -> Int32 {
+        if let url = OpenWeb.webURL(path) { return OpenWeb.run(url: url, taskID: taskID, select: select) }
         let absolute = CLIPath.absolute(path)
         guard MarkdownFileKind.isMarkdown(path: absolute) else {
             printError("plume: not a markdown file: \(path) (expected .md, .markdown, .mdown or .mkd)")
@@ -132,17 +133,44 @@ enum OpenMarkdown {
             printError("plume: no such file: \(path)")
             return CLIExitCode.failure
         }
-        var params = CLIRequest.OpenMarkdown(path: absolute, select: select)
+        return OpenCaller.send(taskID: taskID, failure: "Plume could not open the file") { taskID, tabID in
+            .openMarkdown(CLIRequest.OpenMarkdown(path: absolute, taskID: taskID, tabID: tabID, select: select))
+        }
+    }
+}
+
+enum OpenWeb {
+    static func webURL(_ argument: String) -> URL? {
+        guard let url = URL(string: argument), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host() != nil else { return nil }
+        return url
+    }
+
+    /// Opens beside the calling tab. Prints the tab's ID.
+    static func run(url: URL, taskID: String?, select: Bool) -> Int32 {
+        OpenCaller.send(taskID: taskID, failure: "Plume could not open the page") { taskID, tabID in
+            .openWeb(CLIRequest.OpenWeb(url: url.absoluteString, taskID: taskID, tabID: tabID, select: select))
+        }
+    }
+}
+
+/// Names the task the way `tab new` does: `--task`, else the calling tab,
+/// else `PLUME_TASK_ID`. Sends the request and prints the tab's ID.
+enum OpenCaller {
+    static func send(
+        taskID: String?, failure: String, request: (_ taskID: UUID?, _ tabID: UUID?) -> CLIRequest
+    ) -> Int32 {
+        let built: CLIRequest
         if let taskID {
             guard let taskUUID = UUID(uuidString: taskID) else {
                 printError("plume: '\(taskID)' is not a task ID")
                 return CLIExitCode.usage
             }
-            params.taskID = taskUUID
+            built = request(taskUUID, nil)
         } else if let tabID = environment[CLISocket.tabIDEnvironmentKey].flatMap(UUID.init(uuidString:)) {
-            params.tabID = tabID
+            built = request(nil, tabID)
         } else if let taskUUID = environment[CLISocket.taskIDEnvironmentKey].flatMap(UUID.init(uuidString:)) {
-            params.taskID = taskUUID
+            built = request(taskUUID, nil)
         } else {
             printError("plume: not inside a Plume task; pass --task ID")
             return CLIExitCode.failure
@@ -152,9 +180,9 @@ enum OpenMarkdown {
             return CLIExitCode.failure
         }
         do {
-            let response = try CLISocket.send(.openMarkdown(params), to: socket, replyTimeout: 30)
+            let response = try CLISocket.send(built, to: socket, replyTimeout: 30)
             guard response.ok, let tabID = response.tabID else {
-                printError("plume: \(response.error ?? "Plume could not open the file")")
+                printError("plume: \(response.error ?? failure)")
                 return CLIExitCode.failure
             }
             print(tabID.uuidString)

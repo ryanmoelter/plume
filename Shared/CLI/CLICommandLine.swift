@@ -53,8 +53,9 @@ nonisolated enum CLICommandLine {
           presence [--json]         Print whether the Mac is awake, asleep or locked
           tab new [--cwd DIR] [--task ID] [--select]
                                     Open a terminal tab in this task, print its ID
-          open <file.md> [--task ID] [--select]
-                                    Open a markdown file in an editor tab, print its ID
+          open <file.md|URL> [--task ID] [--select]
+                                    Open a markdown file in an editor tab, or a web
+                                    page in a web tab beside this one, print its ID
           issue link|unlink <ID|URL> [--task ID]
                                     Link a Linear issue to this task, or unlink it
           wt <command>              Manage worktrees (`plume wt help`)
@@ -79,7 +80,7 @@ nonisolated enum CLICommandLine {
         """
 
     static let tabUsage = "usage: plume tab new [--cwd DIR] [--task ID] [--select]"
-    static let openUsage = "usage: plume open <file.md> [--task ID] [--select]"
+    static let openUsage = "usage: plume open <file.md|URL> [--task ID] [--select]"
     static let issueUsage = "usage: plume issue link|unlink <ID|URL> [--task ID]"
     static let initUsage = "usage: plume init zsh [--aliases] [--alias wt|stack]..."
 

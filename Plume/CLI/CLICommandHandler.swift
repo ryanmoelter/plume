@@ -122,6 +122,8 @@ final class CLICommandHandler {
             return await newTab(params)
         case .openMarkdown(let params):
             return openMarkdown(params)
+        case .openWeb(let params):
+            return openWeb(params)
         case .newTask(let params):
             return await newTask(params)
         case .openSettings(let params):
@@ -611,6 +613,39 @@ final class CLICommandHandler {
         }
         let existed = TaskStore.markdownTab(path: params.path, in: task) != nil
         let tab = TaskStore.openMarkdownTab(path: params.path, in: task, selecting: params.select, context: context)
+        if params.select { frontmostFirst.first { $0.context === context }?.reveal(task.id) }
+        var response = CLIResponse.success
+        response.tabID = tab.id
+        response.taskID = task.id
+        response.created = !existed
+        return response
+    }
+
+    /// Opens beside the calling tab, and leaves focus where it was unless
+    /// `select` asks for it: an agent's request never pulls the user away.
+    private func openWeb(_ params: CLIRequest.OpenWeb) -> CLIResponse {
+        guard let url = URL(string: params.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host() != nil else {
+            return .failure("not an http or https URL: \(params.url)")
+        }
+        let found: (task: WorkTask, context: ModelContext)?
+        if let taskID = params.taskID {
+            found = frontmostFirst.lazy.compactMap { window in window.task(taskID).map { (task: $0, context: window.context) } }.first
+        } else if let tabID = params.tabID {
+            found = currentTask(ofTab: tabID)
+        } else {
+            return .failure("web.open needs a taskID or tabID")
+        }
+        guard let (task, context) = found else {
+            return .failure("no Plume task for \((params.taskID ?? params.tabID)?.uuidString ?? "")")
+        }
+        guard TaskStore.canAddTab(.web, to: task) else {
+            return .failure("task \(task.id.uuidString) takes no web tabs")
+        }
+        guard !task.isArchived else {
+            return .failure("task \(task.id.uuidString) is archived")
+        }
+        let existed = TaskStore.webTab(showing: url, in: task) != nil
+        let tab = TaskStore.openWebTab(url: url, besideTab: params.tabID, focusing: params.select, in: task, context: context)
         if params.select { frontmostFirst.first { $0.context === context }?.reveal(task.id) }
         var response = CLIResponse.success
         response.tabID = tab.id

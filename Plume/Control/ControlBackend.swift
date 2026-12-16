@@ -169,6 +169,8 @@ enum ControlDispatcher {
             case .markdownState(let params): result = .markdown(try ControlMarkdownCommands.state(params))
             case .saveMarkdown(let params): result = .markdown(try await ControlMarkdownCommands.save(params))
             case .markdownAlert(let params): result = .markdownAlert(try await ControlMarkdownCommands.alert(params))
+            case .openWeb(let params): result = .web(try ControlWebCommands.open(params))
+            case .webState(let params): result = .web(try ControlWebCommands.state(params))
             }
             return .success(id: request.id, result)
         } catch {

@@ -77,6 +77,8 @@ nonisolated struct ControlServerRequest: Decodable {
         case "markdown.state": command = .markdownState(try MarkdownTabParams(from: decoder))
         case "markdown.save": command = .saveMarkdown(try MarkdownTabParams(from: decoder))
         case "markdown.alert": command = .markdownAlert(try MarkdownAlertParams(from: decoder))
+        case "web.open": command = .openWeb(try WebOpenParams(from: decoder))
+        case "web.state": command = .webState(try WebTabParams(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .command, in: container, debugDescription: "unknown command \"\(name)\""
@@ -142,6 +144,8 @@ nonisolated enum ControlCommand {
     case markdownState(MarkdownTabParams)
     case saveMarkdown(MarkdownTabParams)
     case markdownAlert(MarkdownAlertParams)
+    case openWeb(WebOpenParams)
+    case webState(WebTabParams)
 }
 
 /// Scrolls the scroll view under `target` until the control is visible, or
@@ -1243,6 +1247,7 @@ nonisolated enum ControlResult: Encodable {
     case popupMenu(PopupMenuResult)
     case markdown(MarkdownStateResult)
     case markdownAlert(MarkdownAlertResult)
+    case web(WebStateResult)
 
     func encode(to encoder: Encoder) throws {
         switch self {
@@ -1279,6 +1284,7 @@ nonisolated enum ControlResult: Encodable {
         case .popupMenu(let v): try v.encode(to: encoder)
         case .markdown(let v): try v.encode(to: encoder)
         case .markdownAlert(let v): try v.encode(to: encoder)
+        case .web(let v): try v.encode(to: encoder)
         }
     }
 }
