@@ -20,6 +20,55 @@ struct ArtifactToolCallTests {
         #expect(call?.url(result: "Published \(published) (private).")?.absoluteString == published)
     }
 
+    @Test(arguments: [
+        "mcp__claude-artifacts__publish_files",
+        "mcp__claude-artifacts__publish_version",
+        "mcp__claude-artifacts__edit_version",
+    ])
+    func theArtifactsMCPServerPublishToolsLinkToThePageTheirResultNames(tool: String) {
+        let call = ArtifactToolCall(name: tool, input: ["title": .string("Plan")])
+        #expect(call?.title == "Plan")
+        #expect(call?.url(result: "{\"url\": \"https://claude.ai/artifact/LSSYPYNaxbKoVpaBuVXrpM\"}")?.absoluteString
+            == "https://claude.ai/artifact/LSSYPYNaxbKoVpaBuVXrpM")
+    }
+
+    @Test func theArtifactsMCPServersOtherToolsAreNotPublishes() {
+        #expect(ArtifactToolCall(name: "mcp__claude-artifacts__list_artifacts", input: [:]) == nil)
+        #expect(ArtifactToolCall(name: "mcp__claude-artifacts__guide", input: [:]) == nil)
+    }
+
+    @Test func aPublishVersionTakesItsTitleFromTheHTMLContent() {
+        let call = ArtifactToolCall(name: "mcp__claude-artifacts__publish_version", input: [
+            "content": .string("<html><head><title>Roadmap</title></head></html>"),
+        ])
+        #expect(call?.title == "Roadmap")
+    }
+
+    @Test func anMCPPublishPrefersItsInputTitleOverTheHTMLs() {
+        let call = ArtifactToolCall(name: "mcp__claude-artifacts__publish_version", input: [
+            "title": .string("Input title"),
+            "content": .string("<title>HTML title</title>"),
+        ])
+        #expect(call?.title == "Input title")
+    }
+
+    @Test func publishFilesReadsTheTitleOfItsIndexHTMLAfterTheInputTitle() {
+        let files: JSONValue = .array([
+            .object(["as": .string("app.js"), "path": .string("/tmp/app.js")]),
+            .object(["as": .string("index.html"), "path": .string("/tmp/index.html")]),
+        ])
+        let name = "mcp__claude-artifacts__publish_files"
+        let read: (String) -> String? = { $0 == "/tmp/index.html" ? "Disk title" : nil }
+        #expect(ArtifactToolCall(name: name, input: ["files": files], readsPageTitle: read)?.title == "Disk title")
+        #expect(ArtifactToolCall(name: name, input: ["files": files, "title": .string("Input")], readsPageTitle: read)?.title == "Input")
+    }
+
+    @Test func aPluginPrefixedArtifactsServerStillMatches() {
+        #expect(ArtifactToolCall(name: "mcp__plugin_foo_claude-artifacts__publish_files", input: [:]) != nil)
+        #expect(ArtifactToolCall(name: "mcp__plugin_foo_claude-artifacts__list_artifacts", input: [:]) == nil)
+        #expect(ArtifactToolCall(name: "mcp__other__publish_files", input: [:]) == nil)
+    }
+
     @Test func aRepublishFallsBackToTheInputURLWhenTheResultNamesNone() {
         let call = ArtifactToolCall(name: "Artifact", input: ["url": .string(existing)])
         #expect(call?.url(result: "Publish refused: conflict")?.absoluteString == existing)
@@ -118,6 +167,22 @@ struct ConversationArtifactTests {
         #expect(artifacts.map(\.title) == ["Final", "Other"])
     }
 
+    @Test func anMCPPublishAppearsInTheConversationsArtifacts() {
+        let url = "https://claude.ai/artifact/LSSYPYNaxbKoVpaBuVXrpM"
+        let name = "mcp__claude-artifacts__publish_files"
+        let publish = ToolCall(
+            id: "t1",
+            name: name,
+            summary: ToolCallSummary(name: name),
+            input: .json("{}"),
+            result: "Published \(url)",
+            artifact: ArtifactToolCall(name: name, input: ["title": .string("Plan")])
+        )
+        let artifacts = ConversationArtifact.artifacts(in: [message(publish)])
+        #expect(artifacts.map(\.url.absoluteString) == [url])
+        #expect(artifacts.map(\.title) == ["Plan"])
+    }
+
     @Test func aCallWithoutALinkIsLeftOut() {
         let messages = [
             message(artifactCall(["action": .string("list")], result: "https://claude.ai/code/artifact/aaa")),
@@ -160,5 +225,20 @@ struct ArtifactChipTitlesTests {
         #expect(titles.title(forArtifact: "zzz", label: "old deck", destination: url) == "old deck")
         #expect(titles.title(forArtifact: "zzz", label: "  ", destination: url) == "claude.ai/artifact/zzz")
         #expect(titles.title(forArtifact: "zzz", label: nil, destination: url) == "claude.ai/artifact/zzz")
+    }
+
+    @Test func anMCPPublishTitlesItsChip() {
+        let url = "https://claude.ai/artifact/LSSYPYNaxbKoVpaBuVXrpM"
+        let name = "mcp__claude-artifacts__publish_files"
+        let publish = ToolCall(
+            id: "t1",
+            name: name,
+            summary: ToolCallSummary(name: name),
+            input: .json("{}"),
+            result: "Published \(url)",
+            artifact: ArtifactToolCall(name: name, input: ["title": .string("Turn recovery review")])
+        )
+        let message = ChatMessage(id: "m1", role: .assistant, blocks: [.toolCall(publish)], timestamp: nil)
+        #expect(ArtifactChipTitles(messages: [message]).title(forArtifact: "LSSYPYNaxbKoVpaBuVXrpM") == "Turn recovery review")
     }
 }

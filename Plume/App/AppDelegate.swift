@@ -115,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard MarkdownUnsavedChanges.confirmQuit() else { return .terminateCancel }
         let agentsWorking = Self.shouldConfirmQuit(
             statuses: statusEngine.effectiveTabStatuses,
             isSystemInitiated: isSystemInitiatedQuit,

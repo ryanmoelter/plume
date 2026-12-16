@@ -45,11 +45,13 @@ Plume/
   Workspace/Stack/  StackStore, StackSnapshotLoader (the info pane's read-only view of `plume stack` state), FakeStackForgeClient
   Linear/     LinearStore, LinearSyncCache (delta-synced disk cache; docs/linear-sync.md), LinearClient, LinearAccounts
   Android/    Observable emulator and adb discovery, DeviceSession(Manager), DeviceLeases, connection adapters, input mappers, Remote/
+  Simulator/  iOS Simulator capture and input through private CoreSimulator/SimulatorKit, SimulatorDeviceConnection, SimulatorCatalog
   Support/    Log, AppPaths, AppSettings, FileWatcher, HexColor, CommandLineHelper, SmokeHarness (DEBUG)
   CLI/        CLIServer (the socket the `plume` tool talks to), CLICommandHandler
   Control/    The debug control server: PlumeID, ControlRegistry, ControlServer, InProcessControlBackend (DEBUG)
   Resources/  Fonts, Themes, Mermaid, Skills (flat `<name>.skill.md` files plus the formatting rule; docs/agent-skills.md)
   UI/         Sidebar/, Task/, Settings/, Device/, Review/ (the diff review and pull request tabs, behind the Review lab)
+  UI/Markdown/  MarkdownTextView and its coordinator (shared with the composer), the markdown tab's editor and MarkdownDocumentStore
 PlumeCLI/     The `plume` tool's entry point and command dispatch (target PlumeCLI)
 Shared/CLI/   Compiled into both the app and PlumeCLI: wire types, socket path, Presence, argument parsing
   Devices/    `plume devices`: the lease registry, DevicePool, and the command
@@ -135,6 +137,10 @@ Stable PIDs across many switches is the real proof that hide/show doesn't kill p
 
 Always walk down from Plume's own PID. A global `pgrep`/`grep` for `claude` matches the Claude desktop app's helper processes and will convince you an agent launched when none did.
 
+## Markdown tabs
+
+A markdown tab (`TabKind.markdown`) edits one file, `TaskTab.markdownPath`, with the composer's WYSIWYM editing. **`docs/markdown-editor.md` is the reference.** Its text lives only in the editor's text storage, and `MarkdownDocumentStore` keeps the editor's views per tab ID across remounts, the way `SurfaceManager` keeps terminals. Closing, archiving and quitting ask about unsaved changes through `MarkdownUnsavedChanges`, never inside `TaskStore`.
+
 ## Android device tabs
 
 A device tab (`TabKind.device`) shows a live Android emulator over its gRPC control service, or a physical device over scrcpy-server, either over USB or reserved from Google's lab through Device Streaming. **`docs/android-emulator.md`, `docs/android-physical-device.md` and `docs/android-remote-device.md` are the references** — discovery, auth, launch flags, the frame pipelines and the measured input quirks. Read them before touching `Plume/Android/`, `Shared/Android/`, `Plume/UI/Device/` or the `EmulatorControl` and `ScrcpyControl` packages.
@@ -145,6 +151,14 @@ A device tab (`TabKind.device`) shows a live Android emulator over its gRPC cont
 - **Device leases are owned by tabs, in one registry every build shares.** `plume devices` writes `~/Library/Application Support/Plume/devices/registry.json` whichever build runs it, and a tab owner names its app's socket. The app only ever sweeps, reaps or releases leases whose `owner.app` is its own socket, so a debug build never touches the installed app's leases. A remote lease follows its reservation: `claim --kind=remote` reserves through a device tab's session, and releasing the lease ends the reservation. It bills like any other reservation, so release it after testing. `docs/device-leases.md` is the reference.
 - **`scrcpy-server` ships without a `.jar` extension and lives in Git LFS.** Xcode drops a `.jar` from Resources, and a checkout without LFS has a pointer file there.
 - **Frames never pass through `@Observable` state.** `DeviceSurfaceView` sets its layer's contents directly, and the session streams only while a surface in a visible window is attached. A hidden tab unmounts its surface, so it costs nothing — except that a physical device stays connected for 5 seconds, so a quick tab switch doesn't pay a reconnect, and then closes its connection until the tab is shown again.
+
+## iOS Simulator tabs
+
+The same device tab shows a booted iOS Simulator (`DevicePlatform.iosSimulator`, identified by UDID), captured and driven in-process through Xcode's private CoreSimulator and SimulatorKit. **`docs/ios-simulator.md` is the reference** — framework loading, frames, input and the measured iOS 27 quirks. Read it before touching `Plume/Simulator/`.
+
+- **Every CoreSimulator and SimulatorKit call stays in `Plume/Simulator/`.** The rest of the app sees only `SimulatorDeviceConnection` and `SimulatorCatalog`.
+- **Find Xcode with `xcode-select -p`, never `xcrun`**, which offers to install the command line tools in a dialog. `LiveSimulatorEnvironment` does this; resolve and list off the main actor.
+- **A picker boot takes a lease owned by the device tab, through `SimulatorPool.acquire`**, so it obeys the caps. A tab never takes over another owner's lease, and closing it never shuts the simulator down.
 
 ## VMs
 
@@ -199,6 +213,7 @@ For performance, measure first. `scripts/profile-chat-scroll.sh <seconds>` recor
 - **Every external service a feature depends on gets a stateful `#if DEBUG` fake behind the feature's protocol**, picked by a launch variable, so agents build, test and drive it offline. `docs/fake-backends.md` is the rule and recipe; the fake GitHub backend in `docs/review.md` is the example.
 - **Every SwiftData stored property needs a default value**, so lightweight migration keeps working as the schema grows.
 - **Each tab owns its workspace** (`TaskTab.workspace`: kind, folder, repository, branch); a new tab copies the one the user is on. **A task owns only the worktrees Plume created for it** (`WorkTask.ownedWorktrees`, see `OwnedWorktree`), and archive and delete offer to remove only those. A tab's folder never implies ownership, because it follows `cd`. Resolve a tab's folder through `TabDirectoryStore.directory(for:)`.
+- **Linear issue links and pinned pull requests belong to the agent tab** (`TaskTab.integrationsData`), so a child session's never show on its parent. `WorkTask.integrationsData` is read only by `TaskIntegrationsMigration` and, for a task with no agent tab, as that task's links.
 - Enums persist as `...Raw` strings with a computed accessor (`workspaceKindRaw` / `workspaceKind`). Keeps migrations trivial.
 - Ordering is a dense `orderIndex` per section, rewritten on move. All of it lives in `TaskStore` — keep it out of views.
 - Model names avoid colliding with Swift's `Task` and SwiftUI's `Group`: `WorkTask`, `TaskGroup`, `TaskTab`.

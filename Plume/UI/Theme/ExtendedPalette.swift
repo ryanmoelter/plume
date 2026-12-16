@@ -66,6 +66,9 @@ nonisolated enum ExtendedHue: String, CaseIterable, Sendable {
         }
     }
 
+    /// Lum's regular variant, which differs between its dark and light themes.
+    func lumTextRGB(dark: Bool) -> HexRGB { HexRGB(hex: dark ? lumTextDark : lumTextLight)! }
+
     var lumBrightRGB: HexRGB { HexRGB(hex: lumBright)! }
 
     fileprivate var lumBright: String {

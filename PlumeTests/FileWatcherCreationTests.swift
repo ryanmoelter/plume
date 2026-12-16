@@ -7,6 +7,7 @@ import Testing
 /// transcript: `claude --session-id` reads a file already at the session's
 /// path as proof the id is taken and refuses to start.
 @MainActor
+@Suite(.hangGuard)
 struct FileWatcherCreationTests {
     private func scratchPath() -> String {
         FileManager.default.temporaryDirectory
@@ -46,9 +47,9 @@ struct FileWatcherCreationTests {
             at: URL(fileURLWithPath: path).deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let reported = Reported()
+        let (reports, reported) = AsyncStream.makeStream(of: Void.self)
         let watcher = FileWatcher(url: URL(fileURLWithPath: path), createsFile: false) {
-            Task { await reported.mark() }
+            reported.yield()
         }
         watcher.start()
         defer {
@@ -59,22 +60,7 @@ struct FileWatcherCreationTests {
         #expect(!FileManager.default.fileExists(atPath: path))
 
         FileManager.default.createFile(atPath: path, contents: Data("{}\n".utf8))
-        try await reported.waitForMark()
-    }
-
-    private actor Reported {
-        private var marked = false
-        func mark() { marked = true }
-
-        /// Polls the flag rather than sleeping a fixed span: the watcher's own
-        /// appearance poll is on a one-second timer, so a single wait long
-        /// enough to be safe would be long enough to slow the suite.
-        func waitForMark() async throws {
-            for _ in 0..<60 {
-                if marked { return }
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            Issue.record("the watcher never reported the file appearing")
-        }
+        var iterator = reports.makeAsyncIterator()
+        #expect(await iterator.next() != nil, "the watcher never reported the file appearing")
     }
 }

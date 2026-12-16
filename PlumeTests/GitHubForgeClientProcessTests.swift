@@ -4,6 +4,7 @@ import Foundation
 
 /// The subprocess plumbing, exercised against harmless commands rather than
 /// `gh` — these must pass with no network and no GitHub auth.
+@Suite(.hangGuard)
 struct GitHubForgeClientProcessTests {
     /// The shape `GHCommand.run` launches.
     private func launch(_ command: String) -> (process: Process, stdout: Pipe) {
@@ -45,50 +46,61 @@ struct GitHubForgeClientProcessTests {
     /// Killing only the process leaves `gh` holding the pipe's write end, so
     /// the read blocks for as long as the command would have taken and the
     /// deadline buys nothing. The group kill is what actually bounds it.
-    @Test func aHungCommandIsBoundedByItsDeadline() throws {
-        let (process, output) = launch("sleep 30")
-        let started = Date()
+    @Test func aHungCommandIsBoundedByItsDeadline() async throws {
+        let gate = CommandGate()
+        defer { gate.remove() }
+        let (process, output) = launch(gate.command)
+        let exited = Self.exitStream(of: process)
         try process.run()
-        let pid = process.processIdentifier
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
-            kill(-pid, SIGKILL)
-        }
-        _ = read(output)
+        var lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
+        #expect(try await lines.next() == "running")
+
+        #expect(kill(-process.processIdentifier, SIGKILL) == 0)
+        try await gate.readToEnd(&lines)
+        for await _ in exited { break }
         process.waitUntilExit()
 
-        // Measured against the command's own 30s rather than a tighter bound:
-        // a parallel run's CPU-bound suites can stretch any arbitrary
-        // threshold, but never past the sleep the kill is beating.
-        let elapsed = Date().timeIntervalSince(started)
-        #expect(elapsed < 30, "read blocked for \(elapsed)s — the kill did not reach the command")
+        #expect(!gate.isOpen, "the kill did not reach the command")
         #expect(process.terminationReason == .uncaughtSignal)
     }
 
     @Test func cancellingTheTaskKillsTheCommand() async throws {
-        let started = Date()
+        let gate = CommandGate()
+        defer { gate.remove() }
         let task = Task {
-            try await GHCommand.run(command: ["sleep", "30"], in: NSTemporaryDirectory(), timeout: .seconds(60))
+            try await GHCommand.run(command: ["/bin/sh", "-c", gate.script], in: NSTemporaryDirectory(), timeout: .seconds(3600))
         }
-        try await Task.sleep(for: .milliseconds(300))
+        await gate.waitUntilRunning()
         task.cancel()
 
-        await #expect(throws: CancellationError.self) { try await task.value }
-        let elapsed = Date().timeIntervalSince(started)
-        #expect(elapsed < 30, "cancel took \(elapsed)s — the kill did not reach the command")
+        await withTaskCancellationHandler {
+            await #expect(throws: CancellationError.self) { try await task.value }
+        } onCancel: {
+            gate.open()
+        }
+        #expect(!gate.isOpen, "the kill did not reach the command")
     }
 
-    @Test func aHungCommandLeavesNoSurvivor() throws {
-        let marker = "plume-forge-probe-\(UUID().uuidString)"
-        let (process, output) = launch("sleep 30 # \(marker)")
+    @Test func aHungCommandLeavesNoSurvivor() async throws {
+        let gate = CommandGate()
+        defer { gate.remove() }
+        let (process, output) = launch(gate.command)
+        let exited = Self.exitStream(of: process)
         try process.run()
-        let pid = process.processIdentifier
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
-            kill(-pid, SIGKILL)
-        }
-        _ = read(output)
-        process.waitUntilExit()
+        var lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
+        #expect(try await lines.next() == "running")
 
-        #expect(runningProcesses().contains(marker) == false)
+        kill(-process.processIdentifier, SIGKILL)
+        try await gate.readToEnd(&lines)
+        for await _ in exited { break }
+
+        #expect(runningProcesses().contains(gate.marker) == false)
+    }
+
+    private static func exitStream(of process: Process) -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+        process.terminationHandler = { _ in continuation.yield() }
+        return stream
     }
 
     private func runningProcesses() -> String {
@@ -107,5 +119,56 @@ struct GitHubForgeClientProcessTests {
     @Test func aTimeoutIsDistinctFromAPlainFailure() {
         #expect(PullRequestFetchState.failing(ForgeError(message: "x", kind: .timedOut)) == .timedOut)
         #expect(PullRequestFetchState.failing(ForgeError(message: "x")) == .failed("x"))
+    }
+
+    /// A command that reports it is running, then waits for a release file.
+    /// Only the time limit opens the gate, so a command that ends with the
+    /// gate shut was ended by the kill.
+    private struct CommandGate {
+        let marker = "plume-forge-probe-\(UUID().uuidString)"
+        private let directory = FileManager.default.temporaryDirectory.appending(path: "plume-forge-gate-\(UUID().uuidString)")
+        private var release: String { directory.appending(path: "release").path }
+        private var running: String { directory.appending(path: "running").path }
+
+        init() {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+
+        var script: String {
+            "echo running; touch '\(running)'; while [ ! -e '\(release)' ] && [ -d '\(directory.path)' ]; do sleep 0.05; done # \(marker)"
+        }
+
+        /// `script` in the form `launch` takes, which prepends `exec`.
+        var command: String { "/bin/sh -c \(shellQuoted(script))" }
+
+        var isOpen: Bool { FileManager.default.fileExists(atPath: release) }
+
+        func open() {
+            FileManager.default.createFile(atPath: release, contents: nil)
+        }
+
+        func waitUntilRunning() async {
+            await withTaskCancellationHandler {
+                while !FileManager.default.fileExists(atPath: running), !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+            } onCancel: {
+                open()
+            }
+        }
+
+        func readToEnd(_ lines: inout AsyncLineSequence<FileHandle.AsyncBytes>.AsyncIterator) async throws {
+            var iterator = lines
+            try await withTaskCancellationHandler {
+                while try await iterator.next() != nil {}
+            } onCancel: {
+                open()
+            }
+            lines = iterator
+        }
+
+        func remove() {
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 }

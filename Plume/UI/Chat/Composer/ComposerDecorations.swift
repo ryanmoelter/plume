@@ -226,8 +226,8 @@ enum ComposerDecorations {
         }
 
         var decorations = Decorations()
-        decorations.chips = chipRects(structure.inlineCode.filter(isShown), context)
-        let references = references ?? (textView as? ComposerNSTextView)?.referenceChips ?? []
+        decorations.chips = chipRects(structure.inlineCode(inLines: shown), context)
+        let references = references ?? (textView as? MarkdownTextView)?.referenceChips ?? []
         decorations.referenceChips = referenceChipRects(references.filter { isShown($0.range) }, context)
         decorations.codeBoxes = structure.codeRuns.filter { $0.overlaps(shown) }.compactMap { run in
             codeBoxRect(lines[run.lowerBound], lines[run.upperBound], context)
@@ -544,7 +544,7 @@ enum ComposerDecorations {
     /// layout where things are.
     struct Structure {
         let lines: [MarkdownLine]
-        let inlineCode: [NSRange]
+        private let highlight: MarkdownHighlighter.Highlight
         /// Each fenced block's lines, from its opening fence through its
         /// closing one, or to the end of the text when it is unclosed.
         let codeRuns: [ClosedRange<Int>]
@@ -552,15 +552,16 @@ enum ComposerDecorations {
         let quoteRuns: [(level: Int, lines: ClosedRange<Int>)]
 
         init(text: String) {
-            lines = MarkdownLineStructure.lines(in: text)
-            inlineCode = MarkdownHighlighter.spans(in: text).filter { $0.style == .inlineCode }.map(\.range)
+            highlight = MarkdownHighlighter.highlight(in: text)
+            lines = highlight.parse.lines
 
             var codeRuns: [ClosedRange<Int>] = []
             var start: Int?
             var isOpen = false
             var quoteRuns: [(level: Int, lines: ClosedRange<Int>)] = []
             var quoteStarts: [Int] = []
-            for (index, line) in lines.enumerated() {
+            for index in lines.indices {
+                let line = lines[index]
                 while quoteStarts.count > line.quoteLevel, let open = quoteStarts.popLast() {
                     quoteRuns.append((quoteStarts.count, open...(index - 1)))
                 }
@@ -589,6 +590,10 @@ enum ComposerDecorations {
             }
             self.codeRuns = codeRuns
             self.quoteRuns = quoteRuns
+        }
+
+        func inlineCode(inLines indices: ClosedRange<Int>) -> [NSRange] {
+            highlight.spans(inLines: indices).filter { $0.style == .inlineCode }.map(\.range)
         }
     }
 

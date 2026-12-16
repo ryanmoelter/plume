@@ -15,9 +15,9 @@ nonisolated struct ChatStartFailure: Equatable {
         /// `claude` has to be installed, or put on the login shell's PATH,
         /// before a retry can work.
         case installCLI
-        /// Claude Code has not been told to trust the directory, so the fix is
-        /// a terminal tab, where the folder-trust prompt can be answered.
-        case trustDirectory
+        /// Claude Code has not been told to trust `path`. The user can trust
+        /// it from Plume, or answer the folder-trust prompt in a terminal tab.
+        case trustDirectory(path: String)
         /// Forking is unavailable in this CLI, so the fix is to redo the
         /// message in place instead — which rides the documented control
         /// plane and needs no flag.
@@ -30,7 +30,7 @@ nonisolated struct ChatStartFailure: Equatable {
         ChatStartFailure(
             title: "This directory isn't trusted",
             detail: "Claude Code needs to ask about \((path as NSString).lastPathComponent) before it can run there, and this chat can't show that prompt.",
-            remedy: .trustDirectory
+            remedy: .trustDirectory(path: path)
         )
     }
 

@@ -513,6 +513,7 @@ struct FakePullRequestReviewingTests {
 /// The fake's clone answers `locateClone`, and its repository already holds
 /// every commit, so Files diffs it without a fetch.
 @MainActor
+@Suite(.hangGuard)
 struct FakeGitHubCheckoutTests {
     @Test func aFakeCloneAnswersWithoutFetching() async throws {
         let reference = PullRequestReference(owner: "plume", repo: "fake-clone-\(UUID().uuidString.prefix(8))", number: 3)
@@ -522,7 +523,7 @@ struct FakeGitHubCheckoutTests {
 
         let session = PullRequestFilesSession(reference: reference, store: ReviewStore())
         session.load(FakeGitHubFixture.detail(reference: reference), candidates: [])
-        try await Self.waitUntil { session.phase != .loading && session.phase != .idle }
+        await waitForObservedCondition { session.phase != .loading && session.phase != .idle }
         #expect(session.phase == .loaded)
         #expect(session.model?.source.range == .commits(base: built.base.oid, head: built.head.oid))
         #expect(try GitRunner.run(["for-each-ref", "refs/plume/pr"], in: built.directory).isEmpty)
@@ -534,11 +535,4 @@ struct FakeGitHubCheckoutTests {
         #expect(PullRequestCheckout.locateClone(for: reference, candidates: [FakeGitHubFixture.built.directory]) == nil)
     }
 
-    private static func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(20)
-        while !condition() {
-            guard ContinuousClock.now < deadline else { throw CancellationError() }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
 }

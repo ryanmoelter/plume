@@ -83,6 +83,16 @@ struct MarkdownLineStructureTests {
         #expect(lines("- -")[0].kind == .bullet)
     }
 
+    @Test func ruleLinesAgreeWithIsRule() {
+        let candidates = ["---", "- - -\t", "*\t*  *", "__ _", "-*-", "---x", "-\u{301}--", "--- ", "***\u{2028}", "_"]
+        for candidate in candidates {
+            let line = lines(candidate)[0]
+            let bodyStart = NSMaxRange(line.indent)
+            let body = (candidate as NSString).substring(with: NSRange(location: bodyStart, length: NSMaxRange(line.range) - bodyStart))
+            #expect((line.kind == .rule) == MarkdownLineStructure.isRule(body), "\(candidate.debugDescription)")
+        }
+    }
+
     @Test func fencesNeedAnEqualOrLongerCloser() {
         let parsed = lines("````md\n```\ninner\n```\n````\nafter")
         #expect(parsed.map(\.kind) == [.fence, .code, .code, .code, .fence, .plain])

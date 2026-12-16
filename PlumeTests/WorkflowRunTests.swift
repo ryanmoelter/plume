@@ -125,7 +125,9 @@ struct WorkflowRunTests {
             transcriptDirectory: "/s/subagents/workflows/wf_2ee2eca6-562",
             scriptPath: "/s/workflows/scripts/fixture-demo-wf_2ee2eca6-562.js"
         ))
-        #expect(call.summary == ToolCallSummary(name: "Workflow", detail: "fixture-demo", detailStyle: .prose))
+        #expect(call.summary == ToolCallSummary(
+            name: "Workflow", detail: "fixture-demo", detailStyle: .prose, description: "Run the fixture-demo workflow", specificsStyle: .prose
+        ))
     }
 
     @Test func theScannerFindsEachLaunchOnceAsEntriesArrive() {

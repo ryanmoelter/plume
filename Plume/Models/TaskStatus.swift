@@ -16,6 +16,12 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// working. Not `working`, which would tell the user they cannot reply
     /// yet, and not `awaitingReply`, which would call the task settled.
     case waitingOnSubagents
+    /// The agent's turn is over but work it started, such as a backgrounded
+    /// command, a `Monitor` or a `Workflow`, is still running. Derived for
+    /// display by `StatusEngine.status(forTab:)` from `BackgroundTaskTracker`;
+    /// no event ever sets it. Subagents rank above it, and so does every
+    /// other status except `notStarted` and `done`.
+    case waitingOnBackgroundTasks
     /// The one resting state: the agent's turn is over and it is the user's
     /// move. Covers a finished turn and a cleanly exited process alike, which
     /// read the same to someone scanning the sidebar.
@@ -52,6 +58,7 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         case .notStarted: "Not started"
         case .working: "Working"
         case .waitingOnSubagents: "Waiting on subagents"
+        case .waitingOnBackgroundTasks: "Waiting on background tasks"
         case .awaitingReply: "Awaiting reply"
         case .done: "Done"
         case .drafted: "Unsent draft"
@@ -74,17 +81,18 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         switch self {
         case .notStarted: 0
         case .done: 1
-        case .awaitingReply: 2
-        case .interrupted: 3
-        case .interruptedByRestart: 4
-        case .drafted: 5
-        case .error: 6
-        case .waitingOnSubagents: 7
-        case .working: 8
-        case .needsTerminalInput: 9
-        case .permissionNeeded: 10
-        case .questionAsked: 11
-        case .planApproval: 12
+        case .waitingOnBackgroundTasks: 2
+        case .awaitingReply: 3
+        case .interrupted: 4
+        case .interruptedByRestart: 5
+        case .drafted: 6
+        case .error: 7
+        case .waitingOnSubagents: 8
+        case .working: 9
+        case .needsTerminalInput: 10
+        case .permissionNeeded: 11
+        case .questionAsked: 12
+        case .planApproval: 13
         }
     }
 
@@ -93,8 +101,8 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         switch self {
         case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput:
             true
-        case .notStarted, .working, .waitingOnSubagents, .awaitingReply, .done, .drafted, .interrupted,
-             .interruptedByRestart, .error:
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .done, .drafted,
+             .interrupted, .interruptedByRestart, .error:
             false
         }
     }
@@ -110,16 +118,17 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// - A tab that was waiting on an answer never got one, and quitting is
     ///   what stopped it. That reads as `interruptedByRestart` — the question
     ///   or plan is still there in the transcript, unanswered.
-    /// - `working`, `waitingOnSubagents` and `awaitingReply` claimed a live
-    ///   process and say nothing that outlives it, so they read as
-    ///   `notStarted`.
+    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks` and
+    ///   `awaitingReply` claimed a live process and say nothing that outlives
+    ///   it, so they read as `notStarted`.
     /// - `drafted` reads as `notStarted` too: the draft is persisted on its
     ///   own, and `StatusEngine` derives `drafted` from it again.
     var afterRelaunch: TaskStatus {
         switch self {
         case .interrupted, .interruptedByRestart, .error, .done: self
         case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput: .interruptedByRestart
-        case .notStarted, .working, .waitingOnSubagents, .awaitingReply, .drafted: .notStarted
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .drafted:
+            .notStarted
         }
     }
 
@@ -163,6 +172,8 @@ nonisolated enum TabKind: String, CaseIterable, Sendable {
     case review
     /// The open pull requests waiting on the user, as the review queue lists them.
     case reviewQueue
+    /// Edits one markdown file, `TaskTab.markdownPath`.
+    case markdown
 }
 
 /// What a `.device` tab mirrors. Persisted on `TaskTab.devicePlatformRaw`.
@@ -171,6 +182,8 @@ nonisolated enum DevicePlatform: String, Sendable {
     case androidPhysical
     /// A device reserved through Google's Device Streaming; the identifier is the reservation id.
     case androidRemote
+    /// The identifier is the simulator's UDID.
+    case iosSimulator
 }
 
 /// Which coding-agent CLI an agent tab runs. Orthogonal to `AgentTransport`,

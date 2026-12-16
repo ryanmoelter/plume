@@ -15,7 +15,8 @@ struct DeviceTabHost: View {
                         onConnect: session.attach,
                         onAttach: session.attach,
                         onBoot: session.boot,
-                        onReserve: session.reserve
+                        onReserve: session.reserve,
+                        onSimulator: session.show
                     )
                 } else {
                     AndroidDeviceView(session: session)

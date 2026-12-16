@@ -53,7 +53,7 @@ struct CommandModeRunnerTests {
         #expect(result.stderr.hasPrefix("eee"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func timesOutAndKeepsWhatItPrinted() async throws {
+    @Test(.hangGuard) func timesOutAndKeepsWhatItPrinted() async throws {
         let scheduler = ManualTimeoutScheduler()
         let (lines, onProgress) = AsyncStream<String>.makeStream()
         let run = Task {
@@ -70,7 +70,7 @@ struct CommandModeRunnerTests {
 
     /// The background `sleep` holds the output pipe, so killing only the
     /// shell would leave it running.
-    @Test(.timeLimit(.minutes(1))) func timeoutKillsTheWholeProcessGroup() async throws {
+    @Test(.hangGuard) func timeoutKillsTheWholeProcessGroup() async throws {
         let scheduler = ManualTimeoutScheduler()
         let (lines, onProgress) = AsyncStream<String>.makeStream()
         let run = Task {
@@ -95,7 +95,7 @@ struct CommandModeRunnerTests {
     }
 
     /// The timeout never fires, so only the kill can end the run.
-    @Test(.timeLimit(.minutes(1))) func cancellingTheTaskKillsTheCommand() async {
+    @Test(.hangGuard) func cancellingTheTaskKillsTheCommand() async {
         let scheduler = ManualTimeoutScheduler()
         let (lines, onProgress) = AsyncStream<String>.makeStream()
         let run = Task {

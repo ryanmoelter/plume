@@ -9,6 +9,7 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case ping
     case notify(Notify)
     case newTab(NewTab)
+    case openMarkdown(OpenMarkdown)
     case newTask(NewTask)
     case openSettings(OpenSettings)
     case showDevice(ShowDevice)
@@ -44,6 +45,16 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var createdBranch: Bool? = nil
     }
 
+    /// Opens the markdown file at `path`, an absolute path, in a tab of the
+    /// task `taskID` names, or the task holding `tabID`, or selects the tab
+    /// already open on it. `select` also selects the tab and shows its task.
+    struct OpenMarkdown: Codable, Equatable, Sendable {
+        var path: String
+        var taskID: UUID?
+        var tabID: UUID?
+        var select: Bool
+    }
+
     /// A task for the worktree at `worktreePath`, beside the caller's task
     /// (`taskID`, else the task holding `tabID`). The app reads the
     /// repository and branch from the worktree itself.
@@ -66,14 +77,31 @@ nonisolated enum CLIRequest: Equatable, Sendable {
 
     /// Shows a leased device in a device tab of the task holding `tabID`, the
     /// lease's owner. An emulator is named by `avdID`, a physical device by
-    /// `serial` and a remote one by `reservationID`.
+    /// `serial`, a remote one by `reservationID` and a simulator by `udid`.
     struct ShowDevice: Codable, Equatable, Sendable {
         var tabID: UUID
-        var kind: DeviceKind
+        var kind: ShownDeviceKind
         var serial: String?
         var avdID: String?
         var reservationID: String?
         var displayName: String?
+        var udid: String?
+    }
+
+    /// `DeviceKind` plus simulators, which `registry.json` never holds.
+    enum ShownDeviceKind: String, Codable, Sendable {
+        case emulator
+        case physical
+        case remote
+        case simulator
+
+        init(_ kind: DeviceKind) {
+            switch kind {
+            case .emulator: self = .emulator
+            case .physical: self = .physical
+            case .remote: self = .remote
+            }
+        }
     }
 
     /// Reserves a remote device for `tabID` in a device tab of its task. The app answers once the
@@ -152,6 +180,7 @@ nonisolated extension CLIRequest: Codable {
     private enum Command: String, Codable {
         case ping, notify
         case newTab = "tab.new"
+        case openMarkdown = "markdown.open"
         case newTask = "task.new"
         case openSettings = "settings.open"
         case showDevice = "devices.show"
@@ -182,6 +211,7 @@ nonisolated extension CLIRequest: Codable {
         case .ping: self = .ping
         case .notify: self = .notify(try container.decode(Notify.self, forKey: .params))
         case .newTab: self = .newTab(try container.decode(NewTab.self, forKey: .params))
+        case .openMarkdown: self = .openMarkdown(try container.decode(OpenMarkdown.self, forKey: .params))
         case .newTask: self = .newTask(try container.decode(NewTask.self, forKey: .params))
         case .openSettings: self = .openSettings(try container.decode(OpenSettings.self, forKey: .params))
         case .showDevice: self = .showDevice(try container.decode(ShowDevice.self, forKey: .params))
@@ -211,6 +241,9 @@ nonisolated extension CLIRequest: Codable {
             try container.encode(params, forKey: .params)
         case .newTab(let params):
             try container.encode(Command.newTab, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .openMarkdown(let params):
+            try container.encode(Command.openMarkdown, forKey: .command)
             try container.encode(params, forKey: .params)
         case .newTask(let params):
             try container.encode(Command.newTask, forKey: .command)

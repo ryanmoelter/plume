@@ -157,7 +157,8 @@ struct HomeFeed: Equatable {
         case .needsTerminalInput: return "Waiting for terminal input"
         case .error: return "Stopped with an error"
         case .interruptedByRestart: return "Interrupted by restart"
-        case .notStarted, .working, .waitingOnSubagents, .awaitingReply, .done, .drafted, .interrupted:
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .done, .drafted,
+             .interrupted:
             guard entry.isUnread else { return nil }
             return entry.preview ?? "Finished a turn you haven't read"
         }

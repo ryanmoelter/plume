@@ -49,6 +49,24 @@ struct Palette {
     /// Alpha levels for fills and washes, which vary by appearance.
     let emphasis: EmphasisOpacities
 
+    /// What find in the chat marks its matches with. Resolved on first use,
+    /// since only text holding a match asks.
+    var findHighlight: ChatFindHighlightStyle {
+        ChatFindHighlightStyle(color: Color(findHighlightRGB), tintOpacity: colorScheme == .dark ? 0.2 : 0.25)
+    }
+
+    var findHighlightRGB: HexRGB {
+        if let cached = candidateCache.findAutomatic { return cached }
+        let automatic = ChatFindHighlightStyle.automatic(
+            among: ChatFindHighlightStyle.candidates(
+                slot: { self.rgb(forSlot: $0) }, extended: { self.rgb(forExtended: $0, bright: false) }
+            ),
+            dark: colorScheme == .dark
+        )
+        candidateCache.findAutomatic = automatic
+        return automatic
+    }
+
     private let colorScheme: ColorScheme
     private let definitions: GhosttyThemeResolver.ResolvedDefinitions?
 
@@ -150,6 +168,7 @@ struct Palette {
 
 private final class CandidateCache {
     var byBright: [Bool: [PaletteHue: HexRGB]] = [:]
+    var findAutomatic: HexRGB?
 }
 
 /// The emphasis scale's alpha values for one appearance.

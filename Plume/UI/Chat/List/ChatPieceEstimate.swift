@@ -17,6 +17,8 @@ enum ChatPieceEstimate {
             27
         case .turnToggle:
             27
+        case let .turnSummary(bullets):
+            CGFloat(bullets.count) * 18
         case .notice:
             30
         case .agentPeer:

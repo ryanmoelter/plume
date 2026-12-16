@@ -19,6 +19,7 @@ enum AccessibilityID {
     static let taskArchiveButton = "task-archive-button"
     static let taskDeleteButton = "task-delete-button"
     static let taskRemoteControlToggle = "task-remote-control-toggle"
+    static let taskRemoteControlAllButton = "task-remote-control-all-button"
     static let taskDeviceLeaseBadge = "task-device-lease-badge"
     static let taskDescription = "task-description"
     static let taskAgentGroup = "task-agent-group"
@@ -26,6 +27,7 @@ enum AccessibilityID {
     static let taskAgentProviderIcon = "task-agent-provider-icon"
     static let taskAgentCapToggle = "task-agent-cap-toggle"
     static let taskEditButton = "task-edit-button"
+    static let groupNewTaskMenuItem = "group-new-task-menu-item"
     static let groupEditButton = "group-edit-button"
     static let groupHeaderEditButton = "group-header-edit-button"
     static let sidebarNameField = "sidebar-name-field"
@@ -57,9 +59,6 @@ enum AccessibilityID {
     static let taskPRLine = "task-pr-line"
     static let taskLinearIssueLine = "task-linear-issue-line"
     static let taskPinnedPullRequestLine = "task-pinned-pull-request-line"
-    static let taskLinkLinearIssueMenuItem = "task-link-linear-issue-menu-item"
-    static let linkLinearIssueField = "link-linear-issue-field"
-    static let linkLinearIssueConfirmButton = "link-linear-issue-confirm-button"
     static let keepAwakeLidApprovalButton = "keep-awake-lid-approval-button"
     static let keepAwakeLidInstallButton = "keep-awake-lid-install-button"
     static let keepAwakeLidUninstallButton = "keep-awake-lid-uninstall-button"
@@ -133,6 +132,7 @@ enum AccessibilityID {
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
     static let settingsAlwaysShowsCreditAndFableQuotaToggle = "settings-always-shows-credit-and-fable-quota-toggle"
     static let settingsReadsClaudeUsageToggle = "settings-reads-claude-usage-toggle"
+    static let settingsRemoteControlForNewSessionsPicker = "settings-remote-control-for-new-sessions-picker"
     static let settingsSidebarColorsTaskIconsToggle = "settings-sidebar-colors-task-icons-toggle"
     static let settingsSidebarTwoToneIconsToggle = "settings-sidebar-two-tone-icons-toggle"
     static let settingsSidebarPreview = "settings-sidebar-preview"
@@ -207,6 +207,9 @@ enum AccessibilityID {
     static let tabChip = "tab-chip"
     static let tabChipClose = "tab-chip-close"
     static let tabChipProviderIcon = "tab-chip-provider-icon"
+    /// Present on an agent chip only while its tab waits on background tasks;
+    /// its value is the status's raw value.
+    static let tabChipStatus = "tab-chip-status"
     /// The arrow in front of a child session's title.
     static let tabChipChildMarker = "tab-chip-child-marker"
     static let tabChildrenToggle = "tab-children-toggle"
@@ -267,6 +270,32 @@ enum AccessibilityID {
     static let newTaskInvoke = "new-task-invoke"
     static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
+    /// Both show the markdown open palette.
+    static let newMarkdownTabMenuItem = "new-markdown-tab-menu-item"
+    static let openMarkdownCommand = "open-markdown-command"
+    /// `label` is the project root; `value` is "searching" or "ready".
+    static let markdownOpenPalette = "markdown-open-palette"
+    static let markdownOpenField = "markdown-open-field"
+    /// Labelled with the file's path relative to the project root.
+    static let markdownOpenRow = "markdown-open-row"
+    /// Labelled with the path it creates; `value` starts "refused:" when the name can't be created.
+    static let markdownOpenCreate = "markdown-open-create"
+    /// Shows the modal open panel, which drivers can't reach.
+    static let markdownOpenFolder = "markdown-open-folder"
+    static let markdownOpenError = "markdown-open-error"
+    static let saveCommand = "save-command"
+    /// A markdown tab's text view; `value` is "dirty" while it has unsaved changes.
+    static let markdownEditor = "markdown-editor"
+    /// The banner over a markdown tab whose file changed or vanished; `value` is the `diskState`.
+    static let markdownDiskBanner = "markdown-disk-banner"
+    static let markdownReloadButton = "markdown-reload-button"
+    static let markdownKeepMineButton = "markdown-keep-mine-button"
+    static let markdownRevealButton = "markdown-reveal-button"
+    static let markdownShowHereButton = "markdown-show-here-button"
+    static let markdownSaveMenuItem = "markdown-save-menu-item"
+    static let markdownRevealMenuItem = "markdown-reveal-menu-item"
+    /// The dot on a markdown tab's chip while it has unsaved changes.
+    static let tabChipUnsaved = "tab-chip-unsaved"
     /// A review queue tab's content; `value` counts the rows per group.
     static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"
@@ -299,6 +328,9 @@ enum AccessibilityID {
     static let vmLabsOff = "vm-labs-off"
     static let labsVMsToggle = "labs-vms-toggle"
     static let labsReviewToggle = "labs-review-toggle"
+    /// The turn summary picker. `value` is the mode's raw value (`off`,
+    /// `oneLine`, `bullets`); setting it picks one.
+    static let turnSummaryPicker = "turn-summary-picker"
     static let shutDownEmulatorMenuItem = "shut-down-emulator-menu-item"
     static let deviceSurface = "device-surface"
     static let deviceBackButton = "device-back-button"
@@ -321,6 +353,9 @@ enum AccessibilityID {
     static let devicePickerPhysicalRow = "device-picker-physical-row"
     static let devicePickerRunningRow = "device-picker-running-row"
     static let devicePickerAvailableRow = "device-picker-available-row"
+    /// Labelled with the simulator's UDID.
+    static let devicePickerSimulatorRow = "device-picker-simulator-row"
+    static let simulatorBootButton = "simulator-boot-button"
     static let devicePickerRetryButton = "device-picker-retry-button"
     static let devicePickerPairWifiButton = "device-picker-pair-wifi-button"
     static let wirelessPairingModePicker = "wireless-pairing-mode-picker"
@@ -409,6 +444,7 @@ enum AccessibilityID {
 
     static let chatStartFailureRetry = "chat-start-failure-retry"
     static let chatTrustOpenTerminal = "chat-trust-open-terminal"
+    static let chatTrustFolder = "chat-trust-folder"
 
     static let workspaceWorktreeMenu = "workspace-worktree-menu"
     static let workspaceSubfolderMenu = "workspace-subfolder-menu"
@@ -452,6 +488,7 @@ enum AccessibilityID {
 
     static let questionOption = "question-option"
     static let questionFreeTextField = "question-free-text-field"
+    static let interactiveToolSubmit = "interactive-tool-submit"
 
     // MARK: Permission request
 
@@ -484,6 +521,7 @@ enum AccessibilityID {
 
     // MARK: Tool calls
 
+    static let toolCallRow = "tool-call-row"
     static let toolCallArtifactLink = "tool-call-artifact-link"
     static let toolCallSubagentRow = "tool-call-subagent-row"
     static let sentFileImage = "sent-file-image"
@@ -526,6 +564,7 @@ enum AccessibilityID {
     static let infoPanePlanRow = "info-pane-plan-row"
     static let infoPaneSideChatRow = "info-pane-side-chat-row"
     static let infoPaneRemoteControlMenu = "info-pane-remote-control-menu"
+    static let infoPaneRemoteControlChildrenItem = "info-pane-remote-control-children-item"
     static let infoPanePullRequestRow = "info-pane-pull-request-row"
     static let infoPanePullRequestChecksToggle = "info-pane-pull-request-checks-toggle"
     static let infoPanePullRequestCheck = "info-pane-pull-request-check"
@@ -602,10 +641,33 @@ enum AccessibilityID {
     static let slashCommandPrompt = "slash-command-prompt"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
-    /// A finished turn's "Worked for" row, labelled with its turn key (the
-    /// id of the user message that opened it). `value` reads
-    /// `collapsed: Worked for 1m 34s` or `expanded: …`; invoking toggles it.
+    /// A turn's row, labelled with its turn key: the id of the message that
+    /// opened it, which the user sent or, after the agent paused, any other
+    /// user-role input such as a task notification. A finished turn's
+    /// `value` reads `collapsed: Worked for 1m 34s` or `expanded: …`; a live
+    /// one's reads `collapsed, live: <activity>`, with ` | latest: <activity>`
+    /// while the paced label catches up. A one-line turn summary adds
+    /// `, summary: <text>`. Invoking toggles it.
     static let chatTurnToggle = "chat-turn-toggle"
+    /// A collapsed turn's bulleted summary, labelled with its turn key.
+    /// `value` is the bullets, one per line.
+    static let chatTurnSummary = "chat-turn-summary"
+    /// Always registered; `value` reads `shown` or `hidden`.
+    static let chatJumpToBottomButton = "chat-jump-to-bottom-button"
+    /// The find bar's field; `value` is the query and `setValue` types one.
+    static let chatFindField = "chat-find-field"
+    /// `value` reads `3 of 17`, `No results`, or empty with no query or
+    /// while the query's search is still running.
+    static let chatFindCount = "chat-find-count"
+    static let chatFindPreviousButton = "chat-find-previous-button"
+    static let chatFindNextButton = "chat-find-next-button"
+    static let chatFindCloseButton = "chat-find-close-button"
+    /// Debug only. `value` names the current match: `2 of 5: <piece id> 10..<14`, or `none`.
+    static let chatFindCurrent = "chat-find-current"
+    /// Twins of Edit ▸ Find's items, registered by the focused pane's chat.
+    static let chatFindOpenInvoke = "chat-find-open-invoke"
+    static let chatFindNextInvoke = "chat-find-next-invoke"
+    static let chatFindPreviousInvoke = "chat-find-previous-invoke"
     /// The other agent's row beside a message between agents, labelled
     /// with its title. `value` is its status once it is found, or the
     /// relation ("To subagent") when it can't be; invoking it opens the

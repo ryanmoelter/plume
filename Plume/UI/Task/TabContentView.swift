@@ -31,7 +31,7 @@ struct TabContentView: View {
                     ContentUnavailableView {
                         Label("No Tabs", systemImage: "square.on.square")
                     } description: {
-                        Text("Use the + button above to add an agent, terminal or Android emulator tab.")
+                        Text("Use the + button above to add an agent, terminal or device tab.")
                     }
                     .themeTint(colorScheme: colorScheme)
                     .frame(width: proxy.size.width, height: proxy.size.height)
@@ -175,6 +175,13 @@ struct TabContentView: View {
                 ReviewQueueTabView(task: task)
             } else {
                 ReviewLabOffPlaceholder()
+            }
+        case .markdown:
+            // The document keeps its views, so a hidden tab unmounts.
+            if isVisible {
+                MarkdownEditorTabView(task: task, tab: tab, isVisible: isVisible, isFocused: isFocused)
+            } else {
+                Color.clear
             }
         }
     }

@@ -39,7 +39,8 @@ final class WorkTask {
     /// archived at all; the archive list treats nil as oldest.
     var archivedAt: Date? = nil
 
-    /// Reserved for PR/Linear integration payloads.
+    /// Read only by `TaskIntegrationsMigration`, which moves it onto a tab,
+    /// and, for a task with no agent tab, as that task's links.
     var integrationsData: Data?
 
     /// The record this task was imported from, namespaced by source app

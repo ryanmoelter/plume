@@ -55,19 +55,19 @@ struct ChatTabView: View, ThemedView {
     /// Held here so the composer can page the list above it.
     @State private var listCommands = ChatListCommands()
     @State private var sendNowRequested = false
-    /// The conversation's width and the collapsed side pane's height, which
-    /// decide whether the pane pins beside the chat and how far the first
-    /// message starts below it.
+    /// The conversation's width and the collapsed side pane's size, which
+    /// decide whether the pane pins beside the chat, how far the first
+    /// message starts below it, and how much room the find bar leaves it.
     /// Both start from the last chat measured, so a task opens with its pane
     /// already in place rather than animating there.
     @State private var conversationWidth = ChatConversationWidth(Self.lastConversationWidth)
-    @State private var collapsedInfoPaneHeight = Self.lastCollapsedInfoPaneHeight
+    @State private var collapsedInfoPaneSize = Self.lastCollapsedInfoPaneSize
     /// What `InfoPaneLayout.showsBeside` last answered. Seeded across mounts,
     /// so switching tasks inside the dead band keeps the pane as it was.
     @State private var showsInfoPaneBeside = Self.lastShowsInfoPaneBeside
     private static var lastShowsInfoPaneBeside = true
     private static var lastConversationWidth: CGFloat = 0
-    private static var lastCollapsedInfoPaneHeight: CGFloat = 0
+    private static var lastCollapsedInfoPaneSize: CGSize = .zero
     /// The dock bar and the expanded overlay are separate view trees, so the
     /// namespace the zoom between them matches on lives here, above both.
     @Namespace private var planZoom
@@ -260,17 +260,17 @@ struct ChatTabView: View, ThemedView {
 
     private var linkedLinearIssues: [LinkedLinearIssue] {
         guard showsLinear else { return [] }
-        return LinearStore.shared.links(for: task, branches: task.linearBranches)
+        return LinearStore.shared.links(for: tab, in: task)
     }
 
     private var linearActions: InfoPaneLinearActions {
-        let task = task
+        let tab = tab
         return InfoPaneLinearActions(
-            promote: { TaskStore.promoteLinearIssue($0, in: task) },
-            unlink: { TaskStore.unlinkLinearIssue($0, from: task) },
-            moveToMentioned: { LinearMentionTracker.shared.settle($0, taskID: task.id) },
+            promote: { TaskStore.promoteLinearIssue($0, in: tab) },
+            unlink: { TaskStore.unlinkLinearIssue($0, from: tab) },
+            moveToMentioned: { LinearMentionTracker.shared.settle($0, tabID: tab.id) },
             link: { input in
-                guard TaskStore.linkLinearIssue(input, to: task) else { return false }
+                guard TaskStore.linkLinearIssue(input, to: tab) else { return false }
                 if let identifier = LinearIdentifier.normalize(input) {
                     LinearStore.shared.refreshCatalogIfUnknown(teamKey: LinearIdentifier.teamKey(of: identifier))
                 }
@@ -280,11 +280,11 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var pullRequestActions: InfoPanePullRequestActions {
-        let task = task
+        let tab = tab
         return InfoPanePullRequestActions(
-            pin: { TaskStore.pinPullRequest($0, to: task) },
-            unpin: { TaskStore.unpinPullRequest($0, from: task) },
-            pinInput: { TaskStore.pinPullRequest($0, to: task) }
+            pin: { TaskStore.pinPullRequest($0, to: tab) },
+            unpin: { TaskStore.unpinPullRequest($0, from: tab) },
+            pinInput: { TaskStore.pinPullRequest($0, to: tab) }
         )
     }
 
@@ -401,8 +401,8 @@ struct ChatTabView: View, ThemedView {
             pullRequest: pullRequest,
             linkedPullRequests: settings.showsPullRequestStatus
                 ? InfoPaneFacts.linkedPullRequests(
-                    pinned: TaskStore.pinnedPullRequests(of: task),
-                    mentioned: LinkedPullRequestStore.shared.references(for: task),
+                    pinned: TaskStore.pinnedPullRequests(of: tab),
+                    mentioned: LinkedPullRequestStore.shared.references(for: tab),
                     branchPullRequestURL: InfoPaneFacts.editedPullRequestURL(pullRequest, stack: stack),
                     detail: { LinkedPullRequestStore.shared.detail(for: $0) }
                 )
@@ -414,7 +414,7 @@ struct ChatTabView: View, ThemedView {
                 isConfigured: LinearStore.shared.isConfigured,
                 links: linearLinks,
                 state: { LinearStore.shared.state(for: $0) },
-                hasSettled: { [taskID = task.id] in LinearMentionTracker.shared.hasSettled($0, taskID: taskID) }
+                hasSettled: { [tabID = tab.id] in LinearMentionTracker.shared.hasSettled($0, tabID: tabID) }
             ),
             sideChatCount: sideQuestionSession?.sideQuestions.count ?? 0,
             artifacts: ConversationArtifact.artifacts(in: conversationMessages),
@@ -542,16 +542,16 @@ struct ChatTabView: View, ThemedView {
 
     var body: some View {
         let linearLinks = linkedLinearIssues
-        let pinned = settings.showsPullRequestStatus ? TaskStore.pinnedPullRequests(of: task) : []
+        let pinned = settings.showsPullRequestStatus ? TaskStore.pinnedPullRequests(of: tab) : []
         return VStack(spacing: 0) {
             // The tracking rides on `content` rather than on the chain below,
             // which is already at the type-checker's limit.
             content(linearLinks: linearLinks)
                 .onChange(of: Set(linearLinks.filter { $0.role == .mentioned }.map(\.identifier)), initial: true) { _, mentioned in
-                    LinearMentionTracker.shared.observe(mentioned: mentioned, taskID: task.id)
+                    LinearMentionTracker.shared.observe(mentioned: mentioned, tabID: tab.id)
                 }
                 // The sidebar row retains these too, but it may never mount.
-                .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, forTask: task.id) }
+                .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, owner: tab.id) }
                 .modifier(OptimisticFirstMessageTracking(
                     messages: transcriptMessages,
                     startFailure: headlessSession?.startFailure,
@@ -719,7 +719,12 @@ struct ChatTabView: View, ThemedView {
                 HStack(alignment: .top) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
-                    if headlessSession?.hasExited == true {
+                    if case let .trustDirectory(path) = headlessSession?.startFailure?.remedy {
+                        TrustFolderActions(
+                            path: path, layout: .inline,
+                            onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab
+                        )
+                    } else if headlessSession?.hasExited == true {
                         Button("Reconnect") { reconnectAgent() }
                             .plumeID(AccessibilityID.chatStartFailureRetry, invoke: reconnectAgent)
                     }
@@ -1293,6 +1298,7 @@ struct ChatTabView: View, ThemedView {
             onOpenPlan: hasPlan ? { openPlan() } : nil,
             topInset: geometry.chatTopInset,
             trailingReserve: geometry.chatTrailingReserve,
+            topTrailingReserve: geometry.isPinned ? 0 : collapsedInfoPaneSize.width + geometry.trailingInset,
             sidePane: sideInfoPane(geometry: geometry, linearLinks: linearLinks),
             panelGlass: planGlass,
             commands: listCommands
@@ -1352,7 +1358,7 @@ struct ChatTabView: View, ThemedView {
             paneWidth: settings.infoPaneWidth,
             state: settings.infoPaneState,
             wasShownBeside: showsInfoPaneBeside,
-            collapsedHeight: collapsedInfoPaneHeight
+            collapsedHeight: collapsedInfoPaneSize.height
         )
     }
 
@@ -1369,9 +1375,9 @@ struct ChatTabView: View, ThemedView {
             geometry: geometry,
             maxPaneWidth: { sideInfoPaneGeometry(width: conversationWidth.value).maxPaneWidth },
             bottomInset: floatingPanelHeight,
-            onCollapsedHeight: { height in
-                collapsedInfoPaneHeight = height
-                Self.lastCollapsedInfoPaneHeight = height
+            onCollapsedSize: { size in
+                collapsedInfoPaneSize = size
+                Self.lastCollapsedInfoPaneSize = size
             },
             onPin: pinInfoPane,
             onOpenSubagent: { openSubagentID = $0.id },
@@ -1466,6 +1472,7 @@ struct ChatTabView: View, ThemedView {
         newTab.permissionMode = tab.permissionMode
         newTab.effort = tab.effort
         newTab.additionalDirectories = tab.additionalDirectories
+        newTab.integrationsData = tab.integrationsData
         // The fork writes no transcript until its first turn, so it opens on
         // the conversation it was cut from rather than on an empty tab.
         InheritedForkHistory.shared.adopt(from: transcript, cutBefore: target, tabID: newTab.id)
@@ -1608,8 +1615,7 @@ struct ChatTabView: View, ThemedView {
     /// Shown instead of the composer when `AgentLauncher` refused to spawn
     /// because Claude Code has not been told to trust this directory. The
     /// headless transport can't surface the real folder-trust prompt, so the
-    /// fix is a terminal tab, where it can be answered — never granting the
-    /// trust on the user's behalf.
+    /// user grants trust here or answers the prompt in a terminal tab.
     private func untrustedDirectoryState(path: String) -> some View {
         VStack(spacing: 12) {
             Spacer()
@@ -1623,10 +1629,7 @@ struct ChatTabView: View, ThemedView {
                 .emphasis(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
-            Button("Open Terminal Tab") {
-                TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
-            }
-            .buttonStyle(.borderedProminent)
+            TrustFolderActions(path: path, onTrusted: relaunchAfterTrust, onOpenTerminal: openTerminalTab)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1663,8 +1666,6 @@ struct ChatTabView: View, ThemedView {
                     .frame(maxWidth: 360)
             }
             HStack(spacing: 12) {
-                // Answering the folder-trust prompt is what unblocks this, so
-                // the terminal tab leads and the retry follows it.
                 // A retry would re-run the same refused flags, so this
                 // offers to drop the empty fork tab instead.
                 if failure.remedy == .redoInstead {
@@ -1673,14 +1674,13 @@ struct ChatTabView: View, ThemedView {
                     }
                     .buttonStyle(.borderedProminent)
                     .plumeID(AccessibilityID.chatForkFailureCloseTab)
-                } else if failure.remedy == .trustDirectory {
-                    Button("Open Terminal Tab") {
-                        TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .plumeID(AccessibilityID.chatTrustOpenTerminal)
-                    Button("Try Again", action: retryAfterStartFailure)
-                        .plumeID(AccessibilityID.chatStartFailureRetry)
+                } else if case let .trustDirectory(path) = failure.remedy {
+                    TrustFolderActions(
+                        path: path,
+                        onTrusted: relaunchAfterTrust,
+                        onOpenTerminal: openTerminalTab,
+                        onRetry: relaunchAfterTrust
+                    )
                 } else {
                     Button("Try Again", action: retryAfterStartFailure)
                         .buttonStyle(.borderedProminent)
@@ -1694,6 +1694,32 @@ struct ChatTabView: View, ThemedView {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Relaunches the way Reconnect does, so messages sent since the refusal
+    /// keep their order, behind the message the refused launch was carrying.
+    /// With nothing to send or resume, the tab returns to its empty state.
+    /// The trust write is slow enough for the tab to close or recover
+    /// meanwhile, so this checks it still needs the retry.
+    private func relaunchAfterTrust() {
+        guard !tab.isDeleted, tab.task != nil, isRefusedForTrust else { return }
+        let opening = UntrustedDirectoryStore.shared.refusedMessage(forTab: tab.id) ?? []
+        let hasQueue = !(headlessSession?.queuedMessages.isEmpty ?? true)
+        guard opening.hasContent || hasQueue || tab.agentSessionID?.isEmpty == false else {
+            retryAfterStartFailure()
+            return
+        }
+        AgentLauncher.relaunchHeadless(task: tab.task ?? task, tab: tab, opening: opening)
+    }
+
+    private var isRefusedForTrust: Bool {
+        if untrustedPath != nil { return true }
+        if case .trustDirectory = headlessSession?.startFailure?.remedy { return true }
+        return false
+    }
+
+    private func openTerminalTab() {
+        TaskStore.addTab(to: task, kind: .terminal, pane: tab.paneIndex, in: modelContext)
     }
 
     /// Drops the dead session so the tab returns to its empty state, ready to

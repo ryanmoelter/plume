@@ -8,7 +8,7 @@ import Testing
 /// that started the load, a refused token is replaced once and only by a
 /// different one, `gh` is asked at most once a minute, and a download stops
 /// at its cap.
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .hangGuard)
 struct RemoteMediaFetcherTests {
     private static let attachment = URL(string: "https://github.com/user-attachments/assets/0f1e2d3c")!
     private static let storage = URL(string: "https://github-production-user-asset-6210df.s3.amazonaws.com/1/a.png")!

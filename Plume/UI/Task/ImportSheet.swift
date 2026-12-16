@@ -266,7 +266,8 @@ struct ImportSheet: View {
         sourceIsRunning = loaded.sourceIsRunning
         let built = Importer.marking(
             loaded.candidates,
-            alreadyImported: Importer.alreadyImported(in: context)
+            alreadyImported: Importer.alreadyImported(in: context),
+            unsavedMarkdown: Importer.unsavedMarkdownStableIDs(in: context)
         )
         candidates = built
         guard !built.isEmpty else {

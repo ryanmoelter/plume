@@ -21,7 +21,7 @@ struct InfoSidePane: View, ThemedView {
     /// dismiss target stop clear of it, so a click there still reaches the
     /// composer.
     let bottomInset: CGFloat
-    let onCollapsedHeight: (CGFloat) -> Void
+    let onCollapsedSize: (CGSize) -> Void
     let onPin: () -> Void
     let onOpenSubagent: (SubagentTranscript) -> Void
     let onOpenPlan: () -> Void
@@ -138,7 +138,7 @@ struct InfoSidePane: View, ThemedView {
         .fixedSize()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { old, size in
             resize(isFirst: old == .zero) { collapsedSize = size }
-            onCollapsedHeight(size.height)
+            onCollapsedSize(size)
         }
     }
 

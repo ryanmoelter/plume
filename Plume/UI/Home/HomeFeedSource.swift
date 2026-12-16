@@ -73,7 +73,7 @@ extension HomeRowContext {
             }
         }
         if AppSettings.shared.showsLinearIssues, LinearStore.shared.isConfigured {
-            context.issues = LinearStore.shared.links(for: task, branches: task.linearBranches)
+            context.issues = LinearStore.shared.links(for: task)
                 .filter { $0.role == .working }
                 .map { link in
                     Reference(

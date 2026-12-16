@@ -75,10 +75,19 @@ final class TaskTab {
     /// running session. Only a pick may pass `--model` to a resume, which
     /// would otherwise override the model the conversation restores.
     var isModelUserChosen: Bool = false
+    /// Whether Remote Control should be on, so a resume turns it back on.
+    /// Nil until the user turns it on or off, or the new-session setting
+    /// does, for a new session, fork or child. This is intent, not the bridge's live state: an exit or a
+    /// transient bridge failure leaves it alone, an unrecoverable failure
+    /// (`policy_disabled`, an error reply to the user's own request) records
+    /// off, and Start Fresh clears it.
+    var remoteControlIntentRaw: String? = nil
+    var remoteControlName: String? = nil
 
     var devicePlatformRaw: String? = nil
 
-    /// The AVD id of an emulator, the adb serial of a physical device, or a remote device's reservation id.
+    /// The AVD id of an emulator, the adb serial of a physical device, a remote device's reservation
+    /// id, or a simulator's UDID.
     var deviceIdentifier: String? = nil
 
     /// The Google Cloud project a remote device was reserved in.
@@ -92,6 +101,9 @@ final class TaskTab {
 
     /// What a `.review` tab shows, read through `reviewTarget`.
     var reviewTargetRaw: String? = nil
+
+    /// The file a `.markdown` tab edits.
+    var markdownPath: String? = nil
 
     /// A chat tab's unread mark: the ID of the conversation's latest message
     /// when the mark was set. Nil reads as read. `UnreadPersistence` owns it.
@@ -128,6 +140,8 @@ final class TaskTab {
     /// A child session's replies that reached its parent, read through
     /// `RepliesSentToParent`.
     var repliesSentToParentRaw: String = ""
+    /// The tab's Linear issue links and pinned pull requests, as `TaskIntegrations`.
+    var integrationsData: Data? = nil
 
     init(kind: TabKind, orderIndex: Int, task: WorkTask? = nil) {
         self.id = UUID()
@@ -181,7 +195,7 @@ final class TaskTab {
     }
 
     var isEmulatorTab: Bool {
-        kind == .device && deviceTarget?.isPhysical == false
+        kind == .device && deviceTarget?.isEmulator == true
     }
 
     var isRemoteDeviceTab: Bool {
@@ -239,6 +253,11 @@ final class TaskTab {
     var permissionMode: PermissionMode? {
         get { permissionModeRaw.flatMap(PermissionMode.init(rawValue:)) }
         set { permissionModeRaw = newValue?.rawValue }
+    }
+
+    var remoteControlIntent: RemoteControlIntent? {
+        get { remoteControlIntentRaw.flatMap(RemoteControlIntent.init(rawValue:)) }
+        set { remoteControlIntentRaw = newValue?.rawValue }
     }
 
     var effort: AgentEffort? {
@@ -318,6 +337,8 @@ final class TaskTab {
         case .review:
             return reviewTarget.pullRequest.map { "#\($0.number)" } ?? "Review"
         case .reviewQueue: return "Reviews"
+        case .markdown:
+            return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "Markdown"
         }
     }
 }

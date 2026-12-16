@@ -36,6 +36,12 @@ nonisolated enum ShellIntegration {
                 '--select[Select the new tab]'
             fi
             """),
+        Command(name: "open", summary: "Open a markdown file in an editor tab", completion: """
+            _arguments \\
+              '--task[Task ID]:task ID:' \\
+              '--select[Select the new tab]' \\
+              '1:markdown file:_files -g "*.(md|markdown|mdown|mkd)"'
+            """),
         Command(name: "issue", summary: "Link a Linear issue to this task", completion: """
             if (( CURRENT == 2 )); then
               local -a issue_commands=('link:Link a Linear issue to this task' 'unlink:Unlink a Linear issue from this task')

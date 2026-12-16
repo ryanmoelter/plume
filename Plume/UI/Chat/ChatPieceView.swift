@@ -171,8 +171,10 @@ struct ChatPieceView: View, ThemedView {
             AgentPeerRow(link: link)
         case let .agentMessageToggle(isExpanded):
             AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
-        case let .turnToggle(isExpanded, duration):
-            ChatTurnToggleRow(isExpanded: isExpanded, duration: duration, key: piece.turnKey ?? piece.id, toggle: turnToggle)
+        case let .turnToggle(toggle):
+            ChatTurnToggleRow(toggle: toggle, key: piece.turnKey ?? piece.id, onToggle: turnToggle)
+        case let .turnSummary(bullets):
+            ChatTurnSummaryRow(bullets: bullets, key: piece.turnKey ?? piece.id)
         case let .notice(notice):
             ChatNoticeRow(notice: notice)
         case let .image(image):

@@ -53,6 +53,10 @@ struct TaskCommands {
     let promptOpenPullRequest: () -> Void
     /// Nil unless the selected tab shows a pull request.
     let showPullRequestMode: ((ReviewMode) -> Void)?
+    /// Nil where tabs can't be added.
+    let openMarkdownFile: (() -> Void)?
+    /// Nil unless the selected tab is a markdown tab that needs saving.
+    let saveSelectedTab: (() -> Void)?
 }
 
 struct TaskCommandsKey: FocusedValueKey {
@@ -110,9 +114,11 @@ extension FocusedValues {
 /// Every keyboard shortcut `PlumeCommands` binds, in one place.
 ///
 /// The menu items below take their chords from here, and
-/// `TerminalShortcutMonitor` claims these same chords back when a terminal
-/// surface holds focus. Adding a shortcut means adding it here and using it in
-/// the button — there is no second list to update.
+/// `TerminalShortcutMonitor` claims the chords in `all` back when a terminal
+/// surface holds focus. The find chords stay out of `all`, so a focused
+/// terminal keeps ⌘F and ⌘G for its own search; `reserved` lists them.
+/// Adding a shortcut means adding it here and using it in the button — there
+/// is no second list to update.
 enum PlumeShortcuts {
     static let showArchive = MenuShortcut("a", modifiers: [.command, .shift])
     static let closeTab = MenuShortcut("w")
@@ -123,11 +129,23 @@ enum PlumeShortcuts {
     /// ⌘1 through ⌘9, selecting a tab by position.
     static let selectTab: [MenuShortcut] = (1...9).map { MenuShortcut(Character("\($0)")) }
 
+    nonisolated static let findInChat = MenuShortcut("f")
+    nonisolated static let findNext = MenuShortcut("g")
+    nonisolated static let findPrevious = MenuShortcut("g", modifiers: [.command, .shift])
+
     static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
+    static let save = MenuShortcut("s")
+    /// Claimed from terminals too, so a terminal program never sees ⌘O.
+    static let open = MenuShortcut("o")
+
+    /// Chords no action may take: the find chords stay out of `all` so a
+    /// terminal keeps them, but a rebind onto one would silently shadow them.
+    nonisolated static let reserved: [MenuShortcut] = [findInChat, findNext, findPrevious]
 
     private static let fixed: [MenuShortcut] = [
         showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
+        save, open,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -148,6 +166,7 @@ struct PlumeCommands: Commands {
     @FocusedValue(\.taskCommands) private var task
     @FocusedValue(\.selectAdjacentTask) private var selectAdjacentTask
     @FocusedValue(\.sendNowAction) private var sendNow
+    @FocusedValue(\.chatFindCommands) private var chatFind
 
     /// The chord this menu is *built* with. SwiftUI never re-evaluates a
     /// `Commands` body for a changed binding, so `ShortcutMenuApplier` writes
@@ -176,9 +195,32 @@ struct PlumeCommands: Commands {
                 .keyboardShortcut(shortcut(for: .newTerminalTab))
                 .disabled(task?.addTab == nil)
 
-            Button("New Android Device Tab") { task?.addTab?(.device) }
+            Button("New Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
                 .disabled(task?.addTab == nil)
+
+            Divider()
+
+            Button("Open…") { task?.openMarkdownFile?() }
+                .keyboardShortcut(PlumeShortcuts.open)
+                .plumeID(AccessibilityID.openMarkdownCommand)
+                .disabled(task?.openMarkdownFile == nil)
+        }
+
+        // A terminal keeps these chords; see `PlumeShortcuts`.
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Menu("Find") {
+                Button("Find…") { chatFind?.open() }
+                    .keyboardShortcut(PlumeShortcuts.findInChat)
+                    .disabled(chatFind == nil)
+                Button("Find Next") { chatFind?.next() }
+                    .keyboardShortcut(PlumeShortcuts.findNext)
+                    .disabled(chatFind == nil)
+                Button("Find Previous") { chatFind?.previous() }
+                    .keyboardShortcut(PlumeShortcuts.findPrevious)
+                    .disabled(chatFind == nil)
+            }
         }
 
         CommandGroup(after: .importExport) {
@@ -216,6 +258,11 @@ struct PlumeCommands: Commands {
                 }
             }
             .keyboardShortcut(PlumeShortcuts.closeTab)
+
+            Button("Save") { task?.saveSelectedTab?() }
+                .keyboardShortcut(PlumeShortcuts.save)
+                .plumeID(AccessibilityID.saveCommand)
+                .disabled(task?.saveSelectedTab == nil)
 
             Button("Archive Task") { task?.archiveSelectedTask?() }
                 .keyboardShortcut(PlumeShortcuts.archiveTask)

@@ -161,6 +161,9 @@ nonisolated enum ChatListScrollTarget: Equatable {
     case bottom
     /// The item's slot at the top of the viewport.
     case item(String)
+    /// The point `distance` below the item's slot top at the top of the
+    /// viewport; negative leaves room above the item.
+    case itemOffset(String, distance: CGFloat)
     /// A document offset, clamped to the scrollable range when resolved.
     case offset(CGFloat)
 }

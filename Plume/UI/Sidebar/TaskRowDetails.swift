@@ -230,6 +230,76 @@ enum TaskRowDetails {
     struct AgentGroup: Equatable {
         var header: AgentHeader
         var workspace: DirectoryGroup
+        /// The agent's own Linear and pinned pull request lines, shown after
+        /// its workspace lines.
+        var linkLines: [Line] = []
+    }
+
+    /// What the sidebar can show for one agent tab: its working Linear
+    /// issues and its pinned pull requests.
+    struct LinkSet: Equatable {
+        var issues: [LinkedLinearIssue] = []
+        var pinned: [PullRequestReference] = []
+
+        var isEmpty: Bool { issues.isEmpty && pinned.isEmpty }
+
+        fileprivate var issueKeys: Set<String> { Set(issues.map { $0.identifier.uppercased() }) }
+
+        fileprivate func hasSameItems(as other: LinkSet) -> Bool {
+            issueKeys == other.issueKeys && Set(pinned) == Set(other.pinned)
+        }
+
+        fileprivate func subtracting(_ other: LinkSet) -> LinkSet {
+            let keys = other.issueKeys
+            return LinkSet(
+                issues: issues.filter { !keys.contains($0.identifier.uppercased()) },
+                pinned: pinned.filter { !other.pinned.contains($0) }
+            )
+        }
+    }
+
+    /// Each agent's parent index within `tabs`, nil for the tabs in `topLevel`.
+    static func parentIndices(of tabs: [TaskTab], topLevel: [TaskTab]) -> [Int?] {
+        let topLevelIDs = Set(topLevel.map(\.id))
+        let ids = tabs.map(\.id)
+        return tabs.map { tab in
+            guard !topLevelIDs.contains(tab.id), let parent = tab.parentTabID else { return nil }
+            return ids.firstIndex(of: parent)
+        }
+    }
+
+    /// Where each agent's links show. `parents` holds each agent's parent index
+    /// within `sets`, or nil for a top-level agent as `TaskStore.topLevelAgentTabs`
+    /// defines it, so a detached child follows its parent like an attached one.
+    ///
+    /// The task level shows what every top-level agent has, which for a sole
+    /// top-level agent is all of its links. With several, each also shows
+    /// the links the others lack. A child session shows nothing when its
+    /// links match its parent's, and its whole set otherwise. Child sessions
+    /// never count toward what the top-level agents share.
+    ///
+    /// `depths` are the rows' header depths. A sole top-level agent whose row
+    /// draws other depth-0 headers, as a detached child makes it, does not
+    /// stand for the task, so its links stay under its own header.
+    static func linkPlacement(
+        _ sets: [LinkSet],
+        parents: [Int?],
+        depths: [Int] = []
+    ) -> (task: LinkSet, agents: [LinkSet]) {
+        let topLevel = sets.indices.filter { parents[$0] == nil }
+        guard let first = topLevel.first else { return (LinkSet(), sets.map { _ in LinkSet() }) }
+        var shared = sets[first]
+        if topLevel.count == 1, depths.count(where: { $0 == 0 }) > 1 { shared = LinkSet() }
+        for index in topLevel.dropFirst() {
+            let keys = sets[index].issueKeys
+            shared.issues.removeAll { !keys.contains($0.identifier.uppercased()) }
+            shared.pinned.removeAll { !sets[index].pinned.contains($0) }
+        }
+        let agents = sets.indices.map { index -> LinkSet in
+            guard let parent = parents[index] else { return sets[index].subtracting(shared) }
+            return sets[index].hasSameItems(as: sets[parent]) ? LinkSet() : sets[index]
+        }
+        return (shared, agents)
     }
 
     /// The agent's status is the trailing badge's job, so it takes no line of
@@ -296,6 +366,7 @@ enum TaskRowDetails {
             lines.append(.agentHeader(header))
             lines.append(contentsOf: shown)
             if parentTakesTaskLines, parents[index] == nil { lines.append(contentsOf: taskLines) }
+            lines.append(contentsOf: agents[index].linkLines)
             if activity.contains(header.tabID) { lines.append(.activity(tabID: header.tabID)) }
         }
         return lines
@@ -579,8 +650,8 @@ enum TaskRowDetails {
         return name.isEmpty ? nil : name
     }
 
-    /// For each line, the label of the agent header it sits under. Only a
-    /// directory's own lines have one; the rest belong to the task.
+    /// For each line, the label of the agent header it sits under. Lines
+    /// that belong to the task, not to a header, have none.
     static func owningAgentLabels(_ lines: [Line]) -> [String?] {
         var owner: String?
         return lines.map { line in
@@ -588,7 +659,7 @@ enum TaskRowDetails {
             case .agentHeader(let header):
                 owner = header.label
                 return nil
-            case .project, .branch, .pullRequest:
+            case .project, .branch, .pullRequest, .linearIssue, .pinnedPullRequest:
                 return owner
             default:
                 return nil
@@ -611,9 +682,9 @@ enum TaskRowDetails {
                 owner = header.tabID.uuidString
                 return "agent \(owner)"
             case .linearIssue(let identifier, _):
-                return "linear \(identifier)"
+                return owner == "task" ? "linear \(identifier)" : "linear \(owner) \(identifier)"
             case .pinnedPullRequest(let reference, _):
-                return "pinned \(reference.id)"
+                return owner == "task" ? "pinned \(reference.id)" : "pinned \(owner) \(reference.id)"
             case .pullRequest(_, .pullRequest(let pullRequest)):
                 return "pullRequest \(pullRequest.url ?? "#\(pullRequest.number)")"
             case .text: kind = "text"

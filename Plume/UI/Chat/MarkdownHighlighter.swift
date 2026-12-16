@@ -34,35 +34,108 @@ nonisolated enum MarkdownHighlighter {
     /// also contains its own marker prefix); callers apply them in order and
     /// let later spans win, same as any attribute-run overlay.
     static func spans(in text: String) -> [Span] {
-        memo.value(for: text) { spans(parsing: $0, lines: MarkdownLineStructure.lines(in: $0)) }
+        memo.value(for: text) { highlight(in: $0).spans(inLines: nil) }
     }
 
     private static let memo = TextMemo<[Span]>()
 
-    private static func spans(parsing text: String, lines: [MarkdownLine]) -> [Span] {
-        let ns = text as NSString
-        var spans: [Span] = []
-        var openFenceStart: Int?
+    /// `text`'s spans by line, kept per version of the text so an edit only
+    /// scans the lines whose parse it changed.
+    struct Highlight: Sendable {
+        let parse: MarkdownLineStructure.Parse
+        /// Each line's spans, located from the line's start.
+        fileprivate let lineSpans: [[Span]]
+        /// Each fenced block's span and the lines it covers. It is listed
+        /// after its last line's spans.
+        fileprivate let codeBlocks: [(span: Span, lines: ClosedRange<Int>)]
 
-        for line in lines {
-            switch line.kind {
-            case .fence:
-                if let start = openFenceStart {
-                    spans.append(Span(range: NSRange(location: start, length: NSMaxRange(line.range) - start), style: .codeBlock))
-                    openFenceStart = nil
-                } else {
-                    openFenceStart = line.range.location
+        /// The spans of lines `indices`, and of the fenced blocks reaching
+        /// into them, in the order `spans(in:)` lists them. Nil is every line.
+        func spans(inLines indices: ClosedRange<Int>?) -> [Span] {
+            let lines = parse.lines
+            guard !lines.isEmpty else { return [] }
+            let indices = indices ?? 0...(lines.count - 1)
+            var spans: [Span] = []
+            var block = codeBlocks.firstIndex { $0.lines.upperBound >= indices.lowerBound } ?? codeBlocks.count
+            for index in indices {
+                let start = lines[index].range.location
+                for span in lineSpans[index] {
+                    spans.append(Span(range: NSRange(location: span.range.location + start, length: span.range.length), style: span.style))
                 }
-            case .code:
-                continue
-            default:
-                lineSpans(in: ns, line: line, into: &spans)
+                while block < codeBlocks.count, codeBlocks[block].lines.upperBound == index {
+                    spans.append(codeBlocks[block].span)
+                    block += 1
+                }
+            }
+            while block < codeBlocks.count, codeBlocks[block].lines.lowerBound <= indices.upperBound {
+                spans.append(codeBlocks[block].span)
+                block += 1
+            }
+            return spans
+        }
+    }
+
+    private static let highlightMemo = TextMemo<Highlight>()
+
+    static func highlight(in text: String) -> Highlight {
+        highlightMemo.value(for: text) { text, base in
+            highlight(of: text, after: base.map { ($0.value, $0.prefix, $0.suffix) })
+        }
+    }
+
+    /// Highlights `text`, rescanning only the lines whose parse changed
+    /// since `base`, the highlight of a text sharing `prefix` units at its
+    /// start and `suffix` at its end.
+    static func highlight(of text: String, after base: (highlight: Highlight, prefix: Int, suffix: Int)?) -> Highlight {
+        let ns = text as NSString
+        let parse = MarkdownLineStructure.parse(of: text)
+        let lines = parse.lines
+        var lineSpans: [[Span]] = []
+        lineSpans.reserveCapacity(lines.count)
+        var rescan = 0..<lines.count
+        var trailing: ArraySlice<[Span]> = []
+        if let base {
+            let unchanged = parse.unchangedLines(since: base.highlight.parse, prefix: base.prefix, suffix: base.suffix)
+            lineSpans += base.highlight.lineSpans[..<unchanged.leading]
+            trailing = base.highlight.lineSpans.suffix(unchanged.trailing)
+            rescan = unchanged.leading..<(lines.count - unchanged.trailing)
+        }
+        for index in rescan {
+            lineSpans.append(spans(of: lines[index], in: ns))
+        }
+        lineSpans += trailing
+        return Highlight(parse: parse, lineSpans: lineSpans, codeBlocks: codeBlocks(in: lines, length: ns.length))
+    }
+
+    private static func spans(of line: MarkdownLine, in ns: NSString) -> [Span] {
+        switch line.kind {
+        case .fence, .code:
+            return []
+        default:
+            var spans: [Span] = []
+            lineSpans(in: ns, line: line, into: &spans)
+            let start = line.range.location
+            return spans.map { Span(range: NSRange(location: $0.range.location - start, length: $0.range.length), style: $0.style) }
+        }
+    }
+
+    private static func codeBlocks(in lines: [MarkdownLine], length: Int) -> [(span: Span, lines: ClosedRange<Int>)] {
+        var blocks: [(span: Span, lines: ClosedRange<Int>)] = []
+        var openFence: Int?
+        for index in lines.indices where lines[index].kind == .fence {
+            if let open = openFence {
+                let start = lines[open].range.location
+                blocks.append((Span(range: NSRange(location: start, length: NSMaxRange(lines[index].range) - start), style: .codeBlock), open...index))
+                openFence = nil
+            } else {
+                openFence = index
             }
         }
-        if let start = openFenceStart {
-            spans.append(Span(range: NSRange(location: start, length: ns.length - start), style: .codeBlock))
+        if let open = openFence {
+            let start = lines[open].range.location
+            blocks.append((Span(range: NSRange(location: start, length: length - start), style: .codeBlock), open...(lines.count - 1)))
         }
-        return spans
+        return blocks
     }
 
     // MARK: - Line-level markers (heading, list, block quote)

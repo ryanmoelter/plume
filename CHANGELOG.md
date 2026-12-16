@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.22.0-beta.2 (50)
+
+- Collapse turns into one row
+  - Show what the agent is doing in that row while it works
+  - Summarize a finished turn's work in one line or a few bullets, using Apple Intelligence on your Mac (Settings > Visuals > Collapsed turn summaries)
+  - Describe each tool call in plain words, like "Read ChatList.swift", with the command dimmed below
+- Open markdown files in their own tab, with the composer's live formatting
+  - Find, open, and create markdown files with the file palette with ⌘O
+  - Let agents open a file from CLI with `plume open <file.md>`
+  - Reload a file that changed on disk, or keep your edits
+- Find text in a chat with ⌘F
+- Show iOS Simulators in a device tab, similar to Android devices
+- Better child sessions
+  - Keep a child's Linear issues and PRs on the child, not its parent
+  - Turn Remote Control on or off for an agent and all its children at once
+- Better Remote Control
+  - Turn it on for new sessions in Settings > Agents
+  - Reconnect Remote Control when a chat that had it on resumes
+- Trust a folder for Claude Code right from the error screen
+- Show when an agent is waiting on background work, like a build or test run
+- Send plan feedback right away, instead of waiting for the next turn
+- Misc fixes
+  - Keep a draft's group, project and folder when you leave Home and come back
+  - Open Home from a group's + button, instead of creating an empty task
+  - Show artifact links as chips with their titles, and list them in the info pane
+  - Find conversations in folders whose path has a space or accent
+  - Ignore a blank worktree folder setting
+  - Match `@` file mentions fuzzily, so `@frst` finds `first.md`
+
 ## 0.22.0-beta.1 (49)
 
 - Show branch/PR stacks in the info pane

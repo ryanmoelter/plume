@@ -41,6 +41,7 @@ final class CLICommandHandler {
     var physicalDiscovery: PhysicalDeviceDiscovery = .shared
     var remoteDevices = RemoteDeviceDefaults()
     var clock: () -> Date = Date.init
+    var simulatorCatalog: () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
 
     /// What `devices.reserve` falls back on, and how it starts a reservation, so tests reserve
     /// nothing.
@@ -82,6 +83,13 @@ final class CLICommandHandler {
 
     var frontmostWindow: WindowRegistration? { frontmostFirst.first }
 
+    /// The frontmost window showing `taskID`, else the frontmost window.
+    func window(showing taskID: UUID?) -> NSWindow? {
+        let windows = frontmostFirst
+        let showing = windows.first { taskID != nil && $0.selectedTaskID() == taskID }?.window()
+        return showing ?? windows.lazy.compactMap { $0.window() }.first
+    }
+
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
         TerminalAlerts.shared.notify(tabID: tabID, title: title, body: body)
     }
@@ -112,6 +120,8 @@ final class CLICommandHandler {
             return .success
         case .newTab(let params):
             return await newTab(params)
+        case .openMarkdown(let params):
+            return openMarkdown(params)
         case .newTask(let params):
             return await newTask(params)
         case .openSettings(let params):
@@ -221,10 +231,15 @@ final class CLICommandHandler {
     /// opposite the caller's pane, behind the selection. A tab on another device is never repointed.
     private func showDevice(_ params: CLIRequest.ShowDevice) async -> CLIResponse {
         guard let target = await deviceTarget(params) else {
-            return .failure("devices.show needs an avdID for an emulator, a serial for a physical device, or a reservationID for a remote one")
+            return .failure("devices.show needs an avdID for an emulator, a serial for a physical device, a reservationID for a remote one, or a udid for a simulator")
         }
         guard let (task, context) = currentTask(ofTab: params.tabID) else {
             return .failure("no Plume tab \(params.tabID.uuidString)")
+        }
+        // A simulator simctl can't list is left to the tab, which reports why.
+        if case .simulator(let udid) = target, case .listed(_, let simulators) = await simulatorCatalog(),
+           let simulator = simulators.first(where: { $0.udid == udid }), !simulator.isDrivableInTab {
+            return .failure("a device tab can't show \(simulator.name) (\(simulator.runtime)), so none was opened")
         }
         let deviceTabs = task.orderedTabs.filter { $0.kind == .device }
         let tab: TaskTab
@@ -386,6 +401,7 @@ final class CLICommandHandler {
             guard let serial = params.serial else { return nil }
             return .physical(serial: await physicalDiscovery.resolvedIdentifier(forSerial: serial))
         case .remote: return params.reservationID.map { .remote(reservationID: $0) }
+        case .simulator: return params.udid.map { .simulator(udid: $0) }
         }
     }
 
@@ -452,12 +468,15 @@ final class CLICommandHandler {
     }
 
     /// Deletes a task through `TaskStore`, which closes its terminals. A no-op when no open
-    /// window's store has it.
+    /// window's store has it, or when it has a markdown tab that needs saving, since nothing
+    /// here can ask the user; deleting it from the sidebar asks.
     func deleteTask(_ id: UUID) {
         for registration in frontmostFirst {
             let tasks = (try? registration.context.fetch(FetchDescriptor<WorkTask>())) ?? []
             guard let task = tasks.first(where: { $0.id == id }) else { continue }
             guard !task.isSurface else { return }
+            let store = MarkdownDocumentStore.shared
+            guard !task.tabs.contains(where: { $0.kind == .markdown && store.needsSave(tabID: $0.id) }) else { return }
             TaskStore.delete(task, in: registration.context)
             return
         }
@@ -484,17 +503,23 @@ final class CLICommandHandler {
         return !task.isArchived
     }
 
-    func shownEmulatorAVDs() -> Set<String> {
+    /// The devices that device tabs in tasks that aren't archived show, hidden tabs included.
+    func shownDevices() -> ShownDevices {
         let contexts = modelContext.map { [$0] } ?? frontmostFirst.map(\.context)
-        return Set(contexts.flatMap { context in
+        var shown = ShownDevices()
+        for context in contexts {
             let tasks = (try? context.fetch(FetchDescriptor<WorkTask>())) ?? []
-            return tasks.filter { !$0.isArchived }.flatMap { task in
-                task.liveTabs.compactMap { tab -> String? in
-                    guard tab.kind == .device, case .emulator(let avd) = tab.deviceTarget else { return nil }
-                    return avd
+            for task in tasks where !task.isArchived {
+                for tab in task.liveTabs where tab.kind == .device {
+                    switch tab.deviceTarget {
+                    case .emulator(let avd): shown.emulatorAVDs.insert(avd)
+                    case .simulator(let udid): shown.simulatorUDIDs.insert(udid)
+                    case .physical, .remote, nil: break
+                    }
                 }
             }
-        })
+        }
+        return shown
     }
 
     private func openSettings(_ params: CLIRequest.OpenSettings) -> CLIResponse {
@@ -519,30 +544,78 @@ final class CLICommandHandler {
             return .failure("not a Linear issue identifier or URL: \(params.issue)")
         }
         let windows = frontmostFirst
-        let taskID: UUID
-        if let requested = params.taskID {
-            taskID = requested
+        let task: WorkTask
+        // Nil links at task scope; a tab that is not an agent tab speaks for its task.
+        var tab: TaskTab?
+        if let taskID = params.taskID {
+            guard let found = windows.lazy.compactMap({ $0.task(taskID) }).first else {
+                return .failure("no Plume task \(taskID.uuidString)")
+            }
+            task = found
         } else if let tabID = params.tabID {
-            guard let owner = windows.lazy.compactMap({ $0.taskIDForTab(tabID) }).first else {
+            guard let (found, _) = currentTask(ofTab: tabID) else {
                 return .failure("no Plume tab \(tabID.uuidString)")
             }
-            taskID = owner
+            task = found
+            tab = found.liveTabs.first { $0.id == tabID && $0.kind == .agent }
         } else {
             return .failure("issue.\(action.rawValue) needs a taskID or tabID")
         }
-        guard let task = windows.lazy.compactMap({ $0.task(taskID) }).first else {
-            return .failure("no Plume task \(taskID.uuidString)")
-        }
         switch action {
         case .link:
-            TaskStore.linkLinearIssue(identifier, to: task)
+            if let target = tab ?? TaskStore.primaryAgentTab(of: task) {
+                TaskStore.linkLinearIssue(identifier, to: target)
+                tab = target
+            } else {
+                TaskStore.linkLegacyLinearIssue(identifier, to: task)
+            }
             refreshLinearTeam(LinearIdentifier.teamKey(of: identifier))
         case .unlink:
-            TaskStore.unlinkLinearIssue(identifier, from: task)
+            if let tab {
+                TaskStore.unlinkLinearIssue(identifier, from: tab)
+            } else {
+                TaskStore.unlinkLinearIssue(identifier, from: task)
+            }
         }
         var response = CLIResponse.success
         response.taskID = task.id
+        response.tabID = tab?.id
         response.issue = identifier
+        return response
+    }
+
+    /// Unless asked to select it, the tab opens behind the user's selection.
+    private func openMarkdown(_ params: CLIRequest.OpenMarkdown) -> CLIResponse {
+        guard params.path.hasPrefix("/") else { return .failure("path must be absolute: \(params.path)") }
+        guard MarkdownFileKind.isMarkdown(path: params.path) else { return .failure("not a markdown file: \(params.path)") }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: params.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            return .failure("no such file: \(params.path)")
+        }
+        let found: (task: WorkTask, context: ModelContext)?
+        if let taskID = params.taskID {
+            found = frontmostFirst.lazy.compactMap { window in window.task(taskID).map { (task: $0, context: window.context) } }.first
+        } else if let tabID = params.tabID {
+            found = currentTask(ofTab: tabID)
+        } else {
+            return .failure("markdown.open needs a taskID or tabID")
+        }
+        guard let (task, context) = found else {
+            return .failure("no Plume task for \((params.taskID ?? params.tabID)?.uuidString ?? "")")
+        }
+        guard TaskStore.canAddTab(.markdown, to: task) else {
+            return .failure("task \(task.id.uuidString) takes no markdown tabs")
+        }
+        guard !task.isArchived else {
+            return .failure("task \(task.id.uuidString) is archived")
+        }
+        let existed = TaskStore.markdownTab(path: params.path, in: task) != nil
+        let tab = TaskStore.openMarkdownTab(path: params.path, in: task, selecting: params.select, context: context)
+        if params.select { frontmostFirst.first { $0.context === context }?.reveal(task.id) }
+        var response = CLIResponse.success
+        response.tabID = tab.id
+        response.taskID = task.id
+        response.created = !existed
         return response
     }
 
@@ -636,4 +709,9 @@ final class CLICommandHandler {
         }
         return tab
     }
+}
+
+struct ShownDevices: Equatable {
+    var emulatorAVDs: Set<String> = []
+    var simulatorUDIDs: Set<String> = []
 }

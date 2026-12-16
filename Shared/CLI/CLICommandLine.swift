@@ -8,6 +8,8 @@ nonisolated enum CLIInvocation: Equatable, Sendable {
     case notify(title: String, body: String)
     case presence(json: Bool)
     case newTab(directory: String?, taskID: String?, select: Bool)
+    /// `path` as typed, resolved against the working directory by the tool.
+    case open(path: String, taskID: String?, select: Bool)
     case issue(IssueAction, issue: String, taskID: String?)
     /// `aliasNames` are the bare commands to define, in the order asked.
     case shellInit(aliasNames: [String])
@@ -51,6 +53,8 @@ nonisolated enum CLICommandLine {
           presence [--json]         Print whether the Mac is awake, asleep or locked
           tab new [--cwd DIR] [--task ID] [--select]
                                     Open a terminal tab in this task, print its ID
+          open <file.md> [--task ID] [--select]
+                                    Open a markdown file in an editor tab, print its ID
           issue link|unlink <ID|URL> [--task ID]
                                     Link a Linear issue to this task, or unlink it
           wt <command>              Manage worktrees (`plume wt help`)
@@ -75,6 +79,7 @@ nonisolated enum CLICommandLine {
         """
 
     static let tabUsage = "usage: plume tab new [--cwd DIR] [--task ID] [--select]"
+    static let openUsage = "usage: plume open <file.md> [--task ID] [--select]"
     static let issueUsage = "usage: plume issue link|unlink <ID|URL> [--task ID]"
     static let initUsage = "usage: plume init zsh [--aliases] [--alias wt|stack]..."
 
@@ -102,6 +107,8 @@ nonisolated enum CLICommandLine {
             return try parsePresence(rest)
         case "tab":
             return try parseTab(rest)
+        case "open":
+            return try parseOpen(rest)
         case "issue":
             return try parseIssue(rest)
         case "init":
@@ -194,6 +201,33 @@ nonisolated enum CLICommandLine {
             index += 1
         }
         return .newTab(directory: directory, taskID: taskID, select: select)
+    }
+
+    static func parseOpen(_ arguments: [String]) throws -> CLIInvocation {
+        var path: String?
+        var taskID: String?
+        var select = false
+        var rest = arguments[...]
+        while let argument = rest.popFirst() {
+            switch argument {
+            case "--task":
+                guard let value = rest.popFirst() else {
+                    throw CLIUsageError(message: "--task needs a value", usage: openUsage)
+                }
+                taskID = value
+            case "--select":
+                select = true
+            case "-h", "--help":
+                throw CLIUsageError(message: nil, usage: openUsage)
+            default:
+                guard path == nil, !argument.hasPrefix("-") else {
+                    throw CLIUsageError(message: "unexpected argument '\(argument)'", usage: openUsage)
+                }
+                path = argument
+            }
+        }
+        guard let path else { throw CLIUsageError(message: "a file is required", usage: openUsage) }
+        return .open(path: path, taskID: taskID, select: select)
     }
 
     static func parseIssue(_ arguments: [String]) throws -> CLIInvocation {

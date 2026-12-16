@@ -31,7 +31,6 @@ struct SidebarView: View {
     /// Only ever set true. Setting a `FocusState` false resigns whatever is
     /// first responder at that moment.
     @FocusState private var isListFocused: Bool
-    @State private var linkingLinearTask: WorkTask?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -131,26 +130,25 @@ struct SidebarView: View {
                 }
             }
         }
-        .sheet(item: $linkingLinearTask) { task in
-            LinkLinearIssueSheet(task: task)
-        }
     }
 
     private func groupHeader(_ group: TaskGroup) -> some View {
         GroupSectionHeader(
             group: group,
-            onCreateTask: { createTask(in: group) },
+            isEmpty: tasksFor(group).isEmpty,
+            onOpenHome: { composeInGroup(group) },
             onEdit: { appearanceEditingID = group.id }
         )
         .sidebarSectionHeader()
         .plumeID(AccessibilityID.groupHeader, label: group.name)
+        .plumeMenuItem(AccessibilityID.groupNewTaskMenuItem, label: group.name) { composeInGroup(group) }
         .popover(isPresented: isEditingAppearance(of: group.id), arrowEdge: .trailing) {
             GroupAppearancePopover(group: group, selectsName: newGroupID == group.id)
         }
         .contextMenu {
             Button("Edit…") { appearanceEditingID = group.id }
                 .plumeID(AccessibilityID.groupEditButton, label: group.name)
-            Button("New Agent Task in Group") { createTask(in: group) }
+            Button("New Agent Task in Group…") { composeInGroup(group) }
             Divider()
             Button("Delete Group", role: .destructive) {
                 TaskStore.deleteGroup(group, in: context)
@@ -194,6 +192,12 @@ struct SidebarView: View {
                     label: TitleStore.shared.displayTitle(for: task),
                     isPresent: !task.hasNeverStarted
                 ) { requestArchive(task) }
+                .plumeMenuItem(
+                    AccessibilityID.taskRemoteControlAllButton,
+                    label: TitleStore.shared.displayTitle(for: task),
+                    value: TaskRemoteControlAllButton.title(for: task),
+                    isPresent: TaskRemoteControlAllButton.isOffered(for: task)
+                ) { TaskRemoteControlAllButton.apply(to: task) }
                 .plumeMenuItem(
                     AccessibilityID.taskDeleteButton,
                     label: TitleStore.shared.displayTitle(for: task)
@@ -318,6 +322,9 @@ struct SidebarView: View {
         if let tab = TaskRemoteControl.toggleableTab(in: task) {
             TaskRemoteControlToggle(tabID: tab.id)
         }
+        if TaskRemoteControlAllButton.isOffered(for: task) {
+            TaskRemoteControlAllButton(task: task)
+        }
         if !groups.isEmpty || task.group != nil {
             Menu("Move to") {
                 ForEach(groups) { group in
@@ -335,23 +342,21 @@ struct SidebarView: View {
         if !task.hasNeverStarted {
             Button("Archive") { requestArchive(task) }
         }
-        linearMenuItems(for: task)
+        legacyPullRequestMenuItems(for: task)
         Divider()
         Button("Delete", role: .destructive) { requestDelete(task) }
     }
 
     @ViewBuilder
-    private func linearMenuItems(for task: WorkTask) -> some View {
-        if AppSettings.shared.showsLinearIssues {
-            Button("Pin Linear Issue…") { linkingLinearTask = task }
-                .plumeID(AccessibilityID.taskLinkLinearIssueMenuItem, label: TitleStore.shared.displayTitle(for: task))
-                .disabled(!LinearStore.shared.isConfigured)
-            let working = LinearStore.shared.links(for: task, branches: task.linearBranches).filter { $0.role == .working }
-            if !working.isEmpty {
-                Menu("Unpin Linear Issue") {
-                    ForEach(working) { issue in
-                        Button("Unpin \(issue.identifier)") {
-                            TaskStore.unlinkLinearIssue(issue.identifier, from: task)
+    private func legacyPullRequestMenuItems(for task: WorkTask) -> some View {
+        let primary = TaskStore.primaryAgentTab(of: task)
+        if primary == nil, AppSettings.shared.showsPullRequestStatus {
+            let legacyPins = TaskStore.legacyPinnedPullRequests(of: task)
+            if !legacyPins.isEmpty {
+                Menu("Unpin Pull Request") {
+                    ForEach(legacyPins, id: \.self) { reference in
+                        Button("Unpin \(reference.numberLabel)") {
+                            TaskStore.unpinLegacyPullRequest(reference, from: task)
                         }
                     }
                 }
@@ -382,12 +387,9 @@ struct SidebarView: View {
         tasks.filter { $0.group == nil }
     }
 
-    private func createTask(in group: TaskGroup?) {
-        let siblings = group.map(tasksFor) ?? ungroupedTasks
-        let task = TaskStore.createTask(
-            in: context, group: group, siblings: siblings, defaultsToRecentFolder: true
-        )
-        selection = .task(task.id)
+    private func composeInGroup(_ group: TaskGroup) {
+        HomeComposerTab.shared.compose(inGroup: group.id)
+        selection = .home
     }
 }
 

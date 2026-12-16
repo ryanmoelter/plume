@@ -95,7 +95,7 @@ final class InProcessControlBackend: ControlBackend {
         }
     }
 
-    private func checkboxes(in composer: ComposerNSTextView) throws -> [CheckboxDescription] {
+    private func checkboxes(in composer: MarkdownTextView) throws -> [CheckboxDescription] {
         let window = try window(for: nil)
         let height = contentHeight(of: window)
         let text = composer.string as NSString
@@ -106,7 +106,7 @@ final class InProcessControlBackend: ControlBackend {
         }
     }
 
-    private func referenceChips(in composer: ComposerNSTextView) throws -> [ReferenceChipDescription] {
+    private func referenceChips(in composer: MarkdownTextView) throws -> [ReferenceChipDescription] {
         let height = contentHeight(of: try window(for: nil))
         let columnMaxX = composer.convert(NSPoint(x: ComposerDecorations.columnEnd(of: composer), y: 0), to: nil).x
         return composer.visibleReferenceChips.map { chip in
@@ -162,6 +162,25 @@ final class InProcessControlBackend: ControlBackend {
             rect: Rect(CGRect(x: params.toX, y: params.toY, width: 0, height: 0)), windowNumber: window.windowNumber,
             view: view.map { String(describing: type(of: $0)) }
         )
+    }
+
+    func scroll(_ params: ScrollParams) async throws -> ClickResult {
+        let events = try params.gesture()
+        let rect: CGRect
+        let window: NSWindow
+        switch try params.aim() {
+        case .point(let x, let y):
+            window = try self.window(for: params.windowNumber)
+            rect = CGRect(x: x, y: y, width: 0, height: 0)
+        case .target(let target):
+            window = try self.window(for: params.windowNumber, target: target)
+            guard let frame = try frame(of: target) else { throw ControlError.badParams("scroll needs a control, or x and y") }
+            rect = frame
+        }
+        let point = WindowGeometry.appKitPoint(fromTopLeft: CGPoint(x: rect.midX, y: rect.midY), contentHeight: contentHeight(of: window))
+        let view = SyntheticClick.hitView(at: point, in: window)
+        try await SyntheticScroll.perform(events, at: point, in: window)
+        return ClickResult(rect: Rect(rect), windowNumber: window.windowNumber, view: view.map { String(describing: type(of: $0)) })
     }
 
     // MARK: Pointer

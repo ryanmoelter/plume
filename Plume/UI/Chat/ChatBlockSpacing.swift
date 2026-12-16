@@ -153,7 +153,7 @@ enum ChatBlockSpacing {
     /// transcripts carry thinking blocks with no text — `ThinkingRow` renders
     /// nothing for those rather than an empty expander. Neither takes a gap
     /// nor counts as the block above the next one.
-    static func isRendered(_ block: ChatBlock, hiddenToolUseIDs: Set<String> = []) -> Bool {
+    nonisolated static func isRendered(_ block: ChatBlock, hiddenToolUseIDs: Set<String> = []) -> Bool {
         switch block {
         case .toolCall(let call): !hiddenToolUseIDs.contains(call.id)
         case .thinking(let text): !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

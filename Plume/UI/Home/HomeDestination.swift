@@ -182,6 +182,15 @@ nonisolated struct HomeDestinationCatalog: Equatable, Sendable {
         )
     }
 
+    /// The group with its plurality project, else the default project.
+    func destination(inGroup groupID: UUID?, recentTaskID: UUID?) -> HomeDestination {
+        let projectPath = pluralityProject(inGroup: groupID)?.path
+            ?? defaultDestination(recentTaskID: recentTaskID).projectPath
+        let start = HomeDestination(groupID: groupID, projectPath: nil, workspace: .projectFolder)
+        let chosen = projectPath.map { choosingProject($0, in: start) } ?? start
+        return validated(chosen)
+    }
+
     /// Projects have no workspace setting of their own, so the default is
     /// whatever the project's latest task ran in, a worktree or the folder.
     func defaultWorkspace(forProject path: String?, preferring recent: TaskFacts? = nil) -> HomeWorkspaceChoice {

@@ -58,7 +58,9 @@ struct TabStripView: View {
                         // Unread.
                         UnreadStore.shared.markFocusedTabViewed()
                     },
-                    close: { TaskStore.closeTab(tab, in: context) },
+                    close: {
+                        MarkdownUnsavedChanges.confirmClose(tab) { TaskStore.closeTab(tab, in: context) }
+                    },
                     moveToNewTask: { moveToNewTask(tab) }
                 )
                 .draggableTab(tab)
@@ -131,7 +133,10 @@ struct TabStripView: View {
             Button {
                 addTab(.device)
             } label: {
-                Label("Android Device Tab", systemImage: "ipad.landscape.and.iphone")
+                Label("Device Tab", systemImage: "ipad.landscape.and.iphone")
+            }
+            Button(action: openMarkdownFile) {
+                Label("Markdown File…", systemImage: "doc.text")
             }
         } label: {
             Image(systemName: "plus")
@@ -146,6 +151,11 @@ struct TabStripView: View {
         .plumeMenuItem(AccessibilityID.newChatTabMenuItem, label: paneLabel) { addTab(.agent) }
         .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
         .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
+        .plumeMenuItem(AccessibilityID.newMarkdownTabMenuItem, label: paneLabel, invoke: openMarkdownFile)
+    }
+
+    private func openMarkdownFile() {
+        MarkdownOpenPrompt.shared.show(for: task, pane: pane)
     }
 
     /// The shown chips' horizontal extents, in strip order.
@@ -233,6 +243,7 @@ private struct TabChip: View {
         case .emulator: "macbook.and.iphone"
         case .physical: "smartphone"
         case .remote: RemoteDeviceModel.FormFactor(modelName: tab.title ?? "").symbol
+        case .simulator: SimulatorForm.classify(deviceType: nil, name: tab.title ?? "")?.symbol ?? "iphone"
         }
     }
     /// Showing in its pane, focused or not.
@@ -264,6 +275,10 @@ private struct TabChip: View {
 
     private var hasConversation: Bool {
         tab.hasConversation
+    }
+
+    private var hasUnsavedChanges: Bool {
+        tab.kind == .markdown && MarkdownDocumentStore.shared.needsSave(tabID: tab.id)
     }
 
     /// An attached child needs no marker: the strip's underline groups it.
@@ -310,14 +325,39 @@ private struct TabChip: View {
                 Image(systemName: ReviewQueueTabView.symbol)
                     .font(.caption)
                     .accessibilityHidden(true)
+            case .markdown:
+                Image(systemName: "doc.text")
+                    .font(.caption)
+                    .accessibilityHidden(true)
             }
             Text(chipTitle)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .font(.callout)
                 .frame(maxWidth: 180, alignment: .leading)
+                .help(tab.kind == .markdown ? (tab.markdownPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
 
-            if let unseenHelp {
+            if hasUnsavedChanges {
+                Circle()
+                    .fill(Color(nsColor: .secondaryLabelColor))
+                    .frame(width: 6, height: 6)
+                    .help("Unsaved changes")
+                    .transition(.opacity)
+                    .plumeID(AccessibilityID.tabChipUnsaved, label: controlLabel)
+            }
+
+            if tab.kind == .agent, StatusEngine.shared.status(forTab: tab.id) == .waitingOnBackgroundTasks {
+                Image(systemName: StatusSymbol.backgroundTasks.filled)
+                    .font(.caption)
+                    .foregroundStyle(ChatRole.activity(for: colorScheme))
+                    .help(TaskStatus.waitingOnBackgroundTasks.label)
+                    .plumeID(
+                        AccessibilityID.tabChipStatus,
+                        label: controlLabel,
+                        value: TaskStatus.waitingOnBackgroundTasks.rawValue
+                    )
+                    .transition(.opacity)
+            } else if let unseenHelp {
                 Circle()
                     .fill(ChatRole.attention(for: colorScheme))
                     .frame(width: 6, height: 6)
@@ -339,6 +379,7 @@ private struct TabChip: View {
                 .plumeID(AccessibilityID.tabChipClose, label: controlLabel, invoke: close)
             }
         }
+        .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
         .foregroundStyle(themeForeground ?? .primary)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -355,6 +396,12 @@ private struct TabChip: View {
             invoke: select
         )
         .contextMenu {
+            if tab.kind == .markdown {
+                Button("Save") { MarkdownTabActions.save(tab) }
+                    .disabled(!hasUnsavedChanges)
+                Button("Reveal in Finder") { MarkdownTabActions.revealInFinder(tab) }
+                Divider()
+            }
             if tab.isEmulatorTab {
                 Button("Shut Down Emulator…") { isConfirmingEmulatorShutDown = true }
                     .disabled(!DeviceSessionManager.shared.canShutDownEmulator(for: tab.id))
@@ -482,6 +529,15 @@ private struct TabChip: View {
 
     private var contextMenuItems: some View {
         Color.clear
+            .plumeMenuItem(
+                AccessibilityID.markdownSaveMenuItem,
+                label: controlLabel,
+                isPresent: tab.kind == .markdown,
+                isEnabled: hasUnsavedChanges
+            ) { MarkdownTabActions.save(tab) }
+            .plumeMenuItem(AccessibilityID.markdownRevealMenuItem, label: controlLabel, isPresent: tab.kind == .markdown) {
+                MarkdownTabActions.revealInFinder(tab)
+            }
             .plumeMenuItem(
                 AccessibilityID.shutDownEmulatorMenuItem,
                 label: controlLabel,

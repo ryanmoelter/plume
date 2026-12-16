@@ -100,6 +100,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
     @ObservationIgnored var onAdoptDirectories: (([String]) -> Void)?
+    /// Fires when the user turns Remote Control on or off, when an enable
+    /// Plume sent on its own succeeds, or when it fails for good
+    /// (`policy_disabled`, or an error reply to the user's latest request),
+    /// with the name it was last asked for under while on. A transient
+    /// failure or a process exit records nothing, so a resume reconnects.
+    /// Cleared when the session closes, so a late event never writes to the
+    /// tab; a restart clears it when it hands the tab to the resumed session.
+    @ObservationIgnored var onRemoteControlIntentChanged: ((RemoteControlIntent, String?) -> Void)?
     /// Handed the folders an accepted `addDirectories` suggestion granted.
     /// They join `launchAdditionalDirectories` too, so they take no restart.
     @ObservationIgnored var onGrantDirectories: (([String]) -> Void)?
@@ -123,7 +131,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// A fork's session has no transcript until its first turn ends, so
     /// resuming it before then fails.
     private var hasCompletedTurn = false
-    @ObservationIgnored private var remoteControlName: String?
+    @ObservationIgnored private(set) var remoteControlName: String?
+    /// Only the reply to this request may record an intent, so a late reply
+    /// to an older one never overwrites a newer choice.
+    @ObservationIgnored private var latestRemoteControlRequestID: String?
+    @ObservationIgnored private var enablesRemoteControlIfClaudeDefaultsOn = false
+    @ObservationIgnored private let claudeRemoteControlDefault: ClaudeRemoteControlDefault
 
     /// Requests waiting on the user. Never auto-answered: an unanswered
     /// request stalls its tool call indefinitely, which is the whole reason
@@ -144,6 +157,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private(set) var streamingThinking = ""
     /// The API id of the message `streamingText` belongs to.
     private(set) var streamingMessageID: String?
+    /// When the stream last wrote a block of `streamingMessageID`.
+    private(set) var streamingWrittenAt: Date?
     /// The API id of the turn's last main-thread message, which the
     /// transcript keys that message by.
     @ObservationIgnored private var lastAssistantMessageID: String?
@@ -198,7 +213,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     @ObservationIgnored private var subagentWakeHold: Task<Void, Never>?
     @ObservationIgnored var subagentWakeGrace: Duration = .seconds(2)
-    private var backgroundTaskWakeHold: Task<Void, Never>?
+    /// Times the wake grace that follows the last background task.
+    @ObservationIgnored var wakeGraceScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall)
+    private var backgroundTaskWakeHold: WakeHold?
+
+    private struct WakeHold {
+        let id: UUID
+        let cancel: @Sendable () -> Void
+    }
 
     /// A `result` that arrived while `deliveringMessages` was not empty. The
     /// CLI runs an undelivered message as its own turn about a tenth of a
@@ -380,7 +402,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         statusEngine: StatusEngine = .shared,
         quotaStore: QuotaStore = .shared,
         usagePoller: ClaudeUsagePoller = .shared,
-        backgroundTasks: BackgroundTaskTracker = .shared
+        backgroundTasks: BackgroundTaskTracker = .shared,
+        claudeRemoteControlDefault: ClaudeRemoteControlDefault = .shared
     ) {
         self.tabID = tabID
         self.taskID = taskID
@@ -389,6 +412,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         self.quotaStore = quotaStore
         self.usagePoller = usagePoller
         self.backgroundTasks = backgroundTasks
+        self.claudeRemoteControlDefault = claudeRemoteControlDefault
     }
 
     #if DEBUG
@@ -399,6 +423,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     func debugExit(status: Int32, errorLine: String?) {
         handleExit(status: status, errorLine: errorLine)
+    }
+
+    func debugSendInitialize() {
+        sendInitialize()
     }
 
     /// Feeds the live-text path without a process, so `SmokeHarness` can
@@ -414,6 +442,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     // MARK: - Lifecycle
 
+    /// False when no new process started: one is already running, or the
+    /// spawn failed.
+    @discardableResult
     func start(
         workingDirectory: String?,
         permissionMode: PermissionMode?,
@@ -426,8 +457,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
         addDirectories: [String] = []
-    ) {
-        guard process == nil else { return }
+    ) -> Bool {
+        guard process == nil else { return false }
         launchAdditionalDirectories = addDirectories
         didRequestFork = fork != nil
         launchCut = fork?.cutAfterMessageUUID
@@ -474,15 +505,20 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             Log.agent.error("Headless launch failed: \(error.localizedDescription, privacy: .public)")
             lastError = error.localizedDescription
             hasExited = true
-            return
+            return false
         }
         process = handler
         // A new process runs nothing yet, whatever a resumed transcript says
         // the last one left running.
         backgroundTasks.replaceLive(tabID: tabID, entries: [])
         endSubagentWakeHold()
-        // Registers this host as a capable client, and returns the session's
-        // slash commands.
+        sendInitialize()
+        return true
+    }
+
+    /// Registers this host as a capable client, and returns the session's
+    /// slash commands.
+    private func sendInitialize() {
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .initialize
         send(StreamJSONEncoder.initialize(
@@ -504,23 +540,28 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// The session stays live rather than exited, and stays registered until
     /// the new one replaces it: a send in the gap queues here for the new
     /// process instead of launching a second `--resume`. Messages the CLI had
-    /// not yet taken join the front of that queue.
+    /// not yet taken join the front of that queue. It keeps recording intent,
+    /// because a Remote Control toggle in the gap still targets it, but no
+    /// reply from the stopping process counts as an answer to the latest
+    /// request: a refusal may come from the shutdown itself.
     func stopForRestart() -> AgentProcess? {
         isRestarting = true
+        latestRemoteControlRequestID = nil
         requeue(delivering: deliveringMessages.filter { $0.state != .absorbed })
         turnHostMessages = HostMessageTally()
         hostMessagesAwaitingTurn = HostMessageTally()
-        let stopping = close(markingExited: false)
+        let stopping = close(markingExited: false, detachingIntent: false)
         stopping?.terminate()
         return stopping
     }
 
-    private func close(markingExited: Bool = true) -> AgentProcess? {
+    private func close(markingExited: Bool = true, detachingIntent: Bool = true) -> AgentProcess? {
         endSubagentWakeHold()
         endBackgroundTaskWakeHold()
         isClosed = true
         clearPendingRestart()
         mcpServer?.cancelAllCalls()
+        if detachingIntent { onRemoteControlIntentChanged = nil }
         let closing = process
         process = nil
         processGeneration += 1
@@ -749,10 +790,15 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func sendQueueIntoRunningTurn() -> Bool {
         let messages = queue
         queue = []
+        return sendIntoRunningTurn(messages, requeueAtFront: true)
+    }
+
+    @discardableResult
+    private func sendIntoRunningTurn(_ messages: [QueuedMessage], requeueAtFront: Bool) -> Bool {
         let turn = outgoing(messages)
         let message = DeliveringMessage(id: UUID().uuidString.lowercased(), turn: turn)
         guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, priority: .next, uuid: message.id)) else {
-            requeue(turn, atFront: true)
+            requeue(turn, atFront: requeueAtFront)
             return false
         }
         turnHostMessages += HostMessageTally(turn.hosts)
@@ -1030,12 +1076,6 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         sessionCostUSD = sessionCostUSD ?? previous.sessionCostUSD
         contextWindow = contextWindow ?? previous.contextWindow
         contextUsedTokens = contextUsedTokens ?? previous.contextUsedTokens
-        switch previous.remoteControl {
-        case .connected, .connecting:
-            setRemoteControl(enabled: true, name: previous.remoteControlName)
-        case .disconnected, .failed:
-            break
-        }
         if previous.restartedAtTurnEnd { requestTitleIfDue() }
     }
 
@@ -1099,11 +1139,21 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// way `model` and `permissionMode` are, and corrected by the reply — a
     /// disable is acknowledged with a bare success, so nothing corrects it
     /// and the optimistic value stands.
-    func setRemoteControl(enabled: Bool, name: String? = nil) {
+    ///
+    /// `userChosen` is false for an enable Plume sends on its own, at launch
+    /// or to follow Claude Code. The user's request records its intent when
+    /// sent, and off if it is refused. An automatic enable records on only
+    /// when it succeeds, so a tab nobody chose for never persists a bridge
+    /// that was refused. Its refusal records nothing, since it may be
+    /// transient: a tab already on keeps retrying on every resume.
+    func setRemoteControl(enabled: Bool, name: String? = nil, userChosen: Bool = true) {
+        enablesRemoteControlIfClaudeDefaultsOn = false
         if enabled { remoteControlName = name }
-        updateRemoteControl(enabled ? .connecting : .disconnected)
+        let chosen: RemoteControlIntent? = userChosen ? (enabled ? .on : .off) : nil
+        updateRemoteControl(enabled ? .connecting : .disconnected, chosen: chosen)
         let requestID = nextRequestID()
-        pendingControlRequests[requestID] = .remoteControl(enabled: enabled)
+        latestRemoteControlRequestID = requestID
+        pendingControlRequests[requestID] = .remoteControl(enabled: enabled, userChosen: userChosen)
         guard send(StreamJSONEncoder.remoteControl(
             enabled: enabled,
             name: name,
@@ -1113,6 +1163,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             updateRemoteControl(enabled ? .failed("claude is not running.") : .disconnected)
             return
         }
+    }
+
+    /// Turns Remote Control on once the `initialize` reply says Claude Code's
+    /// own setting is on. The user turning it on or off first wins.
+    func enableRemoteControlIfClaudeDefaultsOn() {
+        enablesRemoteControlIfClaudeDefaultsOn = true
     }
 
     /// Asks a side question, answered from main context without disturbing
@@ -1192,6 +1248,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         // Straight into the draft rather than left for the view to consume:
         // the composer reads `DraftStore` for its text already, and a tab the
         // user has switched away from still gets its message back.
@@ -1237,12 +1294,28 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
     }
 
+    private func applyClaudeRemoteControlDefault(in response: ControlResponse) {
+        let autoEnable = ClaudeRemoteControlDefault.autoEnable(inInitializeReply: response.payload)
+        if let autoEnable { claudeRemoteControlDefault.record(autoEnable) }
+        guard enablesRemoteControlIfClaudeDefaultsOn else { return }
+        enablesRemoteControlIfClaudeDefaultsOn = false
+        if autoEnable == true { setRemoteControl(enabled: true, userChosen: false) }
+    }
+
     /// The one way `remoteControl` moves, so every change raises its notice.
     ///
-    /// `notify` is false only when the process dies: the tab already reports
-    /// that, and a toast saying Remote Control turned off would blame the
-    /// wrong thing.
-    private func updateRemoteControl(_ new: RemoteControlState, notify: Bool = true) {
+    /// `chosen` is the intent to record, recorded even when the state
+    /// doesn't move. `notify` is false only when the process dies: the tab
+    /// already reports that, and a toast saying Remote Control turned off
+    /// would blame the wrong thing.
+    private func updateRemoteControl(
+        _ new: RemoteControlState,
+        chosen: RemoteControlIntent? = nil,
+        notify: Bool = true
+    ) {
+        if let intent = chosen {
+            onRemoteControlIntentChanged?(intent, intent == .on ? remoteControlName : nil)
+        }
         guard new != remoteControl else { return }
         remoteControl = new
         remoteControlNoticeDismissal?.cancel()
@@ -1297,11 +1370,6 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
     }
 
-    /// Approves an `ExitPlanMode` call. Allowing the call only answers the
-    /// tool; the CLI has no field on that response for changing mode
-    /// (`docs/headless-protocol.md`), so leaving plan mode takes the separate
-    /// `set_permission_mode` request the TUI's Shift+Tab sends on this same
-    /// action. Without it the session stays in `plan` and never starts work.
     /// Whether the user allowed this `start_session` call from the
     /// permission prompt. Each approval answers once.
     func takeUserApproval(ofStart toolUseID: String?) -> Bool {
@@ -1309,6 +1377,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         return userApprovedStarts.remove(toolUseID) != nil
     }
 
+    /// Approves an `ExitPlanMode` call. Allowing the call only answers the
+    /// tool; the CLI has no field on that response for changing mode
+    /// (`docs/headless-protocol.md`), so leaving plan mode takes the separate
+    /// `set_permission_mode` request the TUI's Shift+Tab sends on this same
+    /// action. Without it the session stays in `plan` and never starts work.
     func approvePlan(_ permission: PendingPermission) {
         resolve(permission, with: .allow(updatedInput: permission.input))
         setPermissionMode(.auto)
@@ -1320,13 +1393,21 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// no input fields — it reads the plan from `planFilePath` — so an extra
     /// key on `updatedInput` is dropped without a diagnostic, and there is no
     /// allow-with-message on the wire (`docs/headless-protocol.md`). A user
-    /// turn is the only path that reliably reaches the model. It is queued
-    /// while the approved turn runs and flushed when that turn ends, whatever
-    /// `queuedMessageDelivery` says, because that is when the note is wanted:
-    /// it steers the next plan rather than interrupting the one being approved.
+    /// turn is the only path that reliably reaches the model. Mid-turn it goes
+    /// alone as a `next` line, whatever `queuedMessageDelivery` says, so the
+    /// main agent reads it as it starts on the plan. A subagent's plan never
+    /// sees it. Messages already queued stay queued, since the user approved
+    /// rather than sent them.
     func approvePlan(_ permission: PendingPermission, feedback: String) {
         approvePlan(permission)
-        submit(blocks: [.text(feedback)], midTurn: .endOfTurn)
+        let blocks = [UserContentBlock.text(feedback)].normalized
+        guard blocks.hasContent else { return }
+        let message = QueuedMessage(parts: [.user(blocks)])
+        guard isWorking, !isRestarting else {
+            submit(message, midTurn: .endOfTurn)
+            return
+        }
+        sendIntoRunningTurn([message], requeueAtFront: false)
     }
 
     /// Answers an `AskUserQuestion`, keyed by question text to chosen labels.
@@ -1375,7 +1456,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             if !isWorking || heldResult != nil { beginUnpromptedTurn() }
 
         case .bridgeState(let bridge):
-            updateRemoteControl(remoteControl.applying(bridge))
+            let new = remoteControl.applying(bridge)
+            let recoverable = if case .failed = new { true } else { false }
+            updateRemoteControl(new, chosen: recoverable ? RemoteControlState.impliedIntent(for: bridge) : nil)
 
         case .controlRequestProgress(let requestID):
             updateSideQuestion(id: requestID) { $0.state = .running }
@@ -1408,6 +1491,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 streamingText = ""
                 streamingThinking = ""
                 streamingMessageID = event.messageID
+                streamingWrittenAt = nil
             }
             if let delta = event.textDelta { streamingText += delta }
             if let delta = event.thinkingDelta { streamingThinking += delta }
@@ -1424,6 +1508,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             forkCutPoint.assistant(envelope)
             if !isWorking, !hasExited { beginUnpromptedTurn() }
             if let id = envelope.raw["id"]?.stringValue {
+                if id == streamingMessageID { streamingWrittenAt = Date() }
                 lastAssistantMessageID = id
                 if envelope.raw["content"]?.arrayValue?.contains(where: { $0["type"]?.stringValue == "text" }) == true {
                     lastReplyMessageID = id
@@ -1561,18 +1646,27 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         case .initialize:
             applyReportedCommands(in: response)
             modelCatalog = ClaudeModelCatalog(payload: response.payload)
+            applyClaudeRemoteControlDefault(in: response)
         case .setDefaultModel:
             if requestedModelID == "default", !response.isError,
                let id = response.payload["model"]?.stringValue,
                let reported = AgentModel.recognizing(id) {
                 model = reported
             }
-        case .remoteControl(let enabled):
+        case .remoteControl(let enabled, let userChosen):
+            let isLatest = response.requestID == latestRemoteControlRequestID
+            let chosen: RemoteControlIntent? = if !isLatest {
+                nil
+            } else if userChosen {
+                response.isError ? .off : nil
+            } else {
+                !response.isError && enabled ? .on : nil
+            }
             updateRemoteControl(RemoteControlState.applying(
                 response: response,
                 enabled: enabled,
                 current: remoteControl
-            ))
+            ), chosen: chosen)
         case .generateSessionTitle:
             applyGeneratedTitle(in: response)
         case .setPermissionMode(let mode):
@@ -1663,6 +1757,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         beginUnpromptedTurn()
     }
 
@@ -1722,11 +1817,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// `subagentWakeGrace` covers for subagents.
     private func beginBackgroundTaskWakeHold() {
         backgroundTaskWakeHold?.cancel()
-        backgroundTaskWakeHold = Task { [weak self, grace = subagentWakeGrace] in
-            try? await Task.sleep(for: grace)
-            guard !Task.isCancelled else { return }
-            self?.backgroundTaskWakeHold = nil
+        let id = UUID()
+        let cancel = wakeGraceScheduler.schedule(after: subagentWakeGrace) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.backgroundTaskWakeHold?.id == id else { return }
+                self.backgroundTaskWakeHold = nil
+            }
         }
+        backgroundTaskWakeHold = WakeHold(id: id, cancel: cancel)
     }
 
     private func endBackgroundTaskWakeHold() {
@@ -1919,6 +2017,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         exitStatus = status
         process = nil
         if let errorLine, lastError == Self.unexplainedTurnFailure {
@@ -2000,7 +2099,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private enum PendingControlRequest {
         case initialize
         case setDefaultModel
-        case remoteControl(enabled: Bool)
+        case remoteControl(enabled: Bool, userChosen: Bool)
         case generateSessionTitle
         case setPermissionMode(PermissionMode)
         case sideQuestion(id: String)

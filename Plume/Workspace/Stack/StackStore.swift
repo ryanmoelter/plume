@@ -64,8 +64,14 @@ final class StackStore {
     @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var work: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextWorkID = 0
-    @ObservationIgnored private var pollTimer: Timer?
-    @ObservationIgnored private var forgePollTimer: Timer?
+    @ObservationIgnored private let pollScheduler: any TimeoutScheduler
+    @ObservationIgnored private var stackPoll: Poll?
+    @ObservationIgnored private var forgePoll: Poll?
+
+    private struct Poll {
+        let id: UUID
+        let cancel: @Sendable () -> Void
+    }
 
     @ObservationIgnored var configuration: @MainActor () -> ProjectsConfiguration = { AppSettings.shared.projectsConfiguration }
     @ObservationIgnored private let load: @Sendable (String, ProjectsConfiguration) async -> StackLoad
@@ -73,10 +79,12 @@ final class StackStore {
 
     init(
         load: @escaping @Sendable (String, ProjectsConfiguration) async -> StackLoad = StackStore.loadWithGit,
-        client: @escaping @MainActor (ForgeKind, String?) -> (any ForgeClient)? = StackStore.forgeClient
+        client: @escaping @MainActor (ForgeKind, String?) -> (any ForgeClient)? = StackStore.forgeClient,
+        pollScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall)
     ) {
         self.load = load
         self.client = client
+        self.pollScheduler = pollScheduler
     }
 
     nonisolated static let loadWithGit: @Sendable (String, ProjectsConfiguration) async -> StackLoad = { directory, configuration in
@@ -343,16 +351,30 @@ final class StackStore {
     }
 
     private func startPollingIfNeeded() {
-        if pollTimer == nil {
-            pollTimer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.pollStacks() }
+        if stackPoll == nil { scheduleStackPoll() }
+        if forgePoll == nil { scheduleForgePoll() }
+    }
+
+    private func scheduleStackPoll() {
+        let id = UUID()
+        stackPoll = Poll(id: id, cancel: pollScheduler.schedule(after: .seconds(Self.pollInterval)) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.stackPoll?.id == id else { return }
+                self.scheduleStackPoll()
+                self.pollStacks()
             }
-        }
-        if forgePollTimer == nil {
-            forgePollTimer = Timer.scheduledTimer(withTimeInterval: Self.forgePollInterval, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.pollForges() }
+        })
+    }
+
+    private func scheduleForgePoll() {
+        let id = UUID()
+        forgePoll = Poll(id: id, cancel: pollScheduler.schedule(after: .seconds(Self.forgePollInterval)) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.forgePoll?.id == id else { return }
+                self.scheduleForgePoll()
+                self.pollForges()
             }
-        }
+        })
     }
 
     func pollStacks() {
@@ -364,10 +386,10 @@ final class StackStore {
     }
 
     private func stopPolling() {
-        pollTimer?.invalidate()
-        pollTimer = nil
-        forgePollTimer?.invalidate()
-        forgePollTimer = nil
+        stackPoll?.cancel()
+        stackPoll = nil
+        forgePoll?.cancel()
+        forgePoll = nil
     }
 
     private func track(_ operation: @escaping @MainActor () async -> Void) {

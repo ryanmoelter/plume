@@ -31,6 +31,12 @@ final class HomeComposerModel {
     private(set) var isStarting = false
     var errorMessage: String?
     private(set) var focusRequests = 0
+    /// Bumps when a refresh applies a prefill or group request, so a mounted
+    /// picker reloads the worktrees even when the project is unchanged.
+    private(set) var listingReloads = 0
+    /// False from Home's entry until its first refresh has chosen a
+    /// destination, so the picker titles settle instead of animating.
+    private(set) var isDestinationResolved = false
 
     private struct PrefillRequest {
         let taskID: UUID
@@ -38,6 +44,12 @@ final class HomeComposerModel {
     }
 
     @ObservationIgnored private var pendingPrefill: PrefillRequest?
+    @ObservationIgnored private var pendingGroup: UUID?
+    /// Set when the entry's refresh applied a request that the worktree
+    /// reload still has to finish, so the destination reveals after it.
+    @ObservationIgnored private var awaitsEntryListing = false
+    /// Bumps on every `startInGroup`, so a mounted Home refreshes at once.
+    private(set) var groupRequests = 0
     @ObservationIgnored private var pendingCheckoutDirectory: String?
     @ObservationIgnored private var hasDefaulted = false
     @ObservationIgnored private var lastInputs: HomeComposerInputs?
@@ -162,20 +174,39 @@ final class HomeComposerModel {
 
     /// The next refresh starts from this task's group and project, and
     /// selects the worktree containing `directory`. Drops the cached listing
-    /// so the mount's `loadWorktrees` applies the directory to a fresh one.
+    /// so the reload that follows the refresh applies the directory to a
+    /// fresh one.
     func prefill(fromTaskID taskID: UUID, directory: String?) {
         pendingPrefill = PrefillRequest(taskID: taskID, directory: directory)
+        pendingGroup = nil
         worktreeListing = nil
+    }
+
+    /// The next refresh selects `groupID` and its plurality project, whatever
+    /// the destination was before.
+    func startInGroup(_ groupID: UUID) {
+        pendingGroup = groupID
+        groupRequests += 1
+        pendingPrefill = nil
+    }
+
+    func beginEntry() {
+        isDestinationResolved = false
+        awaitsEntryListing = false
     }
 
     func discardPrefill() {
         pendingPrefill = nil
+        pendingGroup = nil
         pendingCheckoutDirectory = nil
     }
 
     /// Lists the chosen project's worktrees, and drops a chosen one that has
     /// since gone.
     func loadWorktrees() async {
+        defer {
+            if !Task.isCancelled { revealEntryDestination() }
+        }
         guard let project = catalog.project(at: destination.projectPath), project.isRepository else {
             pendingCheckoutDirectory = nil
             return
@@ -188,6 +219,12 @@ final class HomeComposerModel {
         destination.workspace = loaded.validated(
             destination.workspace, fallback: catalog.defaultWorkspace(forProject: project.path)
         )
+    }
+
+    private func revealEntryDestination() {
+        guard awaitsEntryListing else { return }
+        awaitsEntryListing = false
+        isDestinationResolved = true
     }
 
     @discardableResult
@@ -221,9 +258,16 @@ final class HomeComposerModel {
     /// the catalog. Every refresh resolves again, so a folder deleted or made
     /// a repository since the last one is seen; until it finishes, the last
     /// catalog stays up. The first load, and one that `picksDefaults`, picks
-    /// the defaults; others only keep the current choice valid.
-    func refresh(_ inputs: HomeComposerInputs, recentTaskID: UUID?, picksDefaults: Bool = false) async {
-        if picksDefaults { hasDefaulted = false }
+    /// the defaults; others only keep the current choice valid. A draft
+    /// (`keepsDraftDestination`) keeps the destination it was written for,
+    /// unless nothing has chosen one yet.
+    func refresh(
+        _ inputs: HomeComposerInputs,
+        recentTaskID: UUID?,
+        picksDefaults: Bool = false,
+        keepsDraftDestination: Bool = false
+    ) async {
+        if picksDefaults, !(keepsDraftDestination && hasDefaulted) { hasDefaulted = false }
         lastInputs = inputs
         refreshCount += 1
         let thisRefresh = refreshCount
@@ -233,10 +277,16 @@ final class HomeComposerModel {
         guard !Task.isCancelled else { return }
         guard thisRefresh == refreshCount else { return }
         let prefill = pendingPrefill
+        let groupRequest = pendingGroup
         pendingPrefill = nil
+        pendingGroup = nil
         resolvedProjects = resolved
         catalog = catalog(inputs: inputs)
-        if let request = prefill {
+        if let groupRequest {
+            pendingCheckoutDirectory = nil
+            destination = catalog.destination(inGroup: groupRequest, recentTaskID: recentTaskID)
+            hasDefaulted = true
+        } else if let request = prefill {
             pendingCheckoutDirectory = request.directory
             destination = catalog.defaultDestination(recentTaskID: request.taskID)
             hasDefaulted = true
@@ -248,13 +298,26 @@ final class HomeComposerModel {
             destination = catalog.defaultDestination(recentTaskID: recentTaskID)
             hasDefaulted = true
         }
+        let appliedRequest = prefill != nil || groupRequest != nil
+        if appliedRequest { listingReloads += 1 }
+        if appliedRequest, !isDestinationResolved {
+            awaitsEntryListing = true
+        } else {
+            isDestinationResolved = true
+        }
     }
 
     /// A folder chosen from the open panel, for a project no task uses yet.
     func addFolder(_ path: String) async {
         addedFolders.append(path)
         guard let inputs = lastInputs else { return }
+        let reloads = listingReloads
+        let expectedCount = refreshCount + 1
         await refresh(inputs, recentTaskID: nil)
+        if refreshCount != expectedCount {
+            await refresh(lastInputs ?? inputs, recentTaskID: nil)
+        }
+        guard listingReloads == reloads else { return }
         guard let project = resolvedProjects[path] ?? nil else { return }
         chooseProject(project.path)
     }

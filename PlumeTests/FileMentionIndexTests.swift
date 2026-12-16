@@ -183,7 +183,7 @@ struct FileMentionIndexTests {
         #expect(paths.contains(" lead.txt"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aGitTimeoutKillsTheCommand() async throws {
+    @Test(.hangGuard) func aGitTimeoutKillsTheCommand() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let fifo = directory + "/pipe"

@@ -105,18 +105,28 @@ enum AgentLauncher {
     }
 
     /// Replaces the tab's headless session with a new process resuming the
-    /// same conversation. Unsent messages, side chats, the title policy and
-    /// Remote Control live only in the old session, so they move across.
+    /// same conversation. Unsent messages, side chats and the title policy
+    /// live only in the old session, so they move across.
     ///
     /// For a session that has exited, or none at all. A running one goes
     /// through `restartHeadless`, which waits for its process to exit.
+    ///
+    /// `opening` is a message no session ever held, such as one a refused
+    /// launch was carrying. It is sent first, ahead of the unsent messages.
     @discardableResult
-    static func relaunchHeadless(task: WorkTask, tab: TaskTab) -> (any AgentSession)? {
+    static func relaunchHeadless(
+        task: WorkTask,
+        tab: TaskTab,
+        opening: [UserContentBlock] = []
+    ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = queue(of: previous)
         if let previous = previous as? HeadlessSession { persistLiveSettings(of: previous, to: tab) }
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
-        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued)
+        let launching: (() -> Void)? = opening.hasContent
+            ? { launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID) }
+            : nil
+        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, launching: launching)
         // The new session already holds the unsent messages. Only now tell
         // the parent the previous turn stopped, so wake checks see the queue.
         (previous as? CodexSession)?.reportInterruptedParentTurn()
@@ -184,6 +194,7 @@ enum AgentLauncher {
                   AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession === previous
             else { return }
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
+            previous.onRemoteControlIntentChanged = nil
             resume(task: tab.task ?? task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
@@ -242,7 +253,7 @@ enum AgentLauncher {
     ///
     /// A mode or model the tab only inherited stays unset, so the tab keeps
     /// following the default rather than pinning today's value.
-    private static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
+    static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
         if let sessionID = session.sessionID, !sessionID.isEmpty, tab.agentSessionID == nil {
             recordSessionID(sessionID, on: tab)
         }
@@ -256,6 +267,12 @@ enum AgentLauncher {
         }
         if tab.isModelUserChosen { persistChosenModel(of: session, to: tab) }
         if let effort = session.effort, tab.effort != effort { tab.effort = effort }
+        // Start Fresh clears the intent and stops the live session recording
+        // one, so a bridge turned on since would otherwise not survive this.
+        if tab.remoteControlIntent == nil, session.remoteControl.isOnOrConnecting {
+            tab.remoteControlIntent = .on
+            tab.remoteControlName = session.remoteControlName
+        }
     }
 
     /// Saves what the user asked for, not what it resolved to, so an alias such
@@ -294,13 +311,13 @@ enum AgentLauncher {
     ) {
         // `claude -p` skips the folder-trust prompt outright rather than
         // blocking on it, so a directory the user never accepted would run
-        // unasked. Refuse instead, and point at the terminal transport, where
-        // the prompt can actually be answered. Never write the trust flag
-        // here — that would grant the very trust the prompt exists to ask for.
+        // unasked. Refuse instead, so the chat can ask the user. Never write
+        // the trust flag here — that would grant the very trust the prompt
+        // exists to ask for.
         guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else { return }
 
         guard ClaudeTrustStore.isTrusted(workingDirectory) else {
-            UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory)
+            UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory, message: blocks)
             // Also reported through the session, so a refusal that follows a
             // sent message lands in the conversation beside it. The full-pane
             // state only shows while the conversation is empty, which a
@@ -351,7 +368,7 @@ enum AgentLauncher {
             return
         }
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
-        session.start(
+        let started = session.start(
             workingDirectory: workingDirectory,
             permissionMode: resolvedPermissionMode(
                 tab: tab.permissionMode,
@@ -381,8 +398,54 @@ enum AgentLauncher {
             AdditionalDirectoryStore.grant(paths, to: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
+        session.onRemoteControlIntentChanged = { [weak tab] intent, name in
+            tab?.recordRemoteControlIntent(intent, name: name)
+        }
+        if started {
+            switch remoteControlAtLaunch(
+                intent: tab.remoteControlIntent,
+                isNewSession: resumeSessionID == nil || fork != nil,
+                setting: AppSettings.shared.newSessionRemoteControl
+            ) {
+            case .enableNow:
+                // The CLI accepts this before it has answered `initialize`.
+                session.setRemoteControl(enabled: true, name: tab.remoteControlName, userChosen: false)
+            case .enableIfClaudeDefaultsOn:
+                session.enableRemoteControlIfClaudeDefaultsOn()
+            case .leaveOff:
+                break
+            }
+        }
         if blocks.hasContent {
             session.submit(blocks: blocks)
+        }
+    }
+
+    enum RemoteControlAtLaunch: Equatable {
+        case enableNow
+        /// Only Claude Code's `initialize` reply says what its own setting is.
+        case enableIfClaudeDefaultsOn
+        case leaveOff
+    }
+
+    /// A tab's own intent always wins. The setting decides only for a tab
+    /// with none, and only for a new conversation, a fork or a child session
+    /// included, so it never republishes a resumed one.
+    static func remoteControlAtLaunch(
+        intent: RemoteControlIntent?,
+        isNewSession: Bool,
+        setting: NewSessionRemoteControl
+    ) -> RemoteControlAtLaunch {
+        switch intent {
+        case .on: return .enableNow
+        case .off: return .leaveOff
+        case nil: break
+        }
+        guard isNewSession else { return .leaveOff }
+        return switch setting {
+        case .on: .enableNow
+        case .off: .leaveOff
+        case .followClaudeCode: .enableIfClaudeDefaultsOn
         }
     }
 

@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 import Foundation
 import SwiftData
@@ -225,6 +226,33 @@ struct ImporterTests {
         let tab = try #require(second.first?.orderedTabs.first)
         #expect(tab.kind == .agent)
         #expect(tab.agentSessionID == "session-a")
+    }
+
+    @Test func aReplacementSkipsATaskWithUnsavedMarkdown() async throws {
+        let context = try makeContext()
+        let candidates = [candidate(stableID: "cmux:one")]
+        let original = try #require(Importer.importing(candidates, into: .ungrouped, in: context).first)
+        let url = FileManager.default.temporaryDirectory.appending(path: "ImporterTests-\(UUID().uuidString).md")
+        try Data("notes\n".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let tab = TaskStore.openMarkdownTab(path: url.path, in: original, context: context)
+        let store = MarkdownDocumentStore.shared
+        let document = store.document(for: tab.id, path: url.path)
+        defer { store.forget(tabID: tab.id) }
+        await document.loaded()
+        document.editor.textView.insertText("more ", replacementRange: NSRange(location: 0, length: 0))
+        try #require(document.needsSave)
+
+        let marked = Importer.marking(
+            candidates,
+            alreadyImported: Importer.alreadyImported(in: context),
+            unsavedMarkdown: Importer.unsavedMarkdownStableIDs(in: context)
+        )
+        #expect(marked[0].rejection == .unsavedMarkdown)
+
+        let second = Importer.importing(candidates, into: .ungrouped, in: context)
+        #expect(second.isEmpty)
+        #expect(try context.fetch(FetchDescriptor<WorkTask>()).map(\.id) == [original.id])
     }
 
     /// Archiving must not hide a task from the next import: the row still says

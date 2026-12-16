@@ -334,7 +334,7 @@ struct MainWindow: View {
                                 NSSound.beep()
                                 return true
                             }
-                            TaskStore.closeTab(tab, in: window.context)
+                            MarkdownUnsavedChanges.confirmClose(tab) { TaskStore.closeTab(tab, in: window.context) }
                             return true
                         },
                         archiveSelectedTask: task.isSurface ? nil : {
@@ -351,6 +351,15 @@ struct MainWindow: View {
                         showPullRequestMode: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
                             guard AppSettings.shared.labsReviewEnabled, tab.kind == .review, case .pullRequest = tab.reviewTarget else { return nil }
                             return { mode in ReviewModeStore.shared.setMode(mode, for: tab.id) }
+                        },
+                        openMarkdownFile: task.isSurface ? nil : {
+                            MarkdownOpenPrompt.shared.show(for: task)
+                        },
+                        saveSelectedTab: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
+                            guard tab.kind == .markdown,
+                                  MarkdownDocumentStore.shared.existingDocument(for: tab.id)?.canSave == true
+                            else { return nil }
+                            return { MarkdownTabActions.save(tab) }
                         }
                     )
                 })
@@ -411,6 +420,12 @@ struct MainWindow: View {
     /// second, separate risk.
     private func requestRemoval(of task: WorkTask, verb: WorktreeRemovalVerb) {
         guard !task.isSurface else { return NSSound.beep() }
+        MarkdownUnsavedChanges.confirmRemoval(of: task, verb: verb.title) {
+            requestRemovalOfSavedTask(task, verb: verb)
+        }
+    }
+
+    private func requestRemovalOfSavedTask(_ task: WorkTask, verb: WorktreeRemovalVerb) {
         guard !TaskRemovalSafety.hasActiveAgent(task) else {
             pendingLiveAgentRemoval = .init(task: task, verb: verb)
             return
@@ -492,7 +507,7 @@ struct MainWindow: View {
             await CodexRemoteThreadAdopter.adopt(thread: thread, in: context)
         }
         LinearStore.shared.onAgentStarted = { tabID, identifiers in
-            TaskStore.recordAgentStartedLinearIssues(identifiers, inTaskOwningTab: tabID, among: tasks)
+            TaskStore.recordAgentStartedLinearIssues(identifiers, inTab: tabID, among: tasks)
         }
         AgentEventMonitor.shared.onSessionIDDiscovered = { tabID, sessionID in
             guard let tab = tasks.lazy.flatMap(\.tabs).first(where: { $0.id == tabID }),

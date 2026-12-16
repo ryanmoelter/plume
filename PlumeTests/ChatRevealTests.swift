@@ -267,6 +267,17 @@ struct ChatRevealModelTests {
         #expect(reveal.position == 0)
         #expect(reveal.target == 120)
     }
+
+    @Test func jumpingFinishesARevealStillInProgress() throws {
+        guard AppSettings.shared.animateCharacterReveal else { return }
+        let model = makeAwakeModel()
+        model.update(targets: [(messageID: "a", length: 40)])
+        model.update(targets: [(messageID: "a", length: 40), (messageID: "b", length: 100)])
+        model.update(targets: [(messageID: "a", length: 40), (messageID: "b", length: 120)], jumping: ["b"])
+        let reveal = try #require(model.reveal(for: "b"))
+        #expect(reveal.position == 120)
+        #expect(reveal.isSettled)
+    }
     @Test func aPieceIsHeldUntilTheRevealReachesItsOffset() {
         guard AppSettings.shared.animateCharacterReveal else { return }
         let model = makeAwakeModel()

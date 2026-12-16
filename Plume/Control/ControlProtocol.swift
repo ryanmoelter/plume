@@ -29,6 +29,7 @@ nonisolated struct ControlServerRequest: Decodable {
         case "clickSpan": command = .clickSpan(try ClickSpanParams(from: decoder))
         case "click": command = .click(try ClickParams(from: decoder))
         case "pointerDrag": command = .pointerDrag(try PointerDragParams(from: decoder))
+        case "scroll": command = .scroll(try ScrollParams(from: decoder))
         case "screenshot": command = .screenshot(try ScreenshotParams(from: decoder))
         case "recordStart": command = .recordStart(try RecordStartParams(from: decoder))
         case "recordStop": command = .recordStop
@@ -72,6 +73,10 @@ nonisolated struct ControlServerRequest: Decodable {
         case "menu.pick": command = .pickMenuItem(try MenuPickParams(from: decoder))
         case "menu.close": command = .closeMenus
         case "menu.screenshot": command = .menuScreenshot(try MenuScreenshotParams(from: decoder))
+        case "markdown.open": command = .openMarkdown(try MarkdownOpenParams(from: decoder))
+        case "markdown.state": command = .markdownState(try MarkdownTabParams(from: decoder))
+        case "markdown.save": command = .saveMarkdown(try MarkdownTabParams(from: decoder))
+        case "markdown.alert": command = .markdownAlert(try MarkdownAlertParams(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .command, in: container, debugDescription: "unknown command \"\(name)\""
@@ -89,6 +94,7 @@ nonisolated enum ControlCommand {
     case clickSpan(ClickSpanParams)
     case click(ClickParams)
     case pointerDrag(PointerDragParams)
+    case scroll(ScrollParams)
     case screenshot(ScreenshotParams)
     case recordStart(RecordStartParams)
     case recordStop
@@ -132,6 +138,10 @@ nonisolated enum ControlCommand {
     case pickMenuItem(MenuPickParams)
     case closeMenus
     case menuScreenshot(MenuScreenshotParams)
+    case openMarkdown(MarkdownOpenParams)
+    case markdownState(MarkdownTabParams)
+    case saveMarkdown(MarkdownTabParams)
+    case markdownAlert(MarkdownAlertParams)
 }
 
 /// Scrolls the scroll view under `target` until the control is visible, or
@@ -691,6 +701,92 @@ nonisolated struct PointerDragParams: Decodable {
     }
 }
 
+/// `dx` and `dy` are the whole gesture's `scrollingDeltaX`/`scrollingDeltaY`:
+/// whole points for `trackpad`, whole notches for `wheel`. A positive `dy`
+/// moves the fingers down.
+nonisolated struct ScrollParams: Decodable, Equatable {
+    static let stepLimit = 100
+    static let pointLimit = 10_000.0
+
+    var target: ControlTarget?
+    var x: Double?
+    var y: Double?
+    var dx: Double = 0
+    var dy: Double = 0
+    var windowNumber: Int?
+    var kind: String = "trackpad"
+    var steps: Int = 10
+
+    private enum CodingKeys: String, CodingKey { case target, x, y, dx, dy, windowNumber, kind, steps }
+
+    init(
+        target: ControlTarget? = nil, x: Double? = nil, y: Double? = nil, dx: Double = 0, dy: Double = 0,
+        windowNumber: Int? = nil, kind: String = "trackpad", steps: Int = 10
+    ) {
+        self.target = target
+        self.x = x
+        self.y = y
+        self.dx = dx
+        self.dy = dy
+        self.windowNumber = windowNumber
+        self.kind = kind
+        self.steps = steps
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            target: try c.decodeIfPresent(ControlTarget.self, forKey: .target),
+            x: try c.decodeIfPresent(Double.self, forKey: .x),
+            y: try c.decodeIfPresent(Double.self, forKey: .y),
+            dx: try c.decodeIfPresent(Double.self, forKey: .dx) ?? 0,
+            dy: try c.decodeIfPresent(Double.self, forKey: .dy) ?? 0,
+            windowNumber: try c.decodeIfPresent(Int.self, forKey: .windowNumber),
+            kind: try c.decodeIfPresent(String.self, forKey: .kind) ?? "trackpad",
+            steps: try c.decodeIfPresent(Int.self, forKey: .steps) ?? 10
+        )
+    }
+
+    enum Aim: Equatable {
+        case target(ControlTarget)
+        case point(x: Double, y: Double)
+    }
+
+    func aim() throws -> Aim {
+        switch (target, x, y) {
+        case (let target?, nil, nil): return .target(target)
+        case (nil, let x?, let y?):
+            guard x.isFinite, y.isFinite else { throw ControlError.badParams("x and y must be finite") }
+            return .point(x: x, y: y)
+        case (_?, _, _): throw ControlError.badParams("scroll takes target or x and y, not both")
+        default: throw ControlError.badParams("scroll needs a target, or x and y")
+        }
+    }
+
+    func gesture() throws -> [SyntheticScroll.Event] {
+        guard dx.isFinite, dy.isFinite else { throw ControlError.badParams("dx and dy must be finite") }
+        switch kind {
+        case "trackpad":
+            guard (1...Self.stepLimit).contains(steps) else { throw ControlError.badParams("steps must be 1–\(Self.stepLimit)") }
+            guard abs(dx) <= Self.pointLimit, abs(dy) <= Self.pointLimit else {
+                throw ControlError.badParams("dx and dy are at most \(Int(Self.pointLimit)) points")
+            }
+            let (pointsX, pointsY) = (Int(dx.rounded()), Int(dy.rounded()))
+            guard pointsX != 0 || pointsY != 0 else { throw ControlError.badParams("scroll needs a dx or dy of at least one point") }
+            return SyntheticScroll.trackpad(dx: pointsX, dy: pointsY, steps: steps)
+        case "wheel":
+            guard dx == dx.rounded(), dy == dy.rounded() else { throw ControlError.badParams("a wheel scrolls whole notches") }
+            guard abs(dx) <= Double(Self.stepLimit), abs(dy) <= Double(Self.stepLimit) else {
+                throw ControlError.badParams("dx and dy are at most \(Self.stepLimit) notches")
+            }
+            guard dx != 0 || dy != 0 else { throw ControlError.badParams("scroll needs a dx or dy") }
+            return SyntheticScroll.wheel(dx: Int(dx), dy: Int(dy))
+        default:
+            throw ControlError.badParams("kind must be \"trackpad\" or \"wheel\", not \"\(kind)\"")
+        }
+    }
+}
+
 /// Either a `target` or an `x`/`y` point; the point wins when both are given.
 nonisolated struct HoverParams: Decodable {
     var target: ControlTarget?
@@ -1145,6 +1241,8 @@ nonisolated enum ControlResult: Encodable {
     case scrollTo(ScrollToResult)
     case sidebarWidth(SidebarWidthResult)
     case popupMenu(PopupMenuResult)
+    case markdown(MarkdownStateResult)
+    case markdownAlert(MarkdownAlertResult)
 
     func encode(to encoder: Encoder) throws {
         switch self {
@@ -1179,6 +1277,8 @@ nonisolated enum ControlResult: Encodable {
         case .scrollTo(let v): try v.encode(to: encoder)
         case .sidebarWidth(let v): try v.encode(to: encoder)
         case .popupMenu(let v): try v.encode(to: encoder)
+        case .markdown(let v): try v.encode(to: encoder)
+        case .markdownAlert(let v): try v.encode(to: encoder)
         }
     }
 }

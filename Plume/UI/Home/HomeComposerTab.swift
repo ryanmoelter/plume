@@ -56,6 +56,15 @@ final class HomeComposerTab {
         model.requestFocus()
     }
 
+    /// Queues `groupID` and its usual project for Home's next refresh, which
+    /// keeps any draft text, and asks the composer for focus.
+    func compose(inGroup groupID: UUID) {
+        model.startInGroup(groupID)
+        model.requestFocus()
+    }
+
+    var hasDraft: Bool { DraftStore.shared.hasDraft(forTab: tab.id) }
+
     func setDirectory(_ path: String?) {
         guard tab.workingDirectoryPath != path else { return }
         tab.workingDirectoryPath = path

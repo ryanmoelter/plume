@@ -897,7 +897,7 @@ struct StackStoreTests {
 
     @Test func localStateArrivesThenOneLookupForTheWholeStack() async throws {
         let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
-        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client })
+        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()
@@ -918,7 +918,7 @@ struct StackStoreTests {
         var load = Self.load
         load.snapshot?.pushed = ["a", "b"]
         let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
-        let store = StackStore(load: { [load] _, _ in load }, client: { _, _ in client })
+        let store = StackStore(load: { [load] _, _ in load }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()
@@ -931,7 +931,7 @@ struct StackStoreTests {
     @Test func aRebasingLoadKeepsTheLastStackAndPullRequests() async {
         let loads = LoadSequence([Self.load, StackLoad(stateDirectory: "/repo/.git/stack", forge: .github, isRebasing: true)])
         let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
-        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in client })
+        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()
@@ -950,7 +950,7 @@ struct StackStoreTests {
         var load = Self.load
         load.snapshot?.pushed = []
         let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
-        let store = StackStore(load: { [load] _, _ in load }, client: { _, _ in client })
+        let store = StackStore(load: { [load] _, _ in load }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()
@@ -962,7 +962,7 @@ struct StackStoreTests {
 
     @Test func withPullRequestStatusOffTheForgeIsNeverAsked() async {
         let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
-        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client })
+        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: false)
         await store.settle()
@@ -979,7 +979,7 @@ struct StackStoreTests {
 
     @Test func aFailedLookupLeavesTheBranchesShowing() async {
         let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .failing))
-        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client })
+        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()
@@ -991,7 +991,7 @@ struct StackStoreTests {
 
     @Test func aFailedLookupIsFlaggedKeepsItsAnswerAndOnlyAPollRetries() async throws {
         let client = SwitchableForgeClient()
-        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client })
+        let store = StackStore(load: { _, _ in Self.load }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()
@@ -1020,7 +1020,7 @@ struct StackStoreTests {
 
     @Test func aFolderThatBecomesARepositoryIsReadOnItsFirstGitState() async {
         let loads = LoadSequence([StackLoad(), Self.load])
-        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in nil })
+        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in nil }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: false)
         await store.settle()
@@ -1035,7 +1035,7 @@ struct StackStoreTests {
     @Test func aMissingStateDirectoryIsResolvedAgainOnAGitStateChange() async {
         let gone = StackLoad(stateDirectory: "/nonexistent-\(UUID().uuidString)/.git/stack", forge: .github)
         let loads = LoadSequence([gone, Self.load])
-        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in nil })
+        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in nil }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: false)
         await store.settle()
@@ -1056,7 +1056,7 @@ struct StackStoreTests {
         let loads = LoadSequence([Self.load, other])
         let client = SwitchableForgeClient()
         await client.setFails(true)
-        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in client })
+        let store = StackStore(load: { _, _ in loads.next() }, client: { _, _ in client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()
@@ -1078,7 +1078,7 @@ struct StackStoreTests {
         other.forge = .none
         let loads = LoadSequence([Self.load, other])
         let client = FakeStackForgeClient(server: FakeStackForgeServer(scenario: .mixed))
-        let store = StackStore(load: { _, _ in loads.next() }, client: { forge, _ in forge == .none ? nil : client })
+        let store = StackStore(load: { _, _ in loads.next() }, client: { forge, _ in forge == .none ? nil : client }, pollScheduler: ManualTimeoutScheduler())
         store.configuration = { ProjectsConfiguration() }
         store.watch("/repo", fetchesPullRequests: true)
         await store.settle()

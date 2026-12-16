@@ -105,4 +105,28 @@ struct ControlProtocolTests {
         let data = try JSONEncoder().encode(node)
         #expect(try JSONDecoder().decode(HierarchyNode.self, from: data) == node)
     }
+
+    @Test func markdownStateDecodesMaxLength() throws {
+        guard case .markdownState(let params) = try decode(#"{"id":"1","command":"markdown.state","label":"a.md","maxLength":40}"#).command
+        else { Issue.record("not markdown.state"); return }
+        #expect(params == MarkdownTabParams(tabID: nil, label: "a.md", maxLength: 40))
+    }
+
+    @Test func markdownAlertDecodesAReadAndAPress() throws {
+        guard case .markdownAlert(let read) = try decode(#"{"id":"1","command":"markdown.alert"}"#).command
+        else { Issue.record("not markdown.alert"); return }
+        #expect(read.press == nil)
+        guard case .markdownAlert(let press) = try decode(#"{"id":"2","command":"markdown.alert","press":"Don't Save"}"#).command
+        else { Issue.record("not markdown.alert"); return }
+        #expect(press.press == "Don't Save")
+    }
+
+    @Test func noShownAlertEncodesAsNull() throws {
+        let line = ControlServerResponse.success(id: "1", .markdownAlert(MarkdownAlertResult())).encodedLine()
+        let json = try JSONSerialization.jsonObject(with: line.dropLast()) as? [String: Any]
+        let result = json?["result"] as? [String: Any]
+        #expect(result?.keys.contains("alert") == true)
+        #expect(result?["alert"] is NSNull)
+        #expect(result?["pressed"] == nil)
+    }
 }
