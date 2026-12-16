@@ -98,7 +98,7 @@ struct RemoteControlRow: View, ThemedView {
 
     private func toggleChildren() {
         let enabled = RemoteControlBulkTarget.negated(isEnabled)
-        liveChildren.forEach { $0.setEnabled(enabled) }
+        liveChildren.forEach { $0.setEnabledIfNeeded(enabled) }
         toggle(to: enabled)
     }
 

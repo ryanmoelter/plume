@@ -18,4 +18,11 @@ struct RemoteControlBulkTargetTests {
         #expect(RemoteControlBulkTarget.negated(true) == false)
         #expect(RemoteControlBulkTarget.negated(false) == true)
     }
+
+    @Test func onlyASessionInTheOtherStateNeedsChange() {
+        #expect(RemoteControlBulkTarget.needsChange(current: true, target: false))
+        #expect(RemoteControlBulkTarget.needsChange(current: false, target: true))
+        #expect(!RemoteControlBulkTarget.needsChange(current: true, target: true))
+        #expect(!RemoteControlBulkTarget.needsChange(current: false, target: false))
+    }
 }

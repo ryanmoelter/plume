@@ -9,6 +9,8 @@ nonisolated enum RemoteControlBulkTarget {
     }
 
     static func negated(_ state: Bool) -> Bool { !state }
+
+    static func needsChange(current: Bool, target: Bool) -> Bool { current != target }
 }
 
 /// A tab's session as the bulk toggles see it.
@@ -42,6 +44,12 @@ struct RemoteControlEndpoint {
         }
     }
 
+    /// A second enable would drop a connected session back to connecting.
+    func setEnabledIfNeeded(_ target: Bool) {
+        guard RemoteControlBulkTarget.needsChange(current: isOn, target: target) else { return }
+        setEnabled(target)
+    }
+
     static func liveAgents(in task: WorkTask) -> [RemoteControlEndpoint] {
         task.orderedLiveTabs.filter { $0.kind == .agent }.compactMap { RemoteControlEndpoint(tabID: $0.id) }
     }
@@ -58,7 +66,7 @@ struct TaskRemoteControlAllButton: View {
     static func apply(to task: WorkTask) {
         let endpoints = RemoteControlEndpoint.liveAgents(in: task)
         let target = RemoteControlBulkTarget.majorityTarget(for: endpoints.map(\.isOn))
-        endpoints.forEach { $0.setEnabled(target) }
+        endpoints.forEach { $0.setEnabledIfNeeded(target) }
     }
 
     static func title(for task: WorkTask) -> String {
