@@ -407,6 +407,32 @@ struct MarkdownDocumentTests {
         #expect(try String(contentsOf: url, encoding: .utf8) == "hello very big world\n")
     }
 
+    @Test func reloadingDuringASaveEndsMatchingTheDisk() async throws {
+        let url = try file("hello world\n")
+        let (document, window) = await open(url)
+        defer { close(document, window) }
+
+        type("big ", at: 6, in: document)
+        let checks = document.diskCheckCount
+        try Data("outside\n".utf8).write(to: url, options: .atomic)
+        await document.diskCheck(after: checks)
+        #expect(document.diskState == .changedOnDisk)
+
+        var save: Task<Void, Error>?
+        let release = await holdWrite(1, of: document) { save = Task { try await document.save() } }
+        let reload = Task { await document.reload() }
+        try await Task.sleep(for: .milliseconds(100))
+        release()
+        try await save?.value
+        await reload.value
+
+        let disk = try String(contentsOf: url, encoding: .utf8)
+        #expect(disk == "hello big world\n")
+        #expect(document.text == disk)
+        #expect(!document.isDirty)
+        #expect(document.diskState == .inSync)
+    }
+
     @Test func savingKeepsTheFilesPermissions() async throws {
         let url = try file("hello world\n")
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)

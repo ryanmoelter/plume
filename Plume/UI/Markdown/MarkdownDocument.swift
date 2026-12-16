@@ -266,7 +266,17 @@ final class MarkdownDocument {
 
     /// Discards edits for what the file holds now.
     func reload() async {
-        switch await Self.read(url) {
+        // A save that lands after the read would leave the editor showing
+        // text the disk no longer holds, so read only once none is in flight.
+        var read: FileRead
+        repeat {
+            let pending = lastWrite
+            await pending?.value
+            let writes = writeCount
+            read = await Self.read(url)
+            if writeCount == writes, lastWrite == pending { break }
+        } while true
+        switch read {
         case .text(let text):
             lastDiskText = text
             changedDiskText = nil
