@@ -50,7 +50,16 @@ nonisolated enum WebAddress {
            case .artifact(let right) = ReferenceTarget.classify(rhs, base: nil) {
             return left == right
         }
-        return lhs.absoluteString == rhs.absoluteString
+        return comparable(lhs) == comparable(rhs)
+    }
+
+    /// `https://Example.com` and `https://example.com/` are one page.
+    private static func comparable(_ url: URL) -> String {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        if components.path.isEmpty { components.path = "/" }
+        return components.string ?? url.absoluteString
     }
 
     static func isArtifact(_ url: URL) -> Bool {

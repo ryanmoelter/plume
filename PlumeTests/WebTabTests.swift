@@ -88,6 +88,15 @@ struct WebTabTests {
         #expect(task.selectedTabID == first.id)
     }
 
+    @Test func aURLDifferingOnlyInSpellingSelectsTheOneTab() {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let first = TaskStore.openWebTab(url: URL(string: "https://Example.com")!, in: task, context: context)
+
+        let second = TaskStore.openWebTab(url: URL(string: "https://example.com/")!, in: task, context: context)
+
+        #expect(second.id == first.id)
+    }
+
     @Test func anotherPageOpensAnotherTab() {
         let task = TaskStore.createTask(in: context, siblings: [])
         let first = TaskStore.openWebTab(url: artifact, in: task, context: context)

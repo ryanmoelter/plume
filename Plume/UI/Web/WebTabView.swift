@@ -32,11 +32,11 @@ private struct WebPageView: View {
     var body: some View {
         VStack(spacing: 0) {
             WebNavigationBar(page: page, tab: tab)
-            WebProgressLine(isLoading: page.isLoading, progress: page.estimatedProgress)
+            WebProgressLine(label: page.tabID.uuidString, isLoading: page.isLoading, progress: page.estimatedProgress)
             ZStack {
                 WebViewSlot(page: page)
                 if let error = page.loadError {
-                    WebLoadFailure(message: error, tryAgain: page.tryAgain)
+                    WebLoadFailure(label: page.tabID.uuidString, message: error, tryAgain: page.tryAgain)
                         .transition(.opacity)
                 } else if page.url == nil, !page.isLoading {
                     WebBlankPage()
@@ -114,6 +114,7 @@ private struct WebNavigationBar: View {
             .animation(.easeOut(duration: 0.15), value: addressFocused)
             .plumeID(
                 AccessibilityID.webAddressField,
+                label: tab.id.uuidString,
                 value: WebAddress.displayString(for: page.url),
                 setValue: { text in
                     address = text
@@ -134,7 +135,7 @@ private struct WebNavigationBar: View {
         .buttonStyle(.borderless)
         .help(help)
         .accessibilityLabel(help)
-        .plumeID(id, value: value, invoke: action)
+        .plumeID(id, label: tab.id.uuidString, value: value, invoke: action)
     }
 
     private func showCurrentAddress() {
@@ -147,7 +148,7 @@ private struct WebNavigationBar: View {
             NSSound.beep()
             return
         }
-        WebTabStore.shared.load(url, in: tab)
+        page.load(url)
         page.focusPage()
     }
 
@@ -159,6 +160,7 @@ private struct WebNavigationBar: View {
 
 /// A thin line under the bar that fills as the page loads, and fades once it has.
 private struct WebProgressLine: View {
+    let label: String
     let isLoading: Bool
     let progress: Double
 
@@ -176,7 +178,7 @@ private struct WebProgressLine: View {
             .animation(.easeInOut(duration: isLoading ? 0.1 : 0.4), value: isLoading)
         }
         .frame(height: 2, alignment: .top)
-        .plumeID(AccessibilityID.webProgress, value: isLoading ? String(format: "%.2f", progress) : nil)
+        .plumeID(AccessibilityID.webProgress, label: label, value: isLoading ? String(format: "%.2f", progress) : nil)
     }
 }
 
@@ -195,6 +197,7 @@ private struct WebBlankPage: View {
 }
 
 private struct WebLoadFailure: View {
+    let label: String
     let message: String
     let tryAgain: () -> Void
 
@@ -210,12 +213,12 @@ private struct WebLoadFailure: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
             Button("Try Again", action: tryAgain)
-                .plumeID(AccessibilityID.webTryAgainButton, invoke: tryAgain)
+                .plumeID(AccessibilityID.webTryAgainButton, label: label, invoke: tryAgain)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
-        .plumeID(AccessibilityID.webLoadError, value: message)
+        .plumeID(AccessibilityID.webLoadError, label: label, value: message)
     }
 }
 
@@ -230,13 +233,13 @@ private struct WebViewSlot: View {
         ZStack {
             if page.viewOwner == id {
                 WebViewHost(webView: page.webView)
-                    .plumeID(AccessibilityID.webView, value: page.url?.absoluteString)
+                    .plumeID(AccessibilityID.webView, label: page.tabID.uuidString, value: page.url?.absoluteString)
             } else {
                 ContentUnavailableView {
                     Label("Open in another window", systemImage: "macwindow.on.rectangle")
                 } actions: {
                     Button("Show Here", action: showHere)
-                        .plumeID(AccessibilityID.webShowHereButton, invoke: showHere)
+                        .plumeID(AccessibilityID.webShowHereButton, label: page.tabID.uuidString, invoke: showHere)
                 }
             }
         }

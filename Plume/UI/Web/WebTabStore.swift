@@ -33,12 +33,6 @@ final class WebTabStore {
         pages[tabID]
     }
 
-    /// Shows `url` in the tab: now when its page exists, else when it is first shown.
-    func load(_ url: URL, in tab: TaskTab) {
-        tab.webURL = url.absoluteString
-        pages[tab.id]?.load(url)
-    }
-
     func forget(tabID: UUID) {
         pages.removeValue(forKey: tabID)?.close()
     }
