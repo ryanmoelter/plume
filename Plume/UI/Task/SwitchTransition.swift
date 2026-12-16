@@ -249,6 +249,9 @@ final class SwitchTransitionController {
         contentAnchor = anchor
     }
 
+    /// The tab content of the task on screen.
+    var contentArea: NSView? { contentAnchor }
+
     func releaseContentAnchor(_ anchor: NSView) {
         if contentAnchor === anchor { contentAnchor = nil }
     }
@@ -990,6 +993,9 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
             guard token == trackingToken else { return }
             if selection, !selectionChanged {
                 selectionChanged = true
+                if let window, let selecting = TaskStore.selectionInProgress, selecting.tabID != task?.selectedTabID {
+                    SwitchKeyGuard.forWindow(window).begin(contentArea: self)
+                }
                 if selectionMayChangeShownTabs(), let controller {
                     controller.freezeTabContent(anchor: self, areas: expectedChangedAreas())
                     freezingController = controller

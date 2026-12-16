@@ -419,6 +419,7 @@ struct MainWindow: View {
             .available(reviewsEnabled: AppSettings.shared.labsReviewEnabled)
         if available == .reviews { TaskStore.reviewsSurface(in: context) }
         if available != selection {
+            if let hostWindow { SwitchKeyGuard.begin(in: hostWindow) }
             let incoming = available == .reviews ? TaskStore.existingReviewsSurface(in: context) : available?.taskID.flatMap(liveTask(id:))
             SwitchTransitionController.controller(for: hostWindow)?.beginTaskSwitch(revealing: SwitchTransitionController.readinessTargets(of: incoming))
         }
