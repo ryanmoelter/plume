@@ -31,25 +31,32 @@ struct SidebarView: View {
     /// Only ever set true. Setting a `FocusState` false resigns whatever is
     /// first responder at that moment.
     @FocusState private var isListFocused: Bool
+    @Environment(\.openTaskTab) private var openTaskTab
+    private let search = ConversationSearchModel.shared
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(groups) { group in
-                            groupHeader(group)
-                                .padding(.top, SidebarMetrics.headerTopSpacing)
-                            if group.isExpanded {
-                                taskRows(in: tasksFor(group))
+                        if search.isActive {
+                            SidebarSearchResults(model: search)
+                        } else {
+                            ForEach(groups) { group in
+                                groupHeader(group)
+                                    .padding(.top, SidebarMetrics.headerTopSpacing)
+                                if group.isExpanded {
+                                    taskRows(in: tasksFor(group))
+                                }
                             }
-                        }
 
-                        Text("Ungrouped")
-                            .sidebarSectionHeader()
-                            .padding(.top, SidebarMetrics.headerTopSpacing)
-                        taskRows(in: ungroupedTasks)
+                            Text("Ungrouped")
+                                .sidebarSectionHeader()
+                                .padding(.top, SidebarMetrics.headerTopSpacing)
+                            taskRows(in: ungroupedTasks)
+                        }
                     }
+                    .animation(.easeOut(duration: 0.15), value: search.isActive)
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
@@ -62,6 +69,10 @@ struct SidebarView: View {
                     withAnimation { proxy.scrollTo(task.sidebarRowID) }
                 }
                 .controlSidebarReveal(proxy: proxy) { id in tasks.first { $0.id == id }?.sidebarRowID }
+                .onChange(of: search.selectedRowID) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id)
+                }
             }
             // Hand-built because `List(.sidebar)` paints its own accent
             // highlight on a row selected from code or right-clicked, with no
@@ -108,8 +119,16 @@ struct SidebarView: View {
                     .plumeID(AccessibilityID.newTaskButton)
                 }
             }
+            .task {
+                search.install(
+                    tabs: { [context] in ConversationSearchTab.snapshot(in: context) },
+                    open: { [context, openTaskTab] hit, query in
+                        ConversationSearchLanding.open(hit, query: query, in: context, openTaskTab: openTaskTab)
+                    }
+                )
+            }
             .overlay {
-                if tasks.isEmpty {
+                if tasks.isEmpty, !search.isActive {
                     ContentUnavailableView {
                         Label("No Tasks", systemImage: "square.stack.3d.up")
                     } description: {
@@ -277,6 +296,9 @@ struct SidebarView: View {
 
     private var pinnedRows: some View {
         VStack(alignment: .leading, spacing: 0) {
+            SidebarSearchField(model: search)
+                .padding(.bottom, SidebarMetrics.rowVerticalPadding)
+
             SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
                 .sidebarRow(isSelected: selection == .home)
                 .onTapGesture(perform: selectHome)

@@ -50,6 +50,7 @@ Plume/
   CLI/        CLIServer (the socket the `plume` tool talks to), CLICommandHandler
   Control/    The debug control server: PlumeID, ControlRegistry, ControlServer, InProcessControlBackend (DEBUG)
   Resources/  Fonts, Themes, Mermaid, Skills (flat `<name>.skill.md` files plus the formatting rule; docs/agent-skills.md)
+  Search/     Conversation search: the SQLite FTS5 index, the indexer and the sidebar's model (docs/search.md); views in UI/Sidebar/Search/
   UI/         Sidebar/, Task/, Settings/, Device/, Review/ (the diff review and pull request tabs, behind the Review lab)
   UI/Markdown/  MarkdownTextView and its coordinator (shared with the composer), the markdown tab's editor and MarkdownDocumentStore
 PlumeCLI/     The `plume` tool's entry point and command dispatch (target PlumeCLI)

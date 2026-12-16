@@ -3,8 +3,9 @@ import SwiftUI
 
 /// A menu command whose chord the user can reassign.
 ///
-/// The four new-item commands, the four cycling commands, Send Now, Home and
-/// the composer's formatting keys are rebindable. Every other chord
+/// The four new-item commands, the four cycling commands, Send Now, Home,
+/// Search All Conversations and the composer's formatting keys are
+/// rebindable. Every other chord
 /// `PlumeCommands` binds stays fixed, because it either matches a macOS-wide
 /// convention (⌘W) or is positional (⌘1…⌘9).
 nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
@@ -18,6 +19,7 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     case previousTask
     case sendNow
     case showHome
+    case searchConversations
     case formatBold
     case formatItalic
     case formatCode
@@ -37,6 +39,7 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .previousTask: "Previous Task"
         case .sendNow: "Send Now"
         case .showHome: "Home"
+        case .searchConversations: "Search All Conversations…"
         case .formatBold: "Bold"
         case .formatItalic: "Italic"
         case .formatCode: "Code"
@@ -75,6 +78,7 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .previousTask: MenuShortcut("[")
         case .sendNow: nil
         case .showHome: MenuShortcut("h", modifiers: [.command, .shift])
+        case .searchConversations: MenuShortcut("f", modifiers: [.command, .shift])
         case .formatBold: MenuShortcut("b")
         case .formatItalic: MenuShortcut("i")
         case .formatCode: MenuShortcut("e")

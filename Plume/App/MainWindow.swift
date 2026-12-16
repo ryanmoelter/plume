@@ -227,6 +227,11 @@ struct MainWindow: View {
         selectedTask.flatMap { $0.isSurface ? nil : $0 }
     }
 
+    fileprivate func searchConversations() {
+        if columnVisibility == .detailOnly { columnVisibility = .all }
+        ConversationSearchModel.shared.requestFocus()
+    }
+
     fileprivate func newAgentTask() {
         HomeComposerTab.shared.compose(from: selectedWorkTask)
         choose(.home)
@@ -300,6 +305,8 @@ struct MainWindow: View {
                     isEnabled: splitToggle != nil
                 ) { splitToggle?() }
                 .focusedSceneValue(\.showHomeAction) { window.choose(.home) }
+                .focusedSceneValue(\.searchConversationsAction, window.searchConversations)
+                .plumeMenuItem(AccessibilityID.searchConversationsInvoke, invoke: window.searchConversations)
                 .focusedSceneValue(\.selectAdjacentTask) { offset in
                     let destination = SidebarKeyboardNavigation.destination(
                         from: window.selection,

@@ -1,0 +1,52 @@
+# Search across conversations
+
+The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations…) finds text in every Claude agent tab's conversation, archived tasks included. A non-empty query replaces the task list with results grouped by task. Esc or the clear button restores the list.
+
+## Scope
+
+- Every `.agent` tab whose provider is Claude Code and that has a transcript (`sessionJSONLPath` or `agentSessionID`). Codex tabs are not indexed.
+- Only the prose of user and assistant messages: the `.markdown` blocks `TranscriptParser` produces. Tool calls, thinking, notices and injected content such as agent-to-agent messages are left out, so ⌘F in a chat can find text that sidebar search cannot.
+- A `<details>` block contributes its summary only.
+
+Live tasks come first, then an "Archived" section. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit.
+
+## The index
+
+`Plume/Search/` owns the index, a SQLite FTS5 database at `AppPaths.searchIndexFile` (`search-index/index.sqlite` under Application Support, so a debug build has its own).
+
+- `ConversationSearchDatabase` holds the connection. Tables: `files` (one fingerprint per tab: path, size, mtime, inode), `entries` (one row per message), and `entries_fts`, an external-content FTS5 table kept in step by triggers. The tokenizer is `trigram remove_diacritics 1`, so a query matches any substring, case-insensitively and ignoring accents. Queries shorter than 3 characters match nothing; the sidebar says so.
+- The query is quoted as one FTS5 phrase, so operators like `AND` or `*` are plain text.
+- `PRAGMA user_version` holds `schemaVersion`. A mismatch or an unreadable file deletes the database and rebuilds it from the transcripts. Bump `schemaVersion` whenever the schema or the indexed text changes.
+- `ConversationSearchIndex` is an actor around the database. `ConversationSearchIndexer.refresh` reads and parses transcripts outside the actor, so a search runs while indexing is in progress.
+
+## Refresh
+
+A refresh compares each tab's transcript fingerprint with the stored one and re-reads only the transcripts that changed. It removes rows for tabs that no longer exist or whose transcript is gone. It runs:
+
+- 3 seconds after launch, at utility priority.
+- 300 ms after the field takes focus.
+
+Live tabs are indexed before archived ones, which run at background priority. While the first build runs, the sidebar shows "Indexing… n of m". `Log.search` logs each pass's time and counts.
+
+A transcript path is resolved in order: the tab's stored path, the path the index last used, the path derived from the working directory and session ID, then `SessionJSONLReader.locateTranscript`.
+
+## Landing on a hit
+
+`ConversationSearchLanding.open` selects the task and tab, unarchiving the task first if needed, then opens the tab's find bar with `ChatFindModel.open(query:focusingMessageID:)`. A chat that is not mounted yet keeps the landing pending until its transcript loads, then places the current match inside the hit's message. Typing in the find bar, or closing it, drops the pending landing. A terminal-transport tab is only selected; it has no find bar.
+
+## Keys and control-server IDs
+
+↑ and ↓ move the selection through the result rows, Return opens it, Esc clears the query.
+
+| plumeID | What |
+|---|---|
+| `sidebar-search-field` | The field; `setValue` sets the query |
+| `sidebar-search-status` | "Indexing…", "No results" or the too-short notice |
+| `sidebar-search-group-header` | A task header; value `live` or `archived` |
+| `sidebar-search-result-row` | A hit; value is the message ID, plus `; selected` |
+| `sidebar-search-more-row` | The "N more matches" row |
+| `search-conversations-invoke` | The menu command |
+
+## Measured
+
+On a corpus of 312 transcripts (778 MB), a debug build indexed 290 tabs in 18 s, and a refresh with nothing changed took 0.6 s. The database was 12.5 MB. Queries took under 60 ms, the slowest being a common word ("the", 241 tasks).

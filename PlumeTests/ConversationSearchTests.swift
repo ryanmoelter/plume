@@ -1,0 +1,337 @@
+import Foundation
+import SQLite3
+import Testing
+@testable import Plume
+
+/// The text the index stores is what ⌘F searches: prose and code in
+/// prompts and replies, without markdown syntax.
+struct ConversationSearchTextTests {
+    @Test func dropsMarkdownSyntaxAndKeepsCode() {
+        let text = ConversationSearchText.plainText(ofMarkdown: """
+            # A **bold** title
+
+            See [the docs](https://example.com) and `inline` code.
+
+            - first item
+            - second *item*
+
+            ```swift
+            let answer = 42
+            ```
+            """)
+        #expect(text == "A bold title\nSee the docs and inline code.\nfirst item\nsecond item\nlet answer = 42")
+    }
+
+    @Test func keepsOnlyUserAndAssistantProse() {
+        let call = ToolCall(id: "t", name: "Bash", summary: ToolCallSummary(name: "Bash", detail: "ls"), input: .json("{}"), result: "tool output")
+        let messages = [
+            ChatMessage(id: "u", role: .user, blocks: [.markdown("A prompt"), .injected(.systemNote, text: "a note")], timestamp: nil),
+            ChatMessage(id: "a", role: .assistant, blocks: [.thinking("hmm"), .markdown("A reply"), .toolCall(call)], timestamp: nil),
+            ChatMessage(id: "n", role: .notice, blocks: [.markdown("A notice")], timestamp: nil),
+            ChatMessage(id: "t", role: .assistant, blocks: [.toolCall(call)], timestamp: nil),
+        ]
+        let entries = ConversationSearchText.entries(of: messages)
+        #expect(entries.map(\.messageID) == ["u", "a"])
+        #expect(entries.map(\.text) == ["A prompt", "A reply"])
+        #expect(entries.map(\.role) == [.user, .assistant])
+    }
+}
+
+struct ConversationSearchSnippetTests {
+    @Test func marksTheMatchInTheFlattenedText() {
+        let snippet = ConversationSearchSnippet.make(text: "Find the\nneedle here", query: "NEEDLE")
+        #expect(snippet.text == "Find the needle here")
+        #expect(snippet.match == 9..<15)
+    }
+
+    @Test func cutsLongContextAtAWordWithAnEllipsis() throws {
+        let text = String(repeating: "word ", count: 20) + "needle" + String(repeating: " tail", count: 60)
+        let snippet = ConversationSearchSnippet.make(text: text, query: "needle")
+        #expect(snippet.text.hasPrefix("…word"))
+        #expect(snippet.text.hasSuffix("…"))
+        let match = try #require(snippet.match)
+        let shown = (snippet.text as NSString).substring(with: NSRange(location: match.lowerBound, length: match.count))
+        #expect(shown == "needle")
+        #expect(match.lowerBound <= ConversationSearchSnippet.leadingContext + 1)
+    }
+
+    @Test func matchesAcrossDiacritics() {
+        #expect(ConversationSearchSnippet.make(text: "un café noir", query: "cafe").match == 3..<7)
+    }
+}
+
+struct ConversationSearchGroupingTests {
+    private let liveTask = UUID()
+    private let otherTask = UUID()
+    private let archivedTask = UUID()
+    private let liveTab = UUID()
+    private let secondTab = UUID()
+    private let otherTab = UUID()
+    private let archivedTab = UUID()
+
+    private var tabs: [UUID: ConversationSearchTab] {
+        [
+            liveTab: tab(liveTab, task: liveTask, title: "Live", namesTab: true),
+            secondTab: tab(secondTab, task: liveTask, title: "Live", namesTab: true),
+            otherTab: tab(otherTab, task: otherTask, title: "Other"),
+            archivedTab: tab(archivedTab, task: archivedTask, title: "Old", archived: true),
+        ]
+    }
+
+    private func tab(_ id: UUID, task: UUID, title: String, archived: Bool = false, namesTab: Bool = false) -> ConversationSearchTab {
+        ConversationSearchTab(
+            tabID: id, taskID: task, taskTitle: title, tabTitle: "Tab \(id.uuidString.prefix(4))",
+            isArchived: archived, namesTab: namesTab, showsChat: true
+        )
+    }
+
+    private func hit(_ row: Int64, _ tab: UUID, at seconds: Double?) -> ConversationSearchRawHit {
+        ConversationSearchRawHit(
+            rowID: row, tabID: tab, messageID: "m\(row)", role: .assistant,
+            timestamp: seconds.map { Date(timeIntervalSince1970: $0) }
+        )
+    }
+
+    @Test func groupsByTaskNewestFirstWithArchivedLast() {
+        let results = ConversationSearchGrouping.group(
+            [
+                hit(1, archivedTab, at: 900),
+                hit(2, liveTab, at: 100),
+                hit(3, otherTab, at: 500),
+                hit(4, secondTab, at: 300),
+                hit(5, UUID(), at: 1000),
+            ],
+            query: "needle", tabs: tabs
+        ) { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, "a needle \($0)") }) }
+        #expect(results.live.map(\.taskTitle) == ["Other", "Live"])
+        #expect(results.archived.map(\.taskTitle) == ["Old"])
+        #expect(results.live[1].hits.map(\.messageID) == ["m4", "m2"])
+        #expect(results.live[1].hits.allSatisfy { $0.tabTitle != nil })
+        #expect(results.live[0].hits[0].tabTitle == nil)
+        #expect(results.live[0].hits[0].snippet.text == "a needle 3")
+    }
+
+    @Test func showsThreeHitsPerTaskAndCountsTheRest() {
+        let hits = (1...5).map { hit(Int64($0), liveTab, at: Double($0)) }
+        let results = ConversationSearchGrouping.group(hits, query: "x", tabs: tabs) { _ in [:] }
+        #expect(results.live[0].hits.map(\.messageID) == ["m5", "m4", "m3"])
+        #expect(results.live[0].moreCount == 2)
+        #expect(results.rows.map(\.id).last == "more/\(liveTask.uuidString)")
+        #expect(results.hit(for: .more(liveTask))?.messageID == "m5")
+    }
+}
+
+/// The on-disk index, in a temporary directory.
+struct ConversationSearchDatabaseTests {
+    private let directory = FileManager.default.temporaryDirectory
+        .appending(path: "conversation-search-\(UUID().uuidString)")
+    private var url: URL { directory.appending(path: "index.sqlite") }
+
+    private func entry(_ id: String, _ text: String, at seconds: Double = 0) -> ConversationSearchEntry {
+        ConversationSearchEntry(messageID: id, role: .assistant, timestamp: Date(timeIntervalSince1970: seconds), text: text)
+    }
+
+    private let file = ConversationSearchFileRecord(path: "/x.jsonl", size: 1, modifiedAt: 2, fileNumber: 3)
+
+    @Test func matchesSubstringsIgnoringCaseAndDiacritics() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = try ConversationSearchDatabase(url: url)
+        #expect(database.foldsDiacritics)
+        let tab = UUID()
+        try database.replace(tabID: tab, file: file, entries: [
+            entry("a", "Un CAFÉ noir", at: 1),
+            entry("b", "the haystack", at: 2),
+            entry("c", "a café au lait", at: 3),
+        ])
+        #expect(try database.matches("cafe", limit: 10).map(\.messageID) == ["c", "a"])
+        #expect(try database.matches("aysta", limit: 10).map(\.messageID) == ["b"])
+        #expect(try database.matches("é n", limit: 10).map(\.messageID) == ["a"])
+        #expect(try database.matches("ca", limit: 10).isEmpty)
+        #expect(try database.matches("\"quoted\" OR x", limit: 10).isEmpty)
+    }
+
+    @Test func replacingATabDropsItsOldRows() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = try ConversationSearchDatabase(url: url)
+        let tab = UUID()
+        let other = UUID()
+        try database.replace(tabID: tab, file: file, entries: [entry("a", "old needle")])
+        try database.replace(tabID: other, file: file, entries: [entry("o", "other needle")])
+        try database.replace(tabID: tab, file: file, entries: [entry("b", "new needle")])
+        #expect(Set(try database.matches("needle", limit: 10).map(\.messageID)) == ["b", "o"])
+        try database.remove(tabIDs: [other])
+        #expect(try database.matches("needle", limit: 10).map(\.messageID) == ["b"])
+        #expect(try database.indexedTabIDs() == [tab])
+        #expect(try database.fileRecord(tabID: tab) == file)
+    }
+
+    @Test func anIndexOfAnotherSchemaVersionIsRebuilt() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tab = UUID()
+        do {
+            let database = try ConversationSearchDatabase(url: url)
+            try database.replace(tabID: tab, file: file, entries: [entry("a", "needle")])
+        }
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(url.path, &handle) == SQLITE_OK)
+        #expect(sqlite3_exec(handle, "PRAGMA user_version = 999", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(handle)
+
+        let reopened = try ConversationSearchDatabase(url: url)
+        #expect(try reopened.indexedTabIDs().isEmpty)
+        #expect(try reopened.matches("needle", limit: 10).isEmpty)
+    }
+
+    @Test func aCorruptIndexIsRebuilt() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("not a database".utf8).write(to: url)
+        let database = try ConversationSearchDatabase(url: url)
+        try database.replace(tabID: UUID(), file: file, entries: [entry("a", "needle")])
+        #expect(try database.matches("needle", limit: 10).count == 1)
+    }
+}
+
+/// Refreshing reads a tab's transcript only when its file changed.
+struct ConversationSearchIndexerTests {
+    private let directory = FileManager.default.temporaryDirectory
+        .appending(path: "conversation-search-\(UUID().uuidString)")
+
+    private func userLine(_ text: String) -> String {
+        #"{"type":"user","uuid":"\#(UUID().uuidString)","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"user","content":"\#(text)"}}"# + "\n"
+    }
+
+    private func assistantLine(_ text: String) -> String {
+        #"{"type":"assistant","uuid":"\#(UUID().uuidString)","timestamp":"2026-01-01T00:00:01Z","isSidechain":false,"message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"\#(text)"}]}}"# + "\n"
+    }
+
+    private func tab(_ id: UUID = UUID(), path: String?) -> ConversationSearchTab {
+        ConversationSearchTab(
+            tabID: id, taskID: UUID(), taskTitle: "Task", tabTitle: "Tab", isArchived: false, namesTab: false,
+            showsChat: true, transcriptPath: path, sessionID: nil, workingDirectory: nil
+        )
+    }
+
+    private func write(_ text: String, to path: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: URL(filePath: path))
+    }
+
+    @Test func indexesOnceThenOnlyWhatChanged() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        let path = directory.appending(path: "session.jsonl").path
+        try write(userLine("Where is the needle?") + assistantLine("In the haystack."), to: path)
+        let tab = tab(path: path)
+        let tabs = [tab.tabID: tab]
+
+        let first = await ConversationSearchIndexer.refresh([tab], in: index)
+        #expect(first.indexed == 1)
+        #expect(first.messages == 2)
+        #expect(await index.search("needle", tabs: tabs).live.first?.hits.count == 1)
+
+        let second = await ConversationSearchIndexer.refresh([tab], in: index)
+        #expect(second.indexed == 0)
+
+        try write(userLine("Where is the needle?") + assistantLine("Found the needle."), to: path)
+        let third = await ConversationSearchIndexer.refresh([tab], in: index)
+        #expect(third.indexed == 1)
+        let results = await index.search("needle", tabs: tabs)
+        #expect(results.live.first?.hits.count == 2)
+        #expect(await index.search("haystack", tabs: tabs).isEmpty)
+    }
+
+    @Test func dropsTabsThatAreGoneAndTabsWhoseTranscriptIsGone() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        let kept = directory.appending(path: "kept.jsonl").path
+        let lost = directory.appending(path: "lost.jsonl").path
+        let closed = directory.appending(path: "closed.jsonl").path
+        for path in [kept, lost, closed] { try write(userLine("needle"), to: path) }
+        let keptTab = tab(path: kept)
+        let lostTab = tab(path: lost)
+        let closedTab = tab(path: closed)
+        _ = await ConversationSearchIndexer.refresh([keptTab, lostTab, closedTab], in: index)
+        #expect(await index.indexedTabIDs() == [keptTab.tabID, lostTab.tabID, closedTab.tabID])
+
+        try FileManager.default.removeItem(atPath: lost)
+        await index.prune(keeping: [keptTab.tabID, lostTab.tabID])
+        let stats = await ConversationSearchIndexer.refresh([keptTab, lostTab], in: index)
+        #expect(stats.removed == 1)
+        #expect(await index.indexedTabIDs() == [keptTab.tabID])
+    }
+
+    @Test func followsATranscriptToWhereTheIndexLastFoundIt() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let moved = directory.appending(path: "moved.jsonl").path
+        try write(userLine("needle"), to: moved)
+        let tab = tab(path: directory.appending(path: "original.jsonl").path)
+        let path = ConversationSearchIndexer.transcriptPath(for: tab, indexedPath: moved)
+        #expect(path == moved)
+    }
+}
+
+/// A search result selects a task whose chat mounts afterwards, so the find
+/// bar has to land once the list shows the transcript.
+@MainActor
+struct ChatFindLandingTests {
+    init() { MarkdownCache.reset() }
+
+    private let transcript = [
+        ChatMessage(id: "u1", role: .user, blocks: [.markdown("Find the needle")], timestamp: nil),
+        ChatMessage(id: "a1", role: .assistant, blocks: [.markdown("A needle here.")], timestamp: nil),
+        ChatMessage(id: "u2", role: .user, blocks: [.markdown("And one more needle")], timestamp: nil),
+    ]
+
+    private func inputs(_ messages: [ChatMessage]) -> ChatFindCorpusInputs {
+        ChatFindCorpusInputs(
+            messages: messages,
+            status: .awaitingReply,
+            hiddenToolUseIDs: [],
+            expandedAgentMessages: [],
+            dimensions: Dimensions(bodySize: 13),
+            referenceRevision: 0,
+            linkBase: nil,
+            teamKeys: [],
+            referenceTitle: { _ in nil },
+            linearIssueURL: { _ in nil }
+        )
+    }
+
+    @Test func aLandingBeforeTheListMountsAppliesOnMount() async {
+        let model = ChatFindModel()
+        model.open(query: "needle", focusingMessageID: "u2")
+        await model.settle()
+        #expect(model.current == nil)
+        #expect(model.holdsPendingLanding)
+
+        let commands = ChatListCommands()
+        model.attach(commands)
+        model.transcriptChanged(inputs([]), from: commands)
+        await model.settleLanding()
+        #expect(model.holdsPendingLanding)
+
+        model.transcriptChanged(inputs(transcript), from: commands)
+        await model.settleLanding()
+        #expect(model.current?.pieceID.hasPrefix("u2") == true)
+        #expect(!model.holdsPendingLanding)
+    }
+
+    @Test func aLandingWhoseMessageIsMissingIsDroppedOnceTheTranscriptLoads() async {
+        let model = ChatFindModel()
+        let commands = ChatListCommands()
+        model.open(query: "needle", focusingMessageID: "gone")
+        model.attach(commands)
+        model.transcriptChanged(inputs(transcript), from: commands)
+        await model.settleLanding()
+        #expect(model.matchCount == 3)
+        #expect(!model.holdsPendingLanding)
+    }
+
+    @Test func typingAQueryCancelsAPendingLanding() {
+        let model = ChatFindModel()
+        model.open(query: "needle", focusingMessageID: "u2")
+        model.setQuery("other")
+        #expect(!model.holdsPendingLanding)
+    }
+}
