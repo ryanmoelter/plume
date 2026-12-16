@@ -18,8 +18,8 @@ Take one item from intake to landed. You are the **coordinator**: delegate explo
 
 ## 1. Worktree
 
-- Create the worktree through the `worktrees` skill: `wt cob <slug>-plume-<n> --no-tab`, then `EnterWorktree` with the path from `wt list`. `wt` branches off `main` and adds the `ryanm/` prefix.
-- If the user names another base, such as the release branch, create the branch from it with `git branch` first, then `wt co <branch> --no-tab`.
+- Create the worktree through the `plume-worktrees` skill: `plume wt cob <slug>-plume-<n> --no-tab`, then `EnterWorktree` with the path from `plume wt list --paths`. `plume wt` branches off `main` and adds the `ryanm/` prefix.
+- If the user names another base, such as the release branch, create the branch from it with `git branch` first, then `plume wt co <branch> --no-tab`.
 - Every read, edit, build and command stays inside the worktree. The merge into `main` in step 6 is the only exception.
 
 ## 2. Implement
@@ -32,7 +32,7 @@ Every sub-agent prompt carries:
 - Never run `git stash`; the stash stack is shared by every worktree.
 - Run builds and tests in the foreground, never through a background watcher.
 - Report any commit made with `--no-gpg-sign`.
-- `distress-call` exists; use it rather than guess on a decision only the user can make.
+- The `distress-call` command exists; use it rather than guess on a decision only the user can make.
 - No screenshots unless the prompt asks for one. The step 4 verifier's media capture always asks.
 - For a visible change: the path `docs/ux-guidelines.md` and the points chosen at intake.
 
@@ -54,10 +54,10 @@ Before the first debug build, review until clean:
 
 A Sonnet verifier builds and launches the worktree's own bundle:
 
-- Find it with `-showBuildSettings | awk '$1 == "BUILT_PRODUCTS_DIR"'`, and launch with `env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE open <app>`. Without the `env -u`, every agent tab's `claude` reads itself as nested and the chat shows nothing.
+- Find it with `-showBuildSettings | awk '$1 == "BUILT_PRODUCTS_DIR"'`, and launch with `env -u CLAUDE_CODE_CHILD_SESSION -u CLAUDECODE open -g <app>`. Without the `env -u`, every agent tab's `claude` reads itself as nested and the chat shows nothing. Never add `-j`: screenshots and recordings can't capture a hidden window.
 - Quit or relaunch only PIDs matching this bundle path (`pgrep -f "^<app>/Contents/MacOS/Plume"`). Other agents run their own builds.
 - Drive the change itself with the `drive-plume` skill, not just the launch: perform the issue's user-visible behavior and read back the result. If the verifier can't reach a step, it reports the missing hook; an implementer adds it, and the verifier runs again before the user is asked to test.
-- Capture each new or changed behavior with the control server's `screenshot`, cropped to the relevant control where that reads better. Save the files to `~/Library/Caches/Plume-agent-media/PLUME-<n>/`, which outlives the worktree, with names that say what each one shows. If the change is dynamic — an animation, a transition, hover, loading or progress — also record a video with the recording recipe in `drive-plume`. A screenshot can't show how a change moves. The coordinator's prompt to the verifier names each behavior to record; if in doubt, record it. Keep each clip to the change itself: crop it with `target=` and pass a short `maxSeconds`. Report each clip's `frames` and `duration` from `recordStop` with the media. When a recapture replaces a file, delete the old one, so the folder holds only current media. Never capture the full screen; the control server captures only this build's window. The window must not be hidden, so launch with `open -g` and not `-j`.
+- Capture each new or changed behavior with the control server's `screenshot`, cropped to the relevant control where that reads better. Save the files to `~/Library/Caches/Plume-agent-media/PLUME-<n>/`, which outlives the worktree, with names that say what each one shows. If the change is dynamic — an animation, a transition, hover, loading or progress — also record a video with the recording recipe in `drive-plume`. A screenshot can't show how a change moves. The coordinator's prompt to the verifier names each behavior to record; if in doubt, record it. Keep each clip to the change itself: crop it with `target=` and pass a short `maxSeconds`. Report each clip's `frames` and `duration` from `recordStop` with the media. When a recapture replaces a file, delete the old one, so the folder holds only current media. Never capture the full screen; the control server captures only this build's window.
 
 ### UX review
 
@@ -97,7 +97,7 @@ Only after the user approves. Check signatures first — `git log --format='%G? 
 
 ## 7. Clean up
 
-- `ExitWorktree` with `action: keep`, then `wt delete <name>`.
+- `ExitWorktree` with `action: keep`, then `plume wt delete <name>`.
 - Delete the branch once its content has landed: `git diff <branch>..<target> --stat` must be empty. A re-signed cherry-pick reads as unmerged to `git branch --merged`.
 - Remove the worktree's debug data, `~/Library/Application Support/Plume.debug-<worktreeName>/`.
 - Remove the worktree's DerivedData. Quit its debug app first (only the PID from `pgrep -f "^<app>/Contents/MacOS/Plume"`). The folder is the `~/Library/Developer/Xcode/DerivedData/Plume-*` whose `info.plist` has `WorkspacePath` equal to `<worktree>/Plume.xcodeproj`; read it with `/usr/libexec/PlistBuddy -c 'Print :WorkspacePath' <dir>/info.plist`. Delete only an exact match, never the primary checkout's.
