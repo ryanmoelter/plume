@@ -2,9 +2,8 @@ import Foundation
 
 /// Ranks file and folder paths against a mention query: an exact name, then
 /// a name prefix, then a prefix for each `/`-separated part in order, then a
-/// word start inside the name. A query that looks like a path also matches as
-/// a subsequence of the whole path; any other would match too much of a
-/// large tree, and the menu's top row is what Return accepts.
+/// word start inside the name, then any subsequence of the whole path, so
+/// `frst` finds `first.md` below every closer match.
 nonisolated enum FileMentionMatcher {
     static let defaultLimit = 20
     static let folderPenalty = 0.5
@@ -24,20 +23,18 @@ nonisolated enum FileMentionMatcher {
     static func matches(
         _ query: String,
         in entries: [MentionCandidate.FileEntry],
-        limit: Int = defaultLimit,
-        matchesAnySubsequence: Bool = false
+        limit: Int = defaultLimit
     ) -> [RankedMention] {
-        matches(query, in: entries.map(Prepared.init), limit: limit, matchesAnySubsequence: matchesAnySubsequence)
+        matches(query, in: entries.map(Prepared.init), limit: limit)
     }
 
     static func matches(
         _ query: String,
         in entries: [Prepared],
-        limit: Int = defaultLimit,
-        matchesAnySubsequence: Bool = false
+        limit: Int = defaultLimit
     ) -> [RankedMention] {
         guard limit > 0 else { return [] }
-        let pattern = Pattern(query, matchesAnySubsequence: matchesAnySubsequence)
+        let pattern = Pattern(query)
         // A bare `@` matches every entry, so keep only the best `limit` rather
         // than sorting a listing that can hold 200,000 paths.
         var best: [Scored] = []
@@ -79,13 +76,14 @@ nonisolated enum FileMentionMatcher {
         let name: String
         /// The parts before it, which must start the path's folders in order.
         let folders: [String]
-        let isPathLike: Bool
+        /// `whole` without its slashes, for a cheap test before scoring.
+        let unslashed: [Character]
 
-        init(_ query: String, matchesAnySubsequence: Bool) {
+        init(_ query: String) {
             var text = query.trimmingCharacters(in: .whitespaces).lowercased()
-            isPathLike = matchesAnySubsequence || text.contains("/") || text.contains(".") || text.hasPrefix("~")
             if text.hasPrefix("./") { text.removeFirst(2) }
             whole = Array(text)
+            unslashed = whole.filter { $0 != "/" }
             let parts = text.split(separator: "/").map(String.init)
             if text.hasSuffix("/") || parts.isEmpty {
                 name = ""
@@ -112,7 +110,7 @@ nonisolated enum FileMentionMatcher {
             if name.isEmpty { return nil }
             if Self.startsInOrder(folders + [name], components[...]) { return (.words, -depth) }
             if folders.isEmpty, Self.startsAWord(name, in: prepared.entry.name) { return (.words, -depth - 1) }
-            guard isPathLike else { return nil }
+            guard Self.holdsInOrder(unslashed, prepared.components) else { return nil }
             if let score = Self.subsequenceScore(whole, in: Array(prepared.entry.path)) { return (.loose, score) }
             return nil
         }
@@ -138,6 +136,21 @@ nonisolated enum FileMentionMatcher {
                 remaining = remaining[(index + 1)...]
             }
             return true
+        }
+
+        /// Whether `characters` appear in order across `components`. Reads
+        /// the prepared lowercased parts, so most entries are rejected
+        /// without lowercasing the path again.
+        private static func holdsInOrder(_ characters: [Character], _ components: [String]) -> Bool {
+            guard !characters.isEmpty else { return true }
+            var next = 0
+            for component in components {
+                for character in component where character == characters[next] {
+                    next += 1
+                    if next == characters.count { return true }
+                }
+            }
+            return false
         }
 
         /// fzf-style: the tightest window that holds the query as a

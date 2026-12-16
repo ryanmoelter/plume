@@ -31,12 +31,13 @@ final class MarkdownOpenPrompt {
     }
 }
 
-/// The search behind the palette: lists the project's markdown files once,
+/// The search behind the palette: lists each scope's markdown files once,
 /// then ranks them off the main actor as the query changes.
 @MainActor
 @Observable
 final class MarkdownOpenPaletteModel {
-    private(set) var root: String?
+    /// The folder the rows are relative to.
+    private(set) var listedRoot: String?
     private(set) var hasLoaded = false
     private(set) var rows: [MarkdownOpenRow] = []
     private(set) var selectedIndex = 0
@@ -47,11 +48,21 @@ final class MarkdownOpenPaletteModel {
         didSet { if query != oldValue { search() } }
     }
 
+    /// The tree the current query searches, ahead of its results.
+    var scope: MarkdownOpenScope? {
+        directory.map { MarkdownOpenScope(query: query, directory: $0, homeDirectory: homeDirectory) }
+    }
+
+    private struct Listing {
+        let files: [FileMentionMatcher.Prepared]
+        let recent: [String]
+        let existing: Set<String>
+    }
+
     @ObservationIgnored private let directory: String?
-    @ObservationIgnored private var files: [FileMentionMatcher.Prepared] = []
-    @ObservationIgnored private var recent: [String] = []
-    @ObservationIgnored private var existing: Set<String> = []
-    @ObservationIgnored private var load: Task<Void, Never>?
+    @ObservationIgnored private let homeDirectory: String
+    @ObservationIgnored private var listings: [String: Listing] = [:]
+    @ObservationIgnored private var loads: [String: Task<Listing, Never>] = [:]
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var finishedGeneration = 0
@@ -62,6 +73,7 @@ final class MarkdownOpenPaletteModel {
 
     init(
         directory: String?,
+        homeDirectory: String = NSHomeDirectory(),
         debounce: Duration = .milliseconds(40),
         searchingDelay: Duration = .milliseconds(250),
         listEntries: @escaping @Sendable (String) async -> [MentionCandidate.FileEntry] = {
@@ -74,6 +86,7 @@ final class MarkdownOpenPaletteModel {
             return await FileMentionIndex.shared.entries(in: directory)
         }
         self.directory = directory
+        self.homeDirectory = homeDirectory
         self.debounce = debounce
         self.searchingDelay = searchingDelay
         self.listEntries = listEntries
@@ -84,42 +97,45 @@ final class MarkdownOpenPaletteModel {
     }
 
     func start() {
-        guard load == nil else { return }
-        let directory = directory
-        let listEntries = listEntries
-        let refreshedEntries = refreshedEntries
-        load = Task {
-            guard let directory else {
-                hasLoaded = true
-                return
-            }
-            let root = await Task.detached(priority: .userInitiated) { MarkdownOpenSearch.projectRoot(for: directory) }.value
-            self.root = root
-            await apply(listEntries(root), root: root)
-            hasLoaded = true
-            // The index answers with a stale listing while it refreshes, so a
-            // file made since the last listing shows up once it lands.
-            Task {
-                let refreshed = await refreshedEntries(root)
-                guard Set(MarkdownOpenSearch.markdownFiles(in: refreshed).map(\.path)) != existing else { return }
-                await apply(refreshed, root: root)
-                search()
-            }
-        }
+        guard !hasLoaded, searchTask == nil else { return }
         search()
     }
 
-    private func apply(_ entries: [MentionCandidate.FileEntry], root: String) async {
-        let (prepared, recent) = await Task.detached(priority: .userInitiated) {
+    private func listing(for root: String) async -> Listing {
+        if let listing = listings[root] { return listing }
+        if let load = loads[root] { return await load.value }
+        let listEntries = listEntries
+        let load = Task { await Self.prepare(listEntries(root), root: root) }
+        loads[root] = load
+        let listing = await load.value
+        listings[root] = listing
+        loads[root] = nil
+        refresh(root)
+        return listing
+    }
+
+    /// The index answers with a stale listing while it refreshes, so a file
+    /// made since the last listing shows up once it lands.
+    private func refresh(_ root: String) {
+        let refreshedEntries = refreshedEntries
+        Task {
+            let refreshed = await Self.prepare(refreshedEntries(root), root: root)
+            guard refreshed.existing != listings[root]?.existing else { return }
+            listings[root] = refreshed
+            if scope?.root == root { search() }
+        }
+    }
+
+    private nonisolated static func prepare(_ entries: [MentionCandidate.FileEntry], root: String) async -> Listing {
+        await Task.detached(priority: .userInitiated) {
             let markdown = MarkdownOpenSearch.markdownFiles(in: entries)
-            return (
-                markdown.map(FileMentionMatcher.Prepared.init),
-                MarkdownOpenSearch.byRecency(markdown, root: root).prefix(MarkdownOpenSearch.resultLimit).map(\.path)
+            let prepared = markdown.map(FileMentionMatcher.Prepared.init)
+            return Listing(
+                files: prepared,
+                recent: MarkdownOpenSearch.byRecency(markdown, root: root).prefix(MarkdownOpenSearch.resultLimit).map(\.path),
+                existing: Set(prepared.map(\.entry.path))
             )
         }.value
-        files = prepared
-        self.recent = recent
-        existing = Set(prepared.map(\.entry.path))
     }
 
     /// Waits for the search the current query started.
@@ -142,22 +158,35 @@ final class MarkdownOpenPaletteModel {
         searchTask?.cancel()
         errorMessage = nil
         let query = query
+        let scope = scope
         let debounce = query.isEmpty ? nil : debounce
         searchTask = Task {
             if let debounce { try? await Task.sleep(for: debounce) }
-            await load?.value
+            guard !Task.isCancelled, generation == self.generation else { return }
+            guard let scope else {
+                rows = []
+                listedRoot = nil
+                hasLoaded = true
+                finishedGeneration = generation
+                isSearching = false
+                return
+            }
+            let listing = await listing(for: scope.root)
             guard !Task.isCancelled, generation == self.generation else { return }
             let results: [String]
-            if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                results = recent
+            if scope.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                results = listing.recent
             } else {
-                let files = files
+                let files = listing.files
                 results = await Task.detached(priority: .userInitiated) {
-                    MarkdownOpenSearch.matches(query, in: files)
+                    MarkdownOpenSearch.matches(scope.text, in: files)
                 }.value
             }
             guard generation == self.generation else { return }
-            rows = root == nil ? [] : MarkdownOpenSearch.rows(results: results, query: query, existing: existing)
+            rows = MarkdownOpenSearch.rows(
+                results: results, query: scope.text, existing: listing.existing, scopePrefix: scope.prefix)
+            listedRoot = scope.root
+            hasLoaded = true
             selectedIndex = 0
             finishedGeneration = generation
             isSearching = false
@@ -172,13 +201,15 @@ final class MarkdownOpenPaletteModel {
     /// The absolute path of the file `row` names, creating it first for a
     /// create row.
     func path(for row: MarkdownOpenRow) async throws -> String? {
-        guard let root else { return nil }
         switch row {
         case .file(let relative):
-            return URL(fileURLWithPath: root, isDirectory: true).appending(path: relative).path
-        case .create(let relative):
+            guard let listedRoot else { return nil }
+            return URL(fileURLWithPath: listedRoot, isDirectory: true).appending(path: relative).path
+        case .create(let typed):
+            guard let directory else { return nil }
+            let scope = MarkdownOpenScope(query: typed, directory: directory, homeDirectory: homeDirectory)
             return try await Task.detached(priority: .userInitiated) {
-                try MarkdownNewFilePath.create(relative, in: root)
+                try MarkdownNewFilePath.create(scope.text, in: scope.root)
             }.value
         case .cannotCreate(let problem):
             throw problem
@@ -260,7 +291,7 @@ struct MarkdownOpenPalette: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
         .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
         .background(MarkdownOpenPaletteMonitor.Anchor(monitor: monitor))
-        .plumeID(AccessibilityID.markdownOpenPalette, label: model.root, value: model.isSearching ? "searching" : "ready")
+        .plumeID(AccessibilityID.markdownOpenPalette, label: model.scope?.root, value: model.isSearching ? "searching" : "ready")
         .onAppear {
             monitor.onKey = handleKey
             monitor.onClickOutside = { MarkdownOpenPrompt.shared.dismiss(request.id) }
@@ -276,12 +307,11 @@ struct MarkdownOpenPalette: View {
     }
 
     private var showsList: Bool {
-        !model.rows.isEmpty || model.isSearching || (model.hasLoaded && model.query.isEmpty)
+        !model.rows.isEmpty || model.isSearching || (model.hasLoaded && (model.scope?.text ?? model.query).isEmpty)
     }
 
-    private var placeholder: String {
-        guard let root = model.root else { return "Search markdown files" }
-        return "Search markdown files in \((root as NSString).lastPathComponent)"
+    private var scopeLine: String? {
+        model.scope.map { "In \(($0.root as NSString).abbreviatingWithTildeInPath)" }
     }
 
     private var field: some View {
@@ -289,11 +319,21 @@ struct MarkdownOpenPalette: View {
             Image(systemName: "magnifyingglass")
                 .font(.title2)
                 .foregroundStyle(.secondary)
-            TextField(placeholder, text: $model.query)
-                .textFieldStyle(.plain)
-                .font(.title2)
-                .focused($fieldFocused)
-                .plumeID(AccessibilityID.markdownOpenField, value: model.query, setValue: { model.query = $0 })
+            VStack(alignment: .leading, spacing: 2) {
+                TextField("Search markdown files", text: $model.query)
+                    .textFieldStyle(.plain)
+                    .font(.title2)
+                    .focused($fieldFocused)
+                    .plumeID(AccessibilityID.markdownOpenField, value: model.query, setValue: { model.query = $0 })
+                if let scopeLine {
+                    Text(scopeLine)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .help("Start with ../ to search the parent folder")
+                }
+            }
             Button(action: chooseInFinder) {
                 Image(systemName: "folder")
                     .font(.title3)
@@ -327,7 +367,7 @@ struct MarkdownOpenPalette: View {
                         }
                         MarkdownOpenRowView(
                             row: row,
-                            query: model.query,
+                            query: model.scope?.text ?? model.query,
                             isSelected: index == model.selectedIndex,
                             activate: { activate(row) },
                             hover: { model.select(row) }
@@ -348,7 +388,11 @@ struct MarkdownOpenPalette: View {
     }
 
     private var emptyMessage: String {
-        model.root == nil ? "This tab has no folder. Choose a file in Finder." : "No markdown files in this project yet."
+        guard let scope = model.scope else { return "This tab has no folder. Choose a file in Finder." }
+        if FileMentionIndex.standardizedPath(scope.root) == FileMentionIndex.standardizedPath(NSHomeDirectory()) {
+            return "The home folder itself isn't searched. Type a name to create a file here."
+        }
+        return "No markdown files here yet."
     }
 
     private func handleKey(_ key: MarkdownOpenPaletteMonitor.Key) -> Bool {
@@ -383,7 +427,7 @@ struct MarkdownOpenPalette: View {
 
     private func chooseInFinder() {
         let pane = request.pane
-        let directory = model.root ?? request.directory
+        let directory = model.scope?.root ?? request.directory
         dismiss(restoringFocus: false)
         // After the dismissal commits, so the palette leaves while the
         // panel opens rather than waiting behind it.

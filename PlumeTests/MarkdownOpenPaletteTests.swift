@@ -164,6 +164,65 @@ struct MarkdownOpenPaletteTests {
         #expect(task.selectedTabID == tab.id)
     }
 
+    // MARK: Scope
+
+    @Test func aLeadingRunOfParentSegmentsClimbsOneLevelEach() {
+        let home = "/Users/me"
+        let start = "/Users/me/dev/project/docs"
+        let none = MarkdownOpenScope(query: "notes", directory: start, homeDirectory: home)
+        #expect((none.root, none.text, none.prefix) == (start, "notes", ""))
+
+        let one = MarkdownOpenScope(query: "../", directory: start, homeDirectory: home)
+        #expect((one.root, one.text, one.prefix) == ("/Users/me/dev/project", "", "../"))
+
+        let two = MarkdownOpenScope(query: "../../notes", directory: start, homeDirectory: home)
+        #expect((two.root, two.text, two.prefix) == ("/Users/me/dev", "notes", "../../"))
+    }
+
+    @Test func aParentSegmentPastTheStartChangesNothing() {
+        let scope = MarkdownOpenScope(query: "docs/../x", directory: "/Users/me/dev", homeDirectory: "/Users/me")
+        #expect((scope.root, scope.text, scope.prefix) == ("/Users/me/dev", "docs/../x", ""))
+        #expect(MarkdownNewFilePath.resolve(scope.text) == .failure(.leavesProject))
+        #expect(MarkdownOpenScope(query: "..", directory: "/Users/me/dev", homeDirectory: "/Users/me").root == "/Users/me/dev")
+    }
+
+    @Test func climbingStopsAtHomeInsideItAndAtTheRootOutsideIt() {
+        let inside = MarkdownOpenScope(query: "../../../../x", directory: "/Users/me/dev", homeDirectory: "/Users/me")
+        #expect((inside.root, inside.text, inside.prefix) == ("/Users/me", "x", "../"))
+
+        let outside = MarkdownOpenScope(query: "../../../x", directory: "/tmp/a", homeDirectory: "/Users/me")
+        #expect((outside.root, outside.text, outside.prefix) == ("/", "x", "../../"))
+    }
+
+    @Test func theModelSearchesAndCreatesInTheParentFolder() async throws {
+        let parent = try temporaryRoot()
+        let directory = (parent as NSString).appendingPathComponent("tab")
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        let listings: [String: [MentionCandidate.FileEntry]] = [
+            FileMentionIndex.standardizedPath(directory): [.init(path: "inner.md", isDirectory: false)],
+            FileMentionIndex.standardizedPath(parent): [.init(path: "tab/inner.md", isDirectory: false), .init(path: "outer.md", isDirectory: false)],
+        ]
+        let list: @Sendable (String) async -> [MentionCandidate.FileEntry] = { listings[$0] ?? [] }
+        let model = MarkdownOpenPaletteModel(
+            directory: directory, homeDirectory: "/nonexistent-home", debounce: .zero, listEntries: list, refreshedEntries: list)
+        model.start()
+        await model.settle()
+        #expect(model.rows == [.file("inner.md")])
+
+        model.query = "../outer"
+        #expect(model.scope?.root == FileMentionIndex.standardizedPath(parent))
+        await model.settle()
+        #expect(model.rows == [.file("outer.md")])
+        #expect(model.listedRoot == FileMentionIndex.standardizedPath(parent))
+
+        model.query = "../todo"
+        await model.settle()
+        #expect(model.rows == [.create("../todo.md")])
+        let path = try #require(try await model.path(for: .create("../todo.md")))
+        #expect(path == URL(fileURLWithPath: parent).appending(path: "todo.md").standardizedFileURL.path)
+        #expect(MarkdownFileKind.isRegularFile(path: path))
+    }
+
     @Test func creatingOverAnExistingFileKeepsItsText() throws {
         let root = try temporaryRoot()
         let path = (root as NSString).appendingPathComponent("kept.md")

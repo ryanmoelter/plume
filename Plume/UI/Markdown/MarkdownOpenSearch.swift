@@ -1,18 +1,45 @@
 import Foundation
 
-/// What the open palette finds and creates, relative to a project root.
+/// The folder the open palette searches: the tab's folder, one level up for
+/// each `../` that starts the query. It never climbs above the home folder
+/// when it starts inside it, since nothing above home is anyone's notes, and
+/// otherwise stops at `/`.
+nonisolated struct MarkdownOpenScope: Equatable, Sendable {
+    let root: String
+    /// The query after its leading `../` run: what to search for.
+    let text: String
+    /// One `../` per level actually climbed, so a create row reads relative
+    /// to the tab's folder.
+    let prefix: String
+
+    init(query: String, directory: String, homeDirectory: String = NSHomeDirectory()) {
+        var rest = Substring(query.drop(while: \.isWhitespace))
+        var levels = 0
+        while rest.hasPrefix("../") {
+            levels += 1
+            rest = rest.dropFirst(3)
+        }
+        let start = FileMentionIndex.standardizedPath(directory)
+        let home = FileMentionIndex.standardizedPath(homeDirectory)
+        let top = start == home || start.hasPrefix(home + "/") ? home : "/"
+        var root = start
+        var climbed = 0
+        while climbed < levels, root != top {
+            root = (root as NSString).deletingLastPathComponent
+            climbed += 1
+        }
+        self.root = root
+        text = levels == 0 ? query : String(rest)
+        prefix = String(repeating: "../", count: climbed)
+    }
+}
+
+/// What the open palette finds and creates, relative to a scope's root.
 nonisolated enum MarkdownOpenSearch {
     static let resultLimit = 30
     /// Above this many files an empty query lists them by path instead of
     /// stating each one for its modification date.
     static let recencyStatLimit = 5_000
-
-    /// The repository holding `directory`, so a tab that has `cd`'d into a
-    /// subfolder still searches its whole project. Runs git, so call it off
-    /// the main actor.
-    static func projectRoot(for directory: String) -> String {
-        GitRunner.repositoryRoot(containing: directory) ?? directory
-    }
 
     static func markdownFiles(in entries: [MentionCandidate.FileEntry]) -> [MentionCandidate.FileEntry] {
         entries.filter { !$0.isDirectory && MarkdownFileKind.isMarkdown(path: $0.path) }
@@ -35,7 +62,7 @@ nonisolated enum MarkdownOpenSearch {
         in files: [FileMentionMatcher.Prepared],
         limit: Int = resultLimit
     ) -> [String] {
-        FileMentionMatcher.matches(query, in: files, limit: limit, matchesAnySubsequence: true).compactMap {
+        FileMentionMatcher.matches(query, in: files, limit: limit).compactMap {
             if case .file(let entry) = $0.candidate { entry.path } else { nil }
         }
     }
@@ -56,15 +83,15 @@ nonisolated enum MarkdownOpenSearch {
     }
 
     /// Results first, then the row that creates the query's file, unless
-    /// that file already exists.
-    static func rows(results: [String], query: String, existing: Set<String>) -> [MarkdownOpenRow] {
+    /// that file already exists. `scopePrefix` leads the create row's path.
+    static func rows(results: [String], query: String, existing: Set<String>, scopePrefix: String = "") -> [MarkdownOpenRow] {
         var rows = results.map(MarkdownOpenRow.file)
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return rows }
         switch MarkdownNewFilePath.resolve(trimmed) {
         case .success(let path):
             let lowered = Set(existing.map { $0.lowercased() })
-            if !lowered.contains(path.lowercased()) { rows.append(.create(path)) }
+            if !lowered.contains(path.lowercased()) { rows.append(.create(scopePrefix + path)) }
         case .failure(let problem):
             rows.append(.cannotCreate(problem))
         }
@@ -101,7 +128,7 @@ nonisolated enum MarkdownNewFilePath {
         var message: String {
             switch self {
             case .absolute: "Use a path inside the project, not an absolute one."
-            case .leavesProject: "A new file can't be outside the project."
+            case .leavesProject: "Put “../” only at the start, to search a parent folder."
             case .noName: "Type a file name after the last “/”."
             case .invalidCharacter: "File names can't contain “:”."
             }

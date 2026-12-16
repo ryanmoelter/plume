@@ -71,19 +71,27 @@ struct FileMentionMatcherTests {
         #expect(results.first == "ChatView.swift")
     }
 
-    @Test func aWordLikeQueryNeverMatchesASubsequence() {
-        let scattered = ["src/a/l/i/c/e.txt", "malice.txt", "Sources/ALargeImageCache.swift"]
-        #expect(paths("alice", in: scattered).isEmpty)
-        #expect(paths("tskstr", in: tree).isEmpty)
-        #expect(!paths("./alice", in: scattered).isEmpty)
-        #expect(!paths("ali.t", in: scattered).isEmpty)
+    @Test func aWordLikeQueryMatchesASubsequenceLoosely() {
+        let results = FileMentionMatcher.matches("frst", in: entries(["notes/first.md", "README.md"]))
+        #expect(results.map(\.candidate.id) == ["file:notes/first.md"])
+        #expect(results.first?.quality == .loose)
+        #expect(paths("tskstr", in: tree) == ["Plume/Models/TaskStore.swift"])
+    }
+
+    @Test func closerMatchesRankAboveASubsequence() {
+        let files = ["docs/thread-notes.md", "notes/already.md", "Reader/x.md", "README.md", "read"]
+        let results = FileMentionMatcher.matches("read", in: entries(files))
+        #expect(results.map(\.candidate.id) == [
+            "file:read", "file:README.md", "file:Reader/x.md", "file:notes/already.md", "file:docs/thread-notes.md",
+        ])
+        #expect(results.map(\.quality) == [.exact, .prefix, .words, .loose, .loose])
     }
 
     @Test func aWordStartInsideTheNameMatches() {
         let results = FileMentionMatcher.matches("composer", in: entries(tree))
         #expect(results.first?.candidate.id == "file:Plume/UI/Chat/ChatComposer.swift")
         #expect(results.first?.quality == .words)
-        #expect(paths("list", in: tree) == ["docs/chat-list.md"])
+        #expect(paths("list", in: tree).first == "docs/chat-list.md")
     }
 
     @Test func aFolderScoresSlightlyBelowAFileOfTheSameName() {
