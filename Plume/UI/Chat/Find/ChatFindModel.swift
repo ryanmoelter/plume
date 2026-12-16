@@ -460,6 +460,17 @@ final class ChatFindModel {
     }
 }
 
+extension ChatFindModel {
+    /// Follows `ChatTurnExpansion.handOver` when a transcript copy replaces
+    /// the sent row a turn was keyed by.
+    func moveTurns(_ moved: [String: String]) {
+        for (old, new) in moved {
+            if openedTurns.remove(old) != nil { openedTurns.insert(new) }
+            if foldedTurns.remove(old) != nil { foldedTurns.insert(new) }
+        }
+    }
+}
+
 #if DEBUG
 extension ChatFindModel {
     /// Searches for the current query now, as a new query does.
@@ -475,15 +486,6 @@ extension ChatFindModel {
         pendingRefresh.cancel()
         self.pendingRefresh = nil
         search(placing: nil)
-    }
-
-    /// Follows `ChatTurnExpansion.handOver` when a transcript copy replaces
-    /// the sent row a turn was keyed by.
-    func moveTurns(_ moved: [String: String]) {
-        for (old, new) in moved {
-            if openedTurns.remove(old) != nil { openedTurns.insert(new) }
-            if foldedTurns.remove(old) != nil { foldedTurns.insert(new) }
-        }
     }
 
     var holdsCorpus: Bool { corpus != nil }
