@@ -107,7 +107,8 @@ struct ChatTabView: View, ThemedView {
         guard surfaceStage.isReadyToReveal else { return nil }
         if !conversationMessages.isEmpty { return .showsRows }
         let source = tab.provider == .codex ? tab.agentSessionID : tab.sessionJSONLPath
-        return transcript == nil && source?.isEmpty == false ? .waitingForTranscript : .noRows
+        let isComing = source?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
+        return transcript == nil && isComing ? .waitingForTranscript : .noRows
     }
 
     private func advanceSurface(to stage: ChatSurfaceStage) {
