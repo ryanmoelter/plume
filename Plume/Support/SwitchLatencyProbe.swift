@@ -28,6 +28,12 @@ enum SwitchLatencyProbe {
         var turnStart: CFTimeInterval?
         var longestTurn: CFTimeInterval = 0
         var busy: CFTimeInterval = 0
+        var hitches = SwitchHitches()
+        var turnMs: [Double] = []
+        /// Waits for `ContentReadiness` as well as for rows.
+        var awaitsReady = false
+        var ready: CFTimeInterval?
+        var visible: CFTimeInterval?
     }
 
     private static var run: Run?
@@ -45,6 +51,7 @@ enum SwitchLatencyProbe {
         expectsRows: Bool = true,
         timeout: TimeInterval = 2,
         awaitingMessageID: String? = nil,
+        awaitsReady: Bool = false,
         completion: ((SwitchLatencyMeasurement) -> Void)? = nil
     ) {
         if run != nil { finish(at: CACurrentMediaTime(), timedOut: true) }
@@ -52,7 +59,7 @@ enum SwitchLatencyProbe {
         run = Run(
             label: label, start: start, tabID: tabID,
             expectsRows: expectsRows, timeout: timeout, completion: completion,
-            awaitedMessageID: awaitingMessageID, turnStart: start
+            awaitedMessageID: awaitingMessageID, turnStart: start, awaitsReady: awaitsReady
         )
         installObserver()
         // A main thread with nothing to do never ends a turn, so wake it.
@@ -98,6 +105,12 @@ enum SwitchLatencyProbe {
         run?.rowsPlaced = CACurrentMediaTime()
     }
 
+    /// The tab's content became ready; the measurement ends with this turn.
+    static func noteReady() {
+        guard run != nil, run?.ready == nil else { return }
+        run?.ready = CACurrentMediaTime()
+    }
+
     private static func installObserver() {
         guard observer == nil else { return }
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Int.max) { _, _ in
@@ -128,10 +141,15 @@ enum SwitchLatencyProbe {
             let turn = now - turnStart
             current.longestTurn = max(current.longestTurn, turn)
             current.busy += turn
+            current.hitches.count(turnMs: turn * 1000)
+            current.turnMs.append((turn * 100_000).rounded() / 100)
             current.turnStart = now
         }
+        if current.visible == nil, current.rowsPlaced != nil || !current.expectsRows {
+            current.visible = now
+        }
         run = current
-        if current.rowsPlaced != nil || !current.expectsRows {
+        if current.visible != nil, current.ready != nil || !current.awaitsReady {
             finish(at: now, timedOut: false)
         } else if now - current.start > current.timeout {
             finish(at: now, timedOut: true)
@@ -147,13 +165,17 @@ enum SwitchLatencyProbe {
             label: current.label,
             firstTurnMs: ms(current.firstTurnEnd ?? now),
             rowsPlacedMs: current.rowsPlaced.map(ms),
-            visibleMs: ms(now),
+            visibleMs: ms(current.visible ?? now),
+            readyMs: current.ready.map(ms),
             turns: current.turns,
             expectsRows: current.expectsRows,
             timedOut: timedOut,
             spans: current.spans.values.sorted { $0.name < $1.name },
             longestTurnMs: current.longestTurn * 1000,
-            busyMs: current.busy * 1000
+            busyMs: current.busy * 1000,
+            hitchesOver16: current.hitches.over16,
+            hitchesOver33: current.hitches.over33,
+            turnMs: current.turnMs
         )
         Log.app.info("switch-latency \(measurement.logLine, privacy: .public)")
         current.completion?(measurement)
@@ -181,6 +203,8 @@ nonisolated struct SwitchLatencyMeasurement: Codable, Equatable {
     /// The end of the turn whose commit showed those rows, or of the first
     /// turn when the tab has no rows to show.
     var visibleMs: Double
+    /// When `ContentReadiness` reported the tab ready, after its frame committed.
+    var readyMs: Double? = nil
     var turns: Int
     var expectsRows: Bool
     /// The tab placed no rows within the timeout, or another switch began first.
@@ -190,16 +214,36 @@ nonisolated struct SwitchLatencyMeasurement: Codable, Equatable {
     var longestTurnMs: Double?
     /// Every main-thread turn's time added up.
     var busyMs: Double?
+    /// Turns longer than one 60 Hz frame, and longer than two.
+    var hitchesOver16: Int?
+    var hitchesOver33: Int?
+    /// Every main-thread turn's length, in order.
+    var turnMs: [Double]? = nil
 
     var logLine: String {
         let round = { (value: Double) in Int(value.rounded()) }
         var parts = [label, "firstTurn=\(round(firstTurnMs))ms"]
         if let rowsPlacedMs { parts.append("rowsPlaced=\(round(rowsPlacedMs))ms") }
         parts.append(timedOut ? "timedOut" : "visible=\(round(visibleMs))ms")
+        if let readyMs { parts.append("ready=\(round(readyMs))ms") }
         parts.append("turns=\(turns)")
         if let longestTurnMs { parts.append("longestTurn=\(round(longestTurnMs))ms") }
+        if let hitchesOver16, let hitchesOver33 { parts.append("hitches=\(hitchesOver16)/\(hitchesOver33)") }
         parts += spans.map { "\($0.name)=\(round($0.ms))ms/\($0.count)" }
         return parts.joined(separator: " ")
+    }
+}
+
+/// Main-thread turns that missed a 60 Hz frame.
+nonisolated struct SwitchHitches: Equatable {
+    static let frameMs = 1000.0 / 60
+
+    var over16 = 0
+    var over33 = 0
+
+    mutating func count(turnMs: Double) {
+        if turnMs > Self.frameMs { over16 += 1 }
+        if turnMs > 2 * Self.frameMs { over33 += 1 }
     }
 }
 
@@ -247,10 +291,13 @@ nonisolated struct SwitchLatencyReport: Codable, Equatable {
     var samples: [SwitchLatencyMeasurement]
     var timedOut: Int
     var visibleMs: LatencySummary?
+    var readyMs: LatencySummary?
     var firstTurnMs: LatencySummary?
     var rowsPlacedMs: LatencySummary?
     var longestTurnMs: LatencySummary?
     var busyMs: LatencySummary?
+    var hitchesOver16: LatencySummary?
+    var hitchesOver33: LatencySummary?
     var spans: [SpanSummary]
 
     init(samples: [SwitchLatencyMeasurement]) {
@@ -258,10 +305,13 @@ nonisolated struct SwitchLatencyReport: Codable, Equatable {
         let complete = samples.filter { !$0.timedOut }
         timedOut = samples.count - complete.count
         visibleMs = LatencySummary(complete.map(\.visibleMs))
+        readyMs = LatencySummary(complete.compactMap(\.readyMs))
         firstTurnMs = LatencySummary(complete.map(\.firstTurnMs))
         rowsPlacedMs = LatencySummary(complete.compactMap(\.rowsPlacedMs))
         longestTurnMs = LatencySummary(complete.compactMap(\.longestTurnMs))
         busyMs = LatencySummary(complete.compactMap(\.busyMs))
+        hitchesOver16 = LatencySummary(complete.compactMap(\.hitchesOver16).map(Double.init))
+        hitchesOver33 = LatencySummary(complete.compactMap(\.hitchesOver33).map(Double.init))
         let names = Set(complete.flatMap { $0.spans.map(\.name) }).sorted()
         spans = names.compactMap { name in
             let recorded = complete.compactMap { $0.spans.first { $0.name == name } }

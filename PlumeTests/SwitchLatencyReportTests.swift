@@ -51,6 +51,13 @@ struct SwitchLatencyReportTests {
         #expect(report.spans.last?.ms.count == 1)
     }
 
+    @Test func hitchesCountTurnsPastOneAndTwoFrames() {
+        var hitches = SwitchHitches()
+        for turn in [5.0, 16.6, 16.7, 20, 33.3, 33.4, 90] { hitches.count(turnMs: turn) }
+        #expect(hitches.over16 == 5)
+        #expect(hitches.over33 == 2)
+    }
+
     @Test func taskQueryPrefersIDThenExactTitleThenSubstring() throws {
         let a = UUID(), b = UUID(), c = UUID()
         let tasks = [(id: a, title: "Long chat"), (id: b, title: "Long chat 2"), (id: c, title: "Tiny")]
