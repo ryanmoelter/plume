@@ -97,6 +97,10 @@ final class ChatFindModel {
     /// Turns find folded again. The list may show one open until it
     /// rebuilds, so a match there reopens it whatever the list shows.
     @ObservationIgnored private var foldedTurns: Set<String> = []
+    /// The message an `open` asked to land on before this tab's list had
+    /// shown its transcript, as when a search result selects a task. Placed
+    /// once the list is attached and the transcript has loaded.
+    @ObservationIgnored private var pendingLanding: String?
 
     static let searchDelay = Duration.milliseconds(100)
     /// A streamed reply rebuilds the list every 100 ms; the corpus follows
@@ -184,6 +188,7 @@ final class ChatFindModel {
         let isNewQuery = newQuery.map { $0 != query } ?? false
         if let newQuery { query = newQuery }
         if let focusingMessageID {
+            pendingLanding = focusingMessageID
             search(placing: { .inMessage(focusingMessageID, otherwise: $0) })
         } else if isNewQuery {
             search(placing: { .fromPiece($0) })
@@ -197,6 +202,7 @@ final class ChatFindModel {
     /// Keeps the query for the next open, as a browser does.
     func close() {
         guard isOpen else { return }
+        pendingLanding = nil
         closedCurrent = current
         // The reader is looking at the current match, so its turn stays
         // open, and becomes theirs.
@@ -221,6 +227,7 @@ final class ChatFindModel {
         guard newQuery != query else { return }
         query = newQuery
         closedCurrent = nil
+        pendingLanding = nil
         commands?.cancelTextReveal()
         pendingSearch?.cancel()
         pendingSearch = Task { [weak self] in
@@ -261,6 +268,7 @@ final class ChatFindModel {
     func attach(_ commands: ChatListCommands) {
         self.commands = commands
         commands.setFindHighlights(ChatFindHighlights(matches: matches, current: current))
+        if inputs != nil { landIfPending() }
     }
 
     /// The list went away. Its transcript is pushed again on the next mount,
@@ -280,8 +288,8 @@ final class ChatFindModel {
         let isUnchanged = isOpen && self.inputs?.hasSameContent(as: inputs) == true
         self.inputs = inputs
         inputsOwner = owner
-        if isUnchanged { return }
-        corpusIsStale = true
+        if !isUnchanged { corpusIsStale = true }
+        if landIfPending() || isUnchanged { return }
         guard isSearching, pendingRefresh == nil else { return }
         pendingRefresh = Task { [weak self] in
             try? await Task.sleep(for: Self.refreshDelay)
@@ -329,9 +337,26 @@ final class ChatFindModel {
         }
     }
 
+    /// Searches for the pending landing after the list's current update, so
+    /// the list holds the pieces the reveal scrolls to.
+    @discardableResult
+    private func landIfPending() -> Bool {
+        guard let landing = pendingLanding, isSearching, commands != nil else { return false }
+        pendingRefresh?.cancel()
+        pendingRefresh = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            pendingRefresh = nil
+            search(placing: { .inMessage(landing, otherwise: $0) })
+        }
+        return true
+    }
+
     private func publish(_ found: [ChatFindMatch], for query: String, in corpus: ChatFindCorpus) {
         let placement = pendingPlacement
         pendingPlacement = nil
+        if case .inMessage = placement, commands != nil, inputs?.messages.isEmpty == false {
+            pendingLanding = nil
+        }
         let index: Int?
         switch placement {
         case nil:
@@ -489,6 +514,14 @@ extension ChatFindModel {
     }
 
     var holdsCorpus: Bool { corpus != nil }
+    var holdsPendingLanding: Bool { pendingLanding != nil }
+
+    /// Returns once a landing a mount scheduled has run and its search
+    /// published.
+    func settleLanding() async {
+        if let pendingRefresh { await pendingRefresh.value }
+        await settle()
+    }
     var holdsInputs: Bool { inputs != nil }
     var holdsStaleCorpus: Bool { corpus != nil && corpusIsStale }
     var findOpenedTurns: Set<String> { openedTurns }
