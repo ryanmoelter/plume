@@ -195,7 +195,7 @@ struct ChatActivityPacer: Equatable {
 
     private static func bypassesQueue(_ activity: Activity) -> Bool {
         switch activity {
-        case .waitingForYou, .waitingOnSubagents: true
+        case .waitingForYou: true
         case .tool, .describedTool, .working: false
         }
     }
