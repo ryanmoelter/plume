@@ -372,6 +372,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             builtTurnPolicy?.moveOverrides(movedTurns)
             tabID.map(ChatActivityPacing.forTab)?.moveTurn(movedTurns)
             self.turnSummaries?.moveTurns(movedTurns)
+            tabID.map(ChatFindModel.forTab)?.moveTurns(movedTurns)
         }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared

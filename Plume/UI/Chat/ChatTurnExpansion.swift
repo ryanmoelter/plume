@@ -33,9 +33,9 @@ final class ChatTurnExpansion {
 
     /// Moves the turn an optimistic row opened to the key of the transcript
     /// copy replacing it, since a turn is keyed by the message that opened
-    /// it: its override, and when the row was sent. Call it before planning
-    /// the build the copy arrives in, so the turn never folds shut in
-    /// between.
+    /// it: its override, find's record of opening it, and when the row was
+    /// sent. Call it before planning the build the copy arrives in, so the
+    /// turn never folds shut in between.
     ///
     /// `departing` are the optimistic rows the last build showed, and
     /// `shown` its pieces, so a row already on screen with the same text is
@@ -55,6 +55,7 @@ final class ChatTurnExpansion {
         let sentTimes = Dictionary(departed.map { ($0.id, $0.timestamp) }) { first, _ in first }
         for (old, new) in ChatListMotion.pairs(departed: ordered, arrived: arrived) {
             if let value = overrides.removeValue(forKey: old) { overrides[new] = value }
+            if let replaced = openedByFind.removeValue(forKey: old) { openedByFind[new] = replaced }
             if let sent = sentTimes[old] ?? nil { sentAt[new] = sent }
             moved[old] = new
         }

@@ -387,7 +387,7 @@ struct ChatFindTurnFoldingTests {
     private func toggle(_ key: String, expanded: Bool) -> ChatPiece {
         ChatPiece(
             id: ChatTurnCollapse.toggleID(key), messageID: key, role: .assistant,
-            content: .turnToggle(isExpanded: expanded, duration: nil), wash: .none
+            content: .turnToggle(.init(turnKey: key, isExpanded: expanded)), wash: .none
         )
     }
 
@@ -646,6 +646,47 @@ struct ChatFindTurnFoldingTests {
         await model.settle()
         #expect(overrides == ["u1": true])
         #expect(model.findOpenedTurns == ["u1"])
+    }
+
+    /// Folding a live turn drops find's override rather than writing a
+    /// collapse, so the turn goes back to live-turn collapse's default.
+    @Test func foldingALiveTurnLeavesItToItsDefault() {
+        let expansion = ChatTurnExpansion()
+        let messages = [
+            message("u1", .user, "go"),
+            ChatMessage(id: "a1", role: .assistant, blocks: [.thinking("hm")], timestamp: nil, isLive: true),
+        ]
+        func isExpanded() -> Bool? {
+            ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(overrides: expansion.overrides))
+                .toggle(before: "a1")?.isExpanded
+        }
+        #expect(isExpanded() == false)
+
+        #expect(expansion.expandForFind(turn: "u1"))
+        #expect(isExpanded() == true)
+
+        #expect(expansion.foldForFind(turn: "u1"))
+        #expect(expansion.overrides.isEmpty)
+        #expect(isExpanded() == false)
+    }
+
+    @Test func aTurnFindOpenedMovesWithItsSentRow() {
+        let optimistic = OptimisticSentMessage(
+            blocks: [.text("next")], transcriptID: "s1", turnID: nil, earlierRowIDs: [], anchorID: nil, liveAnchorID: nil
+        )
+        let expansion = ChatTurnExpansion()
+        #expect(expansion.expandForFind(turn: optimistic.id))
+        let shown = [ChatPiece(
+            id: "\(optimistic.id)/0", messageID: optimistic.id, role: .user,
+            content: .markdown(.paragraph("next"), index: 0), wash: .none
+        )]
+        let copy = ChatMessage(id: "u1", role: .user, blocks: [.markdown("next")], timestamp: nil, sentID: "s1")
+
+        #expect(expansion.handOver(departing: [optimistic.message], shown: shown, to: [copy]) == [optimistic.id: "u1"])
+        #expect(!expansion.isOpenedByFind(turn: optimistic.id))
+        #expect(expansion.isOpenedByFind(turn: "u1"))
+        #expect(expansion.foldForFind(turn: "u1"))
+        #expect(expansion.overrides.isEmpty)
     }
 }
 

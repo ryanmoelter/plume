@@ -477,6 +477,15 @@ extension ChatFindModel {
         search(placing: nil)
     }
 
+    /// Follows `ChatTurnExpansion.handOver` when a transcript copy replaces
+    /// the sent row a turn was keyed by.
+    func moveTurns(_ moved: [String: String]) {
+        for (old, new) in moved {
+            if openedTurns.remove(old) != nil { openedTurns.insert(new) }
+            if foldedTurns.remove(old) != nil { foldedTurns.insert(new) }
+        }
+    }
+
     var holdsCorpus: Bool { corpus != nil }
     var holdsInputs: Bool { inputs != nil }
     var holdsStaleCorpus: Bool { corpus != nil && corpusIsStale }
