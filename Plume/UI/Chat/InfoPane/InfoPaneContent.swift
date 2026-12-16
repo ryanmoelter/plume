@@ -195,9 +195,9 @@ struct InfoPaneContent: View, ThemedView {
             ) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneSubagentsExpanded.toggle() }
             } accessory: {
-                InfoPaneHeaderCount(count: facts.liveSubagents.count + facts.completedSubagents.count)
+                InfoPaneHeaderCount(count: facts.subagentCount)
                 if !isExpanded, !facts.liveSubagents.isEmpty {
-                    StatusGlyphs(glyphs: facts.liveSubagents.map(StatusGlyphs.Glyph.init))
+                    StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
                         .layoutPriority(1)
                 }
             }
@@ -228,9 +228,33 @@ struct InfoPaneContent: View, ThemedView {
         }
     }
 
-    private func subagentRow(_ subagent: SubagentTranscript) -> some View {
-        InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID) { onOpenSubagent(subagent) }
+    private func subagentRow(_ subagent: SubagentTranscript) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID) { onOpenSubagent(subagent) }
+                if let children = facts.subagentChildren[subagent.id] {
+                    subagentChildren(children, of: subagent)
+                }
+            }
             .id(subagent.id)
+        )
+    }
+
+    /// Indented so each child's icon sits under its parent's title.
+    private func subagentChildren(_ children: InfoPaneFacts.SubagentChildren, of parent: SubagentTranscript) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(children.liveSubagents) { subagentRow($0) }
+            ForEach(children.backgroundTasks) { entry in
+                HStack(spacing: InfoPaneLayout.columnSpacing) {
+                    InfoPaneIcon { Image(systemName: entry.kind.symbol.name) }
+                    backgroundTaskRow(entry, parent: parent)
+                }
+                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+            }
+            ForEach(children.completedSubagents) { subagentRow($0) }
+        }
+        .padding(.leading, InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
+        .plumeID(AccessibilityID.infoPaneSubagentChildren, label: parent.title)
     }
 
     // MARK: Workflows
@@ -316,7 +340,7 @@ struct InfoPaneContent: View, ThemedView {
         }
     }
 
-    private func backgroundTaskRow(_ entry: BackgroundTaskTracker.Entry) -> some View {
+    private func backgroundTaskRow(_ entry: BackgroundTaskTracker.Entry, parent: SubagentTranscript? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
             Text(entry.description ?? entry.kind.label)
                 .lineLimit(1)
@@ -326,7 +350,11 @@ struct InfoPaneContent: View, ThemedView {
                 .emphasis(.subtle)
         }
         .help(entry.kind.label)
-        .plumeID(AccessibilityID.infoPaneBackgroundTask, label: entry.description ?? entry.kind.label)
+        .plumeID(
+            AccessibilityID.infoPaneBackgroundTask,
+            label: entry.description ?? entry.kind.label,
+            value: parent.map { "under \($0.title)" }
+        )
     }
 
     // MARK: Plan
@@ -523,7 +551,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             HStack(spacing: 4) {
                 Image(systemName: StatusSymbol.subagents.name)
                     .emphasis(.secondary)
-                StatusGlyphs(glyphs: facts.liveSubagents.map(StatusGlyphs.Glyph.init))
+                StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
             }
         case .workflows:
             HStack(spacing: 4) {

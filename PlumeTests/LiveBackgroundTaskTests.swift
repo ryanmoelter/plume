@@ -34,6 +34,22 @@ struct LiveBackgroundTaskTests {
         ])
     }
 
+    /// From the 2.1.349 probe: a subagent's backgrounded `Bash`.
+    @Test func aSubagentsTaskNamesItsParent() throws {
+        let line = #"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bqkainu9p","run_id":"0mv1","task_type":"local_bash","description":"probe sleep","start_time":1797445400095,"parent_task_id":"a2092756af6ecac4b"}]}"#
+        let task = try #require(try tasks(line).first)
+
+        #expect(task.parentTaskID == "a2092756af6ecac4b")
+        #expect(task.startTime == Date(timeIntervalSince1970: 1_797_445_400.095))
+    }
+
+    @Test func theMainThreadsTaskNamesNoParent() throws {
+        let task = try #require(try tasks(Self.sleepStarted).first)
+
+        #expect(task.parentTaskID == nil)
+        #expect(task.startTime == nil)
+    }
+
     @Test func anEmptyListDecodesAsEmpty() throws {
         #expect(try tasks(Self.monitorStopped).isEmpty)
     }
@@ -95,6 +111,22 @@ struct LiveBackgroundTaskTests {
         #expect(running.map(\.kind) == [.monitor])
         #expect(running.map(\.description) == ["clock"])
         #expect(running.map(\.startedAt) == [launched])
+    }
+
+    @Test func aLiveEntryKeepsItsParentThroughTheTranscriptsReading() {
+        let tracker = BackgroundTaskTracker()
+        let tabID = UUID()
+        tracker.replace(tabID: tabID, entries: [entry("b1", kind: .monitor, startedAt: Date())])
+        tracker.replaceLive(tabID: tabID, entries: [
+            BackgroundTaskTracker.Entry(id: "b1", kind: .backgroundCommand, startedAt: Date(), expiresAt: nil, parentAgentID: "a1"),
+        ])
+        tracker.replaceLive(tabID: tabID, entries: [
+            BackgroundTaskTracker.Entry(id: "b1", kind: .backgroundCommand, startedAt: Date(), expiresAt: nil, parentAgentID: "a1"),
+        ])
+
+        let running = tracker.inFlight(tabID: tabID)
+        #expect(running.map(\.parentAgentID) == ["a1"])
+        #expect(running.map(\.kind) == [.monitor])
     }
 
     @Test func aRepeatedLiveEntryKeepsItsFirstStart() {

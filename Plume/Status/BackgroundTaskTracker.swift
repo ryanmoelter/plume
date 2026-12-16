@@ -54,13 +54,24 @@ final class BackgroundTaskTracker {
         let startedAt: Date
         /// When the tool said it would stop, or nil when it declared no end.
         let expiresAt: Date?
+        /// The `SubagentTranscript.id` of the subagent that started the task.
+        /// Only a live list names one; nil means the main agent or unknown.
+        let parentAgentID: String?
 
-        init(id: String, kind: Kind, description: String? = nil, startedAt: Date, expiresAt: Date?) {
+        init(
+            id: String,
+            kind: Kind,
+            description: String? = nil,
+            startedAt: Date,
+            expiresAt: Date?,
+            parentAgentID: String? = nil
+        ) {
             self.id = id
             self.kind = kind
             self.description = description
             self.startedAt = startedAt
             self.expiresAt = expiresAt
+            self.parentAgentID = parentAgentID
         }
     }
 
@@ -115,7 +126,8 @@ final class BackgroundTaskTracker {
                 kind: entry.kind,
                 description: entry.description,
                 startedAt: startedAt,
-                expiresAt: entry.expiresAt
+                expiresAt: entry.expiresAt,
+                parentAgentID: entry.parentAgentID
             )
         }
         guard liveEntriesByTab[tabID] != carried else { return }
@@ -252,7 +264,8 @@ private extension BackgroundTaskTracker.Entry {
             kind: inferred.kind,
             description: description ?? inferred.description,
             startedAt: min(startedAt, inferred.startedAt),
-            expiresAt: inferred.expiresAt
+            expiresAt: inferred.expiresAt,
+            parentAgentID: parentAgentID ?? inferred.parentAgentID
         )
     }
 }
