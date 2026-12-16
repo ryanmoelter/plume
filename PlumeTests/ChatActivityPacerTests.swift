@@ -17,6 +17,9 @@ struct ChatActivityPacerTests {
     private func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
     private func tool(_ name: String) -> Activity { .tool(name: name, detail: nil) }
     private func call(_ name: String) -> ChatTurnCollapse.Call { .init(id: name, activity: tool(name)) }
+    private func answered(_ name: String) -> ChatTurnCollapse.Call {
+        .init(id: name, activity: tool(name), isAnswered: true)
+    }
 
     @Test func eachActivityHoldsLongEnoughToRead() {
         var pacer = ChatActivityPacer()
@@ -214,11 +217,31 @@ struct ChatActivityPacerTests {
     /// pacer saw it are history, not a backlog.
     @Test func aTurnMetPartwayShowsOnlyItsNewestCall() {
         var pacer = ChatActivityPacer()
-        let calls = ["A", "B", "C", "D", "E"].map(call)
+        let calls = ["A", "B", "C", "D"].map(answered) + [call("E")]
         pacer.receive(.working, calls: calls, turn: "u1", at: at(0))
         #expect(pacer.displayed(at: at(0)) == tool("E"))
         #expect(labels(of: pacer, from: 0).prefix(1) == [tool("E")])
         #expect(!labels(of: pacer, from: 0).contains(tool("A")))
+    }
+
+    /// With nothing answered yet, a turn that began long before the pacer
+    /// saw it was still met partway.
+    @Test func anOldTurnWithNothingAnsweredIsMetPartway() {
+        var pacer = ChatActivityPacer()
+        let calls = ["A", "B", "C"].map(call)
+        pacer.receive(tool("C"), calls: calls, turn: "u1", startedAt: at(-60), at: at(0))
+        #expect(pacer.displayed(at: at(0)) == tool("C"))
+        #expect(!labels(of: pacer, from: 0).contains(tool("A")))
+    }
+
+    /// A fresh turn whose first response holds parallel calls queues each
+    /// one behind the verb's lead-in.
+    @Test func aFreshTurnOpeningWithParallelCallsQueuesEach() {
+        var pacer = ChatActivityPacer()
+        let calls = ["A", "B"].map(call)
+        pacer.receive(tool("B"), calls: calls, turn: "u1", startedAt: at(-3), at: at(0))
+        #expect(pacer.displayed(at: at(0)) == .working)
+        #expect(labels(of: pacer, from: 0) == [.working, tool("A"), tool("B")])
     }
 
     /// The tab drops the turn's key between the turn stopping and waking

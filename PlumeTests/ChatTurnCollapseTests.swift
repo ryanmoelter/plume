@@ -684,16 +684,57 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.plan(for: conversation, status: .awaitingReply, policy: .init()).liveTurnStartedAt == nil)
     }
 
-    /// The tab started working before the transcript wrote what woke it, so
-    /// the newest turn is still the one that paused long ago.
+    /// The tab started working and streams a reply before the transcript
+    /// wrote what woke it, so the newest turn is still the one that paused
+    /// long ago.
     @Test func aWakeUpBeforeItsRowCountsFromTheWork() {
         let workStart = start.addingTimeInterval(600)
-        var plan = ChatTurnCollapse.plan(
-            for: Array(conversation.prefix(4)), status: .working, policy: .init(), workStartedAt: workStart
-        )
+        let messages = Array(conversation.prefix(4))
+            + [message("a5", .assistant, [.thinking("hm"), toolCall("t9")], at: 601, isLive: true)]
+        var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(), workStartedAt: workStart)
         plan.anchorLiveClock(workStartedAt: workStart)
         #expect(plan.liveTurnStartedAt == workStart)
         #expect(plan.toggle(before: "a1")?.startedAt == workStart)
+    }
+
+    /// The tab started working after the turn ended, before the transcript
+    /// wrote what woke it. The turn stays finished, and the working
+    /// indicator shows the new work until its opener lands.
+    @Test func aWakeUpBeforeItsRowLeavesTheEndedTurnFinished() throws {
+        let workStart = start.addingTimeInterval(600)
+        let messages = Array(conversation.prefix(4))
+        var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(), workStartedAt: workStart)
+        plan.anchorLiveClock(workStartedAt: workStart)
+        let toggle = try #require(plan.toggle(before: "a1"))
+        #expect(toggle.activity == nil)
+        #expect(toggle.duration == 94)
+        #expect(plan.liveTurnStartedAt == nil)
+        #expect(plan.newest.liveCalls.isEmpty)
+        #expect(!plan.suppressesWorkingIndicator)
+        #expect(plan.finishedMessageIDs.isSuperset(of: ["a1", "a2", "a3"]))
+        let drawn = ChatPieceSplitter.pieces(
+            for: messages, status: .working, hiddenToolUseIDs: [], turns: plan, dimensions: dimensions
+        )
+        #expect(drawn.contains { $0.content.isActivityIndicator })
+    }
+
+    /// A text-final reply counts as a pause once the tab started working
+    /// after it, though not while the tab's work started before it.
+    @Test func aTextFinalReplyStaysFinishedOnceTheTabRestarts() throws {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1", result: "ok")], at: 1, stop: "tool_use"),
+            message("a2", .assistant, [.markdown("Done.")], at: 2)
+        ]
+        let woken = ChatTurnCollapse.plan(
+            for: messages, status: .working, policy: .init(), workStartedAt: start.addingTimeInterval(60)
+        )
+        #expect(try #require(woken.toggle(before: "a1")).activity == nil)
+        #expect(!woken.suppressesWorkingIndicator)
+        let streaming = ChatTurnCollapse.plan(
+            for: messages, status: .working, policy: .init(), workStartedAt: start
+        )
+        #expect(try #require(streaming.toggle(before: "a1")).activity != nil)
     }
 
     /// Answering a permission prompt restarts the tab's working clock, but

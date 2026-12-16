@@ -15,7 +15,7 @@ import Foundation
 /// for the user, waiting on subagents and the turn finishing show at once.
 /// A new turn's first call reads as the working verb for `leadIn` first.
 /// A turn met partway through, as when a running task opens after launch,
-/// shows only its newest call, and a turn that stops and wakes again picks
+/// shows only its newest call (`isMetPartway`), and a turn that stops and wakes again picks
 /// up after the calls it already showed.
 ///
 /// A value, so the row reads what to show at any moment with
@@ -36,6 +36,10 @@ struct ChatActivityPacer: Equatable {
     /// How long a new turn's row names the working verb before its first
     /// call.
     static let leadIn: TimeInterval = 0.2
+    /// How old a turn must be when the pacer first sees it to count as met
+    /// partway with none of its calls answered. Generous, because a turn's
+    /// first response can follow several seconds of thinking.
+    static let metPartwayAge: TimeInterval = 10
 
     struct Arrival: Equatable {
         var activity: Activity
@@ -62,15 +66,19 @@ struct ChatActivityPacer: Equatable {
     /// The newest activity received, which the label catches up to.
     var latest: Activity? { queue.last?.activity ?? shown }
 
-    /// `activity` is what the turn is doing now, and `calls` every call it
-    /// has made so far, in order.
-    mutating func receive(_ activity: Activity?, calls: [Call] = [], turn key: String?, at now: Date) {
+    /// `activity` is what the turn is doing now, `calls` every call it has
+    /// made so far, in order, and `startedAt` when the turn began.
+    mutating func receive(
+        _ activity: Activity?,
+        calls: [Call] = [],
+        turn key: String?,
+        startedAt: Date? = nil,
+        at now: Date
+    ) {
         advance(to: now)
         if key != turnKey {
             let isNewTurn = key != nil && key != seenCallsTurn
-            // A new turn is first seen at its first call; more than one means
-            // the pacer met it partway through.
-            let isMetPartway = isNewTurn && calls.count > 1
+            let isMetPartway = isNewTurn && Self.isMetPartway(calls: calls, startedAt: startedAt, at: now)
             turnKey = key
             if isNewTurn {
                 seenCallsTurn = key
@@ -175,6 +183,16 @@ struct ChatActivityPacer: Equatable {
         shownAt = now
     }
 
+    /// A turn first seen with several calls is usually one the pacer met
+    /// partway through, but a fresh turn's first response can hold parallel
+    /// calls. So it counts only with an answered call or an old start.
+    private static func isMetPartway(calls: [Call], startedAt: Date?, at now: Date) -> Bool {
+        guard calls.count > 1 else { return false }
+        if calls.contains(where: \.isAnswered) { return true }
+        guard let startedAt else { return false }
+        return now.timeIntervalSince(startedAt) > metPartwayAge
+    }
+
     private static func bypassesQueue(_ activity: Activity) -> Bool {
         switch activity {
         case .waitingForYou, .waitingOnSubagents: true
@@ -214,6 +232,7 @@ final class ChatActivityPacing {
             live?.value.activity,
             calls: live == nil ? [] : plan.newest.liveCalls,
             turn: live?.value.turnKey,
+            startedAt: live?.value.startedAt,
             at: now
         )
         proposed = next

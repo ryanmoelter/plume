@@ -146,6 +146,7 @@ enum ChatTurnCollapse {
     struct Call: Equatable {
         var id: String
         var activity: Activity
+        var isAnswered = false
     }
 
     struct Member: Equatable {
@@ -252,8 +253,8 @@ enum ChatTurnCollapse {
         workStartedAt: Date?
     ) -> Turns {
         var turns = Turns()
-        let endedByReply = endedByReply(messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
-        if status.isActive || status.wantsAttention, !endedByReply {
+        let ending = ending(of: messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
+        if status.isActive || status.wantsAttention, ending == .open {
             turns.liveStartedAt = policy.sentAt[messages[opener].id] ?? messages[opener].timestamp
             let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
             turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
@@ -261,7 +262,7 @@ enum ChatTurnCollapse {
         guard opener + 1 < messages.count else { return turns }
         add(
             opener + 1..<messages.count, of: messages, isNewest: true,
-            status: status, policy: policy, replyIsFinal: replyIsFinal, endedByReply: endedByReply, to: &turns
+            status: status, policy: policy, replyIsFinal: replyIsFinal, ending: ending, to: &turns
         )
         return turns
     }
@@ -273,7 +274,7 @@ enum ChatTurnCollapse {
         status: TaskStatus,
         policy: Policy,
         replyIsFinal: Bool,
-        endedByReply: Bool = false,
+        ending: Ending = .open,
         to turns: inout Turns
     ) {
         let opener = messages[run.lowerBound - 1]
@@ -281,7 +282,8 @@ enum ChatTurnCollapse {
         let work = messages[run]
         let isFollowedByOpener = run.upperBound < messages.count
         let isActive = status.isActive || status.wantsAttention
-        let isFinished = !work.contains(where: \.isLive) && !(isActive && !isFollowedByOpener)
+        let isFinished = ending == .paused
+            || !work.contains(where: \.isLive) && !(isActive && !isFollowedByOpener)
         let isExpanded = policy.overrides[key] ?? !policy.collapsesFinishedTurns
         let folded = fold(
             of: work,
@@ -306,7 +308,7 @@ enum ChatTurnCollapse {
         // next turn already follows it. So has one whose reply ended it, though
         // the tab may not have said so yet, and one whose reply the list holds
         // open while it reveals.
-        let hasStopped = isFinished || !isNewest || endedByReply || replyIsFinal
+        let hasStopped = isFinished || !isNewest || ending == .endedByReply || replyIsFinal
         let activity = hasStopped ? nil : activity(of: work, status: status)
         turns.toggles[messages[run.lowerBound].id] = Toggle(
             turnKey: key,
@@ -320,22 +322,40 @@ enum ChatTurnCollapse {
             turns.liveCalls = work.flatMap { message in
                 message.role != .assistant ? [] : message.blocks.compactMap { block -> Call? in
                     guard case .toolCall(let call) = block else { return nil }
-                    return Call(id: call.id, activity: ChatTurnCollapse.activity(of: call))
+                    return Call(
+                        id: call.id,
+                        activity: ChatTurnCollapse.activity(of: call),
+                        isAnswered: call.result != nil || !call.resultImages.isEmpty
+                    )
                 }
             }
         }
         if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
     }
 
-    /// The turn's newest row ended it, so its label and clock stop there
-    /// rather than when the tab reports the turn over, which can be a second
-    /// later. Not where the tab started working after that row: something
-    /// the transcript has yet to write woke the agent.
-    static func endedByReply(_ work: ArraySlice<ChatMessage>, status: TaskStatus, workStartedAt: Date?) -> Bool {
+    /// How the newest turn stands while the tab reads working.
+    enum Ending: Equatable {
+        case open
+        /// Its newest row ended it, so its label and clock stop there rather
+        /// than when the tab reports the turn over, which can be a second
+        /// later. The row stands in for the working indicator meanwhile.
+        case endedByReply
+        /// It paused before the tab started working: the transcript has yet
+        /// to write what woke the agent. The turn stays finished, and the
+        /// working indicator shows the new work until its opener lands.
+        case paused
+    }
+
+    /// A row ending in text pauses only once the tab started working after
+    /// it, since otherwise it can land just before the row with its call.
+    static func ending(of work: ArraySlice<ChatMessage>, status: TaskStatus, workStartedAt: Date?) -> Ending {
         guard status == .working, !work.contains(where: \.isLive),
-              let latest = work.last(where: { $0.role == .assistant }), latest.endsTurn else { return false }
-        guard let workStartedAt, let endedAt = latest.timestamp else { return true }
-        return workStartedAt <= endedAt
+              let latest = work.last(where: { $0.role == .assistant }) else { return .open }
+        let restartedAfter = workStartedAt.flatMap { start in
+            (latest.lastWrittenAt ?? latest.timestamp).map { start > $0 }
+        } ?? false
+        if latest.endsTurn { return restartedAfter ? .paused : .endedByReply }
+        return restartedAfter && pauses(latest) ? .paused : .open
     }
 
     /// What the live turn's row names, most pressing first.

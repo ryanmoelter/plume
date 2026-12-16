@@ -259,9 +259,12 @@ nonisolated enum ToolCallDescriber {
         let server = serverNames[rawServer] ?? serverName(rawServer)
         var tool = String(parts[2...].joined(separator: " "))
         let bareServer = rawServer.replacingOccurrences(of: "claude_ai_", with: "")
-        for prefix in [rawServer, bareServer] {
+        let prefixes = rawServer == bareServer ? [rawServer] : [rawServer, bareServer]
+        // Once only, so a tool whose own name starts with the server's keeps it.
+        strip: for prefix in prefixes {
             for separator in ["-", "_"] where tool.lowercased().hasPrefix(prefix.lowercased() + separator) {
                 tool.removeFirst(prefix.count + 1)
+                break strip
             }
         }
         var description = "\(server) · \(words(tool))"

@@ -371,6 +371,10 @@ struct ToolCallDescriptionTests {
         #expect(lines("mcp__my-server__list_things", [:]) == ("My server · list things", nil))
     }
 
+    @Test func anMcpToolNamedAfterItsServerLosesThePrefixOnce() {
+        #expect(lines("mcp__linear__linear_linear_sync", [:]).0 == "Linear · linear sync")
+    }
+
     @Test func unknownToolsKeepTheirName() {
         let summary = ToolCallSummary(name: "SomeFutureTool", input: ["x": .string("y")])
         #expect(summary.description == nil)
