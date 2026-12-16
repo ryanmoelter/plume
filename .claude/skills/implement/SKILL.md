@@ -18,8 +18,8 @@ Take one item from intake to landed. You are the **coordinator**: delegate explo
 
 ## 1. Worktree
 
-- Create the worktree through the `plume-worktrees` skill: `wt cob <slug>-plume-<n> --no-tab`, then `EnterWorktree` with the path from `wt list`. `wt` branches off `main` and adds the `ryanm/` prefix.
-- If the user names another base, such as the release branch, create the branch from it with `git branch` first, then `wt co <branch> --no-tab`.
+- Create the worktree through the `plume-worktrees` skill: `plume wt cob <slug>-plume-<n> --no-tab`, then `EnterWorktree` with the path from `plume wt list --paths`. `plume wt` branches off `main` and adds the `ryanm/` prefix.
+- If the user names another base, such as the release branch, create the branch from it with `git branch` first, then `plume wt co <branch> --no-tab`.
 - Every read, edit, build and command stays inside the worktree. The merge into `main` in step 6 is the only exception.
 
 ## 2. Implement
@@ -97,7 +97,7 @@ Only after the user approves. Check signatures first — `git log --format='%G? 
 
 ## 7. Clean up
 
-- `ExitWorktree` with `action: keep`, then `wt delete <name>`.
+- `ExitWorktree` with `action: keep`, then `plume wt delete <name>`.
 - Delete the branch once its content has landed: `git diff <branch>..<target> --stat` must be empty. A re-signed cherry-pick reads as unmerged to `git branch --merged`.
 - Remove the worktree's debug data, `~/Library/Application Support/Plume.debug-<worktreeName>/`.
 - Remove the worktree's DerivedData. Quit its debug app first (only the PID from `pgrep -f "^<app>/Contents/MacOS/Plume"`). The folder is the `~/Library/Developer/Xcode/DerivedData/Plume-*` whose `info.plist` has `WorkspacePath` equal to `<worktree>/Plume.xcodeproj`; read it with `/usr/libexec/PlistBuddy -c 'Print :WorkspacePath' <dir>/info.plist`. Delete only an exact match, never the primary checkout's.
