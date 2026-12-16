@@ -62,7 +62,7 @@ nonisolated enum MarkdownOpenSearch {
         in files: [FileMentionMatcher.Prepared],
         limit: Int = resultLimit
     ) -> [String] {
-        FileMentionMatcher.matches(query, in: files, limit: limit).compactMap {
+        FileMentionMatcher.matches(query, in: files, limit: limit, looseMatch: .acrossPath).compactMap {
             if case .file(let entry) = $0.candidate { entry.path } else { nil }
         }
     }

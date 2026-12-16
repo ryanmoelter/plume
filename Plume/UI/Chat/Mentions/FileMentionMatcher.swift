@@ -2,11 +2,21 @@ import Foundation
 
 /// Ranks file and folder paths against a mention query: an exact name, then
 /// a name prefix, then a prefix for each `/`-separated part in order, then a
-/// word start inside the name, then any subsequence of the whole path, so
-/// `frst` finds `first.md` below every closer match.
+/// word start inside the name, then a loose subsequence, so `frst` finds
+/// `first.md` below every closer match.
 nonisolated enum FileMentionMatcher {
     static let defaultLimit = 20
     static let folderPenalty = 0.5
+
+    /// How far a loose subsequence may spread. A composer mention's top row
+    /// is what Return accepts, so there each `/`-separated part of the query
+    /// must fall within one path component; scattered across a large tree,
+    /// `@alice` would match some file and Return would insert it instead of
+    /// sending.
+    enum LooseMatch: Sendable {
+        case withinComponent
+        case acrossPath
+    }
 
     /// An entry with the lowercased forms matching reads, so a listing
     /// computes them once rather than on every keystroke.
@@ -23,18 +33,20 @@ nonisolated enum FileMentionMatcher {
     static func matches(
         _ query: String,
         in entries: [MentionCandidate.FileEntry],
-        limit: Int = defaultLimit
+        limit: Int = defaultLimit,
+        looseMatch: LooseMatch = .withinComponent
     ) -> [RankedMention] {
-        matches(query, in: entries.map(Prepared.init), limit: limit)
+        matches(query, in: entries.map(Prepared.init), limit: limit, looseMatch: looseMatch)
     }
 
     static func matches(
         _ query: String,
         in entries: [Prepared],
-        limit: Int = defaultLimit
+        limit: Int = defaultLimit,
+        looseMatch: LooseMatch = .withinComponent
     ) -> [RankedMention] {
         guard limit > 0 else { return [] }
-        let pattern = Pattern(query)
+        let pattern = Pattern(query, looseMatch: looseMatch)
         // A bare `@` matches every entry, so keep only the best `limit` rather
         // than sorting a listing that can hold 200,000 paths.
         var best: [Scored] = []
@@ -78,8 +90,12 @@ nonisolated enum FileMentionMatcher {
         let folders: [String]
         /// `whole` without its slashes, for a cheap test before scoring.
         let unslashed: [Character]
+        let looseMatch: LooseMatch
+        /// The query's parts, each of which a component must hold.
+        let parts: [[Character]]
 
-        init(_ query: String) {
+        init(_ query: String, looseMatch: LooseMatch) {
+            self.looseMatch = looseMatch
             var text = query.trimmingCharacters(in: .whitespaces).lowercased()
             if text.hasPrefix("./") { text.removeFirst(2) }
             whole = Array(text)
@@ -92,6 +108,7 @@ nonisolated enum FileMentionMatcher {
                 name = parts[parts.count - 1]
                 folders = Array(parts.dropLast())
             }
+            self.parts = parts.map(Array.init)
         }
 
         func match(_ prepared: Prepared) -> (MentionMatchQuality, Double)? {
@@ -110,9 +127,39 @@ nonisolated enum FileMentionMatcher {
             if name.isEmpty { return nil }
             if Self.startsInOrder(folders + [name], components[...]) { return (.words, -depth) }
             if folders.isEmpty, Self.startsAWord(name, in: prepared.entry.name) { return (.words, -depth - 1) }
-            guard Self.holdsInOrder(unslashed, prepared.components) else { return nil }
-            if let score = Self.subsequenceScore(whole, in: Array(prepared.entry.path)) { return (.loose, score) }
-            return nil
+            switch looseMatch {
+            case .acrossPath:
+                guard Self.holdsInOrder(unslashed, components) else { return nil }
+                let path = Array(prepared.entry.path)
+                let nameStart = (path.lastIndex(of: "/") ?? -1) + 1
+                return Self.subsequenceScore(whole, in: path, nameStart: nameStart).map { (.loose, $0) }
+            case .withinComponent:
+                return Self.componentSubsequenceScore(parts, prepared).map { (.loose, $0) }
+            }
+        }
+
+        /// Each part a subsequence of one component, in order. Matches from
+        /// the end so the last part lands in the name when it can.
+        private static func componentSubsequenceScore(_ parts: [[Character]], _ prepared: Prepared) -> Double? {
+            let components = prepared.components
+            var matched: [(part: [Character], component: Int)] = []
+            var next = components.count - 1
+            for part in parts.reversed() {
+                while next >= 0, !isSubsequence(part, of: components[next]) { next -= 1 }
+                guard next >= 0 else { return nil }
+                matched.append((part, next))
+                next -= 1
+            }
+            let originals = prepared.entry.path.split(separator: "/").map(Array.init)
+            guard originals.count == components.count else { return nil }
+            var score = 0.0
+            for (part, index) in matched {
+                let original = originals[index]
+                let nameStart = index == components.count - 1 ? 0 : original.count
+                guard let partScore = subsequenceScore(part, in: original, nameStart: nameStart) else { return nil }
+                score += partScore
+            }
+            return score
         }
 
         /// `composer` in `ChatComposer.swift`, or `list` in `chat-list.md`.
@@ -141,6 +188,15 @@ nonisolated enum FileMentionMatcher {
         /// Whether `characters` appear in order across `components`. Reads
         /// the prepared lowercased parts, so most entries are rejected
         /// without lowercasing the path again.
+        private static func isSubsequence(_ characters: [Character], of component: String) -> Bool {
+            var next = 0
+            for character in component where character == characters[next] {
+                next += 1
+                if next == characters.count { return true }
+            }
+            return false
+        }
+
         private static func holdsInOrder(_ characters: [Character], _ components: [String]) -> Bool {
             guard !characters.isEmpty else { return true }
             var next = 0
@@ -155,7 +211,7 @@ nonisolated enum FileMentionMatcher {
 
         /// fzf-style: the tightest window that holds the query as a
         /// subsequence, scored for runs, word starts and landing in the name.
-        private static func subsequenceScore(_ query: [Character], in original: [Character]) -> Double? {
+        private static func subsequenceScore(_ query: [Character], in original: [Character], nameStart: Int) -> Double? {
             let path = original.map { $0.lowercased().first ?? $0 }
             var queryIndex = 0
             var end = -1
@@ -178,7 +234,6 @@ nonisolated enum FileMentionMatcher {
                 start -= 1
             }
 
-            let nameStart = (original.lastIndex(of: "/") ?? -1) + 1
             var score = 0.0
             var previousMatch = -2
             queryIndex = 0

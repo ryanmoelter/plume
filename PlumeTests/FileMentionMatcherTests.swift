@@ -78,6 +78,25 @@ struct FileMentionMatcherTests {
         #expect(paths("tskstr", in: tree) == ["Plume/Models/TaskStore.swift"])
     }
 
+    @Test func aMentionSubsequenceStaysWithinOneComponent() {
+        let scattered = ["alpha/list/iota/core/elm.md"]
+        #expect(paths("alice", in: scattered).isEmpty)
+        #expect(paths("frst", in: ["notes/first.md", "f/r/s/t.md"]) == ["notes/first.md"])
+    }
+
+    @Test func aPaletteSubsequenceMaySpanTheWholePath() {
+        let results = FileMentionMatcher.matches(
+            "alice", in: entries(["alpha/list/iota/core/elm.md"]), looseMatch: .acrossPath
+        )
+        #expect(results.map(\.candidate.id) == ["file:alpha/list/iota/core/elm.md"])
+        #expect(results.first?.quality == .loose)
+    }
+
+    @Test func eachPathPartOfAMentionStaysWithinOneComponent() {
+        #expect(paths("mdls/tskstr", in: tree) == ["Plume/Models/TaskStore.swift"])
+        #expect(paths("mdls/tskstr", in: ["m/d/l/s/TaskStore.swift"]).isEmpty)
+    }
+
     @Test func closerMatchesRankAboveASubsequence() {
         let files = ["docs/thread-notes.md", "notes/already.md", "Reader/x.md", "README.md", "read"]
         let results = FileMentionMatcher.matches("read", in: entries(files))
