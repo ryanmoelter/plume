@@ -107,8 +107,8 @@ struct RemoteControlRow: View, ThemedView {
         }
     }
 
-    private var liveChildren: [RemoteControlEndpoint] {
-        childTabIDs.compactMap { RemoteControlEndpoint(tabID: $0) }
+    private var childEndpoints: [RemoteControlEndpoint] {
+        childTabIDs.compactMap { RemoteControlEndpoint(tabID: $0, in: context) }
     }
 
     private var childrenTitle: String {
@@ -117,7 +117,7 @@ struct RemoteControlRow: View, ThemedView {
 
     private func toggleChildren() {
         let enabled = RemoteControlBulkTarget.negated(isEnabled)
-        liveChildren.forEach { $0.setEnabledIfNeeded(enabled) }
+        childEndpoints.forEach { $0.setEnabledIfNeeded(enabled) }
         toggle(to: enabled)
     }
 
@@ -127,7 +127,7 @@ struct RemoteControlRow: View, ThemedView {
             .plumeMenuItem(
                 AccessibilityID.infoPaneRemoteControlChildrenItem,
                 value: childrenTitle,
-                isPresent: !liveChildren.isEmpty,
+                isPresent: !childEndpoints.isEmpty,
                 invoke: toggleChildren
             )
             .sheet(isPresented: $showsCodexDetails) {
@@ -139,7 +139,7 @@ struct RemoteControlRow: View, ThemedView {
         Menu {
             Button(isEnabled ? "Disconnect Remote Control" : "Connect Remote Control", action: toggle)
                 .disabled(codexRemote?.operation == .disabling)
-            if !liveChildren.isEmpty {
+            if !childEndpoints.isEmpty {
                 Button(childrenTitle, action: toggleChildren)
             }
             if codexRemote != nil {

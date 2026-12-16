@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Picks the value a bulk Remote Control toggle sets.
@@ -13,18 +14,36 @@ nonisolated enum RemoteControlBulkTarget {
     static func needsChange(current: Bool, target: Bool) -> Bool { current != target }
 }
 
-/// A tab's session as the bulk toggles see it.
+/// A tab's Remote Control as the bulk toggles see it.
 @MainActor
 struct RemoteControlEndpoint {
-    let session: any AgentSession
+    private let session: (any AgentSession)?
+    /// A Claude Code tab with no running process whose next launch turns
+    /// Remote Control back on. It counts as on, and turning it off writes
+    /// `off` to the tab.
+    private let tabReconnectingOnResume: TaskTab?
 
-    /// Nil unless the session is live and has Remote Control.
-    init?(tabID: UUID) {
-        guard let session = AgentSessionManager.shared.existingSession(for: tabID),
-              !session.hasExited,
-              session is CodexSession || session is HeadlessSession
-        else { return nil }
-        self.session = session
+    init?(tab: TaskTab) {
+        self.init(tab: tab, session: AgentSessionManager.shared.existingSession(for: tab.id))
+    }
+
+    init?(tabID: UUID, in context: ModelContext?) {
+        let session = AgentSessionManager.shared.existingSession(for: tabID)
+        self.init(tab: TaskStore.openTab(tabID, in: context), session: session)
+    }
+
+    /// Nil unless the session is live and has Remote Control, or the tab
+    /// reconnects on resume.
+    init?(tab: TaskTab?, session: (any AgentSession)?) {
+        if let session, !session.hasExited, session is CodexSession || session is HeadlessSession {
+            self.session = session
+            tabReconnectingOnResume = nil
+        } else if let tab, tab.provider == .claudeCode, tab.remoteControlIntent == .on {
+            self.session = nil
+            tabReconnectingOnResume = tab
+        } else {
+            return nil
+        }
     }
 
     private var codexRemote: CodexRemoteControl? {
@@ -32,12 +51,17 @@ struct RemoteControlEndpoint {
     }
 
     var isOn: Bool {
+        if tabReconnectingOnResume != nil { return true }
         if let codexRemote { return codexRemote.isAvailableForRemoteAccess }
-        return session.isRemotelyControlled
+        return session?.isRemotelyControlled == true
     }
 
     func setEnabled(_ enabled: Bool) {
-        if let codexRemote {
+        if let tab = tabReconnectingOnResume {
+            guard !enabled else { return }
+            tab.remoteControlIntent = .off
+            tab.remoteControlName = nil
+        } else if let codexRemote {
             Task { await codexRemote.setEnabled(enabled) }
         } else {
             (session as? HeadlessSession)?.setRemoteControl(enabled: enabled)
@@ -50,8 +74,8 @@ struct RemoteControlEndpoint {
         setEnabled(target)
     }
 
-    static func liveAgents(in task: WorkTask) -> [RemoteControlEndpoint] {
-        task.orderedLiveTabs.filter { $0.kind == .agent }.compactMap { RemoteControlEndpoint(tabID: $0.id) }
+    static func agents(in task: WorkTask) -> [RemoteControlEndpoint] {
+        task.orderedLiveTabs.filter { $0.kind == .agent }.compactMap { RemoteControlEndpoint(tab: $0) }
     }
 }
 
@@ -60,17 +84,17 @@ struct TaskRemoteControlAllButton: View {
     let task: WorkTask
 
     static func isOffered(for task: WorkTask) -> Bool {
-        RemoteControlEndpoint.liveAgents(in: task).count >= 2
+        RemoteControlEndpoint.agents(in: task).count >= 2
     }
 
     static func apply(to task: WorkTask) {
-        let endpoints = RemoteControlEndpoint.liveAgents(in: task)
+        let endpoints = RemoteControlEndpoint.agents(in: task)
         let target = RemoteControlBulkTarget.majorityTarget(for: endpoints.map(\.isOn))
         endpoints.forEach { $0.setEnabledIfNeeded(target) }
     }
 
     static func title(for task: WorkTask) -> String {
-        let states = RemoteControlEndpoint.liveAgents(in: task).map(\.isOn)
+        let states = RemoteControlEndpoint.agents(in: task).map(\.isOn)
         let target = RemoteControlBulkTarget.majorityTarget(for: states)
         return "Turn \(target ? "On" : "Off") Remote Control for All Agents"
     }

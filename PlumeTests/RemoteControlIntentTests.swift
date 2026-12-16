@@ -7,7 +7,9 @@ import Testing
 /// choice and an unrecoverable failure (`policy_disabled`, an error reply) set
 /// it. A transient `failed` bridge and a process exit leave it alone, and a
 /// retired session never writes it. The new-session setting decides only for
-/// a tab with no intent, and never for a resume or a child.
+/// a tab with no intent, and never for a resume or a child. A bulk toggle
+/// counts an exited tab with an `on` intent as on, and turning it off writes
+/// `off`.
 @MainActor
 struct RemoteControlIntentTests {
     @Test(arguments: [false, true], [false, true])
@@ -135,6 +137,47 @@ struct RemoteControlIntentTests {
 
         #expect(!lines.all.contains { $0.contains(#""remote_control""#) })
         #expect(resumed.remoteControl == .disconnected)
+    }
+
+    @Test func aBulkToggleRecordsTheIntentOfALiveSession() {
+        let (session, _) = makeSession()
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        session.onRemoteControlIntentChanged = { intent, _ in tab.remoteControlIntent = intent }
+        let endpoint = RemoteControlEndpoint(tab: tab, session: session)
+
+        endpoint?.setEnabledIfNeeded(true)
+        #expect(tab.remoteControlIntent == .on)
+        endpoint?.setEnabledIfNeeded(false)
+        #expect(tab.remoteControlIntent == .off)
+    }
+
+    @Test func aBulkToggleTurnsOffATabThatReconnectsOnResume() throws {
+        let (session, _) = makeSession()
+        session.debugExit(status: 0, errorLine: nil)
+        for exited in [session, nil] as [HeadlessSession?] {
+            let tab = TaskTab(kind: .agent, orderIndex: 0)
+            tab.remoteControlIntent = .on
+            tab.remoteControlName = "laptop"
+            let endpoint = try #require(RemoteControlEndpoint(tab: tab, session: exited))
+            #expect(endpoint.isOn)
+
+            endpoint.setEnabledIfNeeded(true)
+            #expect(tab.remoteControlIntent == .on)
+            endpoint.setEnabledIfNeeded(false)
+            #expect(tab.remoteControlIntent == .off)
+            #expect(tab.remoteControlName == nil)
+        }
+    }
+
+    @Test func aBulkToggleSkipsAnExitedTabWithoutAnOnIntent() {
+        let (session, _) = makeSession()
+        session.debugExit(status: 0, errorLine: nil)
+        for intent in [nil, .off] as [RemoteControlIntent?] {
+            let tab = TaskTab(kind: .agent, orderIndex: 0)
+            tab.remoteControlIntent = intent
+            #expect(RemoteControlEndpoint(tab: tab, session: session) == nil)
+            #expect(RemoteControlEndpoint(tab: tab, session: nil) == nil)
+        }
     }
 
     @Test func theNewSessionSettingDefaultsToOffAndPersists() {
