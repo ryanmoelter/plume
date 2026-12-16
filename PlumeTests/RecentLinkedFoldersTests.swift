@@ -7,8 +7,8 @@ import Testing
 struct RecentLinkedFoldersTests {
     private func withDefaults(_ body: (UserDefaults) -> Void) {
         let name = "plume-recent-linked-tests-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: name) else { return }
-        defer { defaults.removePersistentDomain(forName: name) }
+        guard let defaults = ScratchDefaults.make(suiteName: name) else { return }
+        defer { ScratchDefaults.remove(name) }
         body(defaults)
     }
 

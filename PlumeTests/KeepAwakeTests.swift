@@ -82,7 +82,7 @@ struct KeepAwakeTests {
     }
 
     private func makeSettings() -> AppSettings {
-        AppSettings(defaults: UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!)
+        AppSettings(defaults: ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!)
     }
 
     private func makeCoordinator(
@@ -1077,7 +1077,7 @@ struct KeepAwakeTests {
     // MARK: - Settings
 
     @Test func modeDefaultsToAutoAndPersists() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         #expect(settings.keepAwakeMode == .auto)
         #expect(settings.keepsAwakeOnBattery == false)
@@ -1094,13 +1094,13 @@ struct KeepAwakeTests {
     }
 
     @Test func anUnrecognizedModeFallsBackToAuto() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         defaults.set("sometimes", forKey: "keepAwakeModeRaw")
         #expect(AppSettings(defaults: defaults).keepAwakeMode == .auto)
     }
 
     @Test func batteryCutoffDefaultsTo20AndPersists() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         #expect(settings.keepAwakeBatteryCutoffPercent == 20)
 
@@ -1110,7 +1110,7 @@ struct KeepAwakeTests {
     }
 
     @Test func lidClosedThermalCutoffDefaultsToSeriousAndPersists() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         #expect(settings.lidClosedThermalCutoff == .serious)
 
@@ -1120,7 +1120,7 @@ struct KeepAwakeTests {
     }
 
     @Test func anUnrecognizedThermalCutoffFallsBackToSerious() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         defaults.set("scorching", forKey: "lidClosedThermalCutoffRaw")
         #expect(AppSettings(defaults: defaults).lidClosedThermalCutoff == .serious)
     }

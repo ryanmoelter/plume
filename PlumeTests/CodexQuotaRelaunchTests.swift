@@ -13,7 +13,7 @@ struct CodexQuotaRelaunchTests {
     }
 
     private func scratchDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "CodexQuotaRelaunchTests.\(UUID().uuidString)")!
+        ScratchDefaults.make(suiteName: "CodexQuotaRelaunchTests.\(UUID().uuidString)")!
     }
 
     /// Captured from `codex app-server` 0.153.4 `account/rateLimits/read`.

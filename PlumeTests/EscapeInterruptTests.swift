@@ -69,12 +69,12 @@ struct EscapeInterruptTests {
     }
 
     @Test func settingDefaultsToOnWhenUnset() {
-        let defaults = UserDefaults(suiteName: "EscapeInterruptTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "EscapeInterruptTests-\(UUID().uuidString)")!
         #expect(AppSettings(defaults: defaults).escapeInterruptsTurn)
     }
 
     @Test func settingPersists() {
-        let defaults = UserDefaults(suiteName: "EscapeInterruptTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "EscapeInterruptTests-\(UUID().uuidString)")!
         AppSettings(defaults: defaults).escapeInterruptsTurn = false
         #expect(!AppSettings(defaults: defaults).escapeInterruptsTurn)
     }

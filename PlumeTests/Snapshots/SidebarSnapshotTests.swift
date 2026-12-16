@@ -53,8 +53,8 @@ struct SidebarSnapshotTests {
 
     @Test func quotaRow() throws {
         let suite = "SidebarSnapshotTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let settings = AppSettings(defaults: defaults, domainName: suite)
         let quota = QuotaStore(now: Self.now)
         quota.record(

@@ -30,13 +30,20 @@ final class SlashCommandMemory {
     static var existing: SlashCommandMemory? { isSharedCreated ? shared : nil }
     private static var isSharedCreated = false
 
+    /// One fixed suite, emptied on each run, so a test run leaves no new domains behind.
+    private static func scratchDefaults() -> UserDefaults {
+        let suite = "SlashCommandMemory.tests"
+        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        return UserDefaults(suiteName: suite)!
+    }
+
     static let shared: SlashCommandMemory = {
         isSharedCreated = true
         guard NSClassFromString("XCTestCase") == nil else {
             return SlashCommandMemory(
                 file: FileManager.default.temporaryDirectory
                     .appending(path: "SlashCommandMemory-\(UUID().uuidString).json"),
-                defaults: UserDefaults(suiteName: "SlashCommandMemory.\(UUID().uuidString)")!
+                defaults: SlashCommandMemory.scratchDefaults()
             )
         }
         return SlashCommandMemory()

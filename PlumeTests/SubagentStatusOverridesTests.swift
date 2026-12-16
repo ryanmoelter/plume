@@ -9,7 +9,7 @@ import Foundation
 @MainActor
 struct SubagentStatusOverridesTests {
     private func store() -> SubagentStatusOverrides {
-        let defaults = UserDefaults(suiteName: "SubagentStatusOverridesTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "SubagentStatusOverridesTests-\(UUID().uuidString)")!
         return SubagentStatusOverrides(defaults: defaults)
     }
 
@@ -83,7 +83,7 @@ struct SubagentStatusOverridesTests {
     /// The point of dismissing a stuck row is that it stays dismissed, so the
     /// override has to survive a relaunch.
     @Test func anOverrideSurvivesARelaunch() {
-        let defaults = UserDefaults(suiteName: "SubagentStatusOverridesTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "SubagentStatusOverridesTests-\(UUID().uuidString)")!
         let tabID = UUID()
         SubagentStatusOverrides(defaults: defaults).set(.interrupted, tabID: tabID, subagentID: "a1")
 

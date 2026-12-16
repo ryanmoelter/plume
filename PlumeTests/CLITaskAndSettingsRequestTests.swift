@@ -374,8 +374,8 @@ struct CLITaskAndSettingsRequestTests {
 
     @Test func openingSettingsSelectsTheNamedPane() async throws {
         let suite = "plume-settings-open-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         var opened = 0
         var activated = 0
         let handler = makeHandler(tasks: [], openedSettings: { opened += 1 })

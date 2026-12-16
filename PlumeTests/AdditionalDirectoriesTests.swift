@@ -94,8 +94,8 @@ struct AdditionalDirectoriesTests {
 
     private func withScratchDefaults<T>(_ body: (UserDefaults) async -> T) async -> T {
         let name = "plume-linked-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = ScratchDefaults.make(suiteName: name)!
+        defer { ScratchDefaults.remove(name) }
         return await body(defaults)
     }
 

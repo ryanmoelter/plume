@@ -17,10 +17,10 @@ struct UsageInjectionTests {
 
         init() throws {
             let suite = "UsageInjectionTests-\(UUID().uuidString)"
-            let defaults = try #require(UserDefaults(suiteName: suite))
+            let defaults = try #require(ScratchDefaults.make(suiteName: suite))
             settings = AppSettings(defaults: defaults, domainName: suite)
             poller = ClaudeUsagePoller(store: store, settings: settings, fetch: { _ in .failed })
-            cleanup = { defaults.removePersistentDomain(forName: suite) }
+            cleanup = { ScratchDefaults.remove(suite) }
         }
 
         func inject(_ params: InjectUsageParams) throws -> InjectUsageResult {

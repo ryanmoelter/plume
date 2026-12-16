@@ -209,6 +209,6 @@ nonisolated enum LinearTestFixtures {
     }
 
     static func scratchDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "LinearTests-\(UUID().uuidString)")!
+        ScratchDefaults.make(suiteName: "LinearTests-\(UUID().uuidString)")!
     }
 }
