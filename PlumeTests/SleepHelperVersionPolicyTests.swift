@@ -272,6 +272,7 @@ struct LaunchctlHelperJobTests {
 
 /// Runs the version query against real anonymous XPC listeners, so what an old
 /// helper does with the unknown selector is observed rather than assumed.
+@Suite(.hangGuard)
 struct SleepHelperVersionQueryTests {
     private static let legacyBundle = "/Applications/Plume.app"
 
@@ -287,10 +288,22 @@ struct SleepHelperVersionQueryTests {
         #expect(reading == .init(answer: .refused, helperBundlePath: Self.legacyBundle, overrideEngaged: false))
     }
 
+    /// Each unanswered `helperBuild` times out only when the test advances
+    /// past it, and it is asked twice before it counts as refused.
     @Test func aHelperThatNeverAnswersTheVersionReadsAsRefused() async {
-        let server = FakeHelperServer(interface: NSXPCInterface(with: SleepHelperProtocol.self), exported: SilentVersionHelper())
-        let reading = await ask(server, timeout: 0.5)
-        #expect(reading == .init(answer: .refused, helperBundlePath: Self.legacyBundle, overrideEngaged: false))
+        let helper = SilentVersionHelper()
+        let server = FakeHelperServer(interface: NSXPCInterface(with: SleepHelperProtocol.self), exported: helper)
+        let scheduler = ManualTimeoutScheduler()
+        let reading = Task { await ask(server, scheduler: scheduler) }
+        var asks = helper.asks.makeAsyncIterator()
+        for _ in 0..<2 {
+            _ = await asks.next()
+            await scheduler.waitUntilScheduled()
+            scheduler.advance(by: .seconds(Self.timeout) - .milliseconds(1))
+            #expect(scheduler.pendingCount == 1)
+            scheduler.advance(by: .milliseconds(1))
+        }
+        #expect(await reading.value == .init(answer: .refused, helperBundlePath: Self.legacyBundle, overrideEngaged: false))
     }
 
     @Test func reportsAnOverrideHeldByAnyClient() async {
@@ -305,9 +318,16 @@ struct SleepHelperVersionQueryTests {
         #expect(reading == .init(answer: .unreachable, helperBundlePath: nil, overrideEngaged: false))
     }
 
-    private func ask(_ server: FakeHelperServer, timeout: TimeInterval = 5) async -> SleepHelperVersionQuery.Reading {
+    private static let timeout: TimeInterval = 5
+
+    /// The default scheduler never fires, so only the helper's answer or its
+    /// connection's failure ends a request.
+    private func ask(
+        _ server: FakeHelperServer, scheduler: ManualTimeoutScheduler = ManualTimeoutScheduler()
+    ) async -> SleepHelperVersionQuery.Reading {
         let reading = await SleepHelperVersionQuery.ask(
-            timeout: timeout,
+            timeout: Self.timeout,
+            scheduler: scheduler,
             connect: server.connect,
             legacyBundlePath: { Self.legacyBundle }
         )
@@ -341,8 +361,16 @@ private class CurrentHelper: LegacyHelper, SleepHelperProtocol {
     func helperBuild(reply: @escaping (String, String) -> Void) { reply("29", "/Users/me/Plume.app") }
 }
 
-private final class SilentVersionHelper: CurrentHelper {
-    override func helperBuild(reply: @escaping (String, String) -> Void) {}
+private final class SilentVersionHelper: CurrentHelper, @unchecked Sendable {
+    let asks: AsyncStream<Void>
+    private let asked: AsyncStream<Void>.Continuation
+
+    override init(engaged: Bool = false) {
+        (asks, asked) = AsyncStream.makeStream()
+        super.init(engaged: engaged)
+    }
+
+    override func helperBuild(reply: @escaping (String, String) -> Void) { asked.yield() }
 }
 
 private final class FakeHelperServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {

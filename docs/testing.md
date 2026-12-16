@@ -82,6 +82,15 @@ A test must pin the rest itself:
 
 System fonts and SF Symbols rasterize the same on every Mac with the same macOS version. A different macOS release can move text antialiasing, and the default tolerance absorbs only small differences: 6/255 per channel, and 0.05% of pixels. A one-point shift of a 10 pt glyph fails (`SnapshotTests` checks this). If every diff after a macOS update is text edges, re-record and commit the new references with the updated `SnapshotReferencesRecordedOn.txt`. System accessibility settings (Increase Contrast, Reduce Transparency) can't be overridden from SwiftUI. Record with them off.
 
+## Timing in tests
+
+A full run starves everything a wall clock assumes is free. Swift Testing runs every suite in one process, and tests that block (a synchronous `git`, a pipe read, a CPU-bound parse) fill the cooperative pool and the dispatch pool, so a hop to either, or to the main actor, can wait over a minute. A deadline in seconds, a count of `Task.yield()` turns, and a product timer the test races all fail under that load and pass alone. So a test never waits against the wall clock:
+
+- **A timeout that is part of the behavior goes through `TimeoutScheduler`.** The product takes `scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()`, and the test passes a `ManualTimeoutScheduler`. That fires only on `advance(by:)`, so a test can advance to just short of the timeout, assert nothing fired yet, then cross it. `waitUntilScheduled()` waits for the code to arm its timeout. A scheduler the test never advances means the timeout never fires, so only the event under test can end the wait. `AgentProcess`, `SleepHelperVersionQuery`, `StackStore`'s polls and `TranscriptStore`'s carried-subagent expiry are examples.
+- **A test that waits for something to happen awaits that event**: a callback such as `TranscriptStore.didRead`, an `AsyncStream` fed from a closure, `waitForObservedCondition` on observable state, or a line a child process prints. It sets no deadline of its own.
+- **A child process that must outlive a step waits on a file the test creates**, never on `sleep N`. A shell loop that also exits once its scratch directory is gone cleans up after a failed test.
+- **The hang guard is `@Suite(.hangGuard)`**, a five-minute `.timeLimit`. It ends a wait whose event never comes. The limit only cancels the test, so every wait must end on cancellation. `AsyncStream` iteration and `waitForObservedCondition` do. A continuation of your own needs `withTaskCancellationHandler`.
+
 ## Writing tests
 
 - **Tests that run `git commit` must set `commit.gpgsign false` on the scratch repo.** A signing config that prompts an external agent is unreachable from a test host: the commit hangs ~60s, then fails with exit 128. `WorkspaceProvisionerTests.makeRepository` does this.

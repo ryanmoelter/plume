@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Decides when `DaemonLidSleepOverride` reinstalls a helper older than the app.
 ///
@@ -167,10 +168,16 @@ nonisolated enum SleepHelperVersionQuery {
     /// the helper was being asked is seen before any reinstall.
     static func ask(
         timeout: TimeInterval,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
         connect: @escaping @Sendable () -> NSXPCConnection,
         legacyBundlePath: @Sendable () async -> String?
     ) async -> Reading {
-        let state: Bool? = await request(timeout: timeout, connect: connect) { helper, reply in
+        func request<Value: Sendable>(
+            _ send: @escaping @Sendable (any SleepHelperProtocol, @escaping @Sendable (Value) -> Void) -> Void
+        ) async -> Value? {
+            await Self.request(timeout: .seconds(timeout), scheduler: scheduler, connect: connect, send: send)
+        }
+        let state: Bool? = await request { helper, reply in
             helper.currentState { reply($0) }
         }
         guard let state else {
@@ -178,7 +185,7 @@ nonisolated enum SleepHelperVersionQuery {
         }
         var reading = Reading(answer: .refused, helperBundlePath: nil, overrideEngaged: state)
         for _ in 0..<2 {
-            let identity: HelperIdentity? = await request(timeout: timeout, connect: connect) { helper, reply in
+            let identity: HelperIdentity? = await request { helper, reply in
                 helper.helperBuild { reply(HelperIdentity(build: $0, bundlePath: $1)) }
             }
             if let identity {
@@ -190,7 +197,7 @@ nonisolated enum SleepHelperVersionQuery {
         if reading.answer == .refused {
             reading.helperBundlePath = await legacyBundlePath()
         }
-        let finalState: Bool? = await request(timeout: timeout, connect: connect) { helper, reply in
+        let finalState: Bool? = await request { helper, reply in
             helper.currentState { reply($0) }
         }
         reading.overrideEngaged = finalState ?? true
@@ -204,22 +211,30 @@ nonisolated enum SleepHelperVersionQuery {
 
     /// Nil on an XPC error or no reply within `timeout`.
     private static func request<Value: Sendable>(
-        timeout: TimeInterval,
+        timeout: Duration,
+        scheduler: any TimeoutScheduler,
         connect: @escaping @Sendable () -> NSXPCConnection,
         send: @escaping @Sendable (any SleepHelperProtocol, @escaping @Sendable (Value) -> Void) -> Void
     ) async -> Value? {
         let connection = connect()
         connection.resume()
         defer { connection.invalidate() }
-        return await withCheckedContinuation { continuation in
-            let once = ResumeOnce(continuation)
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { once.resume(nil) }
-            let helper = connection.remoteObjectProxyWithErrorHandler { _ in once.resume(nil) }
-            guard let helper = helper as? any SleepHelperProtocol else {
-                once.resume(nil)
-                return
+        let cancelTimeout = Mutex<(@Sendable () -> Void)?>(nil)
+        defer { cancelTimeout.withLock { $0?() } }
+        let once = ResumeOnce<Value>()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                once.attach(continuation)
+                cancelTimeout.withLock { $0 = scheduler.schedule(after: timeout) { once.resume(nil) } }
+                let helper = connection.remoteObjectProxyWithErrorHandler { _ in once.resume(nil) }
+                guard let helper = helper as? any SleepHelperProtocol else {
+                    once.resume(nil)
+                    return
+                }
+                send(helper) { once.resume($0) }
             }
-            send(helper) { once.resume($0) }
+        } onCancel: {
+            once.resume(nil)
         }
     }
 
@@ -281,13 +296,21 @@ nonisolated enum SleepHelperVersionQuery {
 private nonisolated final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value?, Never>?
+    /// Set once `resume` runs, so a continuation attached after it resumes at once.
+    private var result: Value??
 
-    init(_ continuation: CheckedContinuation<Value?, Never>) {
-        self.continuation = continuation
+    func attach(_ continuation: CheckedContinuation<Value?, Never>) {
+        let early: Value?? = lock.withLock {
+            if result == nil { self.continuation = continuation }
+            return result
+        }
+        if let early { continuation.resume(returning: early) }
     }
 
     func resume(_ value: Value?) {
-        let pending = lock.withLock {
+        let pending = lock.withLock { () -> CheckedContinuation<Value?, Never>? in
+            guard result == nil else { return nil }
+            result = .some(value)
             defer { continuation = nil }
             return continuation
         }

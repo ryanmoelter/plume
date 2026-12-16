@@ -198,10 +198,12 @@ final class CodexSharedAppServer {
         return result
     }
 
-    func readSideQuestionTurns(from endpoint: CodexAppServerClient, threadID: String, timeout: Duration) async throws -> JSONValue {
+    func readSideQuestionTurns(
+        from endpoint: CodexAppServerClient, threadID: String, timeout: Duration, scheduler: any TimeoutScheduler
+    ) async throws -> JSONValue {
         guard attached(endpoint) else { throw CodexAppServerClient.Failure.notRunning }
         let requestGeneration = generation
-        let result = try await physical.readSideQuestionTurns(threadID: threadID, timeout: timeout)
+        let result = try await physical.readSideQuestionTurns(threadID: threadID, timeout: timeout, scheduler: scheduler)
         guard attached(endpoint), generation == requestGeneration else { throw CodexAppServerClient.Failure.notRunning }
         return result
     }

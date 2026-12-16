@@ -31,10 +31,9 @@ nonisolated private final class LocalWebSocketServer: @unchecked Sendable {
             defer { Darwin.close(peer); connectedSignal.finish() }
             var noSignal: Int32 = 1
             setsockopt(peer, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-            // Generous, since a slow client can take seconds to answer the ping,
-            // and closing early fails its pong and ends the stream.
-            var timeout = timeval(tv_sec: 60, tv_usec: 0)
-            setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            // No receive timeout: a full run can hold the client's reader for
+            // over a minute, and closing first fails its pong and ends the
+            // stream. The client's close ends every wait here.
             var request = Data(), byte: UInt8 = 0
             while !request.suffix(4).elementsEqual([13,10,13,10]) {
                 guard Darwin.recv(peer, &byte, 1, 0) == 1 else { return }
@@ -66,6 +65,7 @@ nonisolated private final class LocalWebSocketServer: @unchecked Sendable {
     deinit { Darwin.close(fd); unlink(path) }
 }
 
+@Suite(.hangGuard)
 struct CodexUnixWebSocketTests {
     @Test func validatesAcceptWithoutCaseFoldingOrMissingUpgradeHeaders() {
         let response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: aB==\r\n\r\n"

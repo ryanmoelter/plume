@@ -6,6 +6,7 @@ import SwiftData
 /// `StartupWarmPass.directories(for:)` is the pure half of the warm pass — the
 /// part that decides what to watch, independent of the stores it feeds.
 @MainActor
+@Suite(.hangGuard)
 struct StartupWarmPassTests {
     private func container() throws -> ModelContainer {
         try ModelContainer(
@@ -60,17 +61,17 @@ struct StartupWarmPassTests {
     @Test func warmingTheSameDirectoryTwiceTakesOnlyOneWatch() async {
         var gitCalls: [String] = []
         var pullRequestCalls: [String] = []
-        // Zeroed so the assertion waits on scheduling alone, not a race
-        // against the production stagger interval.
+        let (calls, called) = AsyncStream.makeStream(of: Void.self)
         let pass = StartupWarmPass(
             watchGit: { gitCalls.append($0) },
-            watchPullRequests: { pullRequestCalls.append($0) },
+            watchPullRequests: { pullRequestCalls.append($0); called.yield() },
             staggerMilliseconds: 0
         )
 
         pass.warm(directories: ["/repo/one"])
         pass.warm(directories: ["/repo/one"])
-        await Self.waitUntil { gitCalls.count == 1 && pullRequestCalls.count == 1 }
+        var iterator = calls.makeAsyncIterator()
+        _ = await iterator.next()
 
         #expect(gitCalls == ["/repo/one"])
         #expect(pullRequestCalls == ["/repo/one"])
@@ -78,32 +79,20 @@ struct StartupWarmPassTests {
 
     @Test func warmingANewDirectoryLeavesAnAlreadyWarmedOneAlone() async {
         var gitCalls: [String] = []
+        let (calls, called) = AsyncStream.makeStream(of: Void.self)
         let pass = StartupWarmPass(
-            watchGit: { gitCalls.append($0) },
+            watchGit: { gitCalls.append($0); called.yield() },
             watchPullRequests: { _ in },
             staggerMilliseconds: 0
         )
+        var iterator = calls.makeAsyncIterator()
 
         pass.warm(directories: ["/repo/one"])
-        await Self.waitUntil { gitCalls.count == 1 }
+        _ = await iterator.next()
         pass.warm(directories: ["/repo/one", "/repo/two"])
-        await Self.waitUntil { gitCalls.count == 2 }
+        _ = await iterator.next()
 
         #expect(gitCalls.sorted() == ["/repo/one", "/repo/two"])
         #expect(gitCalls.filter { $0 == "/repo/one" }.count == 1)
-    }
-
-    /// Polls rather than sleeping a fixed duration, since the call lands on
-    /// a `Task` hop whose exact timing isn't worth pinning down. The pass
-    /// itself runs with no stagger in these tests, so the wait is only for
-    /// scheduling, not the production interval.
-    private static func waitUntil(
-        timeout: Duration = .seconds(5),
-        _ condition: () -> Bool
-    ) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
     }
 }

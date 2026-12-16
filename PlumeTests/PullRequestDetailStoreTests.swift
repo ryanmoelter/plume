@@ -329,7 +329,11 @@ struct PullRequestDetailStoreTests {
     @Test func aMergedPullRequestPollsLessOften() async throws {
         let data = try PullRequestDetailFixtures.data("plume-3")
         let github = FakeGitHub { _, _ in data }
-        let store = PullRequestDetailStore(reference: reference, directory: nil, pollInterval: .milliseconds(30), run: github.runner)
+        // Its own reference: the refresh records plume-3's title, which the
+        // suite's other tests would read for theirs.
+        let store = PullRequestDetailStore(
+            reference: PullRequestDetailFixtures.plume3, directory: nil, pollInterval: .milliseconds(30), run: github.runner
+        )
         await store.refresh()
         #expect(store.detail?.state == .merged)
         store.setActive(true)

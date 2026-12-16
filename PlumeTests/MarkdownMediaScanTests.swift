@@ -5,7 +5,7 @@ import Testing
 /// Media and details scanning over hostile text finishes and keeps its
 /// structure. Each input is one a backtracking regex took seconds over; a
 /// regression shows as the time limit, not as a tight wall-clock bound.
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct MarkdownMediaScanTests {
     private static func image(_ source: String, alt: String = "", link: String? = nil) -> MarkdownMedia {
         var media = MarkdownMedia(source: source, alt: alt, kind: .image)
