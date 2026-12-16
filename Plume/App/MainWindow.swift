@@ -108,8 +108,9 @@ struct MainWindow: View {
             if let selection, selection.available(reviewsEnabled: isEnabled) != selection { choose(.home) }
         }
         .onChange(of: selection) { old, new in
-            for id in [old?.taskID, new?.taskID].compactMap({ $0 }) {
-                tasks.first { $0.id == id }?.lastOpenedAt = Date()
+            TaskOpenStamps.shared.record([old?.taskID, new?.taskID].compactMap { $0 }) { [context] id, date in
+                let task = try? context.fetch(FetchDescriptor<WorkTask>(predicate: #Predicate { $0.id == id })).first
+                task?.lastOpenedAt = date
             }
         }
         .clearsUnreadOnView(of: selectedTask)
