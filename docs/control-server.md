@@ -166,7 +166,7 @@ A task switch and a tab switch each animate from a snapshot of the outgoing view
 - `PLUME_SWITCH_TRANSITION=off` cuts straight to the new view. Launch once with and once without it to compare `selectTask` numbers.
 - Every snapshot logs `switch-snapshot <ms> ms` under the `app` category, the main-thread time it took.
 
-The snapshot comes from the window server, so a switch made while the display sleeps or the session is locked gets no transition. A read sent while a transition runs still reads the new view: the snapshot is a picture above the window's content, and it registers no controls.
+The snapshot comes from the window server, so a switch made while the display sleeps or the session is locked gets no transition. A switch made while a transition runs takes no new snapshot: it carries on the running transition's overlay, since the window server may not have drawn that transition's latest frames yet. A selection that changes no pane's shown tab, such as focusing the other pane of a split, takes none either. A read sent while a transition runs still reads the new view: the snapshot is a picture above the window's content, and it registers no controls.
 
 ## Measuring a transcript append
 
