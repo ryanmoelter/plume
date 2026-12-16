@@ -379,7 +379,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let revision = referenceRevision
         let policy = turnPolicy
         var turns = ChatTurnCollapse.Plan.empty
-        let replyIsFinal = !status.isActive && !status.wantsAttention
+        let replyIsFinal = !ChatTurnCollapse.holdsTurnOpen(status)
         let workStartedAt = tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) }
         let pacing = tabID.map(ChatActivityPacing.forTab)
         let turnSummaries = turnSummaries
@@ -451,7 +451,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         )
         let turnEnded = status == .awaitingReply || status == .waitingOnSubagents
         heldTurnTargets = turnEnded ? revealModel?.unsettledTargets ?? [:] : [:]
-        if !heldTurnTargets.isEmpty { rebuilt = split(status == .waitingOnSubagents ? status : .working) }
+        if !heldTurnTargets.isEmpty { rebuilt = split(.working) }
         // Only now is `turns` the plan whose pieces the list draws.
         pacing?.commit()
         turnSummaries?.commit()

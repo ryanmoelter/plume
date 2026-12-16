@@ -96,7 +96,6 @@ struct ChatTurnToggleRow: View, ThemedView {
 
     private static func glyph(for activity: ChatTurnCollapse.Activity?) -> ChatActivityCaption.Glyph {
         switch activity {
-        case .waitingOnSubagents: .subagents
         case .waitingForYou, nil: .none
         case .tool, .describedTool, .working: .ellipsis
         }
@@ -108,7 +107,6 @@ struct ChatTurnToggleRow: View, ThemedView {
         }
         if let label = activity.toolLabel { return .fixed(label) }
         switch activity {
-        case .waitingOnSubagents: return .fixed(ChatWorkingIndicator.waitingCaption)
         case .waitingForYou: return .fixed("Waiting for you")
         case .working, .tool, .describedTool: return .verb
         }

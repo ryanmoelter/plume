@@ -179,7 +179,6 @@ enum ChatTurnCollapse {
     /// What a live turn is doing, as its row names it. The working verb and
     /// the clock are the view's, since they change with time alone.
     enum Activity: Equatable {
-        case waitingOnSubagents
         /// Paused on a permission prompt, a question or a plan.
         case waitingForYou
         /// A tool call still waiting on its result.
@@ -194,14 +193,13 @@ enum ChatTurnCollapse {
             switch self {
             case .tool(let name, let detail): detail.map { "\(name): \($0)" } ?? name
             case .describedTool(_, let description): description
-            case .waitingOnSubagents, .waitingForYou, .working: nil
+            case .waitingForYou, .working: nil
             }
         }
 
         /// The activity for the control server, which can't read the verb.
         var controlDescription: String {
             switch self {
-            case .waitingOnSubagents: "waiting on subagents"
             case .waitingForYou: "waiting for you"
             case .tool, .describedTool: toolLabel ?? ""
             case .working: "working"
@@ -254,7 +252,7 @@ enum ChatTurnCollapse {
     ) -> Turns {
         var turns = Turns()
         let ending = ending(of: messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
-        if status.isActive || status.wantsAttention, ending == .open {
+        if holdsTurnOpen(status), ending == .open {
             turns.liveStartedAt = policy.sentAt[messages[opener].id] ?? messages[opener].timestamp
             let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
             turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
@@ -281,7 +279,7 @@ enum ChatTurnCollapse {
         let key = opener.id
         let work = messages[run]
         let isFollowedByOpener = run.upperBound < messages.count
-        let isActive = status.isActive || status.wantsAttention
+        let isActive = holdsTurnOpen(status)
         let isFinished = ending == .paused
             || !work.contains(where: \.isLive) && !(isActive && !isFollowedByOpener)
         let isExpanded = policy.overrides[key] ?? !policy.collapsesFinishedTurns
@@ -358,9 +356,15 @@ enum ChatTurnCollapse {
         return restartedAfter && pauses(latest) ? .paused : .open
     }
 
+    /// Whether `status` leaves the tab's own turn open. Subagents still
+    /// working after the turn's end do not: the turn closes, and the wait
+    /// shows after it as the working indicator.
+    static func holdsTurnOpen(_ status: TaskStatus) -> Bool {
+        status == .working || status.wantsAttention
+    }
+
     /// What the live turn's row names, most pressing first.
     static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus) -> Activity {
-        if status == .waitingOnSubagents { return .waitingOnSubagents }
         if status.wantsAttention { return .waitingForYou }
         return newestUnansweredCall(in: work).map(activity(of:)) ?? .working
     }

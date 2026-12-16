@@ -636,8 +636,7 @@ struct ChatTurnCollapseTests {
     }
 
     @Test(arguments: [
-        (TaskStatus.waitingOnSubagents, false, ChatTurnCollapse.Activity.waitingOnSubagents),
-        (.permissionNeeded, false, .waitingForYou),
+        (TaskStatus.permissionNeeded, false, ChatTurnCollapse.Activity.waitingForYou),
         (.questionAsked, false, .waitingForYou),
         (.planApproval, false, .waitingForYou),
         (.working, false, .tool(name: "Read", detail: "a file")),
@@ -774,9 +773,48 @@ struct ChatTurnCollapseTests {
         #expect(plan.finishedMessageIDs.isEmpty)
         let expanded = pieces(Array(conversation.prefix(4)), status: .working, policy: .init(overrides: ["u1": true]))
         #expect(!expanded.contains { $0.content.isActivityIndicator })
+    }
 
-        let waiting = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .waitingOnSubagents, policy: .init())
-        #expect(waiting.toggle(before: "a1")?.activity == .waitingOnSubagents)
+    /// Subagents still working after the turn's end leave the turn closed,
+    /// with the wait drawn after it rather than in its row.
+    @Test func aTurnClosesWhenItEndsWithSubagentsStillWorking() {
+        let ended = Array(conversation.prefix(4))
+        let plan = ChatTurnCollapse.plan(for: ended, status: .waitingOnSubagents, policy: .init())
+        #expect(plan == ChatTurnCollapse.plan(for: ended, status: .awaitingReply, policy: .init()))
+        #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: false, duration: 94))
+        #expect(plan.liveTurnStartedAt == nil)
+        #expect(!plan.suppressesWorkingIndicator)
+        #expect(plan.finishedMessageIDs == ["a1", "a2", "a3"])
+
+        let waiting = pieces(ended, status: .waitingOnSubagents)
+        #expect(waiting.map(\.id) == pieces(ended).map(\.id) + [ChatPieceSplitter.workingID])
+        #expect(waiting.last?.content == .waitingOnSubagents)
+    }
+
+    /// A turn the CLI ended mid-call, such as one that launched background
+    /// subagents and stopped, closes on its last write.
+    @Test func aTurnWithAnUnansweredCallClosesWhileSubagentsWork() {
+        let plan = ChatTurnCollapse.plan(for: liveTurn, status: .waitingOnSubagents, policy: .init())
+        #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: false, duration: 30))
+        #expect(plan.newest.liveCalls.isEmpty)
+        let waiting = pieces(liveTurn, status: .waitingOnSubagents)
+        #expect(waiting.map(\.id) == ["u1/0/0", "u1/turn", ChatPieceSplitter.workingID])
+    }
+
+    @Test(arguments: [
+        (TaskStatus.working, true),
+        (.permissionNeeded, true),
+        (.questionAsked, true),
+        (.planApproval, true),
+        (.needsTerminalInput, true),
+        (.waitingOnSubagents, false),
+        (.waitingOnBackgroundTasks, false),
+        (.awaitingReply, false),
+        (.interrupted, false),
+        (.error, false)
+    ])
+    func onlyWorkOrAWaitForTheUserHoldsATurnOpen(status: TaskStatus, holdsOpen: Bool) {
+        #expect(ChatTurnCollapse.holdsTurnOpen(status) == holdsOpen)
     }
 
     /// The pacer hears of every call the live turn made, answered or not.
@@ -816,14 +854,12 @@ struct ChatTurnCollapseTests {
     }
 
     @Test func aCollapsedLiveRowStandsInForTheWorkingIndicator() {
-        for status in [TaskStatus.working, .waitingOnSubagents] {
-            let collapsed = pieces(liveTurn, status: status)
-            #expect(!collapsed.contains { $0.content.isActivityIndicator })
-            #expect(collapsed.map(\.id) == ["u1/0/0", "u1/turn"])
+        let collapsed = pieces(liveTurn, status: .working)
+        #expect(!collapsed.contains { $0.content.isActivityIndicator })
+        #expect(collapsed.map(\.id) == ["u1/0/0", "u1/turn"])
 
-            let expanded = pieces(liveTurn, status: status, policy: .init(overrides: ["u1": true]))
-            #expect(expanded.last?.id == ChatPieceSplitter.workingID)
-        }
+        let expanded = pieces(liveTurn, status: .working, policy: .init(overrides: ["u1": true]))
+        #expect(expanded.last?.id == ChatPieceSplitter.workingID)
     }
 
     /// The reply streaming under a collapsed row is still in flight, so it
