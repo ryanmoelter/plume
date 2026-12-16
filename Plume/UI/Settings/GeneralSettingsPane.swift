@@ -109,7 +109,7 @@ struct GeneralSettingsPane: View {
     private var worktreeBasePathBinding: Binding<String> {
         Binding(
             get: { settings.worktreeBasePath ?? "" },
-            set: { settings.worktreeBasePath = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            set: { settings.worktreeBasePath = $0.isEmpty ? nil : $0 }
         )
     }
 

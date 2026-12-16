@@ -94,6 +94,15 @@ struct BranchNamingTests {
         #expect(path == "/repo/.plume/worktrees/ryanm-child-scope-345c")
     }
 
+    @Test func surroundingWhitespaceIsTrimmedFromTheBasePath() {
+        #expect(WorkspaceProvisioner.worktreePath(
+            repository: "/repo", branch: "plume/x-0001", basePath: " /elsewhere\t"
+        ) == "/elsewhere/repo/plume-x-0001")
+        #expect(WorkspaceProvisioner.worktreePath(
+            repository: "/repo", branch: "plume/x-0001", basePath: " ~/wt "
+        ) == URL.homeDirectory.appending(path: "wt/repo/plume-x-0001").path)
+    }
+
     @Test func randomSuffixIsFourHexCharacters() {
         let suffix = WorkspaceProvisioner.randomSuffix()
         #expect(suffix.count == 4)
