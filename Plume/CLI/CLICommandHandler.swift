@@ -551,12 +551,13 @@ final class CLICommandHandler {
         }
         switch action {
         case .link:
-            guard let target = tab ?? TaskStore.primaryAgentTab(of: task) else {
-                return .failure("task has no agent tab")
+            if let target = tab ?? TaskStore.primaryAgentTab(of: task) {
+                TaskStore.linkLinearIssue(identifier, to: target)
+                tab = target
+            } else {
+                TaskStore.linkLegacyLinearIssue(identifier, to: task)
             }
-            TaskStore.linkLinearIssue(identifier, to: target)
             refreshLinearTeam(LinearIdentifier.teamKey(of: identifier))
-            tab = target
         case .unlink:
             if let tab {
                 TaskStore.unlinkLinearIssue(identifier, from: tab)

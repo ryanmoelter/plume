@@ -135,6 +135,16 @@ struct TaskStoreLinearLinkTests {
         return (task, context)
     }
 
+    @Test func aTaskWithNoAgentTabLinksInItsOwnData() throws {
+        let (task, _) = try makeTerminalOnlyTask(withLegacy: PullRequestReference(owner: "a", repo: "b", number: 3))
+
+        #expect(TaskStore.linkLegacyLinearIssue("plume-8", to: task))
+        #expect(!TaskStore.linkLegacyLinearIssue("not an issue", to: task))
+
+        let manual = TaskIntegrations.decode(task.integrationsData).linear?.manual.map(\.identifier)
+        #expect(manual == ["PLUME-7", "PLUME-8"])
+    }
+
     @Test func aTaskWithNoAgentTabUnlinksAndUnpinsInItsOwnData() throws {
         let reference = PullRequestReference(owner: "a", repo: "b", number: 3)
         let (task, _) = try makeTerminalOnlyTask(withLegacy: reference)

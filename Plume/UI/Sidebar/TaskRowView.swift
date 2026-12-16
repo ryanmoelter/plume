@@ -158,10 +158,10 @@ struct TaskRowView: View {
         links: [TaskRowDetails.LinkSet]
     ) -> [TaskRowDetails.Line] {
         let tabIDs = nestedAgentTabs.map(\.item.id)
-        let parents = nestedAgentTabs.map { entry -> Int? in
-            guard let parent = entry.item.parentTabID, parent != entry.item.id else { return nil }
-            return tabIDs.firstIndex(of: parent)
-        }
+        let parents = TaskRowDetails.parentIndices(
+            of: nestedAgentTabs.map(\.item),
+            topLevel: TaskStore.topLevelAgentTabs(of: task)
+        )
         let placement = nestedAgentTabs.isEmpty
             ? (task: links.first ?? TaskRowDetails.LinkSet(), agents: [])
             : TaskRowDetails.linkPlacement(links, parents: parents, depths: nestedAgentTabs.map(\.depth))

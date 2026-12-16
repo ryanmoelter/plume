@@ -962,6 +962,18 @@ enum TaskStore {
         updateLinearLinks(of: tab) { $0.unlink(identifier) }
     }
 
+    /// Links on the task itself, for a task with no agent tab.
+    @discardableResult
+    static func linkLegacyLinearIssue(_ identifier: String, to task: WorkTask) -> Bool {
+        guard let id = LinearIdentifier.normalize(identifier) else { return false }
+        updateLegacyIntegrations(of: task) { integrations in
+            var links = integrations.linear ?? LinearTaskLinks()
+            links.link(LinearIssueRef(identifier: id))
+            integrations.linear = links
+        }
+        return true
+    }
+
     /// Unlinks the issue on every agent tab where it is working, child
     /// sessions included, and writes nothing to any other tab. When no tab
     /// has it working, the unlink lands on the primary agent tab so one sent

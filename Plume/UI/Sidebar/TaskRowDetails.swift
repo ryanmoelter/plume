@@ -258,6 +258,16 @@ enum TaskRowDetails {
         }
     }
 
+    /// Each agent's parent index within `tabs`, nil for the tabs in `topLevel`.
+    static func parentIndices(of tabs: [TaskTab], topLevel: [TaskTab]) -> [Int?] {
+        let topLevelIDs = Set(topLevel.map(\.id))
+        let ids = tabs.map(\.id)
+        return tabs.map { tab in
+            guard !topLevelIDs.contains(tab.id), let parent = tab.parentTabID else { return nil }
+            return ids.firstIndex(of: parent)
+        }
+    }
+
     /// Where each agent's links show. `parents` holds each agent's parent index
     /// within `sets`, or nil for a top-level agent as `TaskStore.topLevelAgentTabs`
     /// defines it, so a detached child follows its parent like an attached one.

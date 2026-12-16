@@ -206,7 +206,7 @@ struct CLICommandHandlerTests {
         #expect(TaskStore.linearLinks(for: parent).isEmpty)
     }
 
-    @Test func linkingToATaskWithNoAgentTabFails() async throws {
+    @Test func linkingToATaskWithNoAgentTabLinksInItsOwnData() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let agent = try #require(task.tabs.first)
         TaskStore.addTab(to: task, kind: .terminal, in: context)
@@ -216,8 +216,8 @@ struct CLICommandHandlerTests {
 
         let response = await handler.handle(.linkIssue(.init(issue: "PLUME-289", taskID: task.id)))
 
-        #expect(!response.ok)
-        #expect(response.error == "task has no agent tab")
+        #expect(response.ok)
+        #expect(TaskIntegrations.decode(task.integrationsData).linear?.manual.map(\.identifier) == ["PLUME-289"])
     }
 
     @Test func unlinkingAnIssueDemotesIt() async throws {

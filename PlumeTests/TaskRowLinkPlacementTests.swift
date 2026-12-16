@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftData
 @testable import Plume
 
 /// Where a task row shows each agent's Linear issues and pinned pull
@@ -138,5 +139,25 @@ struct TaskRowLinkPlacementTests {
         #expect(owners[3] == "One")
         #expect(owners.last == "Two")
         #expect(keys[3] != keys.last)
+    }
+
+    @Test func aParentCycleHasOneTopLevelAgentAndKeepsItsLinks() throws {
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let first = try #require(task.tabs.first)
+        let second = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
+        first.parentTabID = second.id
+        second.parentTabID = first.id
+
+        let tabs = [first, second]
+        let parents = TaskRowDetails.parentIndices(of: tabs, topLevel: TaskStore.topLevelAgentTabs(of: task))
+        let placement = TaskRowDetails.linkPlacement([set(["A-1"]), set(["A-1"])], parents: parents)
+
+        #expect(parents == [nil, 0])
+        #expect(placement.task == set(["A-1"]))
     }
 }
