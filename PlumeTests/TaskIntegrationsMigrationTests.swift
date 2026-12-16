@@ -5,9 +5,8 @@ import SwiftData
 
 /// A store written before tabs held links opens with the current schema
 /// without being moved aside, and the migration moves each task's links and
-/// pins onto its first top-level agent tab, once. Its unlinks go onto the
-/// other agent tabs as suppressed, so a tab that never named the issue shows
-/// nothing. `Fixtures/TaskIntegrationsStore/README.md` describes the fixture.
+/// pins onto its first top-level agent tab, once, and writes no other tab.
+/// `Fixtures/TaskIntegrationsStore/README.md` describes the fixture.
 @MainActor
 struct TaskIntegrationsMigrationTests {
     private let taskA = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000000")!
@@ -67,9 +66,7 @@ struct TaskIntegrationsMigrationTests {
         #expect(moved.pullRequests?.pinned == pins)
         #expect(try tab("000000000002", of: a).integrationsData == nil)
         for suffix in ["000000000001", "000000000004"] {
-            let other = TaskIntegrations.decode(try tab(suffix, of: a).integrationsData)
-            #expect(other.linear == LinearTaskLinks(suppressed: ["PLUME-4"]))
-            #expect(other.pullRequests == nil)
+            #expect(try tab(suffix, of: a).integrationsData == nil)
         }
 
         let b = try #require(tasks[taskB])

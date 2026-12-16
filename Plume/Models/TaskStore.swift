@@ -962,10 +962,11 @@ enum TaskStore {
         updateLinearLinks(of: tab) { $0.unlink(identifier) }
     }
 
-    /// Unlinks the issue on every agent tab where it is working, and
-    /// suppresses it on the rest, child sessions included, so no agent in
-    /// the task can relink it by starting it. A task with no agent tab
-    /// records the unlink in `WorkTask.integrationsData`.
+    /// Unlinks the issue on every agent tab where it is working, child
+    /// sessions included, and writes nothing to any other tab. When no tab
+    /// has it working, the unlink lands on the primary agent tab so one sent
+    /// before evidence loads still sticks. A task with no agent tab records
+    /// the unlink in `WorkTask.integrationsData`.
     static func unlinkLinearIssue(_ identifier: String, from task: WorkTask, linear: LinearStore = .shared) {
         let id = identifier.uppercased()
         let agents = task.orderedLiveTabs.filter { $0.kind == .agent }
@@ -977,13 +978,12 @@ enum TaskStore {
             }
             return
         }
-        for tab in agents {
-            if linear.isWorking(id, on: tab, in: task) {
-                unlinkLinearIssue(id, from: tab)
-            } else {
-                updateLinearLinks(of: tab) { $0.suppress(id) }
-            }
+        let working = agents.filter { linear.isWorking(id, on: $0, in: task) }
+        if working.isEmpty {
+            if let primary = primaryAgentTab(of: task) { unlinkLinearIssue(id, from: primary) }
+            return
         }
+        for tab in working { unlinkLinearIssue(id, from: tab) }
     }
 
     /// Returns whether a task owns the tab.

@@ -838,7 +838,7 @@ struct LinearStoreTests {
         #expect(links.last?.sources == [.manual, .conversation])
     }
 
-    @Test func aTaskLevelUnlinkDemotesWhereWorkingAndHidesEverywhereElse() async throws {
+    @Test func aTaskLevelUnlinkDemotesOnlyWhereWorking() async throws {
         let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
         let harness = try await makeHarness([a])
         let container = try ModelContainer(
@@ -862,13 +862,50 @@ struct LinearStoreTests {
             #expect(harness.store.links(for: tab, in: task).map(\.role) == [.mentioned])
         }
         #expect(harness.store.links(for: mentioning, in: task).map(\.role) == [.mentioned])
+        #expect(mentioning.integrationsData == nil)
+        #expect(quiet.integrationsData == nil)
         #expect(harness.store.links(for: quiet, in: task).isEmpty)
+    }
 
-        TaskStore.recordAgentStartedLinearIssues(["PLUME-5"], inTab: quiet.id, among: [task])
-        #expect(harness.store.links(for: quiet, in: task).isEmpty)
-        quiet.branchName = "ryanm/plume-5-child"
-        #expect(harness.store.links(for: quiet, in: task).map(\.role) == [.mentioned])
-        #expect(harness.store.links(for: task).filter { $0.role == .working }.isEmpty)
+    @Test func aTaskLevelUnlinkWithNothingWorkingLandsOnThePrimaryAgentTab() async throws {
+        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
+        let harness = try await makeHarness([a])
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let primary = try #require(task.tabs.first)
+        let second = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
+        let child = TaskStore.addChildTab(to: task, parent: primary, in: context)
+
+        TaskStore.unlinkLinearIssue("plume-9", from: task, linear: harness.store)
+
+        #expect(TaskStore.linearLinks(for: primary) == LinearTaskLinks(unlinked: ["PLUME-9"]))
+        #expect(second.integrationsData == nil)
+        #expect(child.integrationsData == nil)
+    }
+
+    @Test func aTaskLevelUnlinkLeavesATabThatNeverLinkedTheIssueUnchanged() async throws {
+        let a = FakeLinearWorkspace(orgID: "A", teamKeys: ["PLUME"])
+        let harness = try await makeHarness([a])
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let linked = try #require(task.tabs.first)
+        let bystander = TaskStore.addTab(to: task, kind: .agent, selecting: false, in: context)
+        TaskStore.linkLinearIssue("PLUME-5", to: linked)
+        TaskStore.linkLinearIssue("PLUME-6", to: bystander)
+        let before = bystander.integrationsData
+
+        TaskStore.unlinkLinearIssue("PLUME-5", from: task, linear: harness.store)
+
+        #expect(bystander.integrationsData == before)
+        #expect(TaskStore.linearLinks(for: linked).unlinked == ["PLUME-5"])
     }
 
     // MARK: Delta sync

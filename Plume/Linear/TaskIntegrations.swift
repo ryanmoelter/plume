@@ -44,23 +44,17 @@ nonisolated struct LinearTaskLinks: Codable, Equatable {
     var agentStarted: [LinearIssueRef] = []
     /// Shown as mentioned whatever else links them, until linked again.
     var unlinked: [String] = []
-    /// Never working here, and shown as mentioned only when another source
-    /// on the tab names them, until linked again. A task-level unlink writes
-    /// these on the tabs where the issue was not working.
-    var suppressed: [String] = []
 
     init(
         manual: [LinearIssueRef] = [],
         promoted: [LinearIssueRef] = [],
         agentStarted: [LinearIssueRef] = [],
-        unlinked: [String] = [],
-        suppressed: [String] = []
+        unlinked: [String] = []
     ) {
         self.manual = manual
         self.promoted = promoted
         self.agentStarted = agentStarted
         self.unlinked = unlinked
-        self.suppressed = suppressed
     }
 
     init(from decoder: any Decoder) throws {
@@ -69,7 +63,6 @@ nonisolated struct LinearTaskLinks: Codable, Equatable {
         promoted = container.decodeLossyArray(LinearIssueRef.self, forKey: .promoted)
         agentStarted = container.decodeLossyArray(LinearIssueRef.self, forKey: .agentStarted)
         unlinked = container.decodeLossyArray(String.self, forKey: .unlinked)
-        suppressed = container.decodeLossyArray(String.self, forKey: .suppressed)
         // Earlier builds hid an unlinked issue under `dismissed`.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         for id in legacy.decodeLossyArray(String.self, forKey: .dismissed) where !unlinked.contains(id) {
@@ -78,7 +71,7 @@ nonisolated struct LinearTaskLinks: Codable, Equatable {
     }
 
     var isEmpty: Bool {
-        manual.isEmpty && promoted.isEmpty && agentStarted.isEmpty && unlinked.isEmpty && suppressed.isEmpty
+        manual.isEmpty && promoted.isEmpty && agentStarted.isEmpty && unlinked.isEmpty
     }
 
     mutating func link(_ ref: LinearIssueRef) {
@@ -91,11 +84,10 @@ nonisolated struct LinearTaskLinks: Codable, Equatable {
         Self.add(ref, to: &promoted)
     }
 
-    /// Returns whether anything changed. An unlinked or suppressed issue
-    /// stays that way.
+    /// Returns whether anything changed. An unlinked issue stays that way.
     @discardableResult
     mutating func recordAgentStarted(_ ref: LinearIssueRef) -> Bool {
-        guard !unlinked.contains(ref.identifier), !suppressed.contains(ref.identifier),
+        guard !unlinked.contains(ref.identifier),
               !agentStarted.contains(where: { $0.identifier == ref.identifier })
         else { return false }
         agentStarted.append(ref)
@@ -107,20 +99,12 @@ nonisolated struct LinearTaskLinks: Codable, Equatable {
     mutating func unlink(_ identifier: String) {
         let id = identifier.uppercased()
         removeLinks(id)
-        suppressed.removeAll { $0 == id }
         if !unlinked.contains(id) { unlinked.append(id) }
-    }
-
-    mutating func suppress(_ identifier: String) {
-        let id = identifier.uppercased()
-        removeLinks(id)
-        if !unlinked.contains(id), !suppressed.contains(id) { suppressed.append(id) }
     }
 
     private mutating func relink(_ identifier: String) {
         let id = identifier.uppercased()
         unlinked.removeAll { $0 == id }
-        suppressed.removeAll { $0 == id }
     }
 
     private mutating func removeLinks(_ id: String) {

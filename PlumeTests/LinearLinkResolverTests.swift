@@ -132,37 +132,6 @@ struct LinearLinkResolverTests {
         #expect(issues.map(\.role) == [.mentioned])
     }
 
-    @Test func aSuppressedIssueNoSourceNamesIsNotListed() {
-        var links = LinearTaskLinks()
-        links.suppress("PLUME-1")
-        #expect(resolve(links: links).isEmpty)
-    }
-
-    @Test func aSuppressedIssueAnotherSourceNamesIsMentioned() {
-        var links = LinearTaskLinks(manual: [LinearIssueRef(identifier: "PLUME-2")], suppressed: ["PLUME-1", "PLUME-2"])
-        let issues = resolve(
-            [evidence("PLUME-1", tool: "save_issue", state: "started")],
-            branch: ["PLUME-3"],
-            links: links
-        )
-        #expect(Dictionary(uniqueKeysWithValues: issues.map { ($0.identifier, $0.role) })
-            == ["PLUME-1": .mentioned, "PLUME-2": .mentioned, "PLUME-3": .working])
-
-        links.suppress("PLUME-3")
-        #expect(resolve(branch: ["PLUME-3"], links: links).map(\.role) == [.mentioned, .mentioned])
-    }
-
-    @Test func aSuppressedIssueIsNotRecordedAsStartedUntilLinked() {
-        var links = LinearTaskLinks()
-        links.suppress("PLUME-1")
-        let recorded = links.recordAgentStarted(LinearIssueRef(identifier: "PLUME-1"))
-        #expect(!recorded)
-
-        links.link(LinearIssueRef(identifier: "PLUME-1"))
-        #expect(links.suppressed.isEmpty)
-        #expect(resolve(links: links).map(\.role) == [.working])
-    }
-
     @Test func persistedAgentStartedIsWorking() {
         var links = LinearTaskLinks()
         links.agentStarted = [LinearIssueRef(identifier: "PLUME-3")]

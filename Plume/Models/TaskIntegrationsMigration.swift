@@ -4,9 +4,7 @@ import SwiftData
 
 /// Moves an older build's task-level links and pins onto the task's primary
 /// agent tab (`TaskStore.primaryAgentTab`), merging with whatever that tab
-/// already holds, and clears the task's field. The unlinked list goes onto
-/// the other live agent tabs, children included, as suppressed: no agent in
-/// the task can relink the issue, and it lists nowhere it never appeared. A
+/// already holds, and clears the task's field. No other tab is written. A
 /// task with no agent tab keeps its data until it gains one, so a second run
 /// changes nothing.
 enum TaskIntegrationsMigration {
@@ -30,15 +28,6 @@ enum TaskIntegrationsMigration {
         let source = TaskIntegrations.decode(task.integrationsData)
         let merged = merge(source, into: TaskIntegrations.decode(tab.integrationsData))
         tab.integrationsData = merged.isEmpty ? nil : merged.encoded()
-        if let unlinked = source.linear?.unlinked, !unlinked.isEmpty {
-            for other in task.orderedLiveTabs where other.kind == .agent && other.id != tab.id {
-                var integrations = TaskIntegrations.decode(other.integrationsData)
-                var links = integrations.linear ?? LinearTaskLinks()
-                for id in unlinked { links.suppress(id) }
-                integrations.linear = links
-                other.integrationsData = integrations.encoded()
-            }
-        }
         task.integrationsData = nil
         return true
     }
@@ -51,7 +40,6 @@ enum TaskIntegrationsMigration {
             links.promoted = union(links.promoted, linear.promoted)
             links.agentStarted = union(links.agentStarted, linear.agentStarted)
             links.unlinked = union(links.unlinked, linear.unlinked)
-            links.suppressed = union(links.suppressed, linear.suppressed)
             result.linear = links.isEmpty ? nil : links
         }
         if let pins = source.pullRequests {
