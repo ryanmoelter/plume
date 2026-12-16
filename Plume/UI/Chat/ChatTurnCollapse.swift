@@ -10,8 +10,8 @@ import Foundation
 /// Its work is everything the agent did on the way to its reply: thinking,
 /// tool calls, subagents and the text between them. Collapsed, the turn shows
 /// the toggle row and then only what the reader still needs: the final
-/// reply, notices, the questions and plans the user answered, and the input
-/// that arrived mid-turn.
+/// reply, notices, the questions and plans the user answered, the subagents
+/// it started, and what the user sent mid-turn.
 ///
 /// The toggle row is a piece of its own, and the work stays ordinary pieces
 /// after it that a collapsed turn simply never builds. So a collapsed turn
@@ -291,6 +291,7 @@ enum ChatTurnCollapse {
         let isExpanded = policy.overrides[key] ?? !policy.collapsesFinishedTurns
         let folded = fold(
             of: work,
+            after: opener,
             replyIsFinal: isFinished || replyIsFinal,
             keepsPendingCall: isNewest && !isFinished && status.wantsAttention
         )
@@ -532,16 +533,22 @@ enum ChatTurnCollapse {
     }
 
     /// Kept: the final reply, every notice, every question or plan, which
-    /// was the user's turn to answer, and every user-role line, which draws
-    /// as a one-line marker. The reply is the closing run of text and images
-    /// of the message that ended the turn: the last to carry `end_turn`, or
-    /// in a finished turn the last that `pauses`. Without one, a finished
-    /// turn, such as one interrupted, keeps the closing text of its last
-    /// assistant message, so a cut-off answer stays; a live turn keeps no
-    /// text, since any of it may yet be followed by a tool call. With
+    /// was the user's turn to answer, every subagent launch, whose row
+    /// tracks work that outlives the turn, and every user-role line but the
+    /// agent's own traffic (`foldsInput`). The reply is the closing run of
+    /// text and images of the message that ended the turn: the last to carry
+    /// `end_turn`, or in a finished turn the last that `pauses`. Without one,
+    /// a finished turn, such as one interrupted, keeps the closing text of
+    /// its last assistant message, so a cut-off answer stays; a live turn
+    /// keeps no text, since any of it may yet be followed by a tool call. With
     /// `keepsPendingCall`, the call the turn is parked on, the last block of
     /// its last message, stays too.
-    static func fold(of work: ArraySlice<ChatMessage>, replyIsFinal: Bool, keepsPendingCall: Bool = false) -> Fold {
+    static func fold(
+        of work: ArraySlice<ChatMessage>,
+        after opener: ChatMessage? = nil,
+        replyIsFinal: Bool,
+        keepsPendingCall: Bool = false
+    ) -> Fold {
         let last = work.last { $0.role == .assistant }
         let ending = endingMessage(of: work, replyIsFinal: replyIsFinal)
         let replyID = replyMessage(of: work, replyIsFinal: replyIsFinal)?.id
@@ -563,7 +570,29 @@ enum ChatTurnCollapse {
             }
             if !hidden.isEmpty { fold.hiddenBlocks[message.id] = hidden }
         }
+        for index in work.indices where work[index].role == .user {
+            let previous = index == work.startIndex ? opener : work[index - 1]
+            let followsSlashCommand = previous?.slashCommandText != nil
+            let hidden = IndexSet(work[index].blocks.indices.filter { blockIndex in
+                guard case .injected(let kind, _) = work[index].blocks[blockIndex] else { return false }
+                return foldsInput(kind, followsSlashCommand: followsSlashCommand)
+            })
+            guard !hidden.isEmpty else { continue }
+            fold.hiddenBlocks[work[index].id] = hidden
+            fold.hidesWork = true
+        }
         return fold
+    }
+
+    /// The agent's own traffic: a skill it ran, messages and notes from other
+    /// agents, and background tasks reporting back. The skill body after a
+    /// slash command is the user's own command, so it stays.
+    private static func foldsInput(_ kind: InjectedContent, followsSlashCommand: Bool) -> Bool {
+        switch kind {
+        case .skill: !followsSlashCommand
+        case .agentMessage, .sideSessionEvent, .taskNotification: true
+        default: false
+        }
     }
 
     /// The message whose closing text is the turn's reply: the last to carry
@@ -601,9 +630,17 @@ enum ChatTurnCollapse {
     private static func isKept(_ block: ChatBlock) -> Bool {
         switch block {
         case .notice: true
-        case .toolCall(let call): call.interactive != nil
+        case .toolCall(let call): call.interactive != nil || spawnsSubagent(call)
         default: false
         }
+    }
+
+    /// Codex names every collab call "Agent", its wait and close included,
+    /// and records which tool it was only in the summary (`CodexItemStore`).
+    private static func spawnsSubagent(_ call: ToolCall) -> Bool {
+        guard ChatSubagentOpener.spawnToolNames.contains(call.name) else { return false }
+        guard let detail = call.summary.detail, detail.hasPrefix("Agent(") else { return true }
+        return detail == "Agent(spawnAgent)"
     }
 }
 
