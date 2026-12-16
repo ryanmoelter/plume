@@ -65,7 +65,10 @@ struct TaskRowView: View {
 
     /// Folders come from the rule `directories` uses, so every group's
     /// directory is one the row watches.
-    private func agentGroups(for nested: [(item: TaskTab, depth: Int)]) -> [TaskRowDetails.AgentGroup] {
+    private func agentGroups(
+        for nested: [(item: TaskTab, depth: Int)],
+        links: [TaskRowDetails.LinkSet]
+    ) -> [TaskRowDetails.AgentGroup] {
         let tabs = nested.map(\.item)
         let directories = task.agentTabDirectories(of: tabs)
         let titles = tabs.map { TitleStore.shared.chipTitle(for: $0) }
@@ -82,7 +85,8 @@ struct TaskRowView: View {
             }
             return TaskRowDetails.AgentGroup(
                 header: header(for: tab, title: titles[index], label: labels[index], depth: nested[index].depth),
-                workspace: workspace
+                workspace: workspace,
+                linkLines: linkLines(links[index], groups: [workspace])
             )
         }
     }
@@ -122,38 +126,53 @@ struct TaskRowView: View {
         AppSettings.shared.showsLinearIssues && LinearStore.shared.isConfigured
     }
 
-    private var workingLinearIssues: [LinkedLinearIssue] {
-        guard showsLinear else { return [] }
-        return LinearStore.shared.links(for: task, branches: task.linearBranches).filter { $0.role == .working }
+    /// Each agent tab's working issues and pinned pull requests.
+    private func linkSets(of nestedAgentTabs: [(item: TaskTab, depth: Int)]) -> [TaskRowDetails.LinkSet] {
+        let showsPins = AppSettings.shared.showsPullRequestStatus
+        guard !nestedAgentTabs.isEmpty else {
+            return [TaskRowDetails.LinkSet(
+                issues: showsLinear ? LinearStore.shared.legacyLinks(for: task).filter { $0.role == .working } : [],
+                pinned: showsPins ? TaskStore.legacyPinnedPullRequests(of: task) : []
+            )]
+        }
+        return nestedAgentTabs.map { entry in
+            TaskRowDetails.LinkSet(
+                issues: showsLinear
+                    ? LinearStore.shared.links(for: entry.item, in: task).filter { $0.role == .working } : [],
+                pinned: showsPins ? TaskStore.pinnedPullRequests(of: entry.item) : []
+            )
+        }
     }
 
-    private var pinnedPullRequests: [PullRequestReference] {
-        guard AppSettings.shared.showsPullRequestStatus else { return [] }
-        return TaskStore.pinnedPullRequests(of: task)
+    private func linkLines(_ links: TaskRowDetails.LinkSet, groups: [TaskRowDetails.DirectoryGroup]) -> [TaskRowDetails.Line] {
+        TaskRowDetails.pinnedPullRequestLines(
+            links.pinned,
+            groups: groups,
+            details: { LinkedPullRequestStore.shared.detail(for: $0) }
+        )
+            + TaskRowDetails.linearLines(links.issues, states: { LinearStore.shared.state(for: $0) })
     }
 
     private func detailLines(
         nestedAgentTabs: [(item: TaskTab, depth: Int)],
-        working: [LinkedLinearIssue],
-        pinned: [PullRequestReference]
+        links: [TaskRowDetails.LinkSet]
     ) -> [TaskRowDetails.Line] {
-        func taskLines(groups: [TaskRowDetails.DirectoryGroup]) -> [TaskRowDetails.Line] {
-            TaskRowDetails.pinnedPullRequestLines(
-                pinned,
-                groups: groups,
-                details: { LinkedPullRequestStore.shared.detail(for: $0) }
-            )
-                + TaskRowDetails.linearLines(working, states: { LinearStore.shared.state(for: $0) })
-        }
+        let tabIDs = nestedAgentTabs.map(\.item.id)
+        let parents = TaskRowDetails.parentIndices(
+            of: nestedAgentTabs.map(\.item),
+            topLevel: TaskStore.topLevelAgentTabs(of: task)
+        )
+        let placement = nestedAgentTabs.isEmpty
+            ? (task: links.first ?? TaskRowDetails.LinkSet(), agents: [])
+            : TaskRowDetails.linkPlacement(links, parents: parents, depths: nestedAgentTabs.map(\.depth))
         if nestedAgentTabs.count <= 1 {
             let groups = directories.map(group(for:))
-            return TaskRowDetails.lines(groups: groups) + taskLines(groups: groups)
+            return TaskRowDetails.lines(groups: groups) + linkLines(placement.task, groups: groups)
         }
-        let agents = agentGroups(for: nestedAgentTabs)
-        let tabIDs = nestedAgentTabs.map(\.item.id)
+        let agents = agentGroups(for: nestedAgentTabs, links: placement.agents)
         return TaskRowDetails.lines(
             agents: agents,
-            taskLines: taskLines(groups: agents.map(\.workspace)),
+            taskLines: linkLines(placement.task, groups: agents.map(\.workspace)),
             activity: Set(tabIDs.filter { TaskActivityRow.hasActivity(tabIDs: [$0]) })
         )
     }
@@ -217,9 +236,10 @@ struct TaskRowView: View {
         let titleProvider = showsAgentProviders ? TaskRowDetails.titleProvider(in: nestedAgentTabs) : nil
         let agentTabIDs = nestedAgentTabs.map(\.item.id)
         let hasSeveralAgents = agentTabIDs.count > 1
-        let working = workingLinearIssues
-        let pinned = pinnedPullRequests
-        let allLines = detailLines(nestedAgentTabs: nestedAgentTabs, working: working, pinned: pinned)
+        let links = linkSets(of: nestedAgentTabs)
+        let working = Set(links.flatMap(\.issues).map(\.identifier))
+        let pinned = Self.distinct(links.flatMap(\.pinned))
+        let allLines = detailLines(nestedAgentTabs: nestedAgentTabs, links: links)
         let folded = AgentRowCap.fold(allLines, isExpanded: showsAllAgents, focusedTabID: focusedAgentTabID)
         let cap = folded.layout
         let rawLines = folded.lines
@@ -315,8 +335,8 @@ struct TaskRowView: View {
         .padding(.horizontal, AgentGroupBar.drawingOutset)
         .animatedHeight(alignment: .top)
         .padding(.horizontal, -AgentGroupBar.drawingOutset)
-        .linearIssueWatch(Set(working.map(\.identifier)))
-        .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, forTask: task.id) }
+        .linearIssueWatch(working)
+        .task(id: pinned) { LinkedPullRequestStore.shared.retain(pinned, owner: task.id) }
         .onChange(of: directories, initial: true) { _, current in
             watch(Set(current))
             // From a lifecycle event, never `body` — the store writes when the
@@ -802,7 +822,7 @@ struct TaskRowView: View {
                 value: TaskRowDetails.controlValue(line, owner: owner)
             )
         case .linearIssue(let identifier, let state):
-            LinearIssueLine(identifier: identifier, state: state)
+            LinearIssueLine(identifier: identifier, state: state, owner: owner)
         case .linearOverflow(let count):
             HStack(spacing: 4) {
                 LinearLogo(size: 10)
@@ -812,7 +832,7 @@ struct TaskRowView: View {
                     .emphasis(.secondary)
             }
         case .pinnedPullRequest(let reference, let detail):
-            PinnedPullRequestLine(reference: reference, detail: detail)
+            PinnedPullRequestLine(reference: reference, detail: detail, owner: owner)
         case .pinnedPullRequestOverflow(let count, _):
             PinnedPullRequestOverflowLine(count: count)
         case .activity(let tabID):
@@ -840,6 +860,11 @@ struct TaskRowView: View {
                 value: TaskRowDetails.controlValue(line, owner: owner)
             )
         }
+    }
+
+    private static func distinct(_ references: [PullRequestReference]) -> [PullRequestReference] {
+        var seen: Set<PullRequestReference> = []
+        return references.filter { seen.insert($0).inserted }
     }
 
     private func isUnread(status: TaskStatus) -> Bool {

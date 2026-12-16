@@ -33,6 +33,14 @@ import SwiftData
 ///   with PR #1801, and its child "Group the stack traces" in the same task
 ///   and folder, opened in the split's other pane, so it sits outside its
 ///   parent's run.
+/// - `links`: where Linear and pinned PR lines go. "Rework the sync engine"
+///   links PLUME-190 and pins #1902; its child "Profile the sync" has the
+///   same set and shows none, and "Document the sync" adds PLUME-191 and
+///   shows its whole set. In a second task, "Split the API client" and
+///   "Port the API tests" share PLUME-195 at the task level, and each shows
+///   its own: PLUME-196 and PLUME-197. Each of its tabs shows a one-exchange
+///   chat from a transcript written under Application Support, so selecting
+///   one mounts the info pane.
 @MainActor
 enum ChildSessionFixtures {
     private static let root = "/tmp/plume-fixtures/child-sessions"
@@ -47,7 +55,7 @@ enum ChildSessionFixtures {
 
     static func seed(_ spec: String, in context: ModelContext) -> [WorkTask] {
         var cases = spec.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-        if cases.contains("all") { cases = ["nested", "two-top", "cap", "detached", "lone", "split"] }
+        if cases.contains("all") { cases = ["nested", "two-top", "cap", "detached", "lone", "split", "links"] }
         let existing = (try? context.fetch(FetchDescriptor<WorkTask>())) ?? []
         var tasks: [WorkTask] = []
         seedLinearIssues()
@@ -103,8 +111,8 @@ enum ChildSessionFixtures {
                 let repro = child("Reproduce the crash", of: login, in: task, folder: loginFolder)
                 _ = child("Collect merged PRs", of: notes, in: task, folder: siteFolder)
                 set(.questionAsked, on: repro, in: task)
-                pin(1388, "Bump Sparkle to 2.7", to: task)
-                _ = TaskStore.linkLinearIssue("PLUME-141", to: task)
+                pin(1388, "Bump Sparkle to 2.7", to: login, in: task)
+                _ = TaskStore.linkLinearIssue("PLUME-141", to: login)
             case "cap":
                 let folder = worktree("plume-150-docs-audit", branch: "ryanm/plume-150-docs-audit", pullRequest: .localOnly)
                 let (task, parent) = newTask("Audit the docs", in: folder)
@@ -132,12 +140,61 @@ enum ChildSessionFixtures {
                 let (task, parent) = newTask("Triage the crash reports", in: folder)
                 let traces = child("Group the stack traces", of: parent, in: task, folder: folder)
                 TaskStore.openInSplit(traces, side: .right, in: task)
+            case "links":
+                let parentFolder = worktree("plume-190-sync", branch: "ryanm/sync-engine",
+                                            pullRequest: pullRequest(1901, "Rework the sync engine"))
+                let (parentTask, parent) = newTask("Rework the sync engine", in: parentFolder)
+                let mirror = child("Profile the sync", of: parent, in: parentTask, folder: parentFolder)
+                let docs = child("Document the sync", of: parent, in: parentTask, folder: parentFolder)
+                for tab in [parent, mirror] {
+                    _ = TaskStore.linkLinearIssue("PLUME-190", to: tab)
+                    pin(1902, "Drop the old sync queue", to: tab, in: parentTask)
+                }
+                _ = TaskStore.linkLinearIssue("PLUME-190", to: docs)
+                _ = TaskStore.linkLinearIssue("PLUME-191", to: docs)
+
+                let apiFolder = worktree("plume-195-api", branch: "ryanm/api-split",
+                                         pullRequest: pullRequest(1951, "Split the API client"))
+                let (pairTask, api) = newTask("Split the API client", in: apiFolder)
+                let tests = TaskStore.addTab(to: pairTask, kind: .agent, selecting: false, in: context)
+                place(tests, "Port the API tests", in: apiFolder)
+                for tab in [api, tests] { _ = TaskStore.linkLinearIssue("PLUME-195", to: tab) }
+                _ = TaskStore.linkLinearIssue("PLUME-196", to: api)
+                _ = TaskStore.linkLinearIssue("PLUME-197", to: tests)
+                for tab in [parent, mirror, docs, api, tests] { seedTranscript(for: tab) }
             default:
                 Log.app.error("Unknown PLUME_SEED_CHILD_SESSIONS case \(seedCase, privacy: .public)")
             }
         }
         Log.app.info("Smoke harness seeded \(tasks.count) child-session task(s)")
         return tasks
+    }
+
+    /// A one-exchange transcript, so the tab shows a chat and its info pane
+    /// rather than the empty state.
+    private static func seedTranscript(for tab: TaskTab) {
+        let folder = AppPaths.applicationSupport.appending(path: "fixtures/child-sessions")
+        let file = folder.appending(path: "\(tab.id.uuidString).jsonl")
+        let sessionID = tab.id.uuidString.lowercased()
+        let cwd = tab.workingDirectoryPath ?? ""
+        let rows: [[String: Any]] = [
+            ["type": "user", "uuid": "\(sessionID)-1", "parentUuid": NSNull(), "isSidechain": false,
+             "sessionId": sessionID, "cwd": cwd, "timestamp": "2026-12-01T10:00:00.000Z",
+             "message": ["role": "user", "content": tab.title]],
+            ["type": "assistant", "uuid": "\(sessionID)-2", "parentUuid": "\(sessionID)-1", "isSidechain": false,
+             "sessionId": sessionID, "cwd": cwd, "timestamp": "2026-12-01T10:00:05.000Z",
+             "message": ["role": "assistant", "content": [["type": "text", "text": "On it."]]]],
+        ]
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let lines = try rows.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+            try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            Log.app.error("Couldn't write a fixture transcript: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        tab.sessionJSONLPath = file.path
+        TranscriptStore.shared.watch(tabID: tab.id, transcriptPath: file.path)
     }
 
     private static func worktree(_ name: String, branch: String, pullRequest: PullRequestFetchState) -> Folder {
@@ -177,14 +234,14 @@ enum ChildSessionFixtures {
         ))
     }
 
-    private static func pin(_ number: Int, _ title: String, to task: WorkTask) {
+    private static func pin(_ number: Int, _ title: String, to tab: TaskTab, in task: WorkTask) {
         let reference = PullRequestReference(owner: "ryanmoelter", repo: "plume", number: number)
-        TaskStore.pinPullRequest(reference, to: task)
+        TaskStore.pinPullRequest(reference, to: tab)
         var entry = MentionCandidate.PullRequestEntry(
             number: number, title: title, url: reference.url, state: .open, isDraft: false, updatedAt: nil
         )
         entry.checkContexts = [CheckContext(name: "build", conclusion: "SUCCESS")]
-        LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), forTask: task.id)
+        LinkedPullRequestStore.shared.seedFixture(reference, detail: .pullRequest(entry), owner: task.id)
     }
 
     private static func seedLinearIssues() {
@@ -206,6 +263,11 @@ enum ChildSessionFixtures {
         issue("PLUME-141", "Write the 0.21 release notes", "Todo", .unstarted, "#e2e2e2")
         issue("PLUME-150", "Audit the docs", "In Progress", .started, "#f2c94c")
         issue("PLUME-160", "Review the stack fixes", "In Review", .started, "#0f783c")
+        issue("PLUME-190", "Rework the sync engine", "In Progress", .started, "#f2c94c")
+        issue("PLUME-191", "Document the sync engine", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-195", "Split the API client", "In Progress", .started, "#f2c94c")
+        issue("PLUME-196", "Move requests into modules", "Todo", .unstarted, "#e2e2e2")
+        issue("PLUME-197", "Port the API tests", "Todo", .unstarted, "#e2e2e2")
     }
 }
 #endif

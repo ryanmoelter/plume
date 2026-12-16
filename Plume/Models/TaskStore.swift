@@ -129,6 +129,7 @@ enum TaskStore {
         }
         context.insert(tab)
         task.tabs.append(tab)
+        if kind == .agent { TaskIntegrationsMigration.migrate(task) }
         if selecting { selectTab(tab, in: task) }
         return tab
     }
@@ -760,9 +761,8 @@ enum TaskStore {
             GitStateStore.shared.forget(directory: directory)
             PullRequestStore.shared.forget(directory: directory)
         }
-        LinearMentionTracker.shared.forget(taskID: task.id)
-        LinearStore.shared.forget(taskID: task.id)
-        LinkedPullRequestStore.shared.forget(taskID: task.id)
+        LinkedPullRequestStore.shared.release(owner: task.id)
+        LinearStore.shared.forgetLinks(ownerID: task.id)
         context.delete(task)
     }
 
@@ -877,6 +877,9 @@ enum TaskStore {
         CodexItemStore.shared.forget(tabID: tabID)
         CodexCatalogStore.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)
+        LinearMentionTracker.shared.forget(tabID: tabID)
+        LinkedPullRequestStore.shared.release(owner: tabID)
+        LinearStore.shared.forgetLinks(ownerID: tabID)
     }
 
     /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.
@@ -917,35 +920,93 @@ enum TaskStore {
 
     // MARK: - Linear links
 
-    static func linearLinks(for task: WorkTask) -> LinearTaskLinks {
-        TaskIntegrations.decode(task.integrationsData).linear ?? LinearTaskLinks()
+    /// The agent tabs whose parent is not an agent tab of the same task. A
+    /// child whose parent closed or moved to another task counts. A detached
+    /// child whose parent is still in the task does not, though the sidebar
+    /// draws it at depth 0. A parent cycle falls back to the tabs
+    /// `nestedByParent` puts at depth 0.
+    static func topLevelAgentTabs(of task: WorkTask) -> [TaskTab] {
+        let agents = task.orderedLiveTabs.filter { $0.kind == .agent }
+        let ids = Set(agents.map(\.id))
+        let topLevel = agents.filter { tab in
+            guard let parent = tab.parentTabID, parent != tab.id else { return true }
+            return !ids.contains(parent)
+        }
+        guard topLevel.isEmpty, let first = agents.first else { return topLevel }
+        let roots = nestedByParent(agents, id: \.id, parentID: \.parentTabID).filter { $0.depth == 0 }.map(\.item)
+        return roots.isEmpty ? [first] : roots
+    }
+
+    /// The tab a task-level link or pin lands on: the first top-level agent tab.
+    static func primaryAgentTab(of task: WorkTask) -> TaskTab? {
+        topLevelAgentTabs(of: task).first
+    }
+
+    static func linearLinks(for tab: TaskTab) -> LinearTaskLinks {
+        TaskIntegrations.decode(tab.integrationsData).linear ?? LinearTaskLinks()
     }
 
     /// Returns false for input that is not an identifier or issue URL.
     @discardableResult
-    static func linkLinearIssue(_ identifier: String, to task: WorkTask) -> Bool {
+    static func linkLinearIssue(_ identifier: String, to tab: TaskTab) -> Bool {
         guard let id = LinearIdentifier.normalize(identifier) else { return false }
-        updateLinearLinks(of: task) { $0.link(LinearIssueRef(identifier: id)) }
+        updateLinearLinks(of: tab) { $0.link(LinearIssueRef(identifier: id)) }
         return true
     }
 
-    static func promoteLinearIssue(_ identifier: String, in task: WorkTask) {
-        updateLinearLinks(of: task) { $0.promote(LinearIssueRef(identifier: identifier)) }
+    static func promoteLinearIssue(_ identifier: String, in tab: TaskTab) {
+        updateLinearLinks(of: tab) { $0.promote(LinearIssueRef(identifier: identifier)) }
     }
 
-    static func unlinkLinearIssue(_ identifier: String, from task: WorkTask) {
-        updateLinearLinks(of: task) { $0.unlink(identifier) }
+    static func unlinkLinearIssue(_ identifier: String, from tab: TaskTab) {
+        updateLinearLinks(of: tab) { $0.unlink(identifier) }
+    }
+
+    /// Links on the task itself, for a task with no agent tab.
+    @discardableResult
+    static func linkLegacyLinearIssue(_ identifier: String, to task: WorkTask) -> Bool {
+        guard let id = LinearIdentifier.normalize(identifier) else { return false }
+        updateLegacyIntegrations(of: task) { integrations in
+            var links = integrations.linear ?? LinearTaskLinks()
+            links.link(LinearIssueRef(identifier: id))
+            integrations.linear = links
+        }
+        return true
+    }
+
+    /// Unlinks the issue on every agent tab where it is working, child
+    /// sessions included, and writes nothing to any other tab. When no tab
+    /// has it working, the unlink lands on the primary agent tab so one sent
+    /// before evidence loads still sticks. A task with no agent tab records
+    /// the unlink in `WorkTask.integrationsData`.
+    static func unlinkLinearIssue(_ identifier: String, from task: WorkTask, linear: LinearStore = .shared) {
+        let id = identifier.uppercased()
+        let agents = task.orderedLiveTabs.filter { $0.kind == .agent }
+        guard !agents.isEmpty else {
+            updateLegacyIntegrations(of: task) { integrations in
+                var links = integrations.linear ?? LinearTaskLinks()
+                links.unlink(id)
+                integrations.linear = links
+            }
+            return
+        }
+        let working = agents.filter { linear.isWorking(id, on: $0, in: task) }
+        if working.isEmpty {
+            if let primary = primaryAgentTab(of: task) { unlinkLinearIssue(id, from: primary) }
+            return
+        }
+        for tab in working { unlinkLinearIssue(id, from: tab) }
     }
 
     /// Returns whether a task owns the tab.
     @discardableResult
     static func recordAgentStartedLinearIssues(
         _ identifiers: Set<String>,
-        inTaskOwningTab tabID: UUID,
+        inTab tabID: UUID,
         among tasks: [WorkTask]
     ) -> Bool {
-        guard let task = tasks.first(where: { $0.tabs.contains { $0.id == tabID } }) else { return false }
-        updateLinearLinks(of: task) { links in
+        guard let tab = tasks.lazy.flatMap(\.liveTabs).first(where: { $0.id == tabID }) else { return false }
+        updateLinearLinks(of: tab) { links in
             for identifier in identifiers.sorted() {
                 links.recordAgentStarted(LinearIssueRef(identifier: identifier))
             }
@@ -954,46 +1015,70 @@ enum TaskStore {
     }
 
     /// Writes only a changed value, so an idempotent call costs no save.
-    private static func updateLinearLinks(of task: WorkTask, _ change: (inout LinearTaskLinks) -> Void) {
-        var integrations = TaskIntegrations.decode(task.integrationsData)
+    private static func updateLinearLinks(of tab: TaskTab, _ change: (inout LinearTaskLinks) -> Void) {
+        var integrations = TaskIntegrations.decode(tab.integrationsData)
         let before = integrations.linear ?? LinearTaskLinks()
         var links = before
         change(&links)
         guard links != before else { return }
         integrations.linear = links.isEmpty ? nil : links
-        task.integrationsData = integrations.encoded()
+        tab.integrationsData = integrations.isEmpty ? nil : integrations.encoded()
     }
 
     // MARK: - Pinned pull requests
 
-    static func pinnedPullRequests(of task: WorkTask) -> [PullRequestReference] {
-        LinkedPullRequestStore.shared.pinned(of: task)
+    static func pinnedPullRequests(of tab: TaskTab) -> [PullRequestReference] {
+        LinkedPullRequestStore.shared.pinned(of: tab)
+    }
+
+    /// The pins left in `WorkTask.integrationsData` for a task with no agent
+    /// tab to take them.
+    static func legacyPinnedPullRequests(of task: WorkTask) -> [PullRequestReference] {
+        TaskIntegrations.decode(task.integrationsData).pullRequests?.pinned ?? []
+    }
+
+    static func unpinLegacyPullRequest(_ reference: PullRequestReference, from task: WorkTask) {
+        updateLegacyIntegrations(of: task) { integrations in
+            var links = integrations.pullRequests ?? PullRequestTaskLinks()
+            links.unpin(reference)
+            integrations.pullRequests = links
+        }
+    }
+
+    private static func updateLegacyIntegrations(of task: WorkTask, _ change: (inout TaskIntegrations) -> Void) {
+        let before = TaskIntegrations.decode(task.integrationsData)
+        var integrations = before
+        change(&integrations)
+        if integrations.linear?.isEmpty == true { integrations.linear = nil }
+        if integrations.pullRequests?.isEmpty == true { integrations.pullRequests = nil }
+        guard integrations != before else { return }
+        task.integrationsData = integrations.isEmpty ? nil : integrations.encoded()
     }
 
     /// Returns false for input that is not a pull request URL or `owner/repo#123`.
     @discardableResult
-    static func pinPullRequest(_ input: String, to task: WorkTask) -> Bool {
+    static func pinPullRequest(_ input: String, to tab: TaskTab) -> Bool {
         guard let reference = PullRequestReference.parse(input) else { return false }
-        pinPullRequest(reference, to: task)
+        pinPullRequest(reference, to: tab)
         return true
     }
 
-    static func pinPullRequest(_ reference: PullRequestReference, to task: WorkTask) {
-        updatePullRequestLinks(of: task) { $0.pin(reference) }
+    static func pinPullRequest(_ reference: PullRequestReference, to tab: TaskTab) {
+        updatePullRequestLinks(of: tab) { $0.pin(reference) }
     }
 
-    static func unpinPullRequest(_ reference: PullRequestReference, from task: WorkTask) {
-        updatePullRequestLinks(of: task) { $0.unpin(reference) }
+    static func unpinPullRequest(_ reference: PullRequestReference, from tab: TaskTab) {
+        updatePullRequestLinks(of: tab) { $0.unpin(reference) }
     }
 
-    private static func updatePullRequestLinks(of task: WorkTask, _ change: (inout PullRequestTaskLinks) -> Void) {
-        var integrations = TaskIntegrations.decode(task.integrationsData)
+    private static func updatePullRequestLinks(of tab: TaskTab, _ change: (inout PullRequestTaskLinks) -> Void) {
+        var integrations = TaskIntegrations.decode(tab.integrationsData)
         let before = integrations.pullRequests ?? PullRequestTaskLinks()
         var links = before
         change(&links)
         guard links != before else { return }
         integrations.pullRequests = links.isEmpty ? nil : links
-        task.integrationsData = integrations.encoded()
+        tab.integrationsData = integrations.isEmpty ? nil : integrations.encoded()
     }
 
     // MARK: - Reorder
@@ -1067,6 +1152,7 @@ enum TaskStore {
         var ordered = target
         ordered.insert(contentsOf: moving, at: min(move.gap, ordered.count))
         reindex(ordered)
+        if moving.contains(where: { $0.kind == .agent }) { TaskIntegrationsMigration.migrate(destination) }
         if selectAfterMove {
             selectTab(tab, in: destination)
         }

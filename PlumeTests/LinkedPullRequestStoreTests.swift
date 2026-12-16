@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import Plume
 
@@ -48,6 +49,27 @@ struct LinkedPullRequestStoreTests {
         #expect(await counter.value == 1)
     }
 
+    @Test func pinsAndReferencesAreEachTabsOwn() throws {
+        let container = try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        )
+        let context = ModelContext(container)
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        let store = LinkedPullRequestStore(run: { _ in Data() })
+        let pinned = PullRequestReference(owner: "a", repo: "b", number: 1)
+        let mentioned = PullRequestReference(owner: "a", repo: "b", number: 2)
+        child.integrationsData = TaskIntegrations(pullRequests: PullRequestTaskLinks(pinned: [pinned])).encoded()
+        store.replace(tabID: child.id, references: [mentioned])
+
+        #expect(store.pinned(of: child) == [pinned])
+        #expect(store.pinned(of: parent).isEmpty)
+        #expect(store.references(for: child) == [mentioned])
+        #expect(store.references(for: parent).isEmpty)
+    }
+
     @Test func forgettingATabPrunesUnreferencedDetails() async {
         let error = missingRepository
         let store = LinkedPullRequestStore(run: { _ in throw error })
@@ -68,12 +90,12 @@ struct LinkedPullRequestStoreTests {
         let task = UUID()
         let ref = PullRequestReference(owner: "a", repo: "b", number: 1)
         store.replace(tabID: tab, references: [ref])
-        store.retain([ref], forTask: task)
+        store.retain([ref], owner: task)
         for _ in 0..<200 where store.detail(for: ref) == nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(store.detail(for: ref) == .unavailable)
         store.forget(tabID: tab)
         #expect(store.detail(for: ref) == .unavailable)
-        store.forget(taskID: task)
+        store.release(owner: task)
         #expect(store.detail(for: ref) == nil)
     }
 
@@ -85,12 +107,12 @@ struct LinkedPullRequestStoreTests {
         let mentioned = PullRequestReference(owner: "a", repo: "b", number: 1)
         let pinnedOnly = PullRequestReference(owner: "a", repo: "b", number: 2)
         store.replace(tabID: tab, references: [mentioned])
-        store.retain([mentioned, pinnedOnly], forTask: task)
+        store.retain([mentioned, pinnedOnly], owner: task)
         for _ in 0..<200 where store.detail(for: pinnedOnly) == nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(store.detail(for: mentioned) == .unavailable)
         #expect(store.detail(for: pinnedOnly) == .unavailable)
 
-        store.retain([], forTask: task)
+        store.retain([], owner: task)
         #expect(store.detail(for: mentioned) == .unavailable)
         #expect(store.detail(for: pinnedOnly) == nil)
     }
@@ -101,12 +123,12 @@ struct LinkedPullRequestStoreTests {
         let second = UUID()
         let ref = PullRequestReference(owner: "a", repo: "b", number: 1)
         #expect(!store.isPolling)
-        store.retain([ref], forTask: first)
-        store.retain([ref], forTask: second)
+        store.retain([ref], owner: first)
+        store.retain([ref], owner: second)
         #expect(store.isPolling)
-        store.retain([], forTask: first)
+        store.retain([], owner: first)
         #expect(store.isPolling)
-        store.forget(taskID: second)
+        store.release(owner: second)
         #expect(!store.isPolling)
     }
 
@@ -121,7 +143,7 @@ struct LinkedPullRequestStoreTests {
             now: { clock.now }
         )
         let ref = PullRequestReference(owner: "a", repo: "b", number: 1)
-        store.retain([ref], forTask: UUID())
+        store.retain([ref], owner: UUID())
         for _ in 0..<200 where await counter.value < 1 { try? await Task.sleep(for: .milliseconds(10)) }
         // Lets the failure land before the poll.
         try? await Task.sleep(for: .milliseconds(50))

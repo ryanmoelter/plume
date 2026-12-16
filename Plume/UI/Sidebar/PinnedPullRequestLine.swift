@@ -1,28 +1,33 @@
 import SwiftUI
 
-/// A pull request pinned to the task, as one line under its name in the sidebar.
+/// A pull request pinned to an agent tab, as one line under its name in the sidebar.
 struct PinnedPullRequestLine: View {
     let reference: PullRequestReference
     let detail: LinkedPullRequestStore.Detail?
+    /// The agent header the line sits under, which tells a driver apart the
+    /// same pull request under two agents.
+    var owner: String? = nil
 
     var body: some View {
-        Group {
+        HStack(spacing: 4) {
             if case .pullRequest(let pull) = detail {
                 PullRequestLine(summary: PullRequestSummary(pull), titleKey: reference, forge: reference.forge)
             } else {
-                HStack(spacing: 4) {
-                    ForgeMarkCell(forge: reference.forge)
-                    PinnedPullRequestOverflowLine.symbol
-                    Text(verbatim: reference.numberLabel)
-                        .font(.caption)
-                        .emphasis(.secondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+                ForgeMarkCell(forge: reference.forge)
+                PinnedPullRequestOverflowLine.symbol
+                Text(verbatim: reference.numberLabel)
+                    .font(.caption)
+                    .emphasis(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
         }
         .help(reference.url)
-        .plumeID(AccessibilityID.taskPinnedPullRequestLine, label: reference.numberLabel, value: reference.url)
+        .plumeID(
+            AccessibilityID.taskPinnedPullRequestLine,
+            label: owner.map { "\(reference.numberLabel) · \($0)" } ?? reference.numberLabel,
+            value: ([reference.url] + (owner.map { ["agent: \($0)"] } ?? [])).joined(separator: "; ")
+        )
     }
 }
 

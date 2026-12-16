@@ -208,6 +208,7 @@ For performance, measure first. `scripts/profile-chat-scroll.sh <seconds>` recor
 - **Every external service a feature depends on gets a stateful `#if DEBUG` fake behind the feature's protocol**, picked by a launch variable, so agents build, test and drive it offline. `docs/fake-backends.md` is the rule and recipe; the fake GitHub backend in `docs/review.md` is the example.
 - **Every SwiftData stored property needs a default value**, so lightweight migration keeps working as the schema grows.
 - **Each tab owns its workspace** (`TaskTab.workspace`: kind, folder, repository, branch); a new tab copies the one the user is on. **A task owns only the worktrees Plume created for it** (`WorkTask.ownedWorktrees`, see `OwnedWorktree`), and archive and delete offer to remove only those. A tab's folder never implies ownership, because it follows `cd`. Resolve a tab's folder through `TabDirectoryStore.directory(for:)`.
+- **Linear issue links and pinned pull requests belong to the agent tab** (`TaskTab.integrationsData`), so a child session's never show on its parent. `WorkTask.integrationsData` is read only by `TaskIntegrationsMigration` and, for a task with no agent tab, as that task's links.
 - Enums persist as `...Raw` strings with a computed accessor (`workspaceKindRaw` / `workspaceKind`). Keeps migrations trivial.
 - Ordering is a dense `orderIndex` per section, rewritten on move. All of it lives in `TaskStore` — keep it out of views.
 - Model names avoid colliding with Swift's `Task` and SwiftUI's `Group`: `WorkTask`, `TaskGroup`, `TaskTab`.

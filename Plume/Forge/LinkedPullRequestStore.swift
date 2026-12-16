@@ -31,8 +31,10 @@ final class LinkedPullRequestStore {
     typealias Runner = @Sendable (_ arguments: [String]) async throws -> Data
 
     private var referencesByTab: [UUID: [PullRequestReference]] = [:]
-    /// Pinned references, kept alive and polled when no tab names them.
-    @ObservationIgnored private var retainedByTask: [UUID: [PullRequestReference]] = [:]
+    /// Pinned references, kept alive and polled when no tab names them, by
+    /// whoever shows them: a sidebar row under its task's id, an info pane
+    /// under its tab's.
+    @ObservationIgnored private var retainedByOwner: [UUID: [PullRequestReference]] = [:]
     @ObservationIgnored private var decodedPins: [UUID: (data: Data?, pinned: [PullRequestReference])] = [:]
     @ObservationIgnored private var pollTimer: Timer?
     private var details: [PullRequestReference: Detail] = [:]
@@ -71,29 +73,30 @@ final class LinkedPullRequestStore {
         prune()
     }
 
-    /// Holds a task's pinned references and fetches any that are due.
-    func retain(_ references: [PullRequestReference], forTask taskID: UUID) {
-        let before = retainedByTask[taskID] ?? []
-        retainedByTask[taskID] = references.isEmpty ? nil : references
+    /// Holds an owner's pinned references and fetches any that are due.
+    func retain(_ references: [PullRequestReference], owner: UUID) {
+        let before = retainedByOwner[owner] ?? []
+        retainedByOwner[owner] = references.isEmpty ? nil : references
         if !Set(before).isSubset(of: Set(references)) { prune() }
         refresh(references)
         updatePolling()
     }
 
-    func forget(taskID: UUID) {
-        decodedPins[taskID] = nil
-        guard retainedByTask.removeValue(forKey: taskID) != nil else { return }
+    /// Drops what `owner` retained, and its decoded pins when it is a tab.
+    func release(owner: UUID) {
+        decodedPins[owner] = nil
+        guard retainedByOwner.removeValue(forKey: owner) != nil else { return }
         prune()
         updatePolling()
     }
 
-    /// The task's pinned references, decoded once per change to its
+    /// The tab's pinned references, decoded once per change to its
     /// integrations, since rows and the info pane read this from `body`.
-    func pinned(of task: WorkTask) -> [PullRequestReference] {
-        let data = task.integrationsData
-        if let cached = decodedPins[task.id], cached.data == data { return cached.pinned }
+    func pinned(of tab: TaskTab) -> [PullRequestReference] {
+        let data = tab.integrationsData
+        if let cached = decodedPins[tab.id], cached.data == data { return cached.pinned }
         let pinned = TaskIntegrations.decode(data).pullRequests?.pinned ?? []
-        decodedPins[task.id] = (data, pinned)
+        decodedPins[tab.id] = (data, pinned)
         return pinned
     }
 
@@ -102,11 +105,11 @@ final class LinkedPullRequestStore {
     /// Fetches every retained reference that is due. `refresh` skips one
     /// still fresh or backing off, so a tick costs nothing until then.
     func refreshRetained() {
-        refresh(Array(Set(retainedByTask.values.joined())))
+        refresh(Array(Set(retainedByOwner.values.joined())))
     }
 
     private func updatePolling() {
-        if retainedByTask.isEmpty {
+        if retainedByOwner.isEmpty {
             pollTimer?.invalidate()
             pollTimer = nil
         } else if pollTimer == nil {
@@ -117,21 +120,15 @@ final class LinkedPullRequestStore {
     }
 
     private func prune() {
-        let live = Set(referencesByTab.values.joined()).union(retainedByTask.values.joined())
+        let live = Set(referencesByTab.values.joined()).union(retainedByOwner.values.joined())
         for reference in details.keys where !live.contains(reference) { details[reference] = nil }
         askedAt = askedAt.filter { live.contains($0.key) || inFlight.contains($0.key) }
         failures = failures.filter { live.contains($0.key) }
     }
 
-    /// Every pull request the task's agent tabs link to, in tab order.
-    func references(for task: WorkTask) -> [PullRequestReference] {
-        var result: [PullRequestReference] = []
-        for tab in task.orderedTabs where tab.kind == .agent {
-            for reference in referencesByTab[tab.id] ?? [] where !result.contains(reference) {
-                result.append(reference)
-            }
-        }
-        return result
+    /// Every pull request the tab's conversation links to.
+    func references(for tab: TaskTab) -> [PullRequestReference] {
+        referencesByTab[tab.id] ?? []
     }
 
     func detail(for reference: PullRequestReference) -> Detail? {
@@ -139,11 +136,11 @@ final class LinkedPullRequestStore {
     }
 
     #if DEBUG
-    /// Publishes `detail` for a task's pinned `reference` with no `gh` call.
-    /// It stays retained by the task and reads as asked for good, so neither
-    /// a prune nor a refresh replaces it.
-    func seedFixture(_ reference: PullRequestReference, detail: Detail, forTask taskID: UUID) {
-        retainedByTask[taskID, default: []].append(reference)
+    /// Publishes `detail` for a pinned `reference` with no `gh` call. It
+    /// stays retained by `owner` and reads as asked for good, so neither a
+    /// prune nor a refresh replaces it.
+    func seedFixture(_ reference: PullRequestReference, detail: Detail, owner: UUID) {
+        retainedByOwner[owner, default: []].append(reference)
         details[reference] = detail
         askedAt[reference] = .distantFuture
     }

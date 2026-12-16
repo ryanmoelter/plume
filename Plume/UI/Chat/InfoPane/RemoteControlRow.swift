@@ -71,6 +71,7 @@ enum RemoteControlStatus: Equatable {
 struct RemoteControlRow: View, ThemedView {
     @Environment(\.theme) var theme
     let session: any AgentSession
+    var childTabIDs: [UUID] = []
     @State private var showsCodexDetails = false
 
     private var codexRemote: CodexRemoteControl? {
@@ -87,9 +88,29 @@ struct RemoteControlRow: View, ThemedView {
         }
     }
 
+    private var liveChildren: [RemoteControlEndpoint] {
+        childTabIDs.compactMap { RemoteControlEndpoint(tabID: $0) }
+    }
+
+    private var childrenTitle: String {
+        "Turn \(isEnabled ? "Off" : "On") Remote Control for This Agent and Its Children"
+    }
+
+    private func toggleChildren() {
+        let enabled = RemoteControlBulkTarget.negated(isEnabled)
+        liveChildren.forEach { $0.setEnabledIfNeeded(enabled) }
+        toggle(to: enabled)
+    }
+
     var body: some View {
         menu
             .help(helpText)
+            .plumeMenuItem(
+                AccessibilityID.infoPaneRemoteControlChildrenItem,
+                value: childrenTitle,
+                isPresent: !liveChildren.isEmpty,
+                invoke: toggleChildren
+            )
             .sheet(isPresented: $showsCodexDetails) {
             if let remote = codexRemote { CodexRemoteControlPanel(remote: remote) }
         }
@@ -99,6 +120,9 @@ struct RemoteControlRow: View, ThemedView {
         Menu {
             Button(isEnabled ? "Disconnect Remote Control" : "Connect Remote Control", action: toggle)
                 .disabled(codexRemote?.operation == .disabling)
+            if !liveChildren.isEmpty {
+                Button(childrenTitle, action: toggleChildren)
+            }
             if codexRemote != nil {
                 Button("Pair and Manage Devices…") { showsCodexDetails = true }
             } else if let claude = session as? HeadlessSession,
@@ -137,8 +161,9 @@ struct RemoteControlRow: View, ThemedView {
                  invoke: codexRemote == nil ? nil : { showsCodexDetails = true })
     }
 
-    private func toggle() {
-        let enabled = !isEnabled
+    private func toggle() { toggle(to: !isEnabled) }
+
+    private func toggle(to enabled: Bool) {
         if let remote = codexRemote {
             if enabled { showsCodexDetails = true }
             Task { await remote.setEnabled(enabled) }

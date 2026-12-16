@@ -11,7 +11,7 @@ struct LinearMentionTrackerTests {
 
     private func settles(_ tracker: LinearMentionTracker, _ identifier: String) async throws {
         let deadline = ContinuousClock.now + .seconds(2)
-        while !tracker.hasSettled(identifier, taskID: task) {
+        while !tracker.hasSettled(identifier, tabID: task) {
             try #require(ContinuousClock.now < deadline, "linger never elapsed")
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -20,96 +20,96 @@ struct LinearMentionTrackerTests {
     @Test func theFirstObservationPreSettlesWhatIsAlreadyMentioned() {
         let tracker = LinearMentionTracker(linger: .seconds(30))
 
-        tracker.observe(mentioned: ["PLUME-1"], taskID: task)
+        tracker.observe(mentioned: ["PLUME-1"], tabID: task)
 
-        #expect(tracker.hasSettled("PLUME-1", taskID: task))
+        #expect(tracker.hasSettled("PLUME-1", tabID: task))
     }
 
     @Test func aLaterMentionIsUnsettledThenSettlesAfterTheLinger() async throws {
         let tracker = LinearMentionTracker(linger: .milliseconds(50))
-        tracker.observe(mentioned: [], taskID: task)
+        tracker.observe(mentioned: [], tabID: task)
 
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
-        #expect(!tracker.hasSettled("PLUME-2", taskID: task))
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
+        #expect(!tracker.hasSettled("PLUME-2", tabID: task))
 
         try await settles(tracker, "PLUME-2")
     }
 
     @Test func anIssueThatLeavesAndReturnsGetsAFreshLinger() async throws {
         let tracker = LinearMentionTracker(linger: .milliseconds(50))
-        tracker.observe(mentioned: [], taskID: task)
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
+        tracker.observe(mentioned: [], tabID: task)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
         try await settles(tracker, "PLUME-2")
 
-        tracker.observe(mentioned: [], taskID: task)
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
+        tracker.observe(mentioned: [], tabID: task)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
 
-        #expect(!tracker.hasSettled("PLUME-2", taskID: task))
+        #expect(!tracker.hasSettled("PLUME-2", tabID: task))
     }
 
     @Test func aPreSettledIssueThatLeavesAndReturnsLingers() {
         let tracker = LinearMentionTracker(linger: .seconds(30))
-        tracker.observe(mentioned: ["PLUME-1"], taskID: task)
+        tracker.observe(mentioned: ["PLUME-1"], tabID: task)
 
-        tracker.observe(mentioned: [], taskID: task)
-        tracker.observe(mentioned: ["PLUME-1"], taskID: task)
+        tracker.observe(mentioned: [], tabID: task)
+        tracker.observe(mentioned: ["PLUME-1"], tabID: task)
 
-        #expect(!tracker.hasSettled("PLUME-1", taskID: task))
+        #expect(!tracker.hasSettled("PLUME-1", tabID: task))
     }
 
     @Test func forgettingATaskResetsItsFirstObservation() {
         let tracker = LinearMentionTracker(linger: .seconds(30))
-        tracker.observe(mentioned: [], taskID: task)
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
-        #expect(!tracker.hasSettled("PLUME-2", taskID: task))
+        tracker.observe(mentioned: [], tabID: task)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
+        #expect(!tracker.hasSettled("PLUME-2", tabID: task))
 
-        tracker.forget(taskID: task)
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
-        tracker.observe(mentioned: ["PLUME-2", "PLUME-3"], taskID: task)
+        tracker.forget(tabID: task)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
+        tracker.observe(mentioned: ["PLUME-2", "PLUME-3"], tabID: task)
 
-        #expect(tracker.hasSettled("PLUME-2", taskID: task))
-        #expect(!tracker.hasSettled("PLUME-3", taskID: task))
+        #expect(tracker.hasSettled("PLUME-2", tabID: task))
+        #expect(!tracker.hasSettled("PLUME-3", tabID: task))
     }
 
     @Test func tasksAreTrackedIndependently() {
         let tracker = LinearMentionTracker(linger: .seconds(30))
         let other = UUID()
-        tracker.observe(mentioned: [], taskID: task)
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
+        tracker.observe(mentioned: [], tabID: task)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
 
-        tracker.observe(mentioned: ["PLUME-2"], taskID: other)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: other)
 
-        #expect(!tracker.hasSettled("PLUME-2", taskID: task))
-        #expect(tracker.hasSettled("PLUME-2", taskID: other))
+        #expect(!tracker.hasSettled("PLUME-2", tabID: task))
+        #expect(tracker.hasSettled("PLUME-2", tabID: other))
     }
 
     @Test func settleEndsTheLingerAtOnce() {
         let tracker = LinearMentionTracker(linger: .seconds(30))
-        tracker.observe(mentioned: [], taskID: task)
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
-        #expect(!tracker.hasSettled("PLUME-2", taskID: task))
+        tracker.observe(mentioned: [], tabID: task)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
+        #expect(!tracker.hasSettled("PLUME-2", tabID: task))
 
-        tracker.settle("PLUME-2", taskID: task)
+        tracker.settle("PLUME-2", tabID: task)
 
-        #expect(tracker.hasSettled("PLUME-2", taskID: task))
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
-        #expect(tracker.hasSettled("PLUME-2", taskID: task))
+        #expect(tracker.hasSettled("PLUME-2", tabID: task))
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
+        #expect(tracker.hasSettled("PLUME-2", tabID: task))
     }
 
     @Test func aSettledIssueThatLeavesAndReturnsLingersAgain() {
         let tracker = LinearMentionTracker(linger: .seconds(30))
-        tracker.observe(mentioned: [], taskID: task)
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
-        tracker.settle("PLUME-2", taskID: task)
+        tracker.observe(mentioned: [], tabID: task)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
+        tracker.settle("PLUME-2", tabID: task)
 
-        tracker.observe(mentioned: [], taskID: task)
-        tracker.observe(mentioned: ["PLUME-2"], taskID: task)
+        tracker.observe(mentioned: [], tabID: task)
+        tracker.observe(mentioned: ["PLUME-2"], tabID: task)
 
-        #expect(!tracker.hasSettled("PLUME-2", taskID: task))
+        #expect(!tracker.hasSettled("PLUME-2", tabID: task))
     }
 
     @Test func aTaskNeverObservedReadsAsSettled() {
         let tracker = LinearMentionTracker(linger: .seconds(30))
-        #expect(tracker.hasSettled("PLUME-1", taskID: task))
+        #expect(tracker.hasSettled("PLUME-1", tabID: task))
     }
 }

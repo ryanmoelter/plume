@@ -129,6 +129,8 @@ final class TaskTab {
     /// A child session's replies that reached its parent, read through
     /// `RepliesSentToParent`.
     var repliesSentToParentRaw: String = ""
+    /// The tab's Linear issue links and pinned pull requests, as `TaskIntegrations`.
+    var integrationsData: Data? = nil
 
     init(kind: TabKind, orderIndex: Int, task: WorkTask? = nil) {
         self.id = UUID()
