@@ -621,6 +621,22 @@ enum AccessibilityID {
     /// A collapsed turn's bulleted summary, labelled with its turn key.
     /// `value` is the bullets, one per line.
     static let chatTurnSummary = "chat-turn-summary"
+    /// Always registered; `value` reads `shown` or `hidden`.
+    static let chatJumpToBottomButton = "chat-jump-to-bottom-button"
+    /// The find bar's field; `value` is the query and `setValue` types one.
+    static let chatFindField = "chat-find-field"
+    /// `value` reads `3 of 17`, `No results`, or empty with no query or
+    /// while the query's search is still running.
+    static let chatFindCount = "chat-find-count"
+    static let chatFindPreviousButton = "chat-find-previous-button"
+    static let chatFindNextButton = "chat-find-next-button"
+    static let chatFindCloseButton = "chat-find-close-button"
+    /// Debug only. `value` names the current match: `2 of 5: <piece id> 10..<14`, or `none`.
+    static let chatFindCurrent = "chat-find-current"
+    /// Twins of Edit ▸ Find's items, registered by the focused pane's chat.
+    static let chatFindOpenInvoke = "chat-find-open-invoke"
+    static let chatFindNextInvoke = "chat-find-next-invoke"
+    static let chatFindPreviousInvoke = "chat-find-previous-invoke"
     /// The other agent's row beside a message between agents, labelled
     /// with its title. `value` is its status once it is found, or the
     /// relation ("To subagent") when it can't be; invoking it opens the

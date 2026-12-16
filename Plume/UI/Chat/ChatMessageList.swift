@@ -33,6 +33,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// Room the pinned side pane takes off the list's trailing edge; the
     /// rows lay out in what is left.
     var trailingReserve: CGFloat = 0
+    /// How far in from the trailing edge the collapsed side pane reaches,
+    /// along the top. Zero while the pane is pinned.
+    var topTrailingReserve: CGFloat = 0
     /// Drawn over the list and under the minimap, so the minimap's preview
     /// covers it.
     let sidePane: SidePane
@@ -161,6 +164,18 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// within.
     var body: some View {
         list
+            .overlay {
+                // Under the side pane, which opens over it.
+                if let tabID {
+                    ChatFindOverlay(
+                        model: ChatFindModel.forTab(tabID),
+                        commands: commands,
+                        trailingReserve: trailingReserve,
+                        topTrailingReserve: topTrailingReserve,
+                        glass: panelGlass
+                    )
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if mountsChrome {
                     sidePane.transition(.opacity)
@@ -357,6 +372,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             builtTurnPolicy?.moveOverrides(movedTurns)
             tabID.map(ChatActivityPacing.forTab)?.moveTurn(movedTurns)
             self.turnSummaries?.moveTurns(movedTurns)
+            tabID.map(ChatFindModel.forTab)?.moveTurns(movedTurns)
         }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
@@ -367,6 +383,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let workStartedAt = tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) }
         let pacing = tabID.map(ChatActivityPacing.forTab)
         let turnSummaries = turnSummaries
+        let linearIssueURL = { (identifier: String) -> URL? in
+            guard case .linear(let issue) = store.detail(for: .linear(identifier: identifier)) else { return nil }
+            return URL(string: issue.url)
+        }
         let split = { (status: TaskStatus) in
             turns = cache.turnPlans.plan(
                 for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal, workStartedAt: workStartedAt
@@ -385,13 +405,24 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 linkBase: linkDirectory,
                 teamKeys: LinearStore.shared.teamKeys,
                 referenceTitle: { store.title(for: $0) },
-                linearIssueURL: { identifier in
-                    guard case .linear(let issue) = store.detail(for: .linear(identifier: identifier)) else { return nil }
-                    return URL(string: issue.url)
-                }
+                linearIssueURL: linearIssueURL
             )
         }
         var rebuilt = split(status)
+        if let tabID {
+            ChatFindModel.forTab(tabID).transcriptChanged(ChatFindCorpusInputs(
+                messages: merged,
+                status: status,
+                hiddenToolUseIDs: pendingToolUseIDs,
+                expandedAgentMessages: expandedAgentMessages,
+                dimensions: dimensions,
+                referenceRevision: revision,
+                linkBase: linkDirectory,
+                teamKeys: LinearStore.shared.teamKeys,
+                referenceTitle: { store.title(for: $0) },
+                linearIssueURL: linearIssueURL
+            ), from: commands)
+        }
         builtUserRows = userRows(of: merged)
         if let tabID { store.want(cache.referenceTargets, owner: tabID, mount: chipMount) }
         // A title arriving grows a finished message without anything new
@@ -561,6 +592,7 @@ private struct ChatJumpToBottomButton: View {
         .glassEffect(.regular, in: .circle)
         .padding(.bottom, bottomInset + 12)
         .help("Jump to the newest message")
+        .plumeID(AccessibilityID.chatJumpToBottomButton, value: visibility.isDetached ? "shown" : "hidden", invoke: action)
         .opacity(visibility.isDetached ? 1 : 0)
         .allowsHitTesting(visibility.isDetached)
     }

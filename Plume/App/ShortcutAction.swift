@@ -114,12 +114,16 @@ nonisolated struct ShortcutBindings: Equatable, Codable {
 
     /// Assigns `shortcut` to `action`, unbinding any other action that already
     /// held it. Two menu items sharing a chord leaves AppKit to pick one, so
-    /// the loser would silently stop working.
-    mutating func assign(_ shortcut: MenuShortcut, to action: ShortcutAction) {
+    /// the loser would silently stop working. Returns false, changing
+    /// nothing, for a chord in `PlumeShortcuts.reserved`.
+    @discardableResult
+    mutating func assign(_ shortcut: MenuShortcut, to action: ShortcutAction) -> Bool {
+        guard !PlumeShortcuts.reserved.contains(shortcut) else { return false }
         for other in ShortcutAction.allCases where other != action && self[other] == shortcut {
             overrides[other] = .some(nil)
         }
         overrides[action] = shortcut
+        return true
     }
 
     mutating func reset(_ action: ShortcutAction) {
@@ -155,7 +159,11 @@ nonisolated extension ShortcutBindings {
         for action in ShortcutAction.allCases {
             let key = ActionKey(action)
             guard container.contains(key) else { continue }
-            overrides[action] = try container.decodeIfPresent(MenuShortcut.self, forKey: key)
+            let shortcut = try container.decodeIfPresent(MenuShortcut.self, forKey: key)
+            // Recorded before the chord was reserved; the action falls back
+            // to its default.
+            if let shortcut, PlumeShortcuts.reserved.contains(shortcut) { continue }
+            overrides[action] = shortcut
         }
         let held = overrides.values.compactMap { $0 }
         for action in ShortcutAction.allCases where overrides[action] == nil {

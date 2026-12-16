@@ -110,9 +110,11 @@ extension FocusedValues {
 /// Every keyboard shortcut `PlumeCommands` binds, in one place.
 ///
 /// The menu items below take their chords from here, and
-/// `TerminalShortcutMonitor` claims these same chords back when a terminal
-/// surface holds focus. Adding a shortcut means adding it here and using it in
-/// the button — there is no second list to update.
+/// `TerminalShortcutMonitor` claims the chords in `all` back when a terminal
+/// surface holds focus. The find chords stay out of `all`, so a focused
+/// terminal keeps ⌘F and ⌘G for its own search; `reserved` lists them.
+/// Adding a shortcut means adding it here and using it in the button — there
+/// is no second list to update.
 enum PlumeShortcuts {
     static let showArchive = MenuShortcut("a", modifiers: [.command, .shift])
     static let closeTab = MenuShortcut("w")
@@ -123,8 +125,16 @@ enum PlumeShortcuts {
     /// ⌘1 through ⌘9, selecting a tab by position.
     static let selectTab: [MenuShortcut] = (1...9).map { MenuShortcut(Character("\($0)")) }
 
+    nonisolated static let findInChat = MenuShortcut("f")
+    nonisolated static let findNext = MenuShortcut("g")
+    nonisolated static let findPrevious = MenuShortcut("g", modifiers: [.command, .shift])
+
     static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
+
+    /// Chords no action may take: the find chords stay out of `all` so a
+    /// terminal keeps them, but a rebind onto one would silently shadow them.
+    nonisolated static let reserved: [MenuShortcut] = [findInChat, findNext, findPrevious]
 
     private static let fixed: [MenuShortcut] = [
         showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
@@ -148,6 +158,7 @@ struct PlumeCommands: Commands {
     @FocusedValue(\.taskCommands) private var task
     @FocusedValue(\.selectAdjacentTask) private var selectAdjacentTask
     @FocusedValue(\.sendNowAction) private var sendNow
+    @FocusedValue(\.chatFindCommands) private var chatFind
 
     /// The chord this menu is *built* with. SwiftUI never re-evaluates a
     /// `Commands` body for a changed binding, so `ShortcutMenuApplier` writes
@@ -179,6 +190,22 @@ struct PlumeCommands: Commands {
             Button("New Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
                 .disabled(task?.addTab == nil)
+        }
+
+        // A terminal keeps these chords; see `PlumeShortcuts`.
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Menu("Find") {
+                Button("Find…") { chatFind?.open() }
+                    .keyboardShortcut(PlumeShortcuts.findInChat)
+                    .disabled(chatFind == nil)
+                Button("Find Next") { chatFind?.next() }
+                    .keyboardShortcut(PlumeShortcuts.findNext)
+                    .disabled(chatFind == nil)
+                Button("Find Previous") { chatFind?.previous() }
+                    .keyboardShortcut(PlumeShortcuts.findPrevious)
+                    .disabled(chatFind == nil)
+            }
         }
 
         CommandGroup(after: .importExport) {

@@ -33,7 +33,88 @@ struct ChatListInputs: Equatable {
 /// hold it in `@State` before the view exists.
 @MainActor
 final class ChatListCommands {
-    weak var controller: ChatListController?
+    weak var controller: ChatListController? {
+        didSet { controller?.selection.setFindMatches(findHighlights.byPiece, current: findHighlights.current) }
+    }
+
+    /// Kept here as well as in the controller's store, so a list mounted
+    /// while find is open draws them too.
+    private(set) var findHighlights = ChatFindHighlights()
+
+    func setFindHighlights(_ highlights: ChatFindHighlights) {
+        findHighlights = highlights
+        controller?.selection.setFindMatches(highlights.byPiece, current: highlights.current)
+    }
+
+    func setCurrentFindMatch(_ current: ChatFindMatch?) {
+        findHighlights.current = current
+        controller?.selection.setFindMatches(findHighlights.byPiece, current: current)
+    }
+
+    /// Expands a collapsed turn for find without scrolling. Returns whether
+    /// it expanded the turn.
+    func expandTurnForFind(_ turnKey: String) -> Bool {
+        expandForFindIfCollapsed(turnKey)
+    }
+
+    /// Scrolls a find match clear of the find bar, expanding the collapsed
+    /// turn that hides it first. Returns whether it expanded the turn.
+    ///
+    /// `reopening` expands a turn find folded whose rebuild may not have
+    /// reached the list yet, so its pieces would still read as shown.
+    @discardableResult
+    func revealMatch(
+        _ match: ChatFindMatch,
+        turnKey: String?,
+        reopening: Bool = false,
+        direction: ChatTextRevealDirection? = nil,
+        obstructedTop: CGFloat
+    ) -> Bool {
+        let expanded = reopening ? reopenForFind(turnKey) : expandForFindIfCollapsed(turnKey)
+        controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop, direction: direction)
+        return expanded
+    }
+
+    /// Folds the turns find opened back to the overrides they had, holding
+    /// `pieceID` where it is on screen through the rebuild. Returns the turns
+    /// it folded: a turn the reader has toggled since is theirs, and stays.
+    @discardableResult
+    func foldFindTurns(_ keys: Set<String>, holding pieceID: String?) -> Set<String> {
+        guard !keys.isEmpty, let controller, let tabID = controller.inputs.tabID else { return [] }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        let folding = keys.filter(expansion.isOpenedByFind(turn:))
+        guard !folding.isEmpty else { return [] }
+        if let pieceID { controller.hold(pieceID: pieceID, overridingFollow: true) }
+        for key in folding { _ = expansion.foldForFind(turn: key) }
+        return folding
+    }
+
+    /// Leaves the turns find opened open, as the reader's own.
+    func releaseFindTurns(_ keys: Set<String>) {
+        guard let tabID = controller?.inputs.tabID else { return }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        for key in keys { expansion.releaseFromFind(turn: key) }
+    }
+
+    /// The `keys` find still holds open. With no list to ask, all of them.
+    func turnsOpenedByFind(among keys: Set<String>) -> Set<String> {
+        guard let tabID = controller?.inputs.tabID else { return keys }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        return keys.filter(expansion.isOpenedByFind(turn:))
+    }
+
+    /// Drops a match reveal still waiting for its piece or its layout.
+    func cancelTextReveal() {
+        controller?.cancelTextReveal()
+    }
+
+    /// The first piece at or below what floats over the list's top edge.
+    var topPieceID: String? { controller?.topPieceID }
+    var shownPieceIDs: [String] { controller?.inputs.pieces.map(\.id) ?? [] }
+
+    func focusComposer() {
+        controller?.focusComposer()
+    }
 
     func jump(to pieceID: String) {
         controller?.scroll(to: .item(pieceID), animated: true)
@@ -66,11 +147,24 @@ final class ChatListCommands {
     /// Only a collapsed turn gets an override: an open turn needs none, and
     /// one on a turn with no row yet would open it once it gains one.
     func reveal(pieceID: String, turnKey: String?) {
-        if let turnKey, let controller, let tabID = controller.inputs.tabID,
-           controller.isCollapsed(turn: turnKey) {
-            ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
-        }
+        expandIfCollapsed(turnKey)
         controller?.scrollWhenPresent(to: pieceID)
+    }
+
+    private func expandIfCollapsed(_ turnKey: String?) {
+        guard let turnKey, let controller, let tabID = controller.inputs.tabID,
+              controller.isCollapsed(turn: turnKey) else { return }
+        ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
+    }
+
+    private func expandForFindIfCollapsed(_ turnKey: String?) -> Bool {
+        guard let turnKey, controller?.isCollapsed(turn: turnKey) == true else { return false }
+        return reopenForFind(turnKey)
+    }
+
+    private func reopenForFind(_ turnKey: String?) -> Bool {
+        guard let turnKey, let tabID = controller?.inputs.tabID else { return false }
+        return ChatTurnExpansion.forTab(tabID).expandForFind(turn: turnKey)
     }
 }
 
@@ -203,6 +297,22 @@ final class ChatListController: NSObject {
     private var pendingPin: String?
     /// A piece to jump to once a rebuild brings it, from `scrollWhenPresent`.
     private var pendingJump: String?
+    /// A find match to scroll to once a rebuild brings its piece, or once
+    /// a scroll to the piece realizes it and its text lays out.
+    private var pendingText: TextTarget?
+
+    private struct TextTarget: Equatable {
+        let pieceID: String
+        let range: Range<Int>
+        let obstructedTop: CGFloat
+        var direction: ChatTextRevealDirection?
+        /// Whether the scroll already went to the piece's top for want of
+        /// the match's line, and now waits for that line to lay out.
+        var isRefining = false
+        /// When the scroll to the piece's top landed. A layout reported
+        /// mid-scroll would place the line against a moving viewport.
+        var landedAt: CFTimeInterval?
+    }
 
     private static let leadingInsetID = "plume.leading.inset"
     private static let dockID = "plume.trailing.dock"
@@ -269,6 +379,7 @@ final class ChatListController: NSObject {
             self?.routeWheel(event) ?? event
         }
         selectionTracker = ChatSelectionTracker(controller: self)
+        selection.layouts.didRecordLayout = { [weak self] pieceID in self?.textDidLayOut(in: pieceID) }
     }
 
     /// Breaks the display link's hold on the animator; nothing else keeps
@@ -356,6 +467,10 @@ final class ChatListController: NSObject {
             if let id = pendingJump, items[id] != nil {
                 pendingJump = nil
                 scroll(to: .item(id), animated: true)
+            }
+            if let target = pendingText, !target.isRefining, items[target.pieceID] != nil {
+                pendingText = nil
+                revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop, direction: target.direction)
             }
         }
         restorePendingPosition()
@@ -531,6 +646,7 @@ final class ChatListController: NSObject {
             switch target {
             case .bottom: return .bottom
             case let .item(id): return .anchor(id: id, distance: -inputs.leadingInset)
+            case let .itemOffset(id, distance): return .anchor(id: id, distance: distance)
             case .offset:
                 let destination = resolve(target)
                 guard destination < model.maxOffset, let anchor = model.readerAnchor(offset: destination) else { return .bottom }
@@ -577,6 +693,7 @@ final class ChatListController: NSObject {
     func scroll(to target: ChatListScrollTarget, animated: Bool) {
         pendingRestore = nil
         pendingJump = nil
+        if case .itemOffset = target {} else { pendingText = nil }
         animator.cancelScroll()
         easedOffset = nil
         let clip = scrollView.contentView
@@ -611,6 +728,114 @@ final class ChatListController: NSObject {
         } else {
             pendingJump = pieceID
         }
+    }
+
+    /// Scrolls the line holding `range` into the middle third of the band
+    /// between `obstructedTop` and the floating composer, by the shortest
+    /// way (`ChatTextRevealPlacement`). A piece not realized yet goes to the
+    /// band's top first, and its line is placed once it lays out, by
+    /// `direction` when one is given.
+    func revealText(
+        _ range: Range<Int>, in pieceID: String, obstructedTop: CGFloat, direction: ChatTextRevealDirection? = nil
+    ) {
+        guard items[pieceID] != nil else {
+            pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop, direction: direction)
+            return
+        }
+        let top = max(inputs.leadingInset, obstructedTop)
+        let refining = pendingText.flatMap { $0.pieceID == pieceID && $0.isRefining ? $0 : nil }
+        pendingText = nil
+        guard let line = lineRect(of: range, in: pieceID) else {
+            if let refining {
+                // Keep waiting for the line's `Text` to report a layout,
+                // until `textRefineWindow` runs out. A piece can hold any
+                // number of `Text`s, each reporting its own layout first.
+                pendingText = refining
+                return
+            }
+            // Set first: an unanimated scroll lands, and schedules the retry,
+            // before `scroll(to:)` returns.
+            pendingText = TextTarget(
+                pieceID: pieceID, range: range, obstructedTop: obstructedTop, direction: direction, isRefining: true
+            )
+            scroll(to: .itemOffset(pieceID, distance: -top), animated: true)
+            return
+        }
+        let offset = animator.scroll.map { resolve($0.target) } ?? scrollView.contentView.bounds.origin.y
+        let placement = ChatTextRevealPlacement(viewportHeight: model.viewportHeight, top: top, bottom: model.trailingInset)
+        // Refining, the viewport sits where the scroll to the piece put it,
+        // which says nothing about where the line came from.
+        let destination: CGFloat? = if refining != nil, let direction {
+            placement.offset(placing: line.minY, line.maxY, stepping: direction)
+        } else {
+            placement.offset(placing: line.minY, line.maxY, from: offset)
+        }
+        // A scroll in flight is retargeted at the piece even when it already
+        // ends well placed, so it lands anchored there.
+        guard let destination = destination ?? (animator.scroll == nil ? nil : offset) else { return }
+        scroll(to: .itemOffset(pieceID, distance: destination - model.slotTop(of: pieceID)), animated: true)
+    }
+
+    /// A layout reported later than this is the text changing, not the row
+    /// arriving, and must not move a reader who has settled.
+    private static let textRefineWindow: CFTimeInterval = 1
+
+    func cancelTextReveal() {
+        pendingText = nil
+    }
+
+    /// Places a landed reveal's line once its `Text` has laid out, out of
+    /// the SwiftUI update that reported it.
+    private func textDidLayOut(in pieceID: String) {
+        guard let target = pendingText, target.pieceID == pieceID, let landedAt = target.landedAt else { return }
+        guard CACurrentMediaTime() - landedAt < Self.textRefineWindow else {
+            pendingText = nil
+            return
+        }
+        DispatchQueue.main.async { [weak self] in self?.refineTextReveal(target) }
+    }
+
+    /// Only for the reveal that scheduled it: a reader's scroll or a newer
+    /// reveal has replaced or dropped it otherwise.
+    private func refineTextReveal(_ target: TextTarget) {
+        guard pendingText == target else { return }
+        revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop, direction: target.direction)
+    }
+
+    /// The first line `range` reaches, in document coordinates. Nil until
+    /// the piece is realized and the `Text` holding `range` has laid out.
+    private func lineRect(of range: Range<Int>, in pieceID: String) -> CGRect? {
+        guard let host = hosts[pieceID] else { return nil }
+        let entry = selection.layouts.sortedEntries(of: pieceID).last {
+            $0.offset <= range.lowerBound && $0.layout != nil && !$0.frame.isEmpty
+        }
+        guard let entry, let layout = entry.layout, let origin = ChatTextGeometry.origin(of: layout),
+              range.lowerBound < entry.offset + max(entry.text.utf16.count, 1) else { return nil }
+        let local = range.lowerBound - entry.offset
+        let lineStarts = WordReveal.lineStarts(
+            of: layout, from: origin, paragraphStarts: WordReveal.paragraphStarts(in: entry.text)
+        )
+        for (textLine, lineStart) in zip(layout, lineStarts) {
+            let reaches = textLine.contains { run in
+                run.contains { slice in
+                    guard let index = slice.characterIndices.first else { return false }
+                    return lineStart + origin.distance(to: index) >= local
+                }
+            }
+            guard reaches else { continue }
+            let rect = textLine.typographicBounds.rect.offsetBy(dx: entry.frame.minX, dy: entry.frame.minY)
+            return host.view.convert(rect, to: documentView)
+        }
+        return nil
+    }
+
+    /// The first piece whose slot reaches below the list's leading inset.
+    var topPieceID: String? {
+        let offset = scrollView.contentView.bounds.origin.y + inputs.leadingInset
+        guard let anchor = model.readerAnchor(offset: offset) else { return nil }
+        if case .piece? = items[anchor.id] { return anchor.id }
+        let anchorTop = model.slotTop(of: anchor.id)
+        return inputs.pieces.first { model.slotTop(of: $0.id) >= anchorTop }?.id
     }
 
     func isCollapsed(turn key: String) -> Bool {
@@ -658,6 +883,21 @@ final class ChatListController: NSObject {
             isFollowing = false
             // Lands below whatever floats over the list's top edge.
             readerAnchor = (id: id, distance: -inputs.leadingInset)
+        case let .itemOffset(id, distance):
+            if var target = pendingText, target.pieceID == id, target.isRefining {
+                target.landedAt = CACurrentMediaTime()
+                pendingText = target
+                // For a `Text` that laid out before the scroll landed, which
+                // reports nothing new.
+                AfterCommit.perform { [weak self] in self?.refineTextReveal(target) }
+            }
+            if resolve(target) >= model.maxOffset {
+                land(.bottom)
+                return
+            }
+            isFollowing = false
+            followDistance = 0
+            readerAnchor = (id: id, distance: distance)
         case .offset:
             let destination = resolve(target)
             if destination >= model.maxOffset {
@@ -705,6 +945,7 @@ final class ChatListController: NSObject {
         easedOffset = nil
         pendingPin = nil
         pendingJump = nil
+        pendingText = nil
         pendingRestore = nil
         lastPlacedOffset = offset
         let distance = max(0, model.maxOffset - offset)
@@ -815,6 +1056,7 @@ final class ChatListController: NSObject {
     var pinnedID: String? { model.anchorID }
     var slack: CGFloat { model.slack }
     var awaitedJump: String? { pendingJump }
+    var awaitedTextReveal: String? { pendingText?.pieceID }
 
     /// Feeds a measurement in as if the row reported it.
     func reportMeasurement(_ height: CGFloat, for id: String) {
@@ -874,6 +1116,7 @@ final class ChatListController: NSObject {
         switch target {
         case .bottom: model.maxOffset
         case let .item(id): max(0, min(model.slotTop(of: id) - inputs.leadingInset, model.maxOffset))
+        case let .itemOffset(id, distance): max(0, min(model.slotTop(of: id) + distance, model.maxOffset))
         case let .offset(value): max(0, min(value, model.maxOffset))
         }
     }
@@ -1593,8 +1836,12 @@ extension ChatListController {
     /// Panes share one hosting view, so the composer is found by place: the
     /// visible one nearest below the transcript and overlapping it.
     func returnFocusToComposer() {
-        guard let window = documentView.window, window.firstResponder === documentView,
-              let content = window.contentView else { return }
+        guard documentView.window?.firstResponder === documentView else { return }
+        focusComposer()
+    }
+
+    func focusComposer() {
+        guard let window = documentView.window, let content = window.contentView else { return }
         let transcript = scrollView.convert(scrollView.bounds, to: nil)
         var composers: [ComposerNSTextView] = []
         Self.collectComposers(in: content, into: &composers)

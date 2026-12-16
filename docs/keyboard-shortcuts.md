@@ -8,6 +8,10 @@ The new-item commands pair agent with terminal by modifier. ⌘N (New Agent Task
 
 View ▸ Home selects Home, the overview. It ships on ⇧⌘H, since ⌘H is macOS's Hide and the system menu claims it (`TerminalShortcutMonitor.systemMenuShortcuts`). It works with no task selected, through the `showHomeAction` focused scene value `MainWindow` publishes.
 
+## Find in the chat
+
+Edit ▸ Find holds Find… (⌘F), Find Next (⌘G) and Find Previous (⇧⌘G), fixed chords on `PlumeShortcuts`. They act on the focused pane's chat tab through the `chatFindCommands` focused scene value, and read disabled anywhere else. They are not in `PlumeShortcuts.fixed`, so `TerminalShortcutMonitor` never claims them and a focused terminal keeps ⌘F and ⌘G. They are in `PlumeShortcuts.reserved` instead, which `ShortcutBindings.assign` refuses and `noTwoDefaultOrFixedChordsCollide` checks. When `assign` refuses a recorded chord, Settings ▸ Shortcuts beeps and notes under the action that the chord is reserved for Find. A binding stored before its chord was reserved is dropped when the bindings decode, so the action falls back to its default and the chord stays with find. `docs/chat-list.md` covers the find bar itself.
+
 ## An action can ship with no chord
 
 `ShortcutAction.defaultShortcut` is optional. Send Now's is nil, so its Tab menu item carries no key equivalent until the user records one, and reset leaves it unbound again. ⌃↩ is not an option for it: the composer's text view opens its context menu on that key. The item runs the focused chat tab composer's send-now through the `sendNowAction` focused scene value, which only the visible composer of the focused pane publishes, and only on a headless tab with a draft or a queue to send.

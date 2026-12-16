@@ -55,19 +55,19 @@ struct ChatTabView: View, ThemedView {
     /// Held here so the composer can page the list above it.
     @State private var listCommands = ChatListCommands()
     @State private var sendNowRequested = false
-    /// The conversation's width and the collapsed side pane's height, which
-    /// decide whether the pane pins beside the chat and how far the first
-    /// message starts below it.
+    /// The conversation's width and the collapsed side pane's size, which
+    /// decide whether the pane pins beside the chat, how far the first
+    /// message starts below it, and how much room the find bar leaves it.
     /// Both start from the last chat measured, so a task opens with its pane
     /// already in place rather than animating there.
     @State private var conversationWidth = ChatConversationWidth(Self.lastConversationWidth)
-    @State private var collapsedInfoPaneHeight = Self.lastCollapsedInfoPaneHeight
+    @State private var collapsedInfoPaneSize = Self.lastCollapsedInfoPaneSize
     /// What `InfoPaneLayout.showsBeside` last answered. Seeded across mounts,
     /// so switching tasks inside the dead band keeps the pane as it was.
     @State private var showsInfoPaneBeside = Self.lastShowsInfoPaneBeside
     private static var lastShowsInfoPaneBeside = true
     private static var lastConversationWidth: CGFloat = 0
-    private static var lastCollapsedInfoPaneHeight: CGFloat = 0
+    private static var lastCollapsedInfoPaneSize: CGSize = .zero
     /// The dock bar and the expanded overlay are separate view trees, so the
     /// namespace the zoom between them matches on lives here, above both.
     @Namespace private var planZoom
@@ -1293,6 +1293,7 @@ struct ChatTabView: View, ThemedView {
             onOpenPlan: hasPlan ? { openPlan() } : nil,
             topInset: geometry.chatTopInset,
             trailingReserve: geometry.chatTrailingReserve,
+            topTrailingReserve: geometry.isPinned ? 0 : collapsedInfoPaneSize.width + geometry.trailingInset,
             sidePane: sideInfoPane(geometry: geometry, linearLinks: linearLinks),
             panelGlass: planGlass,
             commands: listCommands
@@ -1352,7 +1353,7 @@ struct ChatTabView: View, ThemedView {
             paneWidth: settings.infoPaneWidth,
             state: settings.infoPaneState,
             wasShownBeside: showsInfoPaneBeside,
-            collapsedHeight: collapsedInfoPaneHeight
+            collapsedHeight: collapsedInfoPaneSize.height
         )
     }
 
@@ -1369,9 +1370,9 @@ struct ChatTabView: View, ThemedView {
             geometry: geometry,
             maxPaneWidth: { sideInfoPaneGeometry(width: conversationWidth.value).maxPaneWidth },
             bottomInset: floatingPanelHeight,
-            onCollapsedHeight: { height in
-                collapsedInfoPaneHeight = height
-                Self.lastCollapsedInfoPaneHeight = height
+            onCollapsedSize: { size in
+                collapsedInfoPaneSize = size
+                Self.lastCollapsedInfoPaneSize = size
             },
             onPin: pinInfoPane,
             onOpenSubagent: { openSubagentID = $0.id },
