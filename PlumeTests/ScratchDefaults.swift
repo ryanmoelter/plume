@@ -33,11 +33,11 @@ nonisolated enum ScratchDefaults {
             .appending(path: "Library/Preferences/\(suiteName).plist")
     }
 
-    /// File deletion only: a domain call here would make cfprefsd write the file again.
+    /// Backstop for suites no test removed; whether the domain call stops the rewrite is unmeasured.
     static func removeAll() {
         lock.lock()
         let suites = known
         lock.unlock()
-        for suite in suites { try? FileManager.default.removeItem(at: plistURL(for: suite)) }
+        for suite in suites { remove(suite) }
     }
 }
