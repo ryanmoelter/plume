@@ -236,8 +236,8 @@ enum ChatTurnCollapse {
         let openers = openerIndices(in: messages)
         guard let newestOpener = openers.last else { return .empty }
         var plan = Plan()
-        for run in workRuns(between: openers, count: messages.count) where run.lowerBound <= newestOpener {
-            add(run, of: messages, isNewest: false, status: status, policy: policy, replyIsFinal: true, to: &plan.earlier)
+        for (opener, run) in workRuns(between: openers, in: messages) where opener < newestOpener {
+            add(run, openedAt: opener, of: messages, isNewest: false, status: status, policy: policy, replyIsFinal: true, to: &plan.earlier)
         }
         plan.newest = newestTurn(
             of: messages, openedAt: newestOpener, status: status, policy: policy,
@@ -263,9 +263,10 @@ enum ChatTurnCollapse {
             turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
         }
         if status == .waitingOnSubagents { turns.subagentWaitStartedAt = lastWrite(of: messages[opener...]) }
-        guard opener + 1 < messages.count else { return turns }
+        let start = workStart(openedAt: opener, in: messages)
+        guard start < messages.count else { return turns }
         add(
-            opener + 1..<messages.count, of: messages, isNewest: true,
+            start..<messages.count, openedAt: opener, of: messages, isNewest: true,
             status: status, policy: policy, replyIsFinal: replyIsFinal, ending: ending, to: &turns
         )
         return turns
@@ -273,6 +274,7 @@ enum ChatTurnCollapse {
 
     private static func add(
         _ run: Range<Int>,
+        openedAt openerIndex: Int,
         of messages: [ChatMessage],
         isNewest: Bool,
         status: TaskStatus,
@@ -281,7 +283,7 @@ enum ChatTurnCollapse {
         ending: Ending = .open,
         to turns: inout Turns
     ) {
-        let opener = messages[run.lowerBound - 1]
+        let opener = messages[openerIndex]
         let key = opener.id
         let work = messages[run]
         let isFollowedByOpener = run.upperBound < messages.count
@@ -291,7 +293,6 @@ enum ChatTurnCollapse {
         let isExpanded = policy.overrides[key] ?? !policy.collapsesFinishedTurns
         let folded = fold(
             of: work,
-            after: opener,
             replyIsFinal: isFinished || replyIsFinal,
             keepsPendingCall: isNewest && !isFinished && status.wantsAttention
         )
@@ -469,11 +470,12 @@ enum ChatTurnCollapse {
 
     /// The turn a message's work belongs to, for a caller that must expand
     /// it before showing the message. Nil for a message that opens a turn,
-    /// which no turn hides.
+    /// and for a slash command's expansion after it, which no turn hides.
     static func turnKey(containing messageID: String, in messages: [ChatMessage]) -> String? {
         guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return nil }
         let openers = openerIndices(in: messages)
-        guard !openers.contains(index), let opener = openers.last(where: { $0 < index }) else { return nil }
+        guard !openers.contains(index), let opener = openers.last(where: { $0 < index }),
+              index >= workStart(openedAt: opener, in: messages) else { return nil }
         return messages[opener].id
     }
 
@@ -511,14 +513,33 @@ enum ChatTurnCollapse {
         work.lazy.filter { $0.role != .user }.compactMap { $0.lastWrittenAt ?? $0.timestamp }.max()
     }
 
-    /// Each run of messages between a message that opens a turn and the next.
-    private static func workRuns(between openers: [Int], count: Int) -> [Range<Int>] {
-        var runs: [Range<Int>] = []
+    /// Each turn's work: the messages after its opener and the next.
+    private static func workRuns(between openers: [Int], in messages: [ChatMessage]) -> [(opener: Int, run: Range<Int>)] {
+        var runs: [(opener: Int, run: Range<Int>)] = []
         for (position, opener) in openers.enumerated() {
-            let end = position + 1 < openers.count ? openers[position + 1] : count
-            if opener + 1 < end { runs.append(opener + 1..<end) }
+            let end = position + 1 < openers.count ? openers[position + 1] : messages.count
+            let start = workStart(openedAt: opener, in: messages)
+            if start < end { runs.append((opener, start..<end)) }
         }
         return runs
+    }
+
+    /// Where a turn's work begins: after its opener, and after the prompt or
+    /// skill body Claude Code expands a slash command into, which belongs
+    /// with the command above the turn's row.
+    private static func workStart(openedAt opener: Int, in messages: [ChatMessage]) -> Int {
+        let next = opener + 1
+        guard next < messages.count, isCommandExpansion(messages[next], after: messages[opener]) else { return next }
+        return next + 1
+    }
+
+    private static func isCommandExpansion(_ message: ChatMessage, after previous: ChatMessage) -> Bool {
+        guard previous.slashCommandText != nil, message.role == .user,
+              case .injected(let kind, _)? = message.blocks.first else { return false }
+        switch kind {
+        case .skill, .systemNote: return true
+        default: return false
+        }
     }
 
     /// What a collapsed turn hides.
@@ -545,7 +566,6 @@ enum ChatTurnCollapse {
     /// its last message, stays too.
     static func fold(
         of work: ArraySlice<ChatMessage>,
-        after opener: ChatMessage? = nil,
         replyIsFinal: Bool,
         keepsPendingCall: Bool = false
     ) -> Fold {
@@ -570,27 +590,23 @@ enum ChatTurnCollapse {
             }
             if !hidden.isEmpty { fold.hiddenBlocks[message.id] = hidden }
         }
-        for index in work.indices where work[index].role == .user {
-            let previous = index == work.startIndex ? opener : work[index - 1]
-            let followsSlashCommand = previous?.slashCommandText != nil
-            let hidden = IndexSet(work[index].blocks.indices.filter { blockIndex in
-                guard case .injected(let kind, _) = work[index].blocks[blockIndex] else { return false }
-                return foldsInput(kind, followsSlashCommand: followsSlashCommand)
+        for message in work where message.role == .user {
+            let hidden = IndexSet(message.blocks.indices.filter { index in
+                guard case .injected(let kind, _) = message.blocks[index] else { return false }
+                return foldsInput(kind)
             })
             guard !hidden.isEmpty else { continue }
-            fold.hiddenBlocks[work[index].id] = hidden
+            fold.hiddenBlocks[message.id] = hidden
             fold.hidesWork = true
         }
         return fold
     }
 
     /// The agent's own traffic: a skill it ran, messages and notes from other
-    /// agents, and background tasks reporting back. The skill body after a
-    /// slash command is the user's own command, so it stays.
-    private static func foldsInput(_ kind: InjectedContent, followsSlashCommand: Bool) -> Bool {
+    /// agents, and background tasks reporting back.
+    private static func foldsInput(_ kind: InjectedContent) -> Bool {
         switch kind {
-        case .skill: !followsSlashCommand
-        case .agentMessage, .sideSessionEvent, .taskNotification: true
+        case .skill, .agentMessage, .sideSessionEvent, .taskNotification: true
         default: false
         }
     }

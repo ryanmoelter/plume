@@ -587,8 +587,9 @@ struct ChatTurnCollapseTests {
     }
 
     /// The body Claude Code writes after the user's slash command reads as
-    /// that command's prompt, above the turn.
-    @Test func aSlashCommandsSkillBodyStaysAboveTheTurn() {
+    /// that command's prompt, so it stays with the command above the turn's
+    /// row, while a skill the agent runs later folds.
+    @Test func aSlashCommandsSkillBodySitsAboveTheTurnsRow() {
         let messages = [
             message("u1", .user, [.injected(.slashCommand(name: "/review"), text: "<command-name>/review</command-name>")], at: 0),
             injected("body", .skill(name: "review"), at: 1),
@@ -597,11 +598,15 @@ struct ChatTurnCollapseTests {
             message("a2", .assistant, [.markdown("Done")], at: 5, stop: endTurn)
         ]
         let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
-        #expect(plan.member("body")?.hiddenBlocks == [])
+        #expect(plan.member("body") == nil)
+        #expect(plan.toggle(before: "a1")?.turnKey == "u1")
+        #expect(plan.toggle(before: "a1")?.duration == 5)
         #expect(plan.member("later")?.isHidden == true)
+        #expect(ChatTurnCollapse.turnKey(containing: "body", in: messages) == nil)
+        #expect(ChatTurnCollapse.turnKey(containing: "later", in: messages) == "u1")
+
         let ids = pieces(messages).map(\.messageID)
-        #expect(ids.contains("body"))
-        #expect(!ids.contains("later"))
+        #expect(ids.filter { $0 != "u1" } == ["body", ChatTurnCollapse.toggleID("u1"), "a2"])
     }
 
     @Test func aCollapsedTurnKeepsItsAgentRows() {
