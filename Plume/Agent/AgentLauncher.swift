@@ -394,8 +394,7 @@ enum AgentLauncher {
         if started {
             switch remoteControlAtLaunch(
                 intent: tab.remoteControlIntent,
-                isNewSession: resumeSessionID == nil,
-                isChild: tab.isChildSession,
+                isNewSession: resumeSessionID == nil || fork != nil,
                 setting: AppSettings.shared.newSessionRemoteControl
             ) {
             case .enableNow:
@@ -420,12 +419,11 @@ enum AgentLauncher {
     }
 
     /// A tab's own intent always wins. The setting decides only for a tab
-    /// with none, and only for a new conversation the user started, so it
-    /// never republishes old work, a fork or an agent's child session.
+    /// with none, and only for a new conversation, a fork or a child session
+    /// included, so it never republishes a resumed one.
     static func remoteControlAtLaunch(
         intent: RemoteControlIntent?,
         isNewSession: Bool,
-        isChild: Bool,
         setting: NewSessionRemoteControl
     ) -> RemoteControlAtLaunch {
         switch intent {
@@ -433,7 +431,7 @@ enum AgentLauncher {
         case .off: return .leaveOff
         case nil: break
         }
-        guard isNewSession, !isChild else { return .leaveOff }
+        guard isNewSession else { return .leaveOff }
         return switch setting {
         case .on: .enableNow
         case .off: .leaveOff

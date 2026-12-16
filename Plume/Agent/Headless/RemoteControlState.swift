@@ -44,7 +44,7 @@ struct RemoteControlLink: Equatable {
 
 /// Whether a tab's conversation should be published to claude.ai/code, as
 /// `TaskTab.remoteControlIntent` persists it. A tab with no intent never
-/// chose, so the new-session setting decides for it.
+/// chose, so the new-session setting decides for it at a new session.
 enum RemoteControlIntent: String {
     case on, off
 }

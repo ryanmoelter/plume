@@ -14,25 +14,23 @@ import Testing
 /// writes `off`, and a bulk off cancels an enable waiting on `initialize`.
 @MainActor
 struct RemoteControlIntentTests {
-    @Test(arguments: [false, true], [false, true])
-    func anOnOrOffIntentAlwaysWins(isNewSession: Bool, isChild: Bool) {
+    @Test(arguments: [false, true])
+    func anOnOrOffIntentAlwaysWins(isNewSession: Bool) {
         for setting in NewSessionRemoteControl.allCases {
-            #expect(atLaunch(.on, isNewSession: isNewSession, isChild: isChild, setting: setting) == .enableNow)
-            #expect(atLaunch(.off, isNewSession: isNewSession, isChild: isChild, setting: setting) == .leaveOff)
+            #expect(atLaunch(.on, isNewSession: isNewSession, setting: setting) == .enableNow)
+            #expect(atLaunch(.off, isNewSession: isNewSession, setting: setting) == .leaveOff)
         }
     }
 
-    @Test func withNoIntentANewSessionTheUserStartedTakesTheSetting() {
-        #expect(atLaunch(nil, isNewSession: true, isChild: false, setting: .on) == .enableNow)
-        #expect(atLaunch(nil, isNewSession: true, isChild: false, setting: .off) == .leaveOff)
-        #expect(atLaunch(nil, isNewSession: true, isChild: false, setting: .followClaudeCode) == .enableIfClaudeDefaultsOn)
+    @Test func withNoIntentAForkOrChildIsANewSessionAndTakesTheSetting() {
+        #expect(atLaunch(nil, isNewSession: true, setting: .on) == .enableNow)
+        #expect(atLaunch(nil, isNewSession: true, setting: .off) == .leaveOff)
+        #expect(atLaunch(nil, isNewSession: true, setting: .followClaudeCode) == .enableIfClaudeDefaultsOn)
     }
 
     @Test(arguments: NewSessionRemoteControl.allCases)
-    func withNoIntentAResumeOrAChildLeavesItOff(setting: NewSessionRemoteControl) {
-        #expect(atLaunch(nil, isNewSession: false, isChild: false, setting: setting) == .leaveOff)
-        #expect(atLaunch(nil, isNewSession: true, isChild: true, setting: setting) == .leaveOff)
-        #expect(atLaunch(nil, isNewSession: false, isChild: true, setting: setting) == .leaveOff)
+    func withNoIntentAResumeLeavesItOff(setting: NewSessionRemoteControl) {
+        #expect(atLaunch(nil, isNewSession: false, setting: setting) == .leaveOff)
     }
 
     @Test func claudeDefaultingOnEnablesAPendingSession() throws {
@@ -366,13 +364,11 @@ struct RemoteControlIntentTests {
     private func atLaunch(
         _ intent: RemoteControlIntent?,
         isNewSession: Bool,
-        isChild: Bool,
         setting: NewSessionRemoteControl
     ) -> AgentLauncher.RemoteControlAtLaunch {
         AgentLauncher.remoteControlAtLaunch(
             intent: intent,
             isNewSession: isNewSession,
-            isChild: isChild,
             setting: setting
         )
     }
