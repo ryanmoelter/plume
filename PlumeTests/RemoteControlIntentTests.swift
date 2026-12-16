@@ -7,25 +7,102 @@ import Testing
 /// choice and an unrecoverable failure (`policy_disabled`, an error reply) set
 /// it. A transient `failed` bridge and a process exit leave it alone, and a
 /// retired session never writes it. The new-session setting decides only for
-/// a tab with no intent, and never for a resume or a child. A bulk toggle
+/// a tab with no intent, and never for a resume or a child; following Claude
+/// Code waits on the `initialize` reply's `remote_control_auto_enable`. A bulk toggle
 /// counts an exited tab with an `on` intent as on, and turning it off writes
 /// `off`.
 @MainActor
 struct RemoteControlIntentTests {
     @Test(arguments: [false, true], [false, true])
-    func anOnOrOffIntentAlwaysWins(isNewSession: Bool, settingOn: Bool) {
-        for isChild in [false, true] {
-            #expect(shouldTurnOn(.on, isNewSession: isNewSession, isChild: isChild, settingOn: settingOn))
-            #expect(!shouldTurnOn(.off, isNewSession: isNewSession, isChild: isChild, settingOn: settingOn))
+    func anOnOrOffIntentAlwaysWins(isNewSession: Bool, isChild: Bool) {
+        for setting in NewSessionRemoteControl.allCases {
+            #expect(atLaunch(.on, isNewSession: isNewSession, isChild: isChild, setting: setting) == .enableNow)
+            #expect(atLaunch(.off, isNewSession: isNewSession, isChild: isChild, setting: setting) == .leaveOff)
         }
     }
 
-    @Test func withNoIntentOnlyANewSessionTheUserStartedTakesTheSetting() {
-        #expect(shouldTurnOn(nil, isNewSession: true, isChild: false, settingOn: true))
-        #expect(!shouldTurnOn(nil, isNewSession: true, isChild: false, settingOn: false))
-        #expect(!shouldTurnOn(nil, isNewSession: false, isChild: false, settingOn: true))
-        #expect(!shouldTurnOn(nil, isNewSession: true, isChild: true, settingOn: true))
-        #expect(!shouldTurnOn(nil, isNewSession: false, isChild: true, settingOn: true))
+    @Test func withNoIntentANewSessionTheUserStartedTakesTheSetting() {
+        #expect(atLaunch(nil, isNewSession: true, isChild: false, setting: .on) == .enableNow)
+        #expect(atLaunch(nil, isNewSession: true, isChild: false, setting: .off) == .leaveOff)
+        #expect(atLaunch(nil, isNewSession: true, isChild: false, setting: .followClaudeCode) == .enableIfClaudeDefaultsOn)
+    }
+
+    @Test(arguments: NewSessionRemoteControl.allCases)
+    func withNoIntentAResumeOrAChildLeavesItOff(setting: NewSessionRemoteControl) {
+        #expect(atLaunch(nil, isNewSession: false, isChild: false, setting: setting) == .leaveOff)
+        #expect(atLaunch(nil, isNewSession: true, isChild: true, setting: setting) == .leaveOff)
+        #expect(atLaunch(nil, isNewSession: false, isChild: true, setting: setting) == .leaveOff)
+    }
+
+    @Test func claudeDefaultingOnEnablesAPendingSession() throws {
+        let (session, lines) = makeSession()
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+        session.enableRemoteControlIfClaudeDefaultsOn()
+
+        try replyToInitialize(session, lines, autoEnable: "true")
+
+        #expect(lines.all.contains { $0.contains(#""remote_control""#) })
+        #expect(intents == [Intent(intent: .on, name: nil)])
+        #expect(session.remoteControl == .connecting)
+    }
+
+    @Test(arguments: [#""remote_control_auto_enable":false,"#, ""])
+    func claudeDefaultingOffOrSayingNothingSendsNothing(field: String) throws {
+        let (session, lines) = makeSession()
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+        session.enableRemoteControlIfClaudeDefaultsOn()
+
+        try replyToInitialize(session, lines, field: field)
+
+        #expect(!lines.all.contains { $0.contains(#""remote_control""#) })
+        #expect(intents.isEmpty)
+    }
+
+    @Test func theUserChoosingBeforeTheReplyCancelsThePendingEnable() throws {
+        let (session, lines) = makeSession()
+        session.enableRemoteControlIfClaudeDefaultsOn()
+        session.setRemoteControl(enabled: false)
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        try replyToInitialize(session, lines, autoEnable: "true")
+
+        #expect(lines.all.filter { $0.contains(#""remote_control""#) }.count == 1)
+        #expect(intents.isEmpty)
+        #expect(session.remoteControl == .disconnected)
+    }
+
+    @Test func anUnmarkedSessionOnlyRecordsClaudesDefault() throws {
+        let cache = ClaudeRemoteControlDefault(defaults: nil)
+        let (session, lines) = makeSession(cache: cache)
+
+        try replyToInitialize(session, lines, autoEnable: "true")
+
+        #expect(!lines.all.contains { $0.contains(#""remote_control""#) })
+        #expect(cache.autoEnable == true)
+    }
+
+    @Test func theInitializeReplyParserReadsTheField() {
+        #expect(ClaudeRemoteControlDefault.autoEnable(inInitializeReply: ["remote_control_auto_enable": .bool(true)]) == true)
+        #expect(ClaudeRemoteControlDefault.autoEnable(inInitializeReply: ["remote_control_auto_enable": .bool(false)]) == false)
+        #expect(ClaudeRemoteControlDefault.autoEnable(inInitializeReply: ["remote_control_available": .bool(true)]) == nil)
+    }
+
+    @Test func theUsagePollerReadsClaudesDefaultFromItsInitializeReply() {
+        let reply = #"{"type":"control_response","response":{"subtype":"success","request_id":"initialize","response":{"remote_control_auto_enable":true}}}"#
+        let usage = #"{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"remote_control_auto_enable":true}}}"#
+        #expect(ClaudeUsageRequest.remoteControlAutoEnable(forLine: reply) == true)
+        #expect(ClaudeUsageRequest.remoteControlAutoEnable(forLine: usage) == nil)
+        #expect(ClaudeUsageRequest.remoteControlAutoEnable(forLine: #"{"type":"control_response"}"#) == nil)
+    }
+
+    @Test func claudesDefaultPersists() {
+        let defaults = UserDefaults(suiteName: "RemoteControlIntentTests-\(UUID().uuidString)")!
+        #expect(ClaudeRemoteControlDefault(defaults: defaults).autoEnable == nil)
+        ClaudeRemoteControlDefault(defaults: defaults).record(false)
+        #expect(ClaudeRemoteControlDefault(defaults: defaults).autoEnable == false)
     }
 
     @Test func turningRemoteControlOnOrOffReportsTheIntent() {
@@ -180,25 +257,40 @@ struct RemoteControlIntentTests {
         }
     }
 
-    @Test func theNewSessionSettingDefaultsToOffAndPersists() {
+    @Test func theNewSessionSettingFollowsClaudeCodeByDefaultAndPersists() {
         let defaults = UserDefaults(suiteName: "RemoteControlIntentTests-\(UUID().uuidString)")!
-        #expect(!AppSettings(defaults: defaults).turnsOnRemoteControlForNewSessions)
-        AppSettings(defaults: defaults).turnsOnRemoteControlForNewSessions = true
-        #expect(AppSettings(defaults: defaults).turnsOnRemoteControlForNewSessions)
+        #expect(AppSettings(defaults: defaults).newSessionRemoteControl == .followClaudeCode)
+        AppSettings(defaults: defaults).newSessionRemoteControl = .off
+        #expect(AppSettings(defaults: defaults).newSessionRemoteControl == .off)
     }
 
-    private func shouldTurnOn(
+    private func atLaunch(
         _ intent: RemoteControlIntent?,
         isNewSession: Bool,
         isChild: Bool,
-        settingOn: Bool
-    ) -> Bool {
-        AgentLauncher.shouldTurnOnRemoteControl(
+        setting: NewSessionRemoteControl
+    ) -> AgentLauncher.RemoteControlAtLaunch {
+        AgentLauncher.remoteControlAtLaunch(
             intent: intent,
             isNewSession: isNewSession,
             isChild: isChild,
-            settingOn: settingOn
+            setting: setting
         )
+    }
+
+    private func replyToInitialize(_ session: HeadlessSession, _ lines: Lines, autoEnable: String) throws {
+        try replyToInitialize(session, lines, field: #""remote_control_auto_enable":"# + autoEnable + ",")
+    }
+
+    /// `field` is spliced into the reply ahead of a field every reply carries.
+    private func replyToInitialize(_ session: HeadlessSession, _ lines: Lines, field: String) throws {
+        session.debugSendInitialize()
+        let sent = try #require(lines.all.last { $0.contains(#""initialize""#) })
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])
+        let requestID = try #require(object["request_id"] as? String)
+        let reply = #"{"type":"control_response","response":{"subtype":"success","request_id":""# + requestID
+            + #"","response":{"# + field + #""remote_control_available":true}}}"#
+        session.handle(try #require(StreamJSONDecoder.decode(line: reply)))
     }
 
     private func bridgeState(_ state: String) throws -> StreamJSONMessage {
@@ -220,9 +312,16 @@ struct RemoteControlIntentTests {
         var all: [String] = []
     }
 
-    private func makeSession() -> (HeadlessSession, Lines) {
+    private func makeSession(
+        cache: ClaudeRemoteControlDefault = ClaudeRemoteControlDefault(defaults: nil)
+    ) -> (HeadlessSession, Lines) {
         let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker())
-        let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: engine)
+        let session = HeadlessSession(
+            tabID: UUID(),
+            taskID: UUID(),
+            statusEngine: engine,
+            claudeRemoteControlDefault: cache
+        )
         engine.register(tabID: session.tabID, taskID: session.taskID)
         let lines = Lines()
         session.debugLineSink = { lines.all.append($0) }

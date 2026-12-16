@@ -385,33 +385,53 @@ enum AgentLauncher {
             tab?.remoteControlIntent = intent
             tab?.remoteControlName = name
         }
-        if started, shouldTurnOnRemoteControl(
-            intent: tab.remoteControlIntent,
-            isNewSession: resumeSessionID == nil,
-            isChild: tab.isChildSession,
-            settingOn: AppSettings.shared.turnsOnRemoteControlForNewSessions
-        ) {
-            // The CLI accepts this before it has answered `initialize`.
-            session.setRemoteControl(enabled: true, name: tab.remoteControlName)
+        if started {
+            switch remoteControlAtLaunch(
+                intent: tab.remoteControlIntent,
+                isNewSession: resumeSessionID == nil,
+                isChild: tab.isChildSession,
+                setting: AppSettings.shared.newSessionRemoteControl
+            ) {
+            case .enableNow:
+                // The CLI accepts this before it has answered `initialize`.
+                session.setRemoteControl(enabled: true, name: tab.remoteControlName)
+            case .enableIfClaudeDefaultsOn:
+                session.enableRemoteControlIfClaudeDefaultsOn()
+            case .leaveOff:
+                break
+            }
         }
         if blocks.hasContent {
             session.submit(blocks: blocks)
         }
     }
 
+    enum RemoteControlAtLaunch: Equatable {
+        case enableNow
+        /// Only Claude Code's `initialize` reply says what its own setting is.
+        case enableIfClaudeDefaultsOn
+        case leaveOff
+    }
+
     /// A tab's own intent always wins. The setting decides only for a tab
     /// with none, and only for a new conversation the user started, so it
     /// never republishes old work, a fork or an agent's child session.
-    static func shouldTurnOnRemoteControl(
+    static func remoteControlAtLaunch(
         intent: RemoteControlIntent?,
         isNewSession: Bool,
         isChild: Bool,
-        settingOn: Bool
-    ) -> Bool {
+        setting: NewSessionRemoteControl
+    ) -> RemoteControlAtLaunch {
         switch intent {
-        case .on: true
-        case .off: false
-        case nil: isNewSession && !isChild && settingOn
+        case .on: return .enableNow
+        case .off: return .leaveOff
+        case nil: break
+        }
+        guard isNewSession, !isChild else { return .leaveOff }
+        return switch setting {
+        case .on: .enableNow
+        case .off: .leaveOff
+        case .followClaudeCode: .enableIfClaudeDefaultsOn
         }
     }
 

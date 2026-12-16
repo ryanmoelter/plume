@@ -50,7 +50,7 @@ final class AppSettings {
         static let sidebarBoldTaskNames = "sidebarBoldTaskNames"
         static let sidebarBoldsAgentsNeedingAttention = "sidebarBoldsAgentsNeedingAttention"
         static let alwaysShowsCreditAndFableQuota = "alwaysShowsCreditAndFableQuota"
-        static let turnsOnRemoteControlForNewSessions = "turnsOnRemoteControlForNewSessions"
+        static let newSessionRemoteControlRaw = "newSessionRemoteControlRaw"
         static let readsClaudeUsage = "checksClaudeUsage"
         /// Earlier builds of the usage reader wrote these; nothing reads them.
         static let retiredClaudeUsageKeys = ["readsClaudeUsage", "claudeUsageKeychainCancels", "dismissedClaudeUsageOffer"]
@@ -239,7 +239,8 @@ final class AppSettings {
         self.sidebarBoldTaskNames = defaults.bool(forKey: Key.sidebarBoldTaskNames)
         self.sidebarBoldsAgentsNeedingAttention = defaults.bool(forKey: Key.sidebarBoldsAgentsNeedingAttention)
         self.alwaysShowsCreditAndFableQuota = defaults.bool(forKey: Key.alwaysShowsCreditAndFableQuota)
-        self.turnsOnRemoteControlForNewSessions = defaults.bool(forKey: Key.turnsOnRemoteControlForNewSessions)
+        self.newSessionRemoteControl = defaults.string(forKey: Key.newSessionRemoteControlRaw)
+            .flatMap(NewSessionRemoteControl.init(rawValue:)) ?? .followClaudeCode
         for key in Key.retiredClaudeUsageKeys { defaults.removeObject(forKey: key) }
         self.readsClaudeUsage = defaults.object(forKey: Key.readsClaudeUsage) == nil
             ? true
@@ -749,12 +750,12 @@ final class AppSettings {
         }
     }
 
-    /// Turns on Remote Control when a Claude Code chat tab whose user never
-    /// turned it on or off starts a new conversation. A resume, a fork or a
-    /// child session never takes it.
-    var turnsOnRemoteControlForNewSessions: Bool {
+    /// Whether a Claude Code chat tab whose user never turned Remote Control
+    /// on or off turns it on when it starts a new conversation. A resume, a
+    /// fork or a child session never takes it.
+    var newSessionRemoteControl: NewSessionRemoteControl {
         didSet {
-            defaults.set(turnsOnRemoteControlForNewSessions, forKey: Key.turnsOnRemoteControlForNewSessions)
+            defaults.set(newSessionRemoteControl.rawValue, forKey: Key.newSessionRemoteControlRaw)
         }
     }
 
@@ -1258,6 +1259,14 @@ enum LinearStateColorStrategy: String, CaseIterable {
         case .ensureContrast: "Ensure contrast"
         }
     }
+}
+
+enum NewSessionRemoteControl: String, CaseIterable {
+    /// Follows Claude Code's `remoteControlAtStartup`, which `claude -p`
+    /// reports but never acts on.
+    case followClaudeCode
+    case on
+    case off
 }
 
 enum QueuedMessageDelivery: String, CaseIterable {

@@ -130,6 +130,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// resuming it before then fails.
     private var hasCompletedTurn = false
     @ObservationIgnored private var remoteControlName: String?
+    @ObservationIgnored private var enablesRemoteControlIfClaudeDefaultsOn = false
+    @ObservationIgnored private let claudeRemoteControlDefault: ClaudeRemoteControlDefault
 
     /// Requests waiting on the user. Never auto-answered: an unanswered
     /// request stalls its tool call indefinitely, which is the whole reason
@@ -388,7 +390,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         statusEngine: StatusEngine = .shared,
         quotaStore: QuotaStore = .shared,
         usagePoller: ClaudeUsagePoller = .shared,
-        backgroundTasks: BackgroundTaskTracker = .shared
+        backgroundTasks: BackgroundTaskTracker = .shared,
+        claudeRemoteControlDefault: ClaudeRemoteControlDefault = .shared
     ) {
         self.tabID = tabID
         self.taskID = taskID
@@ -397,6 +400,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         self.quotaStore = quotaStore
         self.usagePoller = usagePoller
         self.backgroundTasks = backgroundTasks
+        self.claudeRemoteControlDefault = claudeRemoteControlDefault
     }
 
     #if DEBUG
@@ -407,6 +411,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     func debugExit(status: Int32, errorLine: String?) {
         handleExit(status: status, errorLine: errorLine)
+    }
+
+    func debugSendInitialize() {
+        sendInitialize()
     }
 
     /// Feeds the live-text path without a process, so `SmokeHarness` can
@@ -492,15 +500,19 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         // the last one left running.
         backgroundTasks.replaceLive(tabID: tabID, entries: [])
         endSubagentWakeHold()
-        // Registers this host as a capable client, and returns the session's
-        // slash commands.
+        sendInitialize()
+        return true
+    }
+
+    /// Registers this host as a capable client, and returns the session's
+    /// slash commands.
+    private func sendInitialize() {
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .initialize
         send(StreamJSONEncoder.initialize(
             requestID: requestID,
             sdkMcpServers: mcpServer.map { [$0.name] } ?? []
         ))
-        return true
     }
 
     /// The running agent's pid, or nil when this session has none.
@@ -1112,6 +1124,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// disable is acknowledged with a bare success, so nothing corrects it
     /// and the optimistic value stands.
     func setRemoteControl(enabled: Bool, name: String? = nil) {
+        enablesRemoteControlIfClaudeDefaultsOn = false
         if enabled { remoteControlName = name }
         updateRemoteControl(enabled ? .connecting : .disconnected, chosen: enabled ? .on : .off)
         let requestID = nextRequestID()
@@ -1125,6 +1138,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             updateRemoteControl(enabled ? .failed("claude is not running.") : .disconnected)
             return
         }
+    }
+
+    /// Turns Remote Control on once the `initialize` reply says Claude Code's
+    /// own setting is on. The user turning it on or off first wins.
+    func enableRemoteControlIfClaudeDefaultsOn() {
+        enablesRemoteControlIfClaudeDefaultsOn = true
     }
 
     /// Asks a side question, answered from main context without disturbing
@@ -1248,6 +1267,14 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 continue
             }
         }
+    }
+
+    private func applyClaudeRemoteControlDefault(in response: ControlResponse) {
+        let autoEnable = ClaudeRemoteControlDefault.autoEnable(inInitializeReply: response.payload)
+        if let autoEnable { claudeRemoteControlDefault.record(autoEnable) }
+        guard enablesRemoteControlIfClaudeDefaultsOn else { return }
+        enablesRemoteControlIfClaudeDefaultsOn = false
+        if autoEnable == true { setRemoteControl(enabled: true) }
     }
 
     /// The one way `remoteControl` moves, so every change raises its notice.
@@ -1594,6 +1621,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         case .initialize:
             applyReportedCommands(in: response)
             modelCatalog = ClaudeModelCatalog(payload: response.payload)
+            applyClaudeRemoteControlDefault(in: response)
         case .setDefaultModel:
             if requestedModelID == "default", !response.isError,
                let id = response.payload["model"]?.stringValue,
