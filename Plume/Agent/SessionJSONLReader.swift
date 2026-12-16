@@ -7,21 +7,43 @@ import Foundation
 nonisolated enum SessionJSONLReader {
     static let projectsDirectory = URL.homeDirectory.appending(path: ".claude/projects")
 
-    /// Claude Code encodes a project directory by replacing `/` and `.` with
-    /// `-`, so `/Users/me/dev` becomes `-Users-me-dev` and a hidden directory
-    /// yields a double dash (`…Notability/.claude/worktrees/x` →
-    /// `-Users-…-Notability--claude-worktrees-x`). Worktree cwds therefore get
-    /// their own directory, separate from the parent repo's.
+    /// Claude Code encodes a project directory as JavaScript's
+    /// `path.replace(/[^a-zA-Z0-9]/g, "-")`: every UTF-16 unit outside ASCII
+    /// letters and digits becomes `-`. So `/Users/me/dev` becomes
+    /// `-Users-me-dev`, a hidden directory yields a double dash
+    /// (`…/Repo/.plume/x` → `…-Repo--plume-x`), and an emoji yields two.
     ///
-    /// Only `/` and `.` are verified against real transcript directories.
-    /// Prefer the hook payload's `transcript_path`, which is authoritative;
-    /// this derivation is the fallback.
+    /// Past 200 characters the CLI keeps the first 200 and appends a Bun
+    /// hash of the path, which this doesn't reproduce; `locateTranscript`
+    /// finds those by session ID instead. Prefer the hook payload's
+    /// `transcript_path`, which is authoritative; this derivation is the
+    /// fallback.
     static func encodedProjectDirectory(for path: String) -> String {
-        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
-        let trimmed = standardized.count > 1 && standardized.hasSuffix("/")
-            ? String(standardized.dropLast())
-            : standardized
-        return String(trimmed.map { $0 == "/" || $0 == "." ? "-" : $0 })
+        let units = lexicallyStandardized(path.precomposedStringWithCanonicalMapping).utf16.map { unit -> UInt16 in
+            switch unit {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: unit
+            default: 0x2D
+            }
+        }
+        return String(decoding: units, as: UTF16.self)
+    }
+
+    /// Resolves `.`, `..` and repeated or trailing slashes without going
+    /// through `URL`, whose `path` decomposes `é` into two UTF-16 units where
+    /// the CLI, encoding the precomposed cwd, counts one.
+    private static func lexicallyStandardized(_ path: String) -> String {
+        guard path.hasPrefix("/") else {
+            return URL(fileURLWithPath: path).standardizedFileURL.path.precomposedStringWithCanonicalMapping
+        }
+        var components: [Substring] = []
+        for component in path.split(separator: "/") {
+            switch component {
+            case ".": continue
+            case "..": _ = components.popLast()
+            default: components.append(component)
+            }
+        }
+        return "/" + components.joined(separator: "/")
     }
 
     static func transcriptPath(workingDirectory: String, sessionID: String) -> String {

@@ -90,6 +90,8 @@ nonisolated enum WorkspaceProvisioner {
         }
         let directoryName = worktreeDirectoryName(for: branch, strippingPrefix: strippingPrefix)
         let project = placementFolder(for: repository)
+        // The Settings field stores raw text, so a stray space would otherwise name a folder.
+        let basePath = basePath?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let basePath, !basePath.isEmpty else {
             // `plume wt` puts a bare layout's worktrees directly in its folder.
             if ProjectRoot.isBareLayoutRepository(repository) {
