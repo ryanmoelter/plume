@@ -192,15 +192,18 @@ final class BackgroundTaskTracker {
 
     /// Every tab with something still running, for the keep-awake reason set.
     ///
-    /// One row per tab however many tasks it runs, so the description is the
-    /// oldest running task's — the one the tab has been held awake for
-    /// longest. `count` is how many are running.
+    /// One row per tab however many tasks it runs, so the kind and
+    /// description are the oldest running task's — the one the tab has been
+    /// held awake for longest — except that a tab running anything besides
+    /// monitors names its oldest such task, so the row reads as a monitor
+    /// only when monitors are all the tab runs. `count` is how many are
+    /// running.
     var tabsWithBackgroundTasks: [(tabID: UUID, kind: Kind, description: String?, count: Int)] {
         _ = revision
         let now = Date()
         return Set(entriesByTab.keys).union(liveEntriesByTab.keys).union(detachedInventories.keys).compactMap { tabID in
             let running = inFlight(tabID: tabID, now: now)
-            guard let first = running.first else { return nil }
+            guard let first = running.first(where: { $0.kind != .monitor }) ?? running.first else { return nil }
             return (tabID, first.kind, first.description, running.count)
         }
     }

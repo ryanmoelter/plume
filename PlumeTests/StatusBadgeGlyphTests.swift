@@ -23,8 +23,8 @@ struct StatusBadgeGlyphTests {
         #expect(Set(glyphs).count == glyphs.count)
     }
 
-    @Test func unreadWinsOverEveryStatusButBackgroundTasks() {
-        for status in TaskStatus.allCases where status != .waitingOnBackgroundTasks {
+    @Test func unreadWinsOverEveryStatusButBackgroundTasksAndMonitoring() {
+        for status in TaskStatus.allCases where status != .waitingOnBackgroundTasks && status != .monitoring {
             #expect(StatusBadge.glyph(status: status, isUnread: true, showsRestingGlyph: false) == .unreadDot)
         }
     }

@@ -385,20 +385,24 @@ final class KeepAwakeCoordinator {
         return false
     }
 
-    /// How many tabs are working, how many background tasks are running,
-    /// and whether any tab is remotely controlled — for the sidebar
-    /// row, where the whole reason list would not fit.
-    var tally: (working: Int, backgroundTasks: Int, remotelyControlled: Bool) {
+    /// How many tabs are working, how many background tasks and monitors
+    /// are running, and whether any tab is remotely controlled — for the
+    /// sidebar row, where the whole reason list would not fit. A tab that
+    /// runs anything besides monitors counts all its tasks as background
+    /// tasks.
+    var tally: (working: Int, backgroundTasks: Int, monitors: Int, remotelyControlled: Bool) {
         (
             working: reasons.count { if case .working = $0.kind { true } else { false } },
-            backgroundTasks: Self.backgroundTaskCount(in: reasons),
+            backgroundTasks: Self.backgroundTaskCount(in: reasons, monitors: false),
+            monitors: Self.backgroundTaskCount(in: reasons, monitors: true),
             remotelyControlled: reasons.contains { $0.kind == .remoteControl }
         )
     }
 
-    private static func backgroundTaskCount(in reasons: [KeepAwakeReason]) -> Int {
+    private static func backgroundTaskCount(in reasons: [KeepAwakeReason], monitors: Bool) -> Int {
         reasons.reduce(0) { total, reason in
-            guard case .backgroundTask(_, _, let count) = reason.kind else { return total }
+            guard case .backgroundTask(let kind, _, let count) = reason.kind, (kind == .monitor) == monitors
+            else { return total }
             return total + count
         }
     }
@@ -410,7 +414,8 @@ final class KeepAwakeCoordinator {
             return "Plume: Keep Awake is set to Always"
         }
         let working = reasons.count { if case .working = $0.kind { true } else { false } }
-        let background = backgroundTaskCount(in: reasons)
+        let background = backgroundTaskCount(in: reasons, monitors: false)
+        let monitors = backgroundTaskCount(in: reasons, monitors: true)
         let remote = reasons.count { $0.kind == .remoteControl }
         var parts: [String] = []
         if working > 0 {
@@ -418,6 +423,9 @@ final class KeepAwakeCoordinator {
         }
         if background > 0 {
             parts.append("\(background) background \(background == 1 ? "task" : "tasks")")
+        }
+        if monitors > 0 {
+            parts.append("\(monitors) \(monitors == 1 ? "monitor" : "monitors")")
         }
         if remote > 0 {
             parts.append("\(remote) remotely controlled")

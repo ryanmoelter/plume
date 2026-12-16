@@ -901,6 +901,7 @@ struct ChatTurnCollapseTests {
         (.needsTerminalInput, true),
         (.waitingOnSubagents, false),
         (.waitingOnBackgroundTasks, false),
+        (.monitoring, false),
         (.awaitingReply, false),
         (.interrupted, false),
         (.error, false)

@@ -268,8 +268,8 @@ private struct KeepAwakeReasonRow: View {
         case .remoteControl:
             Image(systemName: StatusSymbol.remoteControl.name)
                 .foregroundStyle(ChatRole.attention(for: colorScheme))
-        case .backgroundTask:
-            Image(systemName: StatusSymbol.backgroundTasks.name)
+        case .backgroundTask(let kind, _, _):
+            Image(systemName: kind.symbol.name)
                 .foregroundStyle(ChatRole.attention(for: colorScheme))
         }
     }

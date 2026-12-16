@@ -271,7 +271,7 @@ struct InfoPaneContent: View, ThemedView {
         return Group {
             if !isGrouped, let entry = facts.backgroundTasks.first {
                 HStack(spacing: InfoPaneLayout.columnSpacing) {
-                    InfoPaneIcon { Image(systemName: StatusSymbol.backgroundTasks.name) }
+                    InfoPaneIcon { Image(systemName: entry.kind.symbol.name) }
                     backgroundTaskRow(entry)
                 }
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
@@ -291,8 +291,8 @@ struct InfoPaneContent: View, ThemedView {
         let isExpanded = settings.infoPaneBackgroundTasksExpanded
         return InfoPaneBracketedSection(isExpanded: isExpanded) {
             InfoPaneSectionHeader(
-                title: "Background Tasks",
-                icon: .symbol(StatusSymbol.backgroundTasks.name),
+                title: facts.isMonitorsOnly ? "Monitors" : "Background Tasks",
+                icon: .symbol(facts.backgroundTasksSymbol.name),
                 count: facts.backgroundTasks.count,
                 isExpanded: isExpanded,
                 accessibilityID: AccessibilityID.infoPaneBackgroundTasksToggle
@@ -303,7 +303,11 @@ struct InfoPaneContent: View, ThemedView {
             if isExpanded {
                 ForEach(facts.backgroundTasks) { entry in
                     HStack(spacing: InfoPaneLayout.columnSpacing) {
-                        InfoPaneIcon { Image(systemName: StatusSymbol.backgroundTasks.name).hidden() }
+                        // The header's symbol already names a row of its kind.
+                        InfoPaneIcon {
+                            Image(systemName: entry.kind.symbol.name)
+                                .opacity(entry.kind.symbol == facts.backgroundTasksSymbol ? 0 : 1)
+                        }
                         backgroundTaskRow(entry)
                     }
                     .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
@@ -529,7 +533,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             }
         case .backgroundTasks:
             HStack(spacing: 2) {
-                Image(systemName: StatusSymbol.backgroundTasks.name)
+                Image(systemName: facts.backgroundTasksSymbol.name)
                 Text("\(facts.backgroundTasks.count)")
             }
             .emphasis(.secondary)
@@ -779,5 +783,15 @@ struct DisclosureChevron: View {
     var body: some View {
         Image(systemName: "chevron.down")
             .rotationEffect(.degrees(isExpanded ? 0 : 90))
+    }
+}
+
+private extension InfoPaneFacts {
+    var isMonitorsOnly: Bool {
+        backgroundTasks.allSatisfy { $0.kind == .monitor }
+    }
+
+    var backgroundTasksSymbol: StatusSymbol {
+        isMonitorsOnly ? .monitor : .backgroundTasks
     }
 }

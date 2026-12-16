@@ -39,9 +39,9 @@ enum ControlStatusCommands {
                 "tab.status cannot set drafted: it follows the composer's draft; use setValue with target {\"kind\":\"composer\"}"
             )
         }
-        guard status != .waitingOnBackgroundTasks else {
+        guard status != .waitingOnBackgroundTasks, status != .monitoring else {
             throw ControlError.badParams(
-                "tab.status cannot set waitingOnBackgroundTasks: it follows the tab's running background tasks"
+                "tab.status cannot set \(status.rawValue): it follows the tab's running background tasks"
             )
         }
         let tasks = try ControlTabCommands.liveTasks(in: context)
