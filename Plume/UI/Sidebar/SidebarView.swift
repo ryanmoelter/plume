@@ -31,7 +31,6 @@ struct SidebarView: View {
     /// Only ever set true. Setting a `FocusState` false resigns whatever is
     /// first responder at that moment.
     @FocusState private var isListFocused: Bool
-    @State private var linkingLinearTab: TaskTab?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -130,9 +129,6 @@ struct SidebarView: View {
                     }
                 }
             }
-        }
-        .sheet(item: $linkingLinearTab) { tab in
-            LinkLinearIssueSheet(tab: tab)
         }
     }
 
@@ -346,33 +342,14 @@ struct SidebarView: View {
         if !task.hasNeverStarted {
             Button("Archive") { requestArchive(task) }
         }
-        linearMenuItems(for: task)
+        legacyPullRequestMenuItems(for: task)
         Divider()
         Button("Delete", role: .destructive) { requestDelete(task) }
     }
 
     @ViewBuilder
-    private func linearMenuItems(for task: WorkTask) -> some View {
+    private func legacyPullRequestMenuItems(for task: WorkTask) -> some View {
         let primary = TaskStore.primaryAgentTab(of: task)
-        if AppSettings.shared.showsLinearIssues {
-            Button("Pin Linear Issue…") { linkingLinearTab = primary }
-                .plumeID(AccessibilityID.taskLinkLinearIssueMenuItem, label: TitleStore.shared.displayTitle(for: task))
-                .disabled(!LinearStore.shared.isConfigured || primary == nil)
-            let agentTabs = task.orderedLiveTabs.filter { $0.kind == .agent }
-            let links = agentTabs.isEmpty
-                ? LinearStore.shared.legacyLinks(for: task)
-                : LinearStore.union(agentTabs.map { LinearStore.shared.links(for: $0, in: task) })
-            let working = links.filter { $0.role == .working }
-            if !working.isEmpty {
-                Menu("Unpin Linear Issue") {
-                    ForEach(working) { issue in
-                        Button("Unpin \(issue.identifier)") {
-                            TaskStore.unlinkLinearIssue(issue.identifier, from: task)
-                        }
-                    }
-                }
-            }
-        }
         if primary == nil, AppSettings.shared.showsPullRequestStatus {
             let legacyPins = TaskStore.legacyPinnedPullRequests(of: task)
             if !legacyPins.isEmpty {
