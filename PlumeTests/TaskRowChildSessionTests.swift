@@ -85,6 +85,21 @@ struct TaskRowChildLinesTests {
         #expect(TaskRowDetails.focusedAgentGroup(lines, focusedTabID: parent) == 0)
     }
 
+    @Test func onlyAnAgentWithADrawnHeaderTakesTheWash() {
+        let parent = UUID(), child = UUID()
+        let nested = TaskRowDetails.lines(agents: [
+            agent("Parent", nil, id: parent),
+            agent("Child", nil, depth: 1, id: child),
+        ])
+        #expect(TaskRowDetails.washedAgentGroup(nested, focused: 0) == nil)
+        #expect(TaskRowDetails.washedAgentGroup(nested, focused: 1) == 1)
+        #expect(TaskRowDetails.washedAgentGroup(nested, focused: nil) == nil)
+
+        let siblings = TaskRowDetails.lines(agents: [agent("One", nil), agent("Two", nil)])
+        #expect(TaskRowDetails.washedAgentGroup(siblings, focused: 0) == 0)
+        #expect(TaskRowDetails.washedAgentGroup(siblings, focused: 1) == 1)
+    }
+
     @Test func theCapCountsOnlyDrawnHeadersAndNeverFoldsTheTasksAgent() {
         let parent = UUID()
         let lines = TaskRowDetails.lines(agents: [agent("Parent", "/Users/me/Plume", id: parent)]

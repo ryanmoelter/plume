@@ -733,6 +733,15 @@ enum TaskRowDetails {
         return lines.indices.first { agentTabID(ofGroup: $0, in: lines) == focusedTabID }
     }
 
+    /// A selected agent with a header of its own takes the wash; one whose
+    /// header stands for the task leaves it on the whole row.
+    static func washedAgentGroup(_ lines: [Line], focused: Int?) -> Int? {
+        guard let focused, lines.indices.contains(focused),
+              case .agentHeader(let header) = lines[focused], !header.standsForTask
+        else { return nil }
+        return focused
+    }
+
     /// The innermost group under the pointer. Moving between two lines can
     /// briefly hover both; the deeper group wins, then the later one.
     static func hoveredAgentGroup(hoveredLines: Set<Int>, nesting: [[Int]]) -> Int? {
