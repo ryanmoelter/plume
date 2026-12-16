@@ -13,7 +13,7 @@ A markdown tab (`TabKind.markdown`) edits one file on disk, `TaskTab.markdownPat
 - A chat link to a markdown file opens it as a tab of the task on screen. Holding ⌘ reveals it in Finder instead, as do links outside a task window and links to a file that doesn't exist. `MarkdownTabOpening` routes the click. A window showing a surface such as Reviews suspends its entry rather than dropping it, so the window it recorded survives until the window shows a task again.
 - `plume open <file.md>` opens it in the calling tab's task (`docs/cli.md`). It refuses an archived task.
 
-Every route ends in `TaskStore.openMarkdownTab`, which reuses a tab already open on the same standardized path in that task, in whichever pane it is. A new tab lands right after the tab its pane shows, or past the end of the child-session group that tab is in, so it never splits a parent from its children.
+Every route ends in `TaskStore.openMarkdownTab`, which reuses a tab already open on the same file in that task, comparing paths with symlinks resolved, but keeps the path as given, in whichever pane it is. A new tab lands right after the tab its pane shows, or past the end of the child-session group that tab is in, so it never splits a parent from its children.
 
 ## Where state lives
 

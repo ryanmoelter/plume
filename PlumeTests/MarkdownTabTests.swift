@@ -47,6 +47,24 @@ struct MarkdownTabTests {
         #expect(task.selectedTabID == first.id)
     }
 
+    @Test func openingAFileThroughASymlinkSelectsTheOneTab() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "MarkdownTabTests-\(UUID().uuidString)")
+        let real = directory.appending(path: "real")
+        let alias = directory.appending(path: "alias")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: real)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("# Notes\n".utf8).write(to: real.appending(path: "notes.md"))
+        let viaAlias = alias.appending(path: "notes.md").path
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let first = TaskStore.openMarkdownTab(path: viaAlias, in: task, context: context)
+
+        let second = TaskStore.openMarkdownTab(path: real.appending(path: "notes.md").path, in: task, context: context)
+
+        #expect(second.id == first.id)
+        #expect(first.markdownPath == viaAlias)
+    }
+
     @Test func aNewMarkdownTabLandsAfterTheSelectedTab() {
         let task = TaskStore.createTask(in: context, siblings: [])
         let selected = task.orderedTabs[0]

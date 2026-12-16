@@ -546,11 +546,17 @@ enum TaskStore {
         return tab
     }
 
+    /// Compares resolved paths, so a file reached through a symlink finds
+    /// the tab already open on it.
     static func markdownTab(path: String, in task: WorkTask) -> TaskTab? {
-        let path = (path as NSString).standardizingPath
+        let path = resolvedPath(path)
         return task.orderedLiveTabs.first {
-            $0.kind == .markdown && $0.markdownPath.map { ($0 as NSString).standardizingPath } == path
+            $0.kind == .markdown && $0.markdownPath.map(resolvedPath) == path
         }
+    }
+
+    private static func resolvedPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
     /// Turns a device tab, or a VM tab, into a VM tab showing `slot`. The tab keeps its place, and
