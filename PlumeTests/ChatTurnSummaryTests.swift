@@ -53,7 +53,7 @@ private nonisolated final class StubTurnSummaryModel: TurnSummaryModel, @uncheck
 
 private struct StubFailure: Error {}
 
-/// Labs' turn summary: the digest a turn reduces to and how it is trimmed;
+/// The turn summary: the digest a turn reduces to and how it is trimmed;
 /// the model's reply cleaned for a row; and the per-tab store, which shows
 /// today's label with the setting off or the model unavailable, lands one
 /// line only once a turn finishes, throttles bullets on a live turn and
@@ -319,6 +319,21 @@ struct ChatTurnSummaryTests {
         let messages = [message("u1", .user, [.markdown("Release")]), message("a1", .assistant, [call("t1")], stop: "tool_use")]
         let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).split(separator: "\n")
         #expect(lines.last == "Final reply: none, the turn stopped first")
+    }
+
+    /// A Stop hook sent the agent on after its reply, and it ended on a
+    /// call. The reply the row keeps is the digest's final reply too.
+    @Test func aStopHookContinuationKeepsTheReplyBeforeIt() {
+        let messages = [
+            message("u1", .user, [.markdown("Release")]),
+            message("a1", .assistant, [call("t1", result: "ok"), .markdown("Released 0.22.")], stop: "end_turn"),
+            message("a2", .assistant, [call("t2", detail: "b.swift", result: "ok")], stop: "tool_use")
+        ]
+        let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).split(separator: "\n")
+        #expect(lines.contains("Final reply: Released 0.22."))
+        #expect(!lines.contains("Final reply: none, the turn stopped first"))
+        let fold = ChatTurnCollapse.fold(of: messages[1...], replyIsFinal: true)
+        #expect(fold.hiddenBlocks["a1"] == [0])
     }
 
     @Test func aTurnThatEndedWithoutProseSaysNothingOfIt() {
@@ -734,9 +749,45 @@ struct ChatTurnSummaryTests {
         #expect(model.digests.isEmpty)
     }
 
-    @Test func aFailureShowsTodaysLabelAndIsNotRetried() async {
+    @Test func aFailureShowsTodaysLabelUntilARetryLands() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.failure(StubFailure()), .success("Fixed the flaky login test")]
+        let clock = Clock(start)
+        var retries: [(delay: TimeInterval, action: @MainActor () -> Void)] = []
+        let store = ChatTurnSummaries(model: model, now: { clock.now }, schedule: { retries.append(($0, $1)) })
+        store.setVisiblePieceIDs([ChatTurnCollapse.toggleID("u1")])
+
+        let failed = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(failed?.summary == nil)
+        #expect(model.digests.count == 1)
+        #expect(retries.map(\.delay) == [ChatTurnSummaryThrottle.interval])
+
+        clock.now = start.addingTimeInterval(ChatTurnSummaryThrottle.interval)
+        retries.removeFirst().action()
+        let retried = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        #expect(retried?.summary == .oneLine("Fixed the flaky login test"))
+        #expect(model.digests.count == 2)
+    }
+
+    @Test func aModelThatKeepsThrowingIsLeftAlone() async {
         let model = StubTurnSummaryModel()
         model.replies = [.failure(StubFailure())]
+        let clock = Clock(start)
+        var retries: [@MainActor () -> Void] = []
+        let store = ChatTurnSummaries(model: model, now: { clock.now }, schedule: { retries.append($1) })
+        store.setVisiblePieceIDs([ChatTurnCollapse.toggleID("u1")])
+        await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        while !retries.isEmpty {
+            clock.now = clock.now.addingTimeInterval(ChatTurnSummaryThrottle.interval)
+            retries.removeFirst()()
+            await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
+        }
+        #expect(model.digests.count == ChatTurnSummaryThrottle.maximumFailures)
+    }
+
+    @Test func anUnusableReplyIsNotRetried() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.success("What would you like me to do?")]
         let store = makeStore(model)
         let toggle = await annotate(store, finishedTurn, status: .awaitingReply, mode: .oneLine)
         #expect(toggle?.summary == nil)
@@ -816,6 +867,12 @@ struct ChatTurnSummaryTests {
             == .at(start.addingTimeInterval(20)))
         #expect(ChatTurnSummaryThrottle.decide(stamp: grown, last: (live, start), now: start.addingTimeInterval(20)) == .now)
         #expect(ChatTurnSummaryThrottle.decide(stamp: finished, last: (live, start), now: start.addingTimeInterval(1)) == .now)
+        #expect(ChatTurnSummaryThrottle.decide(stamp: finished, last: (finished, start), failures: 1, now: start.addingTimeInterval(5))
+            == .at(start.addingTimeInterval(20)))
+        #expect(ChatTurnSummaryThrottle.decide(stamp: finished, last: (finished, start), failures: 1, now: start.addingTimeInterval(20)) == .now)
+        #expect(ChatTurnSummaryThrottle.decide(
+            stamp: finished, last: (finished, start), failures: ChatTurnSummaryThrottle.maximumFailures, now: start.addingTimeInterval(60)
+        ) == .skip)
     }
 
     #if DEBUG

@@ -22,6 +22,9 @@ nonisolated enum ChatTurnSummaryJob {
         case unchanged
         case nothingToSummarize
         case summary(digestHash: Int, display: TurnSummaryDisplay)
+        /// The model answered, but with nothing a row can show.
+        case unusableReply
+        /// The model threw, which may pass.
         case failed(String)
     }
 
@@ -56,7 +59,7 @@ nonisolated enum ChatTurnSummaryJob {
                 reply = try await model.summarize(digest: digest, mode: mode, isFinished: isFinished, bulletLimit: bulletLimit)
             }
             let doneLabels = isFinished ? nil : entries.filter { $0.kind == .done }.map(\.text)
-            guard let display = display(of: reply, mode: mode, doneLabels: doneLabels, bulletLimit: bulletLimit) else { return .failed("unusable reply") }
+            guard let display = display(of: reply, mode: mode, doneLabels: doneLabels, bulletLimit: bulletLimit) else { return .unusableReply }
             return .summary(digestHash: digestHash, display: display)
         } catch {
             return .failed(String(describing: error))

@@ -420,7 +420,7 @@ enum ChatTurnCollapse {
     /// ends in text with no call left to answer. The second covers a closing
     /// row written with `stop_reason: null` and a Codex agent message with no
     /// `phase`, since text ends a turn only when nothing follows it.
-    static func pauses(_ message: ChatMessage) -> Bool {
+    nonisolated static func pauses(_ message: ChatMessage) -> Bool {
         guard message.role == .assistant else { return false }
         if message.endsTurn { return true }
         guard message.stopReason != "tool_use" else { return false }
@@ -531,8 +531,8 @@ enum ChatTurnCollapse {
     /// its last message, stays too.
     static func fold(of work: ArraySlice<ChatMessage>, replyIsFinal: Bool, keepsPendingCall: Bool = false) -> Fold {
         let last = work.last { $0.role == .assistant }
-        let ending = work.last { $0.endsTurn || (replyIsFinal && pauses($0)) }
-        let replyID = ending?.id ?? (replyIsFinal ? last?.id : nil)
+        let ending = endingMessage(of: work, replyIsFinal: replyIsFinal)
+        let replyID = replyMessage(of: work, replyIsFinal: replyIsFinal)?.id
         var fold = Fold()
         let pendingMessageID = keepsPendingCall ? work.last.flatMap { $0.role == .assistant ? $0.id : nil } : nil
         for message in work where message.role == .assistant {
@@ -552,6 +552,24 @@ enum ChatTurnCollapse {
             if !hidden.isEmpty { fold.hiddenBlocks[message.id] = hidden }
         }
         return fold
+    }
+
+    /// The message whose closing text is the turn's reply: the last to carry
+    /// `end_turn`, or in a finished turn the last that `pauses`, else its
+    /// last assistant message. Nil in a live turn with no `end_turn` yet.
+    nonisolated static func replyMessage(
+        of work: some BidirectionalCollection<ChatMessage>,
+        replyIsFinal: Bool
+    ) -> ChatMessage? {
+        endingMessage(of: work, replyIsFinal: replyIsFinal)
+            ?? (replyIsFinal ? work.last { $0.role == .assistant } : nil)
+    }
+
+    private nonisolated static func endingMessage(
+        of work: some BidirectionalCollection<ChatMessage>,
+        replyIsFinal: Bool
+    ) -> ChatMessage? {
+        work.last { $0.endsTurn || (replyIsFinal && pauses($0)) }
     }
 
     /// Where the closing run of text and images begins, skipping blocks that

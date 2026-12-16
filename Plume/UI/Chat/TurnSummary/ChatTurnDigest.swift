@@ -57,7 +57,7 @@ nonisolated enum ChatTurnDigest {
         if isFinished, let request = prose(of: opener) {
             result.append(Entry(kind: .request, text: trimmed(request, to: requestLimit)))
         }
-        let replyID = isFinished ? work.last(where: { $0.role == .assistant })?.id : nil
+        let replyID = isFinished ? ChatTurnCollapse.replyMessage(of: work, replyIsFinal: true)?.id : nil
         var workEntries = 0
         for message in work {
             switch message.role {

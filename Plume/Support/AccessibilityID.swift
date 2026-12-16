@@ -614,11 +614,11 @@ enum AccessibilityID {
     /// user-role input such as a task notification. A finished turn's
     /// `value` reads `collapsed: Worked for 1m 34s` or `expanded: …`; a live
     /// one's reads `collapsed, live: <activity>`, with ` | latest: <activity>`
-    /// while the paced label catches up. Labs' one-line summary adds
+    /// while the paced label catches up. A one-line turn summary adds
     /// `, summary: <text>`. Invoking toggles it.
     static let chatTurnToggle = "chat-turn-toggle"
-    /// A collapsed turn's bulleted summary (Labs), labelled with its turn
-    /// key. `value` is the bullets, one per line.
+    /// A collapsed turn's bulleted summary, labelled with its turn key.
+    /// `value` is the bullets, one per line.
     static let chatTurnSummary = "chat-turn-summary"
     /// The other agent's row beside a message between agents, labelled
     /// with its title. `value` is its status once it is found, or the

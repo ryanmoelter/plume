@@ -13,8 +13,9 @@ import os
 /// changed, then once more when it finishes, and only while collapsed,
 /// since an expanded turn shows no bullets. Only turns whose rows are on
 /// screen are asked about, and a rebuild reads only those turns and the
-/// newest, so its cost doesn't grow with the transcript. Any failure leaves
-/// the usual label.
+/// newest, so its cost doesn't grow with the transcript. A failure leaves
+/// the usual label; a model that threw is asked again after the throttle's
+/// interval.
 @MainActor
 @Observable
 final class ChatTurnSummaries {
@@ -53,6 +54,8 @@ final class ChatTurnSummaries {
         var mode: TurnSummaryMode
         var stamp: ChatTurnSummaryStamp
         var at: Date
+        /// How many times in a row the model threw for this stamp.
+        var failures = 0
     }
 
     @ObservationIgnored private(set) var summaries: [String: Summary] = [:]
@@ -65,7 +68,8 @@ final class ChatTurnSummaries {
     /// stale, which is rare, since the transcript grows at its end.
     @ObservationIgnored private var messageIndex: [String: Int] = [:]
     @ObservationIgnored private var attempts: [String: Attempt] = [:]
-    /// Stamps that summarized to nothing or failed, so they aren't retried.
+    /// Stamps with nothing to summarize or an unusable reply, so they
+    /// aren't retried.
     @ObservationIgnored private var settled: [String: Attempt] = [:]
     @ObservationIgnored private var mode: TurnSummaryMode = .off
     @ObservationIgnored private var visiblePieceIDs: Set<String> = []
@@ -244,8 +248,13 @@ final class ChatTurnSummaries {
             guard mode == .bullets ? !candidate.isExpanded : candidate.stamp.isFinished else { continue }
             if let summary = summaries[key], summary.mode == mode, summary.stamp == candidate.stamp { continue }
             if let settled = settled[key], settled.mode == mode, settled.stamp == candidate.stamp { continue }
-            let last = attempts[key].flatMap { $0.mode == mode ? ($0.stamp, $0.at) : nil }
-            switch ChatTurnSummaryThrottle.decide(stamp: candidate.stamp, last: last, now: now()) {
+            let attempt = attempts[key].flatMap { $0.mode == mode ? $0 : nil }
+            switch ChatTurnSummaryThrottle.decide(
+                stamp: candidate.stamp,
+                last: attempt.map { ($0.stamp, $0.at) },
+                failures: attempt?.failures ?? 0,
+                now: now()
+            ) {
             case .now:
                 if !queue.contains(key) { queue.append(key) }
             case .at(let date):
@@ -289,7 +298,8 @@ final class ChatTurnSummaries {
             guard let candidate = candidates[key] else { continue }
             let mode = self.mode
             guard mode != .off else { continue }
-            attempts[key] = Attempt(mode: mode, stamp: candidate.stamp, at: now())
+            let failures = attempts[key].flatMap { $0.mode == mode && $0.stamp == candidate.stamp ? $0.failures : nil } ?? 0
+            attempts[key] = Attempt(mode: mode, stamp: candidate.stamp, at: now(), failures: failures)
             let previous = summaries[key].flatMap { $0.mode == mode ? $0.digestHash : nil }
             requestCount += 1
             let outcome = await ChatTurnSummaryJob.run(
@@ -310,11 +320,11 @@ final class ChatTurnSummaries {
                 guard summaries[key] != summary else { continue }
                 summaries[key] = summary
                 revision += 1
-            case .nothingToSummarize:
+            case .nothingToSummarize, .unusableReply:
                 settled[key] = Attempt(mode: mode, stamp: candidate.stamp, at: now())
             case .failed(let reason):
                 Log.chatList.error("Turn summary failed for \(key, privacy: .public): \(reason, privacy: .public)")
-                settled[key] = Attempt(mode: mode, stamp: candidate.stamp, at: now())
+                if attempts[key]?.stamp == candidate.stamp { attempts[key]?.failures = failures + 1 }
             }
         }
     }
@@ -354,6 +364,9 @@ nonisolated struct ChatTurnSummaryStamp: Hashable, Sendable {
 /// When a turn's summary may be asked for again.
 nonisolated enum ChatTurnSummaryThrottle {
     static let interval: TimeInterval = 20
+    /// How many times in a row the model may throw for the same work
+    /// before the turn keeps the usual label.
+    static let maximumFailures = 3
 
     enum Decision: Equatable {
         case now
@@ -363,12 +376,22 @@ nonisolated enum ChatTurnSummaryThrottle {
     }
 
     /// A finished turn asks at once, so the summary catches its end; a live
-    /// one waits out `interval` from the last ask.
-    static func decide(stamp: ChatTurnSummaryStamp, last: (stamp: ChatTurnSummaryStamp, at: Date)?, now: Date) -> Decision {
+    /// one waits out `interval` from the last ask. `failures` counts the
+    /// model's throws for `last.stamp`: the same work is asked again after
+    /// `interval`, up to `maximumFailures` times.
+    static func decide(
+        stamp: ChatTurnSummaryStamp,
+        last: (stamp: ChatTurnSummaryStamp, at: Date)?,
+        failures: Int = 0,
+        now: Date
+    ) -> Decision {
         guard let last else { return .now }
-        if last.stamp == stamp { return .skip }
-        if stamp.isFinished { return .now }
         let next = last.at.addingTimeInterval(interval)
+        if last.stamp == stamp {
+            guard failures > 0, failures < maximumFailures else { return .skip }
+            return now >= next ? .now : .at(next)
+        }
+        if stamp.isFinished { return .now }
         return now >= next ? .now : .at(next)
     }
 }
