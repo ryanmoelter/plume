@@ -112,16 +112,17 @@ enum ChatLinkOpener {
     /// screen; `allowsPlume` false, or holding ⌘, sends it to the browser.
     /// A markdown file opens as a tab of that task the same way, and is
     /// revealed in Finder otherwise. A claude.ai artifact follows
-    /// `AppSettings.artifactLinkOpening`, and ⌘ picks the other destination.
+    /// `AppSettings.artifactLinkOpening`, and ⌘ picks the other destination;
+    /// its web tab opens beside `besideTab`, the chat the link was clicked in.
     @MainActor
-    static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true) {
+    static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true, besideTab: UUID? = nil) {
         switch target {
         case .web(let rawURL):
             if allowsPlume, ArtifactLinkOpening.opensInWebTab(
                 rawURL,
                 setting: AppSettings.shared.artifactLinkOpening,
                 commandHeld: NSEvent.modifierFlags.contains(.command)
-            ), WebTabOpening.shared.open(rawURL) {
+            ), WebTabOpening.shared.open(rawURL, besideTab: besideTab) {
                 return
             }
             let configuration = AppSettings.shared.projectsConfiguration
@@ -158,6 +159,10 @@ private struct ChatLinkDirectoryKey: EnvironmentKey {
     static let defaultValue: URL? = nil
 }
 
+private struct ChatLinkTabIDKey: EnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
 extension EnvironmentValues {
     /// The directory a clicked link's relative path resolves against. Read by
     /// the custom list, which has to rebuild the handler for each hosted row.
@@ -165,15 +170,24 @@ extension EnvironmentValues {
         get { self[ChatLinkDirectoryKey.self] }
         set { self[ChatLinkDirectoryKey.self] = newValue }
     }
+
+    /// The chat tab a clicked link came from, which a web tab opens beside.
+    var chatLinkTabID: UUID? {
+        get { self[ChatLinkTabIDKey.self] }
+        set { self[ChatLinkTabIDKey.self] = newValue }
+    }
 }
 
 extension View {
     /// Routes markdown links through `ChatLinkOpener`, resolving relative
-    /// paths against `directory`.
-    func chatLinkHandling(directory: URL?) -> some View {
+    /// paths against `directory`. `tabID` is the chat the links are in.
+    func chatLinkHandling(directory: URL?, tabID: UUID? = nil) -> some View {
         environment(\.chatLinkDirectory, directory)
+            .environment(\.chatLinkTabID, tabID)
             .environment(\.openURL, OpenURLAction { url in
-                ChatLinkOpener.open(ChatLinkOpener.target(for: url, relativeTo: directory), directory: directory)
+                ChatLinkOpener.open(
+                    ChatLinkOpener.target(for: url, relativeTo: directory), directory: directory, besideTab: tabID
+                )
                 return .handled
             })
     }

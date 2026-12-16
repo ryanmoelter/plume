@@ -62,6 +62,22 @@ struct WebTabTests {
         #expect(task.paneTabIDs.contains(chat.id))
     }
 
+    @Test func aLinkFromAChatInTheUnfocusedPaneOpensOppositeThatChat() throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let chat = try #require(task.orderedTabs.first)
+        let terminal = TaskStore.addTab(to: task, kind: .terminal, in: context)
+        TaskStore.openInSplit(chat, side: .right, in: task)
+        TaskStore.selectTab(terminal, in: task)
+        #expect(chat.paneIndex == 1)
+        #expect(task.focusedPane == 0)
+
+        let web = TaskStore.openWebTab(url: artifact, besideTab: chat.id, in: task, context: context)
+
+        #expect(web.paneIndex == 0)
+        #expect(chat.paneIndex == 1)
+        #expect(task.selectedTabID == web.id)
+    }
+
     @Test func anAgentsRequestLeavesFocusWhereItWas() throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let chat = try #require(task.orderedTabs.first)
@@ -170,10 +186,65 @@ struct WebNavigationPolicyTests {
         #expect(WebAddress.newWindowPolicy(for: url("file:///Applications"), userActivated: true) == .cancel)
     }
 
-    @Test func newWindowsOpenWebURLsInTheBrowserAndOtherSchemesOnAClick() {
-        #expect(WebAddress.newWindowPolicy(for: url("https://example.com"), userActivated: false) == .openExternally)
+    @Test func newWindowsOpenInTheBrowserOnlyOnAClick() {
+        #expect(WebAddress.newWindowPolicy(for: url("https://example.com"), userActivated: true) == .openExternally)
+        #expect(WebAddress.newWindowPolicy(for: url("https://example.com"), userActivated: false) == .cancel)
         #expect(WebAddress.newWindowPolicy(for: url("smb://host"), userActivated: false) == .cancel)
         #expect(WebAddress.newWindowPolicy(for: url("smb://host"), userActivated: true) == .openExternally)
         #expect(WebAddress.newWindowPolicy(for: url("data:text/html,hi"), userActivated: true) == .cancel)
+    }
+
+    @Test func aFrameNeverStartsADownload() {
+        #expect(WebAddress.responsePolicy(isMainFrame: false, canShowMIMEType: false, isAttachment: false) == .cancel)
+        #expect(WebAddress.responsePolicy(isMainFrame: false, canShowMIMEType: true, isAttachment: true) == .allow)
+    }
+
+    @Test func theMainFrameDownloadsWhatItCantShowOrIsServedAsAnAttachment() {
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: true, isAttachment: false) == .allow)
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: false, isAttachment: false) == .download)
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: true, isAttachment: true) == .download)
+    }
+
+    @Test func onlyASettledWebPageIsSaved() {
+        let page = url("https://claude.ai/artifact/abc")
+        #expect(WebAddress.savedURL(for: page, isProvisional: false) == page)
+        #expect(WebAddress.savedURL(for: page, isProvisional: true) == nil)
+        #expect(WebAddress.savedURL(for: url("about:blank"), isProvisional: false) == nil)
+        #expect(WebAddress.savedURL(for: url("mailto:a@b.c"), isProvisional: false) == nil)
+        #expect(WebAddress.savedURL(for: nil, isProvisional: false) == nil)
+    }
+
+    @Test func aCrashReloadsOnlyWhenTheLastOneWasLongAgo() {
+        let now = Date.now
+        #expect(WebTabPage.reloadsAfterCrash(previousCrash: nil, now: now))
+        #expect(!WebTabPage.reloadsAfterCrash(previousCrash: now.addingTimeInterval(-3), now: now))
+        #expect(WebTabPage.reloadsAfterCrash(previousCrash: now.addingTimeInterval(-11), now: now))
+    }
+}
+
+struct WebDownloadDestinationTests {
+    private let folder = URL(fileURLWithPath: "/Users/me/Downloads")
+
+    private func destination(_ suggested: String, existing: Set<String> = []) -> String {
+        WebDownloads.destination(suggested: suggested, in: folder) { existing.contains($0.lastPathComponent) }
+            .lastPathComponent
+    }
+
+    @Test func aFreeNameIsKept() {
+        #expect(destination("report.pdf") == "report.pdf")
+    }
+
+    @Test func aTakenNameIsNumbered() {
+        #expect(destination("report.pdf", existing: ["report.pdf"]) == "report 2.pdf")
+        #expect(destination("report.pdf", existing: ["report.pdf", "report 2.pdf"]) == "report 3.pdf")
+        #expect(destination("README", existing: ["README"]) == "README 2")
+    }
+
+    @Test func aNameCantLeaveTheFolderOrHide() {
+        let file = WebDownloads.destination(suggested: "../../etc/passwd", in: folder) { _ in false }
+        #expect(file.deletingLastPathComponent().path == folder.path)
+        #expect(!file.lastPathComponent.hasPrefix("."))
+        #expect(destination(".hidden") == "hidden")
+        #expect(destination("  ") == "Download")
     }
 }

@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// left (`InfoPaneBracketedSection`).
 struct InfoPaneContent: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.chatLinkTabID) private var linkTabID
 
     let facts: InfoPaneFacts
     let headerButton: InfoPaneHeaderButton?
@@ -377,7 +378,7 @@ struct InfoPaneContent: View, ThemedView {
     private func artifactRow(_ artifact: ConversationArtifact, showsIcon: Bool) -> some View {
         let title = artifact.title ?? "Untitled artifact"
         return Button {
-            ChatLinkOpener.open(.web(artifact.url))
+            ChatLinkOpener.open(.web(artifact.url), besideTab: linkTabID)
         } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { Image(systemName: ArtifactSymbol.outline) }
@@ -392,7 +393,7 @@ struct InfoPaneContent: View, ThemedView {
         .buttonStyle(InfoPaneRowButtonStyle())
         .help(artifact.url.absoluteString)
         .plumeID(AccessibilityID.infoPaneArtifactRow, label: title, value: artifact.url.absoluteString) {
-            ChatLinkOpener.open(.web(artifact.url))
+            ChatLinkOpener.open(.web(artifact.url), besideTab: linkTabID)
         }
     }
 

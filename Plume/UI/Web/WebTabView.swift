@@ -79,6 +79,11 @@ private struct WebNavigationBar: View {
             .disabled(page.url == nil && !page.isLoading && page.loadError == nil)
             addressField
                 .padding(.horizontal, 4)
+            if page.showsDownloadNotice, let download = page.lastDownload {
+                WebDownloadNotice(label: tab.id.uuidString, download: download)
+                    .padding(.trailing, 4)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
             barButton(
                 "arrow.up.forward.app", help: "Open in Browser", id: AccessibilityID.webOpenInBrowserButton,
                 action: openInBrowser
@@ -88,7 +93,11 @@ private struct WebNavigationBar: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(.bar)
-        .onChange(of: page.url, initial: true) { showCurrentAddress() }
+        .animation(.easeInOut(duration: 0.25), value: page.showsDownloadNotice)
+        .animation(.easeInOut(duration: 0.25), value: page.lastDownload)
+        // Blurring the field resyncs it, so a page changing its URL never
+        // replaces what the user is typing.
+        .onChange(of: page.url, initial: true) { if !addressFocused { showCurrentAddress() } }
         .onChange(of: addressFocused) { if !addressFocused { showCurrentAddress() } }
         .onChange(of: page.addressFocusRequest) { addressFocused = true }
     }
@@ -155,6 +164,36 @@ private struct WebNavigationBar: View {
     private func openInBrowser() {
         guard let url = page.url else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// A finished download, shown in the bar for a few seconds after it ends.
+private struct WebDownloadNotice: View {
+    let label: String
+    let download: WebDownload
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: download.file == nil ? "exclamationmark.triangle" : "arrow.down.circle")
+            Text(download.file == nil ? "Download failed" : "Downloaded \(download.name)")
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if download.file != nil {
+                Button("Show in Finder", action: showInFinder)
+                    .buttonStyle(.link)
+                    .plumeID(AccessibilityID.webDownloadShowInFinderButton, label: label, invoke: showInFinder)
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: 280)
+        .help(download.file?.path ?? download.name)
+        .plumeID(AccessibilityID.webDownloadNotice, label: label, value: download.file == nil ? "failed" : download.name)
+    }
+
+    private func showInFinder() {
+        guard let file = download.file else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 }
 

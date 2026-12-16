@@ -30,6 +30,15 @@ nonisolated struct WebStateResult: Encodable, Equatable {
     let canGoBack: Bool
     let canGoForward: Bool
     let error: String?
+    /// The tab's last finished download since launch.
+    let lastDownload: WebDownloadState?
+}
+
+nonisolated struct WebDownloadState: Encodable, Equatable {
+    let name: String
+    /// Nil when the download failed.
+    let path: String?
+    let failed: Bool
 }
 
 /// `web.open` and `web.state`.
@@ -79,7 +88,10 @@ enum ControlWebCommands {
             isLoading: page?.isLoading ?? false,
             canGoBack: page?.canGoBack ?? false,
             canGoForward: page?.canGoForward ?? false,
-            error: page?.loadError
+            error: page?.loadError,
+            lastDownload: page?.lastDownload.map {
+                WebDownloadState(name: $0.name, path: $0.file?.path, failed: $0.file == nil)
+            }
         )
     }
 }

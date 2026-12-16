@@ -52,8 +52,8 @@ struct TaskDetailView: View {
             MarkdownTabOpening.shared.register(owner: openingOwner) { [task, context] path in
                 TaskStore.openMarkdownTab(path: path, in: task, context: context)
             }
-            WebTabOpening.shared.register(owner: openingOwner) { [task, context] url in
-                TaskStore.openWebTab(url: url, in: task, context: context)
+            WebTabOpening.shared.register(owner: openingOwner) { [task, context] url, besideTab in
+                TaskStore.openWebTab(url: url, besideTab: besideTab, in: task, context: context)
             }
         }
         PullRequestOpening.shared.register(owner: openingOwner) { [task, context, openTaskTab] reference in

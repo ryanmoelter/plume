@@ -571,7 +571,7 @@ struct ChatTabView: View, ThemedView {
         .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
         .environment(\.paneFocus, paneFocus)
         .onChange(of: isFocused, initial: true) { _, focused in paneFocus.isFocused = focused }
-        .chatLinkHandling(directory: gitDirectory.map { URL(fileURLWithPath: $0) })
+        .chatLinkHandling(directory: gitDirectory.map { URL(fileURLWithPath: $0) }, tabID: tab.id)
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
         .onAppear { registerWatchIfNeeded() }
         .task(id: folderRowsInput) {

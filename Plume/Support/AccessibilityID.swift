@@ -318,6 +318,10 @@ enum AccessibilityID {
     static let webLoadError = "web-load-error"
     static let webTryAgainButton = "web-try-again-button"
     static let webShowHereButton = "web-show-here-button"
+    /// The bar's notice of a finished download; `value` is the file's name,
+    /// or `failed`.
+    static let webDownloadNotice = "web-download-notice"
+    static let webDownloadShowInFinderButton = "web-download-show-in-finder-button"
     static let artifactLinkOpeningPicker = "artifact-link-opening-picker"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"

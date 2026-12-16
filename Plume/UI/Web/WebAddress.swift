@@ -20,13 +20,33 @@ nonisolated enum WebAddress {
         return userActivated ? .openExternally : .cancel
     }
 
-    /// A new window opens in the default browser for a web URL, and for
-    /// another scheme only on a click.
+    /// A new window opens in the default browser only on a click, so a
+    /// script can't flood the browser with windows.
     static func newWindowPolicy(for url: URL, userActivated: Bool) -> NavigationPolicy {
         let scheme = url.scheme?.lowercased() ?? ""
-        if scheme == "http" || scheme == "https" { return .openExternally }
+        if scheme == "http" || scheme == "https" { return userActivated ? .openExternally : .cancel }
         if inTabSchemes.contains(scheme) { return .cancel }
         return policy(for: url, userActivated: userActivated)
+    }
+
+    enum ResponsePolicy: Equatable {
+        case allow, cancel, download
+    }
+
+    /// A page the tab can't show, or one served as an attachment, downloads,
+    /// but only in the main frame: a frame of the page can't start one.
+    static func responsePolicy(isMainFrame: Bool, canShowMIMEType: Bool, isAttachment: Bool) -> ResponsePolicy {
+        guard isMainFrame else { return canShowMIMEType ? .allow : .cancel }
+        return canShowMIMEType && !isAttachment ? .allow : .download
+    }
+
+    /// The URL a tab saves for its page, or nil to keep the saved one: a
+    /// navigation that hasn't committed may yet fail, and `about:` names no
+    /// page.
+    static func savedURL(for url: URL?, isProvisional: Bool) -> URL? {
+        guard !isProvisional, let url, let scheme = url.scheme?.lowercased(),
+              inTabSchemes.contains(scheme), scheme != "about" else { return nil }
+        return url
     }
 
     /// The URL typed text names, or nil when it names none. A bare host

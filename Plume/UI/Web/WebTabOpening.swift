@@ -10,12 +10,12 @@ final class WebTabOpening {
     private final class Entry {
         weak var window: NSWindow?
         /// Nil while the view shows a task that takes no web tabs.
-        var handler: ((URL) -> Void)?
+        var handler: ((URL, UUID?) -> Void)?
     }
 
     private var entries: [UUID: Entry] = [:]
 
-    func register(owner: UUID, handler: @escaping (URL) -> Void) {
+    func register(owner: UUID, handler: @escaping (URL, UUID?) -> Void) {
         entry(for: owner).handler = handler
     }
 
@@ -41,14 +41,15 @@ final class WebTabOpening {
     }
 
     /// False when no task that takes web tabs is on screen in the key or main
-    /// window, so the caller falls back to the browser.
+    /// window, so the caller falls back to the browser. The tab opens beside
+    /// `besideTab`, else beside the focused pane.
     @discardableResult
-    func open(_ url: URL) -> Bool {
+    func open(_ url: URL, besideTab: UUID? = nil) -> Bool {
         let windows = entries.filter { $0.value.handler != nil }.mapValues { $0.window?.windowNumber }
         guard let owner = PullRequestOpening.owner(
             among: windows, keyWindow: NSApp.keyWindow?.windowNumber, mainWindow: NSApp.mainWindow?.windowNumber
         ), let handler = entries[owner]?.handler else { return false }
-        handler(url)
+        handler(url, besideTab)
         return true
     }
 }

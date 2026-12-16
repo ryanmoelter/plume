@@ -18,9 +18,8 @@ final class WebTabStore {
         if let existing = pages[tab.id] { return existing }
         let page = WebTabPage(
             tabID: tab.id,
-            didCommit: { [weak tab] url in
-                guard let tab, WebAddress.inTabSchemes.contains(url.scheme ?? ""), url.scheme != "about",
-                      tab.webURL != url.absoluteString else { return }
+            didSaveURL: { [weak tab] url in
+                guard let tab, tab.webURL != url.absoluteString else { return }
                 tab.webURL = url.absoluteString
             },
             didChangeTitle: { [weak tab] title in
@@ -67,20 +66,29 @@ final class WebTabPage {
     var viewOwner: UUID?
     /// Bumped to ask the address field to take focus.
     private(set) var addressFocusRequest = 0
+    private(set) var lastDownload: WebDownload?
+    /// Whether the bar shows `lastDownload`, for a few seconds after it ends.
+    private(set) var showsDownloadNotice = false
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored private let delegate: WebTabPageDelegate
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var failedURL: URL?
-    @ObservationIgnored private let didCommit: (URL) -> Void
+    /// Set from a load's start until it commits or fails, while the view's
+    /// URL names a page that may never show.
+    @ObservationIgnored private var hasProvisionalNavigation = false
+    @ObservationIgnored private var lastCrash: Date?
+    @ObservationIgnored private var downloadNoticeDismissal: Task<Void, Never>?
+    @ObservationIgnored private let didSaveURL: (URL) -> Void
     @ObservationIgnored private let didChangeTitle: (String) -> Void
 
-    init(tabID: UUID, didCommit: @escaping (URL) -> Void, didChangeTitle: @escaping (String) -> Void) {
+    init(tabID: UUID, didSaveURL: @escaping (URL) -> Void, didChangeTitle: @escaping (String) -> Void) {
         self.tabID = tabID
-        self.didCommit = didCommit
+        self.didSaveURL = didSaveURL
         self.didChangeTitle = didChangeTitle
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.dataStore
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         // Google refuses sign-in from a user agent that names no browser.
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
         webView = WKWebView(frame: .zero, configuration: configuration)
@@ -111,7 +119,12 @@ final class WebTabPage {
     private func sync() {
         let view = webView
         let titleChanged = view.title != title
-        if view.url != url { url = view.url }
+        if view.url != url {
+            url = view.url
+            // WebKit changes the URL before it reports the navigation that
+            // changed it, so decide once that report has arrived.
+            Task { @MainActor [weak self] in self?.saveSameDocumentURL() }
+        }
         if titleChanged { title = view.title }
         if view.canGoBack != canGoBack { canGoBack = view.canGoBack }
         if view.canGoForward != canGoForward { canGoForward = view.canGoForward }
@@ -120,8 +133,17 @@ final class WebTabPage {
         if titleChanged, let title { didChangeTitle(title) }
     }
 
+    /// Saves the URL a page reached without a new navigation, like a
+    /// single-page app's `pushState`.
+    private func saveSameDocumentURL() {
+        if let saved = WebAddress.savedURL(for: webView.url, isProvisional: hasProvisionalNavigation) {
+            didSaveURL(saved)
+        }
+    }
+
     func load(_ url: URL) {
         setError(nil)
+        hasProvisionalNavigation = true
         webView.load(URLRequest(url: url))
     }
 
@@ -138,6 +160,7 @@ final class WebTabPage {
 
     /// Loads the page that failed, which may never have committed, else reloads.
     func tryAgain() {
+        lastCrash = nil
         if loadError != nil, let failedURL {
             load(failedURL)
         } else if webView.url == nil, let url {
@@ -157,6 +180,7 @@ final class WebTabPage {
     }
 
     func close() {
+        downloadNoticeDismissal?.cancel()
         observations.forEach { $0.invalidate() }
         observations = []
         webView.stopLoading()
@@ -165,8 +189,47 @@ final class WebTabPage {
         webView.removeFromSuperview()
     }
 
+    fileprivate func startedProvisionalNavigation() {
+        hasProvisionalNavigation = true
+        setError(nil)
+    }
+
     fileprivate func committed(_ url: URL) {
-        didCommit(url)
+        hasProvisionalNavigation = false
+        if let saved = WebAddress.savedURL(for: url, isProvisional: false) { didSaveURL(saved) }
+    }
+
+    fileprivate func navigationBecameDownload() {
+        hasProvisionalNavigation = false
+    }
+
+    fileprivate func finishedDownload(_ download: WebDownload) {
+        lastDownload = download
+        showsDownloadNotice = true
+        downloadNoticeDismissal?.cancel()
+        downloadNoticeDismissal = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.showsDownloadNotice = false
+        }
+    }
+
+    /// Reloads once, but a page that crashes again within the window shows
+    /// a failure instead, so a crashing page can't reload forever.
+    fileprivate func webContentProcessTerminated() {
+        hasProvisionalNavigation = false
+        let now = Date.now
+        defer { lastCrash = now }
+        if Self.reloadsAfterCrash(previousCrash: lastCrash, now: now) {
+            webView.reload()
+        } else {
+            setError("The page quit unexpectedly.", failing: url)
+        }
+    }
+
+    nonisolated static func reloadsAfterCrash(previousCrash: Date?, now: Date) -> Bool {
+        guard let previousCrash else { return true }
+        return now.timeIntervalSince(previousCrash) >= 10
     }
 
     fileprivate func setError(_ message: String?, failing failed: URL? = nil) {
@@ -175,10 +238,12 @@ final class WebTabPage {
     }
 
     fileprivate func didFail(_ error: any Error) {
+        hasProvisionalNavigation = false
         let error = error as NSError
-        // A navigation the user or a policy replaced isn't a failure.
+        // A navigation the user or a policy replaced isn't a failure, and
+        // neither is media a plug-in plays in the main frame (204).
         if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
-        if error.domain == "WebKitErrorDomain", error.code == 102 { return }
+        if error.domain == "WebKitErrorDomain", [102, 204].contains(error.code) { return }
         setError(error.localizedDescription, failing: error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? url)
     }
 }
@@ -186,8 +251,10 @@ final class WebTabPage {
 /// `WKWebView`'s delegates, apart from `WebTabPage` so the page stays a plain
 /// observable class.
 @MainActor
-private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     weak var page: WebTabPage?
+    private var downloads: [ObjectIdentifier: URL] = [:]
+    private var lastScriptWindow: Date?
 
     func webView(
         _ webView: WKWebView,
@@ -198,7 +265,15 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
             decisionHandler(.allow)
             return
         }
-        switch WebAddress.policy(for: url, userActivated: navigationAction.navigationType == .linkActivated) {
+        let isClick = navigationAction.navigationType == .linkActivated
+        let policy = WebAddress.policy(for: url, userActivated: isClick)
+        // A frame of the page downloads only on a click.
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
+        if navigationAction.shouldPerformDownload, policy == .allowInTab, isMainFrame || isClick {
+            decisionHandler(.download)
+            return
+        }
+        switch policy {
         case .allowInTab:
             decisionHandler(.allow)
         case .cancel:
@@ -216,15 +291,15 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     ) {
         let response = navigationResponse.response as? HTTPURLResponse
         let disposition = response?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
-        let isAttachment = navigationResponse.isForMainFrame && disposition.hasPrefix("attachment")
-        guard navigationResponse.canShowMIMEType, !isAttachment else {
-            decisionHandler(.cancel)
-            if let url = response?.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                NSWorkspace.shared.open(url)
-            }
-            return
+        switch WebAddress.responsePolicy(
+            isMainFrame: navigationResponse.isForMainFrame,
+            canShowMIMEType: navigationResponse.canShowMIMEType,
+            isAttachment: disposition.hasPrefix("attachment")
+        ) {
+        case .allow: decisionHandler(.allow)
+        case .cancel: decisionHandler(.cancel)
+        case .download: decisionHandler(.download)
         }
-        decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -232,7 +307,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        page?.setError(nil)
+        page?.startedProvisionalNavigation()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
@@ -244,20 +319,68 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
+        page?.webContentProcessTerminated()
     }
 
-    /// A link or script asking for a new window opens in the default browser.
+    /// A link asking for a new window opens in the default browser. With
+    /// `javaScriptCanOpenWindowsAutomatically` off, WebKit asks for a script's
+    /// window only during a click, but one click can ask many times, so a
+    /// script gets one window a second.
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = navigationAction.request.url,
-           WebAddress.newWindowPolicy(for: url, userActivated: navigationAction.navigationType == .linkActivated) == .openExternally {
+        guard let url = navigationAction.request.url else { return nil }
+        var userActivated = navigationAction.navigationType == .linkActivated
+        if !userActivated {
+            let now = Date.now
+            userActivated = lastScriptWindow.map { now.timeIntervalSince($0) >= 1 } ?? true
+            if userActivated { lastScriptWindow = now }
+        }
+        if WebAddress.newWindowPolicy(for: url, userActivated: userActivated) == .openExternally {
             NSWorkspace.shared.open(url)
         }
         return nil
+    }
+
+    // MARK: Downloads
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        adopt(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        adopt(download)
+    }
+
+    private func adopt(_ download: WKDownload) {
+        download.delegate = self
+        page?.navigationBecameDownload()
+    }
+
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping @MainActor @Sendable (URL?) -> Void
+    ) {
+        let file = WebDownloads.destination(suggested: suggestedFilename, in: WebDownloads.folder) {
+            FileManager.default.fileExists(atPath: $0.path)
+        }
+        downloads[ObjectIdentifier(download)] = file
+        completionHandler(file)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        page?.finishedDownload(WebDownload(name: file.lastPathComponent, file: file))
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        let file = downloads.removeValue(forKey: ObjectIdentifier(download))
+        let name = file?.lastPathComponent ?? download.originalRequest?.url?.lastPathComponent ?? ""
+        page?.finishedDownload(WebDownload(name: name, file: nil))
     }
 }
