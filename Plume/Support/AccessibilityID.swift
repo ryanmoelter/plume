@@ -630,7 +630,6 @@ enum AccessibilityID {
     // MARK: Minimap
 
     static let chatMinimap = "chat-minimap"
-    static let settingsDebugToolDescriptionLayout = "settings-debug-tool-description-layout"
     static let settingsMinimapTuningReset = "settings-minimap-tuning-reset"
     static let settingsMinimapTuningToggle = "settings-minimap-tuning-toggle"
     /// Followed by a tuning slider's key, as in `settings-minimap-tuning-snap`.

@@ -14,8 +14,6 @@ struct ToolCallRow: View, ThemedView {
     /// open, as inside a subagent's own transcript, or where there is no
     /// plan to show.
     var onOpenPlan: (() -> Void)? = nil
-    /// Pins the description layout, for previews; nil follows the setting.
-    var descriptionLayout: ToolDescriptionLayout? = nil
 
     @Environment(\.chatSubagentOpener) private var subagentOpener
     @Environment(\.chatProposalBoard) private var proposalBoard
@@ -135,12 +133,11 @@ struct ToolCallRow: View, ThemedView {
         return text
     }
 
-    /// The specifics under the description, in the two-line layout only. The
+    /// The specifics under the description. The
     /// expanded body repeats them, except a multi-file change, whose diff
     /// carries no single path.
     private var specificsLine: String? {
-        guard (descriptionLayout ?? AppSettings.shared.toolDescriptionLayout) == .twoLines,
-              call.summary.description != nil,
+        guard call.summary.description != nil,
               !expanded || !expandedBodyRepeatsSpecifics else { return nil }
         return call.summary.specifics
     }
@@ -340,10 +337,7 @@ private struct FirstLineChevronStyle: DisclosureGroupStyle {
         result: "Test run passed"
     )
     return VStack(alignment: .leading, spacing: 16) {
-        Text("replace").font(.caption)
-        ToolCallRow(call: call, descriptionLayout: .replace)
-        Text("twoLines").font(.caption)
-        ToolCallRow(call: call, descriptionLayout: .twoLines)
+        ToolCallRow(call: call)
     }
     .padding()
 }

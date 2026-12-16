@@ -28,7 +28,6 @@ struct DebugSettingsPane: View {
             AgentInstallationDebugSection()
             RevealTuningDebugSection()
             MinimapDebugSection()
-            ToolDescriptionDebugSection()
             UpdatesDebugSection()
             ThemeDebugSection()
             GreetingDebugSection()

@@ -35,7 +35,6 @@ final class AppSettings {
         static let animateChatMotion = "animateRowHeight"
         static let animateCharacterReveal = "animateCharacterReveal"
         static let collapsesFinishedTurns = "collapsesFinishedTurns"
-        static let toolDescriptionLayoutRaw = "PlumeToolDescriptionLayout"
         /// Written alongside `accentTintRaw` for older builds, which read only
         /// this key. It wins over `accentTintRaw` unless it still holds
         /// `extendedAccentSentinel`, since an older build may have changed it.
@@ -204,8 +203,6 @@ final class AppSettings {
         self.collapsesFinishedTurns = defaults.object(forKey: Key.collapsesFinishedTurns) == nil
             ? true
             : defaults.bool(forKey: Key.collapsesFinishedTurns)
-        self.toolDescriptionLayout = defaults.string(forKey: Key.toolDescriptionLayoutRaw)
-            .flatMap(ToolDescriptionLayout.init(rawValue:)) ?? .twoLines
         let storedTint = defaults.string(forKey: Key.accentTintRaw).map(Self.accentTint(rawValue:))
         let storedSlot = defaults.object(forKey: Key.accentPaletteSlot) as? Int
         if let storedTint, storedTint?.isExtended == true, storedSlot == Self.extendedAccentSentinel {
@@ -626,14 +623,6 @@ final class AppSettings {
     var collapsesFinishedTurns: Bool {
         didSet {
             defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
-        }
-    }
-
-    /// How a tool row's header shows the call's own description. A debug
-    /// comparison (default `twoLines`), set with `defaults write <domain> PlumeToolDescriptionLayout`.
-    var toolDescriptionLayout: ToolDescriptionLayout {
-        didSet {
-            defaults.set(toolDescriptionLayout.rawValue, forKey: Key.toolDescriptionLayoutRaw)
         }
     }
 
@@ -1283,11 +1272,4 @@ nonisolated struct OpenedStackFold: Equatable, Sendable {
         guard let commonDirectory = plist["commonDirectory"], let branch = plist["branch"] else { return nil }
         self.init(commonDirectory: commonDirectory, branch: branch)
     }
-}
-
-enum ToolDescriptionLayout: String, CaseIterable {
-    /// The description stands in for the command in the header.
-    case replace
-    /// The description heads the row, with the command dimmed beneath it.
-    case twoLines
 }
