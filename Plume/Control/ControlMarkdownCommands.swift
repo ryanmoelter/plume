@@ -72,7 +72,8 @@ nonisolated struct MarkdownStateResult: Encodable, Equatable {
     var overwroteOutsideChange: Bool?
 }
 
-/// `markdown.open`, `markdown.state`, `markdown.save` and `markdown.alert`.
+/// `markdown.open`, `markdown.state`, `markdown.save`, `markdown.alert`,
+/// `markdown.undo` and `markdown.redo`.
 /// The File menu's open panel is modal, so a driver opens a file here
 /// instead.
 @MainActor
@@ -155,6 +156,23 @@ enum ControlMarkdownCommands {
         }
         var result = state(of: tab, document: document)
         result.overwroteOutsideChange = overwrites
+        return result
+    }
+
+    /// Edit ▸ Undo and Redo need a key window, which a driven instance
+    /// never has, so these reach the editor's undo manager directly.
+    static func undo(_ params: MarkdownTabParams, redo: Bool) throws -> MarkdownStateResult {
+        let tab = try markdownTab(params)
+        guard let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id) else {
+            throw ControlError.notFound("an open document for tab \(tab.id)")
+        }
+        guard let manager = document.editor.textView.undoManager else { throw ControlError.notFound("an undo manager") }
+        guard redo ? manager.canRedo : manager.canUndo else {
+            throw ControlError.badParams(redo ? "nothing to redo" : "nothing to undo")
+        }
+        if redo { manager.redo() } else { manager.undo() }
+        var result = state(of: tab, document: document)
+        result.text = document.text
         return result
     }
 

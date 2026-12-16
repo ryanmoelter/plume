@@ -148,6 +148,42 @@ final class MarkdownEditorTextView: MarkdownTextView {
         let column = min(readableWidth, max(0, width - 2 * minimumSideInset))
         return NSSize(width: max(minimumSideInset, ((width - column) / 2).rounded(.down)), height: verticalInset)
     }
+
+    /// `NSTextView` coalesces a whole typing run into one undo step until
+    /// the caret moves, so a paragraph typed without stopping would undo
+    /// all at once. A document is typed in long runs, so each word starts
+    /// a step of its own.
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        if !hasMarkedText(), replacementRange.location == NSNotFound,
+           let typed = (string as? String) ?? (string as? NSAttributedString)?.string,
+           MarkdownUndoSteps.startsStep(typing: typed, after: characterBeforeSelection) {
+            breakUndoCoalescing()
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    private var characterBeforeSelection: unichar? {
+        let location = selectedRange().location
+        let text = self.string as NSString
+        guard location != NSNotFound, location > 0, location <= text.length else { return nil }
+        return text.character(at: location - 1)
+    }
+}
+
+/// Where the markdown editor's typing starts a new undo step.
+nonisolated enum MarkdownUndoSteps {
+    /// True when `typed` begins a word: it opens with a character that isn't
+    /// whitespace, right after whitespace. Undo then takes back one word and
+    /// the space or line break after it.
+    static func startsStep(typing typed: String, after previous: unichar?) -> Bool {
+        guard let previous, let first = typed.unicodeScalars.first else { return false }
+        return isWhitespace(previous) && !CharacterSet.whitespacesAndNewlines.contains(first)
+    }
+
+    private static func isWhitespace(_ character: unichar) -> Bool {
+        guard let scalar = Unicode.Scalar(character) else { return false }
+        return CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
 }
 
 /// Marks the document edited, and nothing else: the text stays in the text
