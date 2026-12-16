@@ -86,16 +86,6 @@ nonisolated enum ClaudeTrustStore {
         forms(of: path)
     }
 
-    /// Records that the user trusts exactly `path`, not an ancestor, then
-    /// re-reads the file to confirm the flag stuck.
-    ///
-    /// Running `claude` processes rewrite the file often, so this writes the
-    /// new file beside the old one first, then renames it over the old one
-    /// only if the old one is unchanged since it was read, starting over
-    /// otherwise. Every other key is kept, and so are the file's permissions.
-    /// The rewrite reformats numbers and whitespace, reorders keys and drops
-    /// extended attributes. The file can be megabytes long, so call this off
-    /// the main actor.
     /// `grantTrust(to:)` off the main actor, for a user's click. Nil once
     /// `path` is trusted, whether it already was or is now.
     static func grantTrustInBackground(to path: String) async -> GrantError? {
@@ -110,6 +100,16 @@ nonisolated enum ClaudeTrustStore {
         }.value
     }
 
+    /// Records that the user trusts exactly `path`, not an ancestor, then
+    /// re-reads the file to confirm the flag stuck.
+    ///
+    /// Running `claude` processes rewrite the file often, so this writes the
+    /// new file beside the old one first, then renames it over the old one
+    /// only if the old one is unchanged since it was read, starting over
+    /// otherwise. Every other key is kept, and so are the file's permissions.
+    /// The rewrite reformats numbers and whitespace, reorders keys and drops
+    /// extended attributes. The file can be megabytes long, so call this off
+    /// the main actor.
     static func grantTrust(
         to path: String,
         claudeJSONPath: String = defaultPath,

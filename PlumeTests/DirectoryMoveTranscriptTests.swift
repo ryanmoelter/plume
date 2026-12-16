@@ -44,6 +44,15 @@ struct DirectoryMoveTranscriptTests {
         return nil
     }
 
+    @Test func aRelocationToTheSameFolderBehindASymlinkIsNotAMove() throws {
+        let transcript = parse([
+            user("u1", parent: nil, cwd: "/tmp"),
+            relocated("/private/tmp"),
+        ])
+
+        #expect(moves(in: transcript).isEmpty)
+    }
+
     @Test func enterWorktreeMovesToTheResultsPath() throws {
         let transcript = parse([
             user("u1", parent: nil),

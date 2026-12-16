@@ -573,12 +573,21 @@ nonisolated enum TranscriptParser {
             guard let cwd = entry.relocatedCwd?.trimmedNonEmpty else { return }
             relocationCount += 1
             defer { movedDirectory = cwd }
-            guard pendingWorktreeTools.isEmpty, cwd != movedDirectory else { return }
+            guard pendingWorktreeTools.isEmpty, !Self.isSameFolder(cwd, movedDirectory) else { return }
             appendNotice(
                 DirectoryMove(path: cwd).notice,
                 id: "relocated/\(relocationCount)",
                 timestamp: entry.timestamp
             )
+        }
+
+        /// `relocatedCwd` is a realpath, while earlier spellings may keep a symlink.
+        private static func isSameFolder(_ path: String, _ other: String?) -> Bool {
+            guard let other else { return false }
+            func canonical(_ path: String) -> String {
+                URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+            }
+            return path == other || canonical(path) == canonical(other)
         }
 
         private mutating func appendNotice(_ notice: ChatNotice, id: String?, timestamp: Date?) {

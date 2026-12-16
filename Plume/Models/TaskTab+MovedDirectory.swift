@@ -18,4 +18,10 @@ extension TaskTab {
         movedDirectoryPath = path
         movedDirectorySessionID = sessionID
     }
+
+    /// Lets a tab resuming `sessionID` from `parent` start where `/cd` moved it.
+    func inheritMove(from parent: TaskTab, sessionID: String) {
+        guard let moved = parent.movedDirectory(forSession: sessionID) else { return }
+        recordMove(to: moved, sessionID: sessionID)
+    }
 }

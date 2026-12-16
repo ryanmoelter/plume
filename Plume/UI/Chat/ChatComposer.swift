@@ -811,8 +811,11 @@ struct ChatComposer: View, ThemedView {
             case .addDirectory(let path):
                 addDirectory(path, typed: text)
             case .changeDirectory(let path):
+                let tabID = tab.id
                 changeDirectory.run(path, typed: text, tab: tab, task: tab.task ?? task) { typed in
-                    drafts.setDraft(typed, forTab: tab.id)
+                    // Never over text typed while the move was in flight.
+                    guard drafts.draft(forTab: tabID).isEmpty, drafts.attachments(forTab: tabID).isEmpty else { return }
+                    drafts.setDraft(typed, forTab: tabID)
                     hasSendableText = true
                 }
             case .remoteControl(let name):

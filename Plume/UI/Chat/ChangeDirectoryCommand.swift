@@ -25,7 +25,16 @@ final class ChangeDirectoryCommand {
         await ClaudeTrustStore.grantTrustInBackground(to: $0)
     }
     @ObservationIgnored var resolveSession: @MainActor (TaskTab, WorkTask) -> HeadlessSession? = { liveSession(for: $0, task: $1) }
-    @ObservationIgnored private var pending: (tab: TaskTab, task: WorkTask, typed: String, restoreDraft: (String) -> Void)?
+    private struct Request {
+        let id = UUID()
+        let tab: TaskTab
+        let task: WorkTask
+        let typed: String
+        let restoreDraft: (String) -> Void
+    }
+
+    /// The move in flight: sent, or waiting on the trust answer.
+    @ObservationIgnored private var pending: Request?
 
     private static var byTab: [UUID: ChangeDirectoryCommand] = [:]
 
@@ -38,45 +47,59 @@ final class ChangeDirectoryCommand {
 
     static let busyMessage = "Wait for this turn to finish, then move."
     static let emptyPathMessage = "Enter a folder after /cd."
+    static let alreadyMovingMessage = "Already moving this conversation."
+    static let restartFailedMessage = "Couldn't restart this conversation to move it."
 
     /// `restoreDraft` puts `typed` back in the composer when the move fails,
-    /// to be corrected rather than retyped.
+    /// to be corrected rather than retyped. It decides whether the composer
+    /// still has room for it.
     func run(_ path: String, typed: String, tab: TaskTab, task: WorkTask, restoreDraft: @escaping (String) -> Void) {
+        if pending != nil {
+            restoreDraft(typed)
+            if case .needsTrust = prompt { return }
+            prompt = .error(message: Self.alreadyMovingMessage, draft: typed)
+            return
+        }
         prompt = nil
-        pending = (tab, task, typed, restoreDraft)
+        let request = Request(tab: tab, task: task, typed: typed, restoreDraft: restoreDraft)
+        pending = request
         guard !path.isEmpty else {
             fail(Self.emptyPathMessage)
             return
         }
         guard let session = resolveSession(tab, task) else {
-            moveBeforeConversation(to: path, tab: tab)
+            if let sessionID = tab.agentSessionID, !sessionID.isEmpty {
+                fail(Self.restartFailedMessage)
+            } else {
+                moveBeforeConversation(to: path, tab: tab)
+            }
             return
         }
-        move(to: path, via: session)
+        move(to: path, via: session, request: request)
     }
 
-    func move(to path: String, trustedDirectory: String? = nil, via session: HeadlessSession) {
+    private func move(to path: String, trustedDirectory: String? = nil, via session: HeadlessSession, request: Request) {
         session.setWorkingDirectory(path, trustedDirectory: trustedDirectory) { [weak self, weak session] outcome in
-            self?.apply(outcome, path: path, sessionID: session?.sessionID)
+            self?.apply(outcome, path: path, sessionID: session?.sessionID, request: request)
         }
     }
 
     func trustAndMove() {
-        guard case .needsTrust(let directory, false, _) = prompt, let pending else { return }
+        guard case .needsTrust(let directory, false, _) = prompt, let request = pending else { return }
         guard !ClaudeTrustStore.isTooBroadToGrant(directory) else { return }
         prompt = .needsTrust(directory: directory, isTrusting: true, failure: nil)
         Task {
             let error = await grantTrust(directory)
-            guard case .needsTrust(directory, true, _) = prompt else { return }
+            guard case .needsTrust(directory, true, _) = prompt, pending?.id == request.id else { return }
             if let error {
                 prompt = .needsTrust(directory: directory, isTrusting: false, failure: error.errorDescription)
                 return
             }
-            guard let session = resolveSession(pending.tab, pending.task) else {
+            guard let session = resolveSession(request.tab, request.task) else {
                 fail("Claude Code stopped before moving.")
                 return
             }
-            move(to: directory, trustedDirectory: directory, via: session)
+            move(to: directory, trustedDirectory: directory, via: session, request: request)
         }
     }
 
@@ -90,8 +113,8 @@ final class ChangeDirectoryCommand {
         if case .error(_, let draft) = prompt, draft != text { prompt = nil }
     }
 
-    func apply(_ outcome: ChangeDirectoryOutcome, path: String, sessionID: String?) {
-        guard let pending else { return }
+    private func apply(_ outcome: ChangeDirectoryOutcome, path: String, sessionID: String?, request: Request) {
+        guard let pending, pending.id == request.id else { return }
         switch outcome {
         case .moved(let cwd):
             prompt = nil

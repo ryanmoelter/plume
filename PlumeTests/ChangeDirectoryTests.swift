@@ -274,6 +274,51 @@ struct ChangeDirectoryTests {
         #expect(ChangeDirectoryCommand.resolvedPath("~/p", relativeTo: "/x") == NSHomeDirectory() + "/p")
     }
 
+    @Test func aSecondMoveWhileOneIsInFlightIsRefused() throws {
+        let (task, tab) = makeTab()
+        let (session, lines) = sessionCapturingLines()
+        let command = ChangeDirectoryCommand()
+        command.resolveSession = { _, _ in session }
+        var restored: String?
+
+        command.run("/a", typed: "/cd /a", tab: tab, task: task) { _ in }
+        command.run("/b", typed: "/cd /b", tab: tab, task: task) { restored = $0 }
+
+        #expect(lines().count == 1)
+        #expect(restored == "/cd /b")
+        #expect(command.prompt == .error(message: ChangeDirectoryCommand.alreadyMovingMessage, draft: "/cd /b"))
+
+        let id = try lastRequestID(lines())
+        session.handle(.controlResponse(try reply(id, #"{"status":"ok","cwd":"/a"}"#)))
+        #expect(tab.workingDirectoryPath == "/a")
+        #expect(tab.movedDirectoryPath == "/a")
+    }
+
+    @Test func aConversationThatCannotRestartFailsInsteadOfMovingOnlyTheTab() {
+        let (task, tab) = makeTab()
+        let command = ChangeDirectoryCommand()
+        command.resolveSession = { _, _ in nil }
+
+        command.run("/there", typed: "/cd /there", tab: tab, task: task) { _ in }
+
+        #expect(command.prompt == .error(message: ChangeDirectoryCommand.restartFailedMessage, draft: "/cd /there"))
+        #expect(tab.workingDirectoryPath == "/start")
+    }
+
+    @Test func aForkInheritsTheParentsMove() throws {
+        let (_, parent) = makeTab()
+        let moved = FileManager.default.temporaryDirectory.appending(path: "moved-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: moved) }
+        parent.recordMove(to: moved.path, sessionID: "session-1")
+        let child = TaskTab(kind: .agent, orderIndex: 1, task: nil)
+        child.workingDirectoryPath = "/start"
+
+        child.inheritMove(from: parent, sessionID: "session-1")
+
+        #expect(AgentLauncher.claudeLaunchDirectory(for: child, resumeSessionID: "session-1") == moved.path)
+    }
+
     // MARK: - Resume
 
     @Test func aResumeOfTheMovedSessionRunsFromTheFolderMovedTo() throws {
