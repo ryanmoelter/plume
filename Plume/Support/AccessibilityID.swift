@@ -26,6 +26,7 @@ enum AccessibilityID {
     static let taskAgentProviderIcon = "task-agent-provider-icon"
     static let taskAgentCapToggle = "task-agent-cap-toggle"
     static let taskEditButton = "task-edit-button"
+    static let groupNewTaskMenuItem = "group-new-task-menu-item"
     static let groupEditButton = "group-edit-button"
     static let groupHeaderEditButton = "group-header-edit-button"
     static let sidebarNameField = "sidebar-name-field"
