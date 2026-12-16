@@ -389,8 +389,7 @@ enum AgentLauncher {
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
         session.onRemoteControlIntentChanged = { [weak tab] intent, name in
-            tab?.remoteControlIntent = intent
-            tab?.remoteControlName = name
+            tab?.recordRemoteControlIntent(intent, name: name)
         }
         if started {
             switch remoteControlAtLaunch(

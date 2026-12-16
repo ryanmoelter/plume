@@ -1,4 +1,6 @@
 import Foundation
+import SwiftData
+import os
 
 /// Where to reach a conversation that Remote Control has published.
 struct RemoteControlLink: Equatable {
@@ -151,7 +153,18 @@ extension TaskTab {
     }
 
     func cancelRemoteControlOnResume() {
-        remoteControlIntent = .off
-        remoteControlName = nil
+        recordRemoteControlIntent(.off, name: nil)
+    }
+
+    /// Saves at once rather than waiting for autosave, so a quit or crash
+    /// right after the user turns Remote Control off can't reconnect it.
+    func recordRemoteControlIntent(_ intent: RemoteControlIntent, name: String?) {
+        remoteControlIntent = intent
+        remoteControlName = name
+        do {
+            try modelContext?.save()
+        } catch {
+            Log.agent.error("Could not save Remote Control intent: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }
