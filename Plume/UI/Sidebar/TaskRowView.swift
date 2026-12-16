@@ -889,3 +889,14 @@ struct TaskRowView: View {
             + [TaskActivityRow.accessibilityText(tabIDs: agentTabIDs)].compactMap { $0 }).joined(separator: ", ")
     }
 }
+
+/// `onSelect` is a new closure on every sidebar render, which alone would
+/// re-run every row's body whenever the selection moves. It always selects
+/// this row's task, so it takes no part in the comparison.
+extension TaskRowView: Equatable {
+    static func == (lhs: TaskRowView, rhs: TaskRowView) -> Bool {
+        lhs.task === rhs.task
+            && lhs.isSelected == rhs.isSelected
+            && lhs.showsAgentProviders == rhs.showsAgentProviders
+    }
+}

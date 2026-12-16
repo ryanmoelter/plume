@@ -170,6 +170,7 @@ struct SidebarView: View {
                 showsAgentProviders: showsAgentProviders,
                 onSelect: { select(task) }
             )
+                .equatable()
                 .sidebarRow(isSelected: selection == .task(task.id), tintBar: tintBar(for: task), washTint: washTint(for: task))
                 // Simultaneous, not exclusive: a plain `.onTapGesture` claims
                 // the mouse-down, and the row's drag never starts.
