@@ -174,9 +174,11 @@ struct MainWindow: View {
         guard let task = liveTask(id: taskID) else { return }
         // Selecting the tab would mark it seen while nothing shows it.
         if task.isReviewsSurface, !AppSettings.shared.labsReviewEnabled { return }
+        let tab = task.orderedTabs.first { $0.id == tabID }
+        // Selected before the switch begins, so it waits on the tab it reveals.
+        if let tab { TaskStore.selectTab(tab, in: task) }
         choose(task.isReviewsSurface ? .reviews : .task(task.id))
-        guard let tab = task.orderedTabs.first(where: { $0.id == tabID }) else { return }
-        TaskStore.selectTab(tab, in: task)
+        guard let tab else { return }
         BellStore.shared.markSeen(tabID: tab.id)
         Notifier.shared.dismiss(tabID: tab.id)
     }
