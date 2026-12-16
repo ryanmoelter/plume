@@ -297,6 +297,7 @@ final class ChatFindModel {
         guard isSearching else {
             cancelSearchJob()
             setMatches([], current: nil)
+            if isOpen, placing != nil { foldOpenedTurns(except: nil, holding: nil) }
             return
         }
         let corpus = currentCorpus()
@@ -361,9 +362,14 @@ final class ChatFindModel {
         commands?.setFindHighlights(ChatFindHighlights(matches: found, current: current))
     }
 
+    /// With no current match, folds every turn find opened.
     private func revealCurrent(direction: ChatTextRevealDirection? = nil) {
-        guard let match = current, let commands else { return }
+        guard let commands else { return }
         openedTurns = openedTurns.filter(commands.isOpenedByFind(turn:))
+        guard let match = current else {
+            foldOpenedTurns(except: nil, holding: nil)
+            return
+        }
         let turnKey = turnKey(of: match)
         let reopening = turnKey.map(foldedTurns.contains) ?? false
         foldOpenedTurns(except: turnKey, holding: match.pieceID)

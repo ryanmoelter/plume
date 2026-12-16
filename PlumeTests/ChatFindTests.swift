@@ -484,6 +484,47 @@ struct ChatFindTurnFoldingTests {
         #expect(model.findOpenedTurns.isEmpty)
     }
 
+    /// "Another" is only in u1, "more" only in u2.
+    @Test func aNewQueryFoldsTheTurnsItsCurrentMatchIsNotIn() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        ChatTurnExpansion.forTab(tabID).setExpanded(false, turn: "u1")
+        let (model, controller, commands) = makeModel()
+        defer { controller.tearDown() }
+        _ = commands
+
+        model.open(query: "another")
+        await model.settle()
+        #expect(overrides == ["u1": true])
+
+        model.setQuery("more")
+        model.searchNow()
+        await model.settle()
+        #expect(overrides == ["u1": false, "u2": true])
+        #expect(model.findOpenedTurns == ["u2"])
+    }
+
+    @Test(arguments: ["zebra", ""])
+    func aQueryWithNoMatchFoldsEveryTurnFindOpened(query: String) async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        ChatTurnExpansion.forTab(tabID).setExpanded(false, turn: "u1")
+        let (model, controller, commands) = makeModel()
+        defer { controller.tearDown() }
+        _ = commands
+
+        model.open(query: "needle")
+        await model.settle()
+        model.next()
+        model.next()
+        #expect(overrides == ["u1": false, "u2": true])
+
+        model.setQuery(query)
+        model.searchNow()
+        await model.settle()
+        #expect(model.matchCount == 0)
+        #expect(overrides == ["u1": false])
+        #expect(model.findOpenedTurns.isEmpty)
+    }
+
     @Test func closingLeavesTheCurrentMatchsTurnToTheReader() async {
         defer { ChatTurnExpansion.forget(tabID: tabID) }
         let (model, controller, commands) = makeModel()

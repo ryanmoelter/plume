@@ -134,19 +134,23 @@ struct ChatFindHighlightStyle: Equatable {
     /// Room past the first and last glyph, so the border clears them.
     static let outset: CGFloat = 2
 
-    static let yellowTarget = ExtendedHue.lemon.lumBrightRGB
+    /// Lum's regular lemon for the appearance, rather than its bright one,
+    /// which reads differently against dark and light backgrounds.
+    static func lemonTarget(dark: Bool) -> HexRGB {
+        ExtendedHue.lemon.lumTextRGB(dark: dark)
+    }
 
-    /// The theme's 12 hues, each bright where the theme has a bright one.
+    /// The theme's 12 hues in their regular variants.
     static func candidates(
         slot: (Int) -> HexRGB?,
-        extended: (ExtendedHue, _ bright: Bool) -> HexRGB?
+        extended: (ExtendedHue) -> HexRGB?
     ) -> [PaletteHue: HexRGB] {
         var candidates: [PaletteHue: HexRGB] = [:]
         for index in LinearStateColor.slots {
-            candidates[.slot(index)] = slot(index + 8) ?? slot(index) ?? LinearStateColor.fallbackSlots[index]
+            candidates[.slot(index)] = slot(index) ?? LinearStateColor.fallbackSlots[index]
         }
         for hue in ExtendedHue.allCases {
-            candidates[.extended(hue)] = extended(hue, true) ?? extended(hue, false)
+            candidates[.extended(hue)] = extended(hue)
         }
         return candidates
     }
@@ -154,9 +158,10 @@ struct ChatFindHighlightStyle: Equatable {
     /// The candidate nearest Lum's lemon, by hue first, so a theme whose
     /// yellow is dim still marks matches in yellow rather than a brighter
     /// green.
-    static func yellow(among candidates: [PaletteHue: HexRGB]) -> HexRGB {
-        LinearStateColor.nearest(to: yellowTarget, among: candidates) { $0.hueDistance(to: $1) }
-            .flatMap { candidates[$0] } ?? yellowTarget
+    static func automatic(among candidates: [PaletteHue: HexRGB], dark: Bool) -> HexRGB {
+        let target = lemonTarget(dark: dark)
+        return LinearStateColor.nearest(to: target, among: candidates) { $0.hueDistance(to: $1) }
+            .flatMap { candidates[$0] } ?? target
     }
 }
 

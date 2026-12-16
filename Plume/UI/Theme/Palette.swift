@@ -52,25 +52,32 @@ struct Palette {
     /// What find in the chat marks its matches with. Resolved on first use,
     /// since only text holding a match asks.
     var findHighlight: ChatFindHighlightStyle {
-        let color: Color
-        switch findHighlightColor {
-        case .accent:
-            color = accent
-        case .yellow:
-            let yellow = candidateCache.findYellow ?? ChatFindHighlightStyle.yellow(
-                among: ChatFindHighlightStyle.candidates(
-                    slot: { self.rgb(forSlot: $0) }, extended: { self.rgb(forExtended: $0, bright: $1) }
-                )
-            )
-            candidateCache.findYellow = yellow
-            color = Color(yellow)
+        ChatFindHighlightStyle(color: Color(findHighlightRGB), tintOpacity: colorScheme == .dark ? 0.2 : 0.25)
+    }
+
+    var findHighlightRGB: HexRGB {
+        if case .hue(let hue) = findHighlightColor, let rgb = rgb(forHue: hue) { return rgb }
+        if let cached = candidateCache.findAutomatic { return cached }
+        let automatic = ChatFindHighlightStyle.automatic(
+            among: ChatFindHighlightStyle.candidates(
+                slot: { self.rgb(forSlot: $0) }, extended: { self.rgb(forExtended: $0, bright: false) }
+            ),
+            dark: colorScheme == .dark
+        )
+        candidateCache.findAutomatic = automatic
+        return automatic
+    }
+
+    /// A hue's regular variant. A slot the theme lacks takes its system
+    /// color, as color matching does.
+    func rgb(forHue hue: PaletteHue) -> HexRGB? {
+        switch hue {
+        case .slot(let slot): rgb(forSlot: slot) ?? LinearStateColor.fallbackSlots[slot]
+        case .extended(let hue): rgb(forExtended: hue, bright: false)
         }
-        return ChatFindHighlightStyle(color: color, tintOpacity: colorScheme == .dark ? 0.2 : 0.25)
     }
 
     private let findHighlightColor: ChatFindHighlightColor
-    /// The accent whether or not the window is active, unlike `selection`.
-    private let accent: Color
 
     private let colorScheme: ColorScheme
     private let definitions: GhosttyThemeResolver.ResolvedDefinitions?
@@ -152,7 +159,7 @@ struct Palette {
         accent: SidebarTint? = nil,
         usesExtendedPalette: Bool = false,
         isActive: Bool = true,
-        findHighlight: ChatFindHighlightColor = .yellow
+        findHighlight: ChatFindHighlightColor = .automatic
     ) {
         background = ThemeChrome.background(for: colorScheme, in: definitions)
         foreground = ThemeChrome.foreground(for: colorScheme, in: definitions) ?? .primary
@@ -163,7 +170,6 @@ struct Palette {
         let extended = ExtendedPalette.Resolved.resolving(extended, from: definitions)
         extendedColors = ThemeChrome.extendedColors(for: colorScheme, in: extended)
         let accentColor = ThemeChrome.accent(accent, for: colorScheme, in: definitions, extended: extended)
-        self.accent = accentColor
         selection = isActive ? accentColor : foreground
         findHighlightColor = findHighlight
         self.usesExtendedPalette = usesExtendedPalette
@@ -175,7 +181,7 @@ struct Palette {
 
 private final class CandidateCache {
     var byBright: [Bool: [PaletteHue: HexRGB]] = [:]
-    var findYellow: HexRGB?
+    var findAutomatic: HexRGB?
 }
 
 /// The emphasis scale's alpha values for one appearance.
