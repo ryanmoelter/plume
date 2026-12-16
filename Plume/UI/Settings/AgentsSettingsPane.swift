@@ -72,15 +72,12 @@ struct AgentsSettingsPane: View {
                             settings.queuedMessageDelivery = delivery
                         }
                     )
-                    Toggle(isOn: $settings.turnsOnRemoteControlForNewSessions) {
-                        Text("Turn on Remote Control for new sessions")
-                        Text("Only for chat tabs. Resumed sessions, forks and agent-started sessions don't use it.")
-                    }
-                    .plumeID(
-                        AccessibilityID.settingsRemoteControlForNewSessionsToggle,
-                        value: settings.turnsOnRemoteControlForNewSessions ? "on" : "off",
-                        invoke: { settings.turnsOnRemoteControlForNewSessions.toggle() }
-                    )
+                    Toggle("Turn on Remote Control for new sessions", isOn: $settings.turnsOnRemoteControlForNewSessions)
+                        .plumeID(
+                            AccessibilityID.settingsRemoteControlForNewSessionsToggle,
+                            value: settings.turnsOnRemoteControlForNewSessions ? "on" : "off",
+                            invoke: { settings.turnsOnRemoteControlForNewSessions.toggle() }
+                        )
                     Toggle("Always show credit and Fable quota", isOn: $settings.alwaysShowsCreditAndFableQuota)
                         .plumeID(
                             AccessibilityID.settingsAlwaysShowsCreditAndFableQuotaToggle,
