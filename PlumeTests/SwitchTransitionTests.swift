@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import SwiftData
 import Synchronization
@@ -125,5 +126,24 @@ struct SwitchTransitionTests {
         #expect(TabSwitchPlan.selectionChangesShownTabs(
             selecting: second.id, panes: panes, remembered: task.paneSelectedTabIDs, shown: task.paneTabIDs
         ) == false)
+    }
+
+    @Test func selectingATabInOnePaneChangesOnlyThatPane() {
+        #expect(TabSwitchPlan.panesChanged(selecting: d, panes: [[a, b], [c, d]], remembered: [a, c], shown: [a, c]) == [1])
+        #expect(TabSwitchPlan.panesChanged(selecting: b, panes: [[a, b]], remembered: [], shown: [a]) == [0])
+        #expect(TabSwitchPlan.panesChanged(selecting: d, panes: [[a, b]], remembered: [], shown: [a]) == nil)
+    }
+
+    @Test func anOverlayCarriesASwitchOnlyWhereItsPanesHideTheChange() {
+        let left = CGRect(x: 0, y: 40, width: 400, height: 600)
+        let right = CGRect(x: 401, y: 40, width: 399, height: 600)
+        let detail = CGRect(x: 0, y: 0, width: 800, height: 640)
+        #expect(SwitchOverlayCoverage.covers([left], areas: [left]))
+        #expect(!SwitchOverlayCoverage.covers([left], areas: [right]))
+        #expect(!SwitchOverlayCoverage.covers([left], areas: [left, right]))
+        #expect(!SwitchOverlayCoverage.covers([left], areas: [detail]))
+        #expect(SwitchOverlayCoverage.covers([detail], areas: [right]))
+        #expect(SwitchOverlayCoverage.covers([left], areas: [left.insetBy(dx: -0.5, dy: -0.5)]))
+        #expect(!SwitchOverlayCoverage.covers([detail], areas: []))
     }
 }

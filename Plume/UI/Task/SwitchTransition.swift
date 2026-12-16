@@ -75,6 +75,24 @@ enum TabSwitchPlan {
         guard panes.contains(where: { $0.contains(tabID) }) else { return nil }
         return WorkTask.paneTabIDs(in: panes, selected: tabID, remembered: remembered) != shown
     }
+
+    /// The panes whose shown tab selecting `tabID` changes. Nil when that
+    /// is unknown: `tabID` is in no pane, or the panes don't line up.
+    static func panesChanged(selecting tabID: UUID, panes: [[UUID]], remembered: [UUID?], shown: [UUID]) -> [Int]? {
+        guard panes.contains(where: { $0.contains(tabID) }) else { return nil }
+        let after = WorkTask.paneTabIDs(in: panes, selected: tabID, remembered: remembered)
+        guard after.count == shown.count else { return nil }
+        return zip(shown, after).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+    }
+}
+
+enum SwitchOverlayCoverage {
+    /// Whether every area lies inside one of `covered`. Both are in the
+    /// window content view's coordinates; a point of slack absorbs rounding.
+    static func covers(_ covered: [CGRect], areas: [CGRect]) -> Bool {
+        let slack = covered.map { $0.insetBy(dx: -1, dy: -1) }
+        return !areas.isEmpty && areas.allSatisfy { area in slack.contains { $0.contains(area) } }
+    }
 }
 
 enum TabSwitchResolution: Equatable {
@@ -207,7 +225,7 @@ final class SwitchTransitionController {
         let reduced = SwitchTransitionStyle.reducesMotion
         let token: Int
         let overlay: SwitchOverlayView
-        if let running = self.overlay {
+        if let running = self.overlay, running.covers([rect]) {
             thaw()
             token = retarget(running)
             overlay = running
@@ -256,17 +274,19 @@ final class SwitchTransitionController {
     /// what to animate. Whatever commits in between is hidden under it. The
     /// cover is provisional: a running transition carries on beneath it
     /// until `beginTabSwitch` replaces it.
-    func freezeTabContent(anchor: NSView) {
+    /// `areas` are the parts of the tab content, in `anchor`'s bounds, the
+    /// selection is expected to change.
+    func freezeTabContent(anchor: NSView, areas: [CGRect]) {
         guard SwitchTransitionStyle.isEnabled, !isTaskSwitchPending else { return }
         thaw()
-        if let overlay {
+        guard let contentView = window?.contentView else { return }
+        if let overlay, overlay.covers(areas.map { anchor.convert($0, to: contentView) }) {
             // The window server may not have drawn the running transition's
             // latest frames yet, so a capture now can show an older tab.
             frozen = Freeze(anchor: anchor, picture: .retargeting(overlay))
             return
         }
-        guard let contentView = window?.contentView,
-              let frame = Self.visibleRect(of: anchor, in: contentView),
+        guard let frame = Self.visibleRect(of: anchor, in: contentView),
               let snapshot = SwitchSnapshot.capture(frame, of: contentView)
         else { return }
         let cover = install(snapshot: snapshot, panes: [CGRect(origin: .zero, size: frame.size)], frame: frame, in: contentView)
@@ -297,6 +317,10 @@ final class SwitchTransitionController {
         switch frozen.picture {
         case .retargeting(let running):
             guard running === self.overlay else { return }
+            let changed = switches.compactMap { change -> CGRect? in
+                paneRects.indices.contains(change.pane) ? anchor.convert(paneRects[change.pane], to: contentView) : nil
+            }
+            guard changed.count == switches.count, running.covers(changed) else { return cancel() }
             token = retarget(running)
             overlay = running
         case .covered(let snapshot, let frame, _):
@@ -370,6 +394,7 @@ final class SwitchTransitionController {
         // the overlay sits in the window's frame view, above the content.
         let host = contentView.superview ?? contentView
         let view = SwitchOverlayView(frame: contentView.convert(frame, to: host))
+        view.coveredRects = panes.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) }
         view.configure(snapshot: snapshot, panes: panes, backdrop: Self.backdropColor(for: contentView))
         host.addSubview(view, positioned: .above, relativeTo: host === contentView ? nil : (overlay ?? contentView))
         return view
@@ -473,6 +498,8 @@ final class SwitchTransitionController {
 final class SwitchOverlayView: NSView {
     private(set) var backdropLayers: [CALayer] = []
     private(set) var snapshotLayers: [CALayer] = []
+    /// The panes' rects in the window content view's coordinates.
+    var coveredRects: [CGRect] = []
 
     override var isFlipped: Bool { true }
 
@@ -486,6 +513,12 @@ final class SwitchOverlayView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Whether a new switch can carry on this overlay: only if its panes
+    /// hide every area the switch changes.
+    func covers(_ areas: [CGRect]) -> Bool {
+        SwitchOverlayCoverage.covers(coveredRects, areas: areas)
+    }
 
     var remainingOutDuration: CFTimeInterval {
         snapshotLayers.compactMap { $0.animation(forKey: "fade") }
@@ -689,7 +722,7 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
             if selection, !selectionChanged {
                 selectionChanged = true
                 if selectionMayChangeShownTabs(), let controller {
-                    controller.freezeTabContent(anchor: self)
+                    controller.freezeTabContent(anchor: self, areas: expectedChangedAreas())
                     freezingController = controller
                 }
             }
@@ -715,6 +748,26 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
             ) ?? true
         }
 
+        private var paneRects: [CGRect] {
+            paneXRanges.map { CGRect(x: $0.x, y: 0, width: $0.width, height: bounds.height) }
+        }
+
+        /// The whole tab content when the selection's effect is unknown.
+        private func expectedChangedAreas() -> [CGRect] {
+            guard let task, let selection = TaskStore.selectionInProgress, selection.task == ObjectIdentifier(task)
+            else { return [bounds] }
+            let panes = task.panes
+            let changed = TabSwitchPlan.panesChanged(
+                selecting: selection.tabID,
+                panes: panes.map { $0.map(\.id) },
+                remembered: task.paneSelectedTabIDs,
+                shown: task.paneTabIDs(in: panes)
+            )
+            let rects = paneRects
+            guard let changed, !changed.isEmpty, changed.allSatisfy(rects.indices.contains) else { return [bounds] }
+            return changed.map { rects[$0] }
+        }
+
         private func resolve() {
             let frozenIn = freezingController
             freezingController = nil
@@ -731,8 +784,7 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
             case .leaveRunning:
                 frozenIn.thaw(frozenBy: self)
             case .animate(let switches):
-                let rects = paneXRanges.map { CGRect(x: $0.x, y: 0, width: $0.width, height: bounds.height) }
-                frozenIn.beginTabSwitch(switches, paneRects: rects, anchor: self)
+                frozenIn.beginTabSwitch(switches, paneRects: paneRects, anchor: self)
             }
         }
     }

@@ -97,6 +97,7 @@ struct TabContentView: View {
         return tabContent(for: tab, isVisible: isVisible, isFocused: isFocused)
             .modifier(TabEntranceOffset(tabID: tab.id))
             .frame(width: placement?.width ?? size.width, height: size.height)
+            .clipped()
             .paneAnchored()
             .overlay(alignment: .top) {
                 if layout.isSplit, isFocused {
