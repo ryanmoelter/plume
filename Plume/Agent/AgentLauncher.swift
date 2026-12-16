@@ -381,12 +381,12 @@ enum AgentLauncher {
             AdditionalDirectoryStore.grant(paths, to: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
-        session.onRemoteControlIntentChanged = { [weak tab] enabled, name in
-            tab?.isRemoteControlOn = enabled
+        session.onRemoteControlIntentChanged = { [weak tab] intent, name in
+            tab?.remoteControlIntent = intent
             tab?.remoteControlName = name
         }
         if started, shouldTurnOnRemoteControl(
-            tabIsOn: tab.isRemoteControlOn,
+            intent: tab.remoteControlIntent,
             isNewSession: resumeSessionID == nil,
             isChild: tab.isChildSession,
             settingOn: AppSettings.shared.turnsOnRemoteControlForNewSessions
@@ -399,16 +399,20 @@ enum AgentLauncher {
         }
     }
 
-    /// A resumed conversation, which includes a fork, follows its tab's flag.
-    /// The setting applies only to a new conversation the user started, so it
-    /// never republishes old work or an agent's child session.
+    /// A tab's own intent always wins. The setting decides only for a tab
+    /// with none, and only for a new conversation the user started, so it
+    /// never republishes old work, a fork or an agent's child session.
     static func shouldTurnOnRemoteControl(
-        tabIsOn: Bool,
+        intent: RemoteControlIntent?,
         isNewSession: Bool,
         isChild: Bool,
         settingOn: Bool
     ) -> Bool {
-        tabIsOn || (isNewSession && !isChild && settingOn)
+        switch intent {
+        case .on: true
+        case .off: false
+        case nil: isNewSession && !isChild && settingOn
+        }
     }
 
     /// Codex reports over its own protocol, so this launch carries none of

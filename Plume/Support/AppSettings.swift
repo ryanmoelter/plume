@@ -749,9 +749,9 @@ final class AppSettings {
         }
     }
 
-    /// Turns on Remote Control when a Claude Code chat tab starts a new
-    /// conversation. A resumed one, a fork or a child session follows its
-    /// tab's own flag instead.
+    /// Turns on Remote Control when a Claude Code chat tab whose user never
+    /// turned it on or off starts a new conversation. A resume, a fork or a
+    /// child session never takes it.
     var turnsOnRemoteControlForNewSessions: Bool {
         didSet {
             defaults.set(turnsOnRemoteControlForNewSessions, forKey: Key.turnsOnRemoteControlForNewSessions)

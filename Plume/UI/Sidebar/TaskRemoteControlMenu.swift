@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// Whether a task's context menu should offer to toggle Remote Control, and
@@ -21,10 +22,22 @@ enum TaskRemoteControl {
 /// Codex pairing stays in the statusline's Remote Control menu: turning the
 /// host on needs no paired device, so the toggle never opens that sheet.
 struct TaskRemoteControlToggle: View {
+    @Environment(\.modelContext) private var context
     let tabID: UUID
 
     private var session: (any AgentSession)? {
         AgentSessionManager.shared.existingSession(for: tabID)
+    }
+
+    /// A Claude Code tab with no running process whose next launch turns
+    /// Remote Control back on. Turning it off here is the only way to stop
+    /// that before the next message relaunches it.
+    private var reconnectsOnResume: Bool {
+        guard session == nil || session?.hasExited == true,
+              let tab = TaskStore.openTab(tabID, in: context),
+              tab.provider == .claudeCode
+        else { return false }
+        return tab.remoteControlIntent == .on
     }
 
     private var codexRemote: CodexRemoteControl? {
@@ -33,11 +46,15 @@ struct TaskRemoteControlToggle: View {
 
     private var isOn: Bool {
         if let codexRemote { return codexRemote.isAvailableForRemoteAccess }
-        return session?.isRemotelyControlled ?? false
+        return reconnectsOnResume || session?.isRemotelyControlled == true
     }
 
     private func setEnabled(_ enabled: Bool) {
-        if let codexRemote {
+        if reconnectsOnResume {
+            guard !enabled, let tab = TaskStore.openTab(tabID, in: context) else { return }
+            tab.remoteControlIntent = .off
+            tab.remoteControlName = nil
+        } else if let codexRemote {
             Task { await codexRemote.setEnabled(enabled) }
         } else {
             (session as? HeadlessSession)?.setRemoteControl(enabled: enabled)
@@ -51,8 +68,12 @@ struct TaskRemoteControlToggle: View {
         }
             .plainMenuIcon()
             .plumeID(AccessibilityID.taskRemoteControlToggle)
-            // Nothing to toggle before the tab's agent has run, once it's
-            // exited, or while Codex is still turning the host off.
-            .disabled(session == nil || session?.hasExited == true || codexRemote?.operation == .disabling)
+            // Nothing to turn on before the tab's agent has run or once it's
+            // exited, nor anything to toggle while Codex is still turning
+            // the host off.
+            .disabled(
+                (!reconnectsOnResume && (session == nil || session?.hasExited == true))
+                    || codexRemote?.operation == .disabling
+            )
     }
 }

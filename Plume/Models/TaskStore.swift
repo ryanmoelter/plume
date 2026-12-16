@@ -724,11 +724,14 @@ enum TaskStore {
     // MARK: - Start fresh
 
     /// Discards Plume's link to a tab's conversation, so a later relaunch or
-    /// resume starts clean. A live headless session keeps talking to the old
-    /// conversation regardless (tracked separately), so while one exists this
-    /// only drops `agentSessionID` and leaves the title and watches alone.
+    /// resume starts clean, its Remote Control following the new-session
+    /// setting. A live headless session keeps talking to the old conversation
+    /// regardless (tracked separately), so while one exists this leaves the
+    /// transcript path, title and watches alone.
     static func startFresh(_ tab: TaskTab) {
         PendingFirstMessageStore.shared.forget(tabID: tab.id)
+        tab.remoteControlIntent = nil
+        tab.remoteControlName = nil
         guard AgentSessionManager.shared.existingSession(for: tab.id) == nil else {
             tab.agentSessionID = nil
             return

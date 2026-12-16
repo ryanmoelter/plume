@@ -100,9 +100,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
     @ObservationIgnored var onAdoptDirectories: (([String]) -> Void)?
-    /// Fires when Remote Control is asked for, turned off, or fails. A process
-    /// exit leaves the user's intent alone, so a resume reconnects.
-    @ObservationIgnored var onRemoteControlIntentChanged: ((Bool, String?) -> Void)?
+    /// Fires when Remote Control is asked for, turned off, fails, or recovers
+    /// from a failure, with the name it was last asked for under while on. A
+    /// process exit records nothing, so a resume reconnects.
+    @ObservationIgnored var onRemoteControlIntentChanged: ((RemoteControlIntent, String?) -> Void)?
     /// Handed the folders an accepted `addDirectories` suggestion granted.
     /// They join `launchAdditionalDirectories` too, so they take no restart.
     @ObservationIgnored var onGrantDirectories: (([String]) -> Void)?
@@ -126,6 +127,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// A fork's session has no transcript until its first turn ends, so
     /// resuming it before then fails.
     private var hasCompletedTurn = false
+    @ObservationIgnored private var remoteControlName: String?
 
     /// Requests waiting on the user. Never auto-answered: an unanswered
     /// request stalls its tool call indefinitely, which is the whole reason
@@ -1107,8 +1109,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// disable is acknowledged with a bare success, so nothing corrects it
     /// and the optimistic value stands.
     func setRemoteControl(enabled: Bool, name: String? = nil) {
-        onRemoteControlIntentChanged?(enabled, name)
-        updateRemoteControl(enabled ? .connecting : .disconnected)
+        if enabled { remoteControlName = name }
+        updateRemoteControl(enabled ? .connecting : .disconnected, chosen: enabled ? .on : .off)
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .remoteControl(enabled: enabled)
         guard send(StreamJSONEncoder.remoteControl(
@@ -1247,13 +1249,20 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     /// The one way `remoteControl` moves, so every change raises its notice.
     ///
-    /// `notify` is false only when the process dies: the tab already reports
-    /// that, and a toast saying Remote Control turned off would blame the
-    /// wrong thing.
-    private func updateRemoteControl(_ new: RemoteControlState, notify: Bool = true) {
+    /// `chosen` is the user's own choice, recorded even when the state
+    /// doesn't move. `notify` is false only when the process dies: the tab
+    /// already reports that, and a toast saying Remote Control turned off
+    /// would blame the wrong thing.
+    private func updateRemoteControl(
+        _ new: RemoteControlState,
+        chosen: RemoteControlIntent? = nil,
+        notify: Bool = true
+    ) {
+        if let intent = chosen ?? remoteControl.impliedIntent(movingTo: new) {
+            onRemoteControlIntentChanged?(intent, intent == .on ? remoteControlName : nil)
+        }
         guard new != remoteControl else { return }
         remoteControl = new
-        if case .failed = new { onRemoteControlIntentChanged?(false, nil) }
         remoteControlNoticeDismissal?.cancel()
         guard notify else {
             remoteControlNotice = nil

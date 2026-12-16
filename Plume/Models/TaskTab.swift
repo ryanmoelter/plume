@@ -75,10 +75,11 @@ final class TaskTab {
     /// running session. Only a pick may pass `--model` to a resume, which
     /// would otherwise override the model the conversation restores.
     var isModelUserChosen: Bool = false
-    /// Whether the user wants Remote Control on, so a resume turns it back
-    /// on. This is the user's intent, not the bridge's live state: an exit
-    /// leaves it set, and a failed bridge clears it.
-    var isRemoteControlOn: Bool = false
+    /// Whether Remote Control should be on, so a resume turns it back on.
+    /// Nil until the user turns it on or off, or the new-session setting
+    /// does. This is intent, not the bridge's live state: an exit leaves it
+    /// alone, a failed bridge records off, and Start Fresh clears it.
+    var remoteControlIntentRaw: String? = nil
     var remoteControlName: String? = nil
 
     var devicePlatformRaw: String? = nil
@@ -247,6 +248,11 @@ final class TaskTab {
     var permissionMode: PermissionMode? {
         get { permissionModeRaw.flatMap(PermissionMode.init(rawValue:)) }
         set { permissionModeRaw = newValue?.rawValue }
+    }
+
+    var remoteControlIntent: RemoteControlIntent? {
+        get { remoteControlIntentRaw.flatMap(RemoteControlIntent.init(rawValue:)) }
+        set { remoteControlIntentRaw = newValue?.rawValue }
     }
 
     var effort: AgentEffort? {

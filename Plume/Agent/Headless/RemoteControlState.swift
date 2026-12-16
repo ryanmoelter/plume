@@ -42,12 +42,18 @@ struct RemoteControlLink: Equatable {
     }
 }
 
+/// Whether a tab's conversation should be published to claude.ai/code, as
+/// `TaskTab.remoteControlIntent` persists it. A tab with no intent never
+/// chose, so the new-session setting decides for it.
+enum RemoteControlIntent: String {
+    case on, off
+}
+
 /// Whether this conversation is published to claude.ai/code, and how to get there.
 ///
 /// Purely in-memory. A bridge belongs to the running `claude` process, so a
-/// relaunch starts disconnected. Only the user's intent persists, as
-/// `TaskTab.isRemoteControlOn`, and the launch turns the bridge back on from it.
-/// A failed bridge clears the intent; an exit does not.
+/// relaunch starts disconnected. Only the intent persists, as
+/// `TaskTab.remoteControlIntent`, and the launch turns the bridge back on from it.
 ///
 /// Transitions are pure functions so the wire vocabulary can be tested
 /// without a process. The vocabulary itself is undocumented and grows between
@@ -65,6 +71,28 @@ enum RemoteControlState: Equatable {
     }
 
     var isConnected: Bool { link != nil }
+
+    /// Whether Remote Control counts as on for a toggle: a bridge still
+    /// connecting was asked for, so toggling it turns it off.
+    var isOnOrConnecting: Bool {
+        switch self {
+        case .connecting, .connected: true
+        case .disconnected, .failed: false
+        }
+    }
+
+    /// The intent a move to `new` implies on its own, apart from the user
+    /// turning Remote Control on or off. A failure records off, so the
+    /// new-session setting doesn't retry it, and a bridge that recovers from
+    /// one records on again. A disconnect records nothing, because a process
+    /// exit is one and a resume should reconnect.
+    func impliedIntent(movingTo new: RemoteControlState) -> RemoteControlIntent? {
+        switch (self, new) {
+        case (_, .failed): .off
+        case (.failed, .connected): .on
+        default: nil
+        }
+    }
 
     /// Whether a notice about this state should time out. A failure should
     /// not: it is the only place the reason for it is ever shown.

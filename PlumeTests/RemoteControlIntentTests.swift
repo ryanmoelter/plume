@@ -3,43 +3,44 @@ import Testing
 
 @testable import Plume
 
-/// The tab's Remote Control flag follows what the user asks for and clears
-/// when the bridge fails, so a resume turns the bridge back on after an exit.
-/// The new-session setting never applies to a resume, a fork or a child.
+/// A tab's Remote Control intent is on, off, or never chosen. The user's
+/// choice and a failed bridge set it, a recovered bridge sets it back on, and
+/// a process exit leaves it alone. The new-session setting decides only for
+/// a tab with no intent, and never for a resume or a child.
 @MainActor
 struct RemoteControlIntentTests {
-    @Test func aResumedSessionFollowsTheTabsFlag() {
-        #expect(shouldTurnOn(tabIsOn: true, isNewSession: false, settingOn: false))
-        #expect(!shouldTurnOn(tabIsOn: false, isNewSession: false, settingOn: true))
+    @Test(arguments: [false, true], [false, true])
+    func anOnOrOffIntentAlwaysWins(isNewSession: Bool, settingOn: Bool) {
+        for isChild in [false, true] {
+            #expect(shouldTurnOn(.on, isNewSession: isNewSession, isChild: isChild, settingOn: settingOn))
+            #expect(!shouldTurnOn(.off, isNewSession: isNewSession, isChild: isChild, settingOn: settingOn))
+        }
     }
 
-    @Test func aNewSessionFollowsTheSettingOrTheTab() {
-        #expect(shouldTurnOn(tabIsOn: false, isNewSession: true, settingOn: true))
-        #expect(shouldTurnOn(tabIsOn: true, isNewSession: true, settingOn: false))
-        #expect(!shouldTurnOn(tabIsOn: false, isNewSession: true, settingOn: false))
-    }
-
-    @Test func aChildSessionIgnoresTheSettingButKeepsItsOwnFlag() {
-        #expect(!shouldTurnOn(tabIsOn: false, isNewSession: true, isChild: true, settingOn: true))
-        #expect(shouldTurnOn(tabIsOn: true, isNewSession: false, isChild: true, settingOn: false))
+    @Test func withNoIntentOnlyANewSessionTheUserStartedTakesTheSetting() {
+        #expect(shouldTurnOn(nil, isNewSession: true, isChild: false, settingOn: true))
+        #expect(!shouldTurnOn(nil, isNewSession: true, isChild: false, settingOn: false))
+        #expect(!shouldTurnOn(nil, isNewSession: false, isChild: false, settingOn: true))
+        #expect(!shouldTurnOn(nil, isNewSession: true, isChild: true, settingOn: true))
+        #expect(!shouldTurnOn(nil, isNewSession: false, isChild: true, settingOn: true))
     }
 
     @Test func turningRemoteControlOnOrOffReportsTheIntent() {
         let (session, _) = makeSession()
         var intents: [Intent] = []
-        session.onRemoteControlIntentChanged = { intents.append(Intent(enabled: $0, name: $1)) }
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
 
         session.setRemoteControl(enabled: true, name: "laptop")
         session.setRemoteControl(enabled: false)
 
-        #expect(intents == [Intent(enabled: true, name: "laptop"), Intent(enabled: false, name: nil)])
+        #expect(intents == [Intent(intent: .on, name: "laptop"), Intent(intent: .off, name: nil)])
     }
 
-    @Test func aProcessExitLeavesTheIntentAlone() {
+    @Test func aProcessExitRecordsNoIntent() {
         let (session, _) = makeSession()
         session.setRemoteControl(enabled: true)
         var intents: [Intent] = []
-        session.onRemoteControlIntentChanged = { intents.append(Intent(enabled: $0, name: $1)) }
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
 
         session.debugExit(status: 1, errorLine: nil)
 
@@ -47,34 +48,62 @@ struct RemoteControlIntentTests {
         #expect(intents.isEmpty)
     }
 
-    @Test func aFailedBridgeClearsTheIntent() throws {
+    @Test func aFailedBridgeRecordsOff() throws {
         let (session, _) = makeSession()
         session.setRemoteControl(enabled: true, name: "laptop")
         var intents: [Intent] = []
-        session.onRemoteControlIntentChanged = { intents.append(Intent(enabled: $0, name: $1)) }
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
 
-        let failed = #"{"type":"system","subtype":"bridge_state","state":"failed","detail":"x","uuid":"u"}"#
-        session.handle(try #require(StreamJSONDecoder.decode(line: failed)))
+        session.handle(try bridgeState("failed"))
 
-        #expect(intents == [Intent(enabled: false, name: nil)])
+        #expect(intents == [Intent(intent: .off, name: nil)])
     }
 
-    @Test func anErrorReplyClearsTheIntent() throws {
+    @Test func aBridgeRecoveringFromAFailureRecordsOnWithItsName() throws {
+        let (session, _) = makeSession()
+        session.setRemoteControl(enabled: true, name: "laptop")
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        session.handle(try bridgeState("failed"))
+        session.handle(try bridgeState("reconnected"))
+
+        #expect(session.remoteControl.isConnected)
+        #expect(intents == [Intent(intent: .off, name: nil), Intent(intent: .on, name: "laptop")])
+    }
+
+    @Test func anErrorReplyRecordsOff() throws {
         let (session, lines) = makeSession()
         session.setRemoteControl(enabled: true)
         let sent = try #require(lines.all.last { $0.contains(#""remote_control""#) })
         let object = try #require(try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])
         let requestID = try #require(object["request_id"] as? String)
         var intents: [Intent] = []
-        session.onRemoteControlIntentChanged = { intents.append(Intent(enabled: $0, name: $1)) }
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
 
         let reply = #"{"type":"control_response","response":{"subtype":"error","request_id":""# + requestID + #"","error":"not allowed"}}"#
         session.handle(try #require(StreamJSONDecoder.decode(line: reply)))
 
-        #expect(intents == [Intent(enabled: false, name: nil)])
+        #expect(intents == [Intent(intent: .off, name: nil)])
     }
 
-    /// The launch re-enables from the tab's flag, so inheriting as well would
+    @Test func aConnectingBridgeCountsAsOnForAToggle() {
+        #expect(RemoteControlState.connecting.isOnOrConnecting)
+        #expect(RemoteControlState.connected(RemoteControlLink()).isOnOrConnecting)
+        #expect(!RemoteControlState.disconnected.isOnOrConnecting)
+        #expect(!RemoteControlState.failed("x").isOnOrConnecting)
+    }
+
+    @Test func theIntentPersistsAsItsRawValue() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        #expect(tab.remoteControlIntent == nil)
+        tab.remoteControlIntent = .off
+        #expect(tab.remoteControlIntentRaw == "off")
+        tab.remoteControlIntent = nil
+        #expect(tab.remoteControlIntentRaw == nil)
+    }
+
+    /// The launch re-enables from the tab's intent, so inheriting as well would
     /// send the request twice.
     @Test func aRelaunchedSessionDoesNotInheritRemoteControl() {
         let (previous, _) = makeSession()
@@ -95,21 +124,26 @@ struct RemoteControlIntentTests {
     }
 
     private func shouldTurnOn(
-        tabIsOn: Bool,
+        _ intent: RemoteControlIntent?,
         isNewSession: Bool,
-        isChild: Bool = false,
+        isChild: Bool,
         settingOn: Bool
     ) -> Bool {
         AgentLauncher.shouldTurnOnRemoteControl(
-            tabIsOn: tabIsOn,
+            intent: intent,
             isNewSession: isNewSession,
             isChild: isChild,
             settingOn: settingOn
         )
     }
 
+    private func bridgeState(_ state: String) throws -> StreamJSONMessage {
+        let line = #"{"type":"system","subtype":"bridge_state","state":""# + state + #"","uuid":"u"}"#
+        return try #require(StreamJSONDecoder.decode(line: line))
+    }
+
     private struct Intent: Equatable {
-        let enabled: Bool
+        let intent: RemoteControlIntent
         let name: String?
     }
 

@@ -780,7 +780,7 @@ struct ChatComposer: View, ThemedView {
             case .remoteControl(let name):
                 guard let headlessSession = liveClaudeSession(for: command) else { return }
                 headlessSession.setRemoteControl(
-                    enabled: !headlessSession.remoteControl.isConnected,
+                    enabled: !headlessSession.remoteControl.isOnOrConnecting,
                     name: name
                 )
             case .sideQuestion(let question):

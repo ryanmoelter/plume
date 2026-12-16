@@ -99,10 +99,7 @@ extension AgentSession {
 
     var isRemotelyControlled: Bool {
         guard !hasExited, let session = self as? HeadlessSession else { return false }
-        switch session.remoteControl {
-        case .connected, .connecting: return true
-        case .disconnected, .failed: return false
-        }
+        return session.remoteControl.isOnOrConnecting
     }
     var supportsSteering: Bool { false }
     var canSteer: Bool { false }
