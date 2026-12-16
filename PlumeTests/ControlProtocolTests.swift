@@ -112,6 +112,14 @@ struct ControlProtocolTests {
         #expect(params == MarkdownTabParams(tabID: nil, label: "a.md", maxLength: 40))
     }
 
+    @Test func markdownUndoAndRedoDecode() throws {
+        guard case .undoMarkdown(let undo) = try decode(#"{"id":"1","command":"markdown.undo","label":"a.md"}"#).command
+        else { Issue.record("not markdown.undo"); return }
+        #expect(undo == MarkdownTabParams(tabID: nil, label: "a.md", maxLength: nil))
+        guard case .redoMarkdown = try decode(#"{"id":"2","command":"markdown.redo"}"#).command
+        else { Issue.record("not markdown.redo"); return }
+    }
+
     @Test func markdownAlertDecodesAReadAndAPress() throws {
         guard case .markdownAlert(let read) = try decode(#"{"id":"1","command":"markdown.alert"}"#).command
         else { Issue.record("not markdown.alert"); return }

@@ -23,7 +23,9 @@ A document owns its editor's AppKit views (`MarkdownEditorView`: a scroll view, 
 
 One editor can be in only one window. When the same tab shows in two windows, the first to mount it holds the editor (`MarkdownDocument.editorOwner`), and the other shows "Open in another window" with a Show Here button (`markdown-show-here-button`) that moves the editor over. When the holding slot unmounts, a waiting slot takes the editor.
 
-The text lives only in the text view's storage. A keystroke never writes it to a binding or to `@Observable` state. The coordinator only flips `isDirty` on the first edit, writing the observable only when it changes. Undoing back to the saved text still reads as dirty.
+The text lives only in the text view's storage. A keystroke never writes it to a binding or to `@Observable` state. The coordinator only flips `isDirty` on the first edit, writing the observable only when it changes. Undoing back to the saved text still reads as dirty. Saving, and the watcher finding our own save, leave the undo stack alone; only replacing the text from disk (a first load, Reload, or a clean buffer reloading in place) clears it.
+
+Undo steps are one typed word each. `NSTextView` coalesces a typing run into one step until the caret moves, which in a long document means one undo takes back a whole paragraph, or everything since the file opened. `MarkdownEditorTextView` breaks coalescing whenever a typed character that isn't whitespace follows whitespace (`MarkdownUndoSteps`), so each step is a word plus the space or line break after it. A caret move, and every markdown key the composer shares (a list Return, Tab, a marker conversion), still starts a step of its own. The composer keeps `NSTextView`'s coalescing.
 
 ## Disk
 
