@@ -104,6 +104,7 @@ struct TaskDetailView: View {
                     committedLayout: committed,
                     draggedFraction: $draggedFraction
                 )
+                .background { TabSwitchTransitionAnchor(task: task, layout: live) }
                 .overlay { MarkdownOpenPaletteHost(task: task) }
             }
         }

@@ -158,6 +158,16 @@ c selectTask task="Task 1" from="Task 3" repeat=15
 
 The report summarizes `visibleMs`, `firstTurnMs`, `rowsPlacedMs` and each span as `{count, median, p90, min, max}` (p90 by nearest rank), leaving timed-out samples out. Every switch also logs a `switch-latency …` line under the `app` category, `SmokeHarness`'s `PLUME_CYCLE_SELECTION` cycling included.
 
+### Switch transitions
+
+A task switch and a tab switch each animate from a snapshot of the outgoing view (`Plume/UI/Task/SwitchTransition.swift`). `selectTask` drives a task switch, and `invoke` on a `tab-chip` drives a tab switch. Record either with `recordStart`. Three launch variables help, all `#if DEBUG`:
+
+- `PLUME_SWITCH_ANIMATION_SCALE=<factor>` stretches every switch transition, so a 20 fps recording shows the motion frame by frame. `4` is a good start.
+- `PLUME_SWITCH_TRANSITION=off` cuts straight to the new view. Launch once with and once without it to compare `selectTask` numbers.
+- Every snapshot logs `switch-snapshot <ms> ms` under the `app` category, the main-thread time it took.
+
+The snapshot comes from the window server, so a switch made while the display sleeps or the session is locked gets no transition. A read sent while a transition runs still reads the new view: the snapshot is a picture above the window's content, and it registers no controls.
+
 ## Measuring a transcript append
 
 `appendTurn` appends a synthetic user prompt, and with `reply = true` an assistant reply, to the transcript of the selected task's tab. It then times how long the chat takes to show the new prompt's row. It needs a selected task whose tab watches a transcript. The command writes to that file, so seed the task with `PLUME_SEED_TRANSCRIPT_PATH` pointing at a scratch copy, never the original. It refuses to write:
