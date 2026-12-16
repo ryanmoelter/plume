@@ -1,0 +1,80 @@
+import Foundation
+
+/// What a web tab's address field and its links mean, kept apart from WebKit
+/// so it can be tested without a web view.
+nonisolated enum WebAddress {
+    /// Schemes a web tab loads itself. Anything else a page navigates to
+    /// (`mailto:`, an app's own scheme) goes to the system.
+    static let inTabSchemes: Set<String> = ["http", "https", "about", "blob", "data"]
+
+    /// The URL typed text names, or nil when it names none. A bare host
+    /// (`claude.ai`, `localhost:8080/x`) gets `https://`, except `localhost`
+    /// and IP addresses, which get `http://`.
+    static func url(fromTyped text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return nil }
+        if let scheme = scheme(of: trimmed) {
+            guard scheme == "http" || scheme == "https", let url = URL(string: trimmed), url.host() != nil else { return nil }
+            return url
+        }
+        let host = trimmed.prefix { $0 != "/" && $0 != ":" && $0 != "?" && $0 != "#" }
+        guard host.contains(".") || host == "localhost" else { return nil }
+        let isLocal = host == "localhost" || host.allSatisfy { $0.isNumber || $0 == "." }
+        guard let url = URL(string: (isLocal ? "http://" : "https://") + trimmed), url.host() != nil else { return nil }
+        return url
+    }
+
+    /// A scheme only when the text spells one out with `://`, or is a
+    /// `mailto:`-style URL with no host; `localhost:8080` has none.
+    private static func scheme(of text: String) -> String? {
+        guard let colon = text.firstIndex(of: ":") else { return nil }
+        let candidate = text[..<colon]
+        guard let first = candidate.first, first.isLetter,
+              candidate.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == "." })
+        else { return nil }
+        let rest = text[text.index(after: colon)...]
+        if rest.hasPrefix("//") { return candidate.lowercased() }
+        return rest.first?.isNumber == true ? nil : candidate.lowercased()
+    }
+
+    /// What the address field shows for a page.
+    static func displayString(for url: URL?) -> String {
+        guard let url, url.absoluteString != "about:blank" else { return "" }
+        return url.absoluteString
+    }
+
+    /// Whether two URLs show the same page: the same artifact, however its
+    /// URL is spelled, or else the same URL.
+    static func showsSamePage(_ lhs: URL, _ rhs: URL) -> Bool {
+        if case .artifact(let left) = ReferenceTarget.classify(lhs, base: nil),
+           case .artifact(let right) = ReferenceTarget.classify(rhs, base: nil) {
+            return left == right
+        }
+        return lhs.absoluteString == rhs.absoluteString
+    }
+
+    static func isArtifact(_ url: URL) -> Bool {
+        if case .artifact = ReferenceTarget.classify(url, base: nil) { return true }
+        return false
+    }
+}
+
+/// Where a clicked claude.ai artifact link opens. Persisted by raw value.
+nonisolated enum ArtifactLinkOpening: String, CaseIterable, Identifiable, Sendable {
+    case besideChat
+    case browser
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .besideChat: "Beside the chat"
+        case .browser: "In your browser"
+        }
+    }
+
+    /// Holding ⌘ picks the other destination.
+    static func opensInWebTab(_ url: URL, setting: ArtifactLinkOpening, commandHeld: Bool) -> Bool {
+        WebAddress.isArtifact(url) && (setting == .besideChat) != commandHeld
+    }
+}

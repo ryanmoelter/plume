@@ -299,6 +299,26 @@ enum AccessibilityID {
     /// A review queue tab's content; `value` counts the rows per group.
     static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"
+
+    // MARK: Web tab
+
+    static let newWebTabMenuItem = "new-web-tab-menu-item"
+    static let newWebTabCommand = "new-web-tab-command"
+    static let webBackButton = "web-back-button"
+    static let webForwardButton = "web-forward-button"
+    /// `value` is `reload`, or `stop` while the page loads.
+    static let webReloadButton = "web-reload-button"
+    /// `value` is the page's URL; `setValue` types an address and navigates.
+    static let webAddressField = "web-address-field"
+    static let webOpenInBrowserButton = "web-open-in-browser-button"
+    /// `value` is the load progress, 0–1, while the page loads.
+    static let webProgress = "web-progress"
+    /// The page itself; `value` is its URL.
+    static let webView = "web-view"
+    static let webLoadError = "web-load-error"
+    static let webTryAgainButton = "web-try-again-button"
+    static let webShowHereButton = "web-show-here-button"
+    static let artifactLinkOpeningPicker = "artifact-link-opening-picker"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"
     static let vmSurface = "vm-surface"

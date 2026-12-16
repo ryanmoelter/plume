@@ -199,6 +199,10 @@ struct PlumeCommands: Commands {
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
                 .disabled(task?.addTab == nil)
 
+            Button("New Web Tab") { task?.addTab?(.web) }
+                .plumeID(AccessibilityID.newWebTabCommand)
+                .disabled(task?.addTab == nil)
+
             Divider()
 
             Button("Open…") { task?.openMarkdownFile?() }
