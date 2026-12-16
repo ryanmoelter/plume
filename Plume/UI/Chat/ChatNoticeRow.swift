@@ -70,7 +70,7 @@ struct ChatNoticeRow: View, ThemedView {
         switch notice.kind {
         case .error: colors.danger
         case .warning: colors.warning
-        case .info, .compaction: nil
+        case .info, .compaction, .moved: nil
         }
     }
 
@@ -94,6 +94,7 @@ struct ChatNoticeRow: View, ThemedView {
         case .warning: "exclamationmark.circle"
         case .info: "info.circle"
         case .compaction: "arrow.down.right.and.arrow.up.left"
+        case .moved: "folder"
         }
     }
 }

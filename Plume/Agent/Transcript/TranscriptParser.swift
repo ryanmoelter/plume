@@ -171,6 +171,15 @@ nonisolated enum TranscriptParser {
         private var lastSlashCommand: String?
         private var handbackID: String?
 
+        // Where the session is, as far as moves go: the first `cwd`, then
+        // wherever each move went. Not every row's `cwd`, which follows a
+        // shell `cd` that a later `relocated` repeat would then read as a move.
+        private var movedDirectory: String?
+        // Worktree calls still waiting on their result. A `relocated` row
+        // written meanwhile is theirs, and the call draws the move itself.
+        private var pendingWorktreeTools: [String: DirectoryMove.WorktreeTool] = [:]
+        private var relocationCount = 0
+
         init(includeSidechain: Bool = false) {
             self.includeSidechain = includeSidechain
         }
@@ -223,6 +232,7 @@ nonisolated enum TranscriptParser {
             if entry.isPrompt {
                 transcript.lastStopReason = nil
                 handbackID = nil
+                pendingWorktreeTools = [:]
             }
             // Only the turn's latest tool call counts: an agent can keep working
             // after handing back, and a rejected hand-back delivered nothing.
@@ -241,9 +251,17 @@ nonisolated enum TranscriptParser {
             if let effort = entry.effort { transcript.effort = effort }
             if let gitBranch = entry.gitBranch { transcript.gitBranch = gitBranch }
             if let cwd = entry.cwd { transcript.cwd = cwd }
+            if movedDirectory == nil, entry.type != "relocated", let cwd = entry.cwd?.trimmedNonEmpty {
+                movedDirectory = cwd
+            }
             if let sessionID = entry.sessionId { transcript.sessionID = sessionID }
             if let planFilePath = entry.attachment?.planFilePath { transcript.planFilePath = planFilePath }
             if let permissionMode = entry.permissionMode { transcript.permissionMode = permissionMode }
+
+            if entry.type == "relocated" {
+                applyRelocation(entry)
+                return
+            }
 
             if let notice = ChatNotice.decoding(entry) {
                 appendNotice(notice, id: entry.uuid, timestamp: entry.timestamp)
@@ -329,6 +347,9 @@ nonisolated enum TranscriptParser {
                         )
                         pendingAssistantBlocks.append(.toolCall(call))
                         pendingToolCalls[id] = .pendingAssistant(blockIndex: pendingAssistantBlocks.count - 1)
+                        if let tool = DirectoryMove.WorktreeTool(name: name, input: input) {
+                            pendingWorktreeTools[id] = tool
+                        }
                     case .image(let image):
                         pendingAssistantBlocks.append(.image(image))
                     case .toolResult, .toolReference, .ignored:
@@ -371,12 +392,17 @@ nonisolated enum TranscriptParser {
                 }
 
                 for result in results {
+                    let directoryMove = pendingWorktreeTools.removeValue(forKey: result.toolUseId).flatMap { tool in
+                        result.isError ? nil : DirectoryMove(tool, result: entry.toolUseResult)
+                    }
+                    if let directoryMove { movedDirectory = directoryMove.path }
                     applyResult(
                         toolUseId: result.toolUseId,
                         content: result.content,
                         images: result.images,
                         isError: result.isError,
-                        workflowLaunch: entry.toolUseResult?.workflowLaunch
+                        workflowLaunch: entry.toolUseResult?.workflowLaunch,
+                        directoryMove: directoryMove
                     )
                 }
 
@@ -508,7 +534,8 @@ nonisolated enum TranscriptParser {
             content: String?,
             images: [ChatImage],
             isError: Bool,
-            workflowLaunch: WorkflowLaunch?
+            workflowLaunch: WorkflowLaunch?,
+            directoryMove: DirectoryMove?
         ) {
             guard let location = pendingToolCalls.removeValue(forKey: toolUseId) else { return }
             switch location {
@@ -520,6 +547,7 @@ nonisolated enum TranscriptParser {
                 call.resultImages = images
                 call.didFail = isError
                 if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
+                call.directoryMove = directoryMove
                 pendingAssistantBlocks[blockIndex] = .toolCall(call)
             case .flushedMessage(let messageIndex, let blockIndex):
                 guard transcript.messages.indices.contains(messageIndex),
@@ -530,8 +558,27 @@ nonisolated enum TranscriptParser {
                 call.resultImages = images
                 call.didFail = isError
                 if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
+                call.directoryMove = directoryMove
                 transcript.messages[messageIndex].blocks[blockIndex] = .toolCall(call)
             }
+        }
+
+        /// A `/cd` leaves only `relocated` rows, repeated on later turns with
+        /// the same path, and a worktree call writes them too. Only one that
+        /// names a folder the session isn't already in, outside a worktree
+        /// call, is a move of its own. The row has no uuid, so its notice
+        /// takes an id from its place among relocations, which a re-parse
+        /// reproduces.
+        private mutating func applyRelocation(_ entry: TranscriptEntry) {
+            guard let cwd = entry.relocatedCwd?.trimmedNonEmpty else { return }
+            relocationCount += 1
+            defer { movedDirectory = cwd }
+            guard pendingWorktreeTools.isEmpty, cwd != movedDirectory else { return }
+            appendNotice(
+                DirectoryMove(path: cwd).notice,
+                id: "relocated/\(relocationCount)",
+                timestamp: entry.timestamp
+            )
         }
 
         private mutating func appendNotice(_ notice: ChatNotice, id: String?, timestamp: Date?) {

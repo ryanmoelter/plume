@@ -14,6 +14,8 @@ nonisolated struct ChatNotice: Equatable {
         case info
         /// History was compacted away at this point.
         case compaction
+        /// The session moved to another folder (`DirectoryMove`).
+        case moved
     }
 
     let kind: Kind
