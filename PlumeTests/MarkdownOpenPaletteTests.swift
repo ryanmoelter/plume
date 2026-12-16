@@ -80,6 +80,10 @@ struct MarkdownOpenPaletteTests {
         #expect(MarkdownOpenSearch.highlightedOffsets(in: "Showcase.md", for: "shcs") == [0, 1, 4, 6])
         #expect(MarkdownOpenSearch.highlightedOffsets(in: "notes.md", for: "docs/no") == [0, 1])
         #expect(MarkdownOpenSearch.highlightedOffsets(in: "notes.md", for: "xyz").isEmpty)
+        #expect(MarkdownOpenSearch.highlightedOffsets(in: "release-notes.md", for: "rlnot") == [0, 2, 8, 9, 10])
+        #expect(MarkdownOpenSearch.highlightedOffsets(in: "onboarding.md", for: "on") == [0, 1])
+        #expect(MarkdownOpenSearch.highlightedOffsets(in: "architecture.md", for: "docs").isEmpty)
+        #expect(MarkdownOpenSearch.highlightedOffsets(in: "release-notes.md", for: "on").isEmpty)
     }
 
     @Test func anEmptyQueryListsTheMostRecentlyModifiedFirst() throws {

@@ -466,16 +466,12 @@ private struct MarkdownOpenRowView: View {
     }
 
     private func highlightedName(_ name: String) -> AttributedString {
-        var text = AttributedString(name)
         let offsets = Set(MarkdownOpenSearch.highlightedOffsets(in: name, for: query))
-        guard !offsets.isEmpty else { return text }
-        var index = text.startIndex
-        var offset = 0
-        while index < text.endIndex {
-            let next = text.characters.index(after: index)
-            if offsets.contains(offset) { text[index..<next].inlinePresentationIntent = .stronglyEmphasized }
-            index = next
-            offset += 1
+        var text = AttributedString()
+        for (offset, character) in name.enumerated() {
+            var piece = AttributedString(String(character))
+            if offsets.contains(offset) { piece.inlinePresentationIntent = .stronglyEmphasized }
+            text.append(piece)
         }
         return text
     }
