@@ -35,7 +35,6 @@ final class AppSettings {
         static let animateChatMotion = "animateRowHeight"
         static let animateCharacterReveal = "animateCharacterReveal"
         static let collapsesFinishedTurns = "collapsesFinishedTurns"
-        static let chatFindHighlightRaw = "chatFindHighlightRaw"
         /// Written alongside `accentTintRaw` for older builds, which read only
         /// this key. It wins over `accentTintRaw` unless it still holds
         /// `extendedAccentSentinel`, since an older build may have changed it.
@@ -206,25 +205,17 @@ final class AppSettings {
             : defaults.bool(forKey: Key.collapsesFinishedTurns)
         let storedTint = defaults.string(forKey: Key.accentTintRaw).map(Self.accentTint(rawValue:))
         let storedSlot = defaults.object(forKey: Key.accentPaletteSlot) as? Int
-        let accentTint: SidebarTint?
         if let storedTint, storedTint?.isExtended == true, storedSlot == Self.extendedAccentSentinel {
-            accentTint = storedTint
+            self.accentTint = storedTint
         } else if let storedSlot {
-            accentTint = Self.accentPaletteSlotRange.contains(storedSlot) ? .palette(slot: storedSlot) : nil
+            self.accentTint = Self.accentPaletteSlotRange.contains(storedSlot) ? .palette(slot: storedSlot) : nil
         } else if let storedTint {
-            accentTint = storedTint
+            self.accentTint = storedTint
         } else {
             let initial = initialAccentPaletteSlot()
-            accentTint = initial.map { .palette(slot: $0) }
+            self.accentTint = initial.map { .palette(slot: $0) }
             defaults.set(initial ?? Self.systemAccentSentinel, forKey: Key.accentPaletteSlot)
         }
-        self.accentTint = accentTint
-        let storedFindHighlight = defaults.string(forKey: Key.chatFindHighlightRaw)
-        let findHighlight = ChatFindHighlightColor(storedRawValue: storedFindHighlight, accent: accentTint)
-        if let storedFindHighlight, storedFindHighlight != findHighlight.rawValue {
-            defaults.set(findHighlight.rawValue, forKey: Key.chatFindHighlightRaw)
-        }
-        self.chatFindHighlight = findHighlight
         Self.migrateToExtendedPalette(defaults)
         self.usesExtendedPalette = defaults.object(forKey: Key.usesExtendedPalette) as? Bool ?? true
 
@@ -632,12 +623,6 @@ final class AppSettings {
     var collapsesFinishedTurns: Bool {
         didSet {
             defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
-        }
-    }
-
-    var chatFindHighlight: ChatFindHighlightColor {
-        didSet {
-            defaults.set(chatFindHighlight.rawValue, forKey: Key.chatFindHighlightRaw)
         }
     }
 
@@ -1260,58 +1245,6 @@ enum LinearStateColorStrategy: String, CaseIterable {
         switch self {
         case .themePalette: "Map to theme palette"
         case .ensureContrast: "Ensure contrast"
-        }
-    }
-}
-
-/// What find in the chat marks its matches with.
-enum ChatFindHighlightColor: Hashable {
-    /// The theme's hue nearest Lum's regular lemon.
-    case automatic
-    /// One of the theme's hues, in its regular variant.
-    case hue(PaletteHue)
-
-    static let automaticRawValue = "automatic"
-
-    init?(rawValue: String) {
-        if rawValue == Self.automaticRawValue {
-            self = .automatic
-            return
-        }
-        let parts = rawValue.split(separator: ":", omittingEmptySubsequences: false)
-        guard parts.count == 2 else { return nil }
-        let hue: PaletteHue? = switch parts[0] {
-        case "slot": Int(parts[1]).map { .slot($0) }
-        case "extended": ExtendedHue(rawValue: String(parts[1])).map { .extended($0) }
-        default: nil
-        }
-        guard let hue, PaletteHue.wheel.contains(hue) else { return nil }
-        self = .hue(hue)
-    }
-
-    /// Reads a stored value, including the `yellow` and `accent` choices that
-    /// preceded picking a hue. Anything unreadable is automatic.
-    init(storedRawValue: String?, accent: SidebarTint?) {
-        switch storedRawValue {
-        case "yellow": self = .automatic
-        case "accent": self = accent?.paletteHue.map { .hue($0) } ?? .automatic
-        case let raw?: self = Self(rawValue: raw) ?? .automatic
-        case nil: self = .automatic
-        }
-    }
-
-    var rawValue: String {
-        switch self {
-        case .automatic: Self.automaticRawValue
-        case .hue(.slot(let slot)): "slot:\(slot)"
-        case .hue(.extended(let hue)): "extended:\(hue.rawValue)"
-        }
-    }
-
-    func name(lum: Bool) -> String {
-        switch self {
-        case .automatic: "Automatic"
-        case .hue(let hue): SidebarTint.wheel(hue, bright: false).name(lum: lum)
         }
     }
 }

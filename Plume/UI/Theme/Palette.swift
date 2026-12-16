@@ -56,7 +56,6 @@ struct Palette {
     }
 
     var findHighlightRGB: HexRGB {
-        if case .hue(let hue) = findHighlightColor, let rgb = rgb(forHue: hue) { return rgb }
         if let cached = candidateCache.findAutomatic { return cached }
         let automatic = ChatFindHighlightStyle.automatic(
             among: ChatFindHighlightStyle.candidates(
@@ -67,17 +66,6 @@ struct Palette {
         candidateCache.findAutomatic = automatic
         return automatic
     }
-
-    /// A hue's regular variant. A slot the theme lacks takes its system
-    /// color, as color matching does.
-    func rgb(forHue hue: PaletteHue) -> HexRGB? {
-        switch hue {
-        case .slot(let slot): rgb(forSlot: slot) ?? LinearStateColor.fallbackSlots[slot]
-        case .extended(let hue): rgb(forExtended: hue, bright: false)
-        }
-    }
-
-    private let findHighlightColor: ChatFindHighlightColor
 
     private let colorScheme: ColorScheme
     private let definitions: GhosttyThemeResolver.ResolvedDefinitions?
@@ -158,8 +146,7 @@ struct Palette {
         extended: ExtendedPalette.Resolved? = nil,
         accent: SidebarTint? = nil,
         usesExtendedPalette: Bool = false,
-        isActive: Bool = true,
-        findHighlight: ChatFindHighlightColor = .automatic
+        isActive: Bool = true
     ) {
         background = ThemeChrome.background(for: colorScheme, in: definitions)
         foreground = ThemeChrome.foreground(for: colorScheme, in: definitions) ?? .primary
@@ -171,7 +158,6 @@ struct Palette {
         extendedColors = ThemeChrome.extendedColors(for: colorScheme, in: extended)
         let accentColor = ThemeChrome.accent(accent, for: colorScheme, in: definitions, extended: extended)
         selection = isActive ? accentColor : foreground
-        findHighlightColor = findHighlight
         self.usesExtendedPalette = usesExtendedPalette
         emphasis = EmphasisOpacities(colorScheme: colorScheme)
         self.colorScheme = colorScheme

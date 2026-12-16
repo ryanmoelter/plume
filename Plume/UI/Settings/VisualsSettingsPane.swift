@@ -119,8 +119,6 @@ struct VisualsSettingsPane: View {
                     setValue: { raw in TurnSummaryMode(rawValue: raw).map { settings.turnSummaryMode = $0 } }
                 )
                 .disabled(!settings.collapsesFinishedTurns)
-
-                ChatFindHighlightPicker()
             } header: {
                 Text("Chat")
             }

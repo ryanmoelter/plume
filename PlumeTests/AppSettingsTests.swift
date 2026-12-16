@@ -333,47 +333,6 @@ struct AppSettingsTests {
         #expect(AppSettings(defaults: defaults).accentTint == nil)
     }
 
-    @Test func findHighlightStartsAutomaticAndPersistsAHue() {
-        let defaults = makeDefaults()
-        let settings = AppSettings(defaults: defaults)
-        #expect(settings.chatFindHighlight == .automatic)
-
-        settings.chatFindHighlight = .hue(.extended(.amf))
-        #expect(AppSettings(defaults: defaults).chatFindHighlight == .hue(.extended(.amf)))
-        settings.chatFindHighlight = .hue(.slot(5))
-        #expect(AppSettings(defaults: defaults).chatFindHighlight == .hue(.slot(5)))
-    }
-
-    @Test func theOldYellowHighlightReadsAsAutomatic() {
-        let defaults = makeDefaults()
-        defaults.set("yellow", forKey: "chatFindHighlightRaw")
-        #expect(AppSettings(defaults: defaults).chatFindHighlight == .automatic)
-        #expect(defaults.string(forKey: "chatFindHighlightRaw") == "automatic")
-    }
-
-    @Test(arguments: [
-        (SidebarTint?.some(.palette(slot: 4)), ChatFindHighlightColor.hue(.slot(4))),
-        (.palette(slot: 12), .hue(.slot(4))),
-        (.extended(.blueberry, bright: true), .hue(.extended(.blueberry))),
-        (.palette(slot: 7), .automatic),
-        (nil, .automatic),
-    ])
-    func theOldAccentHighlightTakesTheAccentsHue(accent: SidebarTint?, expected: ChatFindHighlightColor) {
-        let defaults = makeDefaults()
-        AppSettings(defaults: defaults).accentTint = accent
-        defaults.set("accent", forKey: "chatFindHighlightRaw")
-        #expect(AppSettings(defaults: defaults).chatFindHighlight == expected)
-        #expect(defaults.string(forKey: "chatFindHighlightRaw") == expected.rawValue)
-    }
-
-    @Test func anUnreadableFindHighlightIsAutomatic() {
-        let defaults = makeDefaults()
-        for raw in ["slot:0", "slot:9", "extended:mango", "purple"] {
-            defaults.set(raw, forKey: "chatFindHighlightRaw")
-            #expect(AppSettings(defaults: defaults).chatFindHighlight == .automatic)
-        }
-    }
-
     @Test func extendedPaletteStartsOnAndPersists() {
         let defaults = makeDefaults()
         let settings = AppSettings(defaults: defaults)

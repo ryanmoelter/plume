@@ -4,8 +4,7 @@ import Testing
 @testable import Plume
 
 /// The automatic find highlight takes the theme's regular hue nearest Lum's
-/// regular lemon for the appearance, which on Lum is lemon itself; a chosen
-/// hue takes that hue's regular variant.
+/// regular lemon for the appearance, which on Lum is lemon itself.
 @MainActor
 struct ChatFindHighlightStyleTests {
     @Test(arguments: [ColorScheme.dark, .light])
@@ -48,22 +47,5 @@ struct ChatFindHighlightStyleTests {
 
     @Test func noThemeFallsBackToTheSystemYellow() {
         #expect(Palette(colorScheme: .dark, definitions: nil).findHighlightRGB == LinearStateColor.fallbackSlots[3])
-    }
-
-    @Test(arguments: [PaletteHue.slot(4), .extended(.blueberry)])
-    func aChosenHueTakesItsRegularVariant(hue: PaletteHue) throws {
-        let lum = try #require(GhosttyRuntime.bundledLumDefinitions)
-        let palette = Palette(colorScheme: .dark, definitions: lum, findHighlight: .hue(hue))
-        #expect(palette.findHighlightRGB == palette.color(forSlotOrExtended: hue))
-        #expect(palette.findHighlight.color == Color(try #require(palette.rgb(forHue: hue))))
-    }
-}
-
-private extension Palette {
-    func color(forSlotOrExtended hue: PaletteHue) -> HexRGB? {
-        switch hue {
-        case .slot(let slot): rgb(forSlot: slot)
-        case .extended(let hue): rgb(forExtended: hue, bright: false)
-        }
     }
 }

@@ -76,8 +76,7 @@ private struct ThemeModifier: ViewModifier {
                 extended: GhosttyRuntime.shared.extendedPalette,
                 accent: AppSettings.shared.accentTint,
                 usesExtendedPalette: AppSettings.shared.usesExtendedPalette,
-                isActive: appearsActive,
-                findHighlight: AppSettings.shared.chatFindHighlight
+                isActive: appearsActive
             ),
             dimensions: Dimensions(bodySize: bodySize),
             typography: typography

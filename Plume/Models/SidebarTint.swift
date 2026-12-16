@@ -57,20 +57,6 @@ nonisolated enum SidebarTint: Hashable {
         }
     }
 
-    /// The wheel hue this color is a variant of, nil for the text color and
-    /// the neutral slots.
-    var paletteHue: PaletteHue? {
-        switch self {
-        case .text:
-            return nil
-        case .palette(let slot):
-            let hue = PaletteHue.slot(slot > 8 ? slot - 8 : slot)
-            return PaletteHue.wheel.contains(hue) ? hue : nil
-        case .extended(let hue, _):
-            return .extended(hue)
-        }
-    }
-
     var isExtended: Bool {
         if case .extended = self { true } else { false }
     }
