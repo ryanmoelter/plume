@@ -55,6 +55,7 @@ struct ChatTabView: View, ThemedView {
     /// Held here so the composer can page the list above it.
     @State private var listCommands = ChatListCommands()
     @State private var sendNowRequested = false
+    @State private var surfaceStage = ChatSurfaceStage.rows
     /// The conversation's width and the collapsed side pane's size, which
     /// decide whether the pane pins beside the chat, how far the first
     /// message starts below it, and how much room the find bar leaves it.
@@ -98,6 +99,21 @@ struct ChatTabView: View, ThemedView {
             return stored
         case .codex: return CodexItemStore.shared.transcript(forTab: tab.id)
         }
+    }
+
+    /// What the chat's list is expected to show, once every stage of the
+    /// surface has mounted; nil before that.
+    private var readinessExpectation: ChatRowsExpectation? {
+        guard surfaceStage.isReadyToReveal else { return nil }
+        if !conversationMessages.isEmpty { return .showsRows }
+        let source = tab.provider == .codex ? tab.agentSessionID : tab.sessionJSONLPath
+        return transcript == nil && source?.isEmpty == false ? .waitingForTranscript : .noRows
+    }
+
+    private func advanceSurface(to stage: ChatSurfaceStage) {
+        guard stage.mountsMinimap else { return surfaceStage = stage }
+        // An opacity fade isn't motion, so it ignores animateChatMotion.
+        withAnimation(.easeIn(duration: 0.15)) { surfaceStage = stage }
     }
 
     private var transcriptMessages: [ChatMessage] {
@@ -574,6 +590,11 @@ struct ChatTabView: View, ThemedView {
         .chatLinkHandling(directory: gitDirectory.map { URL(fileURLWithPath: $0) })
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
         .onAppear { registerWatchIfNeeded() }
+        .onAppear { ChatSurfaceStage.mount(after: .rows, advanceSurface) }
+        .onChange(of: readinessExpectation, initial: true) { _, expectation in
+            if let expectation { ContentReadiness.shared.setChatSurface(expectation, tabID: tab.id) }
+        }
+        .onDisappear { ContentReadiness.shared.chatUnmounted(tabID: tab.id) }
         .task(id: folderRowsInput) {
             let input = folderRowsInput
             let rows = await Task.detached { input.rows() }.value
@@ -1300,6 +1321,7 @@ struct ChatTabView: View, ThemedView {
             trailingReserve: geometry.chatTrailingReserve,
             topTrailingReserve: geometry.isPinned ? 0 : collapsedInfoPaneSize.width + geometry.trailingInset,
             sidePane: sideInfoPane(geometry: geometry, linearLinks: linearLinks),
+            stage: surfaceStage,
             panelGlass: planGlass,
             commands: listCommands
         )
@@ -1314,9 +1336,11 @@ struct ChatTabView: View, ThemedView {
         .overlay(alignment: .bottom) {
             let reserve = geometry.chatTrailingReserve
             // Moves with the chat's own horizontal shift.
-            bottomChrome(transcript: transcript)
-                .padding(.trailing, reserve)
-                .animation(.easeOut(duration: 0.22), value: reserve)
+            if surfaceStage.mountsComposer {
+                bottomChrome(transcript: transcript)
+                    .padding(.trailing, reserve)
+                    .animation(.easeOut(duration: 0.22), value: reserve)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             let redraws = !sideInfoPaneGeometry(width: width)
@@ -1501,7 +1525,7 @@ struct ChatTabView: View, ThemedView {
         // padding makes the content taller than the viewport by the
         // composer's height, and the screen then scrolls with room to spare.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            emptyStateComposer(isComposerEnabled: isComposerEnabled)
+            if surfaceStage.mountsComposer { emptyStateComposer(isComposerEnabled: isComposerEnabled) }
         }
     }
 

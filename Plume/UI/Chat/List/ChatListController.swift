@@ -1222,6 +1222,7 @@ final class ChatListController: NSObject {
         #endif
         publishVisibleIDs(offset: offset)
         logPass(offset: offset, viewport: viewport)
+        if hasRealizedRows, let tabID = inputs.tabID { ContentReadiness.shared.noteRowsPlaced(tabID: tabID) }
         #if DEBUG
         if hasRealizedRows {
             SwitchLatencyProbe.noteRowsPlaced(tabID: inputs.tabID) { messageID in

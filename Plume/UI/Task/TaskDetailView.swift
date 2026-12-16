@@ -12,6 +12,11 @@ struct TaskDetailView: View {
     /// strips follow the drag along with the content.
     @State private var draggedFraction: Double?
     @State private var openingOwner = UUID()
+    /// The task whose tab content is mounted. A switch changes the strip
+    /// first, then unmounts the old content in the next turn and mounts the
+    /// new content in the one after, so no turn does two of the three.
+    @State private var contentTask: WorkTask?
+    @State private var contentRequest = ContentMountRequest()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -32,7 +37,14 @@ struct TaskDetailView: View {
             if old != task.id, MarkdownOpenPrompt.shared.request?.taskID == old { MarkdownOpenPrompt.shared.dismiss() }
         }
         .onAppear { registerPullRequestOpening() }
+        .onChange(of: task.id, initial: true) { old, new in
+            if old != new { ContentReadiness.shared.setTaskContentMounted(false, taskID: old) }
+            mountContent(of: task)
+        }
         .onDisappear {
+            ContentReadiness.shared.setTaskContentMounted(false, taskID: task.id)
+            contentRequest.taskID = nil
+            contentTask = nil
             PullRequestOpening.shared.unregister(owner: openingOwner)
             MarkdownTabOpening.shared.unregister(owner: openingOwner)
         }
@@ -96,21 +108,62 @@ struct TaskDetailView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 Divider()
-                TabContentView(
-                    task: task,
-                    panes: panes,
-                    shown: shown,
-                    layout: live,
-                    committedLayout: committed,
-                    draggedFraction: $draggedFraction
-                )
+                Group {
+                    if let contentTask, !contentTask.isDeleted {
+                        // One call for both tasks, so the outgoing content
+                        // keeps its identity through the strip's turn.
+                        let isOutgoing = contentTask !== task
+                        let outgoing = isOutgoing ? outgoingLayout(of: contentTask, width: proxy.size.width) : nil
+                        TabContentView(
+                            task: contentTask,
+                            panes: outgoing?.panes ?? panes,
+                            shown: outgoing?.shown ?? shown,
+                            layout: outgoing?.layout ?? live,
+                            committedLayout: outgoing?.layout ?? committed,
+                            draggedFraction: isOutgoing ? .constant(nil) : $draggedFraction
+                        )
+                    } else {
+                        Color.clear
+                    }
+                }
                 .background { TabSwitchTransitionAnchor(task: task, layout: live) }
                 .overlay { MarkdownOpenPaletteHost(task: task) }
             }
         }
     }
 
+    /// The task being left, as it was, for the turn that changes the strip.
+    private func outgoingLayout(of outgoing: WorkTask, width: CGFloat) -> (panes: [[TaskTab]], shown: [UUID], layout: SplitLayout) {
+        let panes = outgoing.panes
+        return (panes, outgoing.paneTabIDs(in: panes), layout(panes: panes.count, fraction: outgoing.splitFraction, width: width))
+    }
+
+    private func mountContent(of incoming: WorkTask) {
+        let taskID = incoming.id
+        guard contentRequest.taskID != taskID else { return }
+        contentRequest.taskID = taskID
+        let request = contentRequest
+        let mount: @MainActor () -> Void = {
+            guard request.taskID == taskID else { return }
+            contentTask = incoming
+            ContentReadiness.shared.setTaskContentMounted(true, taskID: taskID)
+        }
+        AfterCommit.perform {
+            guard request.taskID == taskID else { return }
+            guard contentTask != nil else { return mount() }
+            contentTask = nil
+            AfterCommit.perform(mount)
+        }
+    }
+
     private func layout(panes: Int, fraction: Double, width: CGFloat) -> SplitLayout {
         SplitLayout(paneCount: panes, fraction: fraction, width: width, minimumPaneWidth: WindowMetrics.paneMinimumWidth)
     }
+}
+
+/// The task the latest switch asked to mount, so a mount a newer switch
+/// overtook does nothing.
+@MainActor
+private final class ContentMountRequest {
+    var taskID: UUID?
 }
