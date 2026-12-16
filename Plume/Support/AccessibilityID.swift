@@ -441,6 +441,7 @@ enum AccessibilityID {
 
     static let chatStartFailureRetry = "chat-start-failure-retry"
     static let chatTrustOpenTerminal = "chat-trust-open-terminal"
+    static let chatTrustFolder = "chat-trust-folder"
 
     static let workspaceWorktreeMenu = "workspace-worktree-menu"
     static let workspaceSubfolderMenu = "workspace-subfolder-menu"
