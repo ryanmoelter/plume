@@ -12,6 +12,12 @@ struct SidebarSelectionFill: View {
 
     let isSelected: Bool
     var tint: Color?
+    /// Lines that take the wash in place of the whole row, as a selected
+    /// agent of a task row reports them. Empty washes the whole row.
+    var lines: [Anchor<CGRect>] = []
+
+    /// How far a partial wash reaches past its lines, above and below.
+    static let partialVerticalOutset: CGFloat = 3
 
     /// The selected wash, shared with the selected tab chip in `TabStripView`.
     /// The accent takes the slash-command list's highlight strength: a hue at
@@ -27,7 +33,41 @@ struct SidebarSelectionFill: View {
     }
 
     var body: some View {
+        if isSelected, !lines.isEmpty {
+            GeometryReader { proxy in
+                let bounds = lines.map { proxy[$0] }.reduce(CGRect.null) { $0.union($1) }
+                    .insetBy(dx: 0, dy: -Self.partialVerticalOutset)
+                fill
+                    .frame(width: proxy.size.width, height: bounds.height)
+                    .offset(y: bounds.minY)
+            }
+        } else {
+            fill
+        }
+    }
+
+    private var fill: some View {
         (isSelected ? Self.wash(for: colorScheme, isActive: appearsActive, tint: tint) : .clear)
             .clipShape(.rect(cornerRadius: SidebarMetrics.selectionCornerRadius))
+    }
+}
+
+/// The lines of a row that take its selection wash, in place of the whole row.
+struct SidebarSelectionWashLines: PreferenceKey {
+    static let defaultValue: [Anchor<CGRect>] = []
+
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
+        value += nextValue()
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func sidebarSelectionWashMember(_ isMember: Bool) -> some View {
+        if isMember {
+            anchorPreference(key: SidebarSelectionWashLines.self, value: .bounds) { [$0] }
+        } else {
+            self
+        }
     }
 }
