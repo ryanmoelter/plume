@@ -75,6 +75,10 @@ enum ChatTurnCollapse {
         /// it. Nil once it is over, or where that message has no time.
         var liveTurnStartedAt: Date? { newest.liveStartedAt }
 
+        /// When the newest turn ended, while only its subagents still work,
+        /// so the waiting indicator after it counts from there.
+        var subagentWaitStartedAt: Date? { newest.subagentWaitStartedAt }
+
         /// The live turn's collapsed row says what the turn is doing, so the
         /// list draws no working indicator of its own. Nor does a turn whose
         /// reply ended it, while the tab catches up: its row already reads
@@ -130,6 +134,7 @@ enum ChatTurnCollapse {
         var toggles: [String: Toggle] = [:]
         var finishedMessageIDs: Set<String> = []
         var liveStartedAt: Date?
+        var subagentWaitStartedAt: Date?
         /// The live turn's latest finished assistant message ended the turn,
         /// or it has none. Not `pauses`: a row ending in text can land just
         /// before the row with its call. See `Plan.anchorLiveClock`.
@@ -257,6 +262,7 @@ enum ChatTurnCollapse {
             let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
             turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
         }
+        if status == .waitingOnSubagents { turns.subagentWaitStartedAt = lastWrite(of: messages[opener...]) }
         guard opener + 1 < messages.count else { return turns }
         add(
             opener + 1..<messages.count, of: messages, isNewest: true,
@@ -496,10 +502,12 @@ enum ChatTurnCollapse {
     /// in it was written. Input that arrived mid-turn is not the agent
     /// working. Nil where either end has no time.
     static func duration(from start: Date?, through work: ArraySlice<ChatMessage>) -> TimeInterval? {
-        guard let start,
-              let end = work.lazy.filter({ $0.role != .user }).compactMap({ $0.lastWrittenAt ?? $0.timestamp }).max()
-        else { return nil }
+        guard let start, let end = lastWrite(of: work) else { return nil }
         return max(0, end.timeIntervalSince(start))
+    }
+
+    private static func lastWrite(of work: ArraySlice<ChatMessage>) -> Date? {
+        work.lazy.filter { $0.role != .user }.compactMap { $0.lastWrittenAt ?? $0.timestamp }.max()
     }
 
     /// Each run of messages between a message that opens a turn and the next.

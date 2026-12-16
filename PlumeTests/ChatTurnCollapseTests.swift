@@ -780,11 +780,13 @@ struct ChatTurnCollapseTests {
     @Test func aTurnClosesWhenItEndsWithSubagentsStillWorking() {
         let ended = Array(conversation.prefix(4))
         let plan = ChatTurnCollapse.plan(for: ended, status: .waitingOnSubagents, policy: .init())
-        #expect(plan == ChatTurnCollapse.plan(for: ended, status: .awaitingReply, policy: .init()))
+        #expect(plan.newest.toggles == ChatTurnCollapse.plan(for: ended, status: .awaitingReply, policy: .init()).newest.toggles)
         #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: false, duration: 94))
         #expect(plan.liveTurnStartedAt == nil)
         #expect(!plan.suppressesWorkingIndicator)
         #expect(plan.finishedMessageIDs == ["a1", "a2", "a3"])
+        #expect(plan.subagentWaitStartedAt == start.addingTimeInterval(94))
+        #expect(ChatTurnCollapse.plan(for: ended, status: .awaitingReply, policy: .init()).subagentWaitStartedAt == nil)
 
         let waiting = pieces(ended, status: .waitingOnSubagents)
         #expect(waiting.map(\.id) == pieces(ended).map(\.id) + [ChatPieceSplitter.workingID])

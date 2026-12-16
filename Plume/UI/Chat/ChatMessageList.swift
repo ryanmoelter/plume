@@ -455,7 +455,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         // Only now is `turns` the plan whose pieces the list draws.
         pacing?.commit()
         turnSummaries?.commit()
-        liveTurnStartedAt = turns.liveTurnStartedAt
+        liveTurnStartedAt = turns.liveTurnStartedAt ?? turns.subagentWaitStartedAt
         builtHiddenBlocks = turns.hiddenBlocks
         pieces = rebuilt
         showRevealedPieces()
