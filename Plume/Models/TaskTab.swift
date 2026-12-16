@@ -77,8 +77,9 @@ final class TaskTab {
     var isModelUserChosen: Bool = false
     /// Whether Remote Control should be on, so a resume turns it back on.
     /// Nil until the user turns it on or off, or the new-session setting
-    /// does. This is intent, not the bridge's live state: an exit leaves it
-    /// alone, a failed bridge records off, and Start Fresh clears it.
+    /// does. This is intent, not the bridge's live state: an exit or a
+    /// transient bridge failure leaves it alone, an unrecoverable failure
+    /// (`policy_disabled`, an error reply) records off, and Start Fresh clears it.
     var remoteControlIntentRaw: String? = nil
     var remoteControlName: String? = nil
 

@@ -63,6 +63,23 @@ struct StartFreshTests {
         #expect(tab.remoteControlName == nil)
     }
 
+    @Test func aReplacedSessionNoLongerWritesTheIntent() throws {
+        let context = try context()
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let tab = try #require(task.tabs.first)
+        defer { forgetSharedState(of: tab) }
+        let session = try #require(
+            AgentSessionManager.shared.session(for: tab.id, taskID: task.id) as? HeadlessSession
+        )
+        defer { AgentSessionManager.shared.closeSession(for: tab.id) }
+        session.onRemoteControlIntentChanged = { [weak tab] intent, _ in tab?.remoteControlIntent = intent }
+
+        TaskStore.startFresh(tab)
+        session.setRemoteControl(enabled: true)
+
+        #expect(tab.remoteControlIntent == nil)
+    }
+
     /// Without nilling `sessionJSONLPath`, a resume picker choosing the same
     /// session Start Fresh discarded would assign the identical path it
     /// already had, which SwiftUI's `.onChange` reads as no change at all —

@@ -100,9 +100,11 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
     @ObservationIgnored var onAdoptDirectories: (([String]) -> Void)?
-    /// Fires when Remote Control is asked for, turned off, fails, or recovers
-    /// from a failure, with the name it was last asked for under while on. A
-    /// process exit records nothing, so a resume reconnects.
+    /// Fires when the user turns Remote Control on or off, or it fails for good
+    /// (`policy_disabled`, or an error reply), with the name it was last asked
+    /// for under while on. A transient failure or a process exit records
+    /// nothing, so a resume reconnects. Cleared when the session retires, so a
+    /// late event never writes to the tab.
     @ObservationIgnored var onRemoteControlIntentChanged: ((RemoteControlIntent, String?) -> Void)?
     /// Handed the folders an accepted `addDirectories` suggestion granted.
     /// They join `launchAdditionalDirectories` too, so they take no restart.
@@ -531,6 +533,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         isClosed = true
         clearPendingRestart()
         mcpServer?.cancelAllCalls()
+        onRemoteControlIntentChanged = nil
         let closing = process
         process = nil
         processGeneration += 1
@@ -1249,7 +1252,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     /// The one way `remoteControl` moves, so every change raises its notice.
     ///
-    /// `chosen` is the user's own choice, recorded even when the state
+    /// `chosen` is the intent to record, recorded even when the state
     /// doesn't move. `notify` is false only when the process dies: the tab
     /// already reports that, and a toast saying Remote Control turned off
     /// would blame the wrong thing.
@@ -1258,7 +1261,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         chosen: RemoteControlIntent? = nil,
         notify: Bool = true
     ) {
-        if let intent = chosen ?? remoteControl.impliedIntent(movingTo: new) {
+        if let intent = chosen {
             onRemoteControlIntentChanged?(intent, intent == .on ? remoteControlName : nil)
         }
         guard new != remoteControl else { return }
@@ -1401,7 +1404,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             if !isWorking || heldResult != nil { beginUnpromptedTurn() }
 
         case .bridgeState(let bridge):
-            updateRemoteControl(remoteControl.applying(bridge))
+            let new = remoteControl.applying(bridge)
+            let recoverable = if case .failed = new { true } else { false }
+            updateRemoteControl(new, chosen: recoverable ? RemoteControlState.impliedIntent(for: bridge) : nil)
 
         case .controlRequestProgress(let requestID):
             updateSideQuestion(id: requestID) { $0.state = .running }
@@ -1600,7 +1605,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 response: response,
                 enabled: enabled,
                 current: remoteControl
-            ))
+            ), chosen: response.isError ? .off : nil)
         case .generateSessionTitle:
             applyGeneratedTitle(in: response)
         case .setPermissionMode(let mode):

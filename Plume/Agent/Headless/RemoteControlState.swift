@@ -54,6 +54,8 @@ enum RemoteControlIntent: String {
 /// Purely in-memory. A bridge belongs to the running `claude` process, so a
 /// relaunch starts disconnected. Only the intent persists, as
 /// `TaskTab.remoteControlIntent`, and the launch turns the bridge back on from it.
+/// A failure never turns the intent off unless it is unrecoverable: a
+/// `policy_disabled` bridge or an error reply to `remote_control`.
 ///
 /// Transitions are pure functions so the wire vocabulary can be tested
 /// without a process. The vocabulary itself is undocumented and grows between
@@ -81,17 +83,12 @@ enum RemoteControlState: Equatable {
         }
     }
 
-    /// The intent a move to `new` implies on its own, apart from the user
-    /// turning Remote Control on or off. A failure records off, so the
-    /// new-session setting doesn't retry it, and a bridge that recovers from
-    /// one records on again. A disconnect records nothing, because a process
-    /// exit is one and a resume should reconnect.
-    func impliedIntent(movingTo new: RemoteControlState) -> RemoteControlIntent? {
-        switch (self, new) {
-        case (_, .failed): .off
-        case (.failed, .connected): .on
-        default: nil
-        }
+    /// The intent a `bridge_state` implies on its own, apart from the user
+    /// turning Remote Control on or off. Only `policy_disabled` records off,
+    /// since nothing recovers from it. A `failed` bridge may recover, and if
+    /// its process exits the resume retries, so it records nothing.
+    static func impliedIntent(for bridge: BridgeState) -> RemoteControlIntent? {
+        bridge.state == "policy_disabled" ? .off : nil
     }
 
     /// Whether a notice about this state should time out. A failure should

@@ -732,6 +732,8 @@ enum TaskStore {
         PendingFirstMessageStore.shared.forget(tabID: tab.id)
         tab.remoteControlIntent = nil
         tab.remoteControlName = nil
+        (AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession)?
+            .onRemoteControlIntentChanged = nil
         guard AgentSessionManager.shared.existingSession(for: tab.id) == nil else {
             tab.agentSessionID = nil
             return

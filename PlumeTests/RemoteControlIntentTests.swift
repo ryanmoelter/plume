@@ -4,8 +4,9 @@ import Testing
 @testable import Plume
 
 /// A tab's Remote Control intent is on, off, or never chosen. The user's
-/// choice and a failed bridge set it, a recovered bridge sets it back on, and
-/// a process exit leaves it alone. The new-session setting decides only for
+/// choice and an unrecoverable failure (`policy_disabled`, an error reply) set
+/// it. A transient `failed` bridge and a process exit leave it alone, and a
+/// retired session never writes it. The new-session setting decides only for
 /// a tab with no intent, and never for a resume or a child.
 @MainActor
 struct RemoteControlIntentTests {
@@ -48,28 +49,48 @@ struct RemoteControlIntentTests {
         #expect(intents.isEmpty)
     }
 
-    @Test func aFailedBridgeRecordsOff() throws {
+    @Test func aFailedBridgeThenAnExitRecordsNothing() throws {
         let (session, _) = makeSession()
         session.setRemoteControl(enabled: true, name: "laptop")
         var intents: [Intent] = []
         session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
 
         session.handle(try bridgeState("failed"))
+        session.debugExit(status: 1, errorLine: nil)
+
+        #expect(intents.isEmpty)
+    }
+
+    @Test func aPolicyDisabledBridgeRecordsOff() throws {
+        let (session, _) = makeSession()
+        session.setRemoteControl(enabled: true, name: "laptop")
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        session.handle(try bridgeState("policy_disabled"))
 
         #expect(intents == [Intent(intent: .off, name: nil)])
     }
 
-    @Test func aBridgeRecoveringFromAFailureRecordsOnWithItsName() throws {
+    @Test func onlyPolicyDisabledImpliesAnIntent() throws {
+        for state in ["failed", "connected", "ready", "reconnected", "attach", "other"] {
+            let bridge = try #require(bridge(state))
+            #expect(RemoteControlState.impliedIntent(for: bridge) == nil)
+        }
+        #expect(RemoteControlState.impliedIntent(for: try #require(bridge("policy_disabled"))) == .off)
+    }
+
+    @Test func aRetiredSessionNoLongerRecordsIntent() throws {
         let (session, _) = makeSession()
-        session.setRemoteControl(enabled: true, name: "laptop")
+        session.setRemoteControl(enabled: true)
         var intents: [Intent] = []
         session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
 
-        session.handle(try bridgeState("failed"))
-        session.handle(try bridgeState("reconnected"))
+        session.stop()
+        session.handle(try bridgeState("policy_disabled"))
+        session.setRemoteControl(enabled: false)
 
-        #expect(session.remoteControl.isConnected)
-        #expect(intents == [Intent(intent: .off, name: nil), Intent(intent: .on, name: "laptop")])
+        #expect(intents.isEmpty)
     }
 
     @Test func anErrorReplyRecordsOff() throws {
@@ -140,6 +161,11 @@ struct RemoteControlIntentTests {
     private func bridgeState(_ state: String) throws -> StreamJSONMessage {
         let line = #"{"type":"system","subtype":"bridge_state","state":""# + state + #"","uuid":"u"}"#
         return try #require(StreamJSONDecoder.decode(line: line))
+    }
+
+    private func bridge(_ state: String) -> BridgeState? {
+        guard case .bridgeState(let bridge) = try? bridgeState(state) else { return nil }
+        return bridge
     }
 
     private struct Intent: Equatable {
