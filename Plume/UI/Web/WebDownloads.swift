@@ -15,8 +15,11 @@ nonisolated enum WebDownloads {
 
     /// Where a download named `suggested` goes in `folder`: the name a page
     /// suggested, reduced to one visible file name, numbered `name 2.ext`
-    /// when a file already has it.
-    static func destination(suggested: String, in folder: URL, exists: (URL) -> Bool) -> URL {
+    /// when a file already has it or a download still running is writing to
+    /// it (`reserved`).
+    static func destination(
+        suggested: String, in folder: URL, reserved: Set<URL> = [], exists: (URL) -> Bool
+    ) -> URL {
         var name = suggested
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
@@ -27,7 +30,7 @@ nonisolated enum WebDownloads {
         let pathExtension = (name as NSString).pathExtension
         var candidate = folder.appending(path: name)
         var number = 2
-        while exists(candidate) {
+        while reserved.contains(candidate.standardizedFileURL) || exists(candidate) {
             let numbered = "\(base) \(number)"
             candidate = folder.appending(path: pathExtension.isEmpty ? numbered : "\(numbered).\(pathExtension)")
             number += 1

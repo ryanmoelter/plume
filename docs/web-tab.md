@@ -40,7 +40,7 @@ Every web tab shares one persistent `WKWebsiteDataStore(forIdentifier:)` with a 
 ## Downloads
 
 - A main-frame response the tab can't show, or one served with `Content-Disposition: attachment`, downloads (`WebAddress.responsePolicy`), and so does a link with a `download` attribute, including an artifact's `blob:` and `data:` downloads. Downloads run in the web view, so they carry its cookies. A frame of the page can't download an unshowable response, and it can start a `download` link only from a click.
-- A download goes to `~/Downloads` under the name the page suggests, numbered `name 2.ext` when that name is taken (`WebDownloads.destination`).
+- A download goes to `~/Downloads` under the name the page suggests, numbered `name 2.ext` when a file or another running download already has that name (`WebDownloads.destination`).
 - When it ends, the bar shows "Downloaded <name>" with Show in Finder, or "Download failed", for 5 seconds. There is no alert.
 
 ## Driving it from an agent

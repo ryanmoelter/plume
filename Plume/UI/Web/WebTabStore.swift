@@ -366,7 +366,8 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         suggestedFilename: String,
         completionHandler: @escaping @MainActor @Sendable (URL?) -> Void
     ) {
-        let file = WebDownloads.destination(suggested: suggestedFilename, in: WebDownloads.folder) {
+        let running = Set(downloads.values.map(\.standardizedFileURL))
+        let file = WebDownloads.destination(suggested: suggestedFilename, in: WebDownloads.folder, reserved: running) {
             FileManager.default.fileExists(atPath: $0.path)
         }
         downloads[ObjectIdentifier(download)] = file

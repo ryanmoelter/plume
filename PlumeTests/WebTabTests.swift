@@ -243,6 +243,12 @@ struct WebDownloadDestinationTests {
         #expect(destination("README", existing: ["README"]) == "README 2")
     }
 
+    @Test func aNameARunningDownloadHoldsIsNumbered() {
+        let running: Set<URL> = [folder.appending(path: "report.pdf"), folder.appending(path: "report 2.pdf")]
+        let file = WebDownloads.destination(suggested: "report.pdf", in: folder, reserved: running) { _ in false }
+        #expect(file.lastPathComponent == "report 3.pdf")
+    }
+
     @Test func aNameCantLeaveTheFolderOrHide() {
         let file = WebDownloads.destination(suggested: "../../etc/passwd", in: folder) { _ in false }
         #expect(file.deletingLastPathComponent().path == folder.path)
