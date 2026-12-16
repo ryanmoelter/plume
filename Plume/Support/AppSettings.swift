@@ -50,6 +50,7 @@ final class AppSettings {
         static let sidebarBoldTaskNames = "sidebarBoldTaskNames"
         static let sidebarBoldsAgentsNeedingAttention = "sidebarBoldsAgentsNeedingAttention"
         static let alwaysShowsCreditAndFableQuota = "alwaysShowsCreditAndFableQuota"
+        static let newSessionRemoteControlRaw = "newSessionRemoteControlRaw"
         static let readsClaudeUsage = "checksClaudeUsage"
         /// Earlier builds of the usage reader wrote these; nothing reads them.
         static let retiredClaudeUsageKeys = ["readsClaudeUsage", "claudeUsageKeychainCancels", "dismissedClaudeUsageOffer"]
@@ -238,6 +239,8 @@ final class AppSettings {
         self.sidebarBoldTaskNames = defaults.bool(forKey: Key.sidebarBoldTaskNames)
         self.sidebarBoldsAgentsNeedingAttention = defaults.bool(forKey: Key.sidebarBoldsAgentsNeedingAttention)
         self.alwaysShowsCreditAndFableQuota = defaults.bool(forKey: Key.alwaysShowsCreditAndFableQuota)
+        self.newSessionRemoteControl = defaults.string(forKey: Key.newSessionRemoteControlRaw)
+            .flatMap(NewSessionRemoteControl.init(rawValue:)) ?? .followClaudeCode
         for key in Key.retiredClaudeUsageKeys { defaults.removeObject(forKey: key) }
         self.readsClaudeUsage = defaults.object(forKey: Key.readsClaudeUsage) == nil
             ? true
@@ -747,6 +750,15 @@ final class AppSettings {
         }
     }
 
+    /// Whether a Claude Code chat tab whose user never turned Remote Control
+    /// on or off turns it on when it starts a new conversation, a fork or a
+    /// child session included. A resume never takes it.
+    var newSessionRemoteControl: NewSessionRemoteControl {
+        didSet {
+            defaults.set(newSessionRemoteControl.rawValue, forKey: Key.newSessionRemoteControlRaw)
+        }
+    }
+
     /// Whether `ClaudeUsagePoller` asks Claude Code for the credit spend and
     /// the Fable window.
     var readsClaudeUsage: Bool {
@@ -1247,6 +1259,14 @@ enum LinearStateColorStrategy: String, CaseIterable {
         case .ensureContrast: "Ensure contrast"
         }
     }
+}
+
+enum NewSessionRemoteControl: String, CaseIterable {
+    /// Follows Claude Code's `remoteControlAtStartup`, which `claude -p`
+    /// reports but never acts on.
+    case followClaudeCode
+    case on
+    case off
 }
 
 enum QueuedMessageDelivery: String, CaseIterable {

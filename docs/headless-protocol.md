@@ -620,6 +620,7 @@ The reply carries the bridge:
 - **`session_url` is the link that works.** `connect_url` names an environment, which a session hosted on this Mac does not have — it arrives as a bare `https://claude.ai/code?environment=`. `bridge_session_id` is the same id as `session_url`'s with `cse_` in place of `session_`.
 - `work_secret` and `reattach_session_id` select the worker-credential path, where a host that already owns a cloud session attaches this process to it as a worker. Omitting them authenticates the bridge as the user's own account, which is what the TUI's `/rc` does. Sending a secret with nothing to reattach to is refused.
 - `bridge_epoch` increments per connect, so it tells a stale event from a live one.
+- Since 2.1.348 the reply also carries `keeps_session_on_exit`, observed `false`. Plume ignores it.
 
 Live state arrives on the **conversation** plane, not the control plane:
 
@@ -632,7 +633,21 @@ Order on connect is `ready` (**carrying no `bridge_epoch`**), then the control r
 
 **Disconnecting emits no `bridge_state` at all** — `{"subtype":"remote_control","enabled":false}` is answered with a bare success carrying no `response` object, so the request itself is the only record of what happened. Re-enabling while already connected is idempotent and returns the live bridge.
 
+**`claude -p` never starts a bridge on its own.** Claude Code has a user-scope setting, `remoteControlAtStartup`, set through `/config`; a repository's settings cannot turn it on. With it on, a stream-json process still waits for the host to send `remote_control`. Measured against 2.1.348.
+
+The `initialize` reply reports the setting, with four related fields. Measured against 2.1.348, with the setting on:
+
+```json
+"remote_control_available":true,"remote_control_auto_enable":true,
+"remote_control_auto_connect_default":false,"remote_control_auto_on_by_default":false,
+"ide_rc_auto_enable_gate":true
+```
+
+With the setting off, only `remote_control_auto_enable` changes, to `false`. Plume reads that one field (`ClaudeRemoteControlDefault`). The other four stayed the same across both runs, and Plume ignores them.
+
 `remote_control_work_secret` is a CLI-originated request for a fresher worker credential. It never fires when the host sends no `work_secret`; Plume answers it with a bare success regardless, since dropping a control request leaves the CLI waiting on its timeout.
+
+A bridge dies with its process, so Plume persists an intent instead: `TaskTab.remoteControlIntent` (`on`, `off`, or nil when nobody has chosen) and `remoteControlName`. Turning Remote Control on or off records the choice. Only an unrecoverable failure records `off`, so a resume doesn't retry it: a `bridge_state` of `policy_disabled`, or an error reply to the user's own `remote_control` request. An error reply records `off` only if it answers the latest `remote_control` request the session sent, so a late reply never overwrites a newer choice. An enable Plume sends on its own, at launch or to follow Claude Code, records nothing when sent. A success reply to it records `on`, if it answers the latest `remote_control` request, so a user's later choice wins. An error reply to it records nothing, because the failure may be transient: a tab with no intent stays without one, and a tab already `on` retries on the next resume. A `bridge_state` of `failed` records nothing, because the CLI may recover and a resume retries if the process exits. A process exit records nothing, and Start Fresh clears both. A closed session, or one replaced by Start Fresh, no longer writes the intent. A session stopped for a restart keeps writing it until the resumed session takes over, so a toggle in that gap is kept, but no reply from the stopping process counts as an answer to the latest request. Every headless launch sends `remote_control` right after `initialize` when the intent is `on`. When it is nil, Settings ▸ Agents ▸ "Remote Control for new sessions" decides for a new conversation, a fork and an agent-started child session included. "On" sends `remote_control` right after `initialize`. "Off" never does. "Follow Claude Code", the default, waits for the `initialize` reply and sends `remote_control` only if `remote_control_auto_enable` is `true`. If the user turns Remote Control on or off before that reply, the user's choice wins. A bulk toggle's off counts too: it reaches every live Claude Code session, even one that reads off. A reply that says `false`, or lacks the field, leaves the intent nil. The last value any reply reported, the usage poller's own `claude -p` included, is kept in user defaults so Settings can show it beside "Follow Claude Code". A resume never takes the setting, and an `off` intent always wins. A fork or child tab starts with no intent, so it takes the setting. While the process is exited, the info pane row and the task context menu show an `on` intent as on, and turning it off there writes `off` to the tab. The bulk toggles, for every agent in a task or for an agent and its children, count such a tab as on, and turning them off writes `off` to it too. `/rc` on such a tab writes `off` the same way. Only a headless tab counts; a terminal tab's TUI owns its own Remote Control. A restart or relaunch of a session whose bridge is on, on a tab with no intent (after Start Fresh, say), writes `on` to the tab first, so the resume reconnects.
 
 ## Additional directories — `--add-dir`
 

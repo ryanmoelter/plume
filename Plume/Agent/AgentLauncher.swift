@@ -105,8 +105,8 @@ enum AgentLauncher {
     }
 
     /// Replaces the tab's headless session with a new process resuming the
-    /// same conversation. Unsent messages, side chats, the title policy and
-    /// Remote Control live only in the old session, so they move across.
+    /// same conversation. Unsent messages, side chats and the title policy
+    /// live only in the old session, so they move across.
     ///
     /// For a session that has exited, or none at all. A running one goes
     /// through `restartHeadless`, which waits for its process to exit.
@@ -184,6 +184,7 @@ enum AgentLauncher {
                   AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession === previous
             else { return }
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
+            previous.onRemoteControlIntentChanged = nil
             resume(task: tab.task ?? task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
@@ -242,7 +243,7 @@ enum AgentLauncher {
     ///
     /// A mode or model the tab only inherited stays unset, so the tab keeps
     /// following the default rather than pinning today's value.
-    private static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
+    static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
         if let sessionID = session.sessionID, !sessionID.isEmpty, tab.agentSessionID == nil {
             recordSessionID(sessionID, on: tab)
         }
@@ -256,6 +257,12 @@ enum AgentLauncher {
         }
         if tab.isModelUserChosen { persistChosenModel(of: session, to: tab) }
         if let effort = session.effort, tab.effort != effort { tab.effort = effort }
+        // Start Fresh clears the intent and stops the live session recording
+        // one, so a bridge turned on since would otherwise not survive this.
+        if tab.remoteControlIntent == nil, session.remoteControl.isOnOrConnecting {
+            tab.remoteControlIntent = .on
+            tab.remoteControlName = session.remoteControlName
+        }
     }
 
     /// Saves what the user asked for, not what it resolved to, so an alias such
@@ -351,7 +358,7 @@ enum AgentLauncher {
             return
         }
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
-        session.start(
+        let started = session.start(
             workingDirectory: workingDirectory,
             permissionMode: resolvedPermissionMode(
                 tab: tab.permissionMode,
@@ -381,8 +388,54 @@ enum AgentLauncher {
             AdditionalDirectoryStore.grant(paths, to: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
+        session.onRemoteControlIntentChanged = { [weak tab] intent, name in
+            tab?.recordRemoteControlIntent(intent, name: name)
+        }
+        if started {
+            switch remoteControlAtLaunch(
+                intent: tab.remoteControlIntent,
+                isNewSession: resumeSessionID == nil || fork != nil,
+                setting: AppSettings.shared.newSessionRemoteControl
+            ) {
+            case .enableNow:
+                // The CLI accepts this before it has answered `initialize`.
+                session.setRemoteControl(enabled: true, name: tab.remoteControlName, userChosen: false)
+            case .enableIfClaudeDefaultsOn:
+                session.enableRemoteControlIfClaudeDefaultsOn()
+            case .leaveOff:
+                break
+            }
+        }
         if blocks.hasContent {
             session.submit(blocks: blocks)
+        }
+    }
+
+    enum RemoteControlAtLaunch: Equatable {
+        case enableNow
+        /// Only Claude Code's `initialize` reply says what its own setting is.
+        case enableIfClaudeDefaultsOn
+        case leaveOff
+    }
+
+    /// A tab's own intent always wins. The setting decides only for a tab
+    /// with none, and only for a new conversation, a fork or a child session
+    /// included, so it never republishes a resumed one.
+    static func remoteControlAtLaunch(
+        intent: RemoteControlIntent?,
+        isNewSession: Bool,
+        setting: NewSessionRemoteControl
+    ) -> RemoteControlAtLaunch {
+        switch intent {
+        case .on: return .enableNow
+        case .off: return .leaveOff
+        case nil: break
+        }
+        guard isNewSession else { return .leaveOff }
+        return switch setting {
+        case .on: .enableNow
+        case .off: .leaveOff
+        case .followClaudeCode: .enableIfClaudeDefaultsOn
         }
     }
 

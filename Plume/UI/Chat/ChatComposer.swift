@@ -778,9 +778,13 @@ struct ChatComposer: View, ThemedView {
             case .addDirectory(let path):
                 addDirectory(path, typed: text)
             case .remoteControl(let name):
+                if tab.reconnectsRemoteControlOnResume(session: headlessSession) {
+                    tab.cancelRemoteControlOnResume()
+                    return
+                }
                 guard let headlessSession = liveClaudeSession(for: command) else { return }
                 headlessSession.setRemoteControl(
-                    enabled: !headlessSession.remoteControl.isConnected,
+                    enabled: !headlessSession.remoteControl.isOnOrConnecting,
                     name: name
                 )
             case .sideQuestion(let question):
