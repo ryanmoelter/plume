@@ -100,8 +100,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
     @ObservationIgnored var onAdoptDirectories: (([String]) -> Void)?
-    /// Fires only when Remote Control is asked for or turned off. An exit or
-    /// a failed bridge leaves the user's intent alone, so a resume retries.
+    /// Fires when Remote Control is asked for, turned off, or fails. A process
+    /// exit leaves the user's intent alone, so a resume reconnects.
     @ObservationIgnored var onRemoteControlIntentChanged: ((Bool, String?) -> Void)?
     /// Handed the folders an accepted `addDirectories` suggestion granted.
     /// They join `launchAdditionalDirectories` too, so they take no restart.
@@ -1253,6 +1253,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private func updateRemoteControl(_ new: RemoteControlState, notify: Bool = true) {
         guard new != remoteControl else { return }
         remoteControl = new
+        if case .failed = new { onRemoteControlIntentChanged?(false, nil) }
         remoteControlNoticeDismissal?.cancel()
         guard notify else {
             remoteControlNotice = nil

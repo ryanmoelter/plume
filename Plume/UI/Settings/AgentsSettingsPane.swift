@@ -74,7 +74,7 @@ struct AgentsSettingsPane: View {
                     )
                     Toggle(isOn: $settings.turnsOnRemoteControlForNewSessions) {
                         Text("Turn on Remote Control for new sessions")
-                        Text("Only for chat tabs. A resumed session keeps the Remote Control it had.")
+                        Text("Only for chat tabs. Resumed sessions, forks and agent-started sessions don't use it.")
                     }
                     .plumeID(
                         AccessibilityID.settingsRemoteControlForNewSessionsToggle,

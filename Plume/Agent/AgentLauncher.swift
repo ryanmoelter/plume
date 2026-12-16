@@ -387,7 +387,8 @@ enum AgentLauncher {
         }
         if started, shouldTurnOnRemoteControl(
             tabIsOn: tab.isRemoteControlOn,
-            isNewSession: resumeSessionID == nil || fork != nil,
+            isNewSession: resumeSessionID == nil,
+            isChild: tab.isChildSession,
             settingOn: AppSettings.shared.turnsOnRemoteControlForNewSessions
         ) {
             // The CLI accepts this before it has answered `initialize`.
@@ -398,10 +399,16 @@ enum AgentLauncher {
         }
     }
 
-    /// A resumed conversation follows its tab's flag. The setting only
-    /// applies to a new one, so turning it on never republishes old work.
-    static func shouldTurnOnRemoteControl(tabIsOn: Bool, isNewSession: Bool, settingOn: Bool) -> Bool {
-        tabIsOn || (isNewSession && settingOn)
+    /// A resumed conversation, which includes a fork, follows its tab's flag.
+    /// The setting applies only to a new conversation the user started, so it
+    /// never republishes old work or an agent's child session.
+    static func shouldTurnOnRemoteControl(
+        tabIsOn: Bool,
+        isNewSession: Bool,
+        isChild: Bool,
+        settingOn: Bool
+    ) -> Bool {
+        tabIsOn || (isNewSession && !isChild && settingOn)
     }
 
     /// Codex reports over its own protocol, so this launch carries none of

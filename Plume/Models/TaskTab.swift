@@ -77,7 +77,7 @@ final class TaskTab {
     var isModelUserChosen: Bool = false
     /// Whether the user wants Remote Control on, so a resume turns it back
     /// on. This is the user's intent, not the bridge's live state: an exit
-    /// or a failed bridge leaves it set.
+    /// leaves it set, and a failed bridge clears it.
     var isRemoteControlOn: Bool = false
     var remoteControlName: String? = nil
 

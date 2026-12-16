@@ -634,7 +634,7 @@ Order on connect is `ready` (**carrying no `bridge_epoch`**), then the control r
 
 `remote_control_work_secret` is a CLI-originated request for a fresher worker credential. It never fires when the host sends no `work_secret`; Plume answers it with a bare success regardless, since dropping a control request leaves the CLI waiting on its timeout.
 
-A bridge dies with its process, so Plume persists the user's intent instead: `TaskTab.isRemoteControlOn` and `remoteControlName` change only when someone turns Remote Control on or off, never on an exit or a failed bridge. Every headless launch sends `remote_control` right after `initialize` when the tab's flag is on, or when it starts a new conversation and Settings ▸ Agents ▸ "Turn on Remote Control for new sessions" is on.
+A bridge dies with its process, so Plume persists the user's intent instead: `TaskTab.isRemoteControlOn` and `remoteControlName` change when someone turns Remote Control on or off, and when the bridge fails (`bridge_state` `failed`, or an error reply to `remote_control`), which clears them. A process exit leaves them set. Every headless launch sends `remote_control` right after `initialize` when the tab's flag is on. A new conversation the user starts also turns it on when Settings ▸ Agents ▸ "Turn on Remote Control for new sessions" is on. A resume, a fork and an agent-started child session never take the setting, so a fork or child starts with Remote Control off unless its own flag is on.
 
 ## Additional directories — `--add-dir`
 

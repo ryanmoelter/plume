@@ -47,6 +47,7 @@ struct RemoteControlLink: Equatable {
 /// Purely in-memory. A bridge belongs to the running `claude` process, so a
 /// relaunch starts disconnected. Only the user's intent persists, as
 /// `TaskTab.isRemoteControlOn`, and the launch turns the bridge back on from it.
+/// A failed bridge clears the intent; an exit does not.
 ///
 /// Transitions are pure functions so the wire vocabulary can be tested
 /// without a process. The vocabulary itself is undocumented and grows between
