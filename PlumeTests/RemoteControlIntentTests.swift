@@ -6,11 +6,12 @@ import Testing
 /// A tab's Remote Control intent is on, off, or never chosen. The user's
 /// choice and an unrecoverable failure (`policy_disabled`, an error reply) set
 /// it. A transient `failed` bridge and a process exit leave it alone, and a
-/// retired session never writes it. The new-session setting decides only for
+/// retired session never writes it. A refused `remote_control` records off
+/// only when it was the user's own, latest request. The new-session setting decides only for
 /// a tab with no intent, and never for a resume or a child; following Claude
 /// Code waits on the `initialize` reply's `remote_control_auto_enable`. A bulk toggle
-/// counts an exited tab with an `on` intent as on, and turning it off writes
-/// `off`.
+/// counts an exited headless tab with an `on` intent as on, turning it off
+/// writes `off`, and a bulk off cancels an enable waiting on `initialize`.
 @MainActor
 struct RemoteControlIntentTests {
     @Test(arguments: [false, true], [false, true])
@@ -172,19 +173,51 @@ struct RemoteControlIntentTests {
         #expect(intents.isEmpty)
     }
 
-    @Test func anErrorReplyRecordsOff() throws {
+    @Test func anErrorReplyToTheUsersEnableRecordsOff() throws {
         let (session, lines) = makeSession()
         session.setRemoteControl(enabled: true)
-        let sent = try #require(lines.all.last { $0.contains(#""remote_control""#) })
-        let object = try #require(try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])
-        let requestID = try #require(object["request_id"] as? String)
         var intents: [Intent] = []
         session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
 
-        let reply = #"{"type":"control_response","response":{"subtype":"error","request_id":""# + requestID + #"","error":"not allowed"}}"#
-        session.handle(try #require(StreamJSONDecoder.decode(line: reply)))
+        try refuse(remoteControlRequests(lines).last?.id, in: session)
 
         #expect(intents == [Intent(intent: .off, name: nil)])
+    }
+
+    @Test func anErrorReplyToAnAutomaticEnableRecordsNothing() throws {
+        let (session, lines) = makeSession()
+        session.setRemoteControl(enabled: true, userChosen: false)
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        try refuse(remoteControlRequests(lines).last?.id, in: session)
+
+        #expect(intents.isEmpty)
+    }
+
+    @Test func anErrorReplyToTheFollowClaudeCodeEnableRecordsNothing() throws {
+        let (session, lines) = makeSession()
+        session.enableRemoteControlIfClaudeDefaultsOn()
+        try replyToInitialize(session, lines, autoEnable: "true")
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        try refuse(remoteControlRequests(lines).last?.id, in: session)
+
+        #expect(intents.isEmpty)
+    }
+
+    @Test func aStaleErrorReplyRecordsNothing() throws {
+        let (session, lines) = makeSession()
+        session.setRemoteControl(enabled: true)
+        let older = remoteControlRequests(lines).last?.id
+        session.setRemoteControl(enabled: true, name: "laptop")
+        var intents: [Intent] = []
+        session.onRemoteControlIntentChanged = { intents.append(Intent(intent: $0, name: $1)) }
+
+        try refuse(older, in: session)
+
+        #expect(intents.isEmpty)
     }
 
     @Test func aConnectingBridgeCountsAsOnForAToggle() {
@@ -246,6 +279,72 @@ struct RemoteControlIntentTests {
         }
     }
 
+    @Test func aBulkOffBeforeTheInitializeReplyCancelsThePendingEnable() throws {
+        let (session, lines) = makeSession()
+        session.enableRemoteControlIfClaudeDefaultsOn()
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        session.onRemoteControlIntentChanged = { intent, _ in tab.remoteControlIntent = intent }
+        let endpoint = try #require(RemoteControlEndpoint(tab: tab, session: session))
+        #expect(!endpoint.isOn)
+
+        endpoint.setEnabledIfNeeded(false)
+        try replyToInitialize(session, lines, autoEnable: "true")
+
+        #expect(!remoteControlRequests(lines).contains { $0.enabled })
+        #expect(tab.remoteControlIntent == .off)
+        #expect(session.remoteControl == .disconnected)
+    }
+
+    @Test func aTerminalTabIsNeverABulkEndpoint() {
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        tab.transport = .terminal
+        tab.remoteControlIntent = .on
+        #expect(RemoteControlEndpoint(tab: tab, session: nil) == nil)
+        #expect(!tab.reconnectsRemoteControlOnResume(session: nil))
+    }
+
+    /// The decision `/rc` makes before it toggles a live session.
+    @Test func onlyAnExitedOrAbsentHeadlessSessionReconnectsOnResume() {
+        let (live, _) = makeSession()
+        let (exited, _) = makeSession()
+        exited.debugExit(status: 0, errorLine: nil)
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        tab.remoteControlIntent = .on
+        tab.remoteControlName = "laptop"
+
+        #expect(tab.reconnectsRemoteControlOnResume(session: nil))
+        #expect(tab.reconnectsRemoteControlOnResume(session: exited))
+        #expect(!tab.reconnectsRemoteControlOnResume(session: live))
+
+        tab.cancelRemoteControlOnResume()
+        #expect(tab.remoteControlIntent == .off)
+        #expect(tab.remoteControlName == nil)
+        #expect(!tab.reconnectsRemoteControlOnResume(session: exited))
+    }
+
+    /// Start Fresh leaves a live session with nothing recording its intent.
+    @Test func persistingALiveBridgeWritesOnWhenTheTabHasNoIntent() {
+        let (session, _) = makeSession()
+        session.setRemoteControl(enabled: true, name: "laptop")
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+
+        AgentLauncher.persistLiveSettings(of: session, to: tab)
+
+        #expect(tab.remoteControlIntent == .on)
+        #expect(tab.remoteControlName == "laptop")
+    }
+
+    @Test func persistingNeverOverridesAnIntent() {
+        let (session, _) = makeSession()
+        session.setRemoteControl(enabled: true)
+        let tab = TaskTab(kind: .agent, orderIndex: 0)
+        tab.remoteControlIntent = .off
+
+        AgentLauncher.persistLiveSettings(of: session, to: tab)
+
+        #expect(tab.remoteControlIntent == .off)
+    }
+
     @Test func aBulkToggleSkipsAnExitedTabWithoutAnOnIntent() {
         let (session, _) = makeSession()
         session.debugExit(status: 0, errorLine: nil)
@@ -290,6 +389,24 @@ struct RemoteControlIntentTests {
         let requestID = try #require(object["request_id"] as? String)
         let reply = #"{"type":"control_response","response":{"subtype":"success","request_id":""# + requestID
             + #"","response":{"# + field + #""remote_control_available":true}}}"#
+        session.handle(try #require(StreamJSONDecoder.decode(line: reply)))
+    }
+
+    private func remoteControlRequests(_ lines: Lines) -> [(id: String, enabled: Bool)] {
+        lines.all.compactMap { line in
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let request = object["request"] as? [String: Any],
+                  request["subtype"] as? String == "remote_control",
+                  let id = object["request_id"] as? String,
+                  let enabled = request["enabled"] as? Bool
+            else { return nil }
+            return (id, enabled)
+        }
+    }
+
+    private func refuse(_ requestID: String?, in session: HeadlessSession) throws {
+        let requestID = try #require(requestID)
+        let reply = #"{"type":"control_response","response":{"subtype":"error","request_id":""# + requestID + #"","error":"not allowed"}}"#
         session.handle(try #require(StreamJSONDecoder.decode(line: reply)))
     }
 

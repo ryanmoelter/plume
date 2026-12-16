@@ -55,7 +55,8 @@ enum RemoteControlIntent: String {
 /// relaunch starts disconnected. Only the intent persists, as
 /// `TaskTab.remoteControlIntent`, and the launch turns the bridge back on from it.
 /// A failure never turns the intent off unless it is unrecoverable: a
-/// `policy_disabled` bridge or an error reply to `remote_control`.
+/// `policy_disabled` bridge or an error reply to the user's latest
+/// `remote_control` request.
 ///
 /// Transitions are pure functions so the wire vocabulary can be tested
 /// without a process. The vocabulary itself is undocumented and grows between
@@ -136,5 +137,21 @@ enum RemoteControlState: Equatable {
         // A `ready` event usually lands before this reply and has already
         // moved the state to `connected` with no link on it.
         return .connected(link)
+    }
+}
+
+@MainActor
+extension TaskTab {
+    /// Whether this tab has no running Claude Code process and its next
+    /// launch turns Remote Control back on. Every control counts such a tab
+    /// as on, and turning it off there calls `cancelRemoteControlOnResume`.
+    func reconnectsRemoteControlOnResume(session: (any AgentSession)?) -> Bool {
+        guard session == nil || session?.hasExited == true else { return false }
+        return provider == .claudeCode && transport == .headless && remoteControlIntent == .on
+    }
+
+    func cancelRemoteControlOnResume() {
+        remoteControlIntent = .off
+        remoteControlName = nil
     }
 }

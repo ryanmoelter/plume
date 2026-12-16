@@ -38,7 +38,7 @@ struct RemoteControlEndpoint {
         if let session, !session.hasExited, session is CodexSession || session is HeadlessSession {
             self.session = session
             tabReconnectingOnResume = nil
-        } else if let tab, tab.provider == .claudeCode, tab.remoteControlIntent == .on {
+        } else if let tab, tab.reconnectsRemoteControlOnResume(session: session) {
             self.session = nil
             tabReconnectingOnResume = tab
         } else {
@@ -58,9 +58,7 @@ struct RemoteControlEndpoint {
 
     func setEnabled(_ enabled: Bool) {
         if let tab = tabReconnectingOnResume {
-            guard !enabled else { return }
-            tab.remoteControlIntent = .off
-            tab.remoteControlName = nil
+            if !enabled { tab.cancelRemoteControlOnResume() }
         } else if let codexRemote {
             Task { await codexRemote.setEnabled(enabled) }
         } else {
@@ -69,8 +67,12 @@ struct RemoteControlEndpoint {
     }
 
     /// A second enable would drop a connected session back to connecting.
+    /// An off always reaches a live Claude Code session, even one that reads
+    /// off, so it cancels an enable still waiting on the `initialize` reply.
     func setEnabledIfNeeded(_ target: Bool) {
-        guard RemoteControlBulkTarget.needsChange(current: isOn, target: target) else { return }
+        let cancelsPendingEnable = !target && session is HeadlessSession
+        guard cancelsPendingEnable || RemoteControlBulkTarget.needsChange(current: isOn, target: target)
+        else { return }
         setEnabled(target)
     }
 

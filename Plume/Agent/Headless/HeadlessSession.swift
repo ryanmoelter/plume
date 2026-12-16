@@ -100,9 +100,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
     @ObservationIgnored var onAdoptDirectories: (([String]) -> Void)?
-    /// Fires when the user turns Remote Control on or off, or it fails for good
-    /// (`policy_disabled`, or an error reply), with the name it was last asked
-    /// for under while on. A transient failure or a process exit records
+    /// Fires when Remote Control is turned on or off, or it fails for good
+    /// (`policy_disabled`, or an error reply to the user's latest request),
+    /// with the name it was last asked for under while on. A transient failure or a process exit records
     /// nothing, so a resume reconnects. Cleared when the session retires, so a
     /// late event never writes to the tab.
     @ObservationIgnored var onRemoteControlIntentChanged: ((RemoteControlIntent, String?) -> Void)?
@@ -129,7 +129,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// A fork's session has no transcript until its first turn ends, so
     /// resuming it before then fails.
     private var hasCompletedTurn = false
-    @ObservationIgnored private var remoteControlName: String?
+    @ObservationIgnored private(set) var remoteControlName: String?
+    /// Only the reply to this request may record an intent, so a late reply
+    /// to an older one never overwrites a newer choice.
+    @ObservationIgnored private var latestRemoteControlRequestID: String?
     @ObservationIgnored private var enablesRemoteControlIfClaudeDefaultsOn = false
     @ObservationIgnored private let claudeRemoteControlDefault: ClaudeRemoteControlDefault
 
@@ -1123,12 +1126,18 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// way `model` and `permissionMode` are, and corrected by the reply — a
     /// disable is acknowledged with a bare success, so nothing corrects it
     /// and the optimistic value stands.
-    func setRemoteControl(enabled: Bool, name: String? = nil) {
+    ///
+    /// `userChosen` is false for the enable a launch sends on its own. Only
+    /// the user's request records off when it is refused: a refused automatic
+    /// enable may be transient, and recording off would stop every later
+    /// resume from retrying.
+    func setRemoteControl(enabled: Bool, name: String? = nil, userChosen: Bool = true) {
         enablesRemoteControlIfClaudeDefaultsOn = false
         if enabled { remoteControlName = name }
         updateRemoteControl(enabled ? .connecting : .disconnected, chosen: enabled ? .on : .off)
         let requestID = nextRequestID()
-        pendingControlRequests[requestID] = .remoteControl(enabled: enabled)
+        latestRemoteControlRequestID = requestID
+        pendingControlRequests[requestID] = .remoteControl(enabled: enabled, userChosen: userChosen)
         guard send(StreamJSONEncoder.remoteControl(
             enabled: enabled,
             name: name,
@@ -1274,7 +1283,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         if let autoEnable { claudeRemoteControlDefault.record(autoEnable) }
         guard enablesRemoteControlIfClaudeDefaultsOn else { return }
         enablesRemoteControlIfClaudeDefaultsOn = false
-        if autoEnable == true { setRemoteControl(enabled: true) }
+        if autoEnable == true { setRemoteControl(enabled: true, userChosen: false) }
     }
 
     /// The one way `remoteControl` moves, so every change raises its notice.
@@ -1628,12 +1637,13 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                let reported = AgentModel.recognizing(id) {
                 model = reported
             }
-        case .remoteControl(let enabled):
+        case .remoteControl(let enabled, let userChosen):
+            let isLatest = response.requestID == latestRemoteControlRequestID
             updateRemoteControl(RemoteControlState.applying(
                 response: response,
                 enabled: enabled,
                 current: remoteControl
-            ), chosen: response.isError ? .off : nil)
+            ), chosen: response.isError && userChosen && isLatest ? .off : nil)
         case .generateSessionTitle:
             applyGeneratedTitle(in: response)
         case .setPermissionMode(let mode):
@@ -2063,7 +2073,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     private enum PendingControlRequest {
         case initialize
         case setDefaultModel
-        case remoteControl(enabled: Bool)
+        case remoteControl(enabled: Bool, userChosen: Bool)
         case generateSessionTitle
         case setPermissionMode(PermissionMode)
         case sideQuestion(id: String)

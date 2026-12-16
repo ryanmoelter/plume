@@ -29,16 +29,16 @@ struct TaskRemoteControlToggle: View {
         AgentSessionManager.shared.existingSession(for: tabID)
     }
 
-    /// A Claude Code tab with no running process whose next launch turns
-    /// Remote Control back on. Turning it off here is the only way to stop
-    /// that before the next message relaunches it.
-    private var reconnectsOnResume: Bool {
-        guard session == nil || session?.hasExited == true,
-              let tab = TaskStore.openTab(tabID, in: context),
-              tab.provider == .claudeCode
-        else { return false }
-        return tab.remoteControlIntent == .on
+    /// Turning it off here is the only way to stop the next message
+    /// relaunching it.
+    private var tabReconnectingOnResume: TaskTab? {
+        guard let tab = TaskStore.openTab(tabID, in: context),
+              tab.reconnectsRemoteControlOnResume(session: session)
+        else { return nil }
+        return tab
     }
+
+    private var reconnectsOnResume: Bool { tabReconnectingOnResume != nil }
 
     private var codexRemote: CodexRemoteControl? {
         (session as? CodexSession)?.effectiveRemoteControl
@@ -50,10 +50,8 @@ struct TaskRemoteControlToggle: View {
     }
 
     private func setEnabled(_ enabled: Bool) {
-        if reconnectsOnResume {
-            guard !enabled, let tab = TaskStore.openTab(tabID, in: context) else { return }
-            tab.remoteControlIntent = .off
-            tab.remoteControlName = nil
+        if let tab = tabReconnectingOnResume {
+            if !enabled { tab.cancelRemoteControlOnResume() }
         } else if let codexRemote {
             Task { await codexRemote.setEnabled(enabled) }
         } else {

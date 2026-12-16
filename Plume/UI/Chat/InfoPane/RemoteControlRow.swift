@@ -87,9 +87,9 @@ struct RemoteControlRow: View, ThemedView {
     /// The tab of an exited Claude Code session whose next launch turns
     /// Remote Control back on.
     private var tabReconnectingOnResume: TaskTab? {
-        guard let claude = session as? HeadlessSession, claude.hasExited,
+        guard let claude = session as? HeadlessSession,
               let tab = TaskStore.openTab(claude.tabID, in: context),
-              tab.remoteControlIntent == .on
+              tab.reconnectsRemoteControlOnResume(session: claude)
         else { return nil }
         return tab
     }
@@ -184,9 +184,7 @@ struct RemoteControlRow: View, ThemedView {
 
     private func toggle(to enabled: Bool) {
         if let tab = tabReconnectingOnResume {
-            guard !enabled else { return }
-            tab.remoteControlIntent = .off
-            tab.remoteControlName = nil
+            if !enabled { tab.cancelRemoteControlOnResume() }
         } else if let remote = codexRemote {
             if enabled { showsCodexDetails = true }
             Task { await remote.setEnabled(enabled) }

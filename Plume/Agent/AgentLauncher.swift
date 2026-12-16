@@ -242,7 +242,7 @@ enum AgentLauncher {
     ///
     /// A mode or model the tab only inherited stays unset, so the tab keeps
     /// following the default rather than pinning today's value.
-    private static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
+    static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
         if let sessionID = session.sessionID, !sessionID.isEmpty, tab.agentSessionID == nil {
             recordSessionID(sessionID, on: tab)
         }
@@ -256,6 +256,12 @@ enum AgentLauncher {
         }
         if tab.isModelUserChosen { persistChosenModel(of: session, to: tab) }
         if let effort = session.effort, tab.effort != effort { tab.effort = effort }
+        // Start Fresh clears the intent and stops the live session recording
+        // one, so a bridge turned on since would otherwise not survive this.
+        if tab.remoteControlIntent == nil, session.remoteControl.isOnOrConnecting {
+            tab.remoteControlIntent = .on
+            tab.remoteControlName = session.remoteControlName
+        }
     }
 
     /// Saves what the user asked for, not what it resolved to, so an alias such
@@ -394,7 +400,7 @@ enum AgentLauncher {
             ) {
             case .enableNow:
                 // The CLI accepts this before it has answered `initialize`.
-                session.setRemoteControl(enabled: true, name: tab.remoteControlName)
+                session.setRemoteControl(enabled: true, name: tab.remoteControlName, userChosen: false)
             case .enableIfClaudeDefaultsOn:
                 session.enableRemoteControlIfClaudeDefaultsOn()
             case .leaveOff:
