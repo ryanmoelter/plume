@@ -17,7 +17,7 @@ struct ChatFindCorpusInputs {
 
     /// Everything but the closures, which `referenceRevision` stands for.
     /// A rebuild that only expands a turn or moves the viewport changes
-    /// nothing here, so the corpus survives it.
+    /// nothing here, so the open bar's corpus survives it.
     func hasSameContent(as other: ChatFindCorpusInputs) -> Bool {
         status == other.status
             && referenceRevision == other.referenceRevision
@@ -203,6 +203,8 @@ final class ChatFindModel {
         foldOpenedTurns(except: current.flatMap(turnKey(of:)), holding: current?.pieceID)
         commands?.releaseFindTurns(openedTurns)
         openedTurns.removeAll()
+        // By the next open the list has rebuilt, and shows each fold.
+        foldedTurns.removeAll()
         isOpen = false
         handledFocusRequest = focusRequest
         pendingSearch?.cancel()
@@ -248,7 +250,8 @@ final class ChatFindModel {
         // The search in flight places and reveals the match itself.
         guard pendingPlacement == nil else { return }
         guard let index = ChatFindCursor.step(currentIndex, by: delta, count: matches.count) else { return }
-        setMatches(matches, current: index)
+        currentIndex = index
+        commands?.setCurrentFindMatch(current)
         revealCurrent(direction: delta >= 0 ? .forward : .backward)
     }
 
@@ -271,9 +274,10 @@ final class ChatFindModel {
     }
 
     /// Called on every rebuild of the list's pieces. Cheap while the bar is
-    /// closed: the inputs are only kept for the next open.
+    /// closed: the inputs are kept for the next open, which rebuilds the
+    /// corpus from them.
     func transcriptChanged(_ inputs: ChatFindCorpusInputs, from owner: ChatListCommands? = nil) {
-        let isUnchanged = self.inputs?.hasSameContent(as: inputs) == true
+        let isUnchanged = isOpen && self.inputs?.hasSameContent(as: inputs) == true
         self.inputs = inputs
         inputsOwner = owner
         if isUnchanged { return }
@@ -343,7 +347,7 @@ final class ChatFindModel {
         }
         setMatches(found, current: index)
         if searchedQuery != query { searchedQuery = query }
-        if placement != nil { revealCurrent() }
+        if placement != nil { revealCurrent() } else { keepCurrentTurnOpen() }
         didSearch?()
     }
 
@@ -365,7 +369,7 @@ final class ChatFindModel {
     /// With no current match, folds every turn find opened.
     private func revealCurrent(direction: ChatTextRevealDirection? = nil) {
         guard let commands else { return }
-        openedTurns = openedTurns.filter(commands.isOpenedByFind(turn:))
+        openedTurns = commands.turnsOpenedByFind(among: openedTurns)
         guard let match = current else {
             foldOpenedTurns(except: nil, holding: nil)
             return
@@ -384,6 +388,15 @@ final class ChatFindModel {
         guard let turnKey else { return }
         foldedTurns.remove(turnKey)
         if expanded { openedTurns.insert(turnKey) }
+    }
+
+    /// A refresh can finish the turn holding the current match, which
+    /// collapses it. Opens it again without moving the viewport.
+    private func keepCurrentTurnOpen() {
+        guard let commands, let match = current, let turnKey = turnKey(of: match),
+              commands.expandTurnForFind(turnKey) else { return }
+        foldedTurns.remove(turnKey)
+        openedTurns.insert(turnKey)
     }
 
     private func turnKey(of match: ChatFindMatch) -> String? {

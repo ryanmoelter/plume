@@ -281,15 +281,30 @@ struct ChatFindModelTests {
         #expect(searches == 0)
     }
 
-    @Test func aRebuildWhileClosedKeepsTheCorpusWhenContentIsUnchanged() async {
+    @Test func aRebuildWhileClosedMarksTheCorpusStaleWithoutComparing() async {
         let model = model(transcript)
         model.open(query: "needle")
         await model.settle()
         model.close()
         model.transcriptChanged(inputs(transcript))
-        #expect(!model.holdsStaleCorpus)
-        model.transcriptChanged(inputs(transcript + [message("a2", .assistant, "x")]))
         #expect(model.holdsStaleCorpus)
+        model.open()
+        await model.settle()
+        #expect(!model.holdsStaleCorpus)
+        #expect(model.matchCount == 4)
+    }
+
+    @Test func steppingMovesOnlyTheCurrentHighlight() async {
+        let commands = ChatListCommands()
+        let model = model(transcript)
+        model.attach(commands)
+        model.open(query: "needle")
+        await model.settle()
+        let byPiece = commands.findHighlights.byPiece
+        model.next()
+        #expect(commands.findHighlights.current == model.current)
+        #expect(commands.findHighlights.current == model.matches[1])
+        #expect(commands.findHighlights.byPiece == byPiece)
     }
 
     @Test func detachingDropsInputsUnlessACorpusIsHeld() {
@@ -393,16 +408,32 @@ struct ChatFindTurnFoldingTests {
         let commands = ChatListCommands()
         commands.controller = controller
         let model = ChatFindModel()
-        model.transcriptChanged(ChatFindCorpusInputs(
-            messages: transcript, status: .awaitingReply, hiddenToolUseIDs: [], expandedAgentMessages: [],
-            dimensions: Dimensions(bodySize: 13), referenceRevision: 0, linkBase: nil, teamKeys: [],
-            referenceTitle: { _ in nil }, linearIssueURL: { _ in nil }
-        ))
+        model.transcriptChanged(corpusInputs)
         model.attach(commands)
         return (model, controller, commands)
     }
 
     private var overrides: [String: Bool] { ChatTurnExpansion.forTab(tabID).overrides }
+
+    private var corpusInputs: ChatFindCorpusInputs {
+        ChatFindCorpusInputs(
+            messages: transcript, status: .awaitingReply, hiddenToolUseIDs: [], expandedAgentMessages: [],
+            dimensions: Dimensions(bodySize: 13), referenceRevision: 0, linkBase: nil, teamKeys: [],
+            referenceTitle: { _ in nil }, linearIssueURL: { _ in nil }
+        )
+    }
+
+    /// The pieces of a1 that hold a "needle".
+    private func a1MatchPieces() async -> [ChatPiece] {
+        let probe = ChatFindModel()
+        probe.transcriptChanged(corpusInputs)
+        probe.open(query: "needle")
+        await probe.settle()
+        let ids = Set(probe.matches.map(\.pieceID).filter { $0.hasPrefix("a1") })
+        return ids.sorted().map { id in
+            ChatPiece(id: id, messageID: "a1", role: .assistant, content: .markdown(.paragraph(id), index: 0), wash: .none)
+        }
+    }
 
     @Test func steppingOutOfATurnFindOpenedFoldsIt() async {
         defer { ChatTurnExpansion.forget(tabID: tabID) }
@@ -542,6 +573,79 @@ struct ChatFindTurnFoldingTests {
         model.next()
         model.next()
         #expect(overrides == ["u1": true, "u2": true])
+    }
+
+    /// u1 was folded by find before the close; on reopen the list shows its
+    /// work open by default, so landing there expands nothing.
+    @Test func aReopenLeavesATurnFindFoldedBeforeTheCloseToTheList() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let (model, controller, commands) = makeModel()
+        defer { controller.tearDown() }
+        _ = commands
+        let a1Pieces = await a1MatchPieces()
+
+        model.open(query: "needle")
+        await model.settle()
+        model.next()
+        model.next()
+        #expect(overrides == ["u2": true])
+        model.close()
+
+        controller.update(ChatListInputs(
+            pieces: [prompt("u1"), toggle("u1", expanded: true)] + a1Pieces
+                + [prompt("u2"), toggle("u2", expanded: true), prompt("u3")],
+            tabID: tabID
+        ))
+        model.open()
+        await model.settle()
+        model.previous()
+        #expect(overrides == ["u2": true])
+        #expect(model.findOpenedTurns.isEmpty)
+    }
+
+    @Test func steppingWithNoListKeepsTheTurnsFindOpened() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let (model, controller, commands) = makeModel()
+        defer { controller.tearDown() }
+
+        model.open(query: "needle")
+        await model.settle()
+        #expect(model.findOpenedTurns == ["u1"])
+
+        commands.controller = nil
+        model.next()
+        #expect(model.findOpenedTurns == ["u1"])
+    }
+
+    /// The current match's turn finishes while the bar is open, and the
+    /// list collapses it.
+    @Test func aRefreshReopensTheCurrentMatchsCollapsedTurn() async {
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let (model, controller, commands) = makeModel(u1Expanded: true)
+        defer { controller.tearDown() }
+        _ = commands
+        let a1Pieces = await a1MatchPieces()
+        controller.update(ChatListInputs(
+            pieces: [prompt("u1"), toggle("u1", expanded: true)] + a1Pieces
+                + [prompt("u2"), toggle("u2", expanded: false), prompt("u3")],
+            tabID: tabID
+        ))
+
+        model.open(query: "needle")
+        await model.settle()
+        #expect(overrides.isEmpty)
+
+        controller.update(ChatListInputs(
+            pieces: [prompt("u1"), toggle("u1", expanded: false), prompt("u2"), toggle("u2", expanded: false), prompt("u3")],
+            tabID: tabID
+        ))
+        var changed = corpusInputs
+        changed.messages.append(message("a3", .assistant, "done"))
+        model.transcriptChanged(changed)
+        model.refreshNow()
+        await model.settle()
+        #expect(overrides == ["u1": true])
+        #expect(model.findOpenedTurns == ["u1"])
     }
 }
 

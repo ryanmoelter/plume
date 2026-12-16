@@ -62,13 +62,6 @@ final class ChatTurnExpansion {
         return moved
     }
 
-    /// Back to `ChatTurnCollapse`'s default, which may be open.
-    func clearOverride(turn key: String) {
-        openedByFind[key] = nil
-        guard overrides[key] != nil else { return }
-        overrides[key] = nil
-    }
-
     /// Opens a turn for find. Returns false when an override already holds
     /// it open, which stays the reader's.
     func expandForFind(turn key: String) -> Bool {

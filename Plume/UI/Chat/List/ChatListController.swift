@@ -46,6 +46,17 @@ final class ChatListCommands {
         controller?.selection.setFindMatches(highlights.byPiece, current: highlights.current)
     }
 
+    func setCurrentFindMatch(_ current: ChatFindMatch?) {
+        findHighlights.current = current
+        controller?.selection.setFindMatches(findHighlights.byPiece, current: current)
+    }
+
+    /// Expands a collapsed turn for find without scrolling. Returns whether
+    /// it expanded the turn.
+    func expandTurnForFind(_ turnKey: String) -> Bool {
+        expandForFindIfCollapsed(turnKey)
+    }
+
     /// Scrolls a find match clear of the find bar, expanding the collapsed
     /// turn that hides it first. Returns whether it expanded the turn.
     ///
@@ -85,9 +96,11 @@ final class ChatListCommands {
         for key in keys { expansion.releaseFromFind(turn: key) }
     }
 
-    func isOpenedByFind(turn key: String) -> Bool {
-        guard let tabID = controller?.inputs.tabID else { return false }
-        return ChatTurnExpansion.forTab(tabID).isOpenedByFind(turn: key)
+    /// The `keys` find still holds open. With no list to ask, all of them.
+    func turnsOpenedByFind(among keys: Set<String>) -> Set<String> {
+        guard let tabID = controller?.inputs.tabID else { return keys }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        return keys.filter(expansion.isOpenedByFind(turn:))
     }
 
     /// Drops a match reveal still waiting for its piece or its layout.
@@ -299,7 +312,6 @@ final class ChatListController: NSObject {
         /// When the scroll to the piece's top landed. A layout reported
         /// mid-scroll would place the line against a moving viewport.
         var landedAt: CFTimeInterval?
-        var refineAttempts = 0
     }
 
     private static let leadingInsetID = "plume.leading.inset"
@@ -734,10 +746,11 @@ final class ChatListController: NSObject {
         let refining = pendingText.flatMap { $0.pieceID == pieceID && $0.isRefining ? $0 : nil }
         pendingText = nil
         guard let line = lineRect(of: range, in: pieceID) else {
-            if var refining {
-                // Keep waiting for the line's `Text` to report a layout.
-                refining.refineAttempts += 1
-                if refining.refineAttempts < Self.textRefineAttempts { pendingText = refining }
+            if let refining {
+                // Keep waiting for the line's `Text` to report a layout,
+                // until `textRefineWindow` runs out. A piece can hold any
+                // number of `Text`s, each reporting its own layout first.
+                pendingText = refining
                 return
             }
             // Set first: an unanimated scroll lands, and schedules the retry,
@@ -763,8 +776,6 @@ final class ChatListController: NSObject {
         scroll(to: .itemOffset(pieceID, distance: destination - model.slotTop(of: pieceID)), animated: true)
     }
 
-    /// A piece can hold several `Text`s, each reporting its own layout.
-    private static let textRefineAttempts = 4
     /// A layout reported later than this is the text changing, not the row
     /// arriving, and must not move a reader who has settled.
     private static let textRefineWindow: CFTimeInterval = 1

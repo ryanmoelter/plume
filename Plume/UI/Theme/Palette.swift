@@ -156,8 +156,9 @@ struct Palette {
         success = ThemeChrome.paletteAccent(.success, for: colorScheme, in: definitions) ?? .green
         let extended = ExtendedPalette.Resolved.resolving(extended, from: definitions)
         extendedColors = ThemeChrome.extendedColors(for: colorScheme, in: extended)
-        let accentColor = ThemeChrome.accent(accent, for: colorScheme, in: definitions, extended: extended)
-        selection = isActive ? accentColor : foreground
+        selection = isActive
+            ? ThemeChrome.accent(accent, for: colorScheme, in: definitions, extended: extended)
+            : foreground
         self.usesExtendedPalette = usesExtendedPalette
         emphasis = EmphasisOpacities(colorScheme: colorScheme)
         self.colorScheme = colorScheme
