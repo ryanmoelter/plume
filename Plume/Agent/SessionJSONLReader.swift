@@ -140,6 +140,54 @@ nonisolated enum SessionJSONLReader {
         let cwd: String?
     }
 
+    /// The worktree an `EnterWorktree` left the session in, when no later
+    /// `ExitWorktree` came back out.
+    static func activeWorktree(atPath path: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        let decoder = JSONDecoder()
+        var active: String?
+        for line in data.split(separator: UInt8(ascii: "\n")) {
+            guard let result = (try? decoder.decode(WorktreeEntry.self, from: Data(line)))?.toolUseResult else { continue }
+            if result.restoredCwd != nil {
+                active = nil
+            } else if let worktree = result.worktreePath, !worktree.isEmpty {
+                active = worktree
+            }
+        }
+        return active
+    }
+
+    static func isInsideActiveWorktree(_ directory: String, transcriptPath: String?) -> Bool {
+        guard let transcriptPath, let worktree = activeWorktree(atPath: transcriptPath) else { return false }
+        let root = (worktree as NSString).standardizingPath
+        let folder = (directory as NSString).standardizingPath
+        return folder == root || folder.hasPrefix(root + "/")
+    }
+
+    private struct WorktreeEntry: Decodable {
+        struct Result: Decodable {
+            let worktreePath: String?
+            let restoredCwd: String?
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                worktreePath = try? container.decodeIfPresent(String.self, forKey: .worktreePath)
+                restoredCwd = try? container.decodeIfPresent(String.self, forKey: .restoredCwd)
+            }
+
+            private enum CodingKeys: String, CodingKey { case worktreePath, restoredCwd }
+        }
+
+        let toolUseResult: Result?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            toolUseResult = try? container.decodeIfPresent(Result.self, forKey: .toolUseResult)
+        }
+
+        private enum CodingKeys: String, CodingKey { case toolUseResult }
+    }
+
     static func exists(atPath path: String) -> Bool {
         FileManager.default.fileExists(atPath: path)
     }

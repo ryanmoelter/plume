@@ -104,7 +104,7 @@ final class ChangeDirectoryCommand {
     }
 
     func cancel() {
-        guard case .needsTrust = prompt else { return }
+        guard case .needsTrust(_, false, _) = prompt else { return }
         prompt = nil
         pending = nil
     }
@@ -217,6 +217,7 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
                 Button("Cancel", action: command.cancel)
                     .controlSize(.small)
                     .plumeID(AccessibilityID.composerChangeDirectoryCancel, invoke: command.cancel)
+                    .disabled(isTrusting)
                 if !isTooBroad {
                     Button("Trust and Move", action: command.trustAndMove)
                         .buttonStyle(.borderedProminent)

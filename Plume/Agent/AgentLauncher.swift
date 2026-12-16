@@ -609,15 +609,19 @@ enum AgentLauncher {
     /// tab is now. Claude Code refuses to resume from inside a worktree the
     /// session entered with `EnterWorktree`, and moves the session back into
     /// that worktree itself. A session `/cd` moved is the exception: a resume
-    /// doesn't restore that move, so it runs from the folder moved to.
+    /// doesn't restore that move, so it runs from the folder moved to, unless
+    /// that folder is inside such a worktree.
     static func claudeLaunchDirectory(for tab: TaskTab, resumeSessionID: String?) -> String? {
         let current = TabDirectoryStore.shared.directory(for: tab)
         guard let resumeSessionID, !resumeSessionID.isEmpty else { return current }
-        if let moved = tab.movedDirectory(forSession: resumeSessionID) { return moved }
         let recordedTranscript = tab.sessionJSONLPath.flatMap {
             SessionJSONLReader.hasContent(atPath: $0) ? $0 : nil
         }
         let transcript = recordedTranscript ?? SessionJSONLReader.locateTranscript(sessionID: resumeSessionID)
+        if let moved = tab.movedDirectory(forSession: resumeSessionID),
+           !SessionJSONLReader.isInsideActiveWorktree(moved, transcriptPath: transcript) {
+            return moved
+        }
         return transcript.flatMap(SessionJSONLReader.launchDirectory(atPath:)) ?? current
     }
 }

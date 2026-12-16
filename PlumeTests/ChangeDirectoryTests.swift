@@ -211,6 +211,27 @@ struct ChangeDirectoryTests {
         #expect(command.prompt == nil)
     }
 
+    @Test func cancelDoesNothingOnceTrustAndMoveIsUnderWay() async throws {
+        let (task, tab) = makeTab()
+        let (session, lines) = sessionCapturingLines()
+        let command = ChangeDirectoryCommand()
+        command.resolveSession = { _, _ in session }
+        command.grantTrust = { _ in nil }
+
+        command.run("/tmp/x", typed: "/cd /tmp/x", tab: tab, task: task) { _ in }
+        let first = try lastRequestID(lines())
+        session.handle(.controlResponse(try reply(first, #"{"status":"needs_trust","directory":"/private/tmp/x"}"#)))
+        command.trustAndMove()
+        command.cancel()
+        while lines().count < 2 { await Task.yield() }
+        command.cancel()
+        session.handle(.controlResponse(try reply(try lastRequestID(lines()), #"{"status":"ok","cwd":"/private/tmp/x"}"#)))
+
+        #expect(tab.workingDirectoryPath == "/private/tmp/x")
+        #expect(tab.movedDirectorySessionID != nil)
+        #expect(command.prompt == nil)
+    }
+
     @Test func aFailedGrantStaysInTheQuestion() async throws {
         let (task, tab) = makeTab()
         let (session, lines) = sessionCapturingLines()
@@ -314,9 +335,22 @@ struct ChangeDirectoryTests {
         let child = TaskTab(kind: .agent, orderIndex: 1, task: nil)
         child.workingDirectoryPath = "/start"
 
-        child.inheritMove(from: parent, sessionID: "session-1")
+        child.inheritMove(from: parent, parentSessionID: "session-1", forkSessionID: "fork-1")
 
         #expect(AgentLauncher.claudeLaunchDirectory(for: child, resumeSessionID: "session-1") == moved.path)
+        #expect(AgentLauncher.claudeLaunchDirectory(for: child, resumeSessionID: "fork-1") == moved.path)
+    }
+
+    @Test func aForksNewConversationKeepsNoInheritedMove() throws {
+        let (_, parent) = makeTab()
+        let moved = FileManager.default.temporaryDirectory.appending(path: "moved-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: moved) }
+        parent.recordMove(to: moved.path, sessionID: "session-1")
+        let child = TaskTab(kind: .agent, orderIndex: 1, task: nil)
+        child.inheritMove(from: parent, parentSessionID: "session-1", forkSessionID: "fork-1")
+
+        #expect(child.movedDirectory(forSession: "after-clear") == nil)
     }
 
     // MARK: - Resume

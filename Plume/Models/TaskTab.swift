@@ -53,6 +53,9 @@ final class TaskTab {
     /// A resume doesn't restore the move, so the launch starts there instead.
     var movedDirectoryPath: String? = nil
     var movedDirectorySessionID: String? = nil
+    /// The session a fork's inherited move was recorded under, which the fork's
+    /// first launch resumes.
+    var movedDirectoryForkedFromSessionID: String? = nil
     /// The model's context window, as reported by the last completed turn.
     /// A resumed headless session has no window until it takes a turn in this
     /// process, so this snapshot covers the gap.

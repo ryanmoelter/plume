@@ -371,8 +371,8 @@ final class ChildSessionCoordinator {
         child.additionalDirectories = AdditionalDirectories.list(directories, excluding: nil)
 
         let isFork = request.context == .fork
-        if isFork { child.inheritMove(from: parent, sessionID: parentSessionID) }
         let newSessionID = UUID().uuidString.lowercased()
+        if isFork { child.inheritMove(from: parent, parentSessionID: parentSessionID, forkSessionID: newSessionID) }
         // A fork launches where the parent's transcript is, whatever folder
         // the tab records, and the CLI writes the new transcript beside it.
         let launchDirectory = isFork
