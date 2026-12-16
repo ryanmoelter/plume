@@ -240,7 +240,7 @@ struct ChatTurnCollapseTests {
             message("a3", .assistant, [.markdown("All done.")], at: 9, stop: endTurn),
             message("u2", .user, [.markdown("Thanks")], at: 20)
         ]
-        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "note/0", "a3/0/0", "u2/0/0"])
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a3/0/0", "u2/0/0"])
     }
 
     /// The closing row of "Done." lost its stop reason, as streamed rows
@@ -548,11 +548,101 @@ struct ChatTurnCollapseTests {
         let messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
             message("a1", .assistant, [toolCall("t1")], at: 1),
-            injected("note", .taskNotification, at: 2),
+            injected("note", .systemNote, at: 2),
             message("a2", .assistant, [toolCall("t2"), .markdown("Done")], at: 5),
             message("u2", .user, [.markdown("Next")], at: 9)
         ]
         #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "note/0", "a2/1/0", "u2/0/0"])
+    }
+
+    @Test func aCollapsedTurnFoldsTheAgentsOwnTraffic() {
+        let event = SideSessionEvent(kind: .turnFinished, sessionID: "S", name: "child", text: "Done")
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1")], at: 1),
+            injected("skill", .skill(name: "review"), at: 2),
+            injected("note", .taskNotification, at: 3),
+            injected("peer", .agentMessage(name: "child"), at: 4),
+            injected("event", .sideSessionEvent(event), at: 5),
+            message("a2", .assistant, [toolCall("t2"), .markdown("Done")], at: 6, stop: endTurn),
+            message("u2", .user, [.markdown("Next")], at: 9)
+        ]
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a2/1/0", "u2/0/0"])
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        for id in ["skill", "note", "peer", "event"] { #expect(plan.member(id)?.isHidden == true) }
+
+        let expanded = pieces(messages, policy: .init(overrides: ["u1": true]))
+        for id in ["skill", "note", "peer", "event"] { #expect(expanded.contains { $0.messageID == id }) }
+    }
+
+    @Test func aSkillTheAgentRunsEarnsTheTurnARow() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            injected("skill", .skill(name: "review"), at: 1),
+            message("a1", .assistant, [.markdown("Done")], at: 3, stop: endTurn)
+        ]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.toggle(before: "skill")?.duration == 3)
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a1/0/0"])
+    }
+
+    /// The body Claude Code writes after the user's slash command reads as
+    /// that command's prompt, so it stays with the command above the turn's
+    /// row, while a skill the agent runs later folds.
+    @Test func aSlashCommandsSkillBodySitsAboveTheTurnsRow() {
+        let messages = [
+            message("u1", .user, [.injected(.slashCommand(name: "/review"), text: "<command-name>/review</command-name>")], at: 0),
+            injected("body", .skill(name: "review"), at: 1),
+            message("a1", .assistant, [toolCall("t1")], at: 2),
+            injected("later", .skill(name: "debug"), at: 3),
+            message("a2", .assistant, [.markdown("Done")], at: 5, stop: endTurn)
+        ]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.member("body") == nil)
+        #expect(plan.toggle(before: "a1")?.turnKey == "u1")
+        #expect(plan.toggle(before: "a1")?.duration == 5)
+        #expect(plan.member("later")?.isHidden == true)
+        #expect(ChatTurnCollapse.turnKey(containing: "body", in: messages) == nil)
+        #expect(ChatTurnCollapse.turnKey(containing: "later", in: messages) == "u1")
+
+        let ids = pieces(messages).map(\.messageID)
+        #expect(ids.filter { $0 != "u1" } == ["body", ChatTurnCollapse.toggleID("u1"), "a2"])
+    }
+
+    @Test func aCollapsedTurnKeepsItsAgentRows() {
+        let agent = ChatBlock.toolCall(ToolCall(
+            id: "agent",
+            name: "Agent",
+            summary: ToolCallSummary(name: "Agent", detail: "Explore the code"),
+            input: .json("{}")
+        ))
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1"), agent], at: 1),
+            injected("note", .taskNotification, at: 2),
+            message("a2", .assistant, [.markdown("Done")], at: 5, stop: endTurn)
+        ]
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a1/1", "a2/0/0"])
+    }
+
+    /// Codex's collab calls all arrive named "Agent", with the tool only in
+    /// the summary, as `CodexItemStore` writes them.
+    @Test func aCollapsedCodexTurnKeepsOnlyItsSpawnCall() {
+        func collab(_ id: String, _ tool: String) -> ChatBlock {
+            .toolCall(ToolCall(
+                id: id,
+                name: "Agent",
+                summary: ToolCallSummary(name: "Agent", detail: "Agent(\(tool))"),
+                input: .json("{}")
+            ))
+        }
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [collab("spawn", "spawnAgent"), collab("send", "sendInput")], at: 1),
+            message("a2", .assistant, [collab("wait", "wait"), collab("close", "closeAgent")], at: 2),
+            message("a3", .assistant, [.markdown("Done")], at: 5, stop: endTurn)
+        ]
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a1/0", "a3/0/0"])
     }
 
     /// A local command's output is all the turn holds, and the user ran the
