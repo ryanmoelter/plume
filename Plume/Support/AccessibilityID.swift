@@ -491,6 +491,7 @@ enum AccessibilityID {
 
     // MARK: Tool calls
 
+    static let toolCallRow = "tool-call-row"
     static let toolCallArtifactLink = "tool-call-artifact-link"
     static let toolCallSubagentRow = "tool-call-subagent-row"
     static let sentFileImage = "sent-file-image"

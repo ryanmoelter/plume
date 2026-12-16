@@ -110,7 +110,7 @@ struct ToolCallRow: View, ThemedView {
             .font(typography.caption.font)
             .emphasis(.secondary)
         }
-        .disclosureGroupStyle(FirstLineChevronStyle(accessibilityLabel: summaryText))
+        .disclosureGroupStyle(FirstLineChevronStyle(callID: call.id, accessibilityLabel: summaryText))
         .listItemPadding(vertical: false)
     }
 
@@ -294,6 +294,7 @@ struct ToolCallRow: View, ThemedView {
 /// A disclosure whose chevron sits on the label's first line, so a label
 /// with a second line beneath it keeps the chevron beside the icon.
 private struct FirstLineChevronStyle: DisclosureGroupStyle {
+    let callID: String
     let accessibilityLabel: AttributedString
 
     func makeBody(configuration: Configuration) -> some View {
@@ -316,6 +317,12 @@ private struct FirstLineChevronStyle: DisclosureGroupStyle {
             .accessibilityValue(configuration.isExpanded ? "expanded" : "collapsed")
             .accessibilityHint("Shows or hides the call's input and result")
             .accessibilityAddTraits(.isButton)
+            .plumeID(
+                AccessibilityID.toolCallRow,
+                label: callID,
+                value: configuration.isExpanded ? "expanded" : "collapsed",
+                invoke: { configuration.isExpanded.toggle() }
+            )
             if configuration.isExpanded {
                 configuration.content
                     .padding(.leading, 16)
