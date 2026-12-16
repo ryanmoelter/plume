@@ -105,8 +105,8 @@ enum AgentLauncher {
     }
 
     /// Replaces the tab's headless session with a new process resuming the
-    /// same conversation. Unsent messages, side chats, the title policy and
-    /// Remote Control live only in the old session, so they move across.
+    /// same conversation. Unsent messages, side chats and the title policy
+    /// live only in the old session, so they move across.
     ///
     /// For a session that has exited, or none at all. A running one goes
     /// through `restartHeadless`, which waits for its process to exit.
@@ -351,7 +351,7 @@ enum AgentLauncher {
             return
         }
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
-        session.start(
+        let started = session.start(
             workingDirectory: workingDirectory,
             permissionMode: resolvedPermissionMode(
                 tab: tab.permissionMode,
@@ -381,9 +381,27 @@ enum AgentLauncher {
             AdditionalDirectoryStore.grant(paths, to: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
+        session.onRemoteControlIntentChanged = { [weak tab] enabled, name in
+            tab?.isRemoteControlOn = enabled
+            tab?.remoteControlName = name
+        }
+        if started, shouldTurnOnRemoteControl(
+            tabIsOn: tab.isRemoteControlOn,
+            isNewSession: resumeSessionID == nil || fork != nil,
+            settingOn: AppSettings.shared.turnsOnRemoteControlForNewSessions
+        ) {
+            // The CLI accepts this before it has answered `initialize`.
+            session.setRemoteControl(enabled: true, name: tab.remoteControlName)
+        }
         if blocks.hasContent {
             session.submit(blocks: blocks)
         }
+    }
+
+    /// A resumed conversation follows its tab's flag. The setting only
+    /// applies to a new one, so turning it on never republishes old work.
+    static func shouldTurnOnRemoteControl(tabIsOn: Bool, isNewSession: Bool, settingOn: Bool) -> Bool {
+        tabIsOn || (isNewSession && settingOn)
     }
 
     /// Codex reports over its own protocol, so this launch carries none of

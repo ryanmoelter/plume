@@ -50,6 +50,7 @@ final class AppSettings {
         static let sidebarBoldTaskNames = "sidebarBoldTaskNames"
         static let sidebarBoldsAgentsNeedingAttention = "sidebarBoldsAgentsNeedingAttention"
         static let alwaysShowsCreditAndFableQuota = "alwaysShowsCreditAndFableQuota"
+        static let turnsOnRemoteControlForNewSessions = "turnsOnRemoteControlForNewSessions"
         static let readsClaudeUsage = "checksClaudeUsage"
         /// Earlier builds of the usage reader wrote these; nothing reads them.
         static let retiredClaudeUsageKeys = ["readsClaudeUsage", "claudeUsageKeychainCancels", "dismissedClaudeUsageOffer"]
@@ -238,6 +239,7 @@ final class AppSettings {
         self.sidebarBoldTaskNames = defaults.bool(forKey: Key.sidebarBoldTaskNames)
         self.sidebarBoldsAgentsNeedingAttention = defaults.bool(forKey: Key.sidebarBoldsAgentsNeedingAttention)
         self.alwaysShowsCreditAndFableQuota = defaults.bool(forKey: Key.alwaysShowsCreditAndFableQuota)
+        self.turnsOnRemoteControlForNewSessions = defaults.bool(forKey: Key.turnsOnRemoteControlForNewSessions)
         for key in Key.retiredClaudeUsageKeys { defaults.removeObject(forKey: key) }
         self.readsClaudeUsage = defaults.object(forKey: Key.readsClaudeUsage) == nil
             ? true
@@ -744,6 +746,14 @@ final class AppSettings {
     var alwaysShowsCreditAndFableQuota: Bool {
         didSet {
             defaults.set(alwaysShowsCreditAndFableQuota, forKey: Key.alwaysShowsCreditAndFableQuota)
+        }
+    }
+
+    /// Turns on Remote Control when a Claude Code chat tab starts a new
+    /// conversation. A resumed one follows its tab's own flag instead.
+    var turnsOnRemoteControlForNewSessions: Bool {
+        didSet {
+            defaults.set(turnsOnRemoteControlForNewSessions, forKey: Key.turnsOnRemoteControlForNewSessions)
         }
     }
 

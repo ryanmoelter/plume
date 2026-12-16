@@ -75,6 +75,11 @@ final class TaskTab {
     /// running session. Only a pick may pass `--model` to a resume, which
     /// would otherwise override the model the conversation restores.
     var isModelUserChosen: Bool = false
+    /// Whether the user wants Remote Control on, so a resume turns it back
+    /// on. This is the user's intent, not the bridge's live state: an exit
+    /// or a failed bridge leaves it set.
+    var isRemoteControlOn: Bool = false
+    var remoteControlName: String? = nil
 
     var devicePlatformRaw: String? = nil
 

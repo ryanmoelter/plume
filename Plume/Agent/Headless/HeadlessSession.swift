@@ -100,6 +100,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
     @ObservationIgnored var onAdoptDirectories: (([String]) -> Void)?
+    /// Fires only when Remote Control is asked for or turned off. An exit or
+    /// a failed bridge leaves the user's intent alone, so a resume retries.
+    @ObservationIgnored var onRemoteControlIntentChanged: ((Bool, String?) -> Void)?
     /// Handed the folders an accepted `addDirectories` suggestion granted.
     /// They join `launchAdditionalDirectories` too, so they take no restart.
     @ObservationIgnored var onGrantDirectories: (([String]) -> Void)?
@@ -123,7 +126,6 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// A fork's session has no transcript until its first turn ends, so
     /// resuming it before then fails.
     private var hasCompletedTurn = false
-    @ObservationIgnored private var remoteControlName: String?
 
     /// Requests waiting on the user. Never auto-answered: an unanswered
     /// request stalls its tool call indefinitely, which is the whole reason
@@ -416,6 +418,9 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     // MARK: - Lifecycle
 
+    /// False when no new process started: one is already running, or the
+    /// spawn failed.
+    @discardableResult
     func start(
         workingDirectory: String?,
         permissionMode: PermissionMode?,
@@ -428,8 +433,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
         addDirectories: [String] = []
-    ) {
-        guard process == nil else { return }
+    ) -> Bool {
+        guard process == nil else { return false }
         launchAdditionalDirectories = addDirectories
         didRequestFork = fork != nil
         launchCut = fork?.cutAfterMessageUUID
@@ -476,7 +481,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             Log.agent.error("Headless launch failed: \(error.localizedDescription, privacy: .public)")
             lastError = error.localizedDescription
             hasExited = true
-            return
+            return false
         }
         process = handler
         // A new process runs nothing yet, whatever a resumed transcript says
@@ -491,6 +496,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             requestID: requestID,
             sdkMcpServers: mcpServer.map { [$0.name] } ?? []
         ))
+        return true
     }
 
     /// The running agent's pid, or nil when this session has none.
@@ -1037,12 +1043,6 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         sessionCostUSD = sessionCostUSD ?? previous.sessionCostUSD
         contextWindow = contextWindow ?? previous.contextWindow
         contextUsedTokens = contextUsedTokens ?? previous.contextUsedTokens
-        switch previous.remoteControl {
-        case .connected, .connecting:
-            setRemoteControl(enabled: true, name: previous.remoteControlName)
-        case .disconnected, .failed:
-            break
-        }
         if previous.restartedAtTurnEnd { requestTitleIfDue() }
     }
 
@@ -1107,7 +1107,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// disable is acknowledged with a bare success, so nothing corrects it
     /// and the optimistic value stands.
     func setRemoteControl(enabled: Bool, name: String? = nil) {
-        if enabled { remoteControlName = name }
+        onRemoteControlIntentChanged?(enabled, name)
         updateRemoteControl(enabled ? .connecting : .disconnected)
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .remoteControl(enabled: enabled)
