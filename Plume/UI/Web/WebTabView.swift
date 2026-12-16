@@ -9,12 +9,12 @@ struct WebTabView: View {
     let isVisible: Bool
     let isFocused: Bool
 
-    @State private var page: WebPage?
+    @State private var page: WebTabPage?
 
     var body: some View {
         Group {
             if let page {
-                WebPageView(page: page, tab: tab, isVisible: isVisible, isFocused: isFocused)
+                WebTabPageView(page: page, tab: tab, isVisible: isVisible, isFocused: isFocused)
             } else {
                 Color.clear
             }
@@ -23,8 +23,8 @@ struct WebTabView: View {
     }
 }
 
-private struct WebPageView: View {
-    let page: WebPage
+private struct WebTabPageView: View {
+    let page: WebTabPage
     let tab: TaskTab
     let isVisible: Bool
     let isFocused: Bool
@@ -57,7 +57,7 @@ private struct WebPageView: View {
 }
 
 private struct WebNavigationBar: View {
-    let page: WebPage
+    let page: WebTabPage
     let tab: TaskTab
 
     @State private var address = ""
@@ -225,7 +225,7 @@ private struct WebLoadFailure: View {
 /// Where the page's web view mounts. A web view can be in only one window, so
 /// the newest mount takes it, and an older one offers to take it back.
 private struct WebViewSlot: View {
-    let page: WebPage
+    let page: WebTabPage
 
     @State private var id = UUID()
 

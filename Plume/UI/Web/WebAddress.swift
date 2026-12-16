@@ -7,6 +7,28 @@ nonisolated enum WebAddress {
     /// (`mailto:`, an app's own scheme) goes to the system.
     static let inTabSchemes: Set<String> = ["http", "https", "about", "blob", "data"]
 
+    enum NavigationPolicy: Equatable {
+        case allowInTab, cancel, openExternally
+    }
+
+    /// Only a click may hand a non-web scheme to the system, so a script
+    /// can't launch an app; `file:` never leaves the tab.
+    static func policy(for url: URL, userActivated: Bool) -> NavigationPolicy {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if inTabSchemes.contains(scheme) { return .allowInTab }
+        if scheme == "file" { return .cancel }
+        return userActivated ? .openExternally : .cancel
+    }
+
+    /// A new window opens in the default browser for a web URL, and for
+    /// another scheme only on a click.
+    static func newWindowPolicy(for url: URL, userActivated: Bool) -> NavigationPolicy {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "http" || scheme == "https" { return .openExternally }
+        if inTabSchemes.contains(scheme) { return .cancel }
+        return policy(for: url, userActivated: userActivated)
+    }
+
     /// The URL typed text names, or nil when it names none. A bare host
     /// (`claude.ai`, `localhost:8080/x`) gets `https://`, except `localhost`
     /// and IP addresses, which get `http://`.

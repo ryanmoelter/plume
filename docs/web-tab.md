@@ -14,7 +14,7 @@ A click on an artifact link ends in `TaskStore.openWebTab`. When a web tab in th
 
 SwiftData holds only `TaskTab.webURL`, the last main-frame URL the page committed, and the page's title in `TaskTab.title`. Each is written only when it changes. A URL the user types is not saved until it commits, so a failed address never replaces the page the tab shows.
 
-Everything else lives in `WebTabStore.shared`, one `WebPage` per tab ID. A page owns its `WKWebView`, created once and handed back on every mount, the way `MarkdownDocumentStore` keeps an editor. The tab unmounts while hidden, and a task switch keeps the page, its history and its scroll position. A page mirrors the view's URL, title, back and forward state, loading and progress through KVO, writing each observable only when it changes. `TaskStore.forgetTab` closes the page.
+Everything else lives in `WebTabStore.shared`, one `WebTabPage` per tab ID. A page owns its `WKWebView`, created once and handed back on every mount, the way `MarkdownDocumentStore` keeps an editor. The tab unmounts while hidden, and a task switch keeps the page, its history and its scroll position. A page mirrors the view's URL, title, back and forward state, loading and progress through KVO, writing each observable only when it changes. `TaskStore.forgetTab` closes the page.
 
 A page is created the first time its tab is shown, and it loads `webURL` then. A tab restored at launch loads nothing until the user shows it.
 

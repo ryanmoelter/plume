@@ -143,7 +143,7 @@ A markdown tab (`TabKind.markdown`) edits one file, `TaskTab.markdownPath`, with
 
 ## Web tabs
 
-A web tab (`TabKind.web`) shows one page, mainly a claude.ai artifact, in a `WKWebView`. **`docs/web-tab.md` is the reference.** SwiftData holds only `TaskTab.webURL`, the last committed URL; `WebTabStore` keeps each tab's `WebPage`, which owns its web view, per tab ID across remounts. Every web tab shares one persistent `WKWebsiteDataStore`, so one claude.ai sign-in serves them all. Passkeys don't work in a web view, and Plume never imports browser cookies. An artifact link follows `AppSettings.artifactLinkOpening`, and a user's click moves focus to the new tab while an agent's `plume open` leaves it alone.
+A web tab (`TabKind.web`) shows one page, mainly a claude.ai artifact, in a `WKWebView`. **`docs/web-tab.md` is the reference.** SwiftData holds only `TaskTab.webURL`, the last committed URL; `WebTabStore` keeps each tab's `WebTabPage`, which owns its web view, per tab ID across remounts. Every web tab shares one persistent `WKWebsiteDataStore`, so one claude.ai sign-in serves them all. Passkeys don't work in a web view, and Plume never imports browser cookies. An artifact link follows `AppSettings.artifactLinkOpening`, and a user's click moves focus to the new tab while an agent's `plume open` leaves it alone.
 
 ## Android device tabs
 

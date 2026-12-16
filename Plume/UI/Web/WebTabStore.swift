@@ -3,33 +3,37 @@ import Foundation
 import Observation
 import WebKit
 
-/// One `WebPage` per web tab ID, kept while the tab lives so a task switch
+/// One `WebTabPage` per web tab ID, kept while the tab lives so a task switch
 /// keeps the page, its history and its scroll position. `TaskStore.forgetTab`
 /// drops it.
 @MainActor
 final class WebTabStore {
     static let shared = WebTabStore()
 
-    private var pages: [UUID: WebPage] = [:]
+    private var pages: [UUID: WebTabPage] = [:]
 
     /// The tab's page, created and loaded from `TaskTab.webURL` the first time
     /// the tab is shown, so a tab restored at launch loads nothing until then.
-    func page(for tab: TaskTab) -> WebPage {
+    func page(for tab: TaskTab) -> WebTabPage {
         if let existing = pages[tab.id] { return existing }
-        let page = WebPage(tabID: tab.id) { [weak tab] url, title in
-            guard let tab else { return }
-            if let url, WebAddress.inTabSchemes.contains(url.scheme ?? ""), url.scheme != "about",
-               tab.webURL != url.absoluteString {
+        let page = WebTabPage(
+            tabID: tab.id,
+            didCommit: { [weak tab] url in
+                guard let tab, WebAddress.inTabSchemes.contains(url.scheme ?? ""), url.scheme != "about",
+                      tab.webURL != url.absoluteString else { return }
                 tab.webURL = url.absoluteString
+            },
+            didChangeTitle: { [weak tab] title in
+                guard let tab, !title.isEmpty, tab.title != title else { return }
+                tab.title = title
             }
-            if let title, !title.isEmpty, tab.title != title { tab.title = title }
-        }
+        )
         pages[tab.id] = page
         if let url = tab.webURL.flatMap(URL.init(string:)) { page.load(url) }
         return page
     }
 
-    func existingPage(for tabID: UUID) -> WebPage? {
+    func existingPage(for tabID: UUID) -> WebTabPage? {
         pages[tabID]
     }
 
@@ -43,7 +47,7 @@ final class WebTabStore {
 /// writing each value only when it changes.
 @MainActor
 @Observable
-final class WebPage {
+final class WebTabPage {
     /// Every web tab shares one persistent store, so signing in to claude.ai
     /// once signs in every tab, and the session survives a relaunch.
     private static let dataStore = WKWebsiteDataStore(
@@ -65,14 +69,16 @@ final class WebPage {
     private(set) var addressFocusRequest = 0
 
     @ObservationIgnored let webView: WKWebView
-    @ObservationIgnored private let delegate: WebPageDelegate
+    @ObservationIgnored private let delegate: WebTabPageDelegate
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var failedURL: URL?
-    @ObservationIgnored private let didChange: (URL?, String?) -> Void
+    @ObservationIgnored private let didCommit: (URL) -> Void
+    @ObservationIgnored private let didChangeTitle: (String) -> Void
 
-    init(tabID: UUID, didChange: @escaping (URL?, String?) -> Void) {
+    init(tabID: UUID, didCommit: @escaping (URL) -> Void, didChangeTitle: @escaping (String) -> Void) {
         self.tabID = tabID
-        self.didChange = didChange
+        self.didCommit = didCommit
+        self.didChangeTitle = didChangeTitle
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.dataStore
         // Google refuses sign-in from a user agent that names no browser.
@@ -83,7 +89,7 @@ final class WebPage {
         #endif
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
-        delegate = WebPageDelegate()
+        delegate = WebTabPageDelegate()
         delegate.page = self
         webView.navigationDelegate = delegate
         webView.uiDelegate = delegate
@@ -104,15 +110,14 @@ final class WebPage {
 
     private func sync() {
         let view = webView
-        let urlChanged = view.url != url
         let titleChanged = view.title != title
-        if urlChanged { url = view.url }
+        if view.url != url { url = view.url }
         if titleChanged { title = view.title }
         if view.canGoBack != canGoBack { canGoBack = view.canGoBack }
         if view.canGoForward != canGoForward { canGoForward = view.canGoForward }
         if view.isLoading != isLoading { isLoading = view.isLoading }
         if view.estimatedProgress != estimatedProgress { estimatedProgress = view.estimatedProgress }
-        if urlChanged || titleChanged { didChange(url, title) }
+        if titleChanged, let title { didChangeTitle(title) }
     }
 
     func load(_ url: URL) {
@@ -160,6 +165,10 @@ final class WebPage {
         webView.removeFromSuperview()
     }
 
+    fileprivate func committed(_ url: URL) {
+        didCommit(url)
+    }
+
     fileprivate func setError(_ message: String?, failing failed: URL? = nil) {
         if loadError != message { loadError = message }
         failedURL = message == nil ? nil : failed
@@ -169,35 +178,57 @@ final class WebPage {
         let error = error as NSError
         // A navigation the user or a policy replaced isn't a failure.
         if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
-        if error.domain == WKErrorDomain, error.code == 102 { return }
+        if error.domain == "WebKitErrorDomain", error.code == 102 { return }
         setError(error.localizedDescription, failing: error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? url)
     }
 }
 
-/// `WKWebView`'s delegates, apart from `WebPage` so the page stays a plain
+/// `WKWebView`'s delegates, apart from `WebTabPage` so the page stays a plain
 /// observable class.
 @MainActor
-private final class WebPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
-    weak var page: WebPage?
+private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
+    weak var page: WebTabPage?
 
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-        guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
+        guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
             return
         }
-        if WebAddress.inTabSchemes.contains(scheme) {
+        switch WebAddress.policy(for: url, userActivated: navigationAction.navigationType == .linkActivated) {
+        case .allowInTab:
             decisionHandler(.allow)
-            return
-        }
-        decisionHandler(.cancel)
-        // A frame can't launch an app on its own; only the page or a click can.
-        if navigationAction.targetFrame?.isMainFrame != false || navigationAction.navigationType == .linkActivated {
+        case .cancel:
+            decisionHandler(.cancel)
+        case .openExternally:
+            decisionHandler(.cancel)
             NSWorkspace.shared.open(url)
         }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
+    ) {
+        let response = navigationResponse.response as? HTTPURLResponse
+        let disposition = response?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        let isAttachment = navigationResponse.isForMainFrame && disposition.hasPrefix("attachment")
+        guard navigationResponse.canShowMIMEType, !isAttachment else {
+            decisionHandler(.cancel)
+            if let url = response?.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let url = webView.url { page?.committed(url) }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -223,7 +254,8 @@ private final class WebPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegat
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = navigationAction.request.url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+        if let url = navigationAction.request.url,
+           WebAddress.newWindowPolicy(for: url, userActivated: navigationAction.navigationType == .linkActivated) == .openExternally {
             NSWorkspace.shared.open(url)
         }
         return nil

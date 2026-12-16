@@ -149,3 +149,31 @@ struct WebOpenRequestTests {
         #expect(try JSONDecoder().decode(CLIRequest.self, from: data) == request)
     }
 }
+
+struct WebNavigationPolicyTests {
+    private func url(_ text: String) -> URL { URL(string: text)! }
+
+    @Test func webSchemesStayInTheTab() {
+        #expect(WebAddress.policy(for: url("https://claude.ai"), userActivated: false) == .allowInTab)
+        #expect(WebAddress.policy(for: url("http://localhost:3000"), userActivated: true) == .allowInTab)
+    }
+
+    @Test func otherSchemesOpenOnlyOnAClick() {
+        #expect(WebAddress.policy(for: url("smb://host/share"), userActivated: false) == .cancel)
+        #expect(WebAddress.policy(for: url("smb://host/share"), userActivated: true) == .openExternally)
+        #expect(WebAddress.policy(for: url("mailto:a@b.c"), userActivated: true) == .openExternally)
+        #expect(WebAddress.policy(for: url("mailto:a@b.c"), userActivated: false) == .cancel)
+    }
+
+    @Test func fileURLsNeverLeaveTheTab() {
+        #expect(WebAddress.policy(for: url("file:///Applications"), userActivated: true) == .cancel)
+        #expect(WebAddress.newWindowPolicy(for: url("file:///Applications"), userActivated: true) == .cancel)
+    }
+
+    @Test func newWindowsOpenWebURLsInTheBrowserAndOtherSchemesOnAClick() {
+        #expect(WebAddress.newWindowPolicy(for: url("https://example.com"), userActivated: false) == .openExternally)
+        #expect(WebAddress.newWindowPolicy(for: url("smb://host"), userActivated: false) == .cancel)
+        #expect(WebAddress.newWindowPolicy(for: url("smb://host"), userActivated: true) == .openExternally)
+        #expect(WebAddress.newWindowPolicy(for: url("data:text/html,hi"), userActivated: true) == .cancel)
+    }
+}
