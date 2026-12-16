@@ -110,7 +110,7 @@ struct StatusBadge: View {
     }
 
     static func glyph(status: TaskStatus, isUnread: Bool, showsRestingGlyph: Bool) -> Glyph {
-        if isUnread { return .unreadDot }
+        if isUnread, status != .waitingOnBackgroundTasks { return .unreadDot }
         switch status {
         // A finished turn the user has read is the resting state, so it
         // draws nothing unless asked; an unread one draws the dot instead.
@@ -119,6 +119,7 @@ struct StatusBadge: View {
         case .drafted: return .symbol(StatusSymbol.draft.filled, .secondary)
         case .working: return .working
         case .waitingOnSubagents: return .symbol(StatusSymbol.subagents.filled, .activity)
+        case .waitingOnBackgroundTasks: return .symbol(StatusSymbol.backgroundTasks.filled, .activity)
         case .done: return .symbol(StatusSymbol.done.filled, .success)
         case .planApproval: return .symbol(StatusSymbol.plan.filled, .attention)
         case .questionAsked: return .symbol(StatusSymbol.question.filled, .attention)

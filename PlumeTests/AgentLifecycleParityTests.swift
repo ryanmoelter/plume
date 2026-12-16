@@ -39,7 +39,7 @@ struct AgentLifecycleParityTests {
 
     @Test func movingStatusPreservesWorkAndRoutesLateHooksToTheDestination() {
         let tracker = BackgroundTaskTracker()
-        let engine = StatusEngine(backgroundTasks: tracker)
+        let engine = StatusEngine(backgroundTasks: tracker, hasLiveProcess: { _ in true })
         let tab = UUID(), source = UUID(), destination = UUID()
         engine.setStatus(.working, taskID: source, tabID: tab)
         let started = engine.workStarted(forTab: tab)
@@ -57,6 +57,7 @@ struct AgentLifecycleParityTests {
         engine.setStatus(.awaitingReply, taskID: source, tabID: tab)
         #expect(notifiedTasks == [destination])
         #expect(engine.status(forTask: source) == .notStarted)
-        #expect(engine.status(forTask: destination) == .awaitingReply)
+        #expect(engine.agentStatus(forTask: destination) == .awaitingReply)
+        #expect(engine.status(forTask: destination) == .waitingOnBackgroundTasks)
     }
 }

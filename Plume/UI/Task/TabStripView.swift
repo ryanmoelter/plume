@@ -346,7 +346,18 @@ private struct TabChip: View {
                     .plumeID(AccessibilityID.tabChipUnsaved, label: controlLabel)
             }
 
-            if let unseenHelp {
+            if tab.kind == .agent, StatusEngine.shared.status(forTab: tab.id) == .waitingOnBackgroundTasks {
+                Image(systemName: StatusSymbol.backgroundTasks.filled)
+                    .font(.caption)
+                    .foregroundStyle(ChatRole.activity(for: colorScheme))
+                    .help(TaskStatus.waitingOnBackgroundTasks.label)
+                    .plumeID(
+                        AccessibilityID.tabChipStatus,
+                        label: controlLabel,
+                        value: TaskStatus.waitingOnBackgroundTasks.rawValue
+                    )
+                    .transition(.opacity)
+            } else if let unseenHelp {
                 Circle()
                     .fill(ChatRole.attention(for: colorScheme))
                     .frame(width: 6, height: 6)

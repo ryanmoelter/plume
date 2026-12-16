@@ -207,6 +207,9 @@ enum AccessibilityID {
     static let tabChip = "tab-chip"
     static let tabChipClose = "tab-chip-close"
     static let tabChipProviderIcon = "tab-chip-provider-icon"
+    /// Present on an agent chip only while its tab waits on background tasks;
+    /// its value is the status's raw value.
+    static let tabChipStatus = "tab-chip-status"
     /// The arrow in front of a child session's title.
     static let tabChipChildMarker = "tab-chip-child-marker"
     static let tabChildrenToggle = "tab-children-toggle"

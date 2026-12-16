@@ -60,17 +60,37 @@ final class StatusEngine {
 
     @ObservationIgnored private let backgroundTasks: BackgroundTaskTracker
     @ObservationIgnored private let drafts: DraftStore
+    /// Whether a tab's agent process is still running. A terminal or Codex
+    /// tab keeps its inferred background tasks for up to 30 minutes after
+    /// its process dies, and those must not read as work in progress.
+    @ObservationIgnored private let hasLiveProcess: @MainActor (UUID) -> Bool
 
-    init(backgroundTasks: BackgroundTaskTracker = .shared, drafts: DraftStore = .shared) {
+    init(
+        backgroundTasks: BackgroundTaskTracker = .shared,
+        drafts: DraftStore = .shared,
+        hasLiveProcess: @escaping @MainActor (UUID) -> Bool = StatusEngine.liveProcessInManagers
+    ) {
         self.backgroundTasks = backgroundTasks
         self.drafts = drafts
+        self.hasLiveProcess = hasLiveProcess
+    }
+
+    private static func liveProcessInManagers(_ tabID: UUID) -> Bool {
+        if let session = AgentSessionManager.shared.existingSession(for: tabID) { return !session.hasExited }
+        if let terminal = SurfaceManager.shared.existingSession(for: tabID) { return !terminal.hasExited }
+        return false
+    }
+
+    private func backgroundTasksRunning(tabID: UUID) -> Bool {
+        !backgroundTasks.inFlight(tabID: tabID).isEmpty && hasLiveProcess(tabID)
     }
 
     // MARK: - Reading
 
     /// A tab's status as the user should see it: its own, unless its
-    /// subagents are still working and its own status would read as finished,
-    /// or its composer holds a draft and its own status is a resting one.
+    /// subagents are still working or its live process still runs background
+    /// tasks and its own status would read as finished, or its composer holds
+    /// a draft and its own status is a resting one.
     ///
     /// Reads `DraftStore`, so a view showing it follows the draft. Code that
     /// reacts to what the agent did reads `agentStatus(forTab:)` instead.
@@ -79,13 +99,15 @@ final class StatusEngine {
             own: ownStatus(forTab: id),
             subagentsWorking: subagentsWorking(tabID: id),
             dormant: dormantTabs.contains(id),
-            hasDraft: drafts.hasDraft(forTab: id)
+            hasDraft: drafts.hasDraft(forTab: id),
+            backgroundTasksRunning: backgroundTasksRunning(tabID: id)
         )
     }
 
-    /// `status(forTab:)` without the draft. Observers get this, so a turn that
-    /// ends with a draft waiting still reads as `awaitingReply` to the unread
-    /// mark and the notifier, and typing never reports a status change.
+    /// `status(forTab:)` without the draft or background tasks. Observers get
+    /// this, so a turn that ends with a draft waiting still reads as
+    /// `awaitingReply` to the unread mark and the notifier, and neither typing
+    /// nor a task finishing reports a status change.
     func agentStatus(forTab id: UUID) -> TaskStatus {
         Self.effectiveStatus(
             own: ownStatus(forTab: id),
@@ -135,6 +157,10 @@ final class StatusEngine {
     /// Restored tabs are dormant and never raised at all: their subagents'
     /// "working" is the state the transcript was left in, not a live process.
     ///
+    /// Running background tasks raise a settled tab to
+    /// `waitingOnBackgroundTasks`, below every other status. A dormant tab has
+    /// no process, so its tracker entries are never raised.
+    ///
     /// A draft shows over a resting or interrupted status, since the user's
     /// next message is the news there; anything the agent is doing or wants,
     /// and an error, outranks it.
@@ -142,11 +168,16 @@ final class StatusEngine {
         own: TaskStatus,
         subagentsWorking: Bool,
         dormant: Bool = false,
-        hasDraft: Bool = false
+        hasDraft: Bool = false,
+        backgroundTasksRunning: Bool = false
     ) -> TaskStatus {
-        let status = raised(own, subagentsWorking: subagentsWorking && !dormant)
+        var status = raised(own, subagentsWorking: subagentsWorking && !dormant)
+        if backgroundTasksRunning, !dormant, status == .notStarted || status == .awaitingReply {
+            status = .waitingOnBackgroundTasks
+        }
         switch status {
-        case .notStarted, .awaitingReply, .interrupted, .interruptedByRestart: return hasDraft ? .drafted : status
+        case .notStarted, .awaitingReply, .waitingOnBackgroundTasks, .interrupted, .interruptedByRestart:
+            return hasDraft ? .drafted : status
         default: return status
         }
     }
@@ -157,7 +188,7 @@ final class StatusEngine {
         case .notStarted, .awaitingReply, .waitingOnSubagents:
             return .waitingOnSubagents
         case .working, .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput,
-             .error, .interrupted, .interruptedByRestart, .done, .drafted:
+             .error, .interrupted, .interruptedByRestart, .done, .drafted, .waitingOnBackgroundTasks:
             return own
         }
     }
