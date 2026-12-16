@@ -83,6 +83,13 @@ final class CLICommandHandler {
 
     var frontmostWindow: WindowRegistration? { frontmostFirst.first }
 
+    /// The frontmost window showing `taskID`, else the frontmost window.
+    func window(showing taskID: UUID?) -> NSWindow? {
+        let windows = frontmostFirst
+        let showing = windows.first { taskID != nil && $0.selectedTaskID() == taskID }?.window()
+        return showing ?? windows.lazy.compactMap { $0.window() }.first
+    }
+
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
         TerminalAlerts.shared.notify(tabID: tabID, title: title, body: body)
     }
@@ -113,6 +120,8 @@ final class CLICommandHandler {
             return .success
         case .newTab(let params):
             return await newTab(params)
+        case .openMarkdown(let params):
+            return openMarkdown(params)
         case .newTask(let params):
             return await newTask(params)
         case .openSettings(let params):
@@ -459,12 +468,15 @@ final class CLICommandHandler {
     }
 
     /// Deletes a task through `TaskStore`, which closes its terminals. A no-op when no open
-    /// window's store has it.
+    /// window's store has it, or when it has a markdown tab that needs saving, since nothing
+    /// here can ask the user; deleting it from the sidebar asks.
     func deleteTask(_ id: UUID) {
         for registration in frontmostFirst {
             let tasks = (try? registration.context.fetch(FetchDescriptor<WorkTask>())) ?? []
             guard let task = tasks.first(where: { $0.id == id }) else { continue }
             guard !task.isSurface else { return }
+            let store = MarkdownDocumentStore.shared
+            guard !task.tabs.contains(where: { $0.kind == .markdown && store.needsSave(tabID: $0.id) }) else { return }
             TaskStore.delete(task, in: registration.context)
             return
         }
@@ -569,6 +581,41 @@ final class CLICommandHandler {
         response.taskID = task.id
         response.tabID = tab?.id
         response.issue = identifier
+        return response
+    }
+
+    /// Unless asked to select it, the tab opens behind the user's selection.
+    private func openMarkdown(_ params: CLIRequest.OpenMarkdown) -> CLIResponse {
+        guard params.path.hasPrefix("/") else { return .failure("path must be absolute: \(params.path)") }
+        guard MarkdownFileKind.isMarkdown(path: params.path) else { return .failure("not a markdown file: \(params.path)") }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: params.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            return .failure("no such file: \(params.path)")
+        }
+        let found: (task: WorkTask, context: ModelContext)?
+        if let taskID = params.taskID {
+            found = frontmostFirst.lazy.compactMap { window in window.task(taskID).map { (task: $0, context: window.context) } }.first
+        } else if let tabID = params.tabID {
+            found = currentTask(ofTab: tabID)
+        } else {
+            return .failure("markdown.open needs a taskID or tabID")
+        }
+        guard let (task, context) = found else {
+            return .failure("no Plume task for \((params.taskID ?? params.tabID)?.uuidString ?? "")")
+        }
+        guard TaskStore.canAddTab(.markdown, to: task) else {
+            return .failure("task \(task.id.uuidString) takes no markdown tabs")
+        }
+        guard !task.isArchived else {
+            return .failure("task \(task.id.uuidString) is archived")
+        }
+        let existed = TaskStore.markdownTab(path: params.path, in: task) != nil
+        let tab = TaskStore.openMarkdownTab(path: params.path, in: task, selecting: params.select, context: context)
+        if params.select { frontmostFirst.first { $0.context === context }?.reveal(task.id) }
+        var response = CLIResponse.success
+        response.tabID = tab.id
+        response.taskID = task.id
+        response.created = !existed
         return response
     }
 

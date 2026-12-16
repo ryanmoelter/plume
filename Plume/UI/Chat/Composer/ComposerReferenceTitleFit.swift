@@ -110,7 +110,7 @@ enum ComposerReferenceTitleFit {
         guard containerWidth > 2 * container.lineFragmentPadding + metrics.fontSize else { return nil }
         let ns = storage.string as NSString
         let neighbors = neighbors ?? Neighbors.of(
-            chip, among: (textView as? ComposerNSTextView)?.referenceChips ?? [], textLength: ns.length
+            chip, among: (textView as? MarkdownTextView)?.referenceChips ?? [], textLength: ns.length
         )
         let previousChipEnd = neighbors.previousChipEnd
         let nextChipStart = neighbors.nextChipStart
@@ -244,7 +244,7 @@ final class ComposerReferenceTitleFitter {
     /// set in place and only that paragraph is laid out again, plus the text
     /// after it when the paragraph's height changed.
     func fit(_ textView: NSTextView, within range: NSRange?, metrics: ComposerMarkdownMetrics) -> [ComposerReferenceChip]? {
-        guard let composer = textView as? ComposerNSTextView,
+        guard let composer = textView as? MarkdownTextView,
               let storage = textView.textStorage,
               let layoutManager = textView.textLayoutManager,
               let contentManager = layoutManager.textContentManager

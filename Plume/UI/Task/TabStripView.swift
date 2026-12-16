@@ -58,7 +58,9 @@ struct TabStripView: View {
                         // Unread.
                         UnreadStore.shared.markFocusedTabViewed()
                     },
-                    close: { TaskStore.closeTab(tab, in: context) },
+                    close: {
+                        MarkdownUnsavedChanges.confirmClose(tab) { TaskStore.closeTab(tab, in: context) }
+                    },
                     moveToNewTask: { moveToNewTask(tab) }
                 )
                 .draggableTab(tab)
@@ -133,6 +135,9 @@ struct TabStripView: View {
             } label: {
                 Label("Device Tab", systemImage: "ipad.landscape.and.iphone")
             }
+            Button(action: openMarkdownFile) {
+                Label("Markdown File…", systemImage: "doc.text")
+            }
         } label: {
             Image(systemName: "plus")
                 .frame(width: 22, height: 22)
@@ -146,6 +151,11 @@ struct TabStripView: View {
         .plumeMenuItem(AccessibilityID.newChatTabMenuItem, label: paneLabel) { addTab(.agent) }
         .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
         .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
+        .plumeMenuItem(AccessibilityID.newMarkdownTabMenuItem, label: paneLabel, invoke: openMarkdownFile)
+    }
+
+    private func openMarkdownFile() {
+        MarkdownOpenPrompt.shared.show(for: task, pane: pane)
     }
 
     /// The shown chips' horizontal extents, in strip order.
@@ -267,6 +277,10 @@ private struct TabChip: View {
         tab.hasConversation
     }
 
+    private var hasUnsavedChanges: Bool {
+        tab.kind == .markdown && MarkdownDocumentStore.shared.needsSave(tabID: tab.id)
+    }
+
     /// An attached child needs no marker: the strip's underline groups it.
     private var isDetachedChild: Bool {
         TaskStore.isDetachedChild(tab)
@@ -311,12 +325,26 @@ private struct TabChip: View {
                 Image(systemName: ReviewQueueTabView.symbol)
                     .font(.caption)
                     .accessibilityHidden(true)
+            case .markdown:
+                Image(systemName: "doc.text")
+                    .font(.caption)
+                    .accessibilityHidden(true)
             }
             Text(chipTitle)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .font(.callout)
                 .frame(maxWidth: 180, alignment: .leading)
+                .help(tab.kind == .markdown ? (tab.markdownPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
+
+            if hasUnsavedChanges {
+                Circle()
+                    .fill(Color(nsColor: .secondaryLabelColor))
+                    .frame(width: 6, height: 6)
+                    .help("Unsaved changes")
+                    .transition(.opacity)
+                    .plumeID(AccessibilityID.tabChipUnsaved, label: controlLabel)
+            }
 
             if let unseenHelp {
                 Circle()
@@ -340,6 +368,7 @@ private struct TabChip: View {
                 .plumeID(AccessibilityID.tabChipClose, label: controlLabel, invoke: close)
             }
         }
+        .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
         .foregroundStyle(themeForeground ?? .primary)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -356,6 +385,12 @@ private struct TabChip: View {
             invoke: select
         )
         .contextMenu {
+            if tab.kind == .markdown {
+                Button("Save") { MarkdownTabActions.save(tab) }
+                    .disabled(!hasUnsavedChanges)
+                Button("Reveal in Finder") { MarkdownTabActions.revealInFinder(tab) }
+                Divider()
+            }
             if tab.isEmulatorTab {
                 Button("Shut Down Emulator…") { isConfirmingEmulatorShutDown = true }
                     .disabled(!DeviceSessionManager.shared.canShutDownEmulator(for: tab.id))
@@ -483,6 +518,15 @@ private struct TabChip: View {
 
     private var contextMenuItems: some View {
         Color.clear
+            .plumeMenuItem(
+                AccessibilityID.markdownSaveMenuItem,
+                label: controlLabel,
+                isPresent: tab.kind == .markdown,
+                isEnabled: hasUnsavedChanges
+            ) { MarkdownTabActions.save(tab) }
+            .plumeMenuItem(AccessibilityID.markdownRevealMenuItem, label: controlLabel, isPresent: tab.kind == .markdown) {
+                MarkdownTabActions.revealInFinder(tab)
+            }
             .plumeMenuItem(
                 AccessibilityID.shutDownEmulatorMenuItem,
                 label: controlLabel,

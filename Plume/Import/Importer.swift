@@ -33,6 +33,20 @@ enum Importer {
         }
     }
 
+    /// The `stableID`s of imported tasks with a markdown tab whose edits
+    /// replacing the task would lose. Importing skips those.
+    static func unsavedMarkdownStableIDs(in context: ModelContext) -> Set<String> {
+        let descriptor = FetchDescriptor<WorkTask>(
+            predicate: #Predicate { $0.importedStableID != nil }
+        )
+        let tasks = (try? context.fetch(descriptor)) ?? []
+        return Set(tasks.filter(hasUnsavedMarkdown).compactMap(\.importedStableID))
+    }
+
+    private static func hasUnsavedMarkdown(_ task: WorkTask) -> Bool {
+        task.tabs.contains { $0.kind == .markdown && MarkdownDocumentStore.shared.needsSave(tabID: $0.id) }
+    }
+
     /// Every session id a tab already holds. `--resume` is not a fork, so a
     /// candidate may not claim one of these.
     static func heldSessionIDs(in context: ModelContext) -> Set<String> {
@@ -44,11 +58,15 @@ enum Importer {
     /// those rows before anyone presses Import.
     static func marking(
         _ candidates: [ImportCandidate],
-        alreadyImported: Set<String>
+        alreadyImported: Set<String>,
+        unsavedMarkdown: Set<String> = []
     ) -> [ImportCandidate] {
         candidates.map { candidate in
             var marked = candidate
             marked.isAlreadyImported = alreadyImported.contains(candidate.stableID)
+            if marked.rejection == nil, unsavedMarkdown.contains(candidate.stableID) {
+                marked.rejection = .unsavedMarkdown
+            }
             return marked
         }
     }
@@ -76,6 +94,7 @@ enum Importer {
             let replaced = imported.contains(candidate.stableID)
                 ? tasks.first { $0.importedStableID == candidate.stableID }
                 : nil
+            if let replaced, hasUnsavedMarkdown(replaced) { continue }
             let inheritedIndex = replaced?.orderIndex
             let inheritedGroup = replaced?.group
             if let replaced {

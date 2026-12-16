@@ -1,0 +1,344 @@
+import AppKit
+import SwiftData
+import UniformTypeIdentifiers
+
+/// What the user chose in an unsaved-changes alert.
+enum UnsavedChangesChoice {
+    case save
+    case discard
+    case cancel
+}
+
+/// The alerts that guard a markdown tab's unsaved changes, and the actions
+/// its chip and the menu bar share. `TaskStore` stays free of UI; every
+/// close, removal and quit asks here first.
+@MainActor
+enum MarkdownUnsavedChanges {
+    struct AlertText: Equatable {
+        let title: String
+        let message: String
+        let saveTitle: String
+    }
+
+    nonisolated static func closeAlertText(fileName: String) -> AlertText {
+        AlertText(
+            title: "Save changes to \(fileName)?",
+            message: "Your changes will be lost if you don't save them.",
+            saveTitle: "Save"
+        )
+    }
+
+    nonisolated static func removalAlertText(fileNames: [String], verb: String) -> AlertText {
+        let list = fileNames.map { "• \($0)" }.joined(separator: "\n")
+        let noun = fileNames.count == 1 ? "a file" : "\(fileNames.count) files"
+        return AlertText(
+            title: "\(verb) this task with unsaved changes in \(noun)?",
+            message: list + "\n\nYour changes will be lost if you don't save them.",
+            saveTitle: fileNames.count == 1 ? "Save" : "Save All"
+        )
+    }
+
+    nonisolated static func quitAlertText(fileNames: [String]) -> AlertText {
+        let noun = fileNames.count == 1 ? "1 file" : "\(fileNames.count) files"
+        return AlertText(
+            title: "You have unsaved changes in \(noun).",
+            message: fileNames.map { "• \($0)" }.joined(separator: "\n")
+                + "\n\nYour changes will be lost if you don't save them.",
+            saveTitle: fileNames.count == 1 ? "Save" : "Save All"
+        )
+    }
+
+    /// A sheet on `window`, which keeps the main run loop running while it
+    /// waits; app-modal only when there is no window.
+    static func ask(_ text: AlertText, in window: NSWindow?) async -> UnsavedChangesChoice {
+        choice(for: await present(choiceAlert(text), in: window))
+    }
+
+    /// App-modal, for a caller that can't wait on a task.
+    static func askModally(_ text: AlertText) -> UnsavedChangesChoice {
+        choice(for: choiceAlert(text).runModal())
+    }
+
+    private static func choiceAlert(_ text: AlertText) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = text.title
+        alert.informativeText = text.message
+        alert.addButton(withTitle: text.saveTitle)
+        alert.addButton(withTitle: "Cancel")
+        let discard = alert.addButton(withTitle: "Don't Save")
+        discard.hasDestructiveAction = true
+        alert.alertStyle = .warning
+        return alert
+    }
+
+    private static func choice(for response: NSApplication.ModalResponse) -> UnsavedChangesChoice {
+        switch response {
+        case .alertFirstButtonReturn: .save
+        case .alertThirdButtonReturn: .discard
+        default: .cancel
+        }
+    }
+
+    #if DEBUG
+    /// The sheets `present` is waiting on, in the order they were shown, for
+    /// the control server's `markdown.alert`.
+    private(set) static var shownSheets: [NSAlert] = []
+    #endif
+
+    @discardableResult
+    private static func present(_ alert: NSAlert, in window: NSWindow?) async -> NSApplication.ModalResponse {
+        guard let window else { return alert.runModal() }
+        #if DEBUG
+        shownSheets.append(alert)
+        defer { shownSheets.removeAll { $0 === alert } }
+        #endif
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+        }
+    }
+
+    nonisolated static func overwriteAlertText(fileName: String) -> AlertText {
+        AlertText(
+            title: "\(fileName) changed on disk.",
+            message: "Saving will replace the changes made outside Plume.",
+            saveTitle: "Save Anyway"
+        )
+    }
+
+    /// Whether a save the user asked for may go on. Saving over a change
+    /// made outside Plume asks first.
+    static func confirmOverwrite(_ document: MarkdownDocument, in window: NSWindow?) async -> Bool {
+        guard document.saveReplacesOutsideChange else { return true }
+        return await present(overwriteAlert(fileName: document.fileName), in: window) == .alertFirstButtonReturn
+    }
+
+    private static func confirmOverwriteModally(_ document: MarkdownDocument) -> Bool {
+        guard document.saveReplacesOutsideChange else { return true }
+        return overwriteAlert(fileName: document.fileName).runModal() == .alertFirstButtonReturn
+    }
+
+    private static func overwriteAlert(fileName: String) -> NSAlert {
+        let text = overwriteAlertText(fileName: fileName)
+        let alert = NSAlert()
+        alert.messageText = text.title
+        alert.informativeText = text.message
+        alert.addButton(withTitle: text.saveTitle)
+        alert.addButton(withTitle: "Cancel")
+        alert.alertStyle = .warning
+        return alert
+    }
+
+    static func showError(_ error: Error, in window: NSWindow?) async {
+        await present(errorAlert(error), in: window)
+    }
+
+    private static func errorAlert(_ error: Error) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "The file couldn't be saved."
+        alert.informativeText = error.localizedDescription
+        alert.alertStyle = .warning
+        return alert
+    }
+
+    /// The window an alert about `task` attaches to.
+    static func window(for task: WorkTask?) -> NSWindow? {
+        CLICommandHandler.shared.window(showing: task?.id) ?? NSApp.keyWindow ?? NSApp.mainWindow
+    }
+
+    /// Tabs and tasks with a question already on screen, so a second request
+    /// doesn't queue a second sheet behind it.
+    private static var asking: Set<UUID> = []
+
+    /// Runs `close` once the tab's unsaved changes are saved or discarded. A
+    /// failed save keeps the tab open, and typing during the save asks again.
+    static func confirmClose(_ tab: TaskTab, then close: @escaping () -> Void) {
+        guard unsavedDocument(of: tab) != nil else { return close() }
+        guard asking.insert(tab.id).inserted else { return }
+        Task {
+            await askToClose(tab, then: close)
+            asking.remove(tab.id)
+        }
+    }
+
+    private static func askToClose(_ tab: TaskTab, then close: () -> Void) async {
+        guard isLive(tab) else { return }
+        guard let document = unsavedDocument(of: tab) else { return close() }
+        let window = window(for: tab.task)
+        switch await ask(closeAlertText(fileName: document.fileName), in: window) {
+        case .save:
+            guard await confirmOverwrite(document, in: window) else { return }
+            do {
+                try await document.save()
+            } catch {
+                return await showError(error, in: window)
+            }
+            await askToClose(tab, then: close)
+        case .discard:
+            if isLive(tab) { close() }
+        case .cancel: break
+        }
+    }
+
+    /// Runs `proceed` once every unsaved markdown tab of `task` is saved or
+    /// discarded. Typing during the save asks again.
+    static func confirmRemoval(of task: WorkTask, verb: String, then proceed: @escaping () -> Void) {
+        guard task.tabs.contains(where: { unsavedDocument(of: $0) != nil }) else { return proceed() }
+        guard asking.insert(task.id).inserted else { return }
+        Task {
+            await askToRemove(task, verb: verb, then: proceed)
+            asking.remove(task.id)
+        }
+    }
+
+    private static func askToRemove(_ task: WorkTask, verb: String, then proceed: () -> Void) async {
+        guard isLive(task) else { return }
+        let documents = task.tabs.compactMap(unsavedDocument(of:))
+        guard !documents.isEmpty else { return proceed() }
+        let window = window(for: task)
+        switch await ask(removalAlertText(fileNames: documents.map(\.fileName), verb: verb), in: window) {
+        case .save:
+            for document in documents {
+                guard await confirmOverwrite(document, in: window) else { return }
+            }
+            do {
+                for document in documents { try await document.save() }
+            } catch {
+                return await showError(error, in: window)
+            }
+            await askToRemove(task, verb: verb, then: proceed)
+        case .discard:
+            if isLive(task) { proceed() }
+        case .cancel: break
+        }
+    }
+
+    /// Whether quitting may go on. App-modal, and saves on the main thread,
+    /// since `applicationShouldTerminate` can't wait on a task.
+    static func confirmQuit(store: MarkdownDocumentStore = .shared) -> Bool {
+        let documents = store.unsavedDocuments
+        guard !documents.isEmpty else { return true }
+        switch askModally(quitAlertText(fileNames: documents.map(\.fileName))) {
+        case .save:
+            guard documents.allSatisfy(confirmOverwriteModally) else { return false }
+            do {
+                for document in documents { try document.saveNow() }
+                return true
+            } catch {
+                errorAlert(error).runModal()
+                return false
+            }
+        case .discard: return true
+        case .cancel: return false
+        }
+    }
+
+    /// False once deleted, which a save's await gives the user time to do.
+    private static func isLive(_ model: some PersistentModel) -> Bool {
+        model.modelContext != nil && !model.isDeleted
+    }
+
+    private static func unsavedDocument(of tab: TaskTab) -> MarkdownDocument? {
+        guard tab.kind == .markdown, let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id),
+              document.needsSave else { return nil }
+        return document
+    }
+}
+
+/// What a markdown tab's chip and the menu bar do to it.
+@MainActor
+enum MarkdownTabActions {
+    /// A no-op unless the document `canSave`, since a menu item's enabled
+    /// state can lag the document.
+    static func save(_ tab: TaskTab) {
+        guard let document = MarkdownDocumentStore.shared.existingDocument(for: tab.id), document.canSave else { return }
+        let window = MarkdownUnsavedChanges.window(for: tab.task)
+        Task {
+            guard await MarkdownUnsavedChanges.confirmOverwrite(document, in: window) else { return }
+            do {
+                try await document.save()
+            } catch {
+                await MarkdownUnsavedChanges.showError(error, in: window)
+            }
+        }
+    }
+
+    static func revealInFinder(_ tab: TaskTab) {
+        guard let path = tab.markdownPath else { return }
+        revealInFinder(path: path)
+    }
+
+    static func revealInFinder(path: String) {
+        let url = URL(fileURLWithPath: path)
+        Task.detached(priority: .userInitiated) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    /// Asks for a markdown file with a modal panel starting in `directory`,
+    /// and opens it as a tab of `task` in `pane`, or the focused pane when nil.
+    static func chooseAndOpen(in task: WorkTask, pane: Int? = nil, directory: String?, context: ModelContext) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = MarkdownFileKind.extensions.compactMap { UTType(filenameExtension: $0) } + [.plainText]
+        if let directory {
+            panel.directoryURL = URL(fileURLWithPath: directory, isDirectory: true)
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        TaskStore.openMarkdownTab(path: url.path, in: task, pane: pane, context: context)
+    }
+}
+
+/// Opens a markdown file a chat link names as a tab of the task on screen,
+/// in the window the click came from. Each `TaskDetailView` registers
+/// itself.
+@MainActor
+final class MarkdownTabOpening {
+    static let shared = MarkdownTabOpening()
+
+    private final class Entry {
+        weak var window: NSWindow?
+        /// Nil while the view shows a task that takes no markdown tabs.
+        var handler: ((String) -> Void)?
+    }
+
+    private var entries: [UUID: Entry] = [:]
+
+    func register(owner: UUID, handler: @escaping (String) -> Void) {
+        entry(for: owner).handler = handler
+    }
+
+    /// Keeps the owner's window, which `WindowProbe` reports only once, for
+    /// when it registers again.
+    func suspend(owner: UUID) {
+        entry(for: owner).handler = nil
+    }
+
+    func setWindow(_ window: NSWindow?, for owner: UUID) {
+        entries[owner]?.window = window
+    }
+
+    func unregister(owner: UUID) {
+        entries[owner] = nil
+    }
+
+    private func entry(for owner: UUID) -> Entry {
+        if let entry = entries[owner] { return entry }
+        let entry = Entry()
+        entries[owner] = entry
+        return entry
+    }
+
+    /// False when no task that takes markdown tabs is on screen in the key
+    /// or main window, so the caller falls back to revealing the file.
+    @discardableResult
+    func open(path: String) -> Bool {
+        let windows = entries.filter { $0.value.handler != nil }.mapValues { $0.window?.windowNumber }
+        guard let owner = PullRequestOpening.owner(
+            among: windows, keyWindow: NSApp.keyWindow?.windowNumber, mainWindow: NSApp.mainWindow?.windowNumber
+        ), let handler = entries[owner]?.handler else { return false }
+        handler(path)
+        return true
+    }
+}

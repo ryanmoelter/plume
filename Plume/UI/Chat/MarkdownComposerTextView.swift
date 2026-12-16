@@ -195,21 +195,13 @@ struct MarkdownComposerTextView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: MarkdownTextCoordinator {
         private let textBinding: Binding<String>
         private let focusBinding: Binding<Bool>
         var onSend: () -> Void
-        var placeholder: String
         var onTextChange: (String) -> Void
         var onCaretChange: (Int) -> Void
         weak var host: ScrollableComposerTextView?
-        weak var textView: ComposerNSTextView?
-        private(set) var fontSize: CGFloat = 0
-        var recognizedSlashCommandNames: Set<String> = []
-        var recognizedSkillNames: Set<String> = []
-        var isCommandMode = false
-        var accentTint: SidebarTint?
-        var isActive = true
         var referenceResolver: ComposerReferenceResolver? {
             didSet {
                 guard oldValue != referenceResolver else { return }
@@ -219,7 +211,6 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             }
         }
         var referencePalette: ReferenceChipPalette?
-        var activeMention: NSRange?
         var referenceLookupDelay: Duration = .milliseconds(150)
         private var attemptedReferences: Set<MentionReference.Kind> = []
         /// What the running lookup was started for.
@@ -231,9 +222,6 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         /// because writing SwiftUI state during a view update is undefined.
         var isUpdatingView = false
         var lastFocusRequest = false
-        /// The composer's own, so replacing the text from outside can drop
-        /// steps recorded against the old text without touching the window's.
-        private let undoManager = UndoManager()
 
         init(
             text: Binding<String>,
@@ -246,114 +234,17 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             self.textBinding = text
             self.focusBinding = isFocused
             self.onSend = onSend
-            self.placeholder = placeholder
             self.onTextChange = onTextChange
             self.onCaretChange = onCaretChange
+            super.init()
+            self.placeholder = placeholder
         }
 
-        /// Styles for a change from outside a keystroke. A new text, font size,
-        /// body font or accent restyles every line; any other change restyles
-        /// only the lines it touches. `caret` replaces the selection, and the
-        /// styling reads it: a chip the caret is in stays plain text.
-        func apply(text: String, fontSize: CGFloat, to textView: NSTextView, caret: Int? = nil) {
-            let bodyFont = isCommandMode
-                ? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-                : NSFont.composerBody(ofSize: fontSize)
-            let isWholeText = textView.string != text || self.fontSize != fontSize
-                || (textView as? ComposerNSTextView)?.bodyFont != bodyFont
-            self.fontSize = fontSize
-            var selectedRanges = textView.selectedRanges
-            if textView.string != text {
-                textView.string = text
-                undoManager.removeAllActions()
-            }
-            if let caret {
-                selectedRanges = [NSValue(range: NSRange(location: min(caret, (text as NSString).length), length: 0))]
-            }
-            // Setting the font resets every character's font, so it happens
-            // only when everything is restyled anyway.
-            if isWholeText {
-                textView.font = bodyFont
-            }
-            (textView as? ComposerNSTextView)?.bodyFont = bodyFont
-            textView.typingAttributes = [.font: bodyFont, .foregroundColor: NSColor.labelColor]
-            let accent = ThemeChrome.accentNSColor(isActive: isActive)
-            textView.insertionPointColor = accent
-            textView.selectedTextAttributes = [.backgroundColor: accent.withAlphaComponent(0.3)]
-            style(textView, text: text, caret: selectedRanges.first?.rangeValue ?? textView.selectedRange(), accent: accent, incrementally: !isWholeText)
-            (textView as? ComposerNSTextView)?.markdownMetrics = isCommandMode ? nil : ComposerMarkdownMetrics(fontSize: fontSize)
-            if isWholeText {
-                layOutAllText(in: textView)
-            } else {
-                layOutRestyledText(in: textView)
-            }
-            textView.selectedRanges = selectedRanges
-            updatePlaceholderVisibility(textView)
-        }
-
-        /// A restyle invalidates every line's layout, and TextKit 2 then
-        /// estimates the height of lines outside the viewport. Scrolling to the
-        /// caret and placing decorations against those estimates lands them in
-        /// the wrong place, so the whole text is laid out for real.
-        private func layOutAllText(in textView: NSTextView) {
-            if let composer = textView as? ComposerNSTextView { return composer.layOutAllText() }
-            guard let layoutManager = textView.textLayoutManager else { return }
-            layoutManager.ensureLayout(for: layoutManager.documentRange)
-        }
-
-        /// Lays out from the first line the last restyle touched to the end:
-        /// lines above it kept their layout, and lines below it moved.
-        private func layOutRestyledText(in textView: NSTextView) {
-            if (textView as? ComposerNSTextView)?.needsFullLayout == true { return layOutAllText(in: textView) }
-            guard let restyled = styleSnapshot?.restyled else {
-                if styleSnapshot == nil { layOutAllText(in: textView) }
-                return
-            }
-            guard let layoutManager = textView.textLayoutManager,
-                  let contentManager = layoutManager.textContentManager,
-                  let start = contentManager.location(layoutManager.documentRange.location, offsetBy: restyled.location),
-                  let range = NSTextRange(location: start, end: layoutManager.documentRange.endLocation)
-            else { return layOutAllText(in: textView) }
-            layoutManager.ensureLayout(for: range)
-            fitReferenceTitles(in: textView, within: restyled)
-        }
-
-        private let titleFitter = ComposerReferenceTitleFitter()
-
-        /// Fits titled chips to their lines, once the text is laid out.
-        func fitReferenceTitles(in textView: NSTextView, within range: NSRange?) {
-            guard let metrics = (textView as? ComposerNSTextView)?.markdownMetrics,
-                  let chips = titleFitter.fit(textView, within: range, metrics: metrics)
-            else { return }
-            styleSnapshot = styleSnapshot?.replacingReferences(chips)
-            textView.needsDisplay = true
+        override func contentDidReflow() {
             host?.invalidateContentHeight()
         }
 
-        /// What the last restyle styled from, so the next can restyle only
-        /// the lines that changed.
-        private var styleSnapshot: MarkdownComposerStyler.Snapshot?
-
-        private func style(_ textView: NSTextView, text: String, caret: NSRange, accent: NSColor, incrementally: Bool = true) {
-            let chips = titleFitter.applyingLimits(to: referenceChips(in: text, caret: caret), in: text)
-            let unchanged = (textView as? ComposerNSTextView)?.takeUnchangedEnds()
-            styleSnapshot = MarkdownComposerStyler.style(
-                textView.textStorage!,
-                text: text,
-                fontSize: fontSize,
-                recognizedSlashCommandNames: recognizedSlashCommandNames,
-                recognizedSkillNames: recognizedSkillNames,
-                isCommandMode: isCommandMode,
-                accent: accent,
-                references: chips,
-                activeMention: activeMention,
-                after: incrementally ? styleSnapshot : nil,
-                unchanged: unchanged
-            )
-            (textView as? ComposerNSTextView)?.referenceChips = chips
-        }
-
-        private func referenceChips(in text: String, caret: NSRange) -> [ComposerReferenceChip] {
+        override func referenceChips(in text: String, caret: NSRange) -> [ComposerReferenceChip] {
             guard !isCommandMode, let referenceResolver, let referencePalette else { return [] }
             let found = ComposerReferenceChip.chips(
                 for: references(in: text),
@@ -409,72 +300,18 @@ struct MarkdownComposerTextView: NSViewRepresentable {
             }
         }
 
-        /// Re-styles in place for a change that is not an edit: a lookup
-        /// answering, or the caret leaving a reference.
-        private func restyle() {
-            guard let textView, !textView.hasMarkedText() else { return }
-            let selectedRanges = textView.selectedRanges
-            style(textView, text: textView.string, caret: textView.selectedRange(), accent: ThemeChrome.accentNSColor(isActive: isActive))
-            layOutRestyledText(in: textView)
-            textView.selectedRanges = selectedRanges
-            textView.needsDisplay = true
-            host?.invalidateContentHeight()
-        }
-
-        func updatePlaceholderVisibility(_ textView: NSTextView) {
-            (textView as? ComposerNSTextView)?.placeholderText = textView.string.isEmpty ? placeholder : nil
-        }
-
         // MARK: NSTextViewDelegate
 
-        func undoManager(for view: NSTextView) -> UndoManager? {
-            undoManager
-        }
-
-        /// What the last keystroke's restyle and layout cost, in a debug
-        /// build. Read by the keystroke benchmark.
-        private(set) var lastKeystrokeCost = KeystrokeCost()
-
-        struct KeystrokeCost {
-            var restyle: Duration = .zero
-            var layout: Duration = .zero
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            let newText = textView.string
+        override func textDidChange(to newText: String, in textView: NSTextView) {
             textBinding.wrappedValue = newText
             onTextChange(newText)
-            lastKeystrokeCost.restyle = debugDuration {
-                style(textView, text: newText, caret: textView.selectedRange(), accent: ThemeChrome.accentNSColor(isActive: isActive))
-            }
-            lastKeystrokeCost.layout = debugDuration {
-                layOutRestyledText(in: textView)
-            }
-            updatePlaceholderVisibility(textView)
-            // A decoration can span lines the edit didn't touch, like a quote
-            // bar or a code box.
-            textView.needsDisplay = true
-            host?.invalidateContentHeight()
+        }
+
+        override func textDidSettle(in textView: NSTextView) {
             onCaretChange(textView.selectedRange().location)
         }
 
-        /// Typing right after a hidden marker or a chip's padding would
-        /// otherwise inherit its clear color or kern, which shows while marked
-        /// text is composed and before the next restyle.
-        func textView(
-            _ textView: NSTextView,
-            shouldChangeTypingAttributes oldTypingAttributes: [String: Any],
-            toAttributes newTypingAttributes: [NSAttributedString.Key: Any]
-        ) -> [NSAttributedString.Key: Any] {
-            var attributes = newTypingAttributes
-            attributes[.kern] = nil
-            attributes[.strikethroughStyle] = nil
-            attributes[.foregroundColor] = NSColor.labelColor
-            return attributes
-        }
-
-        func textViewDidChangeSelection(_ notification: Notification) {
+        override func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
             let location = textView.selectedRange().location
             // Mid-edit the binding still holds the old text, and a caret
@@ -510,68 +347,20 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         func handleSendShortcut() {
             onSend()
         }
-
-        // MARK: Text checking
-
-        /// Spell checking skips code. Both routes to a red underline are
-        /// covered: the text-checking API, which asks before and after it
-        /// runs, and the indicator itself, which the text view sets through
-        /// `shouldSetSpellingState`.
-        func textView(
-            _ view: NSTextView,
-            willCheckTextIn range: NSRange,
-            options: [NSSpellChecker.OptionKey: Any],
-            types checkingTypes: UnsafeMutablePointer<NSTextCheckingTypes>
-        ) -> [NSSpellChecker.OptionKey: Any] {
-            if ComposerCodeRanges.isEntirelyCode(range, codeRanges: codeRanges(of: view)) {
-                let spellingAndGrammar = NSTextCheckingResult.CheckingType.spelling.rawValue
-                    | NSTextCheckingResult.CheckingType.grammar.rawValue
-                checkingTypes.pointee &= ~spellingAndGrammar
-            }
-            return options
-        }
-
-        func textView(
-            _ view: NSTextView,
-            didCheckTextIn range: NSRange,
-            types checkingTypes: NSTextCheckingTypes,
-            options: [NSSpellChecker.OptionKey: Any],
-            results: [NSTextCheckingResult],
-            orthography: NSOrthography,
-            wordCount: Int
-        ) -> [NSTextCheckingResult] {
-            ComposerCodeRanges.removingCodeResults(results, codeRanges: codeRanges(of: view))
-        }
-
-        func textView(_ textView: NSTextView, shouldSetSpellingState value: Int, range: NSRange) -> Int {
-            ComposerCodeRanges.intersectsCode(range, codeRanges: codeRanges(of: textView)) ? 0 : value
-        }
-
-        /// Text checking asks range by range, so the spans are parsed once
-        /// per version of the text rather than once per question.
-        private var cachedCodeRanges: (text: String, ranges: [NSRange])?
-
-        private func codeRanges(of view: NSTextView) -> [NSRange] {
-            let text = view.string
-            if let cachedCodeRanges, cachedCodeRanges.text == text { return cachedCodeRanges.ranges }
-            let ranges = ComposerCodeRanges.codeRanges(in: text)
-            cachedCodeRanges = (text, ranges)
-            return ranges
-        }
     }
 }
 
-/// Draws placeholder text directly rather than via a second overlay view,
-/// and routes the configured send key to the composer's send action.
-/// Whichever key sends, that same key with Shift always inserts a newline,
-/// continuing a list or quote the way Return does in markdown editing —
-/// otherwise a multi-line message becomes impossible to type.
-final class ComposerNSTextView: NSTextView {
-    var placeholderText: String? {
-        didSet { needsDisplay = true }
-    }
+/// Routes the configured send key to the composer's send action. Whichever
+/// key sends, that same key with Shift always inserts a newline, continuing
+/// a list or quote the way Return does in markdown editing — otherwise a
+/// multi-line message becomes impossible to type.
+final class ComposerNSTextView: MarkdownTextView {
     var sendKey: ComposerSendKey = .commandReturn
-    weak var composerCoordinator: MarkdownComposerTextView.Coordinator?
+
+    var composerCoordinator: MarkdownComposerTextView.Coordinator? {
+        get { markdownCoordinator as? MarkdownComposerTextView.Coordinator }
+        set { markdownCoordinator = newValue }
+    }
 
     /// Consulted before Return/Tab/Escape/Up/Down are given their usual
     /// meaning, so the slash-command list can steer the caret and accept a
@@ -624,26 +413,13 @@ final class ComposerNSTextView: NSTextView {
         return true
     }
 
-    /// ⌘V routes here for every flavor, so images are intercepted before
-    /// `NSTextView` turns them into an attachment inside the text storage —
-    /// the composer's `String` binding has no way to carry one.
-    override func readSelection(from pasteboard: NSPasteboard) -> Bool {
-        if editsMarkdown, let pasted = pasteboard.string(forType: .string),
-           let result = ComposerInlineFormatting.pasteLink(pasted, in: string, selection: selectedRange()) {
-            apply(result)
-            return true
-        }
+    /// Images are intercepted before `NSTextView` turns them into an
+    /// attachment inside the text storage — the composer's `String` binding
+    /// has no way to carry one.
+    override func readSelectionWithoutLinkPaste(from pasteboard: NSPasteboard) -> Bool {
         let images = attachableImages(on: pasteboard)
-        guard !images.isEmpty else { return super.readSelection(from: pasteboard) }
+        guard !images.isEmpty else { return super.readSelectionWithoutLinkPaste(from: pasteboard) }
         onAttachImages?(images)
-        return true
-    }
-
-    override func readSelection(from pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard editsMarkdown, type == .string, let pasted = pasteboard.string(forType: .string),
-              let result = ComposerMarkdownEditing.paste(pasted, in: string, selection: selectedRange())
-        else { return super.readSelection(from: pasteboard, type: type) }
-        apply(result)
         return true
     }
 
@@ -672,198 +448,7 @@ final class ComposerNSTextView: NSTextView {
         return resigned
     }
 
-    /// The metrics markdown is presented with, or nil in command mode, which
-    /// draws no decorations and edits as plain text.
-    var markdownMetrics: ComposerMarkdownMetrics? {
-        didSet { needsDisplay = true }
-    }
-
-    /// The composer's text font. `font` reports the first character's,
-    /// which is a hidden marker's 1 pt font when the text opens with a list
-    /// or quote.
-    var bodyFont: NSFont?
-
-    var referenceChips: [ComposerReferenceChip] = [] {
-        didSet { if referenceChips != oldValue { needsDisplay = true } }
-    }
-
-    private let referenceToolTips = ComposerReferenceToolTips()
-
-    /// What the last draw spent finding decoration rects, in a debug build.
-    /// Read by the keystroke benchmark.
-    private(set) var lastDecorationCost: Duration = .zero
-
-    /// Set when the width changed, which lays out the whole text on the next
-    /// run-loop pass, at the end of a live resize, or at the next edit,
-    /// whichever comes first. An animated width change then costs one
-    /// layout per pass rather than one per frame change.
-    private(set) var needsFullLayout = false
-
-    /// A width change moves every line, and TextKit 2 then estimates the
-    /// height of lines outside the viewport. An edit lays out only from its
-    /// own line on, so it would place the caret and decorations against
-    /// those estimates.
-    override func setFrameSize(_ newSize: NSSize) {
-        let widthChanged = newSize.width != frame.width
-        super.setFrameSize(newSize)
-        guard widthChanged else { return }
-        needsFullLayout = true
-        guard !inLiveResize else { return }
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(layOutAllTextIfNeeded), object: nil)
-        perform(#selector(layOutAllTextIfNeeded), with: nil, afterDelay: 0)
-    }
-
-    @objc private func layOutAllTextIfNeeded() {
-        if needsFullLayout { layOutAllText() }
-    }
-
-    override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        if needsFullLayout { layOutAllText() }
-    }
-
-    /// Called after every whole-text layout.
-    var didLayOutAllText: (() -> Void)?
-
-    func layOutAllText() {
-        needsFullLayout = false
-        guard let textLayoutManager else { return }
-        textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
-        needsDisplay = true
-        composerCoordinator?.fitReferenceTitles(in: self, within: nil)
-        didLayOutAllText?()
-    }
-
-    private var decorationStructure: (textVersion: Int, structure: ComposerDecorations.Structure)?
-    private var textVersion = 0
-    private weak var observedTextStorage: NSTextStorage?
-
-    /// What no edit has touched since the last `takeUnchangedEnds()`. Nil
-    /// until the storage is observed, which asks for a full restyle.
-    private var unchangedEnds: MarkdownComposerStyler.UnchangedEnds?
-
-    /// The text's untouched ends since the last call, for an incremental
-    /// restyle, and starts tracking again from here.
-    func takeUnchangedEnds() -> MarkdownComposerStyler.UnchangedEnds? {
-        let isObserving = observeTextStorage()
-        defer { unchangedEnds = .all }
-        return isObserving ? unchangedEnds : nil
-    }
-
-    /// Returns false when observing starts only now, so earlier edits went
-    /// unseen.
-    @discardableResult
-    private func observeTextStorage() -> Bool {
-        guard let textStorage else { return false }
-        guard observedTextStorage !== textStorage else { return true }
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(storageDidProcessEditing),
-            name: NSTextStorage.didProcessEditingNotification,
-            object: textStorage
-        )
-        observedTextStorage = textStorage
-        decorationStructure = nil
-        unchangedEnds = nil
-        return false
-    }
-
-    private func currentDecorationStructure() -> ComposerDecorations.Structure {
-        observeTextStorage()
-        if let decorationStructure, decorationStructure.textVersion == textVersion {
-            return decorationStructure.structure
-        }
-        let structure = ComposerDecorations.Structure(text: string)
-        decorationStructure = (textVersion, structure)
-        return structure
-    }
-
-    @objc private func storageDidProcessEditing(_ notification: Notification) {
-        guard let textStorage, textStorage.editedMask.contains(.editedCharacters) else { return }
-        textVersion += 1
-        unchangedEnds?.exclude(textStorage.editedRange, length: textStorage.length)
-    }
-
-    private func decorations(metrics: ComposerMarkdownMetrics, in rect: NSRect) -> ComposerDecorations.Decorations {
-        ComposerDecorations.rects(in: self, metrics: metrics, visibleRect: rect, structure: currentDecorationStructure())
-    }
-
-    /// Draws decorations and the placeholder here rather than in `draw(_:)`:
-    /// overriding `draw(_:)` drops an `NSTextView` to TextKit 1, and the
-    /// decorations read TextKit 2 layout. AppKit calls this before the glyphs
-    /// even with `drawsBackground` off.
-    override func drawBackground(in rect: NSRect) {
-        super.drawBackground(in: rect)
-        var decorations: ComposerDecorations.Decorations?
-        lastDecorationCost = debugDuration {
-            decorations = markdownMetrics.map { self.decorations(metrics: $0, in: rect.union(visibleRect)) }
-        }
-        if let decorations, let markdownMetrics {
-            ComposerDecorations.draw(decorations, in: rect, metrics: markdownMetrics)
-        }
-        referenceToolTips.update(decorations?.referenceChips ?? [], in: self)
-        guard let placeholderText, let font = self.font else { return }
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: NSColor.placeholderTextColor,
-        ]
-        let origin = NSPoint(x: textContainerInset.width + 5, y: textContainerInset.height)
-        placeholderText.draw(at: origin, withAttributes: attributes)
-    }
-
-    // MARK: - Markdown editing
-
-    private var editsMarkdown: Bool {
-        markdownMetrics != nil && !hasMarkedText()
-    }
-
-    override func insertNewline(_ sender: Any?) {
-        guard editsMarkdown, let result = ComposerMarkdownEditing.newline(in: string, selection: selectedRange()) else {
-            super.insertNewline(sender)
-            return
-        }
-        apply(result)
-    }
-
-    override func insertText(_ string: Any, replacementRange: NSRange) {
-        guard editsMarkdown, replacementRange.location == NSNotFound, let typed = string as? String else {
-            super.insertText(string, replacementRange: replacementRange)
-            return
-        }
-        if typed == "`" || typed == "~" {
-            super.insertText(string, replacementRange: replacementRange)
-            let caret = selectedRange()
-            if caret.length == 0, let result = ComposerFenceClosing.closing(in: self.string, caret: caret.location) {
-                apply(result)
-            }
-            return
-        }
-        guard typed == " ", let result = ComposerMarkdownEditing.insertSpace(in: self.string, selection: selectedRange()) else {
-            super.insertText(string, replacementRange: replacementRange)
-            return
-        }
-        // The space goes in unrecorded, so undo takes back only the
-        // conversion and leaves the typed marker as text.
-        breakUndoCoalescing()
-        undoManager?.disableUndoRegistration()
-        super.insertText(string, replacementRange: replacementRange)
-        undoManager?.enableUndoRegistration()
-        apply(result)
-    }
-
-    override func insertTab(_ sender: Any?) {
-        guard editsMarkdown, let result = ComposerMarkdownEditing.indent(in: string, selection: selectedRange()) else {
-            super.insertTab(sender)
-            return
-        }
-        apply(result)
-    }
-
-    override func insertBacktab(_ sender: Any?) {
-        if !handleShiftTab() { super.insertBacktab(sender) }
-    }
-
-    private func handleShiftTab() -> Bool {
+    override func handleShiftTab() -> Bool {
         let outdent = editsMarkdown ? ComposerMarkdownEditing.outdent(in: string, selection: selectedRange()) : nil
         switch ComposerShiftTab.decide(
             autocompleteShowing: autocompleteHandler?.isShowing == true,
@@ -879,101 +464,6 @@ final class ComposerNSTextView: NSTextView {
         case .autocomplete, .ordinary:
             return false
         }
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard editsMarkdown, window?.firstResponder === self,
-              let style = ComposerInlineFormatting.Style(
-                  characters: event.charactersIgnoringModifiers,
-                  flags: event.modifierFlags,
-                  bindings: AppSettings.shared.shortcutBindings
-              ),
-              let result = ComposerInlineFormatting.apply(style, in: string, selection: selectedRange())
-        else { return super.performKeyEquivalent(with: event) }
-        apply(result)
-        return true
-    }
-
-    override func deleteBackward(_ sender: Any?) {
-        guard editsMarkdown, let result = ComposerMarkdownEditing.deleteBackward(in: string, selection: selectedRange()) else {
-            super.deleteBackward(sender)
-            return
-        }
-        apply(result)
-    }
-
-    #if DEBUG
-    /// The checkboxes a click in the visible area can toggle, for the debug
-    /// control server.
-    var visibleCheckboxes: [ComposerDecorations.Checkbox] {
-        guard let markdownMetrics else { return [] }
-        return decorations(metrics: markdownMetrics, in: visibleRect).checkboxes
-    }
-
-    /// The reference chips in the visible area, for the debug control server.
-    var visibleReferenceChips: [ComposerDecorations.ReferenceChip] {
-        guard let markdownMetrics else { return [] }
-        return decorations(metrics: markdownMetrics, in: visibleRect).referenceChips
-    }
-    #endif
-
-    override func mouseDown(with event: NSEvent) {
-        if let markdownMetrics, editsMarkdown {
-            let point = convert(event.locationInWindow, from: nil)
-            let checkboxes = decorations(metrics: markdownMetrics, in: visibleRect).checkboxes
-            if let hit = checkboxes.first(where: { $0.rect.insetBy(dx: -3, dy: -3).contains(point) }),
-               let result = ComposerMarkdownEditing.toggleCheckbox(hit.box, in: string, selection: selectedRange()) {
-                apply(result, scrollsToSelection: false)
-                return
-            }
-        }
-        super.mouseDown(with: event)
-    }
-
-    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
-        guard editsMarkdown, !stillSelectingFlag, ranges.count == 1, let proposed = ranges.first?.rangeValue else {
-            super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
-            return
-        }
-        let previous = selectedRanges.first?.rangeValue
-        let snapped = ComposerReferenceChip.snappedSelection(
-            ComposerMarkdownEditing.snappedSelection(proposed, previous: previous, in: MarkdownLineStructure.lines(in: string)),
-            previous: previous,
-            titledChips: referenceChips.filter { $0.title != nil }.map(\.range)
-        )
-        super.setSelectedRanges([NSValue(range: snapped)], affinity: affinity, stillSelecting: stillSelectingFlag)
-    }
-
-    /// Replaces only the span that differs, as one undoable change, so undo
-    /// restores exactly what the key changed.
-    private func apply(_ result: ComposerMarkdownEditing.Result, scrollsToSelection: Bool = true) {
-        let old = string as NSString
-        let new = result.text as NSString
-        var prefix = 0
-        let shorter = min(old.length, new.length)
-        while prefix < shorter, old.character(at: prefix) == new.character(at: prefix) {
-            prefix += 1
-        }
-        var suffix = 0
-        while suffix < shorter - prefix,
-              old.character(at: old.length - 1 - suffix) == new.character(at: new.length - 1 - suffix) {
-            suffix += 1
-        }
-        let range = NSRange(location: prefix, length: old.length - prefix - suffix)
-        let replacement = new.substring(with: NSRange(location: prefix, length: new.length - prefix - suffix))
-        if range.length > 0 || !replacement.isEmpty {
-            breakUndoCoalescing()
-            guard shouldChangeText(in: range, replacementString: replacement) else { return }
-            textStorage?.replaceCharacters(in: range, with: replacement)
-            didChangeText()
-        }
-        setSelectedRange(result.selection)
-        // Typing scrolls to the caret inside `insertText`; an edit made
-        // through the text storage has to ask.
-        if scrollsToSelection {
-            scrollRangeToVisible(result.selection)
-        }
-        breakUndoCoalescing()
     }
 
     override func keyDown(with event: NSEvent) {
@@ -1266,15 +756,4 @@ final class ScrollableComposerTextView: NSView {
         cachedHeight = height
         return height
     }
-}
-
-/// How long `body` took in a debug build, and zero in a release build, so
-/// both builds run the same code around it.
-private func debugDuration(_ body: () -> Void) -> Duration {
-    #if DEBUG
-    ContinuousClock().measure(body)
-    #else
-    body()
-    return .zero
-    #endif
 }

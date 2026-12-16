@@ -53,6 +53,10 @@ struct TaskCommands {
     let promptOpenPullRequest: () -> Void
     /// Nil unless the selected tab shows a pull request.
     let showPullRequestMode: ((ReviewMode) -> Void)?
+    /// Nil where tabs can't be added.
+    let openMarkdownFile: (() -> Void)?
+    /// Nil unless the selected tab is a markdown tab that needs saving.
+    let saveSelectedTab: (() -> Void)?
 }
 
 struct TaskCommandsKey: FocusedValueKey {
@@ -131,6 +135,9 @@ enum PlumeShortcuts {
 
     static let newReviewTab = MenuShortcut("r", modifiers: [.command, .option])
     static let toggleReviewPane = MenuShortcut("0", modifiers: [.command, .option])
+    static let save = MenuShortcut("s")
+    /// Claimed from terminals too, so a terminal program never sees ⌘O.
+    static let open = MenuShortcut("o")
 
     /// Chords no action may take: the find chords stay out of `all` so a
     /// terminal keeps them, but a rebind onto one would silently shadow them.
@@ -138,6 +145,7 @@ enum PlumeShortcuts {
 
     private static let fixed: [MenuShortcut] = [
         showArchive, closeTab, archiveTask, toggleSplit, focusOtherPane, newReviewTab, toggleReviewPane,
+        save, open,
     ] + selectTab
 
     static var all: [MenuShortcut] {
@@ -190,6 +198,13 @@ struct PlumeCommands: Commands {
             Button("New Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
                 .disabled(task?.addTab == nil)
+
+            Divider()
+
+            Button("Open…") { task?.openMarkdownFile?() }
+                .keyboardShortcut(PlumeShortcuts.open)
+                .plumeID(AccessibilityID.openMarkdownCommand)
+                .disabled(task?.openMarkdownFile == nil)
         }
 
         // A terminal keeps these chords; see `PlumeShortcuts`.
@@ -243,6 +258,11 @@ struct PlumeCommands: Commands {
                 }
             }
             .keyboardShortcut(PlumeShortcuts.closeTab)
+
+            Button("Save") { task?.saveSelectedTab?() }
+                .keyboardShortcut(PlumeShortcuts.save)
+                .plumeID(AccessibilityID.saveCommand)
+                .disabled(task?.saveSelectedTab == nil)
 
             Button("Archive Task") { task?.archiveSelectedTask?() }
                 .keyboardShortcut(PlumeShortcuts.archiveTask)

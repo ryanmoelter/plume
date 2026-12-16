@@ -73,6 +73,10 @@ nonisolated struct ControlServerRequest: Decodable {
         case "menu.pick": command = .pickMenuItem(try MenuPickParams(from: decoder))
         case "menu.close": command = .closeMenus
         case "menu.screenshot": command = .menuScreenshot(try MenuScreenshotParams(from: decoder))
+        case "markdown.open": command = .openMarkdown(try MarkdownOpenParams(from: decoder))
+        case "markdown.state": command = .markdownState(try MarkdownTabParams(from: decoder))
+        case "markdown.save": command = .saveMarkdown(try MarkdownTabParams(from: decoder))
+        case "markdown.alert": command = .markdownAlert(try MarkdownAlertParams(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .command, in: container, debugDescription: "unknown command \"\(name)\""
@@ -134,6 +138,10 @@ nonisolated enum ControlCommand {
     case pickMenuItem(MenuPickParams)
     case closeMenus
     case menuScreenshot(MenuScreenshotParams)
+    case openMarkdown(MarkdownOpenParams)
+    case markdownState(MarkdownTabParams)
+    case saveMarkdown(MarkdownTabParams)
+    case markdownAlert(MarkdownAlertParams)
 }
 
 /// Scrolls the scroll view under `target` until the control is visible, or
@@ -1233,6 +1241,8 @@ nonisolated enum ControlResult: Encodable {
     case scrollTo(ScrollToResult)
     case sidebarWidth(SidebarWidthResult)
     case popupMenu(PopupMenuResult)
+    case markdown(MarkdownStateResult)
+    case markdownAlert(MarkdownAlertResult)
 
     func encode(to encoder: Encoder) throws {
         switch self {
@@ -1267,6 +1277,8 @@ nonisolated enum ControlResult: Encodable {
         case .scrollTo(let v): try v.encode(to: encoder)
         case .sidebarWidth(let v): try v.encode(to: encoder)
         case .popupMenu(let v): try v.encode(to: encoder)
+        case .markdown(let v): try v.encode(to: encoder)
+        case .markdownAlert(let v): try v.encode(to: encoder)
         }
     }
 }

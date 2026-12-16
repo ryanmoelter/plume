@@ -163,6 +163,8 @@ nonisolated enum TabKind: String, CaseIterable, Sendable {
     case review
     /// The open pull requests waiting on the user, as the review queue lists them.
     case reviewQueue
+    /// Edits one markdown file, `TaskTab.markdownPath`.
+    case markdown
 }
 
 /// What a `.device` tab mirrors. Persisted on `TaskTab.devicePlatformRaw`.

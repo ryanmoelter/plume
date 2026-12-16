@@ -110,6 +110,8 @@ enum ChatLinkOpener {
     /// request destination. Nil takes the defaults row's. A pull request
     /// link opens in Plume when that is the destination and a task is on
     /// screen; `allowsPlume` false, or holding ⌘, sends it to the browser.
+    /// A markdown file opens as a tab of that task the same way, and is
+    /// revealed in Finder otherwise.
     @MainActor
     static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true) {
         switch target {
@@ -130,7 +132,12 @@ enum ChatLinkOpener {
                 NSWorkspace.shared.open(destination.openingURL(for: rawURL))
             }
         case .file(let url):
+            let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
             Task.detached(priority: .userInitiated) {
+                if routesToPlume, MarkdownFileKind.opensAsTab(path: url.path),
+                   await MainActor.run(body: { MarkdownTabOpening.shared.open(path: url.path) }) {
+                    return
+                }
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         case .unopenable:
