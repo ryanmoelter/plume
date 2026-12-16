@@ -38,6 +38,6 @@ nonisolated enum ScratchDefaults {
         lock.lock()
         let suites = known
         lock.unlock()
-        for suite in suites { remove(suite) }
+        for suite in suites { try? FileManager.default.removeItem(at: plistURL(for: suite)) }
     }
 }
