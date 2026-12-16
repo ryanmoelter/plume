@@ -1,0 +1,214 @@
+import Foundation
+import Observation
+import SwiftUI
+
+/// Serves `/cd` on a headless Claude Code tab: moves the session with
+/// `set_cwd` and makes the tab's folder follow, so new tabs open there.
+///
+/// A chat with no conversation yet only changes the tab's folder, and the
+/// first message launches there. An untrusted folder asks the user above the
+/// composer, and Plume records the trust itself before moving.
+///
+/// One per tab, so a question left open survives switching tasks.
+@MainActor
+@Observable
+final class ChangeDirectoryCommand {
+    enum Prompt: Equatable {
+        /// Cleared once the draft no longer reads `draft`.
+        case error(message: String, draft: String)
+        case needsTrust(directory: String, isTrusting: Bool, failure: String?)
+    }
+
+    private(set) var prompt: Prompt?
+
+    @ObservationIgnored var grantTrust: (String) async -> ClaudeTrustStore.GrantError? = {
+        await ClaudeTrustStore.grantTrustInBackground(to: $0)
+    }
+    @ObservationIgnored var resolveSession: @MainActor (TaskTab, WorkTask) -> HeadlessSession? = { liveSession(for: $0, task: $1) }
+    @ObservationIgnored private var pending: (tab: TaskTab, task: WorkTask, typed: String, restoreDraft: (String) -> Void)?
+
+    private static var byTab: [UUID: ChangeDirectoryCommand] = [:]
+
+    static func forTab(_ id: UUID) -> ChangeDirectoryCommand {
+        if let existing = byTab[id] { return existing }
+        let command = ChangeDirectoryCommand()
+        byTab[id] = command
+        return command
+    }
+
+    static let busyMessage = "Wait for this turn to finish, then move."
+    static let emptyPathMessage = "Enter a folder after /cd."
+
+    /// `restoreDraft` puts `typed` back in the composer when the move fails,
+    /// to be corrected rather than retyped.
+    func run(_ path: String, typed: String, tab: TaskTab, task: WorkTask, restoreDraft: @escaping (String) -> Void) {
+        prompt = nil
+        pending = (tab, task, typed, restoreDraft)
+        guard !path.isEmpty else {
+            fail(Self.emptyPathMessage)
+            return
+        }
+        guard let session = resolveSession(tab, task) else {
+            moveBeforeConversation(to: path, tab: tab)
+            return
+        }
+        move(to: path, via: session)
+    }
+
+    func move(to path: String, trustedDirectory: String? = nil, via session: HeadlessSession) {
+        session.setWorkingDirectory(path, trustedDirectory: trustedDirectory) { [weak self, weak session] outcome in
+            self?.apply(outcome, path: path, sessionID: session?.sessionID)
+        }
+    }
+
+    func trustAndMove() {
+        guard case .needsTrust(let directory, false, _) = prompt, let pending else { return }
+        guard !ClaudeTrustStore.isTooBroadToGrant(directory) else { return }
+        prompt = .needsTrust(directory: directory, isTrusting: true, failure: nil)
+        Task {
+            let error = await grantTrust(directory)
+            guard case .needsTrust(directory, true, _) = prompt else { return }
+            if let error {
+                prompt = .needsTrust(directory: directory, isTrusting: false, failure: error.errorDescription)
+                return
+            }
+            guard let session = resolveSession(pending.tab, pending.task) else {
+                fail("Claude Code stopped before moving.")
+                return
+            }
+            move(to: directory, trustedDirectory: directory, via: session)
+        }
+    }
+
+    func cancel() {
+        guard case .needsTrust = prompt else { return }
+        prompt = nil
+        pending = nil
+    }
+
+    func draftChanged(_ text: String) {
+        if case .error(_, let draft) = prompt, draft != text { prompt = nil }
+    }
+
+    func apply(_ outcome: ChangeDirectoryOutcome, path: String, sessionID: String?) {
+        guard let pending else { return }
+        switch outcome {
+        case .moved(let cwd):
+            prompt = nil
+            self.pending = nil
+            TabDirectoryStore.shared.setDirectory(cwd, forTab: pending.tab)
+            pending.tab.recordMove(to: cwd, sessionID: sessionID ?? pending.tab.agentSessionID)
+        case .needsTrust(let directory):
+            prompt = .needsTrust(directory: directory, isTrusting: false, failure: nil)
+        case .rejected(ChangeDirectoryOutcome.busyReason, _):
+            fail(Self.busyMessage)
+        case .rejected(_, let message), .failed(let message):
+            fail(message)
+        }
+    }
+
+    private func fail(_ message: String) {
+        guard let pending else { return }
+        self.pending = nil
+        pending.restoreDraft(pending.typed)
+        prompt = .error(message: message, draft: pending.typed)
+    }
+
+    /// A conversation with no process resumes first, the way `/btw` does.
+    private static func liveSession(for tab: TaskTab, task: WorkTask) -> HeadlessSession? {
+        let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
+        if let session, !session.hasExited { return session }
+        guard let sessionID = tab.agentSessionID, !sessionID.isEmpty else { return nil }
+        return AgentLauncher.relaunchHeadless(task: task, tab: tab) as? HeadlessSession
+    }
+
+    private func moveBeforeConversation(to path: String, tab: TaskTab) {
+        let resolved = Self.resolvedPath(path, relativeTo: TabDirectoryStore.shared.directory(for: tab))
+        guard Self.isFolder(resolved) else {
+            fail("Not a folder: \(path)")
+            return
+        }
+        prompt = nil
+        pending = nil
+        TabDirectoryStore.shared.setDirectory(resolved, forTab: tab)
+    }
+
+    /// `path` as the CLI would read it from `base`: `~` expanded, a relative
+    /// path joined to `base`, `.` and `..` folded.
+    nonisolated static func resolvedPath(_ path: String, relativeTo base: String?) -> String {
+        let expanded = (path as NSString).expandingTildeInPath
+        let absolute = expanded.hasPrefix("/") || base == nil
+            ? expanded
+            : (base! as NSString).appendingPathComponent(expanded)
+        return (absolute as NSString).standardizingPath
+    }
+
+    nonisolated private static func isFolder(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return path.hasPrefix("/")
+            && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+            && isDirectory.boolValue
+    }
+}
+
+/// `ChangeDirectoryCommand`'s error or trust question, above the composer.
+struct ChangeDirectoryPromptRow: View, ThemedView {
+    @Environment(\.theme) var theme
+    let command: ChangeDirectoryCommand
+
+    var body: some View {
+        switch command.prompt {
+        case .error(let message, _):
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle")
+                Text(message)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+            .font(typography.caption.font)
+            .foregroundStyle(colors.danger)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, dimensions.panelContentInset)
+            .plumeID(AccessibilityID.composerChangeDirectoryError, value: message)
+        case .needsTrust(let directory, let isTrusting, let failure):
+            trustQuestion(directory: directory, isTrusting: isTrusting, failure: failure)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func trustQuestion(directory: String, isTrusting: Bool, failure: String?) -> some View {
+        let isTooBroad = ClaudeTrustStore.isTooBroadToGrant(directory)
+        let question = isTooBroad
+            ? "Plume won't trust a folder this broad. Answer Claude Code's prompt in a terminal tab instead."
+            : "Claude Code doesn't trust \((directory as NSString).abbreviatingWithTildeInPath) yet."
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(question)
+                    .font(typography.caption.font)
+                    .emphasis(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .plumeID(AccessibilityID.composerChangeDirectoryTrustQuestion, value: question)
+                Button("Cancel", action: command.cancel)
+                    .controlSize(.small)
+                    .plumeID(AccessibilityID.composerChangeDirectoryCancel, invoke: command.cancel)
+                if !isTooBroad {
+                    Button("Trust and Move", action: command.trustAndMove)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .plumeID(AccessibilityID.composerChangeDirectoryTrust, invoke: command.trustAndMove)
+                        .disabled(isTrusting)
+                }
+            }
+            if let failure {
+                Text(failure)
+                    .font(typography.caption.font)
+                    .foregroundStyle(colors.danger)
+                    .plumeID(AccessibilityID.composerChangeDirectoryError, value: failure)
+            }
+        }
+        .padding(.bottom, dimensions.panelContentInset)
+    }
+}

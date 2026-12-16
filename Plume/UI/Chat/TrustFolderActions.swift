@@ -90,15 +90,7 @@ struct TrustFolderActions: View {
         failure = nil
         let path = path
         Task {
-            let error = await Task.detached { () -> ClaudeTrustStore.GrantError? in
-                guard !ClaudeTrustStore.isTrusted(path) else { return nil }
-                do throws(ClaudeTrustStore.GrantError) {
-                    try ClaudeTrustStore.grantTrust(to: path)
-                    return nil
-                } catch {
-                    return error
-                }
-            }.value
+            let error = await ClaudeTrustStore.grantTrustInBackground(to: path)
             isTrusting = false
             if let error {
                 failure = error.errorDescription

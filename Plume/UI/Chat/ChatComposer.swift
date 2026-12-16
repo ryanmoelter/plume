@@ -65,6 +65,8 @@ struct ChatComposer: View, ThemedView {
     @State private var sideQuestionError: String?
     @State private var addDirectoryError: (message: String, draft: String)?
 
+    private var changeDirectory: ChangeDirectoryCommand { .forTab(tab.id) }
+
     private var headlessSession: (any AgentSession)? {
         guard tab.transport == .headless else { return nil }
         return AgentSessionManager.shared.existingSession(for: tab.id)
@@ -177,7 +179,8 @@ struct ChatComposer: View, ThemedView {
     /// Plume's own join them only once there is something to run them
     /// against. `/rc` drives a control request, which needs a live process.
     /// `/btw` needs a conversation instead, and resumes one that has no
-    /// process. `/add-dir` changes the tab's own list, so it needs neither.
+    /// process. `/add-dir` changes the tab's own list, so it needs neither,
+    /// and so does `/cd`, which moves only the tab until a conversation exists.
     /// They never shadow a name the CLI reports: if a later CLI serves `/rc`
     /// headlessly, its version wins.
     private var availableSlashCommands: [SlashCommand] { availableSlashCommands(prefix: completionPrefix) }
@@ -199,7 +202,7 @@ struct ChatComposer: View, ThemedView {
             guard !reportedNames.contains(command.name) else { return false }
             switch command.name {
             case "btw": return hasConversation
-            case "add-dir": return true
+            case "add-dir", "cd": return true
             default: return headlessSession != nil
             }
         }
@@ -418,6 +421,7 @@ struct ChatComposer: View, ThemedView {
                 if let sideQuestionError {
                     composerErrorRow(sideQuestionError, id: AccessibilityID.composerSideQuestionError)
                 }
+                ChangeDirectoryPromptRow(command: changeDirectory)
                 if isCommandMode {
                     commandModeChip
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -433,6 +437,7 @@ struct ChatComposer: View, ThemedView {
                         let sendable = sendableText(text)
                         if sendable != hasSendableText { hasSendableText = sendable }
                         if let error = addDirectoryError, error.draft != text { addDirectoryError = nil }
+                        changeDirectory.draftChanged(text)
                         sideQuestionError = nil
                         updateCommandMode(for: text)
                         let prefix = completionPrefix(in: text)
@@ -805,6 +810,11 @@ struct ChatComposer: View, ThemedView {
             switch command {
             case .addDirectory(let path):
                 addDirectory(path, typed: text)
+            case .changeDirectory(let path):
+                changeDirectory.run(path, typed: text, tab: tab, task: tab.task ?? task) { typed in
+                    drafts.setDraft(typed, forTab: tab.id)
+                    hasSendableText = true
+                }
             case .remoteControl(let name):
                 if tab.reconnectsRemoteControlOnResume(session: headlessSession) {
                     tab.cancelRemoteControlOnResume()

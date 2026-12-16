@@ -49,6 +49,10 @@ final class TaskTab {
     /// An agent tab that has ever held a session; see `WorkTask.hasNeverStarted`.
     var hasAgentSession: Bool { kind == .agent && agentSessionID != nil }
     var sessionJSONLPath: String?
+    /// Where `/cd` last moved the session named by `movedDirectorySessionID`.
+    /// A resume doesn't restore the move, so the launch starts there instead.
+    var movedDirectoryPath: String? = nil
+    var movedDirectorySessionID: String? = nil
     /// The model's context window, as reported by the last completed turn.
     /// A resumed headless session has no window until it takes a turn in this
     /// process, so this snapshot covers the gap.

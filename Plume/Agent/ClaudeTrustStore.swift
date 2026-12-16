@@ -96,6 +96,20 @@ nonisolated enum ClaudeTrustStore {
     /// The rewrite reformats numbers and whitespace, reorders keys and drops
     /// extended attributes. The file can be megabytes long, so call this off
     /// the main actor.
+    /// `grantTrust(to:)` off the main actor, for a user's click. Nil once
+    /// `path` is trusted, whether it already was or is now.
+    static func grantTrustInBackground(to path: String) async -> GrantError? {
+        await Task.detached { () -> GrantError? in
+            guard !isTrusted(path) else { return nil }
+            do throws(GrantError) {
+                try grantTrust(to: path)
+                return nil
+            } catch {
+                return error
+            }
+        }.value
+    }
+
     static func grantTrust(
         to path: String,
         claudeJSONPath: String = defaultPath,
