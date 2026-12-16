@@ -324,18 +324,7 @@ enum ChatTurnCollapse {
             startedAt: activity == nil ? nil : start
         )
         if isNewest, activity == nil, !isFinished { turns.isEndedByReply = true }
-        if activity != nil {
-            turns.liveCalls = work.flatMap { message in
-                message.role != .assistant ? [] : message.blocks.compactMap { block -> Call? in
-                    guard case .toolCall(let call) = block else { return nil }
-                    return Call(
-                        id: call.id,
-                        activity: ChatTurnCollapse.activity(of: call),
-                        isAnswered: call.result != nil || !call.resultImages.isEmpty
-                    )
-                }
-            }
-        }
+        if activity != nil { turns.liveCalls = calls(in: work) }
         if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
     }
 
@@ -375,6 +364,20 @@ enum ChatTurnCollapse {
     static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus) -> Activity {
         if status.wantsAttention { return .waitingForYou }
         return newestUnansweredCall(in: work).map(activity(of:)) ?? .working
+    }
+
+    /// Every call `work` made, in order, for `ChatActivityPacer`.
+    static func calls(in work: ArraySlice<ChatMessage>) -> [Call] {
+        work.flatMap { message in
+            message.role != .assistant ? [] : message.blocks.compactMap { block -> Call? in
+                guard case .toolCall(let call) = block else { return nil }
+                return Call(
+                    id: call.id,
+                    activity: activity(of: call),
+                    isAnswered: call.result != nil || !call.resultImages.isEmpty
+                )
+            }
+        }
     }
 
     static func activity(of call: ToolCall) -> Activity {

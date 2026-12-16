@@ -220,6 +220,8 @@ final class ChatActivityPacing {
 
     private(set) var pacer = ChatActivityPacer()
     private var proposed: ChatActivityPacer?
+    /// Each subagent's own pacer, by subagent id, with what it last received.
+    var subagentPacers: [String: (input: SubagentPacingInput, pacer: ChatActivityPacer)] = [:]
 
     /// Feeds the newest turn's activity and calls into a copy of the pacer,
     /// and puts that copy on the live toggle to draw. Nothing is kept until

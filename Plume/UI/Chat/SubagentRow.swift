@@ -13,6 +13,7 @@ struct SubagentRow: View, ThemedView {
     let onOverride: (SubagentStatusOverrides.Override?) -> Void
     let currentOverride: SubagentStatusOverrides.Override?
     let columns: Columns
+    let tabID: UUID
     /// Separate in the chat, so a driver can tell its row from the info pane's.
     let controlID: String
 
@@ -28,6 +29,7 @@ struct SubagentRow: View, ThemedView {
     ) {
         self.subagent = subagent
         self.columns = columns
+        self.tabID = tabID
         self.controlID = controlID
         self.onOpen = onOpen
         self.onOverride = { override in
@@ -49,12 +51,37 @@ struct SubagentRow: View, ThemedView {
     }
 
     var body: some View {
-        StatusRow(title: title, caption: captionLine(SubagentCaption(subagent: subagent)), columns: columns, onOpen: onOpen) {
-            StatusBadge(status: subagent.status)
+        let pacer = ChatActivityPacing.forTab(tabID).pacer(for: subagent)
+        TimelineView(ChatActivityPacerSchedule(pacer: pacer.latest == nil ? nil : pacer)) { context in
+            StatusRow(
+                title: title,
+                caption: captionLine(SubagentCaption(subagent: subagent)),
+                columns: columns,
+                onOpen: onOpen,
+                middleLine: pacer.displayed(at: context.date).map { AnyView(activityLine($0)) }
+            ) {
+                StatusBadge(status: subagent.status)
+            }
         }
         .help(subagent.descriptor?.description ?? subagent.id)
         .plumeID(controlID, label: subagent.title, value: subagent.status.rawValue, invoke: onOpen)
         .contextMenu { menu }
+    }
+
+    /// No glyph and no clock: the badge already says the subagent works, and
+    /// the caption already counts its time.
+    private func activityLine(_ activity: ChatTurnCollapse.Activity) -> some View {
+        ChatActivityCaption(
+            glyph: .none,
+            caption: SubagentActivity.label(for: activity).map { .fixed($0) } ?? .verb,
+            wipeKey: subagent.id,
+            verbSeed: subagent.transcript.startedAt
+        )
+        .plumeID(
+            AccessibilityID.subagentActivityLine(ofRow: controlID),
+            label: subagent.title,
+            value: activity.controlDescription
+        )
     }
 
     /// Elapsed time leads, in tabular digits, so it doesn't jitter as it ticks.
@@ -118,6 +145,8 @@ struct StatusRow<Badge: View>: View, ThemedView {
     /// Drawn before the chevron, such as a count.
     var detail: Text?
     var isExpanded: Bool?
+    /// Drawn between the title and the caption while it is non-nil.
+    var middleLine: AnyView?
     @ViewBuilder let badge: Badge
 
     @State private var isHovering = false
@@ -142,6 +171,9 @@ struct StatusRow<Badge: View>: View, ThemedView {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
+                if let middleLine {
+                    middleLine.transition(.opacity)
+                }
                 // Rendered even while empty, so a row keeps its height as
                 // the facts arrive on the next read.
                 caption
@@ -149,6 +181,7 @@ struct StatusRow<Badge: View>: View, ThemedView {
                     .emphasis(.subtle)
                     .lineLimit(1)
             }
+            .animation(.easeOut(duration: 0.25), value: middleLine != nil)
             Spacer(minLength: 8)
             if let detail {
                 detail

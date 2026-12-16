@@ -531,6 +531,8 @@ enum AccessibilityID {
     // MARK: Subagents
 
     static let subagentRow = "subagent-row"
+    /// A running subagent's activity line, under the row whose id it extends.
+    static func subagentActivityLine(ofRow rowID: String) -> String { "\(rowID)-activity" }
     static let subagentMarkDone = "subagent-mark-done"
     static let subagentMarkInterrupted = "subagent-mark-interrupted"
     static let subagentClearOverride = "subagent-clear-override"
