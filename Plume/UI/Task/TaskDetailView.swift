@@ -42,6 +42,7 @@ struct TaskDetailView: View {
             if old != new { ContentReadiness.shared.setContent(nil, mountedBy: readinessOwner) }
             mountContent(of: task)
         }
+        .onAppear { if contentTask == nil { mountContent(of: task) } }
         .onDisappear {
             ContentReadiness.shared.setContent(nil, mountedBy: readinessOwner)
             contentRequest.taskID = nil
