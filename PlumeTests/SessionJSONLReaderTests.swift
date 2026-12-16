@@ -30,6 +30,7 @@ struct SessionJSONLReaderTests {
         ("/Users/me/enc a_b+c~d@e(f)g,h'i#j", "-Users-me-enc-a-b-c-d-e-f-g-h-i-j"),
         ("/Users/me/MixedCase09", "-Users-me-MixedCase09"),
         ("/Users/me/j=é🙂k", "-Users-me-j----k"),
+        ("/Users/me/j=e\u{301}🙂k", "-Users-me-j----k"),
     ])
     func everyCharacterButAnASCIILetterOrDigitBecomesADash(path: String, encoded: String) {
         #expect(SessionJSONLReader.encodedProjectDirectory(for: path) == encoded)

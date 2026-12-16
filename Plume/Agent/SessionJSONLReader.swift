@@ -19,7 +19,7 @@ nonisolated enum SessionJSONLReader {
     /// `transcript_path`, which is authoritative; this derivation is the
     /// fallback.
     static func encodedProjectDirectory(for path: String) -> String {
-        let units = lexicallyStandardized(path).utf16.map { unit -> UInt16 in
+        let units = lexicallyStandardized(path.precomposedStringWithCanonicalMapping).utf16.map { unit -> UInt16 in
             switch unit {
             case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: unit
             default: 0x2D
@@ -29,10 +29,12 @@ nonisolated enum SessionJSONLReader {
     }
 
     /// Resolves `.`, `..` and repeated or trailing slashes without going
-    /// through `URL`, whose `path` decomposes `é` into two UTF-16 units that
-    /// the CLI, encoding the cwd as stored, would count as one.
+    /// through `URL`, whose `path` decomposes `é` into two UTF-16 units where
+    /// the CLI, encoding the precomposed cwd, counts one.
     private static func lexicallyStandardized(_ path: String) -> String {
-        guard path.hasPrefix("/") else { return URL(fileURLWithPath: path).standardizedFileURL.path }
+        guard path.hasPrefix("/") else {
+            return URL(fileURLWithPath: path).standardizedFileURL.path.precomposedStringWithCanonicalMapping
+        }
         var components: [Substring] = []
         for component in path.split(separator: "/") {
             switch component {
