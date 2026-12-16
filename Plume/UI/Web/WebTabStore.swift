@@ -69,8 +69,11 @@ final class WebTabPage {
     private(set) var lastDownload: WebDownload?
     /// Whether the bar shows `lastDownload`, for a few seconds after it ends.
     private(set) var showsDownloadNotice = false
+    /// What the page asked for that waits on the user's answer.
+    private(set) var pendingRequest: WebPendingRequest?
 
-    @ObservationIgnored let webView: WKWebView
+    @ObservationIgnored let webView: WebTabWebView
+    @ObservationIgnored private var answerPending: ((Bool) -> Void)?
     @ObservationIgnored private let delegate: WebTabPageDelegate
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var failedURL: URL?
@@ -91,7 +94,7 @@ final class WebTabPage {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         // Google refuses sign-in from a user agent that names no browser.
         configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        webView = WebTabWebView(frame: .zero, configuration: configuration)
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -105,7 +108,7 @@ final class WebTabPage {
     }
 
     private func observe() {
-        func onChange<Value>(_ keyPath: KeyPath<WKWebView, Value>) -> NSKeyValueObservation {
+        func onChange<Value>(_ keyPath: KeyPath<WebTabWebView, Value>) -> NSKeyValueObservation {
             webView.observe(keyPath) { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.sync() }
             }
@@ -179,7 +182,16 @@ final class WebTabPage {
         webView.window?.makeFirstResponder(webView)
     }
 
+    /// Allows or ignores what the page asked for.
+    func answerPendingRequest(allow: Bool) {
+        let answer = answerPending
+        answerPending = nil
+        pendingRequest = nil
+        answer?(allow)
+    }
+
     func close() {
+        answerPendingRequest(allow: false)
         downloadNoticeDismissal?.cancel()
         observations.forEach { $0.invalidate() }
         observations = []
@@ -194,8 +206,21 @@ final class WebTabPage {
         setError(nil)
     }
 
+    /// Shows `request` until the user answers, replacing, and ignoring, any
+    /// request still waiting. `answer` runs exactly once.
+    fileprivate func ask(_ request: WebPendingRequest, answer: @escaping (Bool) -> Void) {
+        let repeats = pendingRequest.map { $0.kind == request.kind && $0.name == request.name } ?? false
+        let previous = answerPending
+        answerPending = answer
+        // A page asking again keeps the bar still rather than replaying it.
+        if !repeats { pendingRequest = request }
+        previous?(false)
+    }
+
     fileprivate func committed(_ url: URL) {
         hasProvisionalNavigation = false
+        // A request belongs to the page that made it.
+        answerPendingRequest(allow: false)
         if let saved = WebAddress.savedURL(for: url, isProvisional: false) { didSaveURL(saved) }
     }
 
@@ -254,7 +279,17 @@ final class WebTabPage {
 private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     weak var page: WebTabPage?
     private var downloads: [ObjectIdentifier: URL] = [:]
-    private var lastScriptWindow: Date?
+    private var navigationGestures = WebNavigationGestures()
+
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func gestureIsActive(in webView: WKWebView) -> Bool {
+        (webView as? WebTabWebView)?.gesture.isActive(now: now) ?? false
+    }
+
+    private func spendGesture(in webView: WKWebView) -> Bool {
+        (webView as? WebTabWebView)?.gesture.spend(now: now) ?? false
+    }
 
     func webView(
         _ webView: WKWebView,
@@ -265,22 +300,65 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
             decisionHandler(.allow)
             return
         }
-        let isClick = navigationAction.navigationType == .linkActivated
-        let policy = WebAddress.policy(for: url, userActivated: isClick)
-        // A frame of the page downloads only on a click.
-        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? false
-        if navigationAction.shouldPerformDownload, policy == .allowInTab, isMainFrame || isClick {
-            decisionHandler(.download)
+        let policy = WebAddress.policy(for: url)
+        if navigationAction.shouldPerformDownload, policy == .allowInTab {
+            let userActivated = spendGesture(in: webView)
+            decideDownload(WebAddress.downloadPolicy(userActivated: userActivated), named: Self.fileName(in: url)) {
+                decisionHandler($0 ? .download : .cancel)
+            }
             return
         }
         switch policy {
         case .allowInTab:
+            if navigationAction.targetFrame?.isMainFrame == true {
+                navigationGestures.record(gestureIsActive(in: webView), for: Self.mainFrameNavigation(of: navigationAction))
+            }
             decisionHandler(.allow)
-        case .cancel:
+        case .askToOpen:
             decisionHandler(.cancel)
-        case .openExternally:
+            askToOpen(url)
+        case .cancel, .openExternally:
             decisionHandler(.cancel)
-            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private static func mainFrameNavigation(of action: WKNavigationAction) -> WKNavigation? {
+        if #available(macOS 27, *) { return action.mainFrameNavigation }
+        return nil
+    }
+
+    private static func mainFrameNavigation(of response: WKNavigationResponse) -> WKNavigation? {
+        if #available(macOS 27, *) { return response.mainFrameNavigation }
+        return nil
+    }
+
+    /// A web URL's file name, the best a download link offers before it starts.
+    private static func fileName(in url: URL) -> String? {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        let name = url.lastPathComponent
+        return name.isEmpty || name == "/" ? nil : name
+    }
+
+    /// Asks before handing `url` to the app that opens it, and does nothing
+    /// when no app does.
+    private func askToOpen(_ url: URL) {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+        var name = FileManager.default.displayName(atPath: app.path)
+        if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
+        page?.ask(WebPendingRequest(kind: .openApp, name: name)) { allow in
+            if allow { NSWorkspace.shared.open(url) }
+        }
+    }
+
+    private func decideDownload(_ policy: WebAddress.ResponsePolicy, named name: String?, decide: @escaping (Bool) -> Void) {
+        switch policy {
+        case .download:
+            decide(true)
+        case .askToDownload:
+            guard let page else { return decide(false) }
+            page.ask(WebPendingRequest(kind: .download, name: name), answer: decide)
+        case .allow, .cancel:
+            decide(false)
         }
     }
 
@@ -291,14 +369,21 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     ) {
         let response = navigationResponse.response as? HTTPURLResponse
         let disposition = response?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
-        switch WebAddress.responsePolicy(
+        let policy = WebAddress.responsePolicy(
             isMainFrame: navigationResponse.isForMainFrame,
             canShowMIMEType: navigationResponse.canShowMIMEType,
-            isAttachment: disposition.hasPrefix("attachment")
-        ) {
-        case .allow: decisionHandler(.allow)
-        case .cancel: decisionHandler(.cancel)
-        case .download: decisionHandler(.download)
+            isAttachment: disposition.hasPrefix("attachment"),
+            beganWithGesture: navigationGestures.beganWithGesture(Self.mainFrameNavigation(of: navigationResponse))
+        )
+        switch policy {
+        case .allow:
+            decisionHandler(.allow)
+        case .cancel:
+            decisionHandler(.cancel)
+        case .download, .askToDownload:
+            decideDownload(policy, named: navigationResponse.response.suggestedFilename) {
+                decisionHandler($0 ? .download : .cancel)
+            }
         }
     }
 
@@ -322,10 +407,10 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         page?.webContentProcessTerminated()
     }
 
-    /// A link asking for a new window opens in the default browser. With
-    /// `javaScriptCanOpenWindowsAutomatically` off, WebKit asks for a script's
-    /// window only during a click, but one click can ask many times, so a
-    /// script gets one window a second.
+    /// A link asking for a new window opens in the default browser.
+    /// `javaScriptCanOpenWindowsAutomatically` is off, so WebKit asks for a
+    /// script's window only during a click, but one click can ask many times,
+    /// so each click or key press opens at most one.
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -333,14 +418,10 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let url = navigationAction.request.url else { return nil }
-        var userActivated = navigationAction.navigationType == .linkActivated
-        if !userActivated {
-            let now = Date.now
-            userActivated = lastScriptWindow.map { now.timeIntervalSince($0) >= 1 } ?? true
-            if userActivated { lastScriptWindow = now }
-        }
-        if WebAddress.newWindowPolicy(for: url, userActivated: userActivated) == .openExternally {
-            NSWorkspace.shared.open(url)
+        switch WebAddress.newWindowPolicy(for: url, userActivated: spendGesture(in: webView)) {
+        case .openExternally: NSWorkspace.shared.open(url)
+        case .askToOpen: askToOpen(url)
+        case .allowInTab, .cancel: break
         }
         return nil
     }
@@ -376,7 +457,12 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
 
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        page?.finishedDownload(WebDownload(name: file.lastPathComponent, file: file))
+        let source = download.originalRequest?.url
+        let origin = download.webView?.url
+        Task { [weak self] in
+            await Task.detached { WebDownloads.quarantine(file, source: source, origin: origin) }.value
+            self?.page?.finishedDownload(WebDownload(name: file.lastPathComponent, file: file))
+        }
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {

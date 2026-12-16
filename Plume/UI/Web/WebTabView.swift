@@ -33,6 +33,10 @@ private struct WebTabPageView: View {
         VStack(spacing: 0) {
             WebNavigationBar(page: page, tab: tab)
             WebProgressLine(label: page.tabID.uuidString, isLoading: page.isLoading, progress: page.estimatedProgress)
+            if let request = page.pendingRequest {
+                WebRequestBar(label: page.tabID.uuidString, request: request, answer: page.answerPendingRequest)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             ZStack {
                 WebViewSlot(page: page)
                 if let error = page.loadError {
@@ -46,6 +50,7 @@ private struct WebTabPageView: View {
             .animation(.easeInOut(duration: 0.2), value: page.loadError)
             .animation(.easeInOut(duration: 0.2), value: page.url == nil)
         }
+        .animation(.easeInOut(duration: 0.2), value: page.pendingRequest)
         .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
             if page.url == nil, tab.webURL == nil {
                 page.focusAddressField()
@@ -195,6 +200,39 @@ private struct WebDownloadNotice: View {
         guard let file = download.file else { return }
         NSWorkspace.shared.activateFileViewerSelecting([file])
     }
+}
+
+/// Asks whether to do what the page asked for: open an app, or download a
+/// file the user didn't start.
+private struct WebRequestBar: View {
+    let label: String
+    let request: WebPendingRequest
+    let answer: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: request.kind == .openApp ? "arrow.up.forward.app" : "arrow.down.circle")
+                .foregroundStyle(.secondary)
+            Text(request.message)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Button("Ignore", action: ignore)
+                .plumeID(AccessibilityID.webRequestIgnoreButton, label: label, invoke: ignore)
+            Button(request.allowTitle, action: allow)
+                .plumeID(AccessibilityID.webRequestAllowButton, label: label, value: request.allowTitle, invoke: allow)
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .plumeID(AccessibilityID.webRequestBar, label: label, value: request.kind.rawValue)
+    }
+
+    private func allow() { answer(true) }
+    private func ignore() { answer(false) }
 }
 
 /// A thin line under the bar that fills as the page loads, and fades once it has.

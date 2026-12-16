@@ -32,6 +32,15 @@ nonisolated struct WebStateResult: Encodable, Equatable {
     let error: String?
     /// The tab's last finished download since launch.
     let lastDownload: WebDownloadState?
+    /// What the page asked for that waits on the user's answer.
+    let pendingRequest: WebPendingRequestState?
+}
+
+nonisolated struct WebPendingRequestState: Encodable, Equatable {
+    /// `openApp` or `download`.
+    let kind: String
+    /// The app's name, or the file's; nil for a download whose page names no file.
+    let name: String?
 }
 
 nonisolated struct WebDownloadState: Encodable, Equatable {
@@ -91,7 +100,8 @@ enum ControlWebCommands {
             error: page?.loadError,
             lastDownload: page?.lastDownload.map {
                 WebDownloadState(name: $0.name, path: $0.file?.path, failed: $0.file == nil)
-            }
+            },
+            pendingRequest: page?.pendingRequest.map { WebPendingRequestState(kind: $0.kind.rawValue, name: $0.name) }
         )
     }
 }

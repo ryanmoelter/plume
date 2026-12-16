@@ -4,40 +4,48 @@ import Foundation
 /// so it can be tested without a web view.
 nonisolated enum WebAddress {
     /// Schemes a web tab loads itself. Anything else a page navigates to
-    /// (`mailto:`, an app's own scheme) goes to the system.
+    /// (`mailto:`, an app's own scheme) is the system's to open.
     static let inTabSchemes: Set<String> = ["http", "https", "about", "blob", "data"]
 
     enum NavigationPolicy: Equatable {
-        case allowInTab, cancel, openExternally
+        case allowInTab, cancel, openExternally, askToOpen
     }
 
-    /// Only a click may hand a non-web scheme to the system, so a script
-    /// can't launch an app; `file:` never leaves the tab.
-    static func policy(for url: URL, userActivated: Bool) -> NavigationPolicy {
+    /// A non-web scheme launches an app, so the tab always asks first, click
+    /// or not: a script's `click()` looks like a click. `file:` never leaves
+    /// the tab.
+    static func policy(for url: URL) -> NavigationPolicy {
         let scheme = url.scheme?.lowercased() ?? ""
         if inTabSchemes.contains(scheme) { return .allowInTab }
         if scheme == "file" { return .cancel }
-        return userActivated ? .openExternally : .cancel
+        return .askToOpen
     }
 
-    /// A new window opens in the default browser only on a click, so a
-    /// script can't flood the browser with windows.
+    /// A new window opens in the default browser only on the user's gesture,
+    /// so a script can't flood the browser with windows.
     static func newWindowPolicy(for url: URL, userActivated: Bool) -> NavigationPolicy {
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == "http" || scheme == "https" { return userActivated ? .openExternally : .cancel }
-        if inTabSchemes.contains(scheme) { return .cancel }
-        return policy(for: url, userActivated: userActivated)
+        return policy(for: url) == .allowInTab ? .cancel : policy(for: url)
     }
 
     enum ResponsePolicy: Equatable {
-        case allow, cancel, download
+        case allow, cancel, download, askToDownload
+    }
+
+    /// A download writes a file, so one the user didn't start waits for them
+    /// to allow it.
+    static func downloadPolicy(userActivated: Bool) -> ResponsePolicy {
+        userActivated ? .download : .askToDownload
     }
 
     /// A page the tab can't show, or one served as an attachment, downloads,
     /// but only in the main frame: a frame of the page can't start one.
-    static func responsePolicy(isMainFrame: Bool, canShowMIMEType: Bool, isAttachment: Bool) -> ResponsePolicy {
+    static func responsePolicy(
+        isMainFrame: Bool, canShowMIMEType: Bool, isAttachment: Bool, beganWithGesture: Bool
+    ) -> ResponsePolicy {
         guard isMainFrame else { return canShowMIMEType ? .allow : .cancel }
-        return canShowMIMEType && !isAttachment ? .allow : .download
+        return canShowMIMEType && !isAttachment ? .allow : downloadPolicy(userActivated: beganWithGesture)
     }
 
     /// The URL a tab saves for its page, or nil to keep the saved one: a

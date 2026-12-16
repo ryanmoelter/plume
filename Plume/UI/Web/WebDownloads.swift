@@ -1,4 +1,6 @@
+import CoreServices
 import Foundation
+import os
 
 /// A finished download from a web tab. `file` is nil when it failed.
 nonisolated struct WebDownload: Equatable, Sendable {
@@ -36,5 +38,35 @@ nonisolated enum WebDownloads {
             number += 1
         }
         return candidate
+    }
+
+    /// Marks a finished download as from the internet, so Gatekeeper checks it
+    /// before it runs, unless WebKit already did.
+    static func quarantine(_ file: URL, source: URL?, origin: URL?) {
+        var file = file
+        if (try? file.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties != nil { return }
+        var values = URLResourceValues()
+        values.quarantineProperties = quarantineProperties(source: source, origin: origin)
+        do {
+            try file.setResourceValues(values)
+        } catch {
+            Log.app.error("Couldn't quarantine \(file.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// `source` is the file's own URL and `origin` the page that offered it;
+    /// only web URLs are recorded, since a `blob:` or `data:` URL names nothing.
+    static func quarantineProperties(source: URL?, origin: URL?) -> [String: Any] {
+        var properties: [String: Any] = [
+            kLSQuarantineAgentNameKey as String: "Plume",
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
+        ]
+        if let source, isWeb(source) { properties[kLSQuarantineDataURLKey as String] = source }
+        if let origin, isWeb(origin) { properties[kLSQuarantineOriginURLKey as String] = origin }
+        return properties
+    }
+
+    private static func isWeb(_ url: URL) -> Bool {
+        ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }
 }

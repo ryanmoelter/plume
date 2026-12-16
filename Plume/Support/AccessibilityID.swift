@@ -322,6 +322,12 @@ enum AccessibilityID {
     /// or `failed`.
     static let webDownloadNotice = "web-download-notice"
     static let webDownloadShowInFinderButton = "web-download-show-in-finder-button"
+    /// The bar asking whether to open an app or download a file the page
+    /// asked for; `value` is `openApp` or `download`.
+    static let webRequestBar = "web-request-bar"
+    /// Open or Download.
+    static let webRequestAllowButton = "web-request-allow-button"
+    static let webRequestIgnoreButton = "web-request-ignore-button"
     static let artifactLinkOpeningPicker = "artifact-link-opening-picker"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"

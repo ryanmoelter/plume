@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import SwiftData
 import Testing
@@ -170,39 +171,46 @@ struct WebNavigationPolicyTests {
     private func url(_ text: String) -> URL { URL(string: text)! }
 
     @Test func webSchemesStayInTheTab() {
-        #expect(WebAddress.policy(for: url("https://claude.ai"), userActivated: false) == .allowInTab)
-        #expect(WebAddress.policy(for: url("http://localhost:3000"), userActivated: true) == .allowInTab)
+        #expect(WebAddress.policy(for: url("https://claude.ai")) == .allowInTab)
+        #expect(WebAddress.policy(for: url("http://localhost:3000")) == .allowInTab)
+        #expect(WebAddress.policy(for: url("blob:https://claude.ai/0b6c")) == .allowInTab)
     }
 
-    @Test func otherSchemesOpenOnlyOnAClick() {
-        #expect(WebAddress.policy(for: url("smb://host/share"), userActivated: false) == .cancel)
-        #expect(WebAddress.policy(for: url("smb://host/share"), userActivated: true) == .openExternally)
-        #expect(WebAddress.policy(for: url("mailto:a@b.c"), userActivated: true) == .openExternally)
-        #expect(WebAddress.policy(for: url("mailto:a@b.c"), userActivated: false) == .cancel)
+    @Test func otherSchemesAlwaysAskFirst() {
+        #expect(WebAddress.policy(for: url("zoommtg://zoom.us/join")) == .askToOpen)
+        #expect(WebAddress.policy(for: url("mailto:a@b.c")) == .askToOpen)
+        #expect(WebAddress.newWindowPolicy(for: url("smb://host"), userActivated: false) == .askToOpen)
+        #expect(WebAddress.newWindowPolicy(for: url("smb://host"), userActivated: true) == .askToOpen)
     }
 
     @Test func fileURLsNeverLeaveTheTab() {
-        #expect(WebAddress.policy(for: url("file:///Applications"), userActivated: true) == .cancel)
+        #expect(WebAddress.policy(for: url("file:///Applications")) == .cancel)
         #expect(WebAddress.newWindowPolicy(for: url("file:///Applications"), userActivated: true) == .cancel)
     }
 
-    @Test func newWindowsOpenInTheBrowserOnlyOnAClick() {
+    @Test func newWindowsOpenInTheBrowserOnlyOnAGesture() {
         #expect(WebAddress.newWindowPolicy(for: url("https://example.com"), userActivated: true) == .openExternally)
         #expect(WebAddress.newWindowPolicy(for: url("https://example.com"), userActivated: false) == .cancel)
-        #expect(WebAddress.newWindowPolicy(for: url("smb://host"), userActivated: false) == .cancel)
-        #expect(WebAddress.newWindowPolicy(for: url("smb://host"), userActivated: true) == .openExternally)
         #expect(WebAddress.newWindowPolicy(for: url("data:text/html,hi"), userActivated: true) == .cancel)
     }
 
     @Test func aFrameNeverStartsADownload() {
-        #expect(WebAddress.responsePolicy(isMainFrame: false, canShowMIMEType: false, isAttachment: false) == .cancel)
-        #expect(WebAddress.responsePolicy(isMainFrame: false, canShowMIMEType: true, isAttachment: true) == .allow)
+        #expect(WebAddress.responsePolicy(isMainFrame: false, canShowMIMEType: false, isAttachment: false, beganWithGesture: true) == .cancel)
+        #expect(WebAddress.responsePolicy(isMainFrame: false, canShowMIMEType: true, isAttachment: true, beganWithGesture: true) == .allow)
     }
 
     @Test func theMainFrameDownloadsWhatItCantShowOrIsServedAsAnAttachment() {
-        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: true, isAttachment: false) == .allow)
-        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: false, isAttachment: false) == .download)
-        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: true, isAttachment: true) == .download)
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: true, isAttachment: false, beganWithGesture: true) == .allow)
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: false, isAttachment: false, beganWithGesture: true) == .download)
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: true, isAttachment: true, beganWithGesture: true) == .download)
+    }
+
+    @Test func aDownloadTheUserDidntStartAsksFirst() {
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: false, isAttachment: false, beganWithGesture: false) == .askToDownload)
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: true, isAttachment: true, beganWithGesture: false) == .askToDownload)
+        #expect(WebAddress.responsePolicy(isMainFrame: true, canShowMIMEType: true, isAttachment: false, beganWithGesture: false) == .allow)
+        #expect(WebAddress.downloadPolicy(userActivated: true) == .download)
+        #expect(WebAddress.downloadPolicy(userActivated: false) == .askToDownload)
     }
 
     @Test func onlyASettledWebPageIsSaved() {
@@ -255,5 +263,94 @@ struct WebDownloadDestinationTests {
         #expect(!file.lastPathComponent.hasPrefix("."))
         #expect(destination(".hidden") == "hidden")
         #expect(destination("  ") == "Download")
+    }
+}
+
+/// A page's action counts as the user's only within a second of a click or
+/// key press the web view received, and one input opens at most one window
+/// or download.
+struct WebUserGestureTests {
+    @Test func noInputIsNoGesture() {
+        var gesture = WebUserGesture()
+        #expect(!gesture.isActive(now: 100))
+        let spent = gesture.spend(now: 100)
+        #expect(!spent)
+    }
+
+    @Test func aGestureLastsOneSecond() {
+        var gesture = WebUserGesture()
+        gesture.lastInput = 100
+        #expect(gesture.isActive(now: 100.004))
+        #expect(gesture.isActive(now: 101))
+        #expect(!gesture.isActive(now: 101.5))
+        #expect(!gesture.isActive(now: 99))
+    }
+
+    @Test func oneInputIsSpentOnce() {
+        var gesture = WebUserGesture()
+        gesture.lastInput = 100
+        let first = gesture.spend(now: 100.01)
+        let second = gesture.spend(now: 100.02)
+        gesture.lastInput = 105
+        let afterNextInput = gesture.spend(now: 105.01)
+        #expect(first)
+        #expect(!second)
+        #expect(afterNextInput)
+    }
+
+    @Test func aRedirectKeepsTheGestureItsNavigationBeganWith() {
+        let navigation = NSObject()
+        var gestures = WebNavigationGestures()
+        gestures.record(true, for: navigation)
+        gestures.record(false, for: navigation)
+        #expect(gestures.beganWithGesture(navigation))
+    }
+
+    @Test func aNewNavigationReplacesTheGesture() {
+        let first = NSObject()
+        let second = NSObject()
+        var gestures = WebNavigationGestures()
+        gestures.record(true, for: first)
+        gestures.record(false, for: second)
+        #expect(!gestures.beganWithGesture(second))
+        #expect(!gestures.beganWithGesture(first))
+    }
+
+    @Test func withoutANamedNavigationTheLatestAnswerStands() {
+        var gestures = WebNavigationGestures()
+        #expect(!gestures.beganWithGesture(nil))
+        gestures.record(true, for: nil)
+        #expect(gestures.beganWithGesture(nil))
+        gestures.record(false, for: nil)
+        #expect(!gestures.beganWithGesture(nil))
+    }
+}
+
+struct WebDownloadQuarantineTests {
+    @Test func aDownloadIsQuarantinedAsPlumesWithItsWebURLs() throws {
+        let properties = WebDownloads.quarantineProperties(
+            source: URL(string: "https://files.example.com/a.zip"), origin: URL(string: "https://claude.ai/artifact/x")
+        )
+        #expect(properties[kLSQuarantineAgentNameKey as String] as? String == "Plume")
+        #expect(properties[kLSQuarantineTypeKey as String] as? String == kLSQuarantineTypeWebDownload as String)
+        #expect(properties[kLSQuarantineDataURLKey as String] as? URL == URL(string: "https://files.example.com/a.zip"))
+        #expect(properties[kLSQuarantineOriginURLKey as String] as? URL == URL(string: "https://claude.ai/artifact/x"))
+    }
+
+    @Test func aBlobSourceIsLeftOut() {
+        let properties = WebDownloads.quarantineProperties(source: URL(string: "blob:https://claude.ai/0b6c"), origin: nil)
+        #expect(properties[kLSQuarantineDataURLKey as String] == nil)
+        #expect(properties[kLSQuarantineOriginURLKey as String] == nil)
+    }
+
+    @Test func anUnquarantinedFileGetsQuarantined() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "plume-quarantine-\(UUID().uuidString).txt")
+        try Data("hi".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        WebDownloads.quarantine(file, source: URL(string: "https://example.com/hi.txt"), origin: nil)
+
+        let properties = try #require(try file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
+        #expect(properties[kLSQuarantineAgentNameKey as String] as? String == "Plume")
     }
 }
