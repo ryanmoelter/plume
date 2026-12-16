@@ -524,9 +524,14 @@ enum TaskStore {
         return tab
     }
 
+    /// Matches the URL a web tab was opened with as well as the one it saved,
+    /// since the page may have moved on from it, after signing in, say.
     static func webTab(showing url: URL, in task: WorkTask) -> TaskTab? {
         task.orderedLiveTabs.first { tab in
-            tab.kind == .web && tab.webURL.flatMap(URL.init(string:)).map { WebAddress.showsSamePage($0, url) } == true
+            guard tab.kind == .web else { return false }
+            let saved = tab.webURL.flatMap(URL.init(string:))
+            let opened = WebTabStore.shared.existingPage(for: tab.id)?.openedURL
+            return [saved, opened].contains { $0.map { WebAddress.showsSamePage($0, url) } == true }
         }
     }
 

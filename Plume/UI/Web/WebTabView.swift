@@ -58,6 +58,8 @@ private struct WebTabPageView: View {
                 page.focusPage()
             }
         }
+        .onChange(of: isFocused) { if !isFocused { page.cancelPendingFocus() } }
+        .onDisappear { page.cancelPendingFocus() }
     }
 }
 
@@ -300,7 +302,9 @@ private struct WebLoadFailure: View {
 }
 
 /// Where the page's web view mounts. A web view can be in only one window, so
-/// the newest mount takes it, and an older one offers to take it back.
+/// the newest mount takes it, and an older one offers to take it back. A
+/// mount draws the web view before its claim lands too, while no other mount
+/// holds it.
 private struct WebViewSlot: View {
     let page: WebTabPage
 
@@ -308,7 +312,7 @@ private struct WebViewSlot: View {
 
     var body: some View {
         ZStack {
-            if page.viewOwner == id {
+            if page.viewOwner == nil || page.viewOwner == id {
                 WebViewHost(webView: page.webView)
                     .plumeID(AccessibilityID.webView, label: page.tabID.uuidString, value: page.url?.absoluteString)
             } else {

@@ -51,11 +51,24 @@ nonisolated enum WebAddress {
     /// The URL a tab saves for its page, or nil to keep the saved one: a
     /// navigation that hasn't committed may yet fail, and only an http(s)
     /// page can be loaded again after a relaunch. A `blob:` URL dies with its
-    /// page, and a `data:` URL can be megabytes long.
+    /// page, and a `data:` URL can be megabytes long. A sign-in page is never
+    /// saved, so a signed-out artifact's redirect to it keeps the artifact.
     static func savedURL(for url: URL?, isProvisional: Bool) -> URL? {
         guard !isProvisional, let url, let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else { return nil }
+              scheme == "http" || scheme == "https", !isSignIn(url) else { return nil }
         return url
+    }
+
+    private static let signInHosts: Set<String> = [
+        "auth.workos.com", "api.workos.com", "sso.claude.com", "accounts.google.com",
+    ]
+
+    private static func isSignIn(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        if signInHosts.contains(host) { return true }
+        guard host == "claude.ai" || host.hasSuffix(".claude.ai") else { return false }
+        let path = url.path().lowercased()
+        return ["/login", "/sso-callback"].contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
     /// The URL typed text names, or nil when it names none. A bare host

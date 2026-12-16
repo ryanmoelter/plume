@@ -225,6 +225,25 @@ struct WebNavigationPolicyTests {
         #expect(WebAddress.savedURL(for: nil, isProvisional: false) == nil)
     }
 
+    @Test(arguments: [
+        "https://claude.ai/login?returnTo=%2Fartifact%2Fabc",
+        "https://claude.ai/login",
+        "https://www.claude.ai/login/sso",
+        "https://claude.ai/sso-callback?code=1",
+        "https://auth.workos.com/sso/authorize",
+        "https://api.workos.com/sso/authorize",
+        "https://sso.claude.com/x",
+        "https://accounts.google.com/o/oauth2/auth",
+    ])
+    func aSignInPageIsNeverSaved(address: String) {
+        #expect(WebAddress.savedURL(for: url(address), isProvisional: false) == nil)
+    }
+
+    @Test(arguments: ["https://claude.ai/artifact/abc", "https://example.com/login", "https://claude.ai/loginless-page/x"])
+    func aPageMerelyNamedLikeSignInIsSaved(address: String) {
+        #expect(WebAddress.savedURL(for: url(address), isProvisional: false) == url(address))
+    }
+
     @Test func aCrashReloadsOnlyWhenTheLastOneWasLongAgo() {
         let now = Date.now
         #expect(WebTabPage.reloadsAfterCrash(previousCrash: nil, now: now))
@@ -257,6 +276,34 @@ struct WebDownloadDestinationTests {
         #expect(file.lastPathComponent == "report 3.pdf")
     }
 
+    @Test func aLongNameIsCutToFitWithItsNumberAndExtension() {
+        let long = String(repeating: "é", count: 200) + ".pdf"
+        let first = destination(long)
+        let numbered = destination(long, existing: [first])
+        #expect(first.utf8.count <= WebDownloads.maxNameBytes)
+        #expect(numbered.utf8.count <= WebDownloads.maxNameBytes)
+        #expect(first.hasSuffix("é.pdf"))
+        #expect(numbered.hasSuffix("é 2.pdf"))
+        #expect(numbered.utf8.count > WebDownloads.maxNameBytes - 4)
+    }
+
+    @Test func aCutNameCanBeWritten() throws {
+        let temporary = FileManager.default.temporaryDirectory.appending(path: "plume-download-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let name = String(repeating: "é", count: 300) + ".pdf"
+        let first = WebDownloads.destination(suggested: name, in: temporary) { _ in false }
+        let numbered = WebDownloads.destination(suggested: name, in: temporary) { $0 == first }
+        try Data().write(to: first)
+        try Data().write(to: numbered)
+    }
+
+    @Test func aNameWithAnOverlongExtensionKeepsItsEnd() {
+        let name = destination("a." + String(repeating: "x", count: 300))
+        #expect(name.utf8.count == WebDownloads.maxNameBytes)
+        #expect(name.hasPrefix("a.x"))
+    }
+
     @Test func aNameCantLeaveTheFolderOrHide() {
         let file = WebDownloads.destination(suggested: "../../etc/passwd", in: folder) { _ in false }
         #expect(file.deletingLastPathComponent().path == folder.path)
@@ -267,62 +314,92 @@ struct WebDownloadDestinationTests {
 }
 
 /// A page's action counts as the user's only within a second of a click or
-/// key press the web view received, and one input opens at most one window
-/// or download.
+/// key press the web view received, a click is one gesture from mouse-down to
+/// mouse-up, and one gesture opens at most one window or download.
 struct WebUserGestureTests {
     @Test func noInputIsNoGesture() {
         var gesture = WebUserGesture()
-        #expect(!gesture.isActive(now: 100))
+        #expect(gesture.active(now: 100) == nil)
         let spent = gesture.spend(now: 100)
         #expect(!spent)
     }
 
     @Test func aGestureLastsOneSecond() {
         var gesture = WebUserGesture()
-        gesture.lastInput = 100
-        #expect(gesture.isActive(now: 100.004))
-        #expect(gesture.isActive(now: 101))
-        #expect(!gesture.isActive(now: 101.5))
-        #expect(!gesture.isActive(now: 99))
+        gesture.begin(at: 100)
+        #expect(gesture.active(now: 100.004) != nil)
+        #expect(gesture.active(now: 101) != nil)
+        #expect(gesture.active(now: 101.5) == nil)
+        #expect(gesture.active(now: 99) == nil)
     }
 
     @Test func oneInputIsSpentOnce() {
         var gesture = WebUserGesture()
-        gesture.lastInput = 100
+        gesture.begin(at: 100)
         let first = gesture.spend(now: 100.01)
         let second = gesture.spend(now: 100.02)
-        gesture.lastInput = 105
+        gesture.begin(at: 105)
         let afterNextInput = gesture.spend(now: 105.01)
         #expect(first)
         #expect(!second)
         #expect(afterNextInput)
     }
 
+    @Test func aClickIsOneGesture() {
+        var gesture = WebUserGesture()
+        gesture.begin(at: 100)
+        let onMouseDown = gesture.spend(now: 100.01)
+        gesture.extend(at: 100.1)
+        let onMouseUp = gesture.spend(now: 100.11)
+        #expect(onMouseDown)
+        #expect(!onMouseUp)
+    }
+
+    @Test func aMouseUpKeepsALongPressAlive() {
+        var gesture = WebUserGesture()
+        gesture.begin(at: 100)
+        gesture.extend(at: 105)
+        let spent = gesture.spend(now: 105.5)
+        #expect(spent)
+    }
+
+    @Test func aNavigationSpendsItsGestureLater() throws {
+        var gesture = WebUserGesture()
+        gesture.begin(at: 100)
+        let id = try #require(gesture.active(now: 100.1))
+        let first = gesture.spend(id)
+        let second = gesture.spend(id)
+        #expect(first)
+        #expect(!second)
+        #expect(gesture.isSpent(id))
+        #expect(gesture.active(now: 100.2) == nil)
+    }
+
     @Test func aRedirectKeepsTheGestureItsNavigationBeganWith() {
         let navigation = NSObject()
         var gestures = WebNavigationGestures()
-        gestures.record(true, for: navigation)
-        gestures.record(false, for: navigation)
-        #expect(gestures.beganWithGesture(navigation))
+        gestures.record(1, for: navigation)
+        gestures.record(nil, for: navigation)
+        #expect(gestures.gesture(for: navigation) == 1)
     }
 
     @Test func aNewNavigationReplacesTheGesture() {
         let first = NSObject()
         let second = NSObject()
         var gestures = WebNavigationGestures()
-        gestures.record(true, for: first)
-        gestures.record(false, for: second)
-        #expect(!gestures.beganWithGesture(second))
-        #expect(!gestures.beganWithGesture(first))
+        gestures.record(1, for: first)
+        gestures.record(nil, for: second)
+        #expect(gestures.gesture(for: second) == nil)
+        #expect(gestures.gesture(for: first) == nil)
     }
 
     @Test func withoutANamedNavigationTheLatestAnswerStands() {
         var gestures = WebNavigationGestures()
-        #expect(!gestures.beganWithGesture(nil))
-        gestures.record(true, for: nil)
-        #expect(gestures.beganWithGesture(nil))
-        gestures.record(false, for: nil)
-        #expect(!gestures.beganWithGesture(nil))
+        #expect(gestures.gesture(for: nil) == nil)
+        gestures.record(2, for: nil)
+        #expect(gestures.gesture(for: nil) == 2)
+        gestures.record(nil, for: nil)
+        #expect(gestures.gesture(for: nil) == nil)
     }
 }
 

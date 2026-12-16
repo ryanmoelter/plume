@@ -71,9 +71,16 @@ final class WebTabPage {
     private(set) var showsDownloadNotice = false
     /// What the page asked for that waits on the user's answer.
     private(set) var pendingRequest: WebPendingRequest?
+    /// The URL the tab was last told to load, which a redirect (to sign in,
+    /// say) may never save, so opening it again still finds this tab.
+    @ObservationIgnored private(set) var openedURL: URL?
 
     @ObservationIgnored let webView: WebTabWebView
     @ObservationIgnored private var answerPending: ((Bool) -> Void)?
+    /// The held navigation a download request decides, when WebKit names it.
+    @ObservationIgnored private var pendingNavigation: WKNavigation?
+    /// A focus claim made before the web view was in a window.
+    @ObservationIgnored private var wantsFocusInWindow = false
     @ObservationIgnored private let delegate: WebTabPageDelegate
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var failedURL: URL?
@@ -104,6 +111,7 @@ final class WebTabPage {
         delegate.page = self
         webView.navigationDelegate = delegate
         webView.uiDelegate = delegate
+        webView.didMoveToWindow = { [weak self] in self?.webViewMovedToWindow() }
         observe()
     }
 
@@ -132,6 +140,12 @@ final class WebTabPage {
         if view.canGoBack != canGoBack { canGoBack = view.canGoBack }
         if view.canGoForward != canGoForward { canGoForward = view.canGoForward }
         if view.isLoading != isLoading { isLoading = view.isLoading }
+        // A same-document load (a fragment) reports no navigation, so
+        // nothing else would ever clear the flag `load` set.
+        if !view.isLoading, hasProvisionalNavigation {
+            hasProvisionalNavigation = false
+            Task { @MainActor [weak self] in self?.saveSameDocumentURL() }
+        }
         if view.estimatedProgress != estimatedProgress { estimatedProgress = view.estimatedProgress }
         if titleChanged, let title { didChangeTitle(title) }
     }
@@ -145,7 +159,13 @@ final class WebTabPage {
     }
 
     func load(_ url: URL) {
+        openedURL = url
+        start(url)
+    }
+
+    private func start(_ url: URL) {
         setError(nil)
+        // The view's URL changes before WebKit reports the navigation.
         hasProvisionalNavigation = true
         webView.load(URLRequest(url: url))
     }
@@ -156,6 +176,7 @@ final class WebTabPage {
     func reloadOrStop() {
         if isLoading {
             webView.stopLoading()
+            answerPendingRequest(allow: false)
         } else {
             tryAgain()
         }
@@ -165,9 +186,9 @@ final class WebTabPage {
     func tryAgain() {
         lastCrash = nil
         if loadError != nil, let failedURL {
-            load(failedURL)
+            start(failedURL)
         } else if webView.url == nil, let url {
-            load(url)
+            start(url)
         } else {
             setError(nil)
             webView.reload()
@@ -175,23 +196,39 @@ final class WebTabPage {
     }
 
     func focusAddressField() {
+        wantsFocusInWindow = false
         addressFocusRequest += 1
     }
 
     func focusPage() {
-        webView.window?.makeFirstResponder(webView)
+        guard let window = webView.window else {
+            wantsFocusInWindow = true
+            return
+        }
+        wantsFocusInWindow = false
+        window.makeFirstResponder(webView)
+    }
+
+    func cancelPendingFocus() {
+        wantsFocusInWindow = false
+    }
+
+    private func webViewMovedToWindow() {
+        if wantsFocusInWindow { focusPage() }
     }
 
     /// Allows or ignores what the page asked for.
     func answerPendingRequest(allow: Bool) {
         let answer = answerPending
         answerPending = nil
-        pendingRequest = nil
+        pendingNavigation = nil
+        if pendingRequest != nil { pendingRequest = nil }
         answer?(allow)
     }
 
     func close() {
         answerPendingRequest(allow: false)
+        delegate.dismissPanels()
         downloadNoticeDismissal?.cancel()
         observations.forEach { $0.invalidate() }
         observations = []
@@ -208,10 +245,13 @@ final class WebTabPage {
 
     /// Shows `request` until the user answers, replacing, and ignoring, any
     /// request still waiting. `answer` runs exactly once.
-    fileprivate func ask(_ request: WebPendingRequest, answer: @escaping (Bool) -> Void) {
+    fileprivate func ask(
+        _ request: WebPendingRequest, holding navigation: WKNavigation? = nil, answer: @escaping (Bool) -> Void
+    ) {
         let repeats = pendingRequest.map { $0.kind == request.kind && $0.name == request.name } ?? false
         let previous = answerPending
         answerPending = answer
+        pendingNavigation = navigation
         // A page asking again keeps the bar still rather than replaying it.
         if !repeats { pendingRequest = request }
         previous?(false)
@@ -262,8 +302,13 @@ final class WebTabPage {
         failedURL = message == nil ? nil : failed
     }
 
-    fileprivate func didFail(_ error: any Error) {
+    fileprivate func didFail(_ navigation: WKNavigation?, error: any Error) {
         hasProvisionalNavigation = false
+        // A download request waiting on a navigation that ended can never
+        // download.
+        if pendingRequest?.kind == .download, pendingNavigation == nil || pendingNavigation === navigation {
+            answerPendingRequest(allow: false)
+        }
         let error = error as NSError
         // A navigation the user or a policy replaced isn't a failure, and
         // neither is media a plug-in plays in the main frame (204).
@@ -283,8 +328,11 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    private func gestureIsActive(in webView: WKWebView) -> Bool {
-        (webView as? WebTabWebView)?.gesture.isActive(now: now) ?? false
+    /// The sheets showing for the page, each with what dismisses it unanswered.
+    private var panels: [ObjectIdentifier: (window: NSWindow, sheet: NSWindow)] = [:]
+
+    private func activeGesture(in webView: WKWebView) -> WebUserGesture.ID? {
+        (webView as? WebTabWebView)?.gesture.active(now: now)
     }
 
     private func spendGesture(in webView: WKWebView) -> Bool {
@@ -311,7 +359,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         switch policy {
         case .allowInTab:
             if navigationAction.targetFrame?.isMainFrame == true {
-                navigationGestures.record(gestureIsActive(in: webView), for: Self.mainFrameNavigation(of: navigationAction))
+                navigationGestures.record(activeGesture(in: webView), for: Self.mainFrameNavigation(of: navigationAction))
             }
             decisionHandler(.allow)
         case .askToOpen:
@@ -350,13 +398,16 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         }
     }
 
-    private func decideDownload(_ policy: WebAddress.ResponsePolicy, named name: String?, decide: @escaping (Bool) -> Void) {
+    private func decideDownload(
+        _ policy: WebAddress.ResponsePolicy, named name: String?, holding navigation: WKNavigation? = nil,
+        decide: @escaping (Bool) -> Void
+    ) {
         switch policy {
         case .download:
             decide(true)
         case .askToDownload:
             guard let page else { return decide(false) }
-            page.ask(WebPendingRequest(kind: .download, name: name), answer: decide)
+            page.ask(WebPendingRequest(kind: .download, name: name), holding: navigation, answer: decide)
         case .allow, .cancel:
             decide(false)
         }
@@ -369,19 +420,27 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     ) {
         let response = navigationResponse.response as? HTTPURLResponse
         let disposition = response?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        let navigation = Self.mainFrameNavigation(of: navigationResponse)
+        let tabWebView = webView as? WebTabWebView
+        let gesture = navigationGestures.gesture(for: navigation).flatMap { id in
+            tabWebView?.gesture.isSpent(id) == false ? id : nil
+        }
         let policy = WebAddress.responsePolicy(
             isMainFrame: navigationResponse.isForMainFrame,
             canShowMIMEType: navigationResponse.canShowMIMEType,
             isAttachment: disposition.hasPrefix("attachment"),
-            beganWithGesture: navigationGestures.beganWithGesture(Self.mainFrameNavigation(of: navigationResponse))
+            beganWithGesture: gesture != nil
         )
+        // One gesture downloads at most one file, however many navigations
+        // it began.
+        if policy == .download, let gesture { _ = tabWebView?.gesture.spend(gesture) }
         switch policy {
         case .allow:
             decisionHandler(.allow)
         case .cancel:
             decisionHandler(.cancel)
         case .download, .askToDownload:
-            decideDownload(policy, named: navigationResponse.response.suggestedFilename) {
+            decideDownload(policy, named: navigationResponse.response.suggestedFilename, holding: navigation) {
                 decisionHandler($0 ? .download : .cancel)
             }
         }
@@ -396,11 +455,11 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        page?.didFail(error)
+        page?.didFail(navigation, error: error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        page?.didFail(error)
+        page?.didFail(navigation, error: error)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -424,6 +483,102 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         case .allowInTab, .cancel: break
         }
         return nil
+    }
+
+    // MARK: Panels
+
+    /// A file input's chooser. Like every panel, it shows as a sheet only on
+    /// a tab on screen, and answers at once otherwise.
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor ([URL]?) -> Void
+    ) {
+        guard let window = panelWindow(for: webView) else { return completionHandler(nil) }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        track(panel, on: window)
+        panel.beginSheetModal(for: window) { [weak self] response in
+            self?.untrack(panel)
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor () -> Void
+    ) {
+        guard let window = panelWindow(for: webView) else { return completionHandler() }
+        let alert = Self.alert(message, from: frame, buttons: ["OK"])
+        show(alert, on: window) { _ in completionHandler() }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard let window = panelWindow(for: webView) else { return completionHandler(false) }
+        let alert = Self.alert(message, from: frame, buttons: ["OK", "Cancel"])
+        show(alert, on: window) { completionHandler($0 == .alertFirstButtonReturn) }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor (String?) -> Void
+    ) {
+        guard let window = panelWindow(for: webView) else { return completionHandler(nil) }
+        let alert = Self.alert(prompt, from: frame, buttons: ["OK", "Cancel"])
+        let field = NSTextField(string: defaultText ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 22)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        show(alert, on: window) { completionHandler($0 == .alertFirstButtonReturn ? field.stringValue : nil) }
+    }
+
+    /// Ends every sheet the page is showing, each answering as if cancelled.
+    func dismissPanels() {
+        for (window, sheet) in panels.values { window.endSheet(sheet, returnCode: .cancel) }
+        panels = [:]
+    }
+
+    private func panelWindow(for webView: WKWebView) -> NSWindow? {
+        guard let window = webView.window, window.isVisible, !webView.isHiddenOrHasHiddenAncestor else { return nil }
+        return window
+    }
+
+    private static func alert(_ message: String, from frame: WKFrameInfo, buttons: [String]) -> NSAlert {
+        let alert = NSAlert()
+        let host = frame.securityOrigin.host
+        alert.messageText = host.isEmpty ? "This page says:" : "\(host) says:"
+        alert.informativeText = message
+        for title in buttons { alert.addButton(withTitle: title) }
+        return alert
+    }
+
+    private func show(_ alert: NSAlert, on window: NSWindow, answer: @escaping (NSApplication.ModalResponse) -> Void) {
+        track(alert.window, on: window)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.untrack(alert.window)
+            answer(response)
+        }
+    }
+
+    private func track(_ sheet: NSWindow, on window: NSWindow) {
+        panels[ObjectIdentifier(sheet)] = (window, sheet)
+    }
+
+    private func untrack(_ sheet: NSWindow) {
+        panels[ObjectIdentifier(sheet)] = nil
     }
 
     // MARK: Downloads
