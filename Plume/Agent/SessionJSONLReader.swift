@@ -146,7 +146,9 @@ nonisolated enum SessionJSONLReader {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
         let decoder = JSONDecoder()
         var active: String?
+        let markers = [Data("worktreePath".utf8), Data("restoredCwd".utf8)]
         for line in data.split(separator: UInt8(ascii: "\n")) {
+            guard markers.contains(where: { line.range(of: $0) != nil }) else { continue }
             guard let result = (try? decoder.decode(WorktreeEntry.self, from: Data(line)))?.toolUseResult else { continue }
             if result.restoredCwd != nil {
                 active = nil

@@ -45,6 +45,12 @@ final class ChangeDirectoryCommand {
         return command
     }
 
+    static func forget(tabID: UUID) {
+        guard let command = byTab.removeValue(forKey: tabID) else { return }
+        command.pending = nil
+        command.prompt = nil
+    }
+
     static let busyMessage = "Wait for this turn to finish, then move."
     static let emptyPathMessage = "Enter a folder after /cd."
     static let alreadyMovingMessage = "Already moving this conversation."
@@ -137,7 +143,7 @@ final class ChangeDirectoryCommand {
         prompt = .error(message: message, draft: pending.typed)
     }
 
-    /// A conversation with no process resumes first, the way `/btw` does.
+    /// A conversation with no process resumes first.
     private static func liveSession(for tab: TaskTab, task: WorkTask) -> HeadlessSession? {
         let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
         if let session, !session.hasExited { return session }

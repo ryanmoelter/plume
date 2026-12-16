@@ -133,6 +133,16 @@ struct ChangeDirectoryTests {
         #expect(outcome == .failed("claude is not running."))
     }
 
+    @Test func stoppingFailsAMoveStillInFlight() {
+        let (session, _) = sessionCapturingLines()
+        var outcomes: [ChangeDirectoryOutcome] = []
+        session.setWorkingDirectory("/a/b") { outcomes.append($0) }
+
+        session.stop()
+
+        #expect(outcomes == [.failed("claude exited before changing the folder.")])
+    }
+
     // MARK: - The command
 
     @Test func aMoveSetsTheTabsFolderAndRecordsItForResume() throws {
