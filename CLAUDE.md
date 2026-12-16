@@ -141,6 +141,10 @@ Always walk down from Plume's own PID. A global `pgrep`/`grep` for `claude` matc
 
 A markdown tab (`TabKind.markdown`) edits one file, `TaskTab.markdownPath`, with the composer's WYSIWYM editing. **`docs/markdown-editor.md` is the reference.** Its text lives only in the editor's text storage, and `MarkdownDocumentStore` keeps the editor's views per tab ID across remounts, the way `SurfaceManager` keeps terminals. Closing, archiving and quitting ask about unsaved changes through `MarkdownUnsavedChanges`, never inside `TaskStore`.
 
+## Web tabs
+
+A web tab (`TabKind.web`) shows one page, mainly a claude.ai artifact, in a `WKWebView`. **`docs/web-tab.md` is the reference.** SwiftData holds only `TaskTab.webURL`, the last committed URL; `WebTabStore` keeps each tab's `WebPage`, which owns its web view, per tab ID across remounts. Every web tab shares one persistent `WKWebsiteDataStore`, so one claude.ai sign-in serves them all. Passkeys don't work in a web view, and Plume never imports browser cookies. An artifact link follows `AppSettings.artifactLinkOpening`, and a user's click moves focus to the new tab while an agent's `plume open` leaves it alone.
+
 ## Android device tabs
 
 A device tab (`TabKind.device`) shows a live Android emulator over its gRPC control service, or a physical device over scrcpy-server, either over USB or reserved from Google's lab through Device Streaming. **`docs/android-emulator.md`, `docs/android-physical-device.md` and `docs/android-remote-device.md` are the references** — discovery, auth, launch flags, the frame pipelines and the measured input quirks. Read them before touching `Plume/Android/`, `Shared/Android/`, `Plume/UI/Device/` or the `EmulatorControl` and `ScrcpyControl` packages.
