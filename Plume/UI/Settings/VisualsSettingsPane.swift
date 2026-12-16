@@ -96,8 +96,6 @@ struct VisualsSettingsPane: View {
 
                 Toggle(isOn: $settings.collapsesFinishedTurns) {
                     Text("Collapse each turn's work")
-                    Text("Folds a turn's tool calls and thinking behind one row, while it works and after it finishes")
-                        .foregroundStyle(.secondary)
                 }
                 .plumeID(
                     AccessibilityID.settingsCollapseFinishedTurnsToggle,
@@ -110,8 +108,10 @@ struct VisualsSettingsPane: View {
                         Text(mode.title).tag(mode)
                     }
                 } label: {
-                    Text("Turn summaries")
-                    Text("Apple Intelligence describes each collapsed turn's work on this Mac: one line in place of \"Worked\", or a few bullets under it.")
+                    Text("Collapsed turn summaries")
+                    Text(turnSummaryAvailability.explanation)
+                        .foregroundStyle(.secondary)
+                        .plumeID("turn-summary-availability", value: turnSummaryAvailability.explanation)
                 }
                 .plumeID(
                     AccessibilityID.turnSummaryPicker,
@@ -119,11 +119,6 @@ struct VisualsSettingsPane: View {
                     setValue: { raw in TurnSummaryMode(rawValue: raw).map { settings.turnSummaryMode = $0 } }
                 )
                 .disabled(!settings.collapsesFinishedTurns)
-                let explanation = turnSummaryAvailability.explanation
-                Text(explanation)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .plumeID("turn-summary-availability", value: explanation)
             } header: {
                 Text("Chat")
             }
