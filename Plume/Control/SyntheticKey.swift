@@ -131,6 +131,7 @@ enum SyntheticKey {
                         window.makeKey()
                         NSApp.sendEvent(keyDown)
                         NSApp.sendEvent(keyUp)
+                        UndoEventGrouping.endEventGroups()
                         delivery.resume(.delivered)
                     }
                 }
@@ -228,6 +229,19 @@ enum SyntheticKey {
         }
         guard status == noErr, length > 0 else { return nil }
         return String(utf16CodeUnits: characters, count: length)
+    }
+}
+
+/// Closes every undo manager's per-event group. `NSApplication.run` does
+/// this after each event it dequeues, and an event handed straight to
+/// `sendEvent` skips it, so without this every synthetic key lands in one
+/// undo group and a single undo takes back all of them.
+@MainActor
+enum UndoEventGrouping {
+    static func endEventGroups() {
+        let selector = NSSelectorFromString("_endTopLevelGroupings")
+        guard UndoManager.responds(to: selector) else { return }
+        _ = (UndoManager.self as AnyObject).perform(selector)
     }
 }
 #endif

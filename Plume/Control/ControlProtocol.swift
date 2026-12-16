@@ -77,6 +77,8 @@ nonisolated struct ControlServerRequest: Decodable {
         case "markdown.state": command = .markdownState(try MarkdownTabParams(from: decoder))
         case "markdown.save": command = .saveMarkdown(try MarkdownTabParams(from: decoder))
         case "markdown.alert": command = .markdownAlert(try MarkdownAlertParams(from: decoder))
+        case "markdown.undo": command = .undoMarkdown(try MarkdownTabParams(from: decoder))
+        case "markdown.redo": command = .redoMarkdown(try MarkdownTabParams(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .command, in: container, debugDescription: "unknown command \"\(name)\""
@@ -142,6 +144,8 @@ nonisolated enum ControlCommand {
     case markdownState(MarkdownTabParams)
     case saveMarkdown(MarkdownTabParams)
     case markdownAlert(MarkdownAlertParams)
+    case undoMarkdown(MarkdownTabParams)
+    case redoMarkdown(MarkdownTabParams)
 }
 
 /// Scrolls the scroll view under `target` until the control is visible, or
