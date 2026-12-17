@@ -726,6 +726,7 @@ private struct TabChildrenToggle: View {
     let toggle: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     /// The strip's tint is the theme's foreground, so the accent is named here.
@@ -740,14 +741,17 @@ private struct TabChildrenToggle: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 2) {
-                Image(systemName: isCollapsed ? "chevron.right" : "chevron.left")
+                Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .bold))
+                    .rotationEffect(.degrees(isCollapsed ? 0 : 180))
                 if isCollapsed, childCount > 0 {
                     Text("\(childCount)")
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
+                        .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : HomeSectionReveal.chevron, value: isCollapsed)
             .foregroundStyle(accent)
             .padding(.horizontal, 4)
             .frame(minWidth: 18, minHeight: 22)
