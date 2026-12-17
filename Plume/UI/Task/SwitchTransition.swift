@@ -192,6 +192,14 @@ final class TabEntrance {
         guard !offsets.isEmpty else { return }
         offsets = [:]
     }
+
+    func clear(_ tabIDs: [UUID]) {
+        let placed = tabIDs.filter { offsets[$0] != nil }
+        guard !placed.isEmpty else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { for id in placed { offsets[id] = nil } }
+    }
 }
 
 struct TabEntranceOffset: ViewModifier {
@@ -245,6 +253,9 @@ final class SwitchTransitionController {
     /// Whether the incoming task's content grows in when it is revealed.
     private var entersByScale = false
     private var grownLayers: [CALayer] = []
+    /// The column's scale where a retarget stopped its grow, which the next
+    /// reveal grows on from.
+    private var frozenGrowScale: CGFloat?
     private var reveal = SwitchReveal()
     private var readiness: ContentReadiness.Subscription?
     private var indicatorTimer: DispatchWorkItem?
@@ -548,9 +559,10 @@ final class SwitchTransitionController {
 
     private func revealContent(of overlay: SwitchOverlayView, duration: CFTimeInterval, token: Int) {
         var growDuration: CFTimeInterval?
-        if entersByScale {
+        if entersByScale || frozenGrowScale != nil {
+            let scale = frozenGrowScale ?? SwitchTransitionStyle.taskScale
             entersByScale = false
-            growDuration = growDetailColumn(under: overlay, duration: duration)
+            growDuration = growDetailColumn(under: overlay, from: scale, duration: duration)
         }
         for id in enteringTabIDs { TabEntrance.shared.settle(id, duration: duration) }
         enteringTabIDs = []
@@ -585,13 +597,17 @@ final class SwitchTransitionController {
     /// the tab strip too, so the strip's own layer shrinks back about the
     /// same point in the same transaction, and the two cancel out.
     /// Returns the grow's duration, or nil when the content can't grow.
-    private func growDetailColumn(under overlay: SwitchOverlayView, duration: CFTimeInterval) -> CFTimeInterval? {
+    private func growDetailColumn(under overlay: SwitchOverlayView, from scale: CGFloat, duration: CFTimeInterval) -> CFTimeInterval? {
         guard let anchor = detailAnchor, let contentView = window?.contentView,
               let host = detailColumnView(of: anchor), let layer = host.layer
-        else { return nil }
-        let scale = SwitchTransitionStyle.taskScale
+        else {
+            removeGrow()
+            return nil
+        }
         let center = contentView.convert(overlay.growCenter, to: host)
         CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        resetGrownTransforms()
         let grow = Self.scaleIn(layer: layer, about: Self.layerPoint(center, in: host), from: scale, duration: duration)
         layer.add(grow, forKey: Self.growKey)
         grownLayers = [layer]
@@ -605,8 +621,33 @@ final class SwitchTransitionController {
     }
 
     private func removeGrow() {
-        for layer in grownLayers { layer.removeAnimation(forKey: Self.growKey) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        resetGrownTransforms()
+        CATransaction.commit()
         grownLayers = []
+    }
+
+    private func resetGrownTransforms() {
+        for layer in grownLayers {
+            layer.removeAnimation(forKey: Self.growKey)
+            layer.transform = CATransform3DIdentity
+        }
+        frozenGrowScale = nil
+    }
+
+    /// Holds the column, and the strip's inverse with it, where the grow has
+    /// reached, so a retarget doesn't jump them while its content shows.
+    private func freezeGrow() {
+        guard let column = grownLayers.first, column.animation(forKey: Self.growKey) != nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in grownLayers {
+            layer.transform = layer.presentation()?.transform ?? layer.transform
+            layer.removeAnimation(forKey: Self.growKey)
+        }
+        CATransaction.commit()
+        frozenGrowScale = column.transform.m11
     }
 
     /// The detail column's own view: the split view item that holds
@@ -634,7 +675,8 @@ final class SwitchTransitionController {
 
     /// Carries a new switch on the running transition's overlay: its
     /// snapshot keeps leaving, and content it had begun to reveal fades back
-    /// under its backdrops until the new switch's content is ready.
+    /// under its backdrops, held where its grow had reached, until the new
+    /// switch's content is ready.
     /// A task switch holds the chrome until its new chrome commits.
     private func retarget(_ running: SwitchOverlayView, duration: CFTimeInterval, holdsChrome: Bool = false) -> Int {
         let token = ledger.begin()
@@ -644,11 +686,16 @@ final class SwitchTransitionController {
         indicatorTimer = nil
         reveal.retarget()
         running.coverAgain(duration: duration)
-        if !enteringTabIDs.isEmpty || !TabEntrance.shared.offsets.isEmpty {
-            TabEntrance.shared.reset()
-            enteringTabIDs = []
+        freezeGrow()
+        let leftEntering = enteringTabIDs
+        enteringTabIDs = []
+        // Under the opaque backdrop again, a frozen grow or entrance has
+        // nothing left to show, and a later switch's own entrance stays.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            guard let self else { return }
+            TabEntrance.shared.clear(leftEntering.filter { !self.enteringTabIDs.contains($0) })
+            if self.ledger.isCurrent(token), self.frozenGrowScale != nil { self.removeGrow() }
         }
-        removeGrow()
         if holdsChrome { running.holdChrome() }
         return token
     }
