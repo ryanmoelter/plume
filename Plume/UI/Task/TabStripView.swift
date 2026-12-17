@@ -227,7 +227,6 @@ struct TabStripView: View {
 private struct TabChip: View {
     let task: WorkTask
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.appearsActive) private var appearsActive
 
     let tab: TaskTab
     let pane: Int
@@ -383,7 +382,7 @@ private struct TabChip: View {
         .foregroundStyle(themeForeground ?? .primary)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(chipBackground, in: .rect(cornerRadius: 6))
+        .background { TabChipWash(kind: TabChipWashKind(isSelected: isSelected, isShown: isShown), cornerRadius: 6) }
         .contentShape(.rect)
         // Simultaneous, not exclusive: a plain `.onTapGesture` claims the
         // mouse-down, and the chip's drag never starts.
@@ -606,13 +605,6 @@ private struct TabChip: View {
         } else {
             AgentLauncher.refresh(task: task, tab: tab)
         }
-    }
-
-    /// The unfocused pane's tab takes the gray inactive wash, so the accent
-    /// marks only the focused pane.
-    private var chipBackground: Color {
-        if isSelected { return SidebarSelectionFill.wash(for: colorScheme, isActive: appearsActive) }
-        return isInOtherPane ? SidebarSelectionFill.wash(for: colorScheme, isActive: false) : .clear
     }
 
     private var isInOtherPane: Bool { isShown && !isSelected }

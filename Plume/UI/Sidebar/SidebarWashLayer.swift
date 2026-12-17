@@ -93,9 +93,11 @@ final class SidebarWashView: NSView {
     private var shown: SidebarWashID?
     private var isShown = false
     private var hasShownTarget = false
+    private let cornerRadius: CGFloat
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(cornerRadius: CGFloat = SidebarMetrics.selectionCornerRadius) {
+        self.cornerRadius = cornerRadius
+        super.init(frame: .zero)
         wantsLayer = true
     }
 
@@ -104,6 +106,11 @@ final class SidebarWashView: NSView {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Animates the next target in even when no target has shown yet.
+    func animatesFirstTarget() {
+        hasShownTarget = true
+    }
 
     func show(_ target: (id: SidebarWashID, rect: CGRect)?, color: CGColor?, holdsSelection: Bool) {
         let reducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -150,7 +157,7 @@ final class SidebarWashView: NSView {
 
     private func makeLayer() -> CALayer {
         let layer = CALayer()
-        layer.cornerRadius = SidebarMetrics.selectionCornerRadius
+        layer.cornerRadius = cornerRadius
         layer.cornerCurve = .continuous
         self.layer?.addSublayer(layer)
         return layer
