@@ -42,6 +42,11 @@ struct SwitchReveal: Equatable {
         phase = .loading
     }
 
+    /// How much longer to hold the reveal so the outgoing exit finishes first.
+    static func remainingExitWait(elapsed: CFTimeInterval, minimum: CFTimeInterval) -> CFTimeInterval {
+        max(0, minimum - elapsed)
+    }
+
     /// The overlay stays until both the outgoing snapshot and the reveal end.
     static func overlayLifetime(reveal: CFTimeInterval, remainingOut: CFTimeInterval) -> CFTimeInterval {
         max(reveal, remainingOut)

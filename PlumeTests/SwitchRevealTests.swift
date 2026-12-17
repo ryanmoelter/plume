@@ -8,6 +8,19 @@ import Testing
 /// shows only while a load is still running when its delay passes.
 @MainActor
 struct SwitchRevealTests {
+    @Test func aFastLoadWaitsOutTheExit() {
+        #expect(abs(SwitchReveal.remainingExitWait(elapsed: 0.02, minimum: 0.16) - 0.14) < 1e-9)
+    }
+
+    @Test func aSlowLoadAddsNoWait() {
+        #expect(SwitchReveal.remainingExitWait(elapsed: 0.5, minimum: 0.16) == 0)
+        #expect(SwitchReveal.remainingExitWait(elapsed: 0.16, minimum: 0.16) == 0)
+    }
+
+    @Test func noMinimumAddsNoWait() {
+        #expect(SwitchReveal.remainingExitWait(elapsed: 0, minimum: 0) == 0)
+    }
+
     @Test func readyRevealsOnce() {
         var reveal = SwitchReveal()
         let first = reveal.contentSettled()

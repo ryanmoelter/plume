@@ -481,6 +481,7 @@ final class SwitchTransitionController {
         let reduced = SwitchTransitionStyle.reducesMotion
         let token: Int
         let overlay: SwitchOverlayView
+        var exitDuration: CFTimeInterval = 0
         switch frozen.picture {
         case .retargeting(let running):
             guard running === self.overlay else { return }
@@ -500,6 +501,7 @@ final class SwitchTransitionController {
             let bands = panes.map { SwitchBand(rect: $0.offsetBy(dx: -frame.minX, dy: -frame.minY), hasBackdrop: true) }
             overlay = install(snapshot: snapshot, bands: bands, frame: frame, covering: panes, in: contentView)
             self.overlay = overlay
+            exitDuration = duration
             for (layer, change) in zip(overlay.snapshotLayers, switches) {
                 let offset = reduced ? 0 : -change.direction.sign * SwitchTransitionStyle.tabOffset
                 Self.animateOut(layer, duration: duration, scale: 1, offset: offset)
@@ -510,14 +512,15 @@ final class SwitchTransitionController {
             enteringTabIDs.append(change.incomingTabID)
         }
         CATransaction.flush()
-        awaitReveal(of: targets, overlay: overlay, duration: duration, token: token)
+        awaitReveal(of: targets, overlay: overlay, duration: duration, token: token, minimumWait: exitDuration)
     }
 
     // MARK: Reveal
 
     /// Reveals the incoming content once every target is ready, or once
     /// readiness gives up, and fades the indicator in if that takes long.
-    private func awaitReveal(of targets: [ContentReadiness.Target], overlay: SwitchOverlayView, duration: CFTimeInterval, token: Int) {
+    private func awaitReveal(of targets: [ContentReadiness.Target], overlay: SwitchOverlayView, duration: CFTimeInterval, token: Int, minimumWait: CFTimeInterval = 0) {
+        let began = CACurrentMediaTime()
         #if DEBUG
         SwitchLatencyProbe.awaitReveal()
         #endif
@@ -533,7 +536,12 @@ final class SwitchTransitionController {
             self.indicatorTimer?.cancel()
             self.indicatorTimer = nil
             if outcome == .timedOut { Log.app.info("switch-reveal timed out waiting for content") }
-            self.revealContent(of: overlay, duration: duration, token: token)
+            let wait = SwitchReveal.remainingExitWait(elapsed: CACurrentMediaTime() - began, minimum: minimumWait)
+            guard wait > 0 else { return self.revealContent(of: overlay, duration: duration, token: token) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self, weak overlay] in
+                guard let self, let overlay, self.ledger.isCurrent(token) else { return }
+                self.revealContent(of: overlay, duration: duration, token: token)
+            }
         }
         if targets.isEmpty {
             AfterCommit.perform { settle(.ready) }
