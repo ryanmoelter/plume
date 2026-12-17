@@ -43,6 +43,33 @@ nonisolated enum SidebarWashChange: Equatable {
     }
 }
 
+/// A task row's wash while one of its agents is selected: the whole row at a
+/// share of the selection wash, and the agent's part on its own layer above,
+/// so the two compose to the full wash under the agent.
+enum SidebarPartialWash {
+    static let rowShare = 1.0 / 3
+
+    static func rowAlpha(full: Double) -> Double {
+        full * rowShare
+    }
+
+    /// Stacked layers compose as 1 − (1 − row)(1 − part).
+    static func partAlpha(full: Double, row: Double) -> Double {
+        guard row < 1 else { return 0 }
+        return max(0, 1 - (1 - full) / (1 - row))
+    }
+
+    /// How long the row's wash takes to change strength, or `nil` when it
+    /// shouldn't animate. It matches the part's own fade, in as the row dims
+    /// and out as it brightens, so the total under the part holds steady.
+    static func rowToneFade(wasDimmed: Bool, isDimmed: Bool, sameRow: Bool, reducesMotion: Bool) -> CFTimeInterval? {
+        guard sameRow, wasDimmed != isDimmed else { return nil }
+        return isDimmed
+            ? SidebarWashTiming.fadeIn(reducesMotion: reducesMotion)
+            : SidebarWashTiming.fadeOut(reducesMotion: reducesMotion)
+    }
+}
+
 /// The wash's timings, stretched by `PLUME_SWITCH_ANIMATION_SCALE` along with
 /// the switch transition.
 enum SidebarWashTiming {

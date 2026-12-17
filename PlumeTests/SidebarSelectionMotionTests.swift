@@ -55,3 +55,49 @@ struct SidebarSelectionMotionTests {
         #expect(plan(shown: nil, isShown: false, target: nil, selectionPresent: false) == .none)
     }
 }
+
+/// While an agent is selected, the row's light wash and the agent's layer
+/// above it compose to the full wash under the agent, and the row changes
+/// strength in step with the agent layer's own fade.
+@MainActor
+struct SidebarPartialWashTests {
+    private func composed(_ row: Double, _ part: Double) -> Double {
+        1 - (1 - row) * (1 - part)
+    }
+
+    @Test(arguments: [0.10, 0.15, 0.20])
+    func rowAndPartComposeToTheFullWash(full: Double) {
+        let row = SidebarPartialWash.rowAlpha(full: full)
+        let part = SidebarPartialWash.partAlpha(full: full, row: row)
+        #expect(abs(row - full / 3) < 1e-9)
+        #expect(abs(composed(row, part) - full) < 1e-9)
+        #expect(part < full)
+    }
+
+    /// 0.15 over 0.05: 1 − 0.85 / 0.95.
+    @Test func partAlphaForTheLightAccentWash() {
+        #expect(abs(SidebarPartialWash.partAlpha(full: 0.15, row: 0.05) - 0.105263) < 1e-6)
+    }
+
+    @Test func partOverAnOpaqueRowAddsNothing() {
+        #expect(SidebarPartialWash.partAlpha(full: 0.5, row: 1) == 0)
+        #expect(SidebarPartialWash.partAlpha(full: 0.1, row: 0.2) == 0)
+    }
+
+    @Test func rowToneFollowsThePartsFade() {
+        let fadeIn = SidebarWashTiming.fadeIn(reducesMotion: false)
+        let fadeOut = SidebarWashTiming.fadeOut(reducesMotion: false)
+        #expect(SidebarPartialWash.rowToneFade(wasDimmed: false, isDimmed: true, sameRow: true, reducesMotion: false) == fadeIn)
+        #expect(SidebarPartialWash.rowToneFade(wasDimmed: true, isDimmed: false, sameRow: true, reducesMotion: false) == fadeOut)
+    }
+
+    @Test func rowToneHoldsWithoutAStrengthChangeOnTheSameRow() {
+        #expect(SidebarPartialWash.rowToneFade(wasDimmed: true, isDimmed: true, sameRow: true, reducesMotion: false) == nil)
+        #expect(SidebarPartialWash.rowToneFade(wasDimmed: false, isDimmed: true, sameRow: false, reducesMotion: false) == nil)
+    }
+
+    @Test func reducedMotionShortensTheToneFade() {
+        let fade = SidebarPartialWash.rowToneFade(wasDimmed: true, isDimmed: false, sameRow: true, reducesMotion: true)
+        #expect(fade == SidebarWashTiming.fadeOut(reducesMotion: true))
+    }
+}

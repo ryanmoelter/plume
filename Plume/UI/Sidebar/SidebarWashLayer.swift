@@ -13,12 +13,14 @@ struct SidebarWashSource: Equatable {
     var rowID: AnyHashable?
     var tint: Color?
 
-    /// The wash's rect, in the proxy's space. Lines keep the row's width and
-    /// reach `partialVerticalOutset` past their own top and bottom.
-    func rect(in proxy: GeometryProxy) -> CGRect? {
-        guard let row else { return nil }
-        let rowRect = proxy[row]
-        guard !lines.isEmpty else { return rowRect }
+    func rowRect(in proxy: GeometryProxy) -> CGRect? {
+        row.map { proxy[$0] }
+    }
+
+    /// The selected part's rect, in the proxy's space: the lines at the row's
+    /// width, reaching `partialVerticalOutset` past their own top and bottom.
+    func partRect(in proxy: GeometryProxy) -> CGRect? {
+        guard let rowRect = rowRect(in: proxy), !lines.isEmpty else { return nil }
         let bounds = lines.map { proxy[$0] }.reduce(CGRect.null) { $0.union($1) }
             .insetBy(dx: 0, dy: -SidebarSelectionFill.partialVerticalOutset)
         return CGRect(x: rowRect.minX, y: bounds.minY, width: rowRect.width, height: bounds.height)
@@ -51,10 +53,14 @@ extension View {
         backgroundPreferenceValue(SidebarWashPreference.self) { source in
             GeometryReader { proxy in
                 SidebarWashLayer(
-                    target: source.rect(in: proxy).map { rect in
-                        SidebarWashLayer.Target(
-                            id: SidebarWashID(row: source.rowID ?? AnyHashable(0), group: source.group),
+                    target: source.rowRect(in: proxy).map { rect in
+                        let row = source.rowID ?? AnyHashable(0)
+                        return SidebarWashLayer.Target(
+                            row: SidebarWashID(row: row),
                             rect: rect,
+                            part: source.partRect(in: proxy).map {
+                                SidebarWashLayer.Part(id: SidebarWashID(row: row, group: source.group), rect: $0)
+                            },
                             tint: source.tint
                         )
                     },
@@ -68,23 +74,92 @@ extension View {
 
 struct SidebarWashLayer: NSViewRepresentable {
     struct Target {
+        let row: SidebarWashID
+        let rect: CGRect
+        /// The selected agent's part, which takes the full wash over a
+        /// lighter one on the rest of the row.
+        let part: Part?
+        let tint: Color?
+    }
+
+    struct Part {
         let id: SidebarWashID
         let rect: CGRect
-        let tint: Color?
     }
 
     let target: Target?
     let holdsSelection: Bool
 
-    func makeNSView(context: Context) -> SidebarWashView { SidebarWashView() }
+    func makeNSView(context: Context) -> SidebarRowWashView { SidebarRowWashView() }
 
-    func updateNSView(_ view: SidebarWashView, context: Context) {
+    func updateNSView(_ view: SidebarRowWashView, context: Context) {
         let environment = context.environment
         let color = target.map {
             SidebarSelectionFill.wash(for: environment.colorScheme, isActive: environment.appearsActive, tint: $0.tint)
                 .resolve(in: environment).cgColor
         }
-        view.show(target.map { ($0.id, $0.rect) }, color: color, holdsSelection: holdsSelection)
+        view.show(target, color: color, holdsSelection: holdsSelection)
+    }
+}
+
+/// A row's wash and, above it, its selected part's, each on its own
+/// `SidebarWashView`. With a part, the row dims to `SidebarPartialWash`'s
+/// share and the part composes back to the full wash.
+final class SidebarRowWashView: NSView {
+    private let rowWash = SidebarWashView()
+    private let partWash = SidebarWashView()
+    private var shownRow: SidebarWashID?
+    private var isDimmed = false
+    private var hasShownRow = false
+
+    init() {
+        super.init(frame: .zero)
+        for wash in [rowWash, partWash] {
+            wash.autoresizingMask = [.width, .height]
+            addSubview(wash)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        rowWash.frame = bounds
+        partWash.frame = bounds
+    }
+
+    func show(_ target: SidebarWashLayer.Target?, color: CGColor?, holdsSelection: Bool) {
+        let reducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let dims = target?.part != nil
+        let full = Double(color?.alpha ?? 0)
+        let rowAlpha = dims ? SidebarPartialWash.rowAlpha(full: full) : full
+        let fade = target.flatMap {
+            SidebarPartialWash.rowToneFade(
+                wasDimmed: isDimmed, isDimmed: dims, sameRow: $0.row == shownRow, reducesMotion: reducesMotion
+            )
+        }
+        rowWash.show(
+            target.map { ($0.row, $0.rect) },
+            color: color?.copy(alpha: rowAlpha),
+            holdsSelection: holdsSelection,
+            colorFade: fade
+        )
+        if hasShownRow { partWash.animatesFirstTarget() }
+        partWash.show(
+            target?.part.map { ($0.id, $0.rect) },
+            color: color?.copy(alpha: SidebarPartialWash.partAlpha(full: full, row: rowAlpha)),
+            // Only a row the lazy list unloaded hides its part at once.
+            holdsSelection: holdsSelection && target == nil
+        )
+        if let target {
+            hasShownRow = true
+            shownRow = target.row
+            isDimmed = dims
+        }
     }
 }
 
@@ -112,7 +187,14 @@ final class SidebarWashView: NSView {
         hasShownTarget = true
     }
 
-    func show(_ target: (id: SidebarWashID, rect: CGRect)?, color: CGColor?, holdsSelection: Bool) {
+    /// `colorFade` animates a color change on the shown target over that
+    /// duration; otherwise a new color applies at once.
+    func show(
+        _ target: (id: SidebarWashID, rect: CGRect)?,
+        color: CGColor?,
+        holdsSelection: Bool,
+        colorFade: CFTimeInterval? = nil
+    ) {
         let reducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let change = SidebarWashChange.plan(
             shown: shown,
@@ -138,7 +220,7 @@ final class SidebarWashView: NSView {
         case .snap:
             guard let target, let color else { return }
             let layer = current ?? makeLayer()
-            place(layer, at: target.rect, color: color)
+            place(layer, at: target.rect, color: color, fade: current == nil ? nil : colorFade)
             current = layer
             isShown = true
             shown = target.id
@@ -163,12 +245,20 @@ final class SidebarWashView: NSView {
         return layer
     }
 
-    private func place(_ layer: CALayer, at rect: CGRect, color: CGColor) {
+    private func place(_ layer: CALayer, at rect: CGRect, color: CGColor, fade: CFTimeInterval?) {
+        let changesColor = layer.backgroundColor != color
+        let from = layer.presentation()?.backgroundColor ?? layer.backgroundColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.frame = rect
         layer.backgroundColor = color
         CATransaction.commit()
+        guard changesColor else { return }
+        if let fade, let from {
+            layer.add(Self.basic("backgroundColor", from: from, to: color, duration: fade, curve: SidebarWashTiming.fade), forKey: "tone")
+        } else {
+            layer.removeAnimation(forKey: "tone")
+        }
     }
 
     private func fadeIn(at rect: CGRect, color: CGColor, reducesMotion: Bool) -> CALayer {
