@@ -27,6 +27,8 @@ struct TabStripView: View {
     @State private var revealing: [UUID] = []
     /// The chips fading out before a collapse shuts their space.
     @State private var fading: Set<UUID> = []
+    /// Collapses waiting on their chips' fade, keyed by parent tab ID.
+    @State private var pendingCollapses: [UUID: PendingCollapse] = [:]
     /// The group bars follow the chips' layout, which arrives already at its
     /// new place, so they take the running expand or collapse themselves.
     @State private var barAnimation: Animation?
@@ -133,10 +135,25 @@ struct TabStripView: View {
         ))
         .themeTint(colorScheme: colorScheme)
         .onChange(of: task.id) {
+            commitPendingCollapses()
             revealing = []
             fading = []
             barAnimation = nil
         }
+    }
+
+    private struct PendingCollapse {
+        let parent: TaskTab
+        let hidden: Set<UUID>
+        let id = UUID()
+    }
+
+    /// A task switch ends the fade early, so its collapse still lands.
+    private func commitPendingCollapses() {
+        for pending in pendingCollapses.values where !pending.parent.isDeleted && fading.isSuperset(of: pending.hidden) {
+            TaskStore.setChildrenCollapsed(true, of: pending.parent)
+        }
+        pendingCollapses = [:]
     }
 
     private func chipTransition(_ id: UUID) -> AnyTransition {
@@ -179,9 +196,12 @@ struct TabStripView: View {
             }
             revealing = []
             barAnimation = TabStripReveal.collapseFade
+            let pending = PendingCollapse(parent: parent, hidden: Set(hidden))
+            pendingCollapses[parent.id] = pending
             withAnimation(TabStripReveal.collapseFade) {
                 fading.formUnion(hidden)
             } completion: {
+                if pendingCollapses[parent.id]?.id == pending.id { pendingCollapses[parent.id] = nil }
                 // Reopened while the chips were fading.
                 guard fading.isSuperset(of: hidden) else { return }
                 let width = TabStripReveal.collapseWidth(count: hidden.count)
