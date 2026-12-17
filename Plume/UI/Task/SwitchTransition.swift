@@ -292,27 +292,33 @@ final class SwitchTransitionController {
         let overlay: SwitchOverlayView
         let title = captureTitle(in: contentView)
         var exitDuration: CFTimeInterval = 0
-        if let running = self.overlay, running.covers([rect]) {
-            thaw()
-            token = retarget(running, duration: duration, holdsChrome: true)
-            overlay = running
-        } else {
-            guard let snapshot = SwitchSnapshot.capture(rect, of: contentView) else { return cancel() }
-            token = start()
-            let content = contentAnchor.flatMap { Self.visibleRect(of: $0, in: contentView) }
-            let bands = SwitchBands.split(detail: rect, content: content).map {
-                SwitchBand(rect: $0.rect.offsetBy(dx: -rect.minX, dy: -rect.minY), hasBackdrop: $0.hasBackdrop)
+        // One transaction, so the snapshot, its exit and the title cover all
+        // reach the screen in the same frame, ahead of the new selection.
+        do {
+            CATransaction.begin()
+            defer { CATransaction.commit() }
+            if let running = self.overlay, running.covers([rect]) {
+                thaw()
+                token = retarget(running, duration: duration, holdsChrome: true)
+                overlay = running
+            } else {
+                guard let snapshot = SwitchSnapshot.capture(rect, of: contentView) else { return cancel() }
+                token = start()
+                let content = contentAnchor.flatMap { Self.visibleRect(of: $0, in: contentView) }
+                let bands = SwitchBands.split(detail: rect, content: content).map {
+                    SwitchBand(rect: $0.rect.offsetBy(dx: -rect.minX, dy: -rect.minY), hasBackdrop: $0.hasBackdrop)
+                }
+                overlay = install(snapshot: snapshot, bands: bands, frame: rect, covering: [rect], in: contentView)
+                self.overlay = overlay
+                exitDuration = duration
+                for (layer, band) in zip(overlay.snapshotLayers, bands) where band.hasBackdrop {
+                    Self.animateOut(layer, duration: duration, scale: reduced ? 1 : SwitchTransitionStyle.taskScale, offset: 0)
+                }
+                let grown = content ?? rect
+                overlay.growCenter = CGPoint(x: grown.midX, y: grown.midY)
             }
-            overlay = install(snapshot: snapshot, bands: bands, frame: rect, covering: [rect], in: contentView)
-            self.overlay = overlay
-            exitDuration = duration
-            for (layer, band) in zip(overlay.snapshotLayers, bands) where band.hasBackdrop {
-                Self.animateOut(layer, duration: duration, scale: reduced ? 1 : SwitchTransitionStyle.taskScale, offset: 0)
-            }
-            let grown = content ?? rect
-            overlay.growCenter = CGPoint(x: grown.midX, y: grown.midY)
+            if let title { installTitleCover(title, in: contentView) }
         }
-        if let title { installTitleCover(title, in: contentView) }
         entersByScale = !reduced
         isTaskSwitchPending = true
         CATransaction.flush()
@@ -497,6 +503,7 @@ final class SwitchTransitionController {
             token = start()
             let panes = local.map { anchor.convert($0, to: contentView) }
             let bands = panes.map { SwitchBand(rect: $0.offsetBy(dx: -frame.minX, dy: -frame.minY), hasBackdrop: true) }
+            CATransaction.begin()
             overlay = install(snapshot: snapshot, bands: bands, frame: frame, covering: panes, in: contentView)
             self.overlay = overlay
             exitDuration = duration
@@ -504,6 +511,7 @@ final class SwitchTransitionController {
                 let offset = reduced ? 0 : -change.direction.sign * SwitchTransitionStyle.tabOffset
                 Self.animateOut(layer, duration: duration, scale: 1, offset: offset)
             }
+            CATransaction.commit()
         }
         for change in switches where !reduced && change.direction != .none {
             TabEntrance.shared.place(change.incomingTabID, at: change.direction.sign * SwitchTransitionStyle.tabOffset)
@@ -827,10 +835,13 @@ final class SwitchTransitionController {
         var end = CATransform3DMakeScale(scale, scale, 1)
         end = CATransform3DConcat(end, CATransform3DMakeTranslation(offset, 0, 0))
         let move = transform(from: CATransform3DIdentity, to: end, duration: duration, curve: SwitchEasing.exit)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layer.opacity = 0
         layer.transform = end
         layer.add(move, forKey: "move")
         layer.add(fade(from: 1, to: 0, duration: duration), forKey: "fade")
+        CATransaction.commit()
     }
 }
 
