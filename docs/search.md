@@ -17,7 +17,8 @@ Live tasks come first, then an "Archived" section. Each task shows at most 3 hit
 
 - `ConversationSearchDatabase` holds the connection. Tables: `files` (one fingerprint per tab: path, size, mtime, inode), `entries` (one row per message), and `entries_fts`, an external-content FTS5 table kept in step by triggers. The tokenizer is `trigram remove_diacritics 1`, so a query matches any substring, case-insensitively and ignoring accents. Queries shorter than 3 characters match nothing; the sidebar says so.
 - The query is quoted as one FTS5 phrase, so operators like `AND` or `*` are plain text.
-- `PRAGMA user_version` holds `schemaVersion`. A mismatch or an unreadable file deletes the database and rebuilds it from the transcripts. Bump `schemaVersion` whenever the schema or the indexed text changes.
+- `PRAGMA user_version` holds `schemaVersion`. A mismatch drops and recreates the tables inside the open connection, and the next refresh refills them from the transcripts. Bump `schemaVersion` whenever the schema or the indexed text changes.
+- Only a corrupt file (`SQLITE_CORRUPT` or `SQLITE_NOTADB`) is deleted and rebuilt. The connection waits up to 5 seconds for a lock, so a second instance of the same build can share the index. Any other failure to open leaves the files alone: search is unavailable, and the index tries to open again after 30 seconds.
 - `ConversationSearchIndex` is an actor around the database. `ConversationSearchIndexer.refresh` reads and parses transcripts outside the actor, so a search runs while indexing is in progress.
 - `ConversationSearchService.shared` owns the index and its refreshes for the whole app. Each main window holds its own `ConversationSearchModel`: query, results, selection, focus and navigation. ⇧⌘F focuses the key window's field, and a refresh re-runs every window's search.
 

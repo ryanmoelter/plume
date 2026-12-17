@@ -7,7 +7,10 @@ import os
 actor ConversationSearchIndex {
     private let url: URL
     private var database: ConversationSearchDatabase?
-    private var failedToOpen = false
+    /// Set after a failed open. Until then, search is unavailable.
+    private var retryOpenAfter: ContinuousClock.Instant?
+
+    nonisolated static let openRetryInterval = Duration.seconds(30)
 
     /// How many matching messages a search reads at most.
     nonisolated static let hitLimit = 5000
@@ -62,11 +65,12 @@ actor ConversationSearchIndex {
 
     private func openDatabase() -> ConversationSearchDatabase? {
         if let database { return database }
-        guard !failedToOpen else { return nil }
+        if let retryOpenAfter, ContinuousClock.now < retryOpenAfter { return nil }
         do {
             database = try ConversationSearchDatabase(url: url)
+            retryOpenAfter = nil
         } catch {
-            failedToOpen = true
+            retryOpenAfter = .now + Self.openRetryInterval
             Log.search.error("Opening the search index failed: \(String(describing: error), privacy: .public)")
         }
         return database

@@ -201,10 +201,44 @@ struct ConversationSearchDatabaseTests {
         #expect(sqlite3_open(url.path, &handle) == SQLITE_OK)
         #expect(sqlite3_exec(handle, "PRAGMA user_version = 999", nil, nil, nil) == SQLITE_OK)
         sqlite3_close(handle)
+        let fileNumber = try fileNumber(of: url)
 
         let reopened = try ConversationSearchDatabase(url: url)
         #expect(try reopened.indexedTabIDs().isEmpty)
         #expect(try reopened.matches("needle", limit: 10).isEmpty)
+        try reopened.replace(tabID: tab, file: file, entries: [entry("b", "needle")])
+        #expect(try reopened.matches("needle", limit: 10).map(\.messageID) == ["b"])
+        #expect(try self.fileNumber(of: url) == fileNumber)
+    }
+
+    @Test func anIndexAnotherConnectionHoldsIsLeftAlone() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tab = UUID()
+        do {
+            let database = try ConversationSearchDatabase(url: url)
+            try database.replace(tabID: tab, file: file, entries: [entry("a", "needle")])
+        }
+        var holder: OpaquePointer?
+        #expect(sqlite3_open(url.path, &holder) == SQLITE_OK)
+        #expect(sqlite3_exec(holder, "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; DELETE FROM files;", nil, nil, nil) == SQLITE_OK)
+
+        #expect {
+            try ConversationSearchDatabase(url: url, busyTimeout: .milliseconds(50))
+        } throws: { error in
+            guard let error = error as? ConversationSearchDatabase.DatabaseError else { return false }
+            return !error.isCorrupt
+        }
+        #expect(FileManager.default.fileExists(atPath: url.path))
+
+        #expect(sqlite3_exec(holder, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(holder)
+        let reopened = try ConversationSearchDatabase(url: url)
+        #expect(try reopened.indexedTabIDs() == [tab])
+        #expect(try reopened.matches("needle", limit: 10).map(\.messageID) == ["a"])
+    }
+
+    private func fileNumber(of url: URL) throws -> Int {
+        try #require(FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? Int)
     }
 
     @Test func aCorruptIndexIsRebuilt() throws {

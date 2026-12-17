@@ -51,7 +51,7 @@ nonisolated struct ConversationSearchRawHit: Equatable, Sendable {
 /// Not thread-safe: `ConversationSearchIndex` owns the only instance.
 nonisolated final class ConversationSearchDatabase {
     /// Bumped whenever the schema or the indexed text changes. An index of
-    /// any other version is deleted and rebuilt.
+    /// any other version is emptied and rebuilt.
     static let schemaVersion: Int32 = 2
     /// FTS5's trigram tokenizer matches nothing shorter.
     static let minimumQueryLength = 3
@@ -60,26 +60,27 @@ nonisolated final class ConversationSearchDatabase {
     /// False on an SQLite too old for the tokenizer's `remove_diacritics`.
     private(set) var foldsDiacritics = true
     private var db: OpaquePointer?
+    private let busyTimeout: Duration
 
-    init(url: URL) throws {
+    /// Throws without touching the files when another connection holds the
+    /// index longer than `busyTimeout`, so a second instance of the same
+    /// build never deletes an index the first is using.
+    init(url: URL, busyTimeout: Duration = .seconds(5)) throws {
         self.url = url
+        self.busyTimeout = busyTimeout
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             try open()
-            if try userVersion() != Self.schemaVersion {
-                close()
-                Self.deleteFiles(at: url)
-                try open()
-                try createSchema()
-            } else {
-                foldsDiacritics = try tokenizerFoldsDiacritics()
-            }
-        } catch {
+            try prepareSchema()
+        } catch let error as DatabaseError where error.isCorrupt {
             // A corrupt index is only a cache: start it over.
             close()
             Self.deleteFiles(at: url)
             try open()
             try createSchema()
+        } catch {
+            close()
+            throw error
         }
     }
 
@@ -247,6 +248,45 @@ nonisolated final class ConversationSearchDatabase {
 
     // MARK: - Schema
 
+    /// Rebuilds the tables inside this connection on a version mismatch,
+    /// since another process may hold the files open.
+    private func prepareSchema() throws {
+        if try userVersion() == Self.schemaVersion, let folds = try tokenizerFoldsDiacritics() {
+            foldsDiacritics = folds
+            return
+        }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if try userVersion() == Self.schemaVersion, let folds = try tokenizerFoldsDiacritics() {
+                foldsDiacritics = folds
+            } else {
+                try dropSchema()
+                try createSchema()
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Virtual tables first, which takes their shadow tables with them.
+    private func dropSchema() throws {
+        for virtual in [true, false] {
+            let statement = try prepare("""
+                SELECT name FROM sqlite_master
+                WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND (sql LIKE 'CREATE VIRTUAL%') = ?
+                """)
+            sqlite3_bind_int(statement, 1, virtual ? 1 : 0)
+            var names: [String] = []
+            while sqlite3_step(statement) == SQLITE_ROW { names.append(string(statement, 0)) }
+            sqlite3_finalize(statement)
+            for name in names {
+                try execute("DROP TABLE IF EXISTS \"\(name.replacingOccurrences(of: "\"", with: "\"\""))\"")
+            }
+        }
+    }
+
     private func createSchema() throws {
         try execute("""
             CREATE TABLE files (
@@ -290,10 +330,11 @@ nonisolated final class ConversationSearchDatabase {
             """)
     }
 
-    private func tokenizerFoldsDiacritics() throws -> Bool {
+    /// Nil when the table is missing.
+    private func tokenizerFoldsDiacritics() throws -> Bool? {
         let statement = try prepare("SELECT sql FROM sqlite_master WHERE name = 'entries_fts'")
         defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else { throw DatabaseError(message: "no entries_fts") }
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
         return string(statement, 0).contains("remove_diacritics")
     }
 
@@ -307,8 +348,12 @@ nonisolated final class ConversationSearchDatabase {
     // MARK: - SQLite
 
     struct DatabaseError: Error, CustomStringConvertible {
+        /// SQLite's primary result code.
+        let code: Int32
         let message: String
         var description: String { message }
+
+        var isCorrupt: Bool { code == SQLITE_CORRUPT || code == SQLITE_NOTADB }
     }
 
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -316,12 +361,15 @@ nonisolated final class ConversationSearchDatabase {
     private func open() throws {
         var handle: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX
-        guard sqlite3_open_v2(url.path, &handle, flags, nil) == SQLITE_OK, let handle else {
+        let result = sqlite3_open_v2(url.path, &handle, flags, nil)
+        guard result == SQLITE_OK, let handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open"
             sqlite3_close(handle)
-            throw DatabaseError(message: message)
+            throw DatabaseError(code: result & 0xff, message: message)
         }
         db = handle
+        let (seconds, attoseconds) = busyTimeout.components
+        sqlite3_busy_timeout(handle, Int32(clamping: seconds * 1000 + attoseconds / 1_000_000_000_000_000))
         try execute("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
     }
 
@@ -353,6 +401,7 @@ nonisolated final class ConversationSearchDatabase {
     }
 
     private func lastError() -> DatabaseError {
-        DatabaseError(message: db.map { String(cString: sqlite3_errmsg($0)) } ?? "closed")
+        guard let db else { return DatabaseError(code: SQLITE_MISUSE, message: "closed") }
+        return DatabaseError(code: sqlite3_errcode(db) & 0xff, message: String(cString: sqlite3_errmsg(db)))
     }
 }
