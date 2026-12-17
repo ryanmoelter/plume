@@ -367,6 +367,17 @@ enum TaskStore {
         TabStripGrouping(stripEntries(tabs), shown: shown)
     }
 
+    /// The grouping `tabs` would have with `parentID`'s children collapsed
+    /// or expanded, without changing the tab.
+    static func grouping(of tabs: [TaskTab], shown: UUID? = nil, settingChildrenCollapsed collapsed: Bool, of parentID: UUID) -> TabStripGrouping {
+        let entries = stripEntries(tabs).map { entry in
+            var entry = entry
+            if entry.id == parentID { entry.childrenCollapsed = collapsed }
+            return entry
+        }
+        return TabStripGrouping(entries, shown: shown)
+    }
+
     private static func stripEntries(_ tabs: [TaskTab]) -> [TabStripGrouping.Entry] {
         tabs.map { TabStripGrouping.Entry(id: $0.id, parentID: $0.parentTabID, childrenCollapsed: $0.childrenCollapsed) }
     }
