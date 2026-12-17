@@ -117,7 +117,7 @@ struct SwitchTransitionLedger {
 enum SwitchTransitionStyle {
     /// Each half of a switch, out and in.
     static let taskDuration: CFTimeInterval = 0.2
-    static let tabDuration: CFTimeInterval = 0.16
+    static let tabDuration: CFTimeInterval = 0.12
     static let taskScale: CGFloat = 0.98
     /// The tab strip's crossfade on a task switch. Short, so the new strip
     /// has settled by the time a fast load reveals its content.

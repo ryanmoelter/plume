@@ -9,12 +9,12 @@ import Testing
 @MainActor
 struct SwitchRevealTests {
     @Test func aFastLoadWaitsOutTheExit() {
-        #expect(abs(SwitchReveal.remainingExitWait(elapsed: 0.02, minimum: 0.16) - 0.14) < 1e-9)
+        #expect(abs(SwitchReveal.remainingExitWait(elapsed: 0.02, minimum: 0.12) - 0.10) < 1e-9)
     }
 
     @Test func aSlowLoadAddsNoWait() {
-        #expect(SwitchReveal.remainingExitWait(elapsed: 0.5, minimum: 0.16) == 0)
-        #expect(SwitchReveal.remainingExitWait(elapsed: 0.16, minimum: 0.16) == 0)
+        #expect(SwitchReveal.remainingExitWait(elapsed: 0.5, minimum: 0.12) == 0)
+        #expect(SwitchReveal.remainingExitWait(elapsed: 0.12, minimum: 0.12) == 0)
     }
 
     @Test func noMinimumAddsNoWait() {
