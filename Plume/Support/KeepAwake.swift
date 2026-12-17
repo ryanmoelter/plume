@@ -40,12 +40,12 @@ struct KeepAwakeReason: Identifiable, Equatable, Sendable {
         case remoteControl
         /// Something the agent started that outlives its turn — a monitor, a
         /// backgrounded command, a workflow. One per tab however many are
-        /// running, since the panel lists reasons; `count` is how many, for
-        /// the totals that count tasks. The kind is `.monitor` only when
-        /// monitors are all the tab runs. The description is what the
-        /// oldest call of that kind said its task was for, absent when it
-        /// named nothing.
-        case backgroundTask(BackgroundTaskTracker.Kind, description: String?, count: Int = 1)
+        /// running, since the panel lists reasons; `tasks` counts the ones
+        /// that are not monitors and `monitors` the monitors, for the totals.
+        /// The kind is `.monitor` only when monitors are all the tab runs.
+        /// The description is what the oldest call of that kind said its
+        /// task was for, absent when it named nothing.
+        case backgroundTask(BackgroundTaskTracker.Kind, description: String?, tasks: Int = 1, monitors: Int = 0)
     }
 
     let taskID: UUID
@@ -64,15 +64,20 @@ struct KeepAwakeReason: Identifiable, Equatable, Sendable {
     /// One tab's agent tasks and its command-mode runs share a reason, so
     /// their counts add up. The reason reads as a monitor only if both do.
     func merging(_ other: KeepAwakeReason) -> KeepAwakeReason {
-        guard case .backgroundTask(let kind, let description, let count) = kind,
-              case .backgroundTask(let otherKind, let otherDescription, let otherCount) = other.kind
+        guard case .backgroundTask(let kind, let description, let tasks, let monitors) = kind,
+              case .backgroundTask(let otherKind, let otherDescription, let otherTasks, let otherMonitors) = other.kind
         else { return self }
         let (named, namedDescription) = kind == .monitor && otherKind != .monitor
             ? (otherKind, otherDescription) : (kind, description)
         return KeepAwakeReason(
             taskID: taskID,
             tabID: tabID,
-            kind: .backgroundTask(named, description: namedDescription, count: count + otherCount)
+            kind: .backgroundTask(
+                named,
+                description: namedDescription,
+                tasks: tasks + otherTasks,
+                monitors: monitors + otherMonitors
+            )
         )
     }
 }

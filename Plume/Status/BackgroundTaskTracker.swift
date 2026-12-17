@@ -238,14 +238,14 @@ final class BackgroundTaskTracker {
     /// held awake for longest — except that a tab running anything besides
     /// monitors names its oldest such task, so the row reads as a monitor
     /// only when monitors are all the tab runs. `count` is how many are
-    /// running.
-    var tabsWithBackgroundTasks: [(tabID: UUID, kind: Kind, description: String?, count: Int)] {
+    /// running, `monitors` how many of those are monitors.
+    var tabsWithBackgroundTasks: [(tabID: UUID, kind: Kind, description: String?, count: Int, monitors: Int)] {
         _ = revision
         let now = Date()
         return Set(entriesByTab.keys).union(liveEntriesByTab.keys).union(detachedInventories.keys).compactMap { tabID in
             let running = inFlight(tabID: tabID, now: now)
             guard let first = running.first(where: { $0.kind != .monitor }) ?? running.first else { return nil }
-            return (tabID, first.kind, first.description, running.count)
+            return (tabID, first.kind, first.description, running.count, running.count { $0.kind == .monitor })
         }
     }
 

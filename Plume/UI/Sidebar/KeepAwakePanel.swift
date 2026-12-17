@@ -268,7 +268,7 @@ private struct KeepAwakeReasonRow: View {
         case .remoteControl:
             Image(systemName: StatusSymbol.remoteControl.name)
                 .foregroundStyle(ChatRole.attention(for: colorScheme))
-        case .backgroundTask(let kind, _, _):
+        case .backgroundTask(let kind, _, _, _):
             Image(systemName: kind.symbol.name)
                 .foregroundStyle(ChatRole.attention(for: colorScheme))
         }
@@ -283,7 +283,9 @@ private struct KeepAwakeReasonRow: View {
         case .working(.needsTerminalInput): "Waiting"
         case .working: "Active"
         case .remoteControl: "Remote"
-        case .backgroundTask(let kind, let description, _): description ?? kind.label
+        case .backgroundTask(let kind, _, let tasks, let monitors) where tasks > 0 && monitors > 0:
+            TaskActivityRow.backgroundWorkText(tasks: tasks, monitors: monitors) ?? kind.label
+        case .backgroundTask(let kind, let description, _, _): description ?? kind.label
         }
     }
 }

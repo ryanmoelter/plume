@@ -220,7 +220,7 @@ struct KeepAwakeTests {
             backgroundTaskTabs: [BackgroundTaskTab(taskID: taskID, tabID: tabID, kind: .monitor, description: nil)],
             allowsRemoteControl: false
         )
-        #expect(reasons.map(\.kind) == [.backgroundTask(.monitor, description: nil)])
+        #expect(reasons.map(\.kind) == [.backgroundTask(.monitor, description: nil, tasks: 0, monitors: 1)])
     }
 
     /// The assertion type escalates for remote clients, so dropping the
@@ -255,7 +255,7 @@ struct KeepAwakeTests {
             backgroundTaskTabs: [BackgroundTaskTab(taskID: taskID, tabID: tabID, kind: .monitor, description: nil)]
         )
 
-        #expect(reasons.map(\.kind) == [.backgroundTask(.monitor, description: nil)])
+        #expect(reasons.map(\.kind) == [.backgroundTask(.monitor, description: nil, tasks: 0, monitors: 1)])
         #expect(KeepAwakeCoordinator.decide(
             reasons: reasons, mode: .auto, power: ac, allowsBattery: false, batteryCutoffPercent: 20
         ) == .hold(SleepAssertionRequest(
@@ -342,7 +342,8 @@ struct KeepAwakeTests {
     }
 
     /// A monitor still holds the Mac awake when it is all a tab runs, and
-    /// a tab that also runs other work reads as that work.
+    /// a tab that also runs other work reads as that work while its
+    /// monitors still count as monitors.
     @Test func aMonitorOnlyTabKeepsTheMacAwakeAsAMonitor() {
         let tracker = BackgroundTaskTracker()
         let engine = StatusEngine(backgroundTasks: tracker)
@@ -354,7 +355,7 @@ struct KeepAwakeTests {
         ])
         coordinator.refresh()
 
-        #expect(coordinator.reasons.map(\.kind) == [.backgroundTask(.monitor, description: "CI")])
+        #expect(coordinator.reasons.map(\.kind) == [.backgroundTask(.monitor, description: "CI", tasks: 0, monitors: 1)])
         #expect(coordinator.tally == (working: 0, backgroundTasks: 0, monitors: 1, remotelyControlled: false))
         #expect(assertion.held != nil)
 
@@ -364,8 +365,29 @@ struct KeepAwakeTests {
         ])
         coordinator.refresh()
 
-        #expect(coordinator.reasons.map(\.kind) == [.backgroundTask(.backgroundCommand, description: "build", count: 2)])
-        #expect(coordinator.tally == (working: 0, backgroundTasks: 2, monitors: 0, remotelyControlled: false))
+        #expect(coordinator.reasons.map(\.kind) == [
+            .backgroundTask(.backgroundCommand, description: "build", tasks: 1, monitors: 1)
+        ])
+        #expect(coordinator.tally == (working: 0, backgroundTasks: 1, monitors: 1, remotelyControlled: false))
+        #expect(assertion.held != nil)
+    }
+
+    @Test func aMixedTabsSummaryCountsMonitorsApart() {
+        let tracker = BackgroundTaskTracker()
+        let engine = StatusEngine(backgroundTasks: tracker)
+        let (coordinator, _, _) = makeCoordinator(engine: engine)
+        let tabID = UUID()
+        engine.setStatus(.awaitingReply, taskID: UUID(), tabID: tabID)
+        tracker.replaceLive(tabID: tabID, entries: [
+            BackgroundTaskTracker.Entry(id: "b1", kind: .backgroundCommand, startedAt: Date(), expiresAt: nil),
+            BackgroundTaskTracker.Entry(id: "m1", kind: .monitor, startedAt: Date(), expiresAt: nil),
+            BackgroundTaskTracker.Entry(id: "m2", kind: .monitor, startedAt: Date(), expiresAt: nil),
+        ])
+        coordinator.refresh()
+
+        #expect(coordinator.tally == (working: 0, backgroundTasks: 1, monitors: 2, remotelyControlled: false))
+        #expect(KeepAwakeCoordinator.summary(reasons: coordinator.reasons, mode: .auto)
+            == "Plume: 1 background task, 2 monitors")
     }
 
     @Test func aCommandRunMergedIntoAMonitorReasonReadsAsTheCommand() {
@@ -377,7 +399,7 @@ struct KeepAwakeTests {
             backgroundTaskTabs: [BackgroundTaskTab(taskID: taskID, tabID: tabID, kind: .monitor, description: nil)],
             commandTabs: [(taskID: taskID, tabID: tabID, command: "make")]
         )
-        #expect(reasons.map(\.kind) == [.backgroundTask(.backgroundCommand, description: "make", count: 2)])
+        #expect(reasons.map(\.kind) == [.backgroundTask(.backgroundCommand, description: "make", tasks: 1, monitors: 1)])
     }
 
     /// `pmset -g assertions` mangles anything but ASCII, and the em dash in a

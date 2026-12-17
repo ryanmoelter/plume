@@ -42,8 +42,16 @@ struct TaskActivityRow: View, ThemedView {
         let background = backgroundWorkCount(in: tabIDs)
         let parts = [
             subagents > 0 ? (subagents == 1 ? "1 subagent" : "\(subagents) subagents") : nil,
-            background.tasks > 0 ? backgroundTaskText(background.tasks) : nil,
-            background.monitors > 0 ? monitorText(background.monitors) : nil,
+            backgroundWorkText(tasks: background.tasks, monitors: background.monitors),
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// "1 background task, 2 monitors", leaving out a kind with none.
+    static func backgroundWorkText(tasks: Int, monitors: Int) -> String? {
+        let parts = [
+            tasks > 0 ? backgroundTaskText(tasks) : nil,
+            monitors > 0 ? monitorText(monitors) : nil,
         ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }

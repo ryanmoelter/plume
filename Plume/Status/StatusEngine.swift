@@ -257,9 +257,12 @@ final class StatusEngine {
     /// belongs to. A tab whose task never registered is dropped, the way
     /// `setSubagentActivity` drops one.
     var backgroundTaskTabs: [BackgroundTaskTab] {
-        backgroundTasks.tabsWithBackgroundTasks.compactMap { tabID, kind, description, count in
+        backgroundTasks.tabsWithBackgroundTasks.compactMap { tabID, kind, description, count, monitors in
             guard let taskID = tabsByTask.first(where: { $0.value.contains(tabID) })?.key else { return nil }
-            return BackgroundTaskTab(taskID: taskID, tabID: tabID, kind: kind, description: description, count: count)
+            return BackgroundTaskTab(
+                taskID: taskID, tabID: tabID, kind: kind, description: description,
+                tasks: count - monitors, monitors: monitors
+            )
         }
     }
 
@@ -476,5 +479,24 @@ struct BackgroundTaskTab: Equatable {
     let tabID: UUID
     let kind: BackgroundTaskTracker.Kind
     let description: String?
-    var count = 1
+    /// Running tasks other than monitors.
+    var tasks: Int
+    var monitors: Int
+
+    /// Without counts, the tab runs one task of `kind`.
+    init(
+        taskID: UUID,
+        tabID: UUID,
+        kind: BackgroundTaskTracker.Kind,
+        description: String?,
+        tasks: Int? = nil,
+        monitors: Int? = nil
+    ) {
+        self.taskID = taskID
+        self.tabID = tabID
+        self.kind = kind
+        self.description = description
+        self.tasks = tasks ?? (kind == .monitor ? 0 : 1)
+        self.monitors = monitors ?? (kind == .monitor ? 1 : 0)
+    }
 }
