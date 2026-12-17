@@ -183,8 +183,14 @@ struct TabStripView: View {
                 revealing = shown
                 TaskStore.setChildrenCollapsed(false, of: parent)
             } completion: {
-                if revealing == shown { revealing = [] }
-                barAnimation = nil
+                guard revealing == shown else {
+                    barAnimation = nil
+                    return
+                }
+                // The bars held back from the revealed chips catch up now.
+                let catchUp = TabStripReveal.chipEntrance
+                barAnimation = catchUp
+                withAnimation(catchUp) { revealing = [] } completion: { barAnimation = nil }
             }
         } else {
             let after = TaskStore.grouping(of: tabs, shown: shownID, settingChildrenCollapsed: true, of: parent.id)
@@ -273,9 +279,14 @@ struct TabStripView: View {
             return 1 + (inner.map(levels).max() ?? 0)
         }
         return visible.compactMap { group in
-            guard !fading.contains(group.parentID),
+            // A chip an expand is still revealing may not have faded in yet,
+            // so no bar reaches under it.
+            let lastArrived = grouping.ids[group.range].last {
+                !grouping.hidden.contains($0) && !revealing.contains($0)
+            } ?? group.parentID
+            guard !fading.contains(group.parentID), !revealing.contains(group.parentID),
                   let parent = chipFrames[group.parentID],
-                  let last = chipFrames[grouping.lastVisibleID(in: group)] else { return nil }
+                  let last = chipFrames[lastArrived] else { return nil }
             let end = max(last.maxX, toggleFrames[group.parentID]?.maxX ?? last.maxX)
             return TabStripGroupBars.Bar(
                 id: group.parentID,

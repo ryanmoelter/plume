@@ -3,8 +3,8 @@ import Testing
 @testable import Plume
 
 /// A parent P with children A and B, then a loose tab Z. Expanding P shows A
-/// and B in strip order; collapsing it hides them. Chip delays follow Home's
-/// row delays, so a later chip starts later.
+/// and B in strip order; collapsing it hides them. A chip fades in only once
+/// the opening has passed its whole slot, so a later chip starts later.
 @MainActor
 struct TabStripRevealTests {
     private let p = UUID(), a = UUID(), b = UUID(), z = UUID()
@@ -33,6 +33,12 @@ struct TabStripRevealTests {
         let second = TabStripReveal.chipDelay(index: 1, count: 2)
         #expect(first > 0)
         #expect(second > first)
-        #expect(second < HomeSectionReveal.expandDuration(count: 2))
+        #expect(second <= HomeSectionReveal.expandDuration(count: 2))
+    }
+
+    @Test func aChipWaitsUntilTheOpeningHasPassedIt() {
+        for index in 0..<3 {
+            #expect(TabStripReveal.chipDelay(index: index, count: 3) > HomeSectionReveal.rowDelay(index: index, count: 3))
+        }
     }
 }
