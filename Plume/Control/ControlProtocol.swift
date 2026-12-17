@@ -69,7 +69,7 @@ nonisolated struct ControlServerRequest: Decodable {
         case "scrollTo": command = .scrollTo(try ScrollToParams(from: decoder))
         case "sidebar.width": command = .sidebarWidth(try SidebarWidthParams(from: decoder))
         case "appearance": command = .appearance(try AppearanceParams(from: decoder))
-        case "activate": command = .activate
+        case "activate": command = .activate(try ActivateParams(from: decoder))
         case "menu.open": command = .openMenu(try MenuOpenParams(from: decoder))
         case "menu.items": command = .menuItems
         case "menu.pick": command = .pickMenuItem(try MenuPickParams(from: decoder))
@@ -138,7 +138,7 @@ nonisolated enum ControlCommand {
     case scrollTo(ScrollToParams)
     case sidebarWidth(SidebarWidthParams)
     case appearance(AppearanceParams)
-    case activate
+    case activate(ActivateParams)
     case openMenu(MenuOpenParams)
     case menuItems
     case pickMenuItem(MenuPickParams)

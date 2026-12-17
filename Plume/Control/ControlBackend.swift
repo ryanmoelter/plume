@@ -159,7 +159,7 @@ enum ControlDispatcher {
             case .scrollTo(let params): result = .scrollTo(try backend.scrollTo(params))
             case .sidebarWidth(let params): result = .sidebarWidth(try backend.sidebarWidth(params))
             case .appearance(let params): result = .appearance(try ControlAppCommands.appearance(params))
-            case .activate: result = .activate(ControlAppCommands.activate())
+            case .activate(let params): result = .activate(ControlAppCommands.activate(params))
             case .openMenu(let params): result = .popupMenu(try await backend.openMenu(params))
             case .menuItems: result = .popupMenu(try backend.menuItems())
             case .pickMenuItem(let params): result = .popupMenu(try await backend.pickMenuItem(params))

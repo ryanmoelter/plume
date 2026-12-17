@@ -13,6 +13,11 @@ nonisolated struct AppearanceResult: Codable, Equatable {
     var effective: String
 }
 
+/// `active: false` gives up the front instead, for the inactive window's look.
+nonisolated struct ActivateParams: Decodable, Equatable {
+    var active: Bool?
+}
+
 nonisolated struct ActivateResult: Codable, Equatable {
     var isActive: Bool
 }
@@ -41,9 +46,13 @@ enum ControlAppCommands {
     /// Brings this instance to the front. Every other command leaves focus
     /// alone; this one exists for captures that need the active window's
     /// colors, and only when the user has allowed the instance to take focus.
-    static func activate() -> ActivateResult {
-        NSApp.activate()
-        NSApp.windows.first { $0.isVisible && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+    static func activate(_ params: ActivateParams) -> ActivateResult {
+        if params.active == false {
+            NSApp.deactivate()
+        } else {
+            NSApp.activate()
+            NSApp.windows.first { $0.isVisible && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+        }
         return ActivateResult(isActive: NSApp.isActive)
     }
 
