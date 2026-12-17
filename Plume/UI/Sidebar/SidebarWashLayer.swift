@@ -248,26 +248,28 @@ final class SidebarWashView: NSView {
     private func place(_ layer: CALayer, at rect: CGRect, color: CGColor, fade: CFTimeInterval?) {
         let changesColor = layer.backgroundColor != color
         let from = layer.presentation()?.backgroundColor ?? layer.backgroundColor
+        // Animations join the same transaction as the model change, or the
+        // render server draws the new value for a frame before they start.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.frame = rect
         layer.backgroundColor = color
-        CATransaction.commit()
-        guard changesColor else { return }
-        if let fade, let from {
-            layer.add(Self.basic("backgroundColor", from: from, to: color, duration: fade, curve: SidebarWashTiming.fade), forKey: "tone")
-        } else {
-            layer.removeAnimation(forKey: "tone")
+        if changesColor {
+            if let fade, let from {
+                layer.add(Self.basic("backgroundColor", from: from, to: color, duration: fade, curve: SidebarWashTiming.fade), forKey: "tone")
+            } else {
+                layer.removeAnimation(forKey: "tone")
+            }
         }
+        CATransaction.commit()
     }
 
     private func fadeIn(at rect: CGRect, color: CGColor, reducesMotion: Bool) -> CALayer {
-        let layer = makeLayer()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let layer = makeLayer()
         layer.frame = rect
         layer.backgroundColor = color
-        CATransaction.commit()
         let duration = SidebarWashTiming.fadeIn(reducesMotion: reducesMotion)
         layer.add(Self.basic("opacity", from: 0, to: 1, duration: duration, curve: SidebarWashTiming.fade), forKey: "fade")
         if !reducesMotion {
@@ -277,6 +279,7 @@ final class SidebarWashView: NSView {
             )
             layer.add(grow, forKey: "grow")
         }
+        CATransaction.commit()
         return layer
     }
 
