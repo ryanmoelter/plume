@@ -90,26 +90,30 @@ struct TaskDetailView: View {
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
             let live = draggedFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed
             VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(live.panes.indices, id: \.self) { pane in
-                        if pane > 0 {
-                            Rectangle()
-                                .fill(.separator)
-                                .frame(width: SplitLayout.dividerWidth)
+                SwitchStripHost {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            ForEach(live.panes.indices, id: \.self) { pane in
+                                if pane > 0 {
+                                    Rectangle()
+                                        .fill(.separator)
+                                        .frame(width: SplitLayout.dividerWidth)
+                                }
+                                TabStripView(
+                                    task: task,
+                                    pane: pane,
+                                    paneCount: panes.count,
+                                    tabs: panes.indices.contains(pane) ? panes[pane] : [],
+                                    shown: Set(shown),
+                                    showsAgentProviders: showsAgentProviders
+                                )
+                                .frame(width: live.panes[pane].width)
+                            }
                         }
-                        TabStripView(
-                            task: task,
-                            pane: pane,
-                            paneCount: panes.count,
-                            tabs: panes.indices.contains(pane) ? panes[pane] : [],
-                            shown: Set(shown),
-                            showsAgentProviders: showsAgentProviders
-                        )
-                        .frame(width: live.panes[pane].width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Divider()
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                Divider()
                 Group {
                     if let contentTask, !contentTask.isDeleted {
                         // One call for both tasks, so the outgoing content
