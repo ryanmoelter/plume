@@ -29,4 +29,14 @@ nonisolated enum ElapsedTime {
     static func tickInterval(for elapsed: TimeInterval) -> TimeInterval {
         elapsed < 60 ? 1 : 60
     }
+
+    /// The first moment after `date` that a clock started at `start` reads
+    /// differently: the next second while it counts seconds, the next minute
+    /// after that.
+    static func nextLabelChange(since start: Date, after date: Date) -> Date {
+        let elapsed = max(date.timeIntervalSince(start), 0)
+        let unit: TimeInterval = elapsed < 59.999 ? 1 : 60
+        let ticks = (elapsed / unit + 0.001).rounded(.down) + 1
+        return start.addingTimeInterval(ticks * unit)
+    }
 }

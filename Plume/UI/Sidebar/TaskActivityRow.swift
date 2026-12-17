@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A task's live subagents, one status symbol each, and a count of its
-/// running background tasks, for the bottom of a sidebar row.
+/// A task's live subagents, one status symbol each, and counts of its
+/// running background tasks and monitors, for the bottom of a sidebar row.
 ///
 /// This is the sidebar's view of what the info pane shows in the chat, so
 /// it follows the same rule for which subagents count: live ones, plus the
@@ -30,33 +30,34 @@ struct TaskActivityRow: View, ThemedView {
         }
     }
 
-    private static func backgroundTaskCount(in tabIDs: [UUID]) -> Int {
-        tabIDs.reduce(0) { $0 + BackgroundTaskTracker.shared.inFlight(tabID: $1).count }
+    private static func backgroundWorkCount(in tabIDs: [UUID]) -> BackgroundWorkCount {
+        BackgroundWorkCount(tabIDs.flatMap { BackgroundTaskTracker.shared.inFlight(tabID: $0) })
     }
 
     /// What the row shows, in words, for the sidebar row's combined label.
     static func accessibilityText(tabIDs: [UUID]) -> String? {
         let subagents = visibleSubagents(in: tabIDs).count
-        let backgroundTasks = backgroundTaskCount(in: tabIDs)
+        let background = backgroundWorkCount(in: tabIDs)
         let parts = [
             subagents > 0 ? (subagents == 1 ? "1 subagent" : "\(subagents) subagents") : nil,
-            backgroundTasks > 0 ? backgroundTaskText(backgroundTasks) : nil,
+            background.text,
         ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    static func hasActivity(tabIDs: [UUID]) -> Bool {
-        !visibleSubagents(in: tabIDs).isEmpty || backgroundTaskCount(in: tabIDs) > 0
+    /// "1 background task, 2 monitors", leaving out a kind with none.
+    static func backgroundWorkText(tasks: Int, monitors: Int) -> String? {
+        BackgroundWorkCount(tasks: tasks, monitors: monitors).text
     }
 
-    private static func backgroundTaskText(_ count: Int) -> String {
-        count == 1 ? "1 background task" : "\(count) background tasks"
+    static func hasActivity(tabIDs: [UUID]) -> Bool {
+        !visibleSubagents(in: tabIDs).isEmpty || !backgroundWorkCount(in: tabIDs).isEmpty
     }
 
     var body: some View {
         let rows = Self.visibleSubagents(in: tabIDs)
-        let backgroundTaskCount = Self.backgroundTaskCount(in: tabIDs)
-        if !rows.isEmpty || backgroundTaskCount > 0 {
+        let background = Self.backgroundWorkCount(in: tabIDs)
+        if !rows.isEmpty || !background.isEmpty {
             // Centred, not baseline-aligned. Every SF Symbol reports the same
             // ascent whatever its ink, so a baseline puts `ellipsis` — 3pt of
             // ink centred in a 14pt box — visibly low against taller symbols.
@@ -76,14 +77,10 @@ struct TaskActivityRow: View, ThemedView {
                         }
                     }
                 }
-                if backgroundTaskCount > 0 {
-                    HStack(spacing: 2) {
-                        Image(systemName: StatusSymbol.backgroundTasks.filled)
-                            .imageScale(.small)
-                        Text("\(backgroundTaskCount)")
-                    }
-                    .emphasis(.secondary)
-                    .help(Self.backgroundTaskText(backgroundTaskCount))
+                if !background.isEmpty {
+                    BackgroundWorkCountGlyphs(count: background, symbol: \.filled, spacing: 8)
+                        .imageScale(.small)
+                        .emphasis(.secondary)
                 }
             }
             // These symbols carry little ink at this size — the working

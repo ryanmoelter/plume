@@ -337,6 +337,14 @@ private struct TabChip: View {
         TitleStore.shared.chipTitle(for: tab, hasConversation: hasConversation)
     }
 
+    private var backgroundStatus: (status: TaskStatus, symbol: StatusSymbol)? {
+        switch StatusEngine.shared.status(forTab: tab.id) {
+        case .waitingOnBackgroundTasks: (.waitingOnBackgroundTasks, .backgroundTasks)
+        case .monitoring where !UnreadStore.shared.isUnread(tabID: tab.id): (.monitoring, .monitor)
+        default: nil
+        }
+    }
+
     private var unseenHelp: String? {
         if BellStore.shared.hasUnseenBell(tabID: tab.id) { return "This terminal rang a bell" }
         if UnreadStore.shared.isUnread(tabID: tab.id) { return "Finished a turn you haven't read" }
@@ -416,16 +424,17 @@ private struct TabChip: View {
                     .plumeID(AccessibilityID.tabChipUnsaved, label: controlLabel)
             }
 
-            if tab.kind == .agent, StatusEngine.shared.status(forTab: tab.id) == .waitingOnBackgroundTasks {
-                Image(systemName: StatusSymbol.backgroundTasks.filled)
+            if tab.kind == .agent, let backgroundStatus {
+                Image(systemName: backgroundStatus.symbol.filled)
                     .font(.caption)
                     .foregroundStyle(ChatRole.activity(for: colorScheme))
-                    .help(TaskStatus.waitingOnBackgroundTasks.label)
+                    .help(backgroundStatus.status.label)
                     .plumeID(
                         AccessibilityID.tabChipStatus,
                         label: controlLabel,
-                        value: TaskStatus.waitingOnBackgroundTasks.rawValue
+                        value: backgroundStatus.status.rawValue
                     )
+                    .id(backgroundStatus.status)
                     .transition(.opacity)
             } else if let unseenHelp {
                 Circle()
@@ -450,6 +459,8 @@ private struct TabChip: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
+        .animation(IconTransition<String, EmptyView>.change, value: backgroundStatus?.status)
+        .animation(IconTransition<String, EmptyView>.change, value: unseenHelp != nil)
         .foregroundStyle(themeForeground ?? .primary)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)

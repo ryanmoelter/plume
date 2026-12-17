@@ -28,8 +28,8 @@ struct StatusEngineBackgroundTaskTests {
         return (engine, tracker, task, tab, live)
     }
 
-    private func entry(_ id: String) -> BackgroundTaskTracker.Entry {
-        BackgroundTaskTracker.Entry(id: id, kind: .backgroundCommand, startedAt: Date(), expiresAt: nil)
+    private func entry(_ id: String, kind: BackgroundTaskTracker.Kind = .backgroundCommand) -> BackgroundTaskTracker.Entry {
+        BackgroundTaskTracker.Entry(id: id, kind: kind, startedAt: Date(), expiresAt: nil)
     }
 
     @Test(arguments: [
@@ -70,8 +70,8 @@ struct StatusEngineBackgroundTaskTests {
         #expect(status == .notStarted)
     }
 
-    @Test func backgroundTasksRankAboveOnlyNotStartedAndDone() {
-        let below: [TaskStatus] = [.notStarted, .done]
+    @Test func backgroundTasksRankAboveOnlyNotStartedDoneAndMonitoring() {
+        let below: [TaskStatus] = [.notStarted, .done, .monitoring]
         for other in TaskStatus.allCases where other != .waitingOnBackgroundTasks {
             let winner: TaskStatus = below.contains(other) ? .waitingOnBackgroundTasks : other
             #expect(TaskStatus.aggregate([.waitingOnBackgroundTasks, other]) == winner, "\(other)")
@@ -154,5 +154,90 @@ struct StatusEngineBackgroundTaskTests {
 
         #expect(engine.status(forTab: tab) == .waitingOnBackgroundTasks)
         #expect(engine.status(forTask: task) == .working)
+    }
+
+    // MARK: - Monitors
+
+    @Test(arguments: [TaskStatus.awaitingReply, .notStarted])
+    func monitorsAloneReadAsMonitoring(own: TaskStatus) {
+        #expect(StatusEngine.effectiveStatus(own: own, subagentsWorking: false, monitorsRunning: true) == .monitoring)
+    }
+
+    @Test func otherBackgroundWorkOutranksMonitors() {
+        let status = StatusEngine.effectiveStatus(
+            own: .awaitingReply, subagentsWorking: false, backgroundTasksRunning: true, monitorsRunning: true
+        )
+        #expect(status == .waitingOnBackgroundTasks)
+    }
+
+    @Test func nothingRunningLeavesTheTabAsItIs() {
+        #expect(StatusEngine.effectiveStatus(own: .awaitingReply, subagentsWorking: false) == .awaitingReply)
+    }
+
+    @Test func aDormantTabIgnoresMonitors() {
+        let status = StatusEngine.effectiveStatus(
+            own: .notStarted, subagentsWorking: false, dormant: true, monitorsRunning: true
+        )
+        #expect(status == .notStarted)
+    }
+
+    @Test func subagentsAndADraftOutrankMonitors() {
+        #expect(StatusEngine.effectiveStatus(
+            own: .awaitingReply, subagentsWorking: true, monitorsRunning: true
+        ) == .waitingOnSubagents)
+        #expect(StatusEngine.effectiveStatus(
+            own: .awaitingReply, subagentsWorking: false, hasDraft: true, monitorsRunning: true
+        ) == .drafted)
+    }
+
+    @Test func monitoringRanksAboveOnlyNotStartedAndDone() {
+        let below: [TaskStatus] = [.notStarted, .done]
+        for other in TaskStatus.allCases where other != .monitoring {
+            let winner: TaskStatus = below.contains(other) ? .monitoring : other
+            #expect(TaskStatus.aggregate([.monitoring, other]) == winner, "\(other)")
+        }
+    }
+
+    @Test func theTrackerTellsMonitorsFromOtherWork() {
+        let (engine, tracker, task, tab) = makeEngine()
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+
+        tracker.replaceLive(tabID: tab, entries: [entry("m1", kind: .monitor)])
+        #expect(engine.status(forTab: tab) == .monitoring)
+        #expect(engine.status(forTask: task) == .monitoring)
+
+        tracker.replaceLive(tabID: tab, entries: [entry("m1", kind: .monitor), entry("b1")])
+        #expect(engine.status(forTab: tab) == .waitingOnBackgroundTasks)
+
+        tracker.replaceLive(tabID: tab, entries: [])
+        #expect(engine.status(forTab: tab) == .awaitingReply)
+    }
+
+    @Test func aSubagentsMonitorAloneReadsAsMonitoring() {
+        let (engine, tracker, task, tab) = makeEngine()
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+        tracker.replaceLive(tabID: tab, entries: [
+            BackgroundTaskTracker.Entry(id: "m1", kind: .backgroundCommand, startedAt: Date(), expiresAt: nil, parentAgentID: "a1"),
+        ])
+        #expect(engine.status(forTab: tab) == .waitingOnBackgroundTasks)
+
+        tracker.replaceSubagentTaskNames(tabID: tab, names: ["a1": ["m1": .init(kind: .monitor, description: nil)]])
+        #expect(engine.status(forTab: tab) == .monitoring)
+        #expect(engine.status(forTask: task) == .monitoring)
+    }
+
+    @Test func theUnreadDotBeatsMonitoring() {
+        #expect(UnreadStore.showsUnread(taskStatus: .monitoring, hasUnreadTab: true))
+        #expect(StatusBadge.glyph(status: .monitoring, isUnread: true, showsRestingGlyph: false) == .unreadDot)
+    }
+
+    @Test func waitingOnBackgroundTasksBeatsTheUnreadDot() {
+        #expect(!UnreadStore.showsUnread(taskStatus: .waitingOnBackgroundTasks, hasUnreadTab: true))
+    }
+
+    @Test func monitoringNeverSurvivesARelaunch() {
+        #expect(TaskStatus.monitoring.afterRelaunch == .notStarted)
+        #expect(!TaskStatus.monitoring.wantsAttention)
+        #expect(!TaskStatus.monitoring.isActive)
     }
 }

@@ -81,8 +81,10 @@ final class StatusEngine {
         return false
     }
 
-    private func backgroundTasksRunning(tabID: UUID) -> Bool {
-        !backgroundTasks.inFlight(tabID: tabID).isEmpty && hasLiveProcess(tabID)
+    private func backgroundWork(tabID: UUID) -> (tasks: Bool, monitors: Bool) {
+        let running = backgroundTasks.inFlight(tabID: tabID)
+        guard !running.isEmpty, hasLiveProcess(tabID) else { return (false, false) }
+        return (running.contains { $0.kind != .monitor }, running.contains { $0.kind == .monitor })
     }
 
     // MARK: - Reading
@@ -95,12 +97,14 @@ final class StatusEngine {
     /// Reads `DraftStore`, so a view showing it follows the draft. Code that
     /// reacts to what the agent did reads `agentStatus(forTab:)` instead.
     func status(forTab id: UUID) -> TaskStatus {
-        Self.effectiveStatus(
+        let background = backgroundWork(tabID: id)
+        return Self.effectiveStatus(
             own: ownStatus(forTab: id),
             subagentsWorking: subagentsWorking(tabID: id),
             dormant: dormantTabs.contains(id),
             hasDraft: drafts.hasDraft(forTab: id),
-            backgroundTasksRunning: backgroundTasksRunning(tabID: id)
+            backgroundTasksRunning: background.tasks,
+            monitorsRunning: background.monitors
         )
     }
 
@@ -158,7 +162,8 @@ final class StatusEngine {
     /// "working" is the state the transcript was left in, not a live process.
     ///
     /// Running background tasks raise a settled tab to
-    /// `waitingOnBackgroundTasks`, below every other status. A dormant tab has
+    /// `waitingOnBackgroundTasks`, below every other status, and running
+    /// monitors alone raise it to `monitoring`, below that. A dormant tab has
     /// no process, so its tracker entries are never raised.
     ///
     /// A draft shows over a resting or interrupted status, since the user's
@@ -169,14 +174,19 @@ final class StatusEngine {
         subagentsWorking: Bool,
         dormant: Bool = false,
         hasDraft: Bool = false,
-        backgroundTasksRunning: Bool = false
+        backgroundTasksRunning: Bool = false,
+        monitorsRunning: Bool = false
     ) -> TaskStatus {
         var status = raised(own, subagentsWorking: subagentsWorking && !dormant)
-        if backgroundTasksRunning, !dormant, status == .notStarted || status == .awaitingReply {
-            status = .waitingOnBackgroundTasks
+        if !dormant, status == .notStarted || status == .awaitingReply {
+            if backgroundTasksRunning {
+                status = .waitingOnBackgroundTasks
+            } else if monitorsRunning {
+                status = .monitoring
+            }
         }
         switch status {
-        case .notStarted, .awaitingReply, .waitingOnBackgroundTasks, .interrupted, .interruptedByRestart:
+        case .notStarted, .awaitingReply, .waitingOnBackgroundTasks, .monitoring, .interrupted, .interruptedByRestart:
             return hasDraft ? .drafted : status
         default: return status
         }
@@ -188,7 +198,8 @@ final class StatusEngine {
         case .notStarted, .awaitingReply, .waitingOnSubagents:
             return .waitingOnSubagents
         case .working, .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput,
-             .error, .interrupted, .interruptedByRestart, .done, .drafted, .waitingOnBackgroundTasks:
+             .error, .interrupted, .interruptedByRestart, .done, .drafted, .waitingOnBackgroundTasks,
+             .monitoring:
             return own
         }
     }
@@ -246,9 +257,12 @@ final class StatusEngine {
     /// belongs to. A tab whose task never registered is dropped, the way
     /// `setSubagentActivity` drops one.
     var backgroundTaskTabs: [BackgroundTaskTab] {
-        backgroundTasks.tabsWithBackgroundTasks.compactMap { tabID, kind, description, count in
+        backgroundTasks.tabsWithBackgroundTasks.compactMap { tabID, kind, description, count, monitors in
             guard let taskID = tabsByTask.first(where: { $0.value.contains(tabID) })?.key else { return nil }
-            return BackgroundTaskTab(taskID: taskID, tabID: tabID, kind: kind, description: description, count: count)
+            return BackgroundTaskTab(
+                taskID: taskID, tabID: tabID, kind: kind, description: description,
+                tasks: count - monitors, monitors: monitors
+            )
         }
     }
 
@@ -465,5 +479,24 @@ struct BackgroundTaskTab: Equatable {
     let tabID: UUID
     let kind: BackgroundTaskTracker.Kind
     let description: String?
-    var count = 1
+    /// Running tasks other than monitors.
+    var tasks: Int
+    var monitors: Int
+
+    /// Without counts, the tab runs one task of `kind`.
+    init(
+        taskID: UUID,
+        tabID: UUID,
+        kind: BackgroundTaskTracker.Kind,
+        description: String?,
+        tasks: Int? = nil,
+        monitors: Int? = nil
+    ) {
+        self.taskID = taskID
+        self.tabID = tabID
+        self.kind = kind
+        self.description = description
+        self.tasks = tasks ?? (kind == .monitor ? 0 : 1)
+        self.monitors = monitors ?? (kind == .monitor ? 1 : 0)
+    }
 }
