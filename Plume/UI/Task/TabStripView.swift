@@ -46,7 +46,10 @@ struct TabStripView: View {
         let paneLabel = paneCount > 1 ? "pane \(pane + 1)" : nil
         let grouping = grouping
         let visibleTabs = tabs.filter { !grouping.hidden.contains($0.id) }
+        let morph = morphState
         HStack(spacing: Self.chipSpacing) {
+            HeldWidthLayout(width: morph.heldWidth) {
+            HStack(spacing: Self.chipSpacing) {
             ForEach(visibleTabs) { tab in
                 TabChip(
                     task: task,
@@ -74,7 +77,8 @@ struct TabStripView: View {
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(Self.coordinateSpace))
                 } action: { chipFrames[tab.id] = $0 }
-                .opacity(fading.contains(tab.id) ? 0 : 1)
+                .opacity(fading.contains(tab.id) || morph.hidesChips ? 0 : 1)
+                .animation(morph.entrance(for: tab.id), value: morph.hidesChips)
                 .transition(chipTransition(tab.id))
                 if let group = grouping.group(parentID: tab.id) {
                     let isFading = isFadingOut(group, in: grouping)
@@ -87,10 +91,14 @@ struct TabStripView: View {
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .named(Self.coordinateSpace))
                     } action: { toggleFrames[tab.id] = $0 }
-                    .opacity(fading.contains(tab.id) ? 0 : 1)
+                    .opacity(fading.contains(tab.id) || morph.hidesChips ? 0 : 1)
+                    .animation(morph.entrance(for: tab.id), value: morph.hidesChips)
                     .transition(chipTransition(tab.id))
                 }
             }
+            }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { publishMorphGeometry(chips: $0) }
 
             // The Reviews surface holds only the queue and its reviews.
             if !task.isSurface {
@@ -110,7 +118,10 @@ struct TabStripView: View {
                 highlightColor: ChatRole.selection(for: colorScheme),
                 animation: barAnimation
             )
+            .opacity(morph.hidesChips ? 0 : 1)
+            .animation(morph.barsEntrance, value: morph.hidesChips)
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { publishMorphGeometry(strip: $0) }
         // One destination for the whole strip, placing the drop by its
         // location, so there is no gap between chips where a drop misses.
         // The marker is an overlay so it never takes part in the strip's
@@ -132,11 +143,66 @@ struct TabStripView: View {
             perform: reorder
         ))
         .themeTint(colorScheme: colorScheme)
+        .onDisappear {
+            if TabStripMorph.shared.geometry.taskID == task.id { TabStripMorph.shared.geometry = TabStripMorph.Geometry() }
+        }
         .onChange(of: task.id) {
+            publishMorphGeometry()
             revealing = []
             fading = []
             barAnimation = nil
         }
+    }
+
+    private struct MorphState {
+        var heldWidth: CGFloat?
+        var delays: [UUID: Double] = [:]
+        var hidesChips: Bool { heldWidth != nil }
+
+        func entrance(for id: UUID) -> Animation? {
+            delays[id].map { TabStripReveal.chipEntrance.delay($0) }
+        }
+
+        var barsEntrance: Animation? {
+            delays.values.max().map { TabStripReveal.chipEntrance.delay($0) }
+        }
+    }
+
+    /// The incoming strip of a morphing task switch holds the outgoing
+    /// chips' width with its own chips hidden, then fades each chip in as
+    /// the width springs open past it.
+    private var morphState: MorphState {
+        guard SwitchTransitionStyle.morphsStrip, paneCount == 1 else { return MorphState() }
+        let morph = TabStripMorph.shared
+        if let hold = morph.hold, hold.taskID == task.id {
+            return MorphState(heldWidth: hold.chipsWidth)
+        }
+        guard let released = morph.released, released.taskID == task.id else { return MorphState() }
+        let grouping = grouping
+        let frames = grouping.visibleIDs.flatMap { [chipFrames[$0], toggleFrames[$0]].compactMap(\.self) }
+        guard let leading = frames.map(\.minX).min(), let trailing = frames.map(\.maxX).max() else { return MorphState() }
+        let duration = HomeSectionReveal.expandDuration(count: grouping.visibleIDs.count) * SwitchTransitionStyle.slowFactor
+        var delays: [UUID: Double] = [:]
+        for id in grouping.visibleIDs {
+            guard let frame = chipFrames[id] else { continue }
+            delays[id] = TabStripMorph.chipDelay(
+                chipMidX: frame.midX - leading, from: released.chipsWidth, to: trailing - leading, duration: duration
+            )
+        }
+        return MorphState(delays: delays)
+    }
+
+    private func publishMorphGeometry(strip: CGRect? = nil, chips: CGRect? = nil) {
+        guard SwitchTransitionStyle.morphsStrip else { return }
+        let morph = TabStripMorph.shared
+        guard paneCount == 1 else {
+            morph.geometry = TabStripMorph.Geometry()
+            return
+        }
+        morph.geometry.taskID = task.id
+        if let strip { morph.geometry.strip = strip }
+        if let chips { morph.geometry.chips = chips }
+        morph.geometry.chipCount = grouping.visibleIDs.count
     }
 
     private func chipTransition(_ id: UUID) -> AnyTransition {
