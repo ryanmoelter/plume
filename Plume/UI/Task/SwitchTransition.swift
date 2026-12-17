@@ -135,9 +135,16 @@ enum SwitchTransitionStyle {
     #endif
 
     #if DEBUG
-    /// `PLUME_SWITCH_STRIP=morph` morphs the tab strip on a task switch in
-    /// place of the crossfade (`TabStripMorph`).
-    static let morphsStrip = ProcessInfo.processInfo.environment["PLUME_SWITCH_STRIP"] == "morph"
+    static let stripDefaultsKey = "PlumeSwitchStripMorph"
+    static let slowFactorDefaultsKey = "PlumeSwitchAnimationScale"
+
+    /// Settings ▸ Debug ▸ Switch animations, overridden by
+    /// `PLUME_SWITCH_STRIP` (`morph` or `crossfade`). Morphs the tab strip on a
+    /// task switch in place of the crossfade (`TabStripMorph`).
+    static var morphsStrip: Bool {
+        if let value = ProcessInfo.processInfo.environment["PLUME_SWITCH_STRIP"] { return value == "morph" }
+        return UserDefaults.standard.bool(forKey: stripDefaultsKey)
+    }
     #else
     static let morphsStrip = false
     #endif
@@ -158,10 +165,14 @@ enum SwitchTransitionStyle {
     #endif
 
     #if DEBUG
-    /// `PLUME_SWITCH_ANIMATION_SCALE` stretches every switch transition, so a
+    /// Settings ▸ Debug ▸ Switch animations, overridden by
+    /// `PLUME_SWITCH_ANIMATION_SCALE`. Stretches every switch transition, so a
     /// recording can show the motion frame by frame.
-    static let slowFactor: Double = ProcessInfo.processInfo.environment["PLUME_SWITCH_ANIMATION_SCALE"]
-        .flatMap(Double.init).map { max(0.1, $0) } ?? 1
+    static var slowFactor: Double {
+        let value = ProcessInfo.processInfo.environment["PLUME_SWITCH_ANIMATION_SCALE"].flatMap(Double.init)
+            ?? UserDefaults.standard.double(forKey: slowFactorDefaultsKey)
+        return value > 0 ? max(0.1, value) : 1
+    }
     #else
     static let slowFactor: Double = 1
     #endif

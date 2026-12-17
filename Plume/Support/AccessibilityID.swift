@@ -197,6 +197,8 @@ enum AccessibilityID {
     static let debugUpdatesFeedURLField = "debug-updates-feed-url-field"
     static let debugUpdatesCheckBackgroundButton = "debug-updates-check-background-button"
     static let debugUpdatesResetStateButton = "debug-updates-reset-state-button"
+    static let debugSwitchStripPicker = "debug-switch-strip-picker"
+    static let debugSwitchSlowMotionPicker = "debug-switch-slow-motion-picker"
     static let debugThemeOverridePicker = "debug-theme-override-picker"
     static let debugGreetingOverridePicker = "debug-greeting-override-picker"
 
