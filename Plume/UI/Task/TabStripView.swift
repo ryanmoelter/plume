@@ -67,6 +67,10 @@ struct TabStripView: View {
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(Self.coordinateSpace))
                 } action: { chipFrames[tab.id] = $0 }
+                .onGeometryChange(for: CGRect.self) {
+                    $0.frame(in: .global)
+                } action: { TabChipFrames.record(tab.id, frame: $0) }
+                .onDisappear { TabChipFrames.record(tab.id, frame: nil) }
                 .transition(.opacity.combined(with: .scale(scale: 0.6, anchor: .leading)))
                 if let group = grouping.group(parentID: tab.id) {
                     TabChildrenToggle(
