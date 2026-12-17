@@ -17,6 +17,11 @@ struct SwitchRevealTests {
         #expect(SwitchReveal.remainingExitWait(elapsed: 0.12, minimum: 0.12) == 0)
     }
 
+    @Test func aTaskSwitchGrowsInThreeQuartersThroughItsExit() {
+        #expect(abs(SwitchReveal.taskMinimumWait(exitDuration: 0.2) - 0.15) < 1e-9)
+        #expect(SwitchReveal.taskMinimumWait(exitDuration: 0) == 0)
+    }
+
     @Test func noMinimumAddsNoWait() {
         #expect(SwitchReveal.remainingExitWait(elapsed: 0, minimum: 0) == 0)
     }

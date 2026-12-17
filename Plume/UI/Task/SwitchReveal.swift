@@ -42,7 +42,16 @@ struct SwitchReveal: Equatable {
         phase = .loading
     }
 
-    /// How much longer to hold the reveal so the outgoing exit finishes first.
+    /// How far through a task switch's exit its content starts to grow in.
+    /// The outgoing snapshot is nearly gone by then and keeps fading above
+    /// the growing content, so the column never sits empty between the two.
+    static let taskGrowOverlap: CFTimeInterval = 0.75
+
+    static func taskMinimumWait(exitDuration: CFTimeInterval) -> CFTimeInterval {
+        exitDuration * taskGrowOverlap
+    }
+
+    /// How much longer to hold the reveal so the outgoing exit gets far enough first.
     static func remainingExitWait(elapsed: CFTimeInterval, minimum: CFTimeInterval) -> CFTimeInterval {
         max(0, minimum - elapsed)
     }

@@ -335,7 +335,10 @@ final class SwitchTransitionController {
             CATransaction.flush()
             self.isTaskSwitchPending = false
         }
-        awaitReveal(of: targets, overlay: overlay, duration: duration, token: token, minimumWait: exitDuration)
+        awaitReveal(
+            of: targets, overlay: overlay, duration: duration, token: token,
+            minimumWait: SwitchReveal.taskMinimumWait(exitDuration: exitDuration)
+        )
     }
 
     // MARK: Window title
