@@ -2,42 +2,43 @@ import QuartzCore
 import SwiftUI
 
 /// The curves every switch animation uses, for Core Animation and SwiftUI
-/// alike.
+/// alike: the system's ease-in for what leaves, ease-out for what arrives,
+/// and ease-in-ease-out for a fade in place.
 ///
-/// `exit` accelerates out and `entry` decelerates in. Each is the other
-/// turned half a turn about the curve's center, so an exit ends at the slope
-/// the entry starts with. Over the same distance and duration, the outgoing
-/// view leaves at the speed the incoming one arrives with, and the two halves
-/// read as one motion split by the load. `fade` is for opacity alone.
+/// Ease-in ends at the slope ease-out starts with, so over one distance and
+/// one duration the outgoing view leaves at the speed the incoming one
+/// arrives with, and the two halves read as one motion split by the load.
 enum SwitchEasing {
     struct Curve: Equatable {
+        let name: CAMediaTimingFunctionName
         let c1: CGPoint
         let c2: CGPoint
 
-        var timingFunction: CAMediaTimingFunction {
-            CAMediaTimingFunction(controlPoints: Float(c1.x), Float(c1.y), Float(c2.x), Float(c2.y))
-        }
-
-        var unitCurve: UnitCurve {
-            .bezier(startControlPoint: UnitPoint(x: c1.x, y: c1.y), endControlPoint: UnitPoint(x: c2.x, y: c2.y))
-        }
+        var timingFunction: CAMediaTimingFunction { CAMediaTimingFunction(name: name) }
 
         func animation(duration: TimeInterval) -> Animation {
-            .timingCurve(unitCurve, duration: duration)
+            switch name {
+            case .easeIn: .easeIn(duration: duration)
+            case .easeOut: .easeOut(duration: duration)
+            default: .easeInOut(duration: duration)
+            }
         }
 
         /// Progress per unit of time at the start, as a multiple of the
-        /// average speed.
-        var startSlope: Double { c1.x == 0 ? .infinity : c1.y / c1.x }
-        var endSlope: Double { c2.x == 1 ? .infinity : (1 - c2.y) / (1 - c2.x) }
+        /// average speed. A control point on its end point leaves the
+        /// tangent to the other one.
+        var startSlope: Double {
+            let p = c1 == .zero ? c2 : c1
+            return p.x == 0 ? .infinity : p.y / p.x
+        }
 
-        /// The curve turned half a turn: `reversed(t) = 1 - self(1 - t)`.
-        var reversed: Curve {
-            Curve(c1: CGPoint(x: 1 - c2.x, y: 1 - c2.y), c2: CGPoint(x: 1 - c1.x, y: 1 - c1.y))
+        var endSlope: Double {
+            let p = c2 == CGPoint(x: 1, y: 1) ? c1 : c2
+            return p.x == 1 ? .infinity : (1 - p.y) / (1 - p.x)
         }
     }
 
-    static let exit = Curve(c1: CGPoint(x: 0.4, y: 0), c2: CGPoint(x: 0.8, y: 0.5))
-    static let entry = exit.reversed
-    static let fade = Curve(c1: CGPoint(x: 0.42, y: 0), c2: CGPoint(x: 0.58, y: 1))
+    static let exit = Curve(name: .easeIn, c1: CGPoint(x: 0.42, y: 0), c2: CGPoint(x: 1, y: 1))
+    static let entry = Curve(name: .easeOut, c1: .zero, c2: CGPoint(x: 0.58, y: 1))
+    static let fade = Curve(name: .easeInEaseOut, c1: CGPoint(x: 0.42, y: 0), c2: CGPoint(x: 0.58, y: 1))
 }

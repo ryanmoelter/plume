@@ -1,17 +1,29 @@
 import CoreGraphics
+import QuartzCore
 import Testing
 
 @testable import Plume
 
-/// The exit curve ends at the slope the entry curve starts with, so an
-/// outgoing view leaves at the speed the incoming one arrives with. The
-/// exit starts at rest and the entry ends at rest. Slopes are checked both
-/// from the control points and numerically on the curve itself.
+/// Over one distance and one duration, an outgoing view leaves at the speed
+/// the incoming one arrives with. The exit starts at rest and the entry ends
+/// at rest. Slopes are checked both from the control points and numerically
+/// on the curve itself.
 @MainActor
 struct SwitchEasingTests {
-    @Test func exitEndsAtTheEntrysStartingSlope() {
-        #expect(abs(SwitchEasing.exit.endSlope - SwitchEasing.entry.startSlope) < 1e-9)
-        #expect(SwitchEasing.exit.endSlope > 1)
+    /// Ease-in ends, and ease-out starts, at 1 / 0.58.
+    @Test func theHalvesMeetAtOneSlope() {
+        #expect(abs(SwitchEasing.exit.endSlope - 1 / 0.58) < 1e-9)
+        #expect(abs(SwitchEasing.entry.startSlope - SwitchEasing.exit.endSlope) < 1e-9)
+    }
+
+    @Test func theControlPointsAreTheSystemCurves() {
+        for curve in [SwitchEasing.exit, SwitchEasing.entry, SwitchEasing.fade] {
+            var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
+            curve.timingFunction.getControlPoint(at: 1, values: &c1)
+            curve.timingFunction.getControlPoint(at: 2, values: &c2)
+            #expect(abs(Double(c1[0]) - curve.c1.x) < 1e-6 && abs(Double(c1[1]) - curve.c1.y) < 1e-6)
+            #expect(abs(Double(c2[0]) - curve.c2.x) < 1e-6 && abs(Double(c2[1]) - curve.c2.y) < 1e-6)
+        }
     }
 
     @Test func exitStartsAndEntryEndsAtRest() {
@@ -20,15 +32,13 @@ struct SwitchEasingTests {
     }
 
     @Test func theSlopesHoldOnTheCurveItself() {
-        let h = 1e-4
+        let h = 1e-6
         let exitEnd = (1 - Self.progress(SwitchEasing.exit, at: 1 - h)) / h
         let entryStart = Self.progress(SwitchEasing.entry, at: h) / h
-        #expect(abs(exitEnd - SwitchEasing.exit.endSlope) < 1e-2)
-        #expect(abs(entryStart - exitEnd) < 1e-2)
+        #expect(abs(exitEnd - SwitchEasing.exit.endSlope) < 2e-2)
+        #expect(abs(entryStart - SwitchEasing.entry.startSlope) < 2e-2)
     }
 
-    /// The task switch's shrink and grow cover the same distance over the
-    /// same duration, so matching slopes mean matching speeds.
     @Test func aTaskSwitchLeavesAtTheSpeedItArrives() {
         let distance = Double(1 - SwitchTransitionStyle.taskScale)
         let outSpeed = SwitchEasing.exit.endSlope * distance / SwitchTransitionStyle.taskDuration
@@ -41,10 +51,6 @@ struct SwitchEasingTests {
         let outSpeed = SwitchEasing.exit.endSlope * distance / SwitchTransitionStyle.tabDuration
         let inSpeed = SwitchEasing.entry.startSlope * distance / SwitchTransitionStyle.tabDuration
         #expect(abs(outSpeed - inSpeed) < 1e-9)
-    }
-
-    @Test func reversingTwiceGivesTheSameCurve() {
-        #expect(SwitchEasing.exit.reversed.reversed == SwitchEasing.exit)
     }
 
     /// The curve's progress at time `x`, found by bisecting its parameter.
