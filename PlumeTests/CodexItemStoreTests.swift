@@ -20,13 +20,15 @@ struct CodexItemStoreTests {
         #expect(!store.restoreFoundNoHistory(forTab: tabID))
     }
 
-    @Test func rebindingClearsARestoreStillWaiting() async {
+    @Test func rebindingClearsARestoreStillWaiting() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = CodexItemStore(cache: CodexHistoryCache(directory: directory))
         let tabID = UUID()
         let restore = Task { await store.restore(tabID: tabID, threadID: "T1") }
-        while !store.isRestoring(forTab: tabID) { await Task.yield() }
+        let deadline = Date.now.addingTimeInterval(5)
+        while !store.isRestoring(forTab: tabID), Date.now < deadline { await Task.yield() }
+        try #require(store.isRestoring(forTab: tabID), "the T1 load finished before the rebind could interrupt it")
 
         store.bind(tabID: tabID, threadID: "T2")
         await restore.value
