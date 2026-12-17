@@ -226,10 +226,13 @@ struct StatusEngineBackgroundTaskTests {
         #expect(engine.status(forTask: task) == .monitoring)
     }
 
-    @Test func monitoringBeatsTheUnreadDot() {
-        #expect(!UnreadStore.showsUnread(taskStatus: .monitoring, hasUnreadTab: true))
-        let glyph = StatusBadge.glyph(status: .monitoring, isUnread: true, showsRestingGlyph: false)
-        #expect(glyph == .symbol(StatusSymbol.monitor.filled, .activity))
+    @Test func theUnreadDotBeatsMonitoring() {
+        #expect(UnreadStore.showsUnread(taskStatus: .monitoring, hasUnreadTab: true))
+        #expect(StatusBadge.glyph(status: .monitoring, isUnread: true, showsRestingGlyph: false) == .unreadDot)
+    }
+
+    @Test func waitingOnBackgroundTasksBeatsTheUnreadDot() {
+        #expect(!UnreadStore.showsUnread(taskStatus: .waitingOnBackgroundTasks, hasUnreadTab: true))
     }
 
     @Test func monitoringNeverSurvivesARelaunch() {

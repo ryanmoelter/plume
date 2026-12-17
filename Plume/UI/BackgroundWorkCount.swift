@@ -49,12 +49,16 @@ struct BackgroundWorkCountGlyphs: View {
             if count.tasks > 0 {
                 item(.backgroundTasks, count.tasks)
                     .help(BackgroundWorkCount.taskText(count.tasks))
+                    .transition(.opacity)
             }
             if count.monitors > 0 {
                 item(.monitor, count.monitors)
                     .help(BackgroundWorkCount.monitorText(count.monitors))
+                    .transition(.opacity)
             }
         }
+        .animation(IconTransition<Int, EmptyView>.change, value: count.tasks > 0)
+        .animation(IconTransition<Int, EmptyView>.change, value: count.monitors > 0)
     }
 
     private func item(_ kind: StatusSymbol, _ count: Int) -> some View {

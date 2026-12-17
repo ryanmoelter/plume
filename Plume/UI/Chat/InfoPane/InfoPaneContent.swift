@@ -338,8 +338,10 @@ struct InfoPaneContent: View, ThemedView {
                     HStack(spacing: InfoPaneLayout.columnSpacing) {
                         // In a group of one kind, the header's glyph names every row.
                         InfoPaneIcon {
-                            Image(systemName: entry.kind.symbol.name)
-                                .opacity(facts.backgroundTasksAreOneKind ? 0 : 1)
+                            IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
+                                Image(systemName: $0)
+                            }
+                            .opacity(facts.backgroundTasksAreOneKind ? 0 : 1)
                         }
                         backgroundTaskRow(entry)
                     }

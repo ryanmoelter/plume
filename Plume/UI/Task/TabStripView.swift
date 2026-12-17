@@ -270,7 +270,7 @@ private struct TabChip: View {
     private var backgroundStatus: (status: TaskStatus, symbol: StatusSymbol)? {
         switch StatusEngine.shared.status(forTab: tab.id) {
         case .waitingOnBackgroundTasks: (.waitingOnBackgroundTasks, .backgroundTasks)
-        case .monitoring: (.monitoring, .monitor)
+        case .monitoring where !UnreadStore.shared.isUnread(tabID: tab.id): (.monitoring, .monitor)
         default: nil
         }
     }

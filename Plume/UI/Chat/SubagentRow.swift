@@ -55,10 +55,14 @@ struct SubagentRow: View, ThemedView {
 
     var body: some View {
         let pacer = ChatActivityPacing.forTab(tabID).pacer(for: subagent)
-        TimelineView(ChatActivityPacerSchedule(pacer: pacer.latest == nil ? nil : pacer)) { context in
+        let schedule = SubagentRowSchedule(
+            pacer: pacer.latest == nil ? nil : pacer,
+            elapsedSince: subagent.status == .working ? subagent.transcript.startedAt : nil
+        )
+        TimelineView(schedule) { context in
             StatusRow(
                 title: title,
-                caption: captionLine(SubagentCaption(subagent: subagent)),
+                caption: captionLine(SubagentCaption(subagent: subagent, now: context.date)),
                 columns: columns,
                 onOpen: onOpen,
                 middleLine: pacer.displayed(at: context.date).map { AnyView(activityLine($0)) },
