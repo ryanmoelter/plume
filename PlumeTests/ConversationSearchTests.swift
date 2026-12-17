@@ -324,16 +324,17 @@ struct ConversationSearchIndexerTests {
     }
 }
 
+/// Each window's model keeps its own query, results, focus and navigation,
+/// and searches through one shared index.
 @MainActor
 struct ConversationSearchModelTests {
     private let directory = FileManager.default.temporaryDirectory
         .appending(path: "conversation-search-\(UUID().uuidString)")
 
-    @Test func opensAHitWithTheQueryItsResultsWereFoundFor() async throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
+    private func indexedService() async throws -> ConversationSearchService {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let path = directory.appending(path: "session.jsonl").path
-        let line = #"{"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"user","content":"Where is the needle?"}}"# + "\n"
+        let line = #"{"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"user","content":"Where is the needle? And the haystack?"}}"# + "\n"
         try Data(line.utf8).write(to: URL(filePath: path))
         let tab = ConversationSearchTab(
             tabID: UUID(), taskID: UUID(), taskTitle: "Task", tabTitle: "Tab", isArchived: false, namesTab: false,
@@ -341,19 +342,74 @@ struct ConversationSearchModelTests {
         )
         let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
         _ = await ConversationSearchIndexer.refresh([tab], in: index)
+        let service = ConversationSearchService(index: index)
+        service.install { [tab] }
+        return service
+    }
 
-        let model = ConversationSearchModel(index: index)
-        var opened: [String] = []
-        model.install(tabs: { [tab] }, open: { _, query in opened.append(query) })
-        model.setQuery("needle")
-        for _ in 0..<200 where model.results?.query != "needle" {
+    private func search(_ query: String, in model: ConversationSearchModel) async throws {
+        model.setQuery(query)
+        for _ in 0..<200 where model.results?.query != query {
             try await Task.sleep(for: .milliseconds(10))
         }
+        try #require(model.results?.query == query)
+    }
+
+    @Test func opensAHitWithTheQueryItsResultsWereFoundFor() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = ConversationSearchModel(service: try await indexedService())
+        var opened: [String] = []
+        model.install { _, query in opened.append(query) }
+        try await search("needle", in: model)
         let row = try #require(model.selectedRow)
 
         model.setQuery("needles")
         model.open(row)
         #expect(opened == ["needle"])
+    }
+
+    @Test func windowsKeepTheirOwnQueryFocusAndNavigation() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = try await indexedService()
+        let first = ConversationSearchModel(service: service)
+        let second = ConversationSearchModel(service: service)
+        var openedIn: [String] = []
+        first.install { _, _ in openedIn.append("first") }
+        second.install { _, _ in openedIn.append("second") }
+
+        try await search("needle", in: first)
+        try await search("haystack", in: second)
+        #expect(first.query == "needle")
+        #expect(second.query == "haystack")
+
+        second.requestFocus()
+        #expect(second.wantsFieldFocus)
+        #expect(!first.wantsFieldFocus)
+
+        first.openSelected()
+        second.openSelected()
+        #expect(openedIn == ["first", "second"])
+    }
+
+    @Test func aStaleIndexReRunsEveryWindowsSearch() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = try await indexedService()
+        let models = [ConversationSearchModel(service: service), ConversationSearchModel(service: service)]
+        for model in models {
+            model.install { _, _ in }
+            try await search("needle", in: model)
+        }
+        let before = models.map { $0.results }
+
+        await service.index.prune(keeping: [])
+        service.searchesAreStale()
+        for model in models {
+            for _ in 0..<200 where model.results?.isEmpty != true {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        #expect(before.allSatisfy { $0?.isEmpty == false })
+        #expect(models.allSatisfy { $0.results?.isEmpty == true })
     }
 }
 

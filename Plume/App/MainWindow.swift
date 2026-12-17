@@ -23,6 +23,7 @@ struct MainWindow: View {
     /// Read only by the column-width modifiers, so a resize re-runs them
     /// rather than this whole view.
     @State private var columnWidths = WindowColumnWidths()
+    @State private var search = ConversationSearchModel()
 
     @Query(filter: #Predicate<WorkTask> { !$0.isArchived }, sort: \WorkTask.orderIndex)
     private var tasks: [WorkTask]
@@ -229,7 +230,7 @@ struct MainWindow: View {
 
     fileprivate func searchConversations() {
         if columnVisibility == .detailOnly { columnVisibility = .all }
-        ConversationSearchModel.shared.requestFocus()
+        search.requestFocus()
     }
 
     fileprivate func newAgentTask() {
@@ -261,7 +262,8 @@ struct MainWindow: View {
             requestArchive: { requestRemoval(of: $0, verb: .archive) },
             requestDelete: { requestRemoval(of: $0, verb: .delete) },
             newAgentTask: newAgentTask,
-            newTerminalTask: newTerminalTask
+            newTerminalTask: newTerminalTask,
+            search: search
         )
         .modifier(SidebarColumnWidth(task: selectedTask, widths: columnWidths))
         .plumeControlsHidden(columnVisibility == .detailOnly)

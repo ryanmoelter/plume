@@ -20,6 +20,7 @@ struct SidebarView: View {
     let requestDelete: (WorkTask) -> Void
     let newAgentTask: () -> Void
     let newTerminalTask: () -> Void
+    let search: ConversationSearchModel
 
     /// The group just created, whose popover opens with its name selected.
     @State private var newGroupID: UUID?
@@ -32,7 +33,6 @@ struct SidebarView: View {
     /// first responder at that moment.
     @FocusState private var isListFocused: Bool
     @Environment(\.openTaskTab) private var openTaskTab
-    private let search = ConversationSearchModel.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -120,12 +120,12 @@ struct SidebarView: View {
                 }
             }
             .task {
-                search.install(
-                    tabs: { [context] in ConversationSearchTab.snapshot(in: context) },
-                    open: { [context, openTaskTab] hit, query in
-                        ConversationSearchLanding.open(hit, query: query, in: context, openTaskTab: openTaskTab)
-                    }
-                )
+                ConversationSearchService.shared.install { [container = context.container] in
+                    ConversationSearchTab.snapshot(in: container.mainContext)
+                }
+                search.install { [context, openTaskTab] hit, query in
+                    ConversationSearchLanding.open(hit, query: query, in: context, openTaskTab: openTaskTab)
+                }
             }
             .overlay {
                 if tasks.isEmpty, !search.isActive {
