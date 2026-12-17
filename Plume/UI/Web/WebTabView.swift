@@ -58,6 +58,7 @@ private struct WebTabPageView: View {
                 }
                 if let dialog = page.pendingDialog {
                     WebDialogCard(label: label, dialog: dialog, focusRequest: page.dialogFocusRequest, answer: page.answerDialog)
+                        .id(dialog.id)
                         .padding(24)
                         .transition(.scale(scale: 0.96).combined(with: .opacity))
                 }
