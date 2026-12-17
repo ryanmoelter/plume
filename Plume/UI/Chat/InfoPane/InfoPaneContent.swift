@@ -234,10 +234,10 @@ struct InfoPaneContent: View, ThemedView {
         }
     }
 
-    private func subagentRow(_ subagent: SubagentTranscript, isNested: Bool = false) -> AnyView {
+    private func subagentRow(_ subagent: SubagentTranscript) -> AnyView {
         AnyView(
             VStack(alignment: .leading, spacing: 0) {
-                InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID, isNested: isNested) { onOpenSubagent(subagent) }
+                InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID) { onOpenSubagent(subagent) }
                 if let children = facts.subagentChildren[subagent.id] {
                     subagentChildren(children, of: subagent)
                 }
@@ -249,7 +249,7 @@ struct InfoPaneContent: View, ThemedView {
     /// Indented so each child's icon sits under its parent's title.
     private func subagentChildren(_ children: InfoPaneFacts.SubagentChildren, of parent: SubagentTranscript) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(children.liveSubagents) { subagentRow($0, isNested: true) }
+            ForEach(children.liveSubagents) { subagentRow($0) }
             ForEach(children.backgroundTasks) { entry in
                 HStack(spacing: InfoPaneLayout.columnSpacing) {
                     InfoPaneIcon { Image(systemName: entry.kind.symbol.name) }
@@ -257,7 +257,7 @@ struct InfoPaneContent: View, ThemedView {
                 }
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
             }
-            ForEach(children.completedSubagents) { subagentRow($0, isNested: true) }
+            ForEach(children.completedSubagents) { subagentRow($0) }
         }
         .padding(.leading, InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
         .plumeID(AccessibilityID.infoPaneSubagentChildren, label: parent.title)
@@ -737,7 +737,6 @@ private struct InfoPaneSubagentRow: View {
 
     let subagent: SubagentTranscript
     let tabID: UUID
-    let isNested: Bool
     let onOpen: () -> Void
 
     var body: some View {
@@ -746,7 +745,6 @@ private struct InfoPaneSubagentRow: View {
             tabID: tabID,
             columns: .infoPane(wash: wash),
             lineAnimation: InfoPaneLayout.sectionAnimation,
-            titleEmphasis: isNested ? .secondary : .primary,
             onOpen: onOpen
         )
         .padding(.horizontal, -wash.inset)

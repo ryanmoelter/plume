@@ -17,7 +17,6 @@ struct SubagentRow: View, ThemedView {
     /// Separate in the chat, so a driver can tell its row from the info pane's.
     let controlID: String
     let lineAnimation: Animation
-    let titleEmphasis: Emphasis
 
     typealias Columns = StatusRowColumns
 
@@ -28,7 +27,6 @@ struct SubagentRow: View, ThemedView {
         columns: Columns = Columns(),
         controlID: String = AccessibilityID.subagentRow,
         lineAnimation: Animation = StatusRowMotion.middleLine,
-        titleEmphasis: Emphasis = .primary,
         onOpen: @escaping () -> Void
     ) {
         self.subagent = subagent
@@ -36,7 +34,6 @@ struct SubagentRow: View, ThemedView {
         self.tabID = tabID
         self.controlID = controlID
         self.lineAnimation = lineAnimation
-        self.titleEmphasis = titleEmphasis
         self.onOpen = onOpen
         self.onOverride = { override in
             switch subagent.provider {
@@ -69,8 +66,7 @@ struct SubagentRow: View, ThemedView {
                 columns: columns,
                 onOpen: onOpen,
                 middleLine: pacer.displayed(at: context.date).map { AnyView(activityLine($0)) },
-                middleLineAnimation: lineAnimation,
-                titleEmphasis: titleEmphasis
+                middleLineAnimation: lineAnimation
             ) {
                 StatusBadge(status: subagent.status)
             }
@@ -163,7 +159,6 @@ struct StatusRow<Badge: View>: View, ThemedView {
     /// that moves the rows around this one passes its own animation, so
     /// they all close up at one pace.
     var middleLineAnimation: Animation = StatusRowMotion.middleLine
-    var titleEmphasis: Emphasis = .primary
     @ViewBuilder let badge: Badge
 
     @State private var isHovering = false
@@ -188,7 +183,6 @@ struct StatusRow<Badge: View>: View, ThemedView {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .emphasis(titleEmphasis)
                 if let middleLine {
                     middleLine.transition(.modifier(
                         active: RevealedFromTop(fraction: 0),
