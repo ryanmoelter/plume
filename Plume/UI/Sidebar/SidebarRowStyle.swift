@@ -39,8 +39,7 @@ extension View {
     /// Lays this view out as a selectable sidebar row, with the selection
     /// fill behind it and, given a `tintBar` color, a bar at its leading edge.
     /// A `washTint` replaces the accent in the selection fill. A row with a
-    /// `washID` hands its wash to the container's `sidebarSelectionWashHost`
-    /// when the selection style draws on a layer.
+    /// `washID` hands its wash to the container's `sidebarSelectionWashHost`.
     func sidebarRow(isSelected: Bool, tintBar: Color? = nil, washTint: Color? = nil, washID: AnyHashable? = nil) -> some View {
         padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
             .padding(.vertical, SidebarMetrics.rowVerticalPadding)
@@ -72,7 +71,7 @@ private struct SidebarSelectionBackground: ViewModifier {
     let washID: AnyHashable?
 
     func body(content: Content) -> some View {
-        if let washID, SidebarSelectionStyle.current.usesLayer {
+        if let washID {
             content.transformAnchorPreference(key: SidebarWashPreference.self, value: .bounds) { source, row in
                 source = isSelected
                     ? SidebarWashSource(lines: source.lines, group: source.group, row: row, rowID: washID, tint: tint)

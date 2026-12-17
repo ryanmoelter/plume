@@ -3,7 +3,7 @@ import Testing
 @testable import Plume
 
 /// The wash host's plan for a target change: a layout change or first target
-/// snaps, a new selection animates by style, and a selected row the lazy list
+/// snaps, a new selection crossfades, and a selected row the lazy list
 /// unloads hides at once rather than fading.
 struct SidebarSelectionMotionTests {
     private let rowA = SidebarWashID(row: UUID())
@@ -14,15 +14,11 @@ struct SidebarSelectionMotionTests {
         isShown: Bool = true,
         isFirst: Bool = false,
         target: SidebarWashID?,
-        selectionPresent: Bool = true,
-        oldIsVisible: Bool = true,
-        style: SidebarSelectionStyle = .slide,
-        reducesMotion: Bool = false
+        selectionPresent: Bool = true
     ) -> SidebarWashChange {
         SidebarWashChange.plan(
             shown: shown, isShown: isShown, isFirst: isFirst, target: target,
-            selectionPresent: selectionPresent, oldIsVisible: oldIsVisible,
-            style: style, reducesMotion: reducesMotion
+            selectionPresent: selectionPresent
         )
     }
 
@@ -34,34 +30,11 @@ struct SidebarSelectionMotionTests {
         #expect(plan(shown: rowA, target: rowA) == .snap)
     }
 
-    @Test func slideMovesBetweenRows() {
-        #expect(plan(shown: rowA, target: rowB) == .move(slides: true))
-    }
-
-    @Test func slideFromOffScreenCrossfades() {
-        #expect(plan(shown: rowA, target: rowB, oldIsVisible: false) == .move(slides: false))
-    }
-
-    @Test func reduceMotionNeverSlides() {
-        #expect(plan(shown: rowA, target: rowB, reducesMotion: true) == .move(slides: false))
+    @Test func newTargetMoves() {
         var group = rowA
         group.group = 3
-        #expect(plan(shown: rowA, target: group, style: .hybrid, reducesMotion: true) == .move(slides: false))
-    }
-
-    @Test func hybridSlidesOnlyWithinARow() {
-        var group = rowA
-        group.group = 3
-        #expect(plan(shown: rowA, target: group, style: .hybrid) == .move(slides: true))
-        #expect(plan(shown: rowA, target: rowB, style: .hybrid) == .move(slides: false))
-    }
-
-    @Test func crossfadeAndSettleNeverSlide() {
-        var group = rowA
-        group.group = 3
-        for style in [SidebarSelectionStyle.crossfade, .settle] {
-            #expect(plan(shown: rowA, target: group, style: style) == .move(slides: false))
-        }
+        #expect(plan(shown: rowA, target: rowB) == .move)
+        #expect(plan(shown: rowA, target: group) == .move)
     }
 
     @Test func selectionLeavingTheContainerFades() {

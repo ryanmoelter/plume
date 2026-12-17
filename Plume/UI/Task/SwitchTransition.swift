@@ -139,19 +139,6 @@ enum SwitchTransitionStyle {
         (reducesMotion ? min(base, 0.12) : base) * slowFactor
     }
 
-    enum StripMotion {
-        case crossfade
-        /// The old chips leave right to left, the new ones arrive left to right.
-        case stagger
-    }
-
-    #if DEBUG
-    /// `PLUME_SWITCH_STRIP=stagger` swaps the tab strip chip by chip.
-    static let stripMotion: StripMotion = ProcessInfo.processInfo.environment["PLUME_SWITCH_STRIP"] == "stagger" ? .stagger : .crossfade
-    #else
-    static let stripMotion: StripMotion = .crossfade
-    #endif
-
     #if DEBUG
     /// `PLUME_SWITCH_READY_DELAY=<seconds>` holds back every switch's
     /// readiness, to show the loading indicator, or with a delay past
@@ -272,16 +259,13 @@ final class SwitchTransitionController {
 
     // MARK: Task switch
 
-    /// `strip` names the tabs whose chips the outgoing and incoming tab
-    /// strips show, for the stagger.
-    func beginTaskSwitch(revealing targets: [ContentReadiness.Target], strip: (outgoing: [UUID], incoming: [UUID])) {
+    func beginTaskSwitch(revealing targets: [ContentReadiness.Target]) {
         guard SwitchTransitionStyle.isEnabled else { return }
         guard let anchor = detailAnchor, let contentView = window?.contentView,
               let rect = Self.visibleRect(of: anchor, in: contentView)
         else { return cancel() }
         let duration = SwitchTransitionStyle.duration(SwitchTransitionStyle.taskDuration)
         let reduced = SwitchTransitionStyle.reducesMotion
-        let staggers = SwitchTransitionStyle.stripMotion == .stagger && !reduced
         let token: Int
         let overlay: SwitchOverlayView
         let title = captureTitle(in: contentView)
@@ -301,10 +285,6 @@ final class SwitchTransitionController {
             for (layer, band) in zip(overlay.snapshotLayers, bands) where band.hasBackdrop {
                 Self.animateOut(layer, duration: duration, scale: reduced ? 1 : SwitchTransitionStyle.taskScale, offset: 0)
             }
-            if staggers {
-                let chips = TabChipFrames.frames(of: strip.outgoing, in: contentView).map { $0.offsetBy(dx: -rect.minX, dy: -rect.minY) }
-                overlay.staggerOutStrip(chips: chips)
-            }
             let grown = content ?? rect
             overlay.growCenter = CGPoint(x: grown.midX, y: grown.midY)
         }
@@ -315,17 +295,11 @@ final class SwitchTransitionController {
 
         // The live chrome still shows the outgoing task until this turn
         // commits, so the old chrome crossfades only from then.
-        let incoming = strip.incoming
         AfterCommit.perform { [weak self, weak overlay] in
             guard let self, self.ledger.isCurrent(token) else { return }
             let chromeDuration = SwitchTransitionStyle.duration(SwitchTransitionStyle.chromeDuration)
-            if let overlay, let contentView = self.window?.contentView {
-                let chips = staggers
-                    ? TabChipFrames.frames(of: incoming, in: contentView).map {
-                        $0.offsetBy(dx: -overlay.frameInContent.minX, dy: -overlay.frameInContent.minY)
-                    }
-                    : []
-                overlay.releaseChrome(duration: chromeDuration, incomingChips: chips)
+            if let overlay {
+                overlay.releaseChrome(duration: chromeDuration)
             }
             self.releaseTitleCover(duration: chromeDuration)
             CATransaction.flush()
@@ -850,123 +824,15 @@ final class SwitchOverlayView: NSView {
         if isChromeHeld { chromeReleaseWaiters.append(body) } else { body() }
     }
 
-    /// Crossfades the old chrome with the live chrome beneath it. With a
-    /// stagger running, `incomingChips` arrive one by one, in the overlay's
-    /// coordinates.
-    func releaseChrome(duration: CFTimeInterval, incomingChips: [CGRect]) {
+    /// Crossfades the old chrome with the live chrome beneath it.
+    func releaseChrome(duration: CFTimeInterval) {
         guard isChromeHeld else { return }
         isChromeHeld = false
-        var plain = chromeSlices.filter { $0.opacity > 0 }
-        if let strip = stagger, plain.contains(where: { $0 === strip.slice }) {
-            plain.removeAll { $0 === strip.slice }
-            stagger = nil
-            staggerInStrip(strip, chips: incomingChips)
-        }
-        fadeOut(plain, duration: duration)
+        fadeOut(chromeSlices.filter { $0.opacity > 0 }, duration: duration)
         uncoverChrome(duration: duration)
         let waiters = chromeReleaseWaiters
         chromeReleaseWaiters = []
         waiters.forEach { $0() }
-    }
-
-    // MARK: Strip stagger
-
-    private struct Stagger {
-        let slice: CALayer
-        let clip: CALayer
-        let band: CGRect
-        let column: CGRect
-        let snapshot: CGImage
-    }
-
-    private var stagger: Stagger?
-
-    /// Hides the old strip's chips under its own background, right to left,
-    /// and keeps the rest of the old strip until the new one commits.
-    /// `chips` are in the overlay's coordinates.
-    func staggerOutStrip(chips: [CGRect]) {
-        guard let snapshot,
-              let index = bands.firstIndex(where: { !$0.hasBackdrop && $0.rect.minY < 1 }),
-              let slice = snapshotLayers[safe: index], let clip = slice.superlayer
-        else { return }
-        let band = bands[index].rect
-        let inBand = StripStagger.chips(chips, in: band)
-        guard !inBand.isEmpty, let column = StripStagger.blankColumn(in: band, avoiding: inBand) else { return }
-        let strip = Stagger(slice: slice, clip: clip, band: band, column: column, snapshot: snapshot)
-        stagger = strip
-        let erasers = inBand.map { chip in
-            let eraser = blank(over: chip, from: strip)
-            eraser.frame = chip.offsetBy(dx: -band.minX, dy: -band.minY)
-            return eraser
-        }
-        let pieces = inBand.map { chip in
-            let piece = CALayer()
-            piece.frame = chip
-            piece.contents = snapshot
-            piece.contentsGravity = .resize
-            piece.contentsRect = contentsRect(of: chip)
-            return piece
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        erasers.forEach(clip.addSublayer)
-        pieces.forEach { layer?.addSublayer($0) }
-        CATransaction.commit()
-        staggerOutEndsAt = fade(pieces, staggered: StripStagger.delays(of: inBand, order: .rightToLeft), from: CACurrentMediaTime())
-    }
-
-    private var staggerOutEndsAt: CFTimeInterval = 0
-
-    /// Fades the rest of the old strip, and uncovers the new chips left to
-    /// right from under patches of strip background.
-    private func staggerInStrip(_ strip: Stagger, chips: [CGRect]) {
-        let inBand = StripStagger.chips(chips, in: strip.band)
-        let patches = inBand.map { chip in
-            let patch = blank(over: chip, from: strip)
-            patch.frame = chip
-            return patch
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        patches.forEach { layer?.insertSublayer($0, below: strip.clip) }
-        CATransaction.commit()
-        let start = StripStagger.arrivalStart(
-            committedAt: CACurrentMediaTime(), departureEndsAt: staggerOutEndsAt,
-            overlap: StripStagger.overlap * SwitchTransitionStyle.slowFactor
-        )
-        fade([strip.clip], staggered: [0], from: start)
-        fade(patches, staggered: StripStagger.delays(of: inBand, order: .leftToRight), from: start)
-    }
-
-    /// The strip's background, stretched from `strip.column` over `chip`.
-    private func blank(over chip: CGRect, from strip: Stagger) -> CALayer {
-        let blank = CALayer()
-        blank.contents = strip.snapshot
-        blank.contentsGravity = .resize
-        blank.contentsRect = contentsRect(of: CGRect(x: strip.column.minX, y: chip.minY, width: strip.column.width, height: chip.height))
-        return blank
-    }
-
-    /// The time the last fade ends.
-    @discardableResult
-    private func fade(_ layers: [CALayer], staggered delays: [CFTimeInterval], from start: CFTimeInterval) -> CFTimeInterval {
-        let duration = SwitchTransitionStyle.duration(StripStagger.chipFade)
-        CATransaction.begin()
-        for (layer, delay) in zip(layers, delays) {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 1
-            fade.toValue = 0
-            fade.duration = duration
-            fade.beginTime = start + delay * SwitchTransitionStyle.slowFactor
-            fade.fillMode = .backwards
-            fade.timingFunction = SwitchEasing.fade.timingFunction
-            layer.opacity = 0
-            layer.add(fade, forKey: "fade")
-        }
-        CATransaction.commit()
-        let end = start + (delays.max() ?? 0) * SwitchTransitionStyle.slowFactor + duration
-        chromeSettledAt = max(chromeSettledAt, end)
-        return end
     }
 
     /// Covers each chrome band with its slice of `picture`, a capture of the

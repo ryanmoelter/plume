@@ -421,10 +421,8 @@ struct MainWindow: View {
         if available != selection {
             if let hostWindow { SwitchKeyGuard.begin(in: hostWindow) }
             let incoming = available == .reviews ? TaskStore.existingReviewsSurface(in: context) : available?.taskID.flatMap(liveTask(id:))
-            let outgoing = selection == .reviews ? TaskStore.existingReviewsSurface(in: context) : selection?.taskID.flatMap(liveTask(id:))
             SwitchTransitionController.controller(for: hostWindow)?.beginTaskSwitch(
-                revealing: SwitchTransitionController.readinessTargets(of: incoming),
-                strip: (outgoing: outgoing?.tabs.map(\.id) ?? [], incoming: incoming?.tabs.map(\.id) ?? [])
+                revealing: SwitchTransitionController.readinessTargets(of: incoming)
             )
         }
         selection = available

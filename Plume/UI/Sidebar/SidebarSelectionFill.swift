@@ -33,9 +33,7 @@ struct SidebarSelectionFill: View {
     }
 
     var body: some View {
-        if SidebarSelectionStyle.current == .swiftui {
-            animatedBody
-        } else if isSelected, !lines.isEmpty {
+        if isSelected, !lines.isEmpty {
             GeometryReader { proxy in
                 let bounds = partialBounds(in: proxy)
                 fill
@@ -55,19 +53,6 @@ struct SidebarSelectionFill: View {
     private var fill: some View {
         (isSelected ? Self.wash(for: colorScheme, isActive: appearsActive, tint: tint) : .clear)
             .clipShape(.rect(cornerRadius: SidebarMetrics.selectionCornerRadius))
-    }
-
-    private var animatedBody: some View {
-        GeometryReader { proxy in
-            let bounds = lines.isEmpty ? CGRect(origin: .zero, size: proxy.size) : partialBounds(in: proxy)
-            Self.wash(for: colorScheme, isActive: appearsActive, tint: tint)
-                .clipShape(.rect(cornerRadius: SidebarMetrics.selectionCornerRadius))
-                .frame(width: proxy.size.width, height: bounds.height)
-                .offset(y: bounds.minY)
-                .opacity(isSelected ? 1 : 0)
-                .animation(.easeInOut(duration: 0.18 * SwitchTransitionStyle.slowFactor), value: isSelected)
-                .animation(.easeInOut(duration: 0.18 * SwitchTransitionStyle.slowFactor), value: bounds)
-        }
     }
 }
 

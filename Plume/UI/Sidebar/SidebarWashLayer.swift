@@ -48,25 +48,21 @@ extension View {
     /// wash rather than fading it.
     @ViewBuilder
     func sidebarSelectionWashHost(holdsSelection: Bool) -> some View {
-        if SidebarSelectionStyle.current.usesLayer {
-            backgroundPreferenceValue(SidebarWashPreference.self) { source in
-                GeometryReader { proxy in
-                    SidebarWashLayer(
-                        target: source.rect(in: proxy).map { rect in
-                            SidebarWashLayer.Target(
-                                id: SidebarWashID(row: source.rowID ?? AnyHashable(0), group: source.group),
-                                rect: rect,
-                                tint: source.tint
-                            )
-                        },
-                        holdsSelection: holdsSelection
-                    )
-                }
+        backgroundPreferenceValue(SidebarWashPreference.self) { source in
+            GeometryReader { proxy in
+                SidebarWashLayer(
+                    target: source.rect(in: proxy).map { rect in
+                        SidebarWashLayer.Target(
+                            id: SidebarWashID(row: source.rowID ?? AnyHashable(0), group: source.group),
+                            rect: rect,
+                            tint: source.tint
+                        )
+                    },
+                    holdsSelection: holdsSelection
+                )
             }
-            .transformPreference(SidebarWashPreference.self) { $0 = SidebarWashSource() }
-        } else {
-            self
         }
+        .transformPreference(SidebarWashPreference.self) { $0 = SidebarWashSource() }
     }
 }
 
@@ -97,9 +93,6 @@ final class SidebarWashView: NSView {
     private var shown: SidebarWashID?
     private var isShown = false
     private var hasShownTarget = false
-    private let style = SidebarSelectionStyle.current
-
-    private static let slideKeys = ["slide.position", "slide.bounds", "slide.color"]
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -120,9 +113,6 @@ final class SidebarWashView: NSView {
             isFirst: !hasShownTarget,
             target: target?.id,
             selectionPresent: holdsSelection,
-            oldIsVisible: current.map { visibleRect.intersects($0.frame) } ?? false,
-            style: style,
-            reducesMotion: reducesMotion
         )
         if target != nil { hasShownTarget = true }
 
@@ -150,14 +140,10 @@ final class SidebarWashView: NSView {
             current = fadeIn(at: target.rect, color: color, reducesMotion: reducesMotion)
             isShown = true
             shown = target.id
-        case .move(let slides):
+        case .move:
             guard let target, let color else { return }
-            if slides, let current {
-                slide(current, to: target.rect, color: color, reducesMotion: reducesMotion)
-            } else {
-                if let current { fadeOut(current, reducesMotion: reducesMotion) }
-                current = fadeIn(at: target.rect, color: color, reducesMotion: reducesMotion)
-            }
+            if let current { fadeOut(current, reducesMotion: reducesMotion) }
+            current = fadeIn(at: target.rect, color: color, reducesMotion: reducesMotion)
             shown = target.id
         }
     }
@@ -170,14 +156,7 @@ final class SidebarWashView: NSView {
         return layer
     }
 
-    /// Sets the model values without implicit animation. A slide in flight
-    /// restarts from where it is drawn, so a row resizing mid-slide doesn't
-    /// make the wash jump when the slide ends.
     private func place(_ layer: CALayer, at rect: CGRect, color: CGColor) {
-        if layer.animation(forKey: Self.slideKeys[0]) != nil {
-            slide(layer, to: rect, color: color, reducesMotion: false)
-            return
-        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.frame = rect
@@ -192,9 +171,9 @@ final class SidebarWashView: NSView {
         layer.frame = rect
         layer.backgroundColor = color
         CATransaction.commit()
-        let duration = SidebarWashTiming.fadeIn(style, reducesMotion: reducesMotion)
+        let duration = SidebarWashTiming.fadeIn(reducesMotion: reducesMotion)
         layer.add(Self.basic("opacity", from: 0, to: 1, duration: duration, curve: SidebarWashTiming.fade), forKey: "fade")
-        if style == .settle, !reducesMotion {
+        if !reducesMotion {
             let grow = Self.basic(
                 "transform.scale", from: SidebarWashTiming.settleScale, to: 1,
                 duration: SidebarWashTiming.settleGrow(reducesMotion: reducesMotion), curve: SidebarWashTiming.arrival
@@ -210,28 +189,9 @@ final class SidebarWashView: NSView {
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { layer.removeFromSuperlayer() }
         layer.opacity = 0
-        let duration = SidebarWashTiming.fadeOut(style, reducesMotion: reducesMotion)
+        let duration = SidebarWashTiming.fadeOut(reducesMotion: reducesMotion)
         layer.add(Self.basic("opacity", from: from, to: 0, duration: duration, curve: SidebarWashTiming.fade), forKey: "fade")
         CATransaction.commit()
-    }
-
-    private func slide(_ layer: CALayer, to rect: CGRect, color: CGColor, reducesMotion: Bool) {
-        let drawn = layer.presentation() ?? layer
-        let duration = SidebarWashTiming.slide(reducesMotion: reducesMotion)
-        let fromPosition = drawn.position
-        let fromBounds = drawn.bounds
-        let fromColor = drawn.backgroundColor
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.frame = rect
-        layer.backgroundColor = color
-        CATransaction.commit()
-        let curve = SidebarWashTiming.arrival
-        layer.add(Self.basic("position", from: NSValue(point: fromPosition), to: NSValue(point: layer.position), duration: duration, curve: curve), forKey: Self.slideKeys[0])
-        layer.add(Self.basic("bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: layer.bounds), duration: duration, curve: curve), forKey: Self.slideKeys[1])
-        if let fromColor, fromColor != color {
-            layer.add(Self.basic("backgroundColor", from: fromColor, to: color, duration: duration, curve: SidebarWashTiming.fade), forKey: Self.slideKeys[2])
-        }
     }
 
     private static func basic(_ keyPath: String, from: Any, to: Any, duration: CFTimeInterval, curve: CAMediaTimingFunction) -> CABasicAnimation {
