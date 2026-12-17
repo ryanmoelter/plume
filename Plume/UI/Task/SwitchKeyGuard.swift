@@ -10,9 +10,8 @@ import AppKit
 /// content to a responder that drops plain typing, silently. It moves
 /// synchronously, as the selection changes: AppKit may already hold the
 /// next key event, and dispatches it before any deferred work runs.
-/// It holds focus until the incoming content claims it, or
-/// `ContentReadiness.defaultTimeout` passes. A key equivalent never reaches
-/// `keyDown`, so ⌘ shortcuts keep working.
+/// It holds focus until the incoming content claims it, or `holdLimit` passes.
+/// A key equivalent never reaches `keyDown`, so ⌘ shortcuts keep working.
 @MainActor
 final class SwitchKeyGuard {
     private static let instances = NSMapTable<NSWindow, SwitchKeyGuard>.weakToStrongObjects()
@@ -28,6 +27,10 @@ final class SwitchKeyGuard {
     nonisolated static func drops(modifiers: NSEvent.ModifierFlags) -> Bool {
         !modifiers.contains(.command)
     }
+
+    /// Shorter than `ContentReadiness.defaultTimeout`, so a stuck load
+    /// stops dropping typing well before its reveal gives up.
+    static let holdLimit: TimeInterval = 1.5
 
     private weak var window: NSWindow?
     private lazy var responder = KeySink()
@@ -77,7 +80,7 @@ final class SwitchKeyGuard {
             MainActor.assumeIsolated { self?.expire() }
         }
         timeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + ContentReadiness.defaultTimeout, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.holdLimit, execute: work)
     }
 
     private func expire() {

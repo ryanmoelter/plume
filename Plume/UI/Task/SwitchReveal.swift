@@ -12,7 +12,7 @@ struct SwitchReveal: Equatable {
         case done
     }
 
-    static let indicatorDelay: CFTimeInterval = 0.4
+    static let indicatorDelay: CFTimeInterval = 1.5
 
     private(set) var phase: Phase = .loading
     private(set) var showsIndicator = false

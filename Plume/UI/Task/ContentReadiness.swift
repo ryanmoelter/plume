@@ -131,7 +131,7 @@ final class ContentReadiness {
         @MainActor func cancel() { owner?.remove(id) }
     }
 
-    static let defaultTimeout: TimeInterval = 1.5
+    static let defaultTimeout: TimeInterval = 4
 
     private(set) var state = ContentReadinessState()
 
