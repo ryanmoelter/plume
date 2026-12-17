@@ -1,6 +1,8 @@
+import AppKit
 import CoreServices
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 
 @testable import Plume
@@ -429,5 +431,172 @@ struct WebDownloadQuarantineTests {
 
         let properties = try #require(try file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
         #expect(properties[kLSQuarantineAgentNameKey as String] as? String == "Plume")
+    }
+}
+
+/// A download request holding WebKit's decision keeps the view loading, but
+/// the tab shows waiting, not loading: no progress line and Reload, not Stop.
+struct WebNavigationStateTests {
+    private func state(isLoading: Bool = false, waiting: Bool = false, hasPage: Bool = true, hasError: Bool = false) -> WebNavigationState {
+        WebNavigationState(
+            hasPage: hasPage, isLoading: isLoading, hasError: hasError, isWaitingOnRequest: waiting,
+            canGoBack: false, canGoForward: false
+        )
+    }
+
+    @Test func aLoadingPageShowsLoadingAndCanStop() {
+        #expect(state(isLoading: true).showsLoading)
+        #expect(state(isLoading: true).canStop)
+    }
+
+    @Test func aPageWaitingOnARequestShowsNoLoadingAndCanOnlyReload() {
+        let waiting = state(isLoading: true, waiting: true)
+        #expect(!waiting.showsLoading)
+        #expect(!waiting.canStop)
+        #expect(waiting.canReload)
+    }
+
+    @Test func aBlankTabCanNeitherReloadNorStop() {
+        let blank = state(hasPage: false)
+        #expect(!blank.canReload)
+        #expect(!blank.canStop)
+        #expect(state(hasPage: false, hasError: true).canReload)
+    }
+}
+
+/// The web tab's chords act only through the Tab menu, which a focused web
+/// tab enables, and a terminal never gives them up.
+@MainActor
+struct WebShortcutTests {
+    @Test func theWebActionsShipWithSafarisChordsExceptBackAndForward() {
+        #expect(ShortcutAction.openLocation.defaultShortcut == MenuShortcut("l"))
+        #expect(ShortcutAction.reloadPage.defaultShortcut == MenuShortcut("r"))
+        #expect(ShortcutAction.stopLoading.defaultShortcut == MenuShortcut("."))
+        // ⌘[ and ⌘] already belong to Previous and Next Task.
+        #expect(ShortcutAction.goBack.defaultShortcut == nil)
+        #expect(ShortcutAction.goForward.defaultShortcut == nil)
+    }
+
+    @Test func noWebChordCollidesWithAnotherDefault() {
+        let web = ShortcutAction.webTabActions.compactMap(\.defaultShortcut)
+        let others = PlumeShortcuts.all(with: ShortcutBindings())
+            + ShortcutAction.composerFormattingActions.compactMap(\.defaultShortcut)
+            + PlumeShortcuts.reserved
+        for chord in web {
+            #expect(!others.contains(chord), "\(chord.displayName) is bound twice")
+        }
+    }
+
+    @Test func aTerminalKeepsTheWebChords() {
+        let claimed = PlumeShortcuts.all(with: ShortcutBindings())
+        for character in ["l", "r", "."] {
+            #expect(!TerminalShortcutMonitor.isClaimed(shortcuts: claimed, characters: character, flags: .command))
+        }
+        #expect(ShortcutAction.webTabActions.allSatisfy { !ShortcutAction.menuActions.contains($0) })
+    }
+
+    @Test func aRebindReachesTheWebMenuItems() {
+        let root = NSMenu()
+        let tab = NSMenuItem(title: "Tab", action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: "Tab")
+        for action in ShortcutAction.webTabActions {
+            submenu.addItem(NSMenuItem(title: action.label, action: nil, keyEquivalent: ""))
+        }
+        tab.submenu = submenu
+        root.addItem(tab)
+
+        var bindings = ShortcutBindings()
+        bindings.assign(MenuShortcut("[", modifiers: [.command, .option]), to: .goBack)
+        let applied = ShortcutMenuApplier.apply(bindings, to: root)
+
+        #expect(Set(ShortcutAction.webTabActions).isSubset(of: applied))
+        #expect(ShortcutMenuApplier.item(titled: "Back", in: root)?.keyEquivalent == "[")
+        #expect(ShortcutMenuApplier.item(titled: "Open Location…", in: root)?.keyEquivalent == "l")
+    }
+}
+
+/// The bar follows the latest download to start, an ended download stays
+/// ended, and progress is reported in hundredths.
+struct WebDownloadNoticeTests {
+    private let first = WebDownload(name: "a.zip", state: .running(fraction: 0.5))
+    private let second = WebDownload(name: "b.zip", state: .running(fraction: nil))
+
+    @Test func progressIsRoundedAndUnknownWithoutASize() {
+        #expect(WebDownload.fraction(completed: 1, total: 3) == 0.33)
+        #expect(WebDownload.fraction(completed: 5, total: 0) == nil)
+        #expect(WebDownload.fraction(completed: 5, total: -1) == nil)
+        #expect(WebDownload.fraction(completed: 9, total: 4) == 1)
+    }
+
+    @Test func aDownloadsOwnProgressAndEndShow() {
+        var update = first
+        update.state = .running(fraction: 0.75)
+        #expect(WebDownload.shown(current: first, update: update) == update)
+        update.state = .finished(URL(filePath: "/tmp/a.zip"))
+        #expect(WebDownload.shown(current: first, update: update) == update)
+    }
+
+    @Test func lateProgressNeverReopensAnEndedDownload() {
+        var ended = first
+        ended.state = .failed
+        #expect(WebDownload.shown(current: ended, update: first) == ended)
+    }
+
+    @Test func anotherDownloadShowsOnlyOnceTheShownOneEnds() {
+        var ended = second
+        ended.state = .failed
+        #expect(WebDownload.shown(current: second, update: first) == second)
+        #expect(WebDownload.shown(current: ended, update: first) == first)
+    }
+}
+
+/// A page's dialog is answered exactly once: by the user, by a navigation,
+/// or by closing the tab, and a second dialog is cancelled at once.
+@MainActor
+struct WebDialogTests {
+    private func page() -> WebTabPage {
+        WebTabPage(tabID: UUID(), didSaveURL: { _ in }, didChangeTitle: { _ in })
+    }
+
+    private func dialog(_ kind: WebDialog.Kind = .confirm, host: String = "example.com") -> WebDialog {
+        WebDialog(kind: kind, host: host, message: "Sure?", defaultText: "")
+    }
+
+    @Test func theTitleNamesTheFramesHost() {
+        #expect(dialog(host: "example.com").title == "example.com says:")
+        #expect(dialog(host: "").title == "This page says:")
+        #expect(!dialog(.alert).hasCancel)
+        #expect(dialog(.prompt).hasCancel)
+    }
+
+    @Test func anAnswerRunsOnce() {
+        let page = page()
+        var answers: [String?] = []
+        page.present(dialog(.prompt)) { answers.append($0) }
+        page.answerDialog("hi")
+        page.answerDialog(nil)
+        #expect(answers == ["hi"])
+        #expect(page.pendingDialog == nil)
+    }
+
+    @Test func aSecondDialogIsCancelledAndTheFirstStays() {
+        let page = page()
+        var answers: [String?] = []
+        let first = dialog()
+        page.present(first) { answers.append($0) }
+        page.present(dialog(.prompt)) { answers.append($0 ?? "cancelled") }
+        #expect(answers == ["cancelled"])
+        #expect(page.pendingDialog == first)
+    }
+
+    @Test func navigatingOrClosingCancels() {
+        let page = page()
+        var answers: [String?] = []
+        page.present(dialog()) { answers.append($0) }
+        page.load(URL(string: "https://example.com")!)
+        page.present(dialog()) { answers.append($0) }
+        page.close()
+        #expect(answers == [nil, nil])
+        #expect(page.pendingDialog == nil)
     }
 }

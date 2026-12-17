@@ -45,6 +45,14 @@ struct ShortcutsSettingsPane: View {
             }
 
             Section {
+                ForEach(ShortcutAction.webTabActions) { action in
+                    recorderRow(action)
+                }
+            } header: {
+                Text("Web tabs")
+            }
+
+            Section {
                 ForEach(ShortcutAction.composerFormattingActions) { action in
                     recorderRow(action)
                 }

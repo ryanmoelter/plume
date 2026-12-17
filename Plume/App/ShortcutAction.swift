@@ -3,8 +3,9 @@ import SwiftUI
 
 /// A menu command whose chord the user can reassign.
 ///
-/// The four new-item commands, the four cycling commands, Send Now, Home and
-/// the composer's formatting keys are rebindable. Every other chord
+/// The four new-item commands, the four cycling commands, Send Now, Home, the
+/// web tab's navigation commands and the composer's formatting keys are
+/// rebindable. Every other chord
 /// `PlumeCommands` binds stays fixed, because it either matches a macOS-wide
 /// convention (⌘W) or is positional (⌘1…⌘9).
 nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
@@ -22,6 +23,11 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     case formatItalic
     case formatCode
     case formatLink
+    case openLocation
+    case reloadPage
+    case stopLoading
+    case goBack
+    case goForward
 
     var id: String { rawValue }
 
@@ -41,6 +47,11 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .formatItalic: "Italic"
         case .formatCode: "Code"
         case .formatLink: "Link"
+        case .openLocation: "Open Location…"
+        case .reloadPage: "Reload Page"
+        case .stopLoading: "Stop Loading"
+        case .goBack: "Back"
+        case .goForward: "Forward"
         }
     }
 
@@ -58,7 +69,18 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    static var menuActions: [ShortcutAction] { allCases.filter { !$0.isComposerFormatting } }
+    /// Menu commands that act only on a focused web tab. A terminal never
+    /// gives their chords up, so ⌘L and ⌘R still reach its program.
+    var isWebTab: Bool {
+        switch self {
+        case .openLocation, .reloadPage, .stopLoading, .goBack, .goForward: true
+        default: false
+        }
+    }
+
+    /// The menu commands a focused terminal gives its chords up to.
+    static var menuActions: [ShortcutAction] { allCases.filter { !$0.isComposerFormatting && !$0.isWebTab } }
+    static var webTabActions: [ShortcutAction] { allCases.filter(\.isWebTab) }
     static var composerFormattingActions: [ShortcutAction] { allCases.filter(\.isComposerFormatting) }
 
     /// Nil for an action that ships unbound and gets a chord only when the
@@ -79,6 +101,11 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .formatItalic: MenuShortcut("i")
         case .formatCode: MenuShortcut("e")
         case .formatLink: MenuShortcut("k")
+        case .openLocation: MenuShortcut("l")
+        case .reloadPage: MenuShortcut("r")
+        case .stopLoading: MenuShortcut(".")
+        // ⌘[ and ⌘] are Previous and Next Task.
+        case .goBack, .goForward: nil
         }
     }
 }

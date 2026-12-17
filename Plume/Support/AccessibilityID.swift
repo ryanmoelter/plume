@@ -328,6 +328,28 @@ enum AccessibilityID {
     /// Open or Download.
     static let webRequestAllowButton = "web-request-allow-button"
     static let webRequestIgnoreButton = "web-request-ignore-button"
+    /// The running download's progress; `value` is 0–1, absent while its
+    /// size is unknown.
+    static let webDownloadProgress = "web-download-progress"
+    /// A page's `alert`, `confirm` or `prompt`, over the page; `value` is
+    /// the kind.
+    static let webDialog = "web-dialog"
+    static let webDialogOKButton = "web-dialog-ok-button"
+    static let webDialogCancelButton = "web-dialog-cancel-button"
+    /// A `prompt`'s text; `setValue` replaces it.
+    static let webDialogTextField = "web-dialog-text-field"
+    static let webOpenLocationCommand = "web-open-location-command"
+    static let webReloadCommand = "web-reload-command"
+    static let webStopCommand = "web-stop-command"
+    static let webBackCommand = "web-back-command"
+    static let webForwardCommand = "web-forward-command"
+    /// The Tab menu's web commands, registered by the focused web tab so a
+    /// driver can invoke them without the menu.
+    static let webOpenLocationInvoke = "web-open-location-invoke"
+    static let webReloadInvoke = "web-reload-invoke"
+    static let webStopInvoke = "web-stop-invoke"
+    static let webBackInvoke = "web-back-invoke"
+    static let webForwardInvoke = "web-forward-invoke"
     static let artifactLinkOpeningPicker = "artifact-link-opening-picker"
     /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
     static let vmTab = "vm-tab"

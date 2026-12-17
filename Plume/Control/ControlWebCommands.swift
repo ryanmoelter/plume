@@ -30,10 +30,21 @@ nonisolated struct WebStateResult: Encodable, Equatable {
     let canGoBack: Bool
     let canGoForward: Bool
     let error: String?
-    /// The tab's last finished download since launch.
+    /// The tab's latest download since launch, running or ended.
     let lastDownload: WebDownloadState?
     /// What the page asked for that waits on the user's answer.
     let pendingRequest: WebPendingRequestState?
+    /// The page's `alert`, `confirm` or `prompt` waiting on the user.
+    let pendingDialog: WebDialogState?
+}
+
+nonisolated struct WebDialogState: Encodable, Equatable {
+    /// `alert`, `confirm` or `prompt`.
+    let kind: String
+    let host: String
+    let message: String
+    /// The text a `prompt` started with.
+    let defaultText: String?
 }
 
 nonisolated struct WebPendingRequestState: Encodable, Equatable {
@@ -45,9 +56,12 @@ nonisolated struct WebPendingRequestState: Encodable, Equatable {
 
 nonisolated struct WebDownloadState: Encodable, Equatable {
     let name: String
-    /// Nil when the download failed.
+    /// Nil until the download finishes, and when it failed.
     let path: String?
     let failed: Bool
+    let inProgress: Bool
+    /// 0–1 while it runs, nil while its size is unknown.
+    let fraction: Double?
 }
 
 /// `web.open` and `web.state`.
@@ -98,10 +112,26 @@ enum ControlWebCommands {
             canGoBack: page?.canGoBack ?? false,
             canGoForward: page?.canGoForward ?? false,
             error: page?.loadError,
-            lastDownload: page?.lastDownload.map {
-                WebDownloadState(name: $0.name, path: $0.file?.path, failed: $0.file == nil)
-            },
-            pendingRequest: page?.pendingRequest.map { WebPendingRequestState(kind: $0.kind.rawValue, name: $0.name) }
+            lastDownload: page?.lastDownload.map(downloadState),
+            pendingRequest: page?.pendingRequest.map { WebPendingRequestState(kind: $0.kind.rawValue, name: $0.name) },
+            pendingDialog: page?.pendingDialog.map {
+                WebDialogState(
+                    kind: $0.kind.rawValue, host: $0.host, message: $0.message,
+                    defaultText: $0.kind == .prompt ? $0.defaultText : nil
+                )
+            }
+        )
+    }
+
+    private static func downloadState(_ download: WebDownload) -> WebDownloadState {
+        var fraction: Double?
+        if case .running(let running) = download.state { fraction = running }
+        return WebDownloadState(
+            name: download.name,
+            path: download.file?.path,
+            failed: download.state == .failed,
+            inProgress: download.isRunning,
+            fraction: fraction
         )
     }
 }

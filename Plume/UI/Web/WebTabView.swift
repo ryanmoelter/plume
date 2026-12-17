@@ -29,43 +29,106 @@ private struct WebTabPageView: View {
     let isVisible: Bool
     let isFocused: Bool
 
+    private var label: String { page.tabID.uuidString }
+
     var body: some View {
+        let state = page.navigationState
         VStack(spacing: 0) {
-            WebNavigationBar(page: page, tab: tab)
-            WebProgressLine(label: page.tabID.uuidString, isLoading: page.isLoading, progress: page.estimatedProgress)
+            WebNavigationBar(page: page, tab: tab, state: state, isVisible: isVisible)
+            WebProgressLine(page: page, isLoading: state.showsLoading)
             if let request = page.pendingRequest {
-                WebRequestBar(label: page.tabID.uuidString, request: request, answer: page.answerPendingRequest)
+                WebRequestBar(label: label, request: request, answer: page.answerPendingRequest)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             ZStack {
                 WebViewSlot(page: page)
                 if let error = page.loadError {
-                    WebLoadFailure(label: page.tabID.uuidString, message: error, tryAgain: page.tryAgain)
+                    WebLoadFailure(label: label, message: error, tryAgain: page.tryAgain)
                         .transition(.opacity)
                 } else if page.url == nil, !page.isLoading {
                     WebBlankPage()
                         .transition(.opacity)
                 }
+                if page.pendingDialog != nil {
+                    // Takes the page's clicks, leaving the bar and other panes usable.
+                    Color.black.opacity(0.2)
+                        .contentShape(.rect)
+                        .onTapGesture(perform: page.focusDialog)
+                        .transition(.opacity)
+                }
+                if let dialog = page.pendingDialog {
+                    WebDialogCard(label: label, dialog: dialog, focusRequest: page.dialogFocusRequest, answer: page.answerDialog)
+                        .padding(24)
+                        .transition(.scale(scale: 0.96).combined(with: .opacity))
+                }
             }
+            .background(Color(nsColor: .windowBackgroundColor))
             .animation(.easeInOut(duration: 0.2), value: page.loadError)
             .animation(.easeInOut(duration: 0.2), value: page.url == nil)
+            .animation(.snappy(duration: 0.2), value: page.pendingDialog)
         }
-        .animation(.easeInOut(duration: 0.2), value: page.pendingRequest)
+        .animation(.snappy(duration: 0.2), value: page.pendingRequest)
         .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
-            if page.url == nil, tab.webURL == nil {
+            if page.pendingDialog != nil {
+                page.focusDialog()
+            } else if page.url == nil, tab.webURL == nil {
                 page.focusAddressField()
             } else {
                 page.focusPage()
             }
         }
+        .onChange(of: page.pendingDialog?.id) { old, new in
+            guard isFocused else { return }
+            if new != nil {
+                page.focusDialog()
+            } else if old != nil {
+                page.focusPage()
+            }
+        }
         .onChange(of: isFocused) { if !isFocused { page.cancelPendingFocus() } }
         .onDisappear { page.cancelPendingFocus() }
+        .modifier(WebPageCommandsPublisher(page: page, isFocused: isFocused))
+    }
+}
+
+/// Publishes the Tab menu's web commands from the focused pane's web tab.
+/// Its own body reads only what the menu shows, so the menu isn't rebuilt
+/// for every change the page view redraws for.
+private struct WebPageCommandsPublisher: ViewModifier {
+    let page: WebTabPage
+    let isFocused: Bool
+
+    func body(content: Content) -> some View {
+        let state = page.navigationState
+        let label = page.tabID.uuidString
+        content
+            .focusedSceneValue(\.webPageCommands, isFocused ? commands(state) : nil)
+            .plumeMenuItem(AccessibilityID.webOpenLocationInvoke, label: label, isPresent: isFocused) { page.focusAddressField() }
+            .plumeMenuItem(AccessibilityID.webReloadInvoke, label: label, isPresent: isFocused, isEnabled: state.canReload) { page.reload() }
+            .plumeMenuItem(AccessibilityID.webStopInvoke, label: label, isPresent: isFocused, isEnabled: state.canStop) { page.stop() }
+            .plumeMenuItem(AccessibilityID.webBackInvoke, label: label, isPresent: isFocused, isEnabled: state.canGoBack) { page.goBack() }
+            .plumeMenuItem(AccessibilityID.webForwardInvoke, label: label, isPresent: isFocused, isEnabled: state.canGoForward) {
+                page.goForward()
+            }
+    }
+
+    private func commands(_ state: WebNavigationState) -> WebPageCommands {
+        WebPageCommands(
+            state: state,
+            openLocation: page.focusAddressField,
+            reload: page.reload,
+            stop: page.stop,
+            goBack: page.goBack,
+            goForward: page.goForward
+        )
     }
 }
 
 private struct WebNavigationBar: View {
     let page: WebTabPage
     let tab: TaskTab
+    let state: WebNavigationState
+    let isVisible: Bool
 
     @State private var address = ""
     @FocusState private var addressFocused: Bool
@@ -73,26 +136,29 @@ private struct WebNavigationBar: View {
     var body: some View {
         HStack(spacing: 2) {
             barButton("chevron.backward", help: "Back", id: AccessibilityID.webBackButton, action: page.goBack)
-                .disabled(!page.canGoBack)
+                .disabled(!state.canGoBack)
             barButton("chevron.forward", help: "Forward", id: AccessibilityID.webForwardButton, action: page.goForward)
-                .disabled(!page.canGoForward)
+                .disabled(!state.canGoForward)
             barButton(
-                page.isLoading ? "xmark" : "arrow.clockwise",
-                help: page.isLoading ? "Stop" : "Reload",
+                state.showsLoading ? "xmark" : "arrow.clockwise",
+                help: state.showsLoading ? "Stop" : "Reload",
                 id: AccessibilityID.webReloadButton,
-                value: page.isLoading ? "stop" : "reload",
+                value: state.showsLoading ? "stop" : "reload",
                 action: page.reloadOrStop
             )
-            .disabled(page.url == nil && !page.isLoading && page.loadError == nil)
+            .disabled(!state.showsLoading && !state.canReload)
             addressField
                 .padding(.horizontal, 4)
             if page.showsDownloadNotice, let download = page.lastDownload {
-                WebDownloadNotice(label: tab.id.uuidString, download: download)
-                    .padding(.trailing, 4)
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                WebDownloadNotice(
+                    label: tab.id.uuidString, download: download, isVisible: isVisible,
+                    dismiss: page.dismissDownloadNotice
+                )
+                .padding(.trailing, 4)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
             barButton(
-                "arrow.up.forward.app", help: "Open in Browser", id: AccessibilityID.webOpenInBrowserButton,
+                LinkOpenIcon.symbol, help: "Open in Browser", id: AccessibilityID.webOpenInBrowserButton,
                 action: openInBrowser
             )
             .disabled(page.url == nil)
@@ -106,7 +172,14 @@ private struct WebNavigationBar: View {
         // replaces what the user is typing.
         .onChange(of: page.url, initial: true) { if !addressFocused { showCurrentAddress() } }
         .onChange(of: addressFocused) { if !addressFocused { showCurrentAddress() } }
-        .onChange(of: page.addressFocusRequest) { addressFocused = true }
+        .onChange(of: page.addressFocusRequest) {
+            addressFocused = true
+            // Focusing a field already focused keeps its selection, and
+            // Open Location always selects the whole address.
+            DispatchQueue.main.async {
+                if addressFocused { NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil) }
+            }
+        }
     }
 
     private var addressField: some View {
@@ -174,17 +247,31 @@ private struct WebNavigationBar: View {
     }
 }
 
-/// A finished download, shown in the bar for a few seconds after it ends.
+/// The latest download, shown in the bar while it runs and for a few
+/// seconds after it ends. The countdown runs only while the tab is on screen
+/// and the pointer is off the notice.
 private struct WebDownloadNotice: View {
     let label: String
     let download: WebDownload
+    let isVisible: Bool
+    let dismiss: (UUID) -> Void
+
+    private struct Countdown: Hashable {
+        let id: UUID
+        let isRunning: Bool
+    }
+
+    @State private var isHovered = false
+    /// What a paused countdown had left.
+    @State private var paused: (id: UUID, remaining: Duration)?
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: download.file == nil ? "exclamationmark.triangle" : "arrow.down.circle")
-            Text(download.file == nil ? "Download failed" : "Downloaded \(download.name)")
+            icon
+            Text(message)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .contentTransition(.opacity)
             if download.file != nil {
                 Button("Show in Finder", action: showInFinder)
                     .buttonStyle(.link)
@@ -195,7 +282,60 @@ private struct WebDownloadNotice: View {
         .foregroundStyle(.secondary)
         .frame(maxWidth: 280)
         .help(download.file?.path ?? download.name)
-        .plumeID(AccessibilityID.webDownloadNotice, label: label, value: download.file == nil ? "failed" : download.name)
+        .plumeHover { isHovered = $0 }
+        .task(id: Countdown(id: download.id, isRunning: countsDown)) { await countDown() }
+        .plumeID(AccessibilityID.webDownloadNotice, label: label, value: value)
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch download.state {
+        case .running(let fraction):
+            Group {
+                if let fraction {
+                    ProgressView(value: fraction)
+                } else {
+                    ProgressView()
+                }
+            }
+            .progressViewStyle(.circular)
+            .controlSize(.mini)
+            .plumeID(AccessibilityID.webDownloadProgress, label: label, value: fraction.map { String(format: "%.2f", $0) })
+        case .finished:
+            Image(systemName: "arrow.down.circle")
+        case .failed:
+            Image(systemName: "exclamationmark.triangle")
+        }
+    }
+
+    private var message: String {
+        switch download.state {
+        case .running: "Downloading \(download.name)…"
+        case .finished: "Downloaded \(download.name)"
+        case .failed: "Download failed"
+        }
+    }
+
+    private var value: String {
+        switch download.state {
+        case .running: "downloading"
+        case .finished: download.name
+        case .failed: "failed"
+        }
+    }
+
+    private var countsDown: Bool { !download.isRunning && isVisible && !isHovered }
+
+    private func countDown() async {
+        guard countsDown else { return }
+        let id = download.id
+        let remaining = paused.flatMap { $0.id == id ? $0.remaining : nil } ?? WebDownload.noticeDuration
+        let start = ContinuousClock.now
+        do {
+            try await Task.sleep(for: remaining)
+            dismiss(id)
+        } catch {
+            paused = (id, remaining - start.duration(to: .now))
+        }
     }
 
     private func showInFinder() {
@@ -226,8 +366,9 @@ private struct WebRequestBar: View {
         }
         .font(.callout)
         .controlSize(.small)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
         .plumeID(AccessibilityID.webRequestBar, label: label, value: request.kind.rawValue)
@@ -239,11 +380,11 @@ private struct WebRequestBar: View {
 
 /// A thin line under the bar that fills as the page loads, and fades once it has.
 private struct WebProgressLine: View {
-    let label: String
+    let page: WebTabPage
     let isLoading: Bool
-    let progress: Double
 
     var body: some View {
+        let progress = page.estimatedProgress
         ZStack(alignment: .leading) {
             Divider()
             GeometryReader { proxy in
@@ -257,22 +398,83 @@ private struct WebProgressLine: View {
             .animation(.easeInOut(duration: isLoading ? 0.1 : 0.4), value: isLoading)
         }
         .frame(height: 2, alignment: .top)
-        .plumeID(AccessibilityID.webProgress, label: label, value: isLoading ? String(format: "%.2f", progress) : nil)
+        .plumeID(AccessibilityID.webProgress, label: page.tabID.uuidString, value: isLoading ? String(format: "%.2f", progress) : nil)
     }
 }
 
 private struct WebBlankPage: View {
     var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "globe")
-                .font(.largeTitle)
-                .foregroundStyle(.tertiary)
-            Text("Enter an address above")
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
+        Image(systemName: "globe")
+            .font(.system(size: 40))
+            .foregroundStyle(.quaternary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
     }
+}
+
+/// A page's `alert`, `confirm` or `prompt`, over the page alone. Return
+/// answers OK and Esc Cancel while it has focus.
+private struct WebDialogCard: View {
+    let label: String
+    let dialog: WebDialog
+    let focusRequest: Int
+    let answer: (String?) -> Void
+
+    private enum Focus { case card, field }
+
+    @State private var text = ""
+    @FocusState private var focus: Focus?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(dialog.title)
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(dialog.message)
+                .lineLimit(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if dialog.kind == .prompt {
+                TextField("", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focus, equals: .field)
+                    .onSubmit(ok)
+                    .onExitCommand(perform: cancel)
+                    .plumeID(AccessibilityID.webDialogTextField, label: label, value: text, setValue: { text = $0 })
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                if dialog.hasCancel {
+                    Button("Cancel", action: cancel)
+                        .plumeID(AccessibilityID.webDialogCancelButton, label: label, invoke: cancel)
+                }
+                Button("OK", action: ok)
+                    .buttonStyle(.borderedProminent)
+                    .plumeID(AccessibilityID.webDialogOKButton, label: label, invoke: ok)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 340)
+        .background(.regularMaterial, in: .rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
+        .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
+        .focusable(dialog.kind != .prompt)
+        .focused($focus, equals: .card)
+        .focusEffectDisabled()
+        .onKeyPress(.return) {
+            ok()
+            return .handled
+        }
+        .onExitCommand(perform: cancel)
+        .onAppear { text = dialog.defaultText }
+        .onChange(of: focusRequest) {
+            DispatchQueue.main.async { focus = dialog.kind == .prompt ? .field : .card }
+        }
+        .plumeID(AccessibilityID.webDialog, label: label, value: dialog.kind.rawValue)
+    }
+
+    private func ok() { answer(text) }
+    private func cancel() { answer(nil) }
 }
 
 private struct WebLoadFailure: View {

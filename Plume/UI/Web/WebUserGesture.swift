@@ -173,3 +173,21 @@ nonisolated struct WebPendingRequest: Identifiable, Equatable {
         }
     }
 }
+
+/// A page's `alert`, `confirm` or `prompt`, shown over the page until the
+/// user answers.
+nonisolated struct WebDialog: Identifiable, Equatable {
+    enum Kind: String, Equatable {
+        case alert, confirm, prompt
+    }
+
+    let id = UUID()
+    let kind: Kind
+    /// The host of the frame that asked; empty for one with no host.
+    let host: String
+    let message: String
+    let defaultText: String
+
+    var title: String { host.isEmpty ? "This page says:" : "\(host) says:" }
+    var hasCancel: Bool { kind != .alert }
+}

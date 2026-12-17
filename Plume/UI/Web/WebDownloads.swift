@@ -2,11 +2,53 @@ import CoreServices
 import Foundation
 import os
 
-/// A finished download from a web tab. `file` is nil when it failed.
+/// A download from a web tab, running or ended.
 nonisolated struct WebDownload: Equatable, Sendable {
-    let id = UUID()
+    enum State: Equatable, Sendable {
+        /// `fraction` is nil while the size is unknown.
+        case running(fraction: Double?)
+        case finished(URL)
+        case failed
+    }
+
+    let id: UUID
     let name: String
-    let file: URL?
+    var state: State
+
+    init(id: UUID = UUID(), name: String, state: State) {
+        self.id = id
+        self.name = name
+        self.state = state
+    }
+
+    var file: URL? {
+        if case .finished(let file) = state { file } else { nil }
+    }
+
+    var isRunning: Bool {
+        if case .running = state { true } else { false }
+    }
+
+    /// How long the notice of an ended download stays up while it is on
+    /// screen and not hovered.
+    static let noticeDuration: Duration = .seconds(5)
+
+    /// Progress rounded to a hundredth, so the notice redraws at most a
+    /// hundred times however often WebKit reports.
+    static func fraction(completed: Int64, total: Int64) -> Double? {
+        guard total > 0 else { return nil }
+        return (min(1, max(0, Double(completed) / Double(total))) * 100).rounded() / 100
+    }
+
+    /// The download the notice shows once `update` arrives. The notice
+    /// follows the latest download to start, so another download's news
+    /// shows only once that one has ended. An ended download stays ended,
+    /// whatever progress report arrives after it.
+    static func shown(current: WebDownload?, update: WebDownload) -> WebDownload {
+        guard let current else { return update }
+        if current.id == update.id { return current.isRunning ? update : current }
+        return current.isRunning ? current : update
+    }
 }
 
 nonisolated enum WebDownloads {
