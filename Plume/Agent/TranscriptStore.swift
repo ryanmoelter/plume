@@ -20,6 +20,28 @@ struct SubagentTranscript: Identifiable, Equatable {
     var parentSignal: SubagentParentSignal?
     var status: TaskStatus = .notStarted
     var provider: AgentProviderKind = .claudeCode
+    let liveWork: SubagentLiveWork
+
+    /// `liveWork` is read from `transcript` when not given.
+    nonisolated init(
+        id: String,
+        transcript: Transcript,
+        modifiedAt: Date?,
+        descriptor: SubagentDescriptor? = nil,
+        parentSignal: SubagentParentSignal? = nil,
+        status: TaskStatus = .notStarted,
+        provider: AgentProviderKind = .claudeCode,
+        liveWork: SubagentLiveWork? = nil
+    ) {
+        self.id = id
+        self.transcript = transcript
+        self.modifiedAt = modifiedAt
+        self.descriptor = descriptor
+        self.parentSignal = parentSignal
+        self.status = status
+        self.provider = provider
+        self.liveWork = liveWork ?? SubagentLiveWork(messages: transcript.messages)
+    }
 
     /// What to call this subagent in the list. Falls back to the raw id only
     /// when nothing describes it.
@@ -435,6 +457,7 @@ final class TranscriptStore {
 
         var subagents: [SubagentTranscript] = []
         var evidence: [LinearEvidence] = []
+        var taskNames: [String: [String: BackgroundTaskTracker.Name]] = [:]
         for subagentPath in paths {
             // Parsing nothing would show it as not started.
             guard let (transcript, modifiedAt) = cache.transcript(atPath: subagentPath) else { continue }
@@ -455,9 +478,12 @@ final class TranscriptStore {
                     transcript: transcript,
                     parentSignal: parentSignal,
                     stoppedByUser: descriptor?.stoppedByUser ?? false
-                )
+                ),
+                liveWork: cache.liveWork(atPath: subagentPath)
             )
             subagents.append(subagent)
+            let names = cache.backgroundTaskNames(atPath: subagentPath)
+            if !names.isEmpty { taskNames[id] = names }
             evidence += cache.linearEvidence(
                 atPath: subagentPath,
                 subagent: LinearSubagentRef(id: id, label: subagent.title)
@@ -466,6 +492,7 @@ final class TranscriptStore {
         return SubagentRead(
             subagents: subagents,
             evidence: evidence,
+            taskNames: taskNames,
             intact: subagents.count == paths.count,
             workflows: workflows
         )
@@ -474,6 +501,7 @@ final class TranscriptStore {
     private nonisolated struct SubagentRead: Sendable {
         var subagents: [SubagentTranscript] = []
         var evidence: [LinearEvidence] = []
+        var taskNames: [String: [String: BackgroundTaskTracker.Name]] = [:]
         /// Whether `subagents/` was there and every file it listed was read.
         var intact: Bool
         var workflows: WorkflowRunCache.Result
@@ -618,6 +646,7 @@ final class TranscriptStore {
         /// Whether `subagents/` was there and every file it listed was read.
         let subagentsIntact: Bool
         let subagentEvidence: [LinearEvidence]
+        let subagentTaskNames: [String: [String: BackgroundTaskTracker.Name]]
         let subagentCache: SubagentTranscriptCache
         let workflows: WorkflowRunCache.Result
         let workflowCache: WorkflowRunCache
@@ -736,6 +765,7 @@ final class TranscriptStore {
                     subagents: read.subagents,
                     subagentsIntact: read.intact,
                     subagentEvidence: read.evidence,
+                    subagentTaskNames: read.taskNames,
                     subagentCache: subagentCache,
                     workflows: read.workflows,
                     workflowCache: workflowCache,
@@ -807,6 +837,9 @@ final class TranscriptStore {
                     self.backgroundTasks.replace(
                         tabID: tabID,
                         entries: self.isTabLive(tabID) ? parsed.parent.backgroundTasks : []
+                    )
+                    self.backgroundTasks.replaceSubagentTaskNames(
+                        tabID: tabID, names: parsed.subagentTaskNames, carrying: merge.carried
                     )
                     self.linearActivity.replaceActivity(
                         tabID: tabID,
@@ -970,6 +1003,11 @@ final class TranscriptStore {
     /// elsewhere would never start its clock, and would sit in the sidebar
     /// forever.
     private func publishSubagentActivity(tabID: UUID, subagents: [SubagentTranscript]) {
+        let workflowAgents = (workflowRuns[tabID] ?? [:]).values.flatMap { $0.phases.flatMap(\.agents) }
+        ChatActivityPacing.keepSubagentPacers(
+            tabID: tabID,
+            working: Set((subagents + workflowAgents).filter { $0.status == .working }.map(\.id))
+        )
         completionTracker.observe(subagents, tabID: tabID)
         statusEngine.setSubagentActivity(
             tabID: tabID,

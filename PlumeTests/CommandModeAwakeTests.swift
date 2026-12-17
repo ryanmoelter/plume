@@ -43,6 +43,6 @@ struct CommandModeAwakeTests {
             commandTabs: [(task, tab, "local test"), (task, tab, "local lint")]
         )
         #expect(reasons.count == 1)
-        #expect(reasons.first?.kind == .backgroundTask(.backgroundCommand, description: "agent build", count: 3))
+        #expect(reasons.first?.kind == .backgroundTask(.backgroundCommand, description: "agent build", tasks: 3))
     }
 }

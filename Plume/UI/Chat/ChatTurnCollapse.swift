@@ -10,8 +10,8 @@ import Foundation
 /// Its work is everything the agent did on the way to its reply: thinking,
 /// tool calls, subagents and the text between them. Collapsed, the turn shows
 /// the toggle row and then only what the reader still needs: the final
-/// reply, notices, the questions and plans the user answered, and the input
-/// that arrived mid-turn.
+/// reply, notices, the questions and plans the user answered, the subagents
+/// it started, and what the user sent mid-turn.
 ///
 /// The toggle row is a piece of its own, and the work stays ordinary pieces
 /// after it that a collapsed turn simply never builds. So a collapsed turn
@@ -75,6 +75,10 @@ enum ChatTurnCollapse {
         /// it. Nil once it is over, or where that message has no time.
         var liveTurnStartedAt: Date? { newest.liveStartedAt }
 
+        /// When the newest turn ended, while only its subagents still work,
+        /// so the waiting indicator after it counts from there.
+        var subagentWaitStartedAt: Date? { newest.subagentWaitStartedAt }
+
         /// The live turn's collapsed row says what the turn is doing, so the
         /// list draws no working indicator of its own. Nor does a turn whose
         /// reply ended it, while the tab catches up: its row already reads
@@ -130,6 +134,7 @@ enum ChatTurnCollapse {
         var toggles: [String: Toggle] = [:]
         var finishedMessageIDs: Set<String> = []
         var liveStartedAt: Date?
+        var subagentWaitStartedAt: Date?
         /// The live turn's latest finished assistant message ended the turn,
         /// or it has none. Not `pauses`: a row ending in text can land just
         /// before the row with its call. See `Plan.anchorLiveClock`.
@@ -143,7 +148,7 @@ enum ChatTurnCollapse {
     }
 
     /// One call of the live turn, as its row would name it.
-    struct Call: Equatable {
+    nonisolated struct Call: Equatable, Sendable {
         var id: String
         var activity: Activity
         var isAnswered = false
@@ -178,8 +183,7 @@ enum ChatTurnCollapse {
 
     /// What a live turn is doing, as its row names it. The working verb and
     /// the clock are the view's, since they change with time alone.
-    enum Activity: Equatable {
-        case waitingOnSubagents
+    nonisolated enum Activity: Equatable, Sendable {
         /// Paused on a permission prompt, a question or a plan.
         case waitingForYou
         /// A tool call still waiting on its result.
@@ -194,14 +198,13 @@ enum ChatTurnCollapse {
             switch self {
             case .tool(let name, let detail): detail.map { "\(name): \($0)" } ?? name
             case .describedTool(_, let description): description
-            case .waitingOnSubagents, .waitingForYou, .working: nil
+            case .waitingForYou, .working: nil
             }
         }
 
         /// The activity for the control server, which can't read the verb.
         var controlDescription: String {
             switch self {
-            case .waitingOnSubagents: "waiting on subagents"
             case .waitingForYou: "waiting for you"
             case .tool, .describedTool: toolLabel ?? ""
             case .working: "working"
@@ -233,8 +236,8 @@ enum ChatTurnCollapse {
         let openers = openerIndices(in: messages)
         guard let newestOpener = openers.last else { return .empty }
         var plan = Plan()
-        for run in workRuns(between: openers, count: messages.count) where run.lowerBound <= newestOpener {
-            add(run, of: messages, isNewest: false, status: status, policy: policy, replyIsFinal: true, to: &plan.earlier)
+        for (opener, run) in workRuns(between: openers, in: messages) where opener < newestOpener {
+            add(run, openedAt: opener, of: messages, isNewest: false, status: status, policy: policy, replyIsFinal: true, to: &plan.earlier)
         }
         plan.newest = newestTurn(
             of: messages, openedAt: newestOpener, status: status, policy: policy,
@@ -254,14 +257,16 @@ enum ChatTurnCollapse {
     ) -> Turns {
         var turns = Turns()
         let ending = ending(of: messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
-        if status.isActive || status.wantsAttention, ending == .open {
+        if holdsTurnOpen(status), ending == .open {
             turns.liveStartedAt = policy.sentAt[messages[opener].id] ?? messages[opener].timestamp
             let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
             turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
         }
-        guard opener + 1 < messages.count else { return turns }
+        if status == .waitingOnSubagents { turns.subagentWaitStartedAt = lastWrite(of: messages[opener...]) }
+        let start = workStart(openedAt: opener, in: messages)
+        guard start < messages.count else { return turns }
         add(
-            opener + 1..<messages.count, of: messages, isNewest: true,
+            start..<messages.count, openedAt: opener, of: messages, isNewest: true,
             status: status, policy: policy, replyIsFinal: replyIsFinal, ending: ending, to: &turns
         )
         return turns
@@ -269,6 +274,7 @@ enum ChatTurnCollapse {
 
     private static func add(
         _ run: Range<Int>,
+        openedAt openerIndex: Int,
         of messages: [ChatMessage],
         isNewest: Bool,
         status: TaskStatus,
@@ -277,11 +283,11 @@ enum ChatTurnCollapse {
         ending: Ending = .open,
         to turns: inout Turns
     ) {
-        let opener = messages[run.lowerBound - 1]
+        let opener = messages[openerIndex]
         let key = opener.id
         let work = messages[run]
         let isFollowedByOpener = run.upperBound < messages.count
-        let isActive = status.isActive || status.wantsAttention
+        let isActive = holdsTurnOpen(status)
         let isFinished = ending == .paused
             || !work.contains(where: \.isLive) && !(isActive && !isFollowedByOpener)
         let isExpanded = policy.overrides[key] ?? !policy.collapsesFinishedTurns
@@ -318,18 +324,7 @@ enum ChatTurnCollapse {
             startedAt: activity == nil ? nil : start
         )
         if isNewest, activity == nil, !isFinished { turns.isEndedByReply = true }
-        if activity != nil {
-            turns.liveCalls = work.flatMap { message in
-                message.role != .assistant ? [] : message.blocks.compactMap { block -> Call? in
-                    guard case .toolCall(let call) = block else { return nil }
-                    return Call(
-                        id: call.id,
-                        activity: ChatTurnCollapse.activity(of: call),
-                        isAnswered: call.result != nil || !call.resultImages.isEmpty
-                    )
-                }
-            }
-        }
+        if activity != nil { turns.liveCalls = calls(in: work) }
         if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
     }
 
@@ -358,14 +353,34 @@ enum ChatTurnCollapse {
         return restartedAfter && pauses(latest) ? .paused : .open
     }
 
+    /// Whether `status` leaves the tab's own turn open. Subagents still
+    /// working after the turn's end do not: the turn closes, and the wait
+    /// shows after it as the working indicator.
+    static func holdsTurnOpen(_ status: TaskStatus) -> Bool {
+        status == .working || status.wantsAttention
+    }
+
     /// What the live turn's row names, most pressing first.
     static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus) -> Activity {
-        if status == .waitingOnSubagents { return .waitingOnSubagents }
         if status.wantsAttention { return .waitingForYou }
         return newestUnansweredCall(in: work).map(activity(of:)) ?? .working
     }
 
-    static func activity(of call: ToolCall) -> Activity {
+    /// Every call `work` made, in order, for `ChatActivityPacer`.
+    static func calls(in work: ArraySlice<ChatMessage>) -> [Call] {
+        work.flatMap { message in
+            message.role != .assistant ? [] : message.blocks.compactMap { block -> Call? in
+                guard case .toolCall(let call) = block else { return nil }
+                return Call(
+                    id: call.id,
+                    activity: activity(of: call),
+                    isAnswered: call.result != nil || !call.resultImages.isEmpty
+                )
+            }
+        }
+    }
+
+    nonisolated static func activity(of call: ToolCall) -> Activity {
         if let description = call.summary.description {
             return .describedTool(name: call.summary.name, description: description)
         }
@@ -458,11 +473,12 @@ enum ChatTurnCollapse {
 
     /// The turn a message's work belongs to, for a caller that must expand
     /// it before showing the message. Nil for a message that opens a turn,
-    /// which no turn hides.
+    /// and for a slash command's expansion after it, which no turn hides.
     static func turnKey(containing messageID: String, in messages: [ChatMessage]) -> String? {
         guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return nil }
         let openers = openerIndices(in: messages)
-        guard !openers.contains(index), let opener = openers.last(where: { $0 < index }) else { return nil }
+        guard !openers.contains(index), let opener = openers.last(where: { $0 < index }),
+              index >= workStart(openedAt: opener, in: messages) else { return nil }
         return messages[opener].id
     }
 
@@ -492,20 +508,41 @@ enum ChatTurnCollapse {
     /// in it was written. Input that arrived mid-turn is not the agent
     /// working. Nil where either end has no time.
     static func duration(from start: Date?, through work: ArraySlice<ChatMessage>) -> TimeInterval? {
-        guard let start,
-              let end = work.lazy.filter({ $0.role != .user }).compactMap({ $0.lastWrittenAt ?? $0.timestamp }).max()
-        else { return nil }
+        guard let start, let end = lastWrite(of: work) else { return nil }
         return max(0, end.timeIntervalSince(start))
     }
 
-    /// Each run of messages between a message that opens a turn and the next.
-    private static func workRuns(between openers: [Int], count: Int) -> [Range<Int>] {
-        var runs: [Range<Int>] = []
+    private static func lastWrite(of work: ArraySlice<ChatMessage>) -> Date? {
+        work.lazy.filter { $0.role != .user }.compactMap { $0.lastWrittenAt ?? $0.timestamp }.max()
+    }
+
+    /// Each turn's work: the messages after its opener and the next.
+    private static func workRuns(between openers: [Int], in messages: [ChatMessage]) -> [(opener: Int, run: Range<Int>)] {
+        var runs: [(opener: Int, run: Range<Int>)] = []
         for (position, opener) in openers.enumerated() {
-            let end = position + 1 < openers.count ? openers[position + 1] : count
-            if opener + 1 < end { runs.append(opener + 1..<end) }
+            let end = position + 1 < openers.count ? openers[position + 1] : messages.count
+            let start = workStart(openedAt: opener, in: messages)
+            if start < end { runs.append((opener, start..<end)) }
         }
         return runs
+    }
+
+    /// Where a turn's work begins: after its opener, and after the prompt or
+    /// skill body Claude Code expands a slash command into, which belongs
+    /// with the command above the turn's row.
+    private static func workStart(openedAt opener: Int, in messages: [ChatMessage]) -> Int {
+        let next = opener + 1
+        guard next < messages.count, isCommandExpansion(messages[next], after: messages[opener]) else { return next }
+        return next + 1
+    }
+
+    private static func isCommandExpansion(_ message: ChatMessage, after previous: ChatMessage) -> Bool {
+        guard previous.slashCommandText != nil, message.role == .user,
+              case .injected(let kind, _)? = message.blocks.first else { return false }
+        switch kind {
+        case .skill, .systemNote: return true
+        default: return false
+        }
     }
 
     /// What a collapsed turn hides.
@@ -520,16 +557,21 @@ enum ChatTurnCollapse {
     }
 
     /// Kept: the final reply, every notice, every question or plan, which
-    /// was the user's turn to answer, and every user-role line, which draws
-    /// as a one-line marker. The reply is the closing run of text and images
-    /// of the message that ended the turn: the last to carry `end_turn`, or
-    /// in a finished turn the last that `pauses`. Without one, a finished
-    /// turn, such as one interrupted, keeps the closing text of its last
-    /// assistant message, so a cut-off answer stays; a live turn keeps no
-    /// text, since any of it may yet be followed by a tool call. With
+    /// was the user's turn to answer, every subagent launch, whose row
+    /// tracks work that outlives the turn, and every user-role line but the
+    /// agent's own traffic (`foldsInput`). The reply is the closing run of
+    /// text and images of the message that ended the turn: the last to carry
+    /// `end_turn`, or in a finished turn the last that `pauses`. Without one,
+    /// a finished turn, such as one interrupted, keeps the closing text of
+    /// its last assistant message, so a cut-off answer stays; a live turn
+    /// keeps no text, since any of it may yet be followed by a tool call. With
     /// `keepsPendingCall`, the call the turn is parked on, the last block of
     /// its last message, stays too.
-    static func fold(of work: ArraySlice<ChatMessage>, replyIsFinal: Bool, keepsPendingCall: Bool = false) -> Fold {
+    static func fold(
+        of work: ArraySlice<ChatMessage>,
+        replyIsFinal: Bool,
+        keepsPendingCall: Bool = false
+    ) -> Fold {
         let last = work.last { $0.role == .assistant }
         let ending = endingMessage(of: work, replyIsFinal: replyIsFinal)
         let replyID = replyMessage(of: work, replyIsFinal: replyIsFinal)?.id
@@ -551,7 +593,25 @@ enum ChatTurnCollapse {
             }
             if !hidden.isEmpty { fold.hiddenBlocks[message.id] = hidden }
         }
+        for message in work where message.role == .user {
+            let hidden = IndexSet(message.blocks.indices.filter { index in
+                guard case .injected(let kind, _) = message.blocks[index] else { return false }
+                return foldsInput(kind)
+            })
+            guard !hidden.isEmpty else { continue }
+            fold.hiddenBlocks[message.id] = hidden
+            fold.hidesWork = true
+        }
         return fold
+    }
+
+    /// The agent's own traffic: a skill it ran, messages and notes from other
+    /// agents, and background tasks reporting back.
+    private static func foldsInput(_ kind: InjectedContent) -> Bool {
+        switch kind {
+        case .skill, .agentMessage, .sideSessionEvent, .taskNotification: true
+        default: false
+        }
     }
 
     /// The message whose closing text is the turn's reply: the last to carry
@@ -589,9 +649,17 @@ enum ChatTurnCollapse {
     private static func isKept(_ block: ChatBlock) -> Bool {
         switch block {
         case .notice: true
-        case .toolCall(let call): call.interactive != nil
+        case .toolCall(let call): call.interactive != nil || spawnsSubagent(call)
         default: false
         }
+    }
+
+    /// Codex names every collab call "Agent", its wait and close included,
+    /// and records which tool it was only in the summary (`CodexItemStore`).
+    private static func spawnsSubagent(_ call: ToolCall) -> Bool {
+        guard ChatSubagentOpener.spawnToolNames.contains(call.name) else { return false }
+        guard let detail = call.summary.detail, detail.hasPrefix("Agent(") else { return true }
+        return detail == "Agent(spawnAgent)"
     }
 }
 
