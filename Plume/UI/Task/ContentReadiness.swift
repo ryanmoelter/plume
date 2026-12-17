@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// What a tab's content needs before it counts as ready to show.
 enum ContentReadinessKind: Equatable {
@@ -19,36 +20,52 @@ enum ChatRowsExpectation: Equatable {
 /// The facts readiness is decided from, keyed by tab or task ID. Pure, so
 /// the rules are testable without views.
 ///
-/// Several windows can show one task, so a task stays mounted while any
-/// window's content holds it, and a chat stays mounted while any of its
-/// views does.
+/// Several windows can show one task, and each window's content has its own
+/// owner. A question asked for one owner counts only that owner's mount and
+/// chat views; one asked for no owner counts any window's.
 struct ContentReadinessState: Equatable {
+    /// A chat tab as one owner's content shows it. A nil owner is a chat
+    /// mounted outside any task's tab content.
+    struct ChatKey: Hashable {
+        let owner: UUID?
+        let tabID: UUID
+    }
+
     /// The task each window's tab content has mounted, by the owner that
     /// mounted it.
     private(set) var mountedContent: [UUID: UUID] = [:]
     /// How many views show each chat tab.
-    private(set) var chatMounts: [UUID: Int] = [:]
+    private(set) var chatMounts: [ChatKey: Int] = [:]
     /// Chat tabs whose surface has mounted every stage, with what the list
     /// is expected to show.
-    private(set) var chatSurfaces: [UUID: ChatRowsExpectation] = [:]
+    private(set) var chatSurfaces: [ChatKey: ChatRowsExpectation] = [:]
     /// Chat tabs whose list has placed rows since the surface mounted.
-    private(set) var rowsPlaced: Set<UUID> = []
+    private(set) var rowsPlaced: Set<ChatKey> = []
 
     func isTaskMounted(_ taskID: UUID) -> Bool {
         mountedContent.values.contains(taskID)
     }
 
-    func isReady(tabID: UUID, taskID: UUID, kind: ContentReadinessKind) -> Bool {
-        guard isTaskMounted(taskID) else { return false }
+    func isReady(tabID: UUID, taskID: UUID, kind: ContentReadinessKind, owner: UUID? = nil) -> Bool {
+        if let owner {
+            guard mountedContent[owner] == taskID else { return false }
+        } else {
+            guard isTaskMounted(taskID) else { return false }
+        }
         switch kind {
         case .mounted:
             return true
         case .chat:
-            switch chatSurfaces[tabID] {
-            case nil, .waitingForTranscript: return false
-            case .noRows: return true
-            case .showsRows: return rowsPlaced.contains(tabID)
-            }
+            if let owner { return isChatReady(ChatKey(owner: owner, tabID: tabID)) }
+            return chatSurfaces.keys.contains { $0.tabID == tabID && isChatReady($0) }
+        }
+    }
+
+    private func isChatReady(_ key: ChatKey) -> Bool {
+        switch chatSurfaces[key] {
+        case nil, .waitingForTranscript: false
+        case .noRows: true
+        case .showsRows: rowsPlaced.contains(key)
         }
     }
 
@@ -57,30 +74,36 @@ struct ContentReadinessState: Equatable {
         mountedContent[owner] = taskID
     }
 
-    mutating func setChatSurface(_ expectation: ChatRowsExpectation?, tabID: UUID) {
-        chatSurfaces[tabID] = expectation
+    mutating func setChatSurface(_ expectation: ChatRowsExpectation?, tabID: UUID, owner: UUID? = nil) {
+        chatSurfaces[ChatKey(owner: owner, tabID: tabID)] = expectation
     }
 
     /// Returns whether this changed anything, so a list placing rows on every
     /// pass costs a set lookup.
     @discardableResult
-    mutating func noteRowsPlaced(tabID: UUID) -> Bool {
-        rowsPlaced.insert(tabID).inserted
+    mutating func noteRowsPlaced(tabID: UUID, owner: UUID? = nil) -> Bool {
+        rowsPlaced.insert(ChatKey(owner: owner, tabID: tabID)).inserted
     }
 
-    mutating func chatMounted(tabID: UUID) {
-        chatMounts[tabID, default: 0] += 1
+    mutating func chatMounted(tabID: UUID, owner: UUID? = nil) {
+        chatMounts[ChatKey(owner: owner, tabID: tabID), default: 0] += 1
     }
 
-    /// The last view of a chat unmounting forgets its rows, so the next
-    /// mount waits for its own.
-    mutating func chatUnmounted(tabID: UUID) {
-        let remaining = (chatMounts[tabID] ?? 0) - 1
-        chatMounts[tabID] = remaining > 0 ? remaining : nil
+    /// An owner's last view of a chat unmounting forgets its rows, so the
+    /// next mount waits for its own.
+    mutating func chatUnmounted(tabID: UUID, owner: UUID? = nil) {
+        let key = ChatKey(owner: owner, tabID: tabID)
+        let remaining = (chatMounts[key] ?? 0) - 1
+        chatMounts[key] = remaining > 0 ? remaining : nil
         guard remaining <= 0 else { return }
-        chatSurfaces[tabID] = nil
-        rowsPlaced.remove(tabID)
+        chatSurfaces[key] = nil
+        rowsPlaced.remove(key)
     }
+}
+
+extension EnvironmentValues {
+    /// The owner whose tab content holds this view, for `ContentReadiness`.
+    @Entry var contentReadinessOwner: UUID?
 }
 
 /// Answers when a tab's content is ready to be revealed: mounted, and for a
@@ -105,11 +128,19 @@ final class ContentReadiness {
         let tabID: UUID
         let taskID: UUID
         let kind: ContentReadinessKind
+        /// The window whose content must be ready; nil accepts any window's.
+        private(set) var window: ObjectIdentifier?
 
         init(tabID: UUID, taskID: UUID, kind: ContentReadinessKind) {
             self.tabID = tabID
             self.taskID = taskID
             self.kind = kind
+        }
+
+        func scoped(toWindow window: ObjectIdentifier) -> Target {
+            var scoped = self
+            scoped.window = window
+            return scoped
         }
 
         init?(_ tab: TaskTab) {
@@ -134,6 +165,8 @@ final class ContentReadiness {
     static let defaultTimeout: TimeInterval = 4
 
     private(set) var state = ContentReadinessState()
+    /// The owner of each window's tab content.
+    private var windowOwners: [ObjectIdentifier: UUID] = [:]
 
     private var waiters: [UUID: Waiter] = [:]
     private var isDeliveryScheduled = false
@@ -143,8 +176,14 @@ final class ContentReadiness {
         let callback: @MainActor (Outcome) -> Void
     }
 
+    /// A target scoped to a window that has no tab content yet is not ready.
     func isReady(_ target: Target) -> Bool {
-        state.isReady(tabID: target.tabID, taskID: target.taskID, kind: target.kind)
+        var owner: UUID?
+        if let window = target.window {
+            guard let windowOwner = windowOwners[window] else { return false }
+            owner = windowOwner
+        }
+        return state.isReady(tabID: target.tabID, taskID: target.taskID, kind: target.kind, owner: owner)
     }
 
     /// `callback` runs once on the main actor: `.ready` after the frame that
@@ -173,23 +212,32 @@ final class ContentReadiness {
         scheduleDelivery()
     }
 
-    func setChatSurface(_ expectation: ChatRowsExpectation, tabID: UUID) {
-        guard state.chatSurfaces[tabID] != expectation else { return }
-        state.setChatSurface(expectation, tabID: tabID)
+    /// `window` nil forgets `owner`'s window.
+    func setWindow(_ window: ObjectIdentifier?, for owner: UUID) {
+        let previous = windowOwners.first { $0.value == owner }?.key
+        guard previous != window else { return }
+        if let previous { windowOwners[previous] = nil }
+        if let window { windowOwners[window] = owner }
         scheduleDelivery()
     }
 
-    func chatMounted(tabID: UUID) {
-        state.chatMounted(tabID: tabID)
+    func setChatSurface(_ expectation: ChatRowsExpectation, tabID: UUID, owner: UUID?) {
+        guard state.chatSurfaces[.init(owner: owner, tabID: tabID)] != expectation else { return }
+        state.setChatSurface(expectation, tabID: tabID, owner: owner)
+        scheduleDelivery()
     }
 
-    func chatUnmounted(tabID: UUID) {
-        state.chatUnmounted(tabID: tabID)
+    func chatMounted(tabID: UUID, owner: UUID?) {
+        state.chatMounted(tabID: tabID, owner: owner)
     }
 
-    func noteRowsPlaced(tabID: UUID) {
-        guard !state.rowsPlaced.contains(tabID) else { return }
-        state.noteRowsPlaced(tabID: tabID)
+    func chatUnmounted(tabID: UUID, owner: UUID?) {
+        state.chatUnmounted(tabID: tabID, owner: owner)
+    }
+
+    func noteRowsPlaced(tabID: UUID, owner: UUID?) {
+        guard !state.rowsPlaced.contains(.init(owner: owner, tabID: tabID)) else { return }
+        state.noteRowsPlaced(tabID: tabID, owner: owner)
         scheduleDelivery()
     }
 

@@ -8,7 +8,7 @@ import Testing
 /// placed; one still waiting on its transcript is never ready. A task or chat
 /// stays mounted while any window shows it, the last unmount forgets a
 /// chat's rows, and the store calls back once, after a commit, or on its
-/// timeout.
+/// timeout. A target scoped to a window counts only that window's content.
 @MainActor
 struct ContentReadinessTests {
     let task = UUID()
@@ -81,7 +81,59 @@ struct ContentReadinessTests {
         state.setContent(nil, mountedBy: window)
         state.chatUnmounted(tabID: tab)
         #expect(!state.isReady(tabID: tab, taskID: task, kind: .mounted))
-        #expect(state.chatSurfaces[tab] == nil && !state.rowsPlaced.contains(tab))
+        let key = ContentReadinessState.ChatKey(owner: nil, tabID: tab)
+        #expect(state.chatSurfaces[key] == nil && !state.rowsPlaced.contains(key))
+    }
+
+    @Test func anOwnerCountsOnlyItsOwnMountAndRows() {
+        let otherWindow = UUID()
+        var state = ContentReadinessState()
+        state.setContent(task, mountedBy: otherWindow)
+        state.chatMounted(tabID: tab, owner: otherWindow)
+        state.setChatSurface(.showsRows, tabID: tab, owner: otherWindow)
+        state.noteRowsPlaced(tabID: tab, owner: otherWindow)
+        #expect(state.isReady(tabID: tab, taskID: task, kind: .chat))
+        #expect(!state.isReady(tabID: tab, taskID: task, kind: .mounted, owner: window))
+        #expect(!state.isReady(tabID: tab, taskID: task, kind: .chat, owner: window))
+
+        state.setContent(task, mountedBy: window)
+        #expect(state.isReady(tabID: tab, taskID: task, kind: .mounted, owner: window))
+        state.chatMounted(tabID: tab, owner: window)
+        state.setChatSurface(.showsRows, tabID: tab, owner: window)
+        #expect(!state.isReady(tabID: tab, taskID: task, kind: .chat, owner: window))
+        state.noteRowsPlaced(tabID: tab, owner: window)
+        #expect(state.isReady(tabID: tab, taskID: task, kind: .chat, owner: window))
+    }
+
+    @Test func unmountingInOneOwnerKeepsTheOthersRows() {
+        let otherWindow = UUID()
+        var state = ContentReadinessState()
+        state.setContent(task, mountedBy: otherWindow)
+        for owner in [window, otherWindow] {
+            state.chatMounted(tabID: tab, owner: owner)
+            state.setChatSurface(.showsRows, tabID: tab, owner: owner)
+            state.noteRowsPlaced(tabID: tab, owner: owner)
+        }
+        state.chatUnmounted(tabID: tab, owner: window)
+        #expect(state.isReady(tabID: tab, taskID: task, kind: .chat, owner: otherWindow))
+        #expect(!state.rowsPlaced.contains(.init(owner: window, tabID: tab)))
+    }
+
+    @Test func aTargetScopedToAWindowWaitsForThatWindowsContent() {
+        let store = ContentReadiness()
+        let windowID = ObjectIdentifier(NSObject())
+        let otherOwner = UUID()
+        store.setContent(task, mountedBy: otherOwner)
+        let target = ContentReadiness.Target(tabID: tab, taskID: task, kind: .mounted)
+        #expect(store.isReady(target))
+        let scoped = target.scoped(toWindow: windowID)
+        #expect(!store.isReady(scoped))
+        store.setWindow(windowID, for: window)
+        #expect(!store.isReady(scoped))
+        store.setContent(task, mountedBy: window)
+        #expect(store.isReady(scoped))
+        store.setWindow(nil, for: window)
+        #expect(!store.isReady(scoped))
     }
 
     @Test func storeCallsBackOnceWhenReady() async {

@@ -32,6 +32,7 @@ struct TaskDetailView: View {
         .background(WindowProbe { window in
             PullRequestOpening.shared.setWindow(window, for: openingOwner)
             MarkdownTabOpening.shared.setWindow(window, for: openingOwner)
+            ContentReadiness.shared.setWindow(window.map(ObjectIdentifier.init), for: readinessOwner)
         })
         .onChange(of: task.id, initial: true) { old, _ in
             registerPullRequestOpening()
@@ -45,6 +46,7 @@ struct TaskDetailView: View {
         .onAppear { if contentTask == nil { mountContent(of: task) } }
         .onDisappear {
             ContentReadiness.shared.setContent(nil, mountedBy: readinessOwner)
+            ContentReadiness.shared.setWindow(nil, for: readinessOwner)
             contentRequest.taskID = nil
             contentTask = nil
             PullRequestOpening.shared.unregister(owner: openingOwner)
@@ -128,6 +130,7 @@ struct TaskDetailView: View {
                             committedLayout: outgoing?.layout ?? committed,
                             draggedFraction: isOutgoing ? .constant(nil) : $draggedFraction
                         )
+                        .environment(\.contentReadinessOwner, readinessOwner)
                     } else {
                         Color.clear
                     }

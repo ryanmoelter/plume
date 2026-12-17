@@ -7,6 +7,7 @@ import SwiftUI
 struct ChatListInputs: Equatable {
     var pieces: [ChatPiece] = []
     var tabID: UUID?
+    var readinessOwner: UUID?
     /// Room above the first message for whatever floats over the list's top
     /// edge.
     var leadingInset: CGFloat = 0
@@ -1222,7 +1223,7 @@ final class ChatListController: NSObject {
         #endif
         publishVisibleIDs(offset: offset)
         logPass(offset: offset, viewport: viewport)
-        if hasRealizedRows, let tabID = inputs.tabID { ContentReadiness.shared.noteRowsPlaced(tabID: tabID) }
+        if hasRealizedRows, let tabID = inputs.tabID { ContentReadiness.shared.noteRowsPlaced(tabID: tabID, owner: inputs.readinessOwner) }
         #if DEBUG
         if hasRealizedRows {
             SwitchLatencyProbe.noteRowsPlaced(tabID: inputs.tabID) { messageID in

@@ -14,6 +14,7 @@ struct ChatTabView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.contentReadinessOwner) private var readinessOwner
     @State private var settings = AppSettings.shared
     @State private var paneFocus = PaneFocusState()
     @State private var planPresentation = PlanPresentation.hidden(.closed)
@@ -622,13 +623,13 @@ struct ChatTabView: View, ThemedView {
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
         .onAppear { registerWatchIfNeeded() }
         .onAppear {
-            ContentReadiness.shared.chatMounted(tabID: tab.id)
+            ContentReadiness.shared.chatMounted(tabID: tab.id, owner: readinessOwner)
             ChatSurfaceStage.mount(after: .rows, advanceSurface)
         }
         .onChange(of: readinessExpectation, initial: true) { _, expectation in
-            if let expectation { ContentReadiness.shared.setChatSurface(expectation, tabID: tab.id) }
+            if let expectation { ContentReadiness.shared.setChatSurface(expectation, tabID: tab.id, owner: readinessOwner) }
         }
-        .onDisappear { ContentReadiness.shared.chatUnmounted(tabID: tab.id) }
+        .onDisappear { ContentReadiness.shared.chatUnmounted(tabID: tab.id, owner: readinessOwner) }
         .task(id: folderRowsInput) {
             let input = folderRowsInput
             let rows = await Task.detached { input.rows() }.value

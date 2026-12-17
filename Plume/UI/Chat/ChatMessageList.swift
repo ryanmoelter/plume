@@ -154,6 +154,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @Environment(\.chatFontSize) private var chatFontSize
     @Environment(\.chatLinkDirectory) private var linkDirectory
     @Environment(\.paneFocus) private var paneFocus
+    @Environment(\.contentReadinessOwner) private var readinessOwner
 
     /// The minimap overlays the list rather than taking a column beside it, so
     /// the list gets the whole viewport and centers its columns in the same
@@ -205,6 +206,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             inputs: ChatListInputs(
                 pieces: shownPieces,
                 tabID: tabID,
+                readinessOwner: readinessOwner,
                 leadingInset: topInset,
                 sideReserve: trailingReserve,
                 animate: settings.animateChatMotion,

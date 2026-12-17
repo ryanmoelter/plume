@@ -507,6 +507,7 @@ final class SwitchTransitionController {
     /// Reveals the incoming content once every target is ready, or once
     /// readiness gives up, and fades the indicator in if that takes long.
     private func awaitReveal(of targets: [ContentReadiness.Target], overlay: SwitchOverlayView, duration: CFTimeInterval, token: Int, minimumWait: CFTimeInterval = 0) {
+        let targets = window.map { window in targets.map { $0.scoped(toWindow: ObjectIdentifier(window)) } } ?? targets
         let began = CACurrentMediaTime()
         #if DEBUG
         SwitchLatencyProbe.awaitReveal()
