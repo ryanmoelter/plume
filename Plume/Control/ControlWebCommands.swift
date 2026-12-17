@@ -52,6 +52,8 @@ nonisolated struct WebPendingRequestState: Encodable, Equatable {
     let kind: String
     /// The app's name, or the file's; nil for a download whose page names no file.
     let name: String?
+    /// What an app would open, for `openApp`.
+    let target: String?
 }
 
 nonisolated struct WebDownloadState: Encodable, Equatable {
@@ -105,7 +107,7 @@ enum ControlWebCommands {
         return WebStateResult(
             tabID: tab.id,
             taskID: tab.task?.id,
-            url: page?.url?.absoluteString ?? tab.webURL,
+            url: page?.displayedURL?.absoluteString ?? tab.webURL,
             title: page?.title ?? tab.title,
             isOpen: page != nil,
             isLoading: page?.isLoading ?? false,
@@ -113,7 +115,7 @@ enum ControlWebCommands {
             canGoForward: page?.canGoForward ?? false,
             error: page?.loadError,
             lastDownload: page?.lastDownload.map(downloadState),
-            pendingRequest: page?.pendingRequest.map { WebPendingRequestState(kind: $0.kind.rawValue, name: $0.name) },
+            pendingRequest: page?.pendingRequest.map { WebPendingRequestState(kind: $0.kind.rawValue, name: $0.name, target: $0.target) },
             pendingDialog: page?.pendingDialog.map {
                 WebDialogState(
                     kind: $0.kind.rawValue, host: $0.host, message: $0.message,

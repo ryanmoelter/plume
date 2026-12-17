@@ -627,6 +627,9 @@ final class CLICommandHandler {
         guard let url = URL(string: params.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host() != nil else {
             return .failure("not an http or https URL: \(params.url)")
         }
+        guard !WebAddress.hasUserInfo(url) else {
+            return .failure("won't open a URL that carries a user name or password")
+        }
         let found: (task: WorkTask, context: ModelContext)?
         if let taskID = params.taskID {
             found = frontmostFirst.lazy.compactMap { window in window.task(taskID).map { (task: $0, context: window.context) } }.first

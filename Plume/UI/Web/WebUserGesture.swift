@@ -22,6 +22,9 @@ nonisolated struct WebUserGesture: Equatable {
     /// Every gesture up to this one is spent.
     private var spentThrough: ID = 0
 
+    /// The latest input's gesture, spent or not; 0 before any input.
+    var latest: ID { current }
+
     /// A mouse-down or key-down.
     mutating func begin(at time: TimeInterval) {
         current += 1
@@ -58,6 +61,35 @@ nonisolated struct WebUserGesture: Equatable {
         guard !isSpent(id) else { return false }
         spentThrough = max(spentThrough, id)
         return true
+    }
+
+    /// Whether a key-down is the user acting on the page. A held key's
+    /// repeats would otherwise start a window or a download each, Esc
+    /// cancels, and a ⌘ chord belongs to the menus.
+    static func keyDownBegins(isRepeat: Bool, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        let escape: UInt16 = 53
+        return !isRepeat && keyCode != escape && !modifiers.contains(.command)
+    }
+}
+
+/// A page may ask the user for something without a gesture once per
+/// main-frame navigation, so it can't put request after request under the
+/// pointer. A later ask is dropped until the user clicks or types in the
+/// page, or the page navigates.
+nonisolated struct WebGesturelessRequests {
+    /// The latest gesture when the page last asked without one, if it has
+    /// since this navigation began.
+    private var usedAt: WebUserGesture.ID?
+
+    mutating func admit(userActivated: Bool, latestGesture: WebUserGesture.ID) -> Bool {
+        if userActivated { return true }
+        if usedAt == latestGesture { return false }
+        usedAt = latestGesture
+        return true
+    }
+
+    mutating func pageNavigated() {
+        usedAt = nil
     }
 }
 
@@ -122,7 +154,9 @@ final class WebTabWebView: WKWebView {
     }
 
     override func keyDown(with event: NSEvent) {
-        gesture.begin(at: event.timestamp)
+        if WebUserGesture.keyDownBegins(isRepeat: event.isARepeat, keyCode: event.keyCode, modifiers: event.modifierFlags) {
+            gesture.begin(at: event.timestamp)
+        }
         super.keyDown(with: event)
     }
 
@@ -158,6 +192,18 @@ nonisolated struct WebPendingRequest: Identifiable, Equatable {
     let kind: Kind
     /// The app's name, or the file's; nil for a download whose page names no file.
     let name: String?
+    /// What an app would be asked to open (`WebAddress.requestTarget`).
+    let target: String?
+
+    init(kind: Kind, name: String?, target: String? = nil) {
+        self.kind = kind
+        self.name = name.map(WebDownloads.withoutInvisibles)
+        self.target = target
+    }
+
+    /// How long the bar's Open and Download stay disabled after it appears,
+    /// so a click aimed at the page can't land on them.
+    static let armingDelay: Duration = .milliseconds(500)
 
     var message: String {
         switch kind {

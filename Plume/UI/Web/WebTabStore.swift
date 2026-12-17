@@ -54,7 +54,14 @@ final class WebTabPage {
     )
 
     let tabID: UUID
+    /// The view's URL, which names a navigation's destination as soon as it
+    /// starts. Only internal state reads it; the user sees `displayedURL`.
     private(set) var url: URL?
+    /// The page the tab actually shows: set when a navigation commits, and
+    /// when the page changes its URL without one once nothing is loading. A
+    /// page can start a navigation to any site that never answers, so the
+    /// address bar never names a page before it commits.
+    private(set) var displayedURL: URL?
     private(set) var title: String?
     private(set) var canGoBack = false
     private(set) var canGoForward = false
@@ -97,6 +104,9 @@ final class WebTabPage {
     /// Set from a load's start until it commits or fails, while the view's
     /// URL names a page that may never show.
     @ObservationIgnored private var hasProvisionalNavigation = false
+    /// Until a navigation commits, the view's URL names only a page that may
+    /// never show, even once loading stops.
+    @ObservationIgnored private var hasCommitted = false
     @ObservationIgnored private var lastCrash: Date?
     @ObservationIgnored private let didSaveURL: (URL) -> Void
     @ObservationIgnored private let didChangeTitle: (String) -> Void
@@ -165,21 +175,24 @@ final class WebTabPage {
         if titleChanged, let title { didChangeTitle(title) }
     }
 
-    /// Saves the URL a page reached without a new navigation, like a
-    /// single-page app's `pushState`.
+    /// Shows and saves the URL a page reached without a new navigation, like
+    /// a single-page app's `pushState`.
     private func saveSameDocumentURL() {
-        let saved = Self.sameDocumentURL(
-            webView.url, isLoading: webView.isLoading, hasProvisionalNavigation: hasProvisionalNavigation
-        )
-        if let saved { didSaveURL(saved) }
+        guard hasCommitted,
+              let settled = Self.settledURL(
+                  webView.url, isLoading: webView.isLoading, hasProvisionalNavigation: hasProvisionalNavigation
+              )
+        else { return }
+        if displayedURL != settled { displayedURL = settled }
+        if let saved = WebAddress.savedURL(for: settled, isProvisional: false) { didSaveURL(saved) }
     }
 
     /// Back, Forward and a swipe change the view's URL, and start it loading,
     /// before WebKit reports their navigation, so a URL counts only once the
     /// view stops loading. A navigation that failed has put the view's URL
-    /// back by then; one that committed saved itself.
-    nonisolated static func sameDocumentURL(_ url: URL?, isLoading: Bool, hasProvisionalNavigation: Bool) -> URL? {
-        WebAddress.savedURL(for: url, isProvisional: isLoading || hasProvisionalNavigation)
+    /// back by then; one that committed showed and saved itself.
+    nonisolated static func settledURL(_ url: URL?, isLoading: Bool, hasProvisionalNavigation: Bool) -> URL? {
+        isLoading || hasProvisionalNavigation ? nil : url
     }
 
     func load(_ url: URL) {
@@ -327,7 +340,7 @@ final class WebTabPage {
     fileprivate func ask(
         _ request: WebPendingRequest, holding navigation: WKNavigation? = nil, answer: @escaping (Bool) -> Void
     ) {
-        let repeats = pendingRequest.map { $0.kind == request.kind && $0.name == request.name } ?? false
+        let repeats = pendingRequest.map { $0.kind == request.kind && $0.name == request.name && $0.target == request.target } ?? false
         let previous = answerPending
         answerPending = answer
         pendingNavigation = navigation
@@ -338,6 +351,8 @@ final class WebTabPage {
 
     fileprivate func committed(_ url: URL) {
         hasProvisionalNavigation = false
+        hasCommitted = true
+        if displayedURL != url { displayedURL = url }
         // A request belongs to the page that made it.
         answerPendingRequest(allow: false)
         if let saved = WebAddress.savedURL(for: url, isProvisional: false) { didSaveURL(saved) }
@@ -437,6 +452,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     weak var page: WebTabPage?
     private var downloads: [ObjectIdentifier: RunningDownload] = [:]
     private var navigationGestures = WebNavigationGestures()
+    private var gesturelessRequests = WebGesturelessRequests()
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -469,7 +485,9 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         let policy = WebAddress.policy(for: url)
         if navigationAction.shouldPerformDownload, policy == .allowInTab {
             let userActivated = spendGesture(in: webView)
-            decideDownload(WebAddress.downloadPolicy(userActivated: userActivated), named: Self.fileName(in: url)) {
+            decideDownload(
+                WebAddress.downloadPolicy(userActivated: userActivated), named: Self.fileName(in: url), in: webView
+            ) {
                 decisionHandler($0 ? .download : .cancel)
             }
             return
@@ -482,7 +500,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
             decisionHandler(.allow)
         case .askToOpen:
             decisionHandler(.cancel)
-            askToOpen(url)
+            askToOpen(url, in: webView, userActivated: activeGesture(in: webView) != nil)
         case .cancel, .openExternally:
             decisionHandler(.cancel)
         }
@@ -507,24 +525,33 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
 
     /// Asks before handing `url` to the app that opens it, and does nothing
     /// when no app does.
-    private func askToOpen(_ url: URL) {
-        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
+    private func askToOpen(_ url: URL, in webView: WKWebView, userActivated: Bool) {
+        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url),
+              admitsRequest(in: webView, userActivated: userActivated)
+        else { return }
         var name = FileManager.default.displayName(atPath: app.path)
         if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
-        page?.ask(WebPendingRequest(kind: .openApp, name: name)) { allow in
+        let request = WebPendingRequest(kind: .openApp, name: name, target: WebAddress.requestTarget(for: url))
+        page?.ask(request) { allow in
             if allow { NSWorkspace.shared.open(url) }
         }
     }
 
+    private func admitsRequest(in webView: WKWebView, userActivated: Bool) -> Bool {
+        let latest = (webView as? WebTabWebView)?.gesture.latest ?? 0
+        return gesturelessRequests.admit(userActivated: userActivated, latestGesture: latest)
+    }
+
+    /// An ask to download only ever comes without a gesture.
     private func decideDownload(
         _ policy: WebAddress.ResponsePolicy, named name: String?, holding navigation: WKNavigation? = nil,
-        decide: @escaping (Bool) -> Void
+        in webView: WKWebView, decide: @escaping (Bool) -> Void
     ) {
         switch policy {
         case .download:
             decide(true)
         case .askToDownload:
-            guard let page else { return decide(false) }
+            guard let page, admitsRequest(in: webView, userActivated: false) else { return decide(false) }
             page.ask(WebPendingRequest(kind: .download, name: name), holding: navigation, answer: decide)
         case .allow, .cancel:
             decide(false)
@@ -558,13 +585,14 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         case .cancel:
             decisionHandler(.cancel)
         case .download, .askToDownload:
-            decideDownload(policy, named: navigationResponse.response.suggestedFilename, holding: navigation) {
+            decideDownload(policy, named: navigationResponse.response.suggestedFilename, holding: navigation, in: webView) {
                 decisionHandler($0 ? .download : .cancel)
             }
         }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        gesturelessRequests.pageNavigated()
         if let url = webView.url { page?.committed(url) }
     }
 
@@ -595,9 +623,10 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let url = navigationAction.request.url else { return nil }
-        switch WebAddress.newWindowPolicy(for: url, userActivated: spendGesture(in: webView)) {
+        let userActivated = spendGesture(in: webView)
+        switch WebAddress.newWindowPolicy(for: url, userActivated: userActivated) {
         case .openExternally: NSWorkspace.shared.open(url)
-        case .askToOpen: askToOpen(url)
+        case .askToOpen: askToOpen(url, in: webView, userActivated: userActivated)
         case .allowInTab, .cancel: break
         }
         return nil

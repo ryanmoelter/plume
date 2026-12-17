@@ -64,7 +64,7 @@ nonisolated enum WebDownloads {
     static func destination(
         suggested: String, in folder: URL, reserved: Set<URL> = [], exists: (URL) -> Bool
     ) -> URL {
-        var name = suggested
+        var name = withoutInvisibles(suggested)
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -83,6 +83,17 @@ nonisolated enum WebDownloads {
             number += 1
         }
         return candidate
+    }
+
+    /// `name` without format characters (Unicode's Cf, the bidi overrides
+    /// among them) or control characters, either of which can disguise a
+    /// file's real extension.
+    static func withoutInvisibles(_ name: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: name.unicodeScalars.filter {
+            ![.format, .control].contains($0.properties.generalCategory)
+        })
+        return String(scalars)
     }
 
     /// The file system's limit on a file name, in UTF-8 bytes.

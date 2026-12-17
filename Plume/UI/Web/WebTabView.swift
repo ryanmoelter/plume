@@ -167,7 +167,7 @@ private struct WebNavigationBar: View {
                 LinkOpenIcon.symbol, help: "Open in Browser", id: AccessibilityID.webOpenInBrowserButton,
                 action: openInBrowser
             )
-            .disabled(page.url == nil)
+            .disabled(shownURL == nil)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -176,7 +176,7 @@ private struct WebNavigationBar: View {
         .animation(.easeInOut(duration: 0.25), value: page.lastDownload)
         // Blurring the field resyncs it, so a page changing its URL never
         // replaces what the user is typing.
-        .onChange(of: page.url, initial: true) { if !addressFocused { showCurrentAddress() } }
+        .onChange(of: page.displayedURL, initial: true) { if !addressFocused { showCurrentAddress() } }
         .onChange(of: addressFocused) { if !addressFocused { showCurrentAddress() } }
         .onChange(of: page.addressFocusRequest) {
             addressFocused = true
@@ -188,11 +188,27 @@ private struct WebNavigationBar: View {
         }
     }
 
+    /// The page the bar names: the one the tab shows, or before it first
+    /// commits, the one it saved.
+    private var shownURL: URL? {
+        page.displayedURL ?? tab.webURL.flatMap(URL.init(string:))
+    }
+
     private var addressField: some View {
-        TextField("Address", text: $address, prompt: Text("Enter an address"))
+        let resting = addressFocused ? nil : WebAddress.restingParts(for: shownURL)
+        return TextField("Address", text: $address, prompt: Text("Enter an address"))
             .textFieldStyle(.plain)
             .font(.callout)
             .lineLimit(1)
+            // At rest the label draws the address; the field stays beneath
+            // it, transparent, so a click still lands in the field.
+            .foregroundStyle(resting == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.clear))
+            .overlay(alignment: .leading) {
+                if let resting {
+                    WebRestingAddress(parts: resting)
+                        .allowsHitTesting(false)
+                }
+            }
             .focused($addressFocused)
             .onSubmit(submit)
             .onExitCommand {
@@ -210,7 +226,7 @@ private struct WebNavigationBar: View {
             .plumeID(
                 AccessibilityID.webAddressField,
                 label: tab.id.uuidString,
-                value: WebAddress.displayString(for: page.url),
+                value: WebAddress.displayString(for: page.displayedURL),
                 setValue: { text in
                     address = text
                     submit()
@@ -234,7 +250,7 @@ private struct WebNavigationBar: View {
     }
 
     private func showCurrentAddress() {
-        let current = WebAddress.displayString(for: page.url ?? tab.webURL.flatMap(URL.init(string:)))
+        let current = WebAddress.displayString(for: shownURL)
         if address != current { address = current }
     }
 
@@ -248,8 +264,32 @@ private struct WebNavigationBar: View {
     }
 
     private func openInBrowser() {
-        guard let url = page.url else { return }
+        guard let url = shownURL else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// The address while the user isn't editing it: the registrable domain in
+/// full and in the primary color, and the rest secondary, giving way first
+/// after the domain and then before it.
+private struct WebRestingAddress: View {
+    let parts: WebAddressParts
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(parts.subdomain)
+                .foregroundStyle(.secondary)
+                .truncationMode(.head)
+                .layoutPriority(1)
+            Text(parts.domain)
+                .fixedSize()
+                .layoutPriority(2)
+            Text(parts.rest)
+                .foregroundStyle(.secondary)
+                .truncationMode(.tail)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -364,18 +404,28 @@ private struct WebRequestBar: View {
     let request: WebPendingRequest
     let answer: (Bool) -> Void
 
+    @State private var armedRequest: UUID?
+
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: request.kind == .openApp ? "arrow.up.forward.app" : "arrow.down.circle")
                 .foregroundStyle(.secondary)
-            Text(request.message)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(request.message)
+                if let target = request.target {
+                    Text(target)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .truncationMode(.middle)
             Spacer(minLength: 8)
             Button("Ignore", action: ignore)
                 .plumeID(AccessibilityID.webRequestIgnoreButton, label: label, invoke: ignore)
             Button(request.allowTitle, action: allow)
                 .plumeID(AccessibilityID.webRequestAllowButton, label: label, value: request.allowTitle, invoke: allow)
+                .disabled(armedRequest != request.id)
         }
         .font(.callout)
         .controlSize(.small)
@@ -385,9 +435,16 @@ private struct WebRequestBar: View {
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
         .plumeID(AccessibilityID.webRequestBar, label: label, value: request.kind.rawValue)
+        .task(id: request.id) {
+            try? await Task.sleep(for: WebPendingRequest.armingDelay)
+            if !Task.isCancelled { armedRequest = request.id }
+        }
     }
 
-    private func allow() { answer(true) }
+    private func allow() {
+        guard armedRequest == request.id else { return }
+        answer(true)
+    }
     private func ignore() { answer(false) }
 }
 
@@ -529,7 +586,7 @@ private struct WebViewSlot: View {
         ZStack {
             if page.viewOwner == nil || page.viewOwner == id {
                 WebViewHost(webView: page.webView)
-                    .plumeID(AccessibilityID.webView, label: page.tabID.uuidString, value: page.url?.absoluteString)
+                    .plumeID(AccessibilityID.webView, label: page.tabID.uuidString, value: page.displayedURL?.absoluteString)
             } else {
                 ContentUnavailableView {
                     Label("Open in another window", systemImage: "macwindow.on.rectangle")

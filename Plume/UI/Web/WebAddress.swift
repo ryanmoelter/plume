@@ -53,10 +53,31 @@ nonisolated enum WebAddress {
     /// page can be loaded again after a relaunch. A `blob:` URL dies with its
     /// page, and a `data:` URL can be megabytes long. A sign-in page is never
     /// saved, so a signed-out artifact's redirect to it keeps the artifact.
+    ///
+    /// The store is a plain file, so a saved URL carries no user name or
+    /// password, and only a claude.ai one keeps its query and fragment:
+    /// elsewhere they often hold an OAuth code or a token.
     static func savedURL(for url: URL?, isProvisional: Bool) -> URL? {
-        guard !isProvisional, let url, let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", !isSignIn(url) else { return nil }
-        return url
+        guard !isProvisional, let url, isSavable(url),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return nil }
+        components.user = nil
+        components.password = nil
+        if !isClaude(url) {
+            components.query = nil
+            components.fragment = nil
+        }
+        return components.url
+    }
+
+    private static func isSavable(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+        return !isSignIn(url)
+    }
+
+    private static func isClaude(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        return host == "claude.ai" || host.hasSuffix(".claude.ai")
     }
 
     private static let signInHosts: Set<String> = [
@@ -66,9 +87,15 @@ nonisolated enum WebAddress {
     private static func isSignIn(_ url: URL) -> Bool {
         guard let host = url.host()?.lowercased() else { return false }
         if signInHosts.contains(host) { return true }
-        guard host == "claude.ai" || host.hasSuffix(".claude.ai") else { return false }
+        guard isClaude(url) else { return false }
         let path = url.path().lowercased()
         return ["/login", "/sso-callback"].contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    /// `https://claude.ai@evil.example` reads as claude.ai, so the tab
+    /// never loads an address that carries a user name or password.
+    static func hasUserInfo(_ url: URL) -> Bool {
+        url.user() != nil || url.password() != nil
     }
 
     /// The URL typed text names, or nil when it names none. A bare host
@@ -78,13 +105,17 @@ nonisolated enum WebAddress {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return nil }
         if let scheme = scheme(of: trimmed) {
-            guard scheme == "http" || scheme == "https", let url = URL(string: trimmed), url.host() != nil else { return nil }
+            guard scheme == "http" || scheme == "https", let url = URL(string: trimmed), url.host() != nil,
+                  !hasUserInfo(url)
+            else { return nil }
             return url
         }
         let host = trimmed.prefix { $0 != "/" && $0 != ":" && $0 != "?" && $0 != "#" }
         guard host.contains(".") || host == "localhost" else { return nil }
         let isLocal = host == "localhost" || host.allSatisfy { $0.isNumber || $0 == "." }
-        guard let url = URL(string: (isLocal ? "http://" : "https://") + trimmed), url.host() != nil else { return nil }
+        guard let url = URL(string: (isLocal ? "http://" : "https://") + trimmed), url.host() != nil,
+              !hasUserInfo(url)
+        else { return nil }
         return url
     }
 
@@ -101,10 +132,70 @@ nonisolated enum WebAddress {
         return rest.first?.isNumber == true ? nil : candidate.lowercased()
     }
 
-    /// What the address field shows for a page.
+    /// What the address field shows for a page while the user edits it:
+    /// the whole URL but any user name and password.
     static func displayString(for url: URL?) -> String {
         guard let url, url.absoluteString != "about:blank" else { return "" }
-        return url.absoluteString
+        guard hasUserInfo(url), var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        components.user = nil
+        components.password = nil
+        return components.string ?? ""
+    }
+
+    /// What the address field shows for a page while the user isn't editing
+    /// it, or nil for no page. Only the host and path show, and the host's
+    /// registrable domain stands apart from the rest, so neither
+    /// `claude.ai.evil.example` nor `claude.ai@evil.example` reads as claude.ai.
+    static func restingParts(for url: URL?) -> WebAddressParts? {
+        guard let url, url.absoluteString != "about:blank" else { return nil }
+        let scheme = url.scheme?.lowercased()
+        guard scheme == "http" || scheme == "https", let host = displayHost(of: url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return WebAddressParts(subdomain: "", domain: "", rest: capped(displayString(for: url))) }
+        let domain = registrableDomain(of: host)
+        let prefix = (scheme == "http" ? "http://" : "") + host.dropLast(domain.count)
+        let port = components.port.map { ":\($0)" } ?? ""
+        let path = components.percentEncodedPath == "/" ? "" : components.percentEncodedPath
+        return WebAddressParts(subdomain: prefix, domain: domain, rest: capped(port + path))
+    }
+
+    /// The host as the network sees it: lowercased, and an internationalized
+    /// one always in punycode, so a host mixing scripts can't pass for another.
+    static func displayHost(of url: URL) -> String? {
+        guard let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost, !host.isEmpty else { return nil }
+        return host.lowercased()
+    }
+
+    /// The last two labels of `host`, or three under a two-letter country
+    /// code's common second level (`example.co.uk`). An approximation of the
+    /// public suffix list, which Foundation doesn't expose.
+    static func registrableDomain(of host: String) -> String {
+        let trailingDot = host.hasSuffix(".") ? "." : ""
+        let bare = host.hasSuffix(".") ? String(host.dropLast()) : host
+        let isAddress = bare.contains(":") || bare.allSatisfy { $0.isNumber || $0 == "." }
+        let labels = bare.split(separator: ".", omittingEmptySubsequences: false)
+        guard !isAddress, labels.count > 2 else { return host }
+        let underCountryCode = labels[labels.count - 1].count == 2 && countrySecondLevels.contains(String(labels[labels.count - 2]))
+        return labels.suffix(underCountryCode ? 3 : 2).joined(separator: ".") + trailingDot
+    }
+
+    private static let countrySecondLevels: Set<String> = ["ac", "co", "com", "edu", "gov", "net", "or", "org", "ne", "go"]
+
+    /// What a request to open an app shows of its URL: the scheme with the
+    /// host and path, or an opaque URL's address, never its query.
+    static func requestTarget(for url: URL) -> String {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return capped(url.absoluteString) }
+        components.user = nil
+        components.password = nil
+        components.query = nil
+        components.fragment = nil
+        return capped(components.string ?? url.absoluteString)
+    }
+
+    private static func capped(_ text: String, to limit: Int = 200) -> String {
+        text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
     }
 
     /// Whether two URLs show the same page: the same artifact, however its
@@ -121,7 +212,7 @@ nonisolated enum WebAddress {
     /// page has moved on to another one. A sign-in page, or one the tab
     /// wouldn't save, still counts as on its way to `requested`.
     static func reopens(_ requested: URL, showing current: URL?) -> Bool {
-        guard let current = savedURL(for: current, isProvisional: false) else { return false }
+        guard let current, isSavable(current) else { return false }
         return !showsSamePage(current, requested)
     }
 
@@ -138,6 +229,15 @@ nonisolated enum WebAddress {
         if case .artifact = ReferenceTarget.classify(url, base: nil) { return true }
         return false
     }
+}
+
+/// A page's address at rest: the registrable domain shows in full, and the
+/// subdomains before it (with `http://` for an insecure page) and the port
+/// and path after it give way when the field is narrow.
+nonisolated struct WebAddressParts: Equatable {
+    let subdomain: String
+    let domain: String
+    let rest: String
 }
 
 /// Where a clicked claude.ai artifact link opens. Persisted by raw value.

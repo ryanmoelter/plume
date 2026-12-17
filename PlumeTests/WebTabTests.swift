@@ -152,7 +152,10 @@ struct WebTabTests {
         #expect(WebAddress.url(fromTyped: typed)?.absoluteString == expected)
     }
 
-    @Test(arguments: ["", "hello", "hello world", "mailto:a@b.com", "javascript:alert(1)", "file:///etc/hosts", "https://"])
+    @Test(arguments: [
+        "", "hello", "hello world", "mailto:a@b.com", "javascript:alert(1)", "file:///etc/hosts", "https://",
+        "https://user:pw@claude.ai/x", "claude.ai@evil.example", "https://claude.ai@evil.example/",
+    ])
     func textThatNamesNoPageIsRefused(typed: String) {
         #expect(WebAddress.url(fromTyped: typed) == nil)
     }
@@ -267,11 +270,34 @@ struct WebNavigationPolicyTests {
         #expect(WebTabPage.reloadsAfterCrash(previousCrash: now.addingTimeInterval(-11), now: now))
     }
 
-    @Test func aURLChangeSavesNothingWhileTheViewIsLoading() {
+    @Test func aURLChangeCountsOnlyOnceTheViewSettles() {
         let page = url("https://claude.ai/artifact/abc")
-        #expect(WebTabPage.sameDocumentURL(page, isLoading: true, hasProvisionalNavigation: false) == nil)
-        #expect(WebTabPage.sameDocumentURL(page, isLoading: false, hasProvisionalNavigation: true) == nil)
-        #expect(WebTabPage.sameDocumentURL(page, isLoading: false, hasProvisionalNavigation: false) == page)
+        #expect(WebTabPage.settledURL(page, isLoading: true, hasProvisionalNavigation: false) == nil)
+        #expect(WebTabPage.settledURL(page, isLoading: false, hasProvisionalNavigation: true) == nil)
+        #expect(WebTabPage.settledURL(page, isLoading: false, hasProvisionalNavigation: false) == page)
+    }
+
+    @Test func onlyAClaudePageKeepsItsQueryAndFragment() {
+        let artifact = url("https://www.claude.ai/artifact/abc?v=2#top")
+        #expect(WebAddress.savedURL(for: artifact, isProvisional: false) == artifact)
+        #expect(
+            WebAddress.savedURL(for: url("https://example.com/cb?code=secret#access_token=t"), isProvisional: false)
+                == url("https://example.com/cb")
+        )
+        #expect(
+            WebAddress.savedURL(for: url("https://claude.ai.evil.example/x?code=1"), isProvisional: false)
+                == url("https://claude.ai.evil.example/x")
+        )
+    }
+
+    @Test func aSavedURLNeverCarriesAUserNameOrPassword() {
+        #expect(WebAddress.savedURL(for: url("https://me:pw@claude.ai/artifact/abc"), isProvisional: false) == url("https://claude.ai/artifact/abc"))
+        #expect(WebAddress.savedURL(for: url("https://claude.ai@evil.example/x"), isProvisional: false) == url("https://evil.example/x"))
+    }
+
+    @Test func aTabShowingAnotherSitesQueriedPageIsntReopenedForIt() {
+        let page = url("https://example.com/search?q=1")
+        #expect(!WebAddress.reopens(page, showing: page))
     }
 
     @Test func aTabThatFollowedALinkAwayLoadsTheArtifactAgain() {
@@ -349,6 +375,12 @@ struct WebDownloadDestinationTests {
         #expect(name.hasPrefix("a.x"))
     }
 
+    @Test func aNameLosesTheCharactersThatDisguiseIt() {
+        #expect(destination("invoice\u{202E}fdp.app") == "invoicefdp.app")
+        #expect(destination("a\u{2066}b\u{2069}\u{200B}c\n.pdf") == "abc.pdf")
+        #expect(WebPendingRequest(kind: .download, name: "x\u{202E}gpj.exe").name == "xgpj.exe")
+    }
+
     @Test func aNameCantLeaveTheFolderOrHide() {
         let file = WebDownloads.destination(suggested: "../../etc/passwd", in: folder) { _ in false }
         #expect(file.deletingLastPathComponent().path == folder.path)
@@ -362,6 +394,33 @@ struct WebDownloadDestinationTests {
 /// key press the web view received, a click is one gesture from mouse-down to
 /// mouse-up, and one gesture opens at most one window or download.
 struct WebUserGestureTests {
+    @Test func onlyAFreshUnmodifiedKeyPressIsAGesture() {
+        let a: UInt16 = 0, escape: UInt16 = 53
+        #expect(WebUserGesture.keyDownBegins(isRepeat: false, keyCode: a, modifiers: []))
+        #expect(WebUserGesture.keyDownBegins(isRepeat: false, keyCode: a, modifiers: [.shift, .option]))
+        #expect(!WebUserGesture.keyDownBegins(isRepeat: true, keyCode: a, modifiers: []))
+        #expect(!WebUserGesture.keyDownBegins(isRepeat: false, keyCode: escape, modifiers: []))
+        #expect(!WebUserGesture.keyDownBegins(isRepeat: false, keyCode: a, modifiers: [.command]))
+    }
+
+    @Test func aPageAsksWithoutAGestureOncePerNavigation() {
+        var requests = WebGesturelessRequests()
+        var admitted: [Bool] = []
+        admitted.append(requests.admit(userActivated: false, latestGesture: 0))
+        admitted.append(requests.admit(userActivated: false, latestGesture: 0))
+        admitted.append(requests.admit(userActivated: true, latestGesture: 0))
+        admitted.append(requests.admit(userActivated: false, latestGesture: 0))
+        requests.pageNavigated()
+        admitted.append(requests.admit(userActivated: false, latestGesture: 0))
+        #expect(admitted == [true, false, true, false, true])
+    }
+
+    @Test func aClickLetsThePageAskAgain() {
+        var requests = WebGesturelessRequests()
+        let admitted = [3, 3, 4, 4].map { requests.admit(userActivated: false, latestGesture: $0) }
+        #expect(admitted == [true, false, true, false])
+    }
+
     @Test func noInputIsNoGesture() {
         var gesture = WebUserGesture()
         #expect(gesture.active(now: 100) == nil)
@@ -641,5 +700,49 @@ struct WebDialogTests {
         page.close()
         #expect(answers == [nil, nil])
         #expect(page.pendingDialog == nil)
+    }
+}
+
+/// At rest the address bar shows the host and path with the registrable
+/// domain apart, never a user name or password, and a host in punycode.
+struct WebAddressDisplayTests {
+    private func url(_ text: String) -> URL { URL(string: text)! }
+
+    private func parts(_ text: String) -> WebAddressParts? {
+        WebAddress.restingParts(for: url(text))
+    }
+
+    @Test func theRegistrableDomainStandsApart() {
+        #expect(parts("https://claude.ai.evil.example/artifact/x?a=1#b") == WebAddressParts(subdomain: "claude.ai.", domain: "evil.example", rest: "/artifact/x"))
+        #expect(parts("https://claude.ai/") == WebAddressParts(subdomain: "", domain: "claude.ai", rest: ""))
+        #expect(parts("https://www.example.co.uk/a") == WebAddressParts(subdomain: "www.", domain: "example.co.uk", rest: "/a"))
+        #expect(parts("http://localhost:3000/x") == WebAddressParts(subdomain: "http://", domain: "localhost", rest: ":3000/x"))
+        #expect(parts("https://10.0.0.12/") == WebAddressParts(subdomain: "", domain: "10.0.0.12", rest: ""))
+    }
+
+    @Test func aUserNameOrPasswordNeverShows() {
+        #expect(parts("https://claude.ai@evil.example/") == WebAddressParts(subdomain: "", domain: "evil.example", rest: ""))
+        #expect(WebAddress.displayString(for: url("https://claude.ai:pw@evil.example/x?y")) == "https://evil.example/x?y")
+        #expect(WebAddress.displayString(for: url("https://example.com/x?y")) == "https://example.com/x?y")
+    }
+
+    @Test func anInternationalHostShowsInPunycode() {
+        #expect(parts("https://\u{0430}pple.com/")?.domain == "xn--pple-43d.com")
+        #expect(parts("https://B\u{00DC}CHER.de/")?.domain == "xn--bcher-kva.de")
+    }
+
+    @Test func aPageWithNoHostShowsWhole() {
+        #expect(WebAddress.restingParts(for: nil) == nil)
+        #expect(parts("about:blank") == nil)
+        #expect(parts("data:text/html,hi") == WebAddressParts(subdomain: "", domain: "", rest: "data:text/html,hi"))
+        let long = parts("data:text/plain," + String(repeating: "a", count: 500))
+        #expect(long?.rest.count == 200)
+        #expect(long?.rest.hasSuffix("…") == true)
+    }
+
+    @Test func anAppRequestShowsTheSchemeHostAndPathOnly() {
+        #expect(WebAddress.requestTarget(for: url("zoommtg://zoom.us/join?confno=1&pwd=x#y")) == "zoommtg://zoom.us/join")
+        #expect(WebAddress.requestTarget(for: url("mailto:a@b.com?subject=hi")) == "mailto:a@b.com")
+        #expect(WebAddress.requestTarget(for: url("x-app://user:pw@host/p")) == "x-app://host/p")
     }
 }
