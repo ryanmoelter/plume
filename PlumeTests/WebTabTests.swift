@@ -126,6 +126,20 @@ struct WebTabTests {
         #expect(task.tabs.filter { $0.kind == .web }.count == 2)
     }
 
+    @Test func aSelectedWebTabNeverNamesTheTask() throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let chat = try #require(task.orderedTabs.first)
+        let web = TaskStore.openWebTab(url: artifact, in: task, context: context)
+        web.title = "My Artifact"
+        task.lastFocusedAgentTabID = nil
+        #expect(task.selectedTabID == web.id)
+
+        let store = TitleStore()
+        #expect(store.displayTitle(for: task) == "New task")
+        store.setTitle("Agent work", forTab: chat.id, source: .reply)
+        #expect(store.displayTitle(for: task) == "Agent work")
+    }
+
     @Test(arguments: [
         ("claude.ai", "https://claude.ai"),
         ("  claude.ai/artifact/x  ", "https://claude.ai/artifact/x"),
@@ -251,6 +265,35 @@ struct WebNavigationPolicyTests {
         #expect(WebTabPage.reloadsAfterCrash(previousCrash: nil, now: now))
         #expect(!WebTabPage.reloadsAfterCrash(previousCrash: now.addingTimeInterval(-3), now: now))
         #expect(WebTabPage.reloadsAfterCrash(previousCrash: now.addingTimeInterval(-11), now: now))
+    }
+
+    @Test func aURLChangeSavesNothingWhileTheViewIsLoading() {
+        let page = url("https://claude.ai/artifact/abc")
+        #expect(WebTabPage.sameDocumentURL(page, isLoading: true, hasProvisionalNavigation: false) == nil)
+        #expect(WebTabPage.sameDocumentURL(page, isLoading: false, hasProvisionalNavigation: true) == nil)
+        #expect(WebTabPage.sameDocumentURL(page, isLoading: false, hasProvisionalNavigation: false) == page)
+    }
+
+    @Test func aTabThatFollowedALinkAwayLoadsTheArtifactAgain() {
+        let artifact = url("https://claude.ai/artifact/abc")
+        #expect(WebAddress.reopens(artifact, showing: url("https://example.com/elsewhere")))
+        #expect(!WebAddress.reopens(artifact, showing: url("https://www.claude.ai/code/artifact/abc?x=1")))
+    }
+
+    @Test(arguments: [
+        nil, "https://claude.ai/login?returnTo=%2Fartifact%2Fabc", "https://accounts.google.com/o/oauth2/auth", "about:blank",
+    ])
+    func aTabOnItsWayToTheArtifactIsLeftAlone(current: String?) {
+        #expect(!WebAddress.reopens(url("https://claude.ai/artifact/abc"), showing: current.map(url)))
+    }
+
+    @Test func onlyTheHeldNavigationFailingEndsADownloadRequest() {
+        let held = NSObject()
+        #expect(WebTabPage.failureEndsRequest(holding: held, failed: held))
+        #expect(!WebTabPage.failureEndsRequest(holding: held, failed: NSObject()))
+        #expect(!WebTabPage.failureEndsRequest(holding: held, failed: nil))
+        #expect(!WebTabPage.failureEndsRequest(holding: nil, failed: NSObject()))
+        #expect(!WebTabPage.failureEndsRequest(holding: nil, failed: nil))
     }
 }
 

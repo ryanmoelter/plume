@@ -140,22 +140,27 @@ final class WebTabPage {
     private func sync() {
         let view = webView
         let titleChanged = view.title != title
+        var mayHaveSettled = false
         if view.url != url {
             url = view.url
-            // WebKit changes the URL before it reports the navigation that
-            // changed it, so decide once that report has arrived.
-            Task { @MainActor [weak self] in self?.saveSameDocumentURL() }
+            mayHaveSettled = true
         }
         if titleChanged { title = view.title }
         if view.canGoBack != canGoBack { canGoBack = view.canGoBack }
         if view.canGoForward != canGoForward { canGoForward = view.canGoForward }
-        if view.isLoading != isLoading { isLoading = view.isLoading }
+        if view.isLoading != isLoading {
+            isLoading = view.isLoading
+            if !isLoading { mayHaveSettled = true }
+        }
         // A same-document load (a fragment) reports no navigation, so
         // nothing else would ever clear the flag `load` set.
         if !view.isLoading, hasProvisionalNavigation {
             hasProvisionalNavigation = false
-            Task { @MainActor [weak self] in self?.saveSameDocumentURL() }
+            mayHaveSettled = true
         }
+        // WebKit changes the URL before it reports the navigation that
+        // changed it, so decide once that report has arrived.
+        if mayHaveSettled { Task { @MainActor [weak self] in self?.saveSameDocumentURL() } }
         if view.estimatedProgress != estimatedProgress { estimatedProgress = view.estimatedProgress }
         if titleChanged, let title { didChangeTitle(title) }
     }
@@ -163,9 +168,18 @@ final class WebTabPage {
     /// Saves the URL a page reached without a new navigation, like a
     /// single-page app's `pushState`.
     private func saveSameDocumentURL() {
-        if let saved = WebAddress.savedURL(for: webView.url, isProvisional: hasProvisionalNavigation) {
-            didSaveURL(saved)
-        }
+        let saved = Self.sameDocumentURL(
+            webView.url, isLoading: webView.isLoading, hasProvisionalNavigation: hasProvisionalNavigation
+        )
+        if let saved { didSaveURL(saved) }
+    }
+
+    /// Back, Forward and a swipe change the view's URL, and start it loading,
+    /// before WebKit reports their navigation, so a URL counts only once the
+    /// view stops loading. A navigation that failed has put the view's URL
+    /// back by then; one that committed saved itself.
+    nonisolated static func sameDocumentURL(_ url: URL?, isLoading: Bool, hasProvisionalNavigation: Bool) -> URL? {
+        WebAddress.savedURL(for: url, isProvisional: isLoading || hasProvisionalNavigation)
     }
 
     func load(_ url: URL) {
@@ -384,6 +398,14 @@ final class WebTabPage {
         }
     }
 
+    /// A download request held on a navigation that ended can never
+    /// download. Before macOS 27 WebKit names no held navigation, so no
+    /// failure is known to be its, and Stop or the next commit clears it.
+    nonisolated static func failureEndsRequest(holding held: AnyObject?, failed: AnyObject?) -> Bool {
+        guard let held else { return false }
+        return held === failed
+    }
+
     nonisolated static func reloadsAfterCrash(previousCrash: Date?, now: Date) -> Bool {
         guard let previousCrash else { return true }
         return now.timeIntervalSince(previousCrash) >= 10
@@ -396,9 +418,7 @@ final class WebTabPage {
 
     fileprivate func didFail(_ navigation: WKNavigation?, error: any Error) {
         hasProvisionalNavigation = false
-        // A download request waiting on a navigation that ended can never
-        // download.
-        if pendingRequest?.kind == .download, pendingNavigation == nil || pendingNavigation === navigation {
+        if pendingRequest?.kind == .download, Self.failureEndsRequest(holding: pendingNavigation, failed: navigation) {
             answerPendingRequest(allow: false)
         }
         let error = error as NSError

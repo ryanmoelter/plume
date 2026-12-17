@@ -117,6 +117,14 @@ nonisolated enum WebAddress {
         return comparable(lhs) == comparable(rhs)
     }
 
+    /// Whether a tab found for `requested` must load it again because its
+    /// page has moved on to another one. A sign-in page, or one the tab
+    /// wouldn't save, still counts as on its way to `requested`.
+    static func reopens(_ requested: URL, showing current: URL?) -> Bool {
+        guard let current = savedURL(for: current, isProvisional: false) else { return false }
+        return !showsSamePage(current, requested)
+    }
+
     /// `https://Example.com` and `https://example.com/` are one page.
     private static func comparable(_ url: URL) -> String {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }

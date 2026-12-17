@@ -149,12 +149,16 @@ private struct WebNavigationBar: View {
             )
             .disabled(!state.showsLoading && !state.canReload)
             addressField
+                .frame(minWidth: 120)
                 .padding(.horizontal, 4)
             if page.showsDownloadNotice, let download = page.lastDownload {
+                // The address field yields first, so a long file name keeps
+                // its start and extension.
                 WebDownloadNotice(
                     label: tab.id.uuidString, download: download, isVisible: isVisible,
                     dismiss: page.dismissDownloadNotice
                 )
+                .layoutPriority(1)
                 .padding(.trailing, 4)
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             }

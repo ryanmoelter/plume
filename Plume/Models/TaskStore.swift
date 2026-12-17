@@ -505,15 +505,19 @@ enum TaskStore {
         }
     }
 
-    /// The task's web tab already showing `url`, or a new one in the pane
-    /// beside `besideTab` (the focused pane when nil), splitting the task when
-    /// it has one pane. `focusing` selects the tab and focuses its pane; a
+    /// The task's web tab already showing `url`, loading it again if the tab
+    /// has since followed a link away, or a new one in the pane beside
+    /// `besideTab` (the focused pane when nil), splitting the task when it
+    /// has one pane. `focusing` selects the tab and focuses its pane; a
     /// user's click focuses, while an agent's request leaves focus where it was.
     @discardableResult
     static func openWebTab(
         url: URL, besideTab: UUID? = nil, focusing: Bool = true, in task: WorkTask, context: ModelContext
     ) -> TaskTab {
         if let existing = webTab(showing: url, in: task) {
+            if let page = WebTabStore.shared.existingPage(for: existing.id), WebAddress.reopens(url, showing: page.url) {
+                page.load(url)
+            }
             if focusing { selectTab(existing, in: task) }
             return existing
         }
