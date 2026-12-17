@@ -62,6 +62,7 @@ final class CodexItemStore {
             reportedLinearRevisions.removeValue(forKey: tabID)
             hydratedTabs.remove(tabID)
             restoredTabs.remove(tabID)
+            restoringTabs.remove(tabID)
             savedCopies.remove(tabID)
         }
         threadIDs[tabID] = threadID

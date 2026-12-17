@@ -20,6 +20,20 @@ struct CodexItemStoreTests {
         #expect(!store.restoreFoundNoHistory(forTab: tabID))
     }
 
+    @Test func rebindingClearsARestoreStillWaiting() async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = CodexItemStore(cache: CodexHistoryCache(directory: directory))
+        let tabID = UUID()
+        let restore = Task { await store.restore(tabID: tabID, threadID: "T1") }
+        while !store.isRestoring(forTab: tabID) { await Task.yield() }
+
+        store.bind(tabID: tabID, threadID: "T2")
+        await restore.value
+
+        #expect(!store.isRestoring(forTab: tabID))
+    }
+
     @Test func completedPlanIsDockedAndRemainsInChatHistory() throws {
         let store = CodexItemStore()
         let tabID = UUID()
