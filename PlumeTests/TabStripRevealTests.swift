@@ -33,7 +33,7 @@ struct TabStripRevealTests {
         let second = TabStripReveal.chipDelay(index: 1, count: 2)
         #expect(first > 0)
         #expect(second > first)
-        #expect(second <= HomeSectionReveal.expandDuration(count: 2))
+        #expect(second <= HomeSectionReveal.expandDuration(count: 2) * SwitchTransitionStyle.slowFactor)
     }
 
     @Test func aChipWaitsUntilTheOpeningHasPassedIt() {
