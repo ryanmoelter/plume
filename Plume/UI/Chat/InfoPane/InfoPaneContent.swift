@@ -336,12 +336,10 @@ struct InfoPaneContent: View, ThemedView {
             if isExpanded {
                 ForEach(facts.backgroundTasks) { entry in
                     HStack(spacing: InfoPaneLayout.columnSpacing) {
-                        // In a group of one kind, the header's glyph names every row.
                         InfoPaneIcon {
                             IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
                                 Image(systemName: $0)
                             }
-                            .opacity(facts.backgroundTasksAreOneKind ? 0 : 1)
                         }
                         backgroundTaskRow(entry)
                     }
@@ -853,11 +851,6 @@ struct DisclosureChevron: View {
 extension InfoPaneFacts {
     var isMonitorsOnly: Bool {
         backgroundTasks.allSatisfy { $0.kind == .monitor }
-    }
-
-    /// True when every background task draws the same symbol.
-    var backgroundTasksAreOneKind: Bool {
-        Set(backgroundTasks.map(\.kind.symbol)).count <= 1
     }
 
     var workingSubagentIDs: Set<String> {

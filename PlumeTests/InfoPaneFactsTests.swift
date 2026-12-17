@@ -359,21 +359,6 @@ struct InfoPaneFactsTests {
         #expect(facts.workingSubagentIDs == ["a", "b"])
     }
 
-    @Test func backgroundTasksAreOneKindOnlyWhenEveryRowDrawsOneSymbol() {
-        func facts(_ kinds: [BackgroundTaskTracker.Kind]) -> InfoPaneFacts {
-            InfoPaneFacts(
-                tabID: UUID(),
-                backgroundTasks: kinds.enumerated().map { index, kind in
-                    BackgroundTaskTracker.Entry(id: "\(index)", kind: kind, startedAt: Date(), expiresAt: nil)
-                }
-            )
-        }
-
-        #expect(facts([.monitor, .monitor]).backgroundTasksAreOneKind)
-        #expect(facts([.backgroundCommand, .workflow]).backgroundTasksAreOneKind)
-        #expect(!facts([.backgroundCommand, .monitor]).backgroundTasksAreOneKind)
-    }
-
     @Test func nestedTasksAreCountedAtAnyDepthAndTopLevelOnesAreNot() {
         let nesting = InfoPaneFacts.nest(
             live: [subagent("a", parent: nil), subagent("b", parent: "a")],
