@@ -44,9 +44,12 @@ extension View {
             .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                SidebarSelectionFill(isSelected: isSelected, tint: washTint)
                 if let tintBar { SidebarTintBar(color: tintBar) }
             }
+            .backgroundPreferenceValue(SidebarSelectionWashLines.self) { lines in
+                SidebarSelectionFill(isSelected: isSelected, tint: washTint, lines: lines)
+            }
+            .transformPreference(SidebarSelectionWashLines.self) { $0 = [] }
             .contentShape(.rect)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }

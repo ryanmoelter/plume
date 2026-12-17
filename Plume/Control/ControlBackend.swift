@@ -169,6 +169,8 @@ enum ControlDispatcher {
             case .markdownState(let params): result = .markdown(try ControlMarkdownCommands.state(params))
             case .saveMarkdown(let params): result = .markdown(try await ControlMarkdownCommands.save(params))
             case .markdownAlert(let params): result = .markdownAlert(try await ControlMarkdownCommands.alert(params))
+            case .undoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: false))
+            case .redoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: true))
             }
             return .success(id: request.id, result)
         } catch {

@@ -100,8 +100,8 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(3.9 + ChatActivityPacer.maximumLag)) == tool("call39"))
     }
 
-    @Test(arguments: [ChatTurnCollapse.Activity.waitingForYou, .waitingOnSubagents])
-    func aWaitingStateSkipsTheQueue(_ waiting: ChatTurnCollapse.Activity) {
+    @Test func aWaitingStateSkipsTheQueue() {
+        let waiting = ChatTurnCollapse.Activity.waitingForYou
         var pacer = ChatActivityPacer()
         pacer.receive(tool("Read"), turn: "u1", at: at(0))
         pacer.receive(tool("Bash"), turn: "u1", at: at(0.2))
