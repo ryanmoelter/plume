@@ -659,6 +659,10 @@ enum AccessibilityID {
     /// one's reads `collapsed, live: <activity>`, with ` | latest: <activity>`
     /// while the paced label catches up. A one-line turn summary adds
     /// `, summary: <text>`. Invoking toggles it.
+    /// A "Moved to" notice from `/cd`; `value` is its title, which names the path.
+    static let chatDirectoryMove = "chat-directory-move"
+    /// Any other transcript notice; `value` is its title.
+    static let chatNotice = "chat-notice"
     static let chatTurnToggle = "chat-turn-toggle"
     /// A collapsed turn's bulleted summary, labelled with its turn key.
     /// `value` is the bullets, one per line.

@@ -29,6 +29,7 @@ struct ChatNoticeRow: View, ThemedView {
                 .strokeBorder(tintBorder, lineWidth: 1)
         }
         .listItemPadding(vertical: false)
+        .plumeID(notice.kind == .moved ? AccessibilityID.chatDirectoryMove : AccessibilityID.chatNotice, value: notice.title)
     }
 
     @ViewBuilder

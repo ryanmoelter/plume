@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftData
 import SwiftUI
 
 /// Serves `/cd` on a headless Claude Code tab: moves the session with
@@ -127,6 +128,7 @@ final class ChangeDirectoryCommand {
             self.pending = nil
             TabDirectoryStore.shared.setDirectory(cwd, forTab: pending.tab)
             pending.tab.recordMove(to: cwd, sessionID: sessionID ?? pending.tab.agentSessionID)
+            try? pending.tab.modelContext?.save()
         case .needsTrust(let directory):
             prompt = .needsTrust(directory: directory, isTrusting: false, failure: nil)
         case .rejected(ChangeDirectoryOutcome.busyReason, _):
