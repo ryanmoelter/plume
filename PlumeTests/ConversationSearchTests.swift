@@ -439,6 +439,31 @@ struct ChatFindLandingTests {
         #expect(!model.holdsPendingLanding)
     }
 
+    @Test func aLandingFoundWithNoListIsRevealedWhenTheListMounts() async {
+        let model = ChatFindModel()
+        model.open(query: "needle")
+        let hidden = ChatListCommands()
+        model.attach(hidden)
+        model.transcriptChanged(inputs(transcript), from: hidden)
+        model.refreshNow()
+        await model.settle()
+        model.detach(hidden)
+        #expect(model.holdsCorpus)
+
+        model.open(query: "needle", focusingMessageID: "u2")
+        await model.settleLanding()
+        #expect(model.current?.pieceID.hasPrefix("u2") == true)
+        #expect(model.holdsPendingLanding)
+
+        let shown = ChatListCommands()
+        let revealed = model.revealedPieceIDs.count
+        model.attach(shown)
+        await model.settleLanding()
+        #expect(!model.holdsPendingLanding)
+        #expect(model.revealedPieceIDs.count > revealed)
+        #expect(model.revealedPieceIDs.last?.hasPrefix("u2") == true)
+    }
+
     @Test func streamingLeavesALandingInFlightToFinish() async {
         let model = ChatFindModel()
         let commands = ChatListCommands()

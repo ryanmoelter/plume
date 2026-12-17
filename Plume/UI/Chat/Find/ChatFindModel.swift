@@ -105,6 +105,7 @@ final class ChatFindModel {
     @ObservationIgnored private var landingScheduled = false
     #if DEBUG
     @ObservationIgnored private(set) var searchesStarted = 0
+    @ObservationIgnored private(set) var revealedPieceIDs: [String] = []
     #endif
 
     static let searchDelay = Duration.milliseconds(100)
@@ -392,7 +393,7 @@ final class ChatFindModel {
         pendingPlacement = nil
         if case let .inMessage(target, _) = placement, pendingLanding == target {
             let landed = found.contains { corpus.messageIDs[$0.pieceID] == target }
-            if landed || corpusShowsAttachedTranscript { pendingLanding = nil }
+            if (landed && commands != nil) || corpusShowsAttachedTranscript { pendingLanding = nil }
         }
         let index: Int?
         switch placement {
@@ -440,6 +441,9 @@ final class ChatFindModel {
             foldOpenedTurns(except: nil, holding: nil)
             return
         }
+        #if DEBUG
+        revealedPieceIDs.append(match.pieceID)
+        #endif
         let turnKey = turnKey(of: match)
         let reopening = turnKey.map(foldedTurns.contains) ?? false
         foldOpenedTurns(except: turnKey, holding: match.pieceID)
