@@ -128,6 +128,8 @@ struct InfoPaneSectionHeader<Accessory: View>: View {
                 Text(title)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .contentTransition(.opacity)
+                    .animation(IconTransition<String, EmptyView>.change, value: title)
                 if let icon { icon }
                 accessory
                 Spacer(minLength: 0)

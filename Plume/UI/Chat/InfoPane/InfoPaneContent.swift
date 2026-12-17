@@ -202,7 +202,7 @@ struct InfoPaneContent: View, ThemedView {
                 if !isExpanded, !facts.liveSubagents.isEmpty {
                     HStack(spacing: 4) {
                         StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
-                        NestedTaskGlyphs(tasks: facts.allNestedBackgroundTasks)
+                        NestedTaskGlyphs(tasks: facts.allNestedBackgroundTasks, countEmphasis: .subtle)
                     }
                     .layoutPriority(1)
                 }
@@ -252,7 +252,11 @@ struct InfoPaneContent: View, ThemedView {
             ForEach(children.liveSubagents) { subagentRow($0) }
             ForEach(children.backgroundTasks) { entry in
                 HStack(spacing: InfoPaneLayout.columnSpacing) {
-                    InfoPaneIcon { Image(systemName: entry.kind.symbol.name) }
+                    InfoPaneIcon {
+                        IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
+                            Image(systemName: $0)
+                        }
+                    }
                     backgroundTaskRow(entry, parent: parent)
                 }
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
@@ -301,7 +305,11 @@ struct InfoPaneContent: View, ThemedView {
         return Group {
             if !isGrouped, let entry = facts.backgroundTasks.first {
                 HStack(spacing: InfoPaneLayout.columnSpacing) {
-                    InfoPaneIcon { Image(systemName: entry.kind.symbol.name) }
+                    InfoPaneIcon {
+                        IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
+                            Image(systemName: $0)
+                        }
+                    }
                     backgroundTaskRow(entry)
                 }
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
@@ -677,11 +685,12 @@ private struct StatusGlyphs: View, ThemedView {
 /// Subagents section still shows them.
 private struct NestedTaskGlyphs: View {
     let tasks: [BackgroundTaskTracker.Entry]
+    var countEmphasis: Emphasis?
 
     var body: some View {
         let count = BackgroundWorkCount(tasks)
         if !count.isEmpty {
-            BackgroundWorkCountGlyphs(count: count)
+            BackgroundWorkCountGlyphs(count: count, countEmphasis: countEmphasis)
                 .imageScale(.small)
                 .emphasis(.secondary)
                 .plumeID(AccessibilityID.infoPaneNestedTaskGlyphs, value: count.text)

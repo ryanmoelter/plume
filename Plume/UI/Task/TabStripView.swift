@@ -389,6 +389,8 @@ private struct TabChip: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
+        .animation(IconTransition<String, EmptyView>.change, value: backgroundStatus?.status)
+        .animation(IconTransition<String, EmptyView>.change, value: unseenHelp != nil)
         .foregroundStyle(themeForeground ?? .primary)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
