@@ -87,6 +87,7 @@ nonisolated enum ConversationSearchIndexer {
     static func refresh(
         _ tabs: [ConversationSearchTab],
         in index: ConversationSearchIndex,
+        now: Date = .now,
         progress: @Sendable (Int) async -> Void = { _ in }
     ) async -> Stats {
         var stats = Stats()
@@ -95,12 +96,12 @@ nonisolated enum ConversationSearchIndexer {
             guard !Task.isCancelled else { break }
             let record = records[tab.tabID]
             stats.checked += 1
-            switch plan(for: tab, indexed: record) {
+            switch plan(for: tab, indexed: record, now: now) {
             case .unchanged:
                 break
-            case .remove:
-                await index.store(tabID: tab.tabID, file: nil, entries: [])
-                stats.removed += 1
+            case .missing:
+                await index.store(tabID: tab.tabID, file: .missing(lookedAt: now), entries: [])
+                if record?.isMissing == false { stats.removed += 1 }
             case .read(let path, let fingerprint):
                 guard let data = try? Data(contentsOf: URL(filePath: path), options: .mappedIfSafe) else { break }
                 let entries = ConversationSearchText.entries(of: TranscriptParser.parse(data).messages)
@@ -117,22 +118,32 @@ nonisolated enum ConversationSearchIndexer {
 
     enum Plan: Equatable {
         case unchanged
-        /// The tab has no transcript to read any more.
-        case remove
+        /// The tab has no transcript with content: its rows go, and a
+        /// missing record takes their place.
+        case missing
         case read(path: String, fingerprint: FileFingerprint)
     }
 
-    static func plan(for tab: ConversationSearchTab, indexed: ConversationSearchFileRecord?) -> Plan {
-        guard let path = transcriptPath(for: tab, indexedPath: indexed?.path),
+    /// How long a missing record spares a tab the scan of every project
+    /// directory. The cheap paths are still checked on every refresh.
+    static let missingRescanInterval: TimeInterval = 60 * 60
+
+    static func plan(for tab: ConversationSearchTab, indexed: ConversationSearchFileRecord?, now: Date = .now) -> Plan {
+        let missingSince = indexed.flatMap { $0.isMissing ? now.timeIntervalSince1970 - $0.modifiedAt : nil }
+        let locates = missingSince.map { !(0..<missingRescanInterval).contains($0) } ?? true
+        guard let path = transcriptPath(
+                  for: tab, indexedPath: indexed?.isMissing == false ? indexed?.path : nil, locating: locates
+              ),
               let fingerprint = FileFingerprint(path: path)
-        else { return indexed == nil ? .unchanged : .remove }
+        else { return locates ? .missing : .unchanged }
         if indexed == ConversationSearchFileRecord(path: path, fingerprint: fingerprint) { return .unchanged }
         return .read(path: path, fingerprint: fingerprint)
     }
 
     /// A transcript moves when its session enters a worktree, so the stored
-    /// path is only the first guess.
-    static func transcriptPath(for tab: ConversationSearchTab, indexedPath: String?) -> String? {
+    /// path is only the first guess. `locating` adds the scan of every
+    /// project directory.
+    static func transcriptPath(for tab: ConversationSearchTab, indexedPath: String?, locating: Bool = true) -> String? {
         var candidates = [tab.transcriptPath, indexedPath]
         if let directory = tab.workingDirectory, let sessionID = tab.sessionID {
             candidates.append(SessionJSONLReader.transcriptPath(workingDirectory: directory, sessionID: sessionID))
@@ -140,6 +151,7 @@ nonisolated enum ConversationSearchIndexer {
         for candidate in candidates.compactMap({ $0 }) where SessionJSONLReader.hasContent(atPath: candidate) {
             return candidate
         }
+        guard locating else { return nil }
         let sessionID = tab.sessionID ?? tab.transcriptPath.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
         return sessionID.flatMap { SessionJSONLReader.locateTranscript(sessionID: $0) }
     }

@@ -5,8 +5,9 @@ The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations�
 ## Scope
 
 - Every `.agent` tab whose provider is Claude Code and that has a transcript (`sessionJSONLPath` or `agentSessionID`). Codex tabs are not indexed.
-- Only the prose of user and assistant messages: the `.markdown` blocks `TranscriptParser` produces. Tool calls, thinking, notices and injected content such as agent-to-agent messages are left out, so ⌘F in a chat can find text that sidebar search cannot.
+- The prose ⌘F in a chat searches, as `ChatBlockProse` names it for both: user and assistant markdown, slash-command lines, messages from other agents and side sessions, and messages this agent sent. Tool calls, thinking, notices and other injected content are left out.
 - A `<details>` block contributes its summary only.
+- Two gaps remain between the index and ⌘F. A reference chip shows a live title in place of its link text, so a raw key such as `PLUME-142` can find a message here that the chat's find bar cannot match. A collapsed message from another agent hides its tail from ⌘F, so a hit there lands on another match.
 
 Live tasks come first, then an "Archived" section. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit.
 
@@ -21,18 +22,18 @@ Live tasks come first, then an "Archived" section. Each task shows at most 3 hit
 
 ## Refresh
 
-A refresh compares each tab's transcript fingerprint with the stored one and re-reads only the transcripts that changed. It removes rows for tabs that no longer exist or whose transcript is gone. It runs:
+A refresh compares each tab's transcript fingerprint with the stored one and re-reads only the transcripts that changed. It removes rows for tabs that no longer exist. A tab with no transcript content gets a missing record, a `files` row with an empty path, so it never counts as unindexed. It runs:
 
 - 3 seconds after launch, at utility priority.
 - 300 ms after the field takes focus.
 
 Live tabs are indexed before archived ones, which run at background priority. While the first build runs, the sidebar shows "Indexing… n of m". `Log.search` logs each pass's time and counts.
 
-A transcript path is resolved in order: the tab's stored path, the path the index last used, the path derived from the working directory and session ID, then `SessionJSONLReader.locateTranscript`.
+A transcript path is resolved in order: the tab's stored path, the path the index last used, the path derived from the working directory and session ID, then `SessionJSONLReader.locateTranscript`. That last step scans every project directory, so a tab with a missing record skips it for an hour (`missingRescanInterval`) and checks only the cheap paths.
 
 ## Landing on a hit
 
-`ConversationSearchLanding.open` selects the task and tab, unarchiving the task first if needed, then opens the tab's find bar with `ChatFindModel.open(query:focusingMessageID:)`. A chat that is not mounted yet keeps the landing pending until its transcript loads, then places the current match inside the hit's message. Typing in the find bar, or closing it, drops the pending landing. A terminal-transport tab is only selected; it has no find bar.
+`ConversationSearchLanding.open` selects the task and tab, unarchiving the task first if needed, then opens the tab's find bar with `ChatFindModel.open(query:focusingMessageID:)`. A chat that is not mounted yet keeps the landing pending until its transcript loads, then places the current match inside the hit's message. The landing stays pending until a match lands in that message, or a search over the transcript the mounted list pushed misses it; a transcript kept from before the tab was hidden does not count. A landing search in flight is never restarted by a streaming rebuild. Typing in the find bar, or closing it, drops the pending landing. A terminal-transport tab is only selected; it has no find bar.
 
 ## Keys and control-server IDs
 

@@ -14,9 +14,9 @@ nonisolated struct ConversationSearchEntry: Equatable, Sendable {
 }
 
 /// The text find in the chat searches, taken straight from the transcript:
-/// prose and code in prompts and replies. Tool calls, thinking, notices and
-/// injected content stay out, as they do for ⌘F. Markdown syntax is dropped
-/// so a hit is text the find bar will also match.
+/// the prose `ChatBlockProse` names, as prompts, replies, slash commands
+/// and messages between agents draw it. Markdown syntax is dropped so a hit
+/// is text the find bar will also match.
 nonisolated enum ConversationSearchText {
     static func entries(of messages: [ChatMessage]) -> [ConversationSearchEntry] {
         messages.compactMap { message in
@@ -27,8 +27,7 @@ nonisolated enum ConversationSearchText {
             case .notice: return nil
             }
             let text = message.blocks.compactMap { block -> String? in
-                guard case .markdown(let markdown) = block else { return nil }
-                return plainText(ofMarkdown: markdown)
+                ChatBlockProse.markdown(of: block).map(plainText(ofMarkdown:))
             }
             .filter { !$0.isEmpty }
             .joined(separator: "\n")

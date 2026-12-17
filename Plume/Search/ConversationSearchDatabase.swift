@@ -24,6 +24,15 @@ nonisolated struct ConversationSearchFileRecord: Equatable, Sendable {
             fileNumber: fingerprint.fileNumber
         )
     }
+
+    /// Records that a tab had no transcript with content when it was looked
+    /// for at `lookedAt`, so a refresh neither counts it as new nor scans
+    /// for it every time.
+    static func missing(lookedAt: Date) -> Self {
+        Self(path: "", size: 0, modifiedAt: lookedAt.timeIntervalSince1970, fileNumber: 0)
+    }
+
+    var isMissing: Bool { path.isEmpty }
 }
 
 /// A matching message, without its text.
@@ -43,7 +52,7 @@ nonisolated struct ConversationSearchRawHit: Equatable, Sendable {
 nonisolated final class ConversationSearchDatabase {
     /// Bumped whenever the schema or the indexed text changes. An index of
     /// any other version is deleted and rebuilt.
-    static let schemaVersion: Int32 = 1
+    static let schemaVersion: Int32 = 2
     /// FTS5's trigram tokenizer matches nothing shorter.
     static let minimumQueryLength = 3
 
@@ -91,9 +100,9 @@ nonisolated final class ConversationSearchDatabase {
         guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
         return ConversationSearchFileRecord(
             path: string(statement, 0),
-            size: UInt64(sqlite3_column_int64(statement, 1)),
+            size: UInt64(bitPattern: sqlite3_column_int64(statement, 1)),
             modifiedAt: sqlite3_column_double(statement, 2),
-            fileNumber: UInt64(sqlite3_column_int64(statement, 3))
+            fileNumber: UInt64(bitPattern: sqlite3_column_int64(statement, 3))
         )
     }
 
@@ -105,9 +114,9 @@ nonisolated final class ConversationSearchDatabase {
             guard let id = UUID(uuidString: string(statement, 0)) else { continue }
             records[id] = ConversationSearchFileRecord(
                 path: string(statement, 1),
-                size: UInt64(sqlite3_column_int64(statement, 2)),
+                size: UInt64(bitPattern: sqlite3_column_int64(statement, 2)),
                 modifiedAt: sqlite3_column_double(statement, 3),
-                fileNumber: UInt64(sqlite3_column_int64(statement, 4))
+                fileNumber: UInt64(bitPattern: sqlite3_column_int64(statement, 4))
             )
         }
         return records

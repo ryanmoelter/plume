@@ -35,6 +35,21 @@ struct ConversationSearchTextTests {
         #expect(entries.map(\.text) == ["A prompt", "A reply"])
         #expect(entries.map(\.role) == [.user, .assistant])
     }
+
+    @Test func keepsSlashCommandsAndMessagesBetweenAgents() {
+        #expect(ConversationSearchText.entries(of: agentProseMessages()).map(\.text) == ["/review the branch", "A received note", "A sent note"])
+    }
+}
+
+/// A slash command, a message from another agent and a message sent to one.
+private func agentProseMessages() -> [ChatMessage] {
+    var call = ToolCall(id: "s", name: "SendMessage", summary: ToolCallSummary(name: "SendMessage"), input: .json("{}"), result: "Sent.")
+    call.agentMessageSend = AgentMessageSend(name: "SendMessage", input: ["to": .string("helper"), "message": .string("A **sent** note")])
+    return [
+        ChatMessage(id: "c", role: .user, blocks: [.injected(.slashCommand(name: "review", arguments: "the branch"), text: "")], timestamp: nil),
+        ChatMessage(id: "r", role: .user, blocks: [.injected(.agentMessage(name: "helper"), text: "A received note")], timestamp: nil),
+        ChatMessage(id: "s", role: .assistant, blocks: [.toolCall(call)], timestamp: nil),
+    ]
 }
 
 struct ConversationSearchSnippetTests {
@@ -165,6 +180,16 @@ struct ConversationSearchDatabaseTests {
         #expect(try database.fileRecord(tabID: tab) == file)
     }
 
+    @Test func readsBackSizesAndInodesPastInt64Max() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = try ConversationSearchDatabase(url: url)
+        let tab = UUID()
+        let large = ConversationSearchFileRecord(path: "/x.jsonl", size: .max, modifiedAt: 2, fileNumber: UInt64(Int64.max) + 1)
+        try database.replace(tabID: tab, file: large, entries: [])
+        #expect(try database.fileRecord(tabID: tab) == large)
+        #expect(try database.fileRecords()[tab] == large)
+    }
+
     @Test func anIndexOfAnotherSchemaVersionIsRebuilt() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let tab = UUID()
@@ -258,7 +283,35 @@ struct ConversationSearchIndexerTests {
         await index.prune(keeping: [keptTab.tabID, lostTab.tabID])
         let stats = await ConversationSearchIndexer.refresh([keptTab, lostTab], in: index)
         #expect(stats.removed == 1)
-        #expect(await index.indexedTabIDs() == [keptTab.tabID])
+        #expect(await index.indexedTabIDs() == [keptTab.tabID, lostTab.tabID])
+        #expect(await index.fileRecords()[lostTab.tabID]?.isMissing == true)
+        #expect(await index.search("needle", tabs: [keptTab.tabID: keptTab, lostTab.tabID: lostTab]).live.count == 1)
+    }
+
+    @Test func aTabWithNoTranscriptIsRecordedAndScannedForOnlyNowAndThen() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        let path = directory.appending(path: "empty.jsonl").path
+        try write("", to: path)
+        let empty = tab(path: path)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+
+        let first = await ConversationSearchIndexer.refresh([empty], in: index, now: start)
+        #expect(first.removed == 0)
+        let record = try #require(await index.fileRecords()[empty.tabID])
+        #expect(record.isMissing)
+        #expect(await index.indexedTabIDs() == [empty.tabID])
+
+        let soon = start.addingTimeInterval(60)
+        #expect(ConversationSearchIndexer.plan(for: empty, indexed: record, now: soon) == .unchanged)
+        let later = start.addingTimeInterval(ConversationSearchIndexer.missingRescanInterval)
+        #expect(ConversationSearchIndexer.plan(for: empty, indexed: record, now: later) == .missing)
+
+        try write(userLine("needle"), to: path)
+        guard case .read = ConversationSearchIndexer.plan(for: empty, indexed: record, now: soon) else {
+            Issue.record("A transcript at the tab's own path is read whatever the missing record says")
+            return
+        }
     }
 
     @Test func followsATranscriptToWhereTheIndexLastFoundIt() throws {
@@ -268,6 +321,39 @@ struct ConversationSearchIndexerTests {
         let tab = tab(path: directory.appending(path: "original.jsonl").path)
         let path = ConversationSearchIndexer.transcriptPath(for: tab, indexedPath: moved)
         #expect(path == moved)
+    }
+}
+
+@MainActor
+struct ConversationSearchModelTests {
+    private let directory = FileManager.default.temporaryDirectory
+        .appending(path: "conversation-search-\(UUID().uuidString)")
+
+    @Test func opensAHitWithTheQueryItsResultsWereFoundFor() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appending(path: "session.jsonl").path
+        let line = #"{"type":"user","uuid":"u1","timestamp":"2026-01-01T00:00:00Z","isSidechain":false,"message":{"role":"user","content":"Where is the needle?"}}"# + "\n"
+        try Data(line.utf8).write(to: URL(filePath: path))
+        let tab = ConversationSearchTab(
+            tabID: UUID(), taskID: UUID(), taskTitle: "Task", tabTitle: "Tab", isArchived: false, namesTab: false,
+            showsChat: true, transcriptPath: path, sessionID: nil, workingDirectory: nil
+        )
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        _ = await ConversationSearchIndexer.refresh([tab], in: index)
+
+        let model = ConversationSearchModel(index: index)
+        var opened: [String] = []
+        model.install(tabs: { [tab] }, open: { _, query in opened.append(query) })
+        model.setQuery("needle")
+        for _ in 0..<200 where model.results?.query != "needle" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let row = try #require(model.selectedRow)
+
+        model.setQuery("needles")
+        model.open(row)
+        #expect(opened == ["needle"])
     }
 }
 
@@ -326,6 +412,66 @@ struct ChatFindLandingTests {
         await model.settleLanding()
         #expect(model.matchCount == 3)
         #expect(!model.holdsPendingLanding)
+    }
+
+    @Test func aLandingWaitsForTheMountedListsTranscript() async {
+        let model = ChatFindModel()
+        model.open(query: "needle")
+        let hidden = ChatListCommands()
+        model.attach(hidden)
+        model.transcriptChanged(inputs(transcript), from: hidden)
+        model.refreshNow()
+        await model.settle()
+        model.detach(hidden)
+        #expect(model.holdsInputs)
+
+        let added = ChatMessage(id: "a2", role: .assistant, blocks: [.markdown("The newest needle.")], timestamp: nil)
+        model.open(query: "needle", focusingMessageID: "a2")
+        await model.settle()
+        let shown = ChatListCommands()
+        model.attach(shown)
+        await model.settleLanding()
+        #expect(model.holdsPendingLanding)
+
+        model.transcriptChanged(inputs(transcript + [added]), from: shown)
+        await model.settleLanding()
+        #expect(model.current?.pieceID.hasPrefix("a2") == true)
+        #expect(!model.holdsPendingLanding)
+    }
+
+    @Test func streamingLeavesALandingInFlightToFinish() async {
+        let model = ChatFindModel()
+        let commands = ChatListCommands()
+        model.attach(commands)
+        model.transcriptChanged(inputs(transcript), from: commands)
+        model.open(query: "needle", focusingMessageID: "u2")
+        for words in 1...5 {
+            let reply = ChatMessage(id: "a2", role: .assistant, blocks: [.markdown(String(repeating: "word ", count: words))], timestamp: nil)
+            model.transcriptChanged(inputs(transcript + [reply]), from: commands)
+            await model.runScheduledRefresh()
+        }
+        await model.settle()
+        #expect(model.current?.pieceID.hasPrefix("u2") == true)
+        #expect(!model.holdsPendingLanding)
+        #expect(model.searchesStarted == 1)
+
+        await model.settleLanding()
+        #expect(model.searchesStarted == 2)
+        #expect(!model.holdsStaleCorpus)
+    }
+
+    @Test func theFindBarMatchesWhatTheIndexStores() async {
+        let messages = agentProseMessages()
+        let commands = ChatListCommands()
+        for entry in ConversationSearchText.entries(of: messages) {
+            let model = ChatFindModel()
+            model.attach(commands)
+            model.transcriptChanged(inputs(messages), from: commands)
+            model.open(query: entry.text, focusingMessageID: entry.messageID)
+            await model.settle()
+            #expect(model.matchCount == 1, "\(entry.text)")
+            #expect(!model.holdsPendingLanding, "\(entry.text)")
+        }
     }
 
     @Test func typingAQueryCancelsAPendingLanding() {

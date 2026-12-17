@@ -120,9 +120,10 @@ final class ConversationSearchModel {
 
     func open(_ row: ConversationSearchRow) {
         selectedRowID = row.id
-        guard let hit = results?.hit(for: row) else { return }
-        let wasArchived = results?.group(hit.taskID)?.isArchived == true
-        opener(hit, query)
+        guard let results, let hit = results.hit(for: row) else { return }
+        let wasArchived = results.group(hit.taskID)?.isArchived == true
+        // The live query may be newer than the rows shown.
+        opener(hit, results.query)
         // The task moved out of the archive.
         if wasArchived { searchAgain() }
     }
