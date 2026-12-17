@@ -191,9 +191,13 @@ final class WorkTask {
     /// `paneTabIDs` for `panes` already read from this task.
     func paneTabIDs(in panes: [[TaskTab]]) -> [UUID] {
         guard panes.count > 1 else { return selectedTabID.map { [$0] } ?? [] }
-        let remembered = paneSelectedTabIDs
-        return panes.enumerated().compactMap { index, tabs in
-            let ids = tabs.map(\.id)
+        return Self.paneTabIDs(in: panes.map { $0.map(\.id) }, selected: selectedTabID, remembered: paneSelectedTabIDs)
+    }
+
+    /// `paneTabIDs` for a given selection, with `panes` as tab IDs.
+    static func paneTabIDs(in panes: [[UUID]], selected selectedTabID: UUID?, remembered: [UUID?]) -> [UUID] {
+        guard panes.count > 1 else { return selectedTabID.map { [$0] } ?? [] }
+        return panes.enumerated().compactMap { index, ids in
             if let selectedTabID, ids.contains(selectedTabID) { return selectedTabID }
             if remembered.indices.contains(index), let id = remembered[index], ids.contains(id) { return id }
             return ids.first

@@ -29,6 +29,7 @@ struct DebugSettingsPane: View {
             RevealTuningDebugSection()
             MinimapDebugSection()
             UpdatesDebugSection()
+            SwitchAnimationsDebugSection()
             ThemeDebugSection()
             GreetingDebugSection()
         }

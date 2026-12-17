@@ -50,6 +50,7 @@ struct SidebarView: View {
                             .padding(.top, SidebarMetrics.headerTopSpacing)
                         taskRows(in: ungroupedTasks)
                     }
+                    .sidebarSelectionWashHost(holdsSelection: selection?.taskID != nil)
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
@@ -170,7 +171,13 @@ struct SidebarView: View {
                 showsAgentProviders: showsAgentProviders,
                 onSelect: { select(task) }
             )
-                .sidebarRow(isSelected: selection == .task(task.id), tintBar: tintBar(for: task), washTint: washTint(for: task))
+                .equatable()
+                .sidebarRow(
+                    isSelected: selection == .task(task.id),
+                    tintBar: tintBar(for: task),
+                    washTint: washTint(for: task),
+                    washID: task.id
+                )
                 // Simultaneous, not exclusive: a plain `.onTapGesture` claims
                 // the mouse-down, and the row's drag never starts.
                 .simultaneousGesture(TapGesture().onEnded {
@@ -278,15 +285,16 @@ struct SidebarView: View {
     private var pinnedRows: some View {
         VStack(alignment: .leading, spacing: 0) {
             SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
-                .sidebarRow(isSelected: selection == .home)
+                .sidebarRow(isSelected: selection == .home, washID: SidebarSelection.home)
                 .onTapGesture(perform: selectHome)
 
             if showsReviews {
                 SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
-                    .sidebarRow(isSelected: selection == .reviews)
+                    .sidebarRow(isSelected: selection == .reviews, washID: SidebarSelection.reviews)
                     .onTapGesture(perform: selectReviews)
             }
         }
+        .sidebarSelectionWashHost(holdsSelection: selection == .home || selection == .reviews)
         .padding(.horizontal, SidebarMetrics.listHorizontalInset)
         .padding(.bottom, SidebarMetrics.pinnedBarBottomPadding)
     }

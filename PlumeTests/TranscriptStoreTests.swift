@@ -62,6 +62,24 @@ struct TranscriptStoreTests {
         #expect(store.transcript(forTab: tab)?.messages.count == 1)
     }
 
+    @Test func aMissingFileIsReportedUntilItIsWritten() async {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appending(path: "\(UUID().uuidString).jsonl")
+        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: dir)
+        let tab = UUID()
+        store.watch(tabID: tab, transcriptPath: path.path)
+
+        await waitUntil(store) { store.missingTranscripts.contains(tab) }
+        #expect(store.transcript(forTab: tab) == nil)
+
+        store.stopWatching(tabID: tab)
+        write(userLine("Hello there"), to: path)
+        store.watch(tabID: tab, transcriptPath: path.path)
+        await waitUntil(store) { store.transcript(forTab: tab) != nil }
+        #expect(!store.missingTranscripts.contains(tab))
+    }
+
     @Test func linearToolCallsReachTheActivitySinkAndAreForgottenOnStop() async {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

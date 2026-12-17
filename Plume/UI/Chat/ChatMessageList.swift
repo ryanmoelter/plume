@@ -39,6 +39,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// Drawn over the list and under the minimap, so the minimap's preview
     /// covers it.
     let sidePane: SidePane
+    /// The side pane, and then the minimap, mount in later frames than the
+    /// rows; each costs tens of milliseconds in a long chat.
+    var stage: ChatSurfaceStage = .minimap
     /// The composer's and the side pane's glass, so the minimap's preview
     /// reads as the same chrome.
     var panelGlass: Glass = .regular
@@ -141,11 +144,6 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// realized item.
     @State private var visiblePieceIDs: Set<String> = []
 
-    /// The minimap and the info pane mount a turn after the list, so the
-    /// frame that first shows a chat carries only its rows. Each costs tens
-    /// of milliseconds to build in a long chat.
-    @State private var mountsChrome = false
-
     /// The list's handle, and the message ids of the last rebuild so a
     /// prompt the user just sent can be told from a transcript loading.
     let commands: ChatListCommands
@@ -156,6 +154,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @Environment(\.chatFontSize) private var chatFontSize
     @Environment(\.chatLinkDirectory) private var linkDirectory
     @Environment(\.paneFocus) private var paneFocus
+    @Environment(\.contentReadinessOwner) private var readinessOwner
 
     /// The minimap overlays the list rather than taking a column beside it, so
     /// the list gets the whole viewport and centers its columns in the same
@@ -177,12 +176,12 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if mountsChrome {
+                if stage.mountsInfoPane {
                     sidePane.transition(.opacity)
                 }
             }
             .overlay(alignment: .leading) {
-                if mountsChrome, !outline.isEmpty {
+                if stage.mountsMinimap, !outline.isEmpty {
                     ChatMinimap(
                         outline: outline,
                         visiblePieceIDs: visiblePieceIDs,
@@ -200,12 +199,6 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
-            .onAppear {
-                AfterCommit.perform {
-                    // An opacity fade isn't motion, so it ignores animateChatMotion.
-                    withAnimation(.easeIn(duration: 0.15)) { mountsChrome = true }
-                }
-            }
     }
 
     private var list: some View {
@@ -213,6 +206,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             inputs: ChatListInputs(
                 pieces: shownPieces,
                 tabID: tabID,
+                readinessOwner: readinessOwner,
                 leadingInset: topInset,
                 sideReserve: trailingReserve,
                 animate: settings.animateChatMotion,
