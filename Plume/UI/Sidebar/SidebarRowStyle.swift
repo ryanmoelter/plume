@@ -38,18 +38,17 @@ enum SidebarMetrics {
 extension View {
     /// Lays this view out as a selectable sidebar row, with the selection
     /// fill behind it and, given a `tintBar` color, a bar at its leading edge.
-    /// A `washTint` replaces the accent in the selection fill.
-    func sidebarRow(isSelected: Bool, tintBar: Color? = nil, washTint: Color? = nil) -> some View {
+    /// A `washTint` replaces the accent in the selection fill. A row with a
+    /// `washID` hands its wash to the container's `sidebarSelectionWashHost`
+    /// when the selection style draws on a layer.
+    func sidebarRow(isSelected: Bool, tintBar: Color? = nil, washTint: Color? = nil, washID: AnyHashable? = nil) -> some View {
         padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
             .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if let tintBar { SidebarTintBar(color: tintBar) }
             }
-            .backgroundPreferenceValue(SidebarSelectionWashLines.self) { lines in
-                SidebarSelectionFill(isSelected: isSelected, tint: washTint, lines: lines)
-            }
-            .transformPreference(SidebarSelectionWashLines.self) { $0 = [] }
+            .modifier(SidebarSelectionBackground(isSelected: isSelected, tint: washTint, washID: washID))
             .contentShape(.rect)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
@@ -64,6 +63,28 @@ extension View {
             .frame(maxWidth: .infinity, minHeight: SidebarMetrics.headerMinHeight, alignment: .leading)
             .contentShape(.rect)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct SidebarSelectionBackground: ViewModifier {
+    let isSelected: Bool
+    let tint: Color?
+    let washID: AnyHashable?
+
+    func body(content: Content) -> some View {
+        if let washID, SidebarSelectionStyle.current.usesLayer {
+            content.transformAnchorPreference(key: SidebarWashPreference.self, value: .bounds) { source, row in
+                source = isSelected
+                    ? SidebarWashSource(lines: source.lines, group: source.group, row: row, rowID: washID, tint: tint)
+                    : SidebarWashSource()
+            }
+        } else {
+            content
+                .backgroundPreferenceValue(SidebarWashPreference.self) { source in
+                    SidebarSelectionFill(isSelected: isSelected, tint: tint, lines: source.lines)
+                }
+                .transformPreference(SidebarWashPreference.self) { $0 = SidebarWashSource() }
+        }
     }
 }
 

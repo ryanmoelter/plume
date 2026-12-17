@@ -603,7 +603,7 @@ struct TaskRowView: View {
         let member = detailLine(line, at: index, owner: owner, wipeKey: wipeKey, icons: icons, groups: groups)
             .animation(AgentGroupBar.fade, value: groups.isEmphasized(index))
             .agentGroupMember(groups.nesting[index])
-            .sidebarSelectionWashMember(groups.isWashed(index))
+            .sidebarSelectionWashMember(groups.isWashed(index), group: groups.washed)
         if !groups.nesting[index].isEmpty, let tabID = groups.targets[index] {
             // Reaching half the stack's spacing past each edge leaves no gap
             // between lines where the pointer falls through to the row.

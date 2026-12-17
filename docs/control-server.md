@@ -177,6 +177,7 @@ Launch variables, all `#if DEBUG`:
 
 - `PLUME_SWITCH_ANIMATION_SCALE=<factor>` stretches every switch transition and the spinner's delay, so a 20 fps recording shows the motion frame by frame. `4` is a good start. It does not stretch the readiness timeout.
 - `PLUME_SWITCH_READY_DELAY=<seconds>` holds back every reveal by that long after readiness, to show the spinner. A delay of 1.5 or more reveals at the timeout instead, which logs `switch-reveal timed out waiting for content` under the `app` category.
+- `PLUME_SIDEBAR_SELECTION_STYLE=<style>` picks how the sidebar's selection wash moves: `crossfade`, `settle`, `slide`, `hybrid` (the default), `pop` for no animation, or `swiftui` for a main-thread SwiftUI crossfade to compare against. `SidebarSelectionStyle` describes each. `PLUME_SWITCH_ANIMATION_SCALE` stretches it too.
 - `PLUME_SWITCH_TRANSITION=off` cuts straight to the new view. Launch once with and once without it to compare `selectTask` numbers.
 - Every snapshot logs `switch-snapshot <ms> ms` under the `app` category, the main-thread time it took.
 
