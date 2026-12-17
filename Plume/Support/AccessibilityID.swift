@@ -559,6 +559,8 @@ enum AccessibilityID {
     static let infoPaneWorkflowsToggle = "info-pane-workflows-toggle"
     static let infoPaneBackgroundTasksToggle = "info-pane-background-tasks-toggle"
     static let infoPaneBackgroundTask = "info-pane-background-task"
+    static let infoPaneBackgroundTaskCounts = "info-pane-background-task-counts"
+    static let infoPaneCollapsedBackgroundTaskCounts = "info-pane-collapsed-background-task-counts"
     static let infoPaneSubagentChildren = "info-pane-subagent-children"
     static let infoPaneNestedTaskGlyphs = "info-pane-nested-task-glyphs"
     static let infoPaneSessionsToggle = "info-pane-sessions-toggle"

@@ -16,6 +16,7 @@ struct SubagentRow: View, ThemedView {
     let tabID: UUID
     /// Separate in the chat, so a driver can tell its row from the info pane's.
     let controlID: String
+    let lineAnimation: Animation
 
     typealias Columns = StatusRowColumns
 
@@ -25,12 +26,14 @@ struct SubagentRow: View, ThemedView {
         tabID: UUID,
         columns: Columns = Columns(),
         controlID: String = AccessibilityID.subagentRow,
+        lineAnimation: Animation = StatusRowMotion.middleLine,
         onOpen: @escaping () -> Void
     ) {
         self.subagent = subagent
         self.columns = columns
         self.tabID = tabID
         self.controlID = controlID
+        self.lineAnimation = lineAnimation
         self.onOpen = onOpen
         self.onOverride = { override in
             switch subagent.provider {
@@ -58,7 +61,8 @@ struct SubagentRow: View, ThemedView {
                 caption: captionLine(SubagentCaption(subagent: subagent)),
                 columns: columns,
                 onOpen: onOpen,
-                middleLine: pacer.displayed(at: context.date).map { AnyView(activityLine($0)) }
+                middleLine: pacer.displayed(at: context.date).map { AnyView(activityLine($0)) },
+                middleLineAnimation: lineAnimation
             ) {
                 StatusBadge(status: subagent.status)
             }
@@ -147,6 +151,10 @@ struct StatusRow<Badge: View>: View, ThemedView {
     var isExpanded: Bool?
     /// Drawn between the title and the caption while it is non-nil.
     var middleLine: AnyView?
+    /// Moves the line, the caption and the row's height together. A host
+    /// that moves the rows around this one passes its own animation, so
+    /// they all close up at one pace.
+    var middleLineAnimation: Animation = StatusRowMotion.middleLine
     @ViewBuilder let badge: Badge
 
     @State private var isHovering = false
@@ -172,7 +180,10 @@ struct StatusRow<Badge: View>: View, ThemedView {
                         .truncationMode(.tail)
                 }
                 if let middleLine {
-                    middleLine.transition(.opacity)
+                    middleLine.transition(.modifier(
+                        active: RevealedFromTop(fraction: 0),
+                        identity: RevealedFromTop(fraction: 1)
+                    ))
                 }
                 // Rendered even while empty, so a row keeps its height as
                 // the facts arrive on the next read.
@@ -181,7 +192,6 @@ struct StatusRow<Badge: View>: View, ThemedView {
                     .emphasis(.subtle)
                     .lineLimit(1)
             }
-            .animation(.easeOut(duration: 0.25), value: middleLine != nil)
             Spacer(minLength: 8)
             if let detail {
                 detail
@@ -209,5 +219,32 @@ struct StatusRow<Badge: View>: View, ThemedView {
             isHovering ? colors.surfaceTint : Color.clear,
             in: .rect(cornerRadius: columns.washCornerRadius)
         )
+        .clipped()
+        .animation(middleLineAnimation, value: middleLine != nil)
+    }
+}
+
+enum StatusRowMotion {
+    /// The chat list eases a row's height change over 0.12 s at the
+    /// shortest, on a cubic ease-out. Finishing within it keeps the caption
+    /// from drawing over the row below while the list closes up.
+    static let middleLine: Animation = .timingCurve(0.33, 1, 0.68, 1, duration: 0.12)
+}
+
+/// Shows a line from its top down to `fraction` of its height, so as the
+/// line leaves it is hidden from the bottom up at the pace the caption below
+/// rises over its place.
+private struct RevealedFromTop: ViewModifier, Animatable {
+    var fraction: CGFloat
+
+    var animatableData: CGFloat {
+        get { fraction }
+        set { fraction = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.mask(alignment: .top) {
+            Rectangle().scaleEffect(x: 1, y: fraction, anchor: .top)
+        }
     }
 }

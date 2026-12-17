@@ -30,10 +30,8 @@ struct TaskActivityRow: View, ThemedView {
         }
     }
 
-    private static func backgroundWorkCount(in tabIDs: [UUID]) -> (tasks: Int, monitors: Int) {
-        let running = tabIDs.flatMap { BackgroundTaskTracker.shared.inFlight(tabID: $0) }
-        let monitors = running.count { $0.kind == .monitor }
-        return (running.count - monitors, monitors)
+    private static func backgroundWorkCount(in tabIDs: [UUID]) -> BackgroundWorkCount {
+        BackgroundWorkCount(tabIDs.flatMap { BackgroundTaskTracker.shared.inFlight(tabID: $0) })
     }
 
     /// What the row shows, in words, for the sidebar row's combined label.
@@ -42,37 +40,24 @@ struct TaskActivityRow: View, ThemedView {
         let background = backgroundWorkCount(in: tabIDs)
         let parts = [
             subagents > 0 ? (subagents == 1 ? "1 subagent" : "\(subagents) subagents") : nil,
-            backgroundWorkText(tasks: background.tasks, monitors: background.monitors),
+            background.text,
         ].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     /// "1 background task, 2 monitors", leaving out a kind with none.
     static func backgroundWorkText(tasks: Int, monitors: Int) -> String? {
-        let parts = [
-            tasks > 0 ? backgroundTaskText(tasks) : nil,
-            monitors > 0 ? monitorText(monitors) : nil,
-        ].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+        BackgroundWorkCount(tasks: tasks, monitors: monitors).text
     }
 
     static func hasActivity(tabIDs: [UUID]) -> Bool {
-        let background = backgroundWorkCount(in: tabIDs)
-        return !visibleSubagents(in: tabIDs).isEmpty || background.tasks > 0 || background.monitors > 0
-    }
-
-    private static func backgroundTaskText(_ count: Int) -> String {
-        count == 1 ? "1 background task" : "\(count) background tasks"
-    }
-
-    private static func monitorText(_ count: Int) -> String {
-        count == 1 ? "1 monitor" : "\(count) monitors"
+        !visibleSubagents(in: tabIDs).isEmpty || !backgroundWorkCount(in: tabIDs).isEmpty
     }
 
     var body: some View {
         let rows = Self.visibleSubagents(in: tabIDs)
         let background = Self.backgroundWorkCount(in: tabIDs)
-        if !rows.isEmpty || background.tasks > 0 || background.monitors > 0 {
+        if !rows.isEmpty || !background.isEmpty {
             // Centred, not baseline-aligned. Every SF Symbol reports the same
             // ascent whatever its ink, so a baseline puts `ellipsis` — 3pt of
             // ink centred in a 14pt box — visibly low against taller symbols.
@@ -92,23 +77,10 @@ struct TaskActivityRow: View, ThemedView {
                         }
                     }
                 }
-                if background.tasks > 0 {
-                    HStack(spacing: 2) {
-                        Image(systemName: StatusSymbol.backgroundTasks.filled)
-                            .imageScale(.small)
-                        Text("\(background.tasks)")
-                    }
-                    .emphasis(.secondary)
-                    .help(Self.backgroundTaskText(background.tasks))
-                }
-                if background.monitors > 0 {
-                    HStack(spacing: 2) {
-                        Image(systemName: StatusSymbol.monitor.filled)
-                            .imageScale(.small)
-                        Text("\(background.monitors)")
-                    }
-                    .emphasis(.secondary)
-                    .help(Self.monitorText(background.monitors))
+                if !background.isEmpty {
+                    BackgroundWorkCountGlyphs(count: background, symbol: \.filled, spacing: 8)
+                        .imageScale(.small)
+                        .emphasis(.secondary)
                 }
             }
             // These symbols carry little ink at this size — the working
