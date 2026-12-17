@@ -343,6 +343,23 @@ struct InfoPaneFactsTests {
         #expect(facts.allLiveSubagents.map(\.id) == ["a", "b"])
     }
 
+    @Test func nestedTasksAreCountedAtAnyDepthAndTopLevelOnesAreNot() {
+        let nesting = InfoPaneFacts.nest(
+            live: [subagent("a", parent: nil), subagent("b", parent: "a")],
+            completed: [],
+            backgroundTasks: [task("t1", parent: "a"), task("t2", parent: nil), task("t3", parent: "b")]
+        )
+        let facts = InfoPaneFacts(
+            tabID: UUID(),
+            liveSubagents: nesting.live,
+            completedSubagents: nesting.completed,
+            backgroundTasks: nesting.backgroundTasks,
+            subagentChildren: nesting.children
+        )
+
+        #expect(facts.allNestedBackgroundTasks.map(\.id) == ["t1", "t3"])
+    }
+
     /// A foreground parent never appears in the live list, and one that
     /// ended may be gone from the transcript's subagents too.
     @Test func anUnknownParentLeavesItsChildAtTheTopLevel() {

@@ -197,8 +197,11 @@ struct InfoPaneContent: View, ThemedView {
             } accessory: {
                 InfoPaneHeaderCount(count: facts.subagentCount)
                 if !isExpanded, !facts.liveSubagents.isEmpty {
-                    StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
-                        .layoutPriority(1)
+                    HStack(spacing: 4) {
+                        StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
+                        NestedTaskGlyphs(tasks: facts.allNestedBackgroundTasks)
+                    }
+                    .layoutPriority(1)
                 }
             }
         } rows: {
@@ -552,6 +555,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                 Image(systemName: StatusSymbol.subagents.name)
                     .emphasis(.secondary)
                 StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
+                NestedTaskGlyphs(tasks: facts.allNestedBackgroundTasks)
             }
         case .workflows:
             HStack(spacing: 4) {
@@ -659,6 +663,31 @@ private struct StatusGlyphs: View, ThemedView {
                 Text("+\(glyphs.count - Self.limit)")
                     .emphasis(.subtle)
             }
+        }
+    }
+}
+
+/// The kind glyphs of tasks nested under subagents, so a folded Subagents
+/// section still shows them.
+private struct NestedTaskGlyphs: View {
+    let tasks: [BackgroundTaskTracker.Entry]
+
+    private static let limit = 4
+
+    var body: some View {
+        if !tasks.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(tasks.prefix(Self.limit)) { task in
+                    Image(systemName: task.kind.symbol.name)
+                        .imageScale(.small)
+                        .emphasis(.secondary)
+                }
+                if tasks.count > Self.limit {
+                    Text("+\(tasks.count - Self.limit)")
+                        .emphasis(.subtle)
+                }
+            }
+            .plumeID(AccessibilityID.infoPaneNestedTaskGlyphs)
         }
     }
 }

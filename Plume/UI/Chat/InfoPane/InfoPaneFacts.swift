@@ -279,6 +279,13 @@ extension InfoPaneFacts {
         liveSubagents + liveSubagents.flatMap(liveDescendants)
     }
 
+    /// Every task a subagent started, at any depth. Tasks nest only under live
+    /// subagents, so walking the live ones reaches them all.
+    var allNestedBackgroundTasks: [BackgroundTaskTracker.Entry] {
+        let ownersWithTasks = liveSubagents + liveSubagents.flatMap(liveDescendants)
+        return ownersWithTasks.flatMap { subagentChildren[$0.id]?.backgroundTasks ?? [] }
+    }
+
     /// Every subagent, nested ones included.
     var subagentCount: Int {
         let topLevel = liveSubagents + completedSubagents
