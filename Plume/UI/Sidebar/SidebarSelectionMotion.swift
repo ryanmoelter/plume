@@ -17,7 +17,7 @@ nonisolated enum SidebarSelectionStyle: String, CaseIterable {
     /// Moves within a row, crossfades between rows.
     case hybrid
 
-    static let standard: SidebarSelectionStyle = .hybrid
+    static let standard: SidebarSelectionStyle = .settle
 
     #if DEBUG
     /// `PLUME_SIDEBAR_SELECTION_STYLE` picks a style, to compare them.
