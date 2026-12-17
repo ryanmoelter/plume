@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -56,22 +57,41 @@ struct SidebarSelectionMotionTests {
     }
 }
 
-/// While an agent is selected, the row's light wash and the agent's layer
-/// above it compose to the full wash under the agent, and the row changes
-/// strength in step with the agent layer's own fade.
+/// While an agent is selected, the row's light wash (a third of the full
+/// wash, or 0.45 while the window is inactive) and the agent's layer above it
+/// compose, by alpha compositing, to the full wash under the agent in every
+/// mode, and the row changes strength in step with the agent layer's own fade.
 @MainActor
 struct SidebarPartialWashTests {
     private func composed(_ row: Double, _ part: Double) -> Double {
         1 - (1 - row) * (1 - part)
     }
 
-    @Test(arguments: [0.10, 0.15, 0.20])
-    func rowAndPartComposeToTheFullWash(full: Double) {
-        let row = SidebarPartialWash.rowAlpha(full: full)
+    @Test(arguments: [0.10, 0.15, 0.20], [true, false])
+    func rowAndPartComposeToTheFullWash(full: Double, isActive: Bool) {
+        let row = SidebarPartialWash.rowAlpha(full: full, isActive: isActive)
         let part = SidebarPartialWash.partAlpha(full: full, row: row)
-        #expect(abs(row - full / 3) < 1e-9)
+        #expect(abs(row - full * (isActive ? 1.0 / 3 : 0.45)) < 1e-9)
         #expect(abs(composed(row, part) - full) < 1e-9)
         #expect(part < full)
+    }
+
+    /// Each mode's single wash, as `SidebarSelectionFill.wash` sets it: the
+    /// accent at divider strength when active, the foreground at background
+    /// tint strength when not.
+    @Test(arguments: [(ColorScheme.light, true), (.dark, true), (.light, false), (.dark, false)])
+    func everyModeComposesToItsOwnWash(colorScheme: ColorScheme, isActive: Bool) {
+        let full = (isActive ? Emphasis.divider : Emphasis.backgroundTint).fillOpacity(for: colorScheme)
+        let row = SidebarPartialWash.rowAlpha(full: full, isActive: isActive)
+        let part = SidebarPartialWash.partAlpha(full: full, row: row)
+        #expect(part > 0, "the clamp at 0 must not cut the part")
+        #expect(abs(composed(row, part) - full) < 1e-12)
+    }
+
+    @Test func inactiveRowTakesTheLargerShare() {
+        #expect(SidebarPartialWash.rowShare(isActive: true) == 1.0 / 3)
+        #expect(SidebarPartialWash.rowShare(isActive: false) == 0.45)
+        #expect(abs(SidebarPartialWash.rowAlpha(full: 0.10, isActive: false) - 0.045) < 1e-12)
     }
 
     /// 0.15 over 0.05: 1 − 0.85 / 0.95.

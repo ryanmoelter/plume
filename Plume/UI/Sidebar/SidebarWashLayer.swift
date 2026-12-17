@@ -98,7 +98,7 @@ struct SidebarWashLayer: NSViewRepresentable {
             SidebarSelectionFill.wash(for: environment.colorScheme, isActive: environment.appearsActive, tint: $0.tint)
                 .resolve(in: environment).cgColor
         }
-        view.show(target, color: color, holdsSelection: holdsSelection)
+        view.show(target, color: color, isActive: environment.appearsActive, holdsSelection: holdsSelection)
     }
 }
 
@@ -132,11 +132,11 @@ final class SidebarRowWashView: NSView {
         partWash.frame = bounds
     }
 
-    func show(_ target: SidebarWashLayer.Target?, color: CGColor?, holdsSelection: Bool) {
+    func show(_ target: SidebarWashLayer.Target?, color: CGColor?, isActive: Bool, holdsSelection: Bool) {
         let reducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let dims = target?.part != nil
         let full = Double(color?.alpha ?? 0)
-        let rowAlpha = dims ? SidebarPartialWash.rowAlpha(full: full) : full
+        let rowAlpha = dims ? SidebarPartialWash.rowAlpha(full: full, isActive: isActive) : full
         let fade = target.flatMap {
             SidebarPartialWash.rowToneFade(
                 wasDimmed: isDimmed, isDimmed: dims, sameRow: $0.row == shownRow, reducesMotion: reducesMotion

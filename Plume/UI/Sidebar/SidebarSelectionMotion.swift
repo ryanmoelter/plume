@@ -47,10 +47,14 @@ nonisolated enum SidebarWashChange: Equatable {
 /// share of the selection wash, and the agent's part on its own layer above,
 /// so the two compose to the full wash under the agent.
 enum SidebarPartialWash {
-    static let rowShare = 1.0 / 3
+    /// The inactive wash is fainter, so its row keeps a larger share to
+    /// still read as part of the selection.
+    static func rowShare(isActive: Bool) -> Double {
+        isActive ? 1.0 / 3 : 0.45
+    }
 
-    static func rowAlpha(full: Double) -> Double {
-        full * rowShare
+    static func rowAlpha(full: Double, isActive: Bool) -> Double {
+        full * rowShare(isActive: isActive)
     }
 
     /// Stacked layers compose as 1 − (1 − row)(1 − part).
