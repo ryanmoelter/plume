@@ -129,6 +129,62 @@ struct LiveBackgroundTaskTests {
         #expect(running.map(\.kind) == [.monitor])
     }
 
+    private func subagentEntry(_ id: String = "b1", parent: String = "a1") -> BackgroundTaskTracker.Entry {
+        BackgroundTaskTracker.Entry(id: id, kind: .backgroundCommand, startedAt: Date(), expiresAt: nil, parentAgentID: parent)
+    }
+
+    @Test func aSubagentsTranscriptNamesItsMonitor() {
+        let tracker = BackgroundTaskTracker()
+        let tabID = UUID()
+        tracker.replaceLive(tabID: tabID, entries: [subagentEntry()])
+        tracker.replaceSubagentTaskNames(tabID: tabID, names: ["a1": ["b1": .init(kind: .monitor, description: "watch CI")]])
+
+        let running = tracker.inFlight(tabID: tabID)
+        #expect(running.map(\.kind) == [.monitor])
+        #expect(running.map(\.description) == ["watch CI"])
+        #expect(running.map(\.parentAgentID) == ["a1"])
+    }
+
+    @Test func aSubagentTaskWithNoNameStaysABackgroundCommand() {
+        let tracker = BackgroundTaskTracker()
+        let tabID = UUID()
+        tracker.replaceLive(tabID: tabID, entries: [subagentEntry()])
+        tracker.replaceSubagentTaskNames(tabID: tabID, names: ["a2": ["b1": .init(kind: .monitor, description: nil)]])
+
+        #expect(tracker.inFlight(tabID: tabID).map(\.kind) == [.backgroundCommand])
+    }
+
+    @Test func aSubagentsNamesAddNoTasks() {
+        let tracker = BackgroundTaskTracker()
+        let tabID = UUID()
+        tracker.replaceLive(tabID: tabID, entries: [])
+        tracker.replaceSubagentTaskNames(tabID: tabID, names: ["a1": ["b1": .init(kind: .monitor, description: nil)]])
+
+        #expect(tracker.inFlight(tabID: tabID).isEmpty)
+    }
+
+    @Test func anUnreadSubagentKeepsItsNames() {
+        let tracker = BackgroundTaskTracker()
+        let tabID = UUID()
+        tracker.replaceLive(tabID: tabID, entries: [subagentEntry()])
+        tracker.replaceSubagentTaskNames(tabID: tabID, names: ["a1": ["b1": .init(kind: .monitor, description: nil)]])
+        tracker.replaceSubagentTaskNames(tabID: tabID, names: [:], carrying: ["a1"])
+        #expect(tracker.inFlight(tabID: tabID).map(\.kind) == [.monitor])
+
+        tracker.replaceSubagentTaskNames(tabID: tabID, names: [:])
+        #expect(tracker.inFlight(tabID: tabID).map(\.kind) == [.backgroundCommand])
+    }
+
+    @Test func forgettingATabDropsItsSubagentNames() {
+        let tracker = BackgroundTaskTracker()
+        let tabID = UUID()
+        tracker.replaceSubagentTaskNames(tabID: tabID, names: ["a1": ["b1": .init(kind: .monitor, description: nil)]])
+        tracker.forget(tabID: tabID)
+        tracker.replaceLive(tabID: tabID, entries: [subagentEntry()])
+
+        #expect(tracker.inFlight(tabID: tabID).map(\.kind) == [.backgroundCommand])
+    }
+
     @Test func aRepeatedLiveEntryKeepsItsFirstStart() {
         let tracker = BackgroundTaskTracker()
         let tabID = UUID()

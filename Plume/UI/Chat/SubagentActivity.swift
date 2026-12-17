@@ -26,7 +26,13 @@ enum SubagentActivity {
 extension ChatActivityPacing {
     /// The pacer for one subagent's line, fed its newest state. The info
     /// pane and the transcript share it, so the two rows read alike.
+    /// A stopped subagent's line is empty however it got there, so its pacer
+    /// is dropped rather than kept for the life of the tab.
     func pacer(for subagent: SubagentTranscript, at now: Date = Date()) -> ChatActivityPacer {
+        guard subagent.status == .working else {
+            subagentPacers.removeValue(forKey: subagent.id)
+            return ChatActivityPacer()
+        }
         let input = SubagentPacingInput(subagent)
         if let paced = subagentPacers[subagent.id], paced.input == input { return paced.pacer }
         var pacer = subagentPacers[subagent.id]?.pacer ?? ChatActivityPacer()

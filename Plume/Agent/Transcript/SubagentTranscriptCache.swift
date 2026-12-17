@@ -41,6 +41,7 @@ nonisolated struct SubagentTranscriptCache: Sendable {
         var lines: [TranscriptEntry]?
         let cursor: AppendCursor
         var evidence: (subagent: LinearSubagentRef, value: [LinearEvidence])?
+        var backgroundTaskNames: [String: BackgroundTaskTracker.Name]?
     }
 
     private struct Sidecar: Sendable {
@@ -93,6 +94,16 @@ nonisolated struct SubagentTranscriptCache: Sendable {
         let evidence = LinearActivityScanner.scan(entry.transcript.messages, subagent: subagent)
         entries[path]?.evidence = (subagent, evidence)
         return evidence
+    }
+
+    /// The background tasks the transcript last returned for `path` started,
+    /// scanned again only when that transcript changed.
+    mutating func backgroundTaskNames(atPath path: String) -> [String: BackgroundTaskTracker.Name] {
+        guard let entry = entries[path] else { return [:] }
+        if let cached = entry.backgroundTaskNames { return cached }
+        let names = BackgroundTaskScanner.names(in: entry.transcript.messages)
+        entries[path]?.backgroundTaskNames = names
+        return names
     }
 
     /// Ends a read: only the most recently written files within

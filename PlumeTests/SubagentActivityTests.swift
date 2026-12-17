@@ -62,5 +62,6 @@ struct SubagentActivityTests {
 
         let finished = subagent([call("t1", detail: "a.swift", result: "ok")], status: .done)
         #expect(pacing.pacer(for: finished, at: now.addingTimeInterval(6)).displayed(at: now.addingTimeInterval(6)) == nil)
+        #expect(pacing.subagentPacers[finished.id] == nil)
     }
 }

@@ -435,6 +435,7 @@ final class TranscriptStore {
 
         var subagents: [SubagentTranscript] = []
         var evidence: [LinearEvidence] = []
+        var taskNames: [String: [String: BackgroundTaskTracker.Name]] = [:]
         for subagentPath in paths {
             // Parsing nothing would show it as not started.
             guard let (transcript, modifiedAt) = cache.transcript(atPath: subagentPath) else { continue }
@@ -458,6 +459,8 @@ final class TranscriptStore {
                 )
             )
             subagents.append(subagent)
+            let names = cache.backgroundTaskNames(atPath: subagentPath)
+            if !names.isEmpty { taskNames[id] = names }
             evidence += cache.linearEvidence(
                 atPath: subagentPath,
                 subagent: LinearSubagentRef(id: id, label: subagent.title)
@@ -466,6 +469,7 @@ final class TranscriptStore {
         return SubagentRead(
             subagents: subagents,
             evidence: evidence,
+            taskNames: taskNames,
             intact: subagents.count == paths.count,
             workflows: workflows
         )
@@ -474,6 +478,7 @@ final class TranscriptStore {
     private nonisolated struct SubagentRead: Sendable {
         var subagents: [SubagentTranscript] = []
         var evidence: [LinearEvidence] = []
+        var taskNames: [String: [String: BackgroundTaskTracker.Name]] = [:]
         /// Whether `subagents/` was there and every file it listed was read.
         var intact: Bool
         var workflows: WorkflowRunCache.Result
@@ -618,6 +623,7 @@ final class TranscriptStore {
         /// Whether `subagents/` was there and every file it listed was read.
         let subagentsIntact: Bool
         let subagentEvidence: [LinearEvidence]
+        let subagentTaskNames: [String: [String: BackgroundTaskTracker.Name]]
         let subagentCache: SubagentTranscriptCache
         let workflows: WorkflowRunCache.Result
         let workflowCache: WorkflowRunCache
@@ -736,6 +742,7 @@ final class TranscriptStore {
                     subagents: read.subagents,
                     subagentsIntact: read.intact,
                     subagentEvidence: read.evidence,
+                    subagentTaskNames: read.taskNames,
                     subagentCache: subagentCache,
                     workflows: read.workflows,
                     workflowCache: workflowCache,
@@ -807,6 +814,9 @@ final class TranscriptStore {
                     self.backgroundTasks.replace(
                         tabID: tabID,
                         entries: self.isTabLive(tabID) ? parsed.parent.backgroundTasks : []
+                    )
+                    self.backgroundTasks.replaceSubagentTaskNames(
+                        tabID: tabID, names: parsed.subagentTaskNames, carrying: merge.carried
                     )
                     self.linearActivity.replaceActivity(
                         tabID: tabID,

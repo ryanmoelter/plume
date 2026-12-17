@@ -213,6 +213,19 @@ struct StatusEngineBackgroundTaskTests {
         #expect(engine.status(forTab: tab) == .awaitingReply)
     }
 
+    @Test func aSubagentsMonitorAloneReadsAsMonitoring() {
+        let (engine, tracker, task, tab) = makeEngine()
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+        tracker.replaceLive(tabID: tab, entries: [
+            BackgroundTaskTracker.Entry(id: "m1", kind: .backgroundCommand, startedAt: Date(), expiresAt: nil, parentAgentID: "a1"),
+        ])
+        #expect(engine.status(forTab: tab) == .waitingOnBackgroundTasks)
+
+        tracker.replaceSubagentTaskNames(tabID: tab, names: ["a1": ["m1": .init(kind: .monitor, description: nil)]])
+        #expect(engine.status(forTab: tab) == .monitoring)
+        #expect(engine.status(forTask: task) == .monitoring)
+    }
+
     @Test func monitoringBeatsTheUnreadDot() {
         #expect(!UnreadStore.showsUnread(taskStatus: .monitoring, hasUnreadTab: true))
         let glyph = StatusBadge.glyph(status: .monitoring, isUnread: true, showsRestingGlyph: false)
