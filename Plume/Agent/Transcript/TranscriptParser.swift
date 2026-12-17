@@ -179,6 +179,9 @@ nonisolated enum TranscriptParser {
         // written meanwhile is theirs, and the call draws the move itself.
         private var pendingWorktreeTools: [String: DirectoryMove.WorktreeTool] = [:]
         private var relocationCount = 0
+        // Folders a `/cd` row announced, awaiting the CLI's note about the
+        // change, which the "Moved to" row already says.
+        private var announcedMoves: [String] = []
 
         init(includeSidechain: Bool = false) {
             self.includeSidechain = includeSidechain
@@ -409,10 +412,12 @@ nonisolated enum TranscriptParser {
                 // One line's text blocks are one unit of injected content, so
                 // they classify together rather than block by block.
                 let text = texts.joined(separator: "\n")
-                otherBlocks.insert(
-                    contentsOf: userTextBlocks(text, isMeta: entry.isMeta, isCompactSummary: entry.isCompactSummary),
-                    at: 0
-                )
+                if !(entry.isMeta && consumeAnnouncedDirectoryNote(text)) {
+                    otherBlocks.insert(
+                        contentsOf: userTextBlocks(text, isMeta: entry.isMeta, isCompactSummary: entry.isCompactSummary),
+                        at: 0
+                    )
+                }
 
                 // A user message made up only of tool_results carries no
                 // message of its own — the results attach to the tool calls.
@@ -574,11 +579,26 @@ nonisolated enum TranscriptParser {
             relocationCount += 1
             defer { movedDirectory = cwd }
             guard pendingWorktreeTools.isEmpty, !Self.isSameFolder(cwd, movedDirectory) else { return }
+            announcedMoves.append(cwd)
             appendNotice(
                 DirectoryMove(path: cwd).notice,
                 id: "relocated/\(relocationCount)",
                 timestamp: entry.timestamp
             )
+        }
+
+        /// True for the CLI's reminder that the working directory changed,
+        /// when it names a folder a "Moved to" row already announced.
+        private mutating func consumeAnnouncedDirectoryNote(_ text: String) -> Bool {
+            let opening = "The session's working directory has changed to "
+            guard let start = text.range(of: opening),
+                  text[..<start.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines) == "<system-reminder>",
+                  let end = text.range(of: " (by ", range: start.upperBound..<text.endIndex)
+            else { return false }
+            let folder = String(text[start.upperBound..<end.lowerBound])
+            guard let index = announcedMoves.firstIndex(where: { Self.isSameFolder($0, folder) }) else { return false }
+            announcedMoves.remove(at: index)
+            return true
         }
 
         /// `relocatedCwd` is a realpath, while earlier spellings may keep a symlink.

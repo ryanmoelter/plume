@@ -63,7 +63,7 @@ struct DirectoryMoveTranscriptTests {
         ])
 
         let call = try #require(toolCall("t1", in: transcript))
-        #expect(call.directoryMove == DirectoryMove(path: "/start/.worktrees/feature"))
+        #expect(call.directoryMove == DirectoryMove(path: "/start/.worktrees/feature", isWorktreeMove: true))
         #expect(moves(in: transcript).map(\.title) == ["Moved to /start/.worktrees/feature"])
     }
 
@@ -77,7 +77,8 @@ struct DirectoryMoveTranscriptTests {
 
         let notice = try #require(moves(in: transcript).first)
         #expect(moves(in: transcript).count == 1)
-        #expect(notice.title == "Moved to /start")
+        #expect(notice.title == "Moved to /start · removed worktree")
+        #expect(notice.symbol == "tree")
         #expect(notice.detail == "Removed the worktree at /start/.worktrees/feature.")
     }
 
@@ -151,6 +152,42 @@ struct DirectoryMoveTranscriptTests {
         ])
 
         #expect(moves(in: transcript).map(\.title) == ["Moved to /wt", "Moved to /other"])
+    }
+
+    @Test func theCliNoteAboutAnAnnouncedCdIsHidden() {
+        let note = "<system-reminder>\\nThe session's working directory has changed to /elsewhere (by the user). The environment block is stale.\\n</system-reminder>"
+        let transcript = parse([
+            user("u1", parent: nil),
+            relocated("/elsewhere"),
+            #"{"type":"user","uuid":"n1","parentUuid":"u1","isMeta":true,"cwd":"/elsewhere","message":{"role":"user","content":"\#(note)"}}"#,
+            user("u2", parent: "n1", cwd: "/elsewhere", text: "next"),
+        ])
+
+        #expect(moves(in: transcript).map(\.title) == ["Moved to /elsewhere"])
+        let blocks = transcript.messages.flatMap(\.blocks)
+        #expect(!blocks.contains { if case .injected = $0 { true } else { false } })
+    }
+
+    @Test func aNoteForAFolderNoRowAnnouncedStays() {
+        let note = "<system-reminder>\\nThe session's working directory has changed to /elsewhere (by the user). Stale.\\n</system-reminder>"
+        let transcript = parse([
+            user("u1", parent: nil),
+            #"{"type":"user","uuid":"n1","parentUuid":"u1","isMeta":true,"cwd":"/elsewhere","message":{"role":"user","content":"\#(note)"}}"#,
+        ])
+
+        let blocks = transcript.messages.flatMap(\.blocks)
+        #expect(blocks.contains { if case .injected = $0 { true } else { false } })
+    }
+
+    @Test func worktreeMovesUseTheTreeSymbol() throws {
+        let transcript = parse([
+            user("u1", parent: nil),
+            toolUse("a1", parent: "u1", id: "t1", name: "EnterWorktree", input: #"{"name":"feature"}"#),
+            toolResult("r1", parent: "a1", id: "t1", result: #"{"worktreePath":"/wt"}"#, cwd: "/wt"),
+        ])
+
+        #expect(try #require(toolCall("t1", in: transcript)).directoryMove?.notice.symbol == "tree")
+        #expect(DirectoryMove(path: "/x").notice.symbol == nil)
     }
 
     @Test func aMoveRowsIdIsStableAcrossReparses() {

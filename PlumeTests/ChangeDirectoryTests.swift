@@ -192,7 +192,7 @@ struct ChangeDirectoryTests {
         let id = try lastRequestID(lines())
         session.handle(.controlResponse(try reply(id, #"{"status":"rejected","reason":"not_found","message":"Couldn't find a directory at /nope."}"#)))
 
-        #expect(command.prompt == .error(message: "Couldn't find a directory at /nope.", draft: "/cd /nope"))
+        #expect(command.prompt == .error(message: "Not a folder: /nope", draft: "/cd /nope"))
     }
 
     @Test func anUntrustedFolderAsksThenTrustsAndMoves() async throws {

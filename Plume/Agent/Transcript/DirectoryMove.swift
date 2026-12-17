@@ -23,9 +23,11 @@ nonisolated struct DirectoryMove: Equatable, Sendable {
     /// The worktree an `ExitWorktree` removed on its way out, when it did.
     var removedWorktree: String?
     var removedAWorktree = false
+    var isWorktreeMove = false
 
-    init(path: String, removedWorktree: String? = nil, removedAWorktree: Bool = false) {
+    init(path: String, removedWorktree: String? = nil, removedAWorktree: Bool = false, isWorktreeMove: Bool = false) {
         self.path = path
+        self.isWorktreeMove = isWorktreeMove
         self.removedWorktree = removedWorktree
         self.removedAWorktree = removedAWorktree || removedWorktree != nil
     }
@@ -36,13 +38,14 @@ nonisolated struct DirectoryMove: Equatable, Sendable {
         switch tool {
         case .enter(let path):
             guard let destination = result?.worktreePath ?? path else { return nil }
-            self.init(path: destination)
+            self.init(path: destination, isWorktreeMove: true)
         case .exit(let removesWorktree):
             guard let destination = result?.restoredCwd else { return nil }
             self.init(
                 path: destination,
                 removedWorktree: removesWorktree ? result?.worktreePath : nil,
-                removedAWorktree: removesWorktree
+                removedAWorktree: removesWorktree,
+                isWorktreeMove: true
             )
         }
     }
@@ -50,10 +53,11 @@ nonisolated struct DirectoryMove: Equatable, Sendable {
     var notice: ChatNotice {
         ChatNotice(
             kind: .moved,
-            title: "Moved to \(Self.abbreviated(path))",
+            title: "Moved to \(Self.abbreviated(path))" + (removedAWorktree ? " · removed worktree" : ""),
             detail: removedAWorktree
                 ? removedWorktree.map { "Removed the worktree at \(Self.abbreviated($0))." } ?? "Removed the worktree."
-                : nil
+                : nil,
+            symbol: isWorktreeMove ? "tree" : nil
         )
     }
 

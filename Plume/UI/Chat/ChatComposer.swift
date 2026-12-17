@@ -421,7 +421,10 @@ struct ChatComposer: View, ThemedView {
                 if let sideQuestionError {
                     composerErrorRow(sideQuestionError, id: AccessibilityID.composerSideQuestionError)
                 }
-                ChangeDirectoryPromptRow(command: changeDirectory)
+                if changeDirectory.prompt != nil {
+                    ChangeDirectoryPromptRow(command: changeDirectory)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
                 if isCommandMode {
                     commandModeChip
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -496,6 +499,7 @@ struct ChatComposer: View, ThemedView {
                 .padding(.top, dimensions.panelContentInset)
             }
             .animation(.snappy(duration: 0.2), value: isCommandMode)
+            .animation(.snappy(duration: 0.2), value: changeDirectory.prompt)
             .onGeometryChange(for: CGFloat.self) {
                 $0.frame(in: .named(Self.rootSpace)).minY
             } action: { top in
@@ -817,6 +821,7 @@ struct ChatComposer: View, ThemedView {
                     guard drafts.draft(forTab: tabID).isEmpty, drafts.attachments(forTab: tabID).isEmpty else { return }
                     drafts.setDraft(typed, forTab: tabID)
                     hasSendableText = true
+                    autocomplete.slash.dismiss()
                 }
             case .remoteControl(let name):
                 if tab.reconnectsRemoteControlOnResume(session: headlessSession) {

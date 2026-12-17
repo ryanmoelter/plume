@@ -90,7 +90,8 @@ struct ChatNoticeRow: View, ThemedView {
     }
 
     private var symbol: String {
-        switch notice.kind {
+        if let symbol = notice.symbol { return symbol }
+        return switch notice.kind {
         case .error: "exclamationmark.triangle.fill"
         case .warning: "exclamationmark.circle"
         case .info: "info.circle"

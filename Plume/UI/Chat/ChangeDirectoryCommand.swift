@@ -116,6 +116,13 @@ final class ChangeDirectoryCommand {
         pending = nil
     }
 
+    func openTerminalTab() {
+        guard case .needsTrust(_, false, _) = prompt, let request = pending,
+              let context = request.tab.modelContext else { return }
+        TaskStore.addTab(to: request.task, kind: .terminal, pane: request.tab.paneIndex, in: context)
+        cancel()
+    }
+
     func draftChanged(_ text: String) {
         if case .error(_, let draft) = prompt, draft != text { prompt = nil }
     }
@@ -133,6 +140,8 @@ final class ChangeDirectoryCommand {
             prompt = .needsTrust(directory: directory, isTrusting: false, failure: nil)
         case .rejected(ChangeDirectoryOutcome.busyReason, _):
             fail(Self.busyMessage)
+        case .rejected("not_found", _), .rejected("not_a_directory", _):
+            fail("Not a folder: \(path)")
         case .rejected(_, let message), .failed(let message):
             fail(message)
         }
@@ -199,6 +208,7 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
             .font(typography.caption.font)
             .foregroundStyle(colors.danger)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, Self.modeGlyphOverhang)
             .padding(.bottom, dimensions.panelContentInset)
             .plumeID(AccessibilityID.composerChangeDirectoryError, value: message)
         case .needsTrust(let directory, let isTrusting, let failure):
@@ -215,6 +225,8 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
             : "Claude Code doesn't trust \((directory as NSString).abbreviatingWithTildeInPath) yet."
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
+                Image(systemName: "folder.badge.questionmark")
+                    .emphasis(.secondary)
                 Text(question)
                     .font(typography.caption.font)
                     .emphasis(.secondary)
@@ -226,7 +238,14 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
                     .controlSize(.small)
                     .plumeID(AccessibilityID.composerChangeDirectoryCancel, invoke: command.cancel)
                     .disabled(isTrusting)
-                if !isTooBroad {
+                if isTooBroad {
+                    Button("Open Terminal Tab", action: command.openTerminalTab)
+                        .controlSize(.small)
+                        .plumeID(AccessibilityID.composerChangeDirectoryOpenTerminal, invoke: command.openTerminalTab)
+                } else {
+                    if isTrusting {
+                        ProgressView().controlSize(.small)
+                    }
                     Button("Trust and Move", action: command.trustAndMove)
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -241,6 +260,10 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
                     .plumeID(AccessibilityID.composerChangeDirectoryError, value: failure)
             }
         }
+        .padding(.trailing, Self.modeGlyphOverhang)
         .padding(.bottom, dimensions.panelContentInset)
     }
+
+    /// The composer's mode glyph hangs this far into the row's width.
+    private static let modeGlyphOverhang: CGFloat = 72
 }

@@ -425,6 +425,7 @@ enum AccessibilityID {
     static let composerChangeDirectoryTrustQuestion = "composer-change-directory-trust-question"
     static let composerChangeDirectoryTrust = "composer-change-directory-trust"
     static let composerChangeDirectoryCancel = "composer-change-directory-cancel"
+    static let composerChangeDirectoryOpenTerminal = "composer-change-directory-open-terminal"
     static let emptyStateAddFolderMenu = "empty-state-add-folder-menu"
     static let addFolderMenuRecentFolder = "add-folder-menu-recent-folder"
     static let addFolderMenuRecentProject = "add-folder-menu-recent-project"
