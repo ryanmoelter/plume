@@ -135,18 +135,7 @@ enum SwitchTransitionStyle {
     #endif
 
     #if DEBUG
-    static let stripDefaultsKey = "PlumeSwitchStripMorph"
     static let slowFactorDefaultsKey = "PlumeSwitchAnimationScale"
-
-    /// Settings ▸ Debug ▸ Switch animations, overridden by
-    /// `PLUME_SWITCH_STRIP` (`morph` or `crossfade`). Morphs the tab strip on a
-    /// task switch in place of the crossfade (`TabStripMorph`).
-    static var morphsStrip: Bool {
-        if let value = ProcessInfo.processInfo.environment["PLUME_SWITCH_STRIP"] { return value == "morph" }
-        return UserDefaults.standard.bool(forKey: stripDefaultsKey)
-    }
-    #else
-    static let morphsStrip = false
     #endif
 
     /// Reduce Motion keeps only a quick crossfade.
@@ -278,7 +267,7 @@ final class SwitchTransitionController {
 
     // MARK: Task switch
 
-    func beginTaskSwitch(revealing targets: [ContentReadiness.Target], to incoming: WorkTask? = nil) {
+    func beginTaskSwitch(revealing targets: [ContentReadiness.Target]) {
         guard SwitchTransitionStyle.isEnabled else { return }
         guard let anchor = detailAnchor, let contentView = window?.contentView,
               let rect = Self.visibleRect(of: anchor, in: contentView)
@@ -288,7 +277,6 @@ final class SwitchTransitionController {
         let token: Int
         let overlay: SwitchOverlayView
         let title = captureTitle(in: contentView)
-        var morphsStrip = false
         if let running = self.overlay, running.covers([rect]) {
             thaw()
             token = retarget(running, duration: duration, holdsChrome: true)
@@ -307,14 +295,9 @@ final class SwitchTransitionController {
             }
             let grown = content ?? rect
             overlay.growCenter = CGPoint(x: grown.midX, y: grown.midY)
-            #if DEBUG
-            morphsStrip = beginStripMorph(on: overlay, to: incoming)
-            #endif
         }
         if let title { installTitleCover(title, in: contentView) }
-        // A morphing strip is still moving when the content enters, so a
-        // still capture can't stand in for it while the column grows.
-        entersByScale = !reduced && !morphsStrip
+        entersByScale = !reduced
         isTaskSwitchPending = true
         CATransaction.flush()
 
@@ -325,52 +308,12 @@ final class SwitchTransitionController {
             let chromeDuration = SwitchTransitionStyle.duration(SwitchTransitionStyle.chromeDuration)
             if let overlay {
                 overlay.releaseChrome(duration: chromeDuration)
-                if morphsStrip { self.finishStripMorph(on: overlay, token: token) }
             }
             self.releaseTitleCover(duration: chromeDuration)
             CATransaction.flush()
             self.isTaskSwitchPending = false
         }
         awaitReveal(of: targets, overlay: overlay, duration: duration, token: token)
-    }
-
-    // MARK: Strip morph
-
-    #if DEBUG
-    /// Fades the outgoing chips into the strip's background on the render
-    /// server, and has the incoming strip hold their width. Only an unsplit
-    /// strip going to another unsplit task's strip morphs.
-    private func beginStripMorph(on overlay: SwitchOverlayView, to incoming: WorkTask?) -> Bool {
-        let morph = TabStripMorph.shared
-        let geometry = morph.geometry
-        guard SwitchTransitionStyle.morphsStrip, !SwitchTransitionStyle.reducesMotion,
-              let incoming, !incoming.isSplit, let window,
-              let outgoingID = geometry.taskID, outgoingID != incoming.id,
-              geometry.chips.width >= 1, geometry.strip.width >= 1
-        else { return false }
-        let origin = overlay.frameInContent.origin
-        let strip = WindowGeometry.contentRect(fromGlobal: geometry.strip, in: window).offsetBy(dx: -origin.x, dy: -origin.y)
-        let chips = WindowGeometry.contentRect(fromGlobal: geometry.chips, in: window).offsetBy(dx: -origin.x, dy: -origin.y)
-        let cover = CGRect(x: chips.minX - 4, y: strip.minY, width: chips.width + 8, height: strip.height)
-        let background = CGRect(x: strip.maxX - 4, y: strip.minY, width: 1, height: strip.height)
-        let fade = HomeSectionReveal.collapseFadeDuration * SwitchTransitionStyle.slowFactor
-        guard overlay.fadeChips(covering: cover, backgroundFrom: background, duration: fade) else { return false }
-        morph.begin(TabStripMorph.Hold(taskID: incoming.id, chipsWidth: chips.width))
-        return true
-    }
-    #endif
-
-    /// Once the outgoing chips have faded and the incoming strip has
-    /// committed, the two match: the snapshot goes, and the strip opens.
-    private func finishStripMorph(on overlay: SwitchOverlayView, token: Int) {
-        let wait = overlay.chipsFadeEnd - CACurrentMediaTime()
-        let finish: @MainActor () -> Void = { [weak self, weak overlay] in
-            guard let self, let overlay, self.ledger.isCurrent(token) else { return }
-            overlay.dropMorphBand()
-            TabStripMorph.shared.reveal()
-        }
-        guard wait > 0 else { return finish() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { finish() }
     }
 
     // MARK: Window title
@@ -709,8 +652,6 @@ final class SwitchTransitionController {
         }
         animatedDetailLayer?.removeAnimation(forKey: Self.growKey)
         animatedDetailLayer = nil
-        running.dropMorphBand()
-        TabStripMorph.shared.cancel()
         if holdsChrome {
             running.holdChrome()
         } else {
@@ -740,7 +681,6 @@ final class SwitchTransitionController {
         entersByScale = false
         animatedDetailLayer?.removeAnimation(forKey: Self.growKey)
         animatedDetailLayer = nil
-        TabStripMorph.shared.cancel()
         #if DEBUG
         SwitchLatencyProbe.noteRevealed()
         #endif
@@ -892,59 +832,11 @@ final class SwitchOverlayView: NSView {
         if isChromeHeld { chromeReleaseWaiters.append(body) } else { body() }
     }
 
-    private var chipsCover: CALayer?
-    /// The chrome slice a strip morph holds until it hands over.
-    private var morphSlice: CALayer?
-    private(set) var chipsFadeEnd: CFTimeInterval = 0
-
-    /// Covers the outgoing chips with the strip's own background, stretched
-    /// from `background`, fading it in over `duration`. Both rects are in
-    /// the overlay's coordinates.
-    func fadeChips(covering rect: CGRect, backgroundFrom background: CGRect, duration: CFTimeInterval) -> Bool {
-        guard let root = layer, let snapshot,
-              let index = bands.firstIndex(where: { !$0.hasBackdrop && $0.rect.contains(CGPoint(x: rect.midX, y: rect.midY)) })
-        else { return false }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let cover = CALayer()
-        cover.frame = rect
-        cover.contents = snapshot
-        cover.contentsGravity = .resize
-        cover.contentsRect = contentsRect(of: background)
-        root.addSublayer(cover)
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
-        fade.toValue = 1
-        fade.duration = duration
-        fade.timingFunction = SwitchEasing.exit.timingFunction
-        cover.add(fade, forKey: "fade")
-        CATransaction.commit()
-        chipsCover = cover
-        morphSlice = snapshotLayers[index]
-        chipsFadeEnd = CACurrentMediaTime() + duration
-        return true
-    }
-
-    /// Shows the live strip beneath at once, which by now matches the
-    /// snapshot.
-    func dropMorphBand() {
-        guard chipsCover != nil || morphSlice != nil else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        chipsCover?.removeFromSuperlayer()
-        morphSlice?.removeAnimation(forKey: "fade")
-        morphSlice?.opacity = 0
-        CATransaction.commit()
-        chipsCover = nil
-        morphSlice = nil
-    }
-
-    /// Crossfades the old chrome with the live chrome beneath it, except a
-    /// strip morph's slice, which waits for `dropMorphBand`.
+    /// Crossfades the old chrome with the live chrome beneath it.
     func releaseChrome(duration: CFTimeInterval) {
         guard isChromeHeld else { return }
         isChromeHeld = false
-        fadeOut(chromeSlices.filter { $0.opacity > 0 && $0 !== morphSlice }, duration: duration)
+        fadeOut(chromeSlices.filter { $0.opacity > 0 }, duration: duration)
         uncoverChrome(duration: duration)
         let waiters = chromeReleaseWaiters
         chromeReleaseWaiters = []
