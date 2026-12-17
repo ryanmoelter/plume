@@ -148,7 +148,7 @@ enum ChatTurnCollapse {
     }
 
     /// One call of the live turn, as its row would name it.
-    struct Call: Equatable {
+    nonisolated struct Call: Equatable, Sendable {
         var id: String
         var activity: Activity
         var isAnswered = false
@@ -183,7 +183,7 @@ enum ChatTurnCollapse {
 
     /// What a live turn is doing, as its row names it. The working verb and
     /// the clock are the view's, since they change with time alone.
-    enum Activity: Equatable {
+    nonisolated enum Activity: Equatable, Sendable {
         /// Paused on a permission prompt, a question or a plan.
         case waitingForYou
         /// A tool call still waiting on its result.
@@ -380,7 +380,7 @@ enum ChatTurnCollapse {
         }
     }
 
-    static func activity(of call: ToolCall) -> Activity {
+    nonisolated static func activity(of call: ToolCall) -> Activity {
         if let description = call.summary.description {
             return .describedTool(name: call.summary.name, description: description)
         }

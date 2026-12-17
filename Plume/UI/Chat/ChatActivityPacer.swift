@@ -214,6 +214,10 @@ final class ChatActivityPacing {
         return pacing
     }
 
+    static func existing(tabID: UUID) -> ChatActivityPacing? {
+        byTab[tabID]
+    }
+
     static func forget(tabID: UUID) {
         byTab.removeValue(forKey: tabID)
     }
@@ -221,7 +225,7 @@ final class ChatActivityPacing {
     private(set) var pacer = ChatActivityPacer()
     private var proposed: ChatActivityPacer?
     /// Each subagent's own pacer, by subagent id, with what it last received.
-    var subagentPacers: [String: (input: SubagentPacingInput, pacer: ChatActivityPacer)] = [:]
+    var subagentPacers: [String: (work: SubagentLiveWork, pacer: ChatActivityPacer)] = [:]
 
     /// Feeds the newest turn's activity and calls into a copy of the pacer,
     /// and puts that copy on the live toggle to draw. Nothing is kept until

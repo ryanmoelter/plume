@@ -64,4 +64,37 @@ struct SubagentActivityTests {
         #expect(pacing.pacer(for: finished, at: now.addingTimeInterval(6)).displayed(at: now.addingTimeInterval(6)) == nil)
         #expect(pacing.subagentPacers[finished.id] == nil)
     }
+
+    @Test func liveWorkReadsOnlyTheNewestTurn() {
+        let messages = [
+            ChatMessage(id: "u1", role: .user, blocks: [.markdown("First")], timestamp: start),
+            ChatMessage(id: "a1", role: .assistant, blocks: [.toolCall(call("old", detail: "a.swift"))], timestamp: start),
+            ChatMessage(id: "u2", role: .user, blocks: [.markdown("Second")], timestamp: start),
+            ChatMessage(id: "a2", role: .assistant, blocks: [.toolCall(call("new", detail: "b.swift", result: "ok"))], timestamp: start),
+        ]
+        let work = SubagentLiveWork(messages: messages)
+        #expect(work.calls.map(\.id) == ["new"])
+        #expect(work.activity == .working)
+    }
+
+    @Test func liveWorkKeepsOnlyTheNewestCalls() {
+        let calls = (0..<(SubagentLiveWork.callLimit + 5)).map { call("t\($0)", detail: "\($0).swift") }
+        let work = subagent(calls).liveWork
+        #expect(work.calls.count == SubagentLiveWork.callLimit)
+        #expect(work.calls.last?.id == calls.last?.id)
+        #expect(work.activity == ChatTurnCollapse.activity(of: calls[calls.count - 1]))
+    }
+
+    @Test func keepingWorkingSubagentsDropsTheRest() {
+        let tabID = UUID()
+        defer { ChatActivityPacing.forget(tabID: tabID) }
+        let pacing = ChatActivityPacing.forTab(tabID)
+        _ = pacing.pacer(for: subagent([call("t1", detail: "a.swift")]), at: start)
+        #expect(pacing.subagentPacers["agent-1"] != nil)
+
+        ChatActivityPacing.keepSubagentPacers(tabID: tabID, working: ["agent-1"])
+        #expect(pacing.subagentPacers["agent-1"] != nil)
+        ChatActivityPacing.keepSubagentPacers(tabID: tabID, working: [])
+        #expect(pacing.subagentPacers["agent-1"] == nil)
+    }
 }

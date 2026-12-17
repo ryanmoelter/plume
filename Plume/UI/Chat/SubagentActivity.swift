@@ -6,11 +6,7 @@ enum SubagentActivity {
     /// Nil once the subagent stops working, which takes the line away.
     static func activity(of subagent: SubagentTranscript) -> ChatTurnCollapse.Activity? {
         guard subagent.status == .working else { return nil }
-        return ChatTurnCollapse.activity(of: subagent.transcript.messages[...], status: .working)
-    }
-
-    static func calls(of subagent: SubagentTranscript) -> [ChatTurnCollapse.Call] {
-        ChatTurnCollapse.calls(in: subagent.transcript.messages[...])
+        return subagent.liveWork.activity
     }
 
     /// What the line reads, or nil for the working verb.
@@ -20,6 +16,38 @@ enum SubagentActivity {
         case .tool, .describedTool: activity.toolLabel
         case .working: nil
         }
+    }
+}
+
+/// What a subagent's activity line is fed: the newest unanswered call of its
+/// newest turn, and that turn's calls. Read from the transcript's tail when
+/// the subagent is built, off the main actor where the store reads it, so a
+/// row never scans the transcript.
+nonisolated struct SubagentLiveWork: Equatable, Sendable {
+    /// More than the pacer can show before `ChatActivityPacer.maximumLag`
+    /// skips to the newest, so the cap never hides a call it would show.
+    static let callLimit = 32
+
+    /// `.working` when every call is answered.
+    var activity: ChatTurnCollapse.Activity
+    var calls: [ChatTurnCollapse.Call]
+
+    init(messages: [ChatMessage]) {
+        var newestFirst: [ChatTurnCollapse.Call] = []
+        var pending: ChatTurnCollapse.Activity?
+        scan: for message in messages.reversed() {
+            if message.isSentByUser { break }
+            guard message.role == .assistant else { continue }
+            for case .toolCall(let call) in message.blocks.reversed() {
+                let activity = ChatTurnCollapse.activity(of: call)
+                let isAnswered = call.result != nil || !call.resultImages.isEmpty
+                if pending == nil, !isAnswered { pending = activity }
+                newestFirst.append(ChatTurnCollapse.Call(id: call.id, activity: activity, isAnswered: isAnswered))
+                if newestFirst.count == Self.callLimit { break scan }
+            }
+        }
+        activity = pending ?? .working
+        calls = newestFirst.reversed()
     }
 }
 
@@ -33,34 +61,24 @@ extension ChatActivityPacing {
             subagentPacers.removeValue(forKey: subagent.id)
             return ChatActivityPacer()
         }
-        let input = SubagentPacingInput(subagent)
-        if let paced = subagentPacers[subagent.id], paced.input == input { return paced.pacer }
+        let work = subagent.liveWork
+        if let paced = subagentPacers[subagent.id], paced.work == work { return paced.pacer }
         var pacer = subagentPacers[subagent.id]?.pacer ?? ChatActivityPacer()
-        let activity = SubagentActivity.activity(of: subagent)
         pacer.receive(
-            activity,
-            calls: activity == nil ? [] : SubagentActivity.calls(of: subagent),
-            turn: activity == nil ? nil : subagent.id,
+            work.activity,
+            calls: work.calls,
+            turn: subagent.id,
             startedAt: subagent.transcript.startedAt,
             at: now
         )
-        subagentPacers[subagent.id] = (input, pacer)
+        subagentPacers[subagent.id] = (work, pacer)
         return pacer
     }
-}
 
-/// What a subagent's activity is derived from, so an unchanged subagent is
-/// not rescanned on every render.
-struct SubagentPacingInput: Equatable {
-    var status: TaskStatus
-    var messageCount: Int
-    var modifiedAt: Date?
-    var lastMessage: ChatMessage?
-
-    init(_ subagent: SubagentTranscript) {
-        status = subagent.status
-        messageCount = subagent.transcript.messages.count
-        modifiedAt = subagent.modifiedAt
-        lastMessage = subagent.transcript.messages.last
+    /// Drops the pacers of subagents no longer working. A row drops its own
+    /// when it renders one stopped, but a folded section renders no rows.
+    static func keepSubagentPacers(tabID: UUID, working ids: Set<String>) {
+        guard let pacing = existing(tabID: tabID) else { return }
+        pacing.subagentPacers = pacing.subagentPacers.filter { ids.contains($0.key) }
     }
 }
