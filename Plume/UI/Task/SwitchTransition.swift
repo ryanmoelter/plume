@@ -115,7 +115,7 @@ struct SwitchTransitionLedger {
 
 /// The motion of a switch.
 enum SwitchTransitionStyle {
-    /// Each half of a switch, out and in. Equal halves meet at one speed.
+    /// Each half of a switch, out and in.
     static let taskDuration: CFTimeInterval = 0.2
     static let tabDuration: CFTimeInterval = 0.16
     static let taskScale: CGFloat = 0.98
@@ -317,7 +317,7 @@ final class SwitchTransitionController {
         // commits, so the old chrome crossfades only from then.
         let incoming = strip.incoming
         AfterCommit.perform { [weak self, weak overlay] in
-            guard let self else { return }
+            guard let self, self.ledger.isCurrent(token) else { return }
             let chromeDuration = SwitchTransitionStyle.duration(SwitchTransitionStyle.chromeDuration)
             if let overlay, let contentView = self.window?.contentView {
                 let chips = staggers
@@ -329,7 +329,6 @@ final class SwitchTransitionController {
             }
             self.releaseTitleCover(duration: chromeDuration)
             CATransaction.flush()
-            guard self.ledger.isCurrent(token) else { return }
             self.isTaskSwitchPending = false
         }
         awaitReveal(of: targets, overlay: overlay, duration: duration, token: token)
@@ -380,8 +379,8 @@ final class SwitchTransitionController {
         return current
     }
 
-    /// The widest ancestor of `field` below `titlebar` that still starts at
-    /// or before it: the title's own area, not the whole toolbar.
+    /// The widest ancestor of `field` narrower than `titlebar`: the title's
+    /// own area, not the whole title bar.
     private static func titleArea(containing field: NSView, below titlebar: NSView) -> NSView {
         var area: NSView = field
         var current = field.superview
@@ -674,8 +673,10 @@ final class SwitchTransitionController {
     func cancel() {
         _ = ledger.begin()
         thaw()
-        titleCover?.removeFromSuperview()
-        titleCover = nil
+        if titleCover?.layer?.animation(forKey: "fade") == nil {
+            titleCover?.removeFromSuperview()
+            titleCover = nil
+        }
         overlay?.removeFromSuperview()
         overlay = nil
         readiness?.cancel()
@@ -938,7 +939,7 @@ final class SwitchOverlayView: NSView {
         return blank
     }
 
-    /// Returns when the last fade ends.
+    /// The time the last fade ends.
     @discardableResult
     private func fade(_ layers: [CALayer], staggered delays: [CFTimeInterval], from start: CFTimeInterval) -> CFTimeInterval {
         let duration = SwitchTransitionStyle.duration(StripStagger.chipFade)
