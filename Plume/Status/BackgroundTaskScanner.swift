@@ -146,6 +146,29 @@ nonisolated enum BackgroundTaskScanner {
         return state.inFlight
     }
 
+    /// What each background task a subagent's own calls announced is, by
+    /// task id. Read from the parsed messages a subagent read already holds,
+    /// so the live list can name a subagent's `Monitor` without a second
+    /// parse of its file.
+    static func names(in messages: [ChatMessage]) -> [String: BackgroundTaskTracker.Name] {
+        var names: [String: BackgroundTaskTracker.Name] = [:]
+        for message in messages {
+            for block in message.blocks {
+                guard case .toolCall(let call) = block,
+                      let kind = alwaysBackground[call.name],
+                      let result = call.result,
+                      let started = BackgroundTaskResult.parse(result)
+                else { continue }
+                let summary = call.summary
+                names[started.id] = BackgroundTaskTracker.Name(
+                    kind: kind,
+                    description: summary.descriptionIsModelWritten ? summary.description : nil
+                )
+            }
+        }
+        return names
+    }
+
     /// The scan fed one line at a time, so a transcript that only grew needs
     /// only its new lines read.
     nonisolated struct State: Sendable {

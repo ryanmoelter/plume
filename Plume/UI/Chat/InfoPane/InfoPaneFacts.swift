@@ -118,6 +118,15 @@ struct InfoPaneFacts: Equatable {
         }
     }
 
+    /// What a subagent started, drawn under its row.
+    struct SubagentChildren: Equatable {
+        var liveSubagents: [SubagentTranscript] = []
+        var completedSubagents: [SubagentTranscript] = []
+        var backgroundTasks: [BackgroundTaskTracker.Entry] = []
+
+        var subagents: [SubagentTranscript] { liveSubagents + completedSubagents }
+    }
+
     var tabID: UUID
     var parentSession: SessionFacts?
     var childSessions: [SessionFacts] = []
@@ -127,6 +136,9 @@ struct InfoPaneFacts: Equatable {
     /// `liveSubagents` or `completedSubagents`.
     var workflows: [WorkflowRun] = []
     var backgroundTasks: [BackgroundTaskTracker.Entry] = []
+    /// Keyed by the starting subagent's id. A subagent or task here is left
+    /// out of `liveSubagents`, `completedSubagents` and `backgroundTasks`.
+    var subagentChildren: [String: SubagentChildren] = [:]
     /// What the plan row reads, or nil when the conversation has no plan.
     var planTitle: String?
     /// The working directory's display name.
@@ -201,6 +213,95 @@ struct InfoPaneFacts: Equatable {
 }
 
 extension InfoPaneFacts {
+    struct Nesting: Equatable {
+        var live: [SubagentTranscript]
+        var completed: [SubagentTranscript]
+        var backgroundTasks: [BackgroundTaskTracker.Entry]
+        var children: [String: SubagentChildren]
+    }
+
+    /// Moves each subagent and background task under the subagent that
+    /// started it. Running work nests only under a live subagent, so a folded
+    /// Completed group never hides it. A parent missing from both lists, or
+    /// one that closes a cycle, leaves its child at the top level.
+    static func nest(
+        live: [SubagentTranscript],
+        completed: [SubagentTranscript],
+        backgroundTasks: [BackgroundTaskTracker.Entry]
+    ) -> Nesting {
+        let liveIDs = Set(live.map(\.id))
+        let knownIDs = liveIDs.union(completed.map(\.id))
+        var parentByID: [String: String] = [:]
+        for subagent in live + completed {
+            guard let parent = subagent.descriptor?.parentAgentID,
+                  parent != subagent.id, knownIDs.contains(parent),
+                  liveIDs.contains(parent) || !liveIDs.contains(subagent.id)
+            else { continue }
+            parentByID[subagent.id] = parent
+        }
+        var nestedParentByID = parentByID
+        for id in parentByID.keys {
+            var visited: Set<String> = [id]
+            var current = parentByID[id]
+            while let ancestor = current, visited.insert(ancestor).inserted {
+                current = parentByID[ancestor]
+            }
+            if current == id { nestedParentByID[id] = nil }
+        }
+
+        var children: [String: SubagentChildren] = [:]
+        for subagent in live {
+            guard let parent = nestedParentByID[subagent.id] else { continue }
+            children[parent, default: SubagentChildren()].liveSubagents.append(subagent)
+        }
+        for subagent in completed {
+            guard let parent = nestedParentByID[subagent.id] else { continue }
+            children[parent, default: SubagentChildren()].completedSubagents.append(subagent)
+        }
+        var topLevelTasks: [BackgroundTaskTracker.Entry] = []
+        for task in backgroundTasks {
+            if let parent = task.parentAgentID, liveIDs.contains(parent) {
+                children[parent, default: SubagentChildren()].backgroundTasks.append(task)
+            } else {
+                topLevelTasks.append(task)
+            }
+        }
+        return Nesting(
+            live: live.filter { nestedParentByID[$0.id] == nil },
+            completed: completed.filter { nestedParentByID[$0.id] == nil },
+            backgroundTasks: topLevelTasks,
+            children: children
+        )
+    }
+
+    /// Every live subagent, nested ones included.
+    var allLiveSubagents: [SubagentTranscript] {
+        liveSubagents + liveSubagents.flatMap(liveDescendants)
+    }
+
+    /// Every task a subagent started, at any depth. Tasks nest only under live
+    /// subagents, so walking the live ones reaches them all.
+    var allNestedBackgroundTasks: [BackgroundTaskTracker.Entry] {
+        let ownersWithTasks = liveSubagents + liveSubagents.flatMap(liveDescendants)
+        return ownersWithTasks.flatMap { subagentChildren[$0.id]?.backgroundTasks ?? [] }
+    }
+
+    /// Every subagent, nested ones included.
+    var subagentCount: Int {
+        let topLevel = liveSubagents + completedSubagents
+        return topLevel.count + topLevel.reduce(0) { $0 + descendantCount(of: $1) }
+    }
+
+    private func liveDescendants(of subagent: SubagentTranscript) -> [SubagentTranscript] {
+        let nested = subagentChildren[subagent.id]?.liveSubagents ?? []
+        return nested + nested.flatMap(liveDescendants)
+    }
+
+    private func descendantCount(of subagent: SubagentTranscript) -> Int {
+        let nested = subagentChildren[subagent.id]?.subagents ?? []
+        return nested.count + nested.reduce(0) { $0 + descendantCount(of: $1) }
+    }
+
     /// Splits subagents the way the sidebar does: one still inside its linger
     /// counts as live.
     static func splitSubagents(

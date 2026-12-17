@@ -46,6 +46,23 @@ struct ElapsedTimeTests {
 }
 
 @MainActor
+struct ElapsedLabelChangeTests {
+    private let start = Date(timeIntervalSinceReferenceDate: 0)
+
+    @Test func ticksEverySecondInTheFirstMinute() {
+        #expect(ElapsedTime.nextLabelChange(since: start, after: start) == start.addingTimeInterval(1))
+        #expect(ElapsedTime.nextLabelChange(since: start, after: start.addingTimeInterval(12.4)) == start.addingTimeInterval(13))
+        #expect(ElapsedTime.nextLabelChange(since: start, after: start.addingTimeInterval(58.5)) == start.addingTimeInterval(59))
+    }
+
+    @Test func ticksOnTheMinuteAfterward() {
+        #expect(ElapsedTime.nextLabelChange(since: start, after: start.addingTimeInterval(59)) == start.addingTimeInterval(60))
+        #expect(ElapsedTime.nextLabelChange(since: start, after: start.addingTimeInterval(60)) == start.addingTimeInterval(120))
+        #expect(ElapsedTime.nextLabelChange(since: start, after: start.addingTimeInterval(95)) == start.addingTimeInterval(120))
+    }
+}
+
+@MainActor
 struct ElapsedScheduleTests {
     /// The schedule has to slow down as the clock ages. A fixed-rate
     /// `.periodic` would keep a label that started young redrawing every

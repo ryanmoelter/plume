@@ -36,7 +36,7 @@ enum AgentTabMenu {
         if sessionIsBusy || backgroundTaskCount > 0 { return true }
         return switch status {
         case .working, .waitingOnSubagents, .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput: true
-        case .notStarted, .waitingOnBackgroundTasks, .awaitingReply, .done, .drafted, .interrupted,
+        case .notStarted, .waitingOnBackgroundTasks, .monitoring, .awaitingReply, .done, .drafted, .interrupted,
              .interruptedByRestart, .error: false
         }
     }

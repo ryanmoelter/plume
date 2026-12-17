@@ -378,6 +378,10 @@ final class CodexSubagentStore {
 
     private func publish(tabID: UUID) {
         let subagents = subagents(forTab: tabID)
+        ChatActivityPacing.keepSubagentPacers(
+            tabID: tabID,
+            working: Set(subagents.filter { $0.status == .working }.map(\.id))
+        )
         let evidence = subagents.flatMap { child in
             guard let storeID = children[tabID]?[child.id]?.storeID else { return [LinearEvidence]() }
             return items.linearEvidence(forTab: storeID, subagent: LinearSubagentRef(id: child.id, label: child.title))

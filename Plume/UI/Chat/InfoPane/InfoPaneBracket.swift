@@ -108,7 +108,8 @@ private struct InfoPaneBracketStroke: View, Animatable {
 /// its title lines up with the rows' text.
 struct InfoPaneSectionHeader<Accessory: View>: View {
     let title: String
-    let icon: InfoPaneSectionIcon
+    /// Nil where the accessory draws the section's glyphs itself.
+    let icon: InfoPaneSectionIcon?
     let isExpanded: Bool
     let accessibilityID: String
     var accessibilityValue: String?
@@ -127,7 +128,9 @@ struct InfoPaneSectionHeader<Accessory: View>: View {
                 Text(title)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                icon
+                    .contentTransition(.opacity)
+                    .animation(IconTransition<String, EmptyView>.change, value: title)
+                if let icon { icon }
                 accessory
                 Spacer(minLength: 0)
                 if reservesTrailingControl { OverlaidControlSpace() }

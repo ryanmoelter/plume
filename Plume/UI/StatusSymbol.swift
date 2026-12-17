@@ -25,6 +25,9 @@ nonisolated enum StatusSymbol: CaseIterable {
     case subagents
     /// Work that keeps running after the turn that started it.
     case backgroundTasks
+    /// A `Monitor`: it waits for something to happen rather than running
+    /// work to an end.
+    case monitor
     /// A `Workflow` run and the agents it spawned.
     case workflow
 
@@ -45,6 +48,7 @@ nonisolated enum StatusSymbol: CaseIterable {
         case .remoteControl: "antenna.radiowaves.left.and.right"
         case .subagents: "gearshape.2"
         case .backgroundTasks: "clock.arrow.circlepath"
+        case .monitor: "binoculars"
         case .workflow: "point.3.connected.trianglepath.dotted"
         }
     }
@@ -62,5 +66,11 @@ nonisolated enum StatusSymbol: CaseIterable {
         case .awaitingReply, .notStarted, .draft, .remoteControl, .backgroundTasks, .workflow: name
         default: "\(name).fill"
         }
+    }
+}
+
+nonisolated extension BackgroundTaskTracker.Kind {
+    var symbol: StatusSymbol {
+        self == .monitor ? .monitor : .backgroundTasks
     }
 }
