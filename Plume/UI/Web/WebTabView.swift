@@ -150,6 +150,7 @@ private struct WebNavigationBar: View {
             .disabled(!state.showsLoading && !state.canReload)
             addressField
                 .frame(minWidth: 120)
+                .clipped()
                 .padding(.horizontal, 4)
             if page.showsDownloadNotice, let download = page.lastDownload {
                 // The address field yields first, so a long file name keeps
@@ -273,13 +274,20 @@ private struct WebDownloadNotice: View {
     var body: some View {
         HStack(spacing: 6) {
             icon
-            Text(message)
+            // The icon carries the state, so a narrow pane spends its width on the name.
+            Text(download.state == .failed ? message : download.name)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .contentTransition(.opacity)
+                .accessibilityLabel(message)
             if download.file != nil {
-                Button("Show in Finder", action: showInFinder)
-                    .buttonStyle(.link)
+                Button(action: showInFinder) {
+                    Image(systemName: "magnifyingglass")
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
+                .help("Show in Finder")
+                .accessibilityLabel("Show in Finder")
                     .plumeID(AccessibilityID.webDownloadShowInFinderButton, label: label, invoke: showInFinder)
             }
         }
