@@ -59,8 +59,10 @@ final class StatusPersistence {
         }
     }
 
+    /// Saves the context even with no statuses pending, so quitting keeps
+    /// writes made just before it.
     func flush() {
-        guard !pending.isEmpty || !pendingTabs.isEmpty else { return }
+        guard !pending.isEmpty || !pendingTabs.isEmpty || context.hasChanges else { return }
         let snapshot = pending
         let tabSnapshot = pendingTabs
         pending.removeAll()

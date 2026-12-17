@@ -197,6 +197,7 @@ enum AccessibilityID {
     static let debugUpdatesFeedURLField = "debug-updates-feed-url-field"
     static let debugUpdatesCheckBackgroundButton = "debug-updates-check-background-button"
     static let debugUpdatesResetStateButton = "debug-updates-reset-state-button"
+    static let debugSwitchSlowMotionPicker = "debug-switch-slow-motion-picker"
     static let debugThemeOverridePicker = "debug-theme-override-picker"
     static let debugGreetingOverridePicker = "debug-greeting-override-picker"
 
@@ -531,6 +532,8 @@ enum AccessibilityID {
     // MARK: Subagents
 
     static let subagentRow = "subagent-row"
+    /// A running subagent's activity line, under the row whose id it extends.
+    static func subagentActivityLine(ofRow rowID: String) -> String { "\(rowID)-activity" }
     static let subagentMarkDone = "subagent-mark-done"
     static let subagentMarkInterrupted = "subagent-mark-interrupted"
     static let subagentClearOverride = "subagent-clear-override"
@@ -557,6 +560,10 @@ enum AccessibilityID {
     static let infoPaneWorkflowsToggle = "info-pane-workflows-toggle"
     static let infoPaneBackgroundTasksToggle = "info-pane-background-tasks-toggle"
     static let infoPaneBackgroundTask = "info-pane-background-task"
+    static let infoPaneBackgroundTaskCounts = "info-pane-background-task-counts"
+    static let infoPaneCollapsedBackgroundTaskCounts = "info-pane-collapsed-background-task-counts"
+    static let infoPaneSubagentChildren = "info-pane-subagent-children"
+    static let infoPaneNestedTaskGlyphs = "info-pane-nested-task-glyphs"
     static let infoPaneSessionsToggle = "info-pane-sessions-toggle"
     static let infoPaneChildSessionRow = "info-pane-child-session-row"
     static let infoPaneParentSessionRow = "info-pane-parent-session-row"

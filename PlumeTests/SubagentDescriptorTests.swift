@@ -19,6 +19,16 @@ struct SubagentDescriptorTests {
         #expect(descriptor?.toolUseID == "toolu_1")
     }
 
+    @Test func aNestedSidecarNamesItsParentAgent() {
+        let nested = SubagentMetadataReader.decode(Data(#"""
+        {"agentType":"general-purpose","parentAgentId":"ac0af37afb04be7e1","spawnDepth":2,"requestShape":"foreground"}
+        """#.utf8))
+        let topLevel = SubagentMetadataReader.decode(Data(#"{"agentType":"general-purpose","spawnDepth":1}"#.utf8))
+
+        #expect(nested?.parentAgentID == "ac0af37afb04be7e1")
+        #expect(topLevel?.parentAgentID == nil)
+    }
+
     /// A stopped agent's sidecar can carry no description at all.
     @Test func aSidecarWithNoDescriptionStillNamesItsType() {
         let descriptor = SubagentMetadataReader.decode(Data(#"{"agentType":"Explore","stoppedByUser":true}"#.utf8))

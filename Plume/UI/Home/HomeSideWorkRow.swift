@@ -50,8 +50,8 @@ private struct HomeSideWorkChip: View, ThemedView {
         case .subagent:
             StatusBadge(status: item.status, showsElapsed: false)
                 .imageScale(.small)
-        case .backgroundTask:
-            Image(systemName: StatusSymbol.backgroundTasks.name)
+        case .backgroundTask(let kind):
+            Image(systemName: kind.symbol.name)
                 .imageScale(.small)
                 .emphasis(.secondary)
         }

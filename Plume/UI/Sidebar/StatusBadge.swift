@@ -120,6 +120,7 @@ struct StatusBadge: View {
         case .working: return .working
         case .waitingOnSubagents: return .symbol(StatusSymbol.subagents.filled, .activity)
         case .waitingOnBackgroundTasks: return .symbol(StatusSymbol.backgroundTasks.filled, .activity)
+        case .monitoring: return .symbol(StatusSymbol.monitor.filled, .activity)
         case .done: return .symbol(StatusSymbol.done.filled, .success)
         case .planApproval: return .symbol(StatusSymbol.plan.filled, .attention)
         case .questionAsked: return .symbol(StatusSymbol.question.filled, .attention)

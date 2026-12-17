@@ -158,6 +158,8 @@ enum ControlDispatcher {
                 result = .injectUsage(try await backend.injectUsage(params))
             case .scrollTo(let params): result = .scrollTo(try backend.scrollTo(params))
             case .sidebarWidth(let params): result = .sidebarWidth(try backend.sidebarWidth(params))
+            case .appearance(let params): result = .appearance(try ControlAppCommands.appearance(params))
+            case .activate(let params): result = .activate(ControlAppCommands.activate(params))
             case .openMenu(let params): result = .popupMenu(try await backend.openMenu(params))
             case .menuItems: result = .popupMenu(try backend.menuItems())
             case .pickMenuItem(let params): result = .popupMenu(try await backend.pickMenuItem(params))
@@ -169,6 +171,8 @@ enum ControlDispatcher {
             case .markdownState(let params): result = .markdown(try ControlMarkdownCommands.state(params))
             case .saveMarkdown(let params): result = .markdown(try await ControlMarkdownCommands.save(params))
             case .markdownAlert(let params): result = .markdownAlert(try await ControlMarkdownCommands.alert(params))
+            case .undoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: false))
+            case .redoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: true))
             }
             return .success(id: request.id, result)
         } catch {

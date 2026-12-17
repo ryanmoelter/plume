@@ -24,7 +24,10 @@ import Observation
 /// expiry. Closing their inventory or observing process exit clears them.
 ///
 /// A live tab's inferred entries still supply what the list lacks — the
-/// list reports a `Monitor` as a plain command and gives no start time.
+/// list reports a `Monitor` as a plain command and gives no start time. The
+/// scan reads only the main transcript, so a task a subagent started is named
+/// from that subagent's transcript instead (`replaceSubagentTaskNames`), which
+/// never adds membership.
 @MainActor
 @Observable
 final class BackgroundTaskTracker {
@@ -54,14 +57,31 @@ final class BackgroundTaskTracker {
         let startedAt: Date
         /// When the tool said it would stop, or nil when it declared no end.
         let expiresAt: Date?
+        /// The `SubagentTranscript.id` of the subagent that started the task.
+        /// Only a live list names one; nil means the main agent or unknown.
+        let parentAgentID: String?
 
-        init(id: String, kind: Kind, description: String? = nil, startedAt: Date, expiresAt: Date?) {
+        init(
+            id: String,
+            kind: Kind,
+            description: String? = nil,
+            startedAt: Date,
+            expiresAt: Date?,
+            parentAgentID: String? = nil
+        ) {
             self.id = id
             self.kind = kind
             self.description = description
             self.startedAt = startedAt
             self.expiresAt = expiresAt
+            self.parentAgentID = parentAgentID
         }
+    }
+
+    /// What a subagent's transcript says one of its tasks is.
+    nonisolated struct Name: Equatable, Sendable {
+        let kind: Kind
+        let description: String?
     }
 
     /// No inferred entry may hold the Mac awake longer than this, whatever a
@@ -80,6 +100,8 @@ final class BackgroundTaskTracker {
         var entries: [Entry]
     }
     private var detachedInventories: [UUID: DetachedInventory] = [:]
+    /// Keyed by tab, then subagent id, then task id.
+    private var subagentTaskNamesByTab: [UUID: [String: [String: Name]]] = [:]
 
     /// Bumped when an expiry passes, so a derived reason set recomputes
     /// without anything having written to the transcript.
@@ -115,12 +137,25 @@ final class BackgroundTaskTracker {
                 kind: entry.kind,
                 description: entry.description,
                 startedAt: startedAt,
-                expiresAt: entry.expiresAt
+                expiresAt: entry.expiresAt,
+                parentAgentID: entry.parentAgentID
             )
         }
         guard liveEntriesByTab[tabID] != carried else { return }
         liveEntriesByTab[tabID] = carried
         armExpiryTimer()
+    }
+
+    /// Names the live entries each subagent started. The subagents in
+    /// `carrying` were not read this time, so they keep their names.
+    func replaceSubagentTaskNames(tabID: UUID, names: [String: [String: Name]], carrying: Set<String> = []) {
+        var merged = names
+        for id in carrying where merged[id] == nil {
+            merged[id] = subagentTaskNamesByTab[tabID]?[id]
+        }
+        let updated = merged.isEmpty ? nil : merged
+        guard subagentTaskNamesByTab[tabID] != updated else { return }
+        subagentTaskNamesByTab[tabID] = updated
     }
 
     func beginDetached(tabID: UUID) -> UUID {
@@ -156,6 +191,7 @@ final class BackgroundTaskTracker {
         let removedInferred = entriesByTab.removeValue(forKey: tabID) != nil
         let removedLive = liveEntriesByTab.removeValue(forKey: tabID) != nil
         let removedDetached = detachedInventories.removeValue(forKey: tabID) != nil
+        subagentTaskNamesByTab.removeValue(forKey: tabID)
         guard removedInferred || removedLive || removedDetached else { return }
         armExpiryTimer()
     }
@@ -164,6 +200,7 @@ final class BackgroundTaskTracker {
         entriesByTab.removeAll()
         liveEntriesByTab.removeAll()
         detachedInventories.removeAll()
+        subagentTaskNamesByTab.removeAll()
         armExpiryTimer()
     }
 
@@ -180,7 +217,11 @@ final class BackgroundTaskTracker {
                 (entriesByTab[tabID] ?? []).map { ($0.id, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
-            primary = live.map { $0.enriched(by: inferred[$0.id]) }
+            let subagentNames = subagentTaskNamesByTab[tabID] ?? [:]
+            primary = live.map { entry in
+                if let inferred = inferred[entry.id] { return entry.enriched(by: inferred) }
+                return entry.named(by: entry.parentAgentID.flatMap { subagentNames[$0]?[entry.id] })
+            }
         } else {
             primary = (entriesByTab[tabID] ?? []).filter { $0.isRunning(at: now) }
         }
@@ -192,16 +233,19 @@ final class BackgroundTaskTracker {
 
     /// Every tab with something still running, for the keep-awake reason set.
     ///
-    /// One row per tab however many tasks it runs, so the description is the
-    /// oldest running task's — the one the tab has been held awake for
-    /// longest. `count` is how many are running.
-    var tabsWithBackgroundTasks: [(tabID: UUID, kind: Kind, description: String?, count: Int)] {
+    /// One row per tab however many tasks it runs, so the kind and
+    /// description are the oldest running task's — the one the tab has been
+    /// held awake for longest — except that a tab running anything besides
+    /// monitors names its oldest such task, so the row reads as a monitor
+    /// only when monitors are all the tab runs. `count` is how many are
+    /// running, `monitors` how many of those are monitors.
+    var tabsWithBackgroundTasks: [(tabID: UUID, kind: Kind, description: String?, count: Int, monitors: Int)] {
         _ = revision
         let now = Date()
         return Set(entriesByTab.keys).union(liveEntriesByTab.keys).union(detachedInventories.keys).compactMap { tabID in
             let running = inFlight(tabID: tabID, now: now)
-            guard let first = running.first else { return nil }
-            return (tabID, first.kind, first.description, running.count)
+            guard let first = running.first(where: { $0.kind != .monitor }) ?? running.first else { return nil }
+            return (tabID, first.kind, first.description, running.count, running.count { $0.kind == .monitor })
         }
     }
 
@@ -249,7 +293,20 @@ private extension BackgroundTaskTracker.Entry {
             kind: inferred.kind,
             description: description ?? inferred.description,
             startedAt: min(startedAt, inferred.startedAt),
-            expiresAt: inferred.expiresAt
+            expiresAt: inferred.expiresAt,
+            parentAgentID: parentAgentID ?? inferred.parentAgentID
+        )
+    }
+
+    func named(by name: BackgroundTaskTracker.Name?) -> Self {
+        guard let name else { return self }
+        return Self(
+            id: id,
+            kind: name.kind,
+            description: description ?? name.description,
+            startedAt: startedAt,
+            expiresAt: expiresAt,
+            parentAgentID: parentAgentID
         )
     }
 }

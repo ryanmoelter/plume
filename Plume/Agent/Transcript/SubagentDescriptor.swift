@@ -22,6 +22,9 @@ nonisolated struct SubagentDescriptor: Equatable {
     var name: String?
     /// The phase a `Workflow` agent's sidecar places it in.
     var workflowPhase: String?
+    /// The id of the subagent that spawned this one. The sidecar records it
+    /// only from depth 2 on; nil means the main agent spawned it.
+    var parentAgentID: String?
 
     var isEmpty: Bool { self == SubagentDescriptor() }
 
@@ -58,7 +61,8 @@ nonisolated enum SubagentMetadataReader {
             toolUseID: sidecar.toolUseId?.trimmedNonEmpty,
             model: sidecar.model?.trimmedNonEmpty,
             stoppedByUser: sidecar.stoppedByUser ?? false,
-            workflowPhase: sidecar.workflowPhase?.trimmedNonEmpty
+            workflowPhase: sidecar.workflowPhase?.trimmedNonEmpty,
+            parentAgentID: sidecar.parentAgentId?.trimmedNonEmpty
         )
         return descriptor.isEmpty ? nil : descriptor
     }
@@ -70,6 +74,7 @@ nonisolated enum SubagentMetadataReader {
         let model: String?
         let stoppedByUser: Bool?
         let workflowPhase: String?
+        let parentAgentId: String?
     }
 
     /// The id in a subagent transcript's filename, `agent-<id>.jsonl`.

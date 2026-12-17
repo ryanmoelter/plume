@@ -324,10 +324,18 @@ enum TaskStore {
 
     // MARK: - Selection
 
+    /// The tab `selectTab` is selecting while its writes land. Observation
+    /// reports a write before it lands, without the new value, so an observer
+    /// reads the destination here.
+    private(set) static var selectionInProgress: (task: ObjectIdentifier, tabID: UUID)?
+
     /// The one place selection changes, so `lastFocusedAgentTabID` and each
     /// pane's selected tab cannot drift out of step with it. Selecting a tab
     /// focuses its pane.
     static func selectTab(_ tab: TaskTab, in task: WorkTask) {
+        let outer = selectionInProgress
+        selectionInProgress = (ObjectIdentifier(task), tab.id)
+        defer { selectionInProgress = outer }
         task.selectedTabID = tab.id
         if tab.kind == .agent {
             task.lastFocusedAgentTabID = tab.id
@@ -357,6 +365,17 @@ enum TaskStore {
 
     static func grouping(of tabs: [TaskTab], shown: UUID? = nil) -> TabStripGrouping {
         TabStripGrouping(stripEntries(tabs), shown: shown)
+    }
+
+    /// The grouping `tabs` would have with `parentID`'s children collapsed
+    /// or expanded, without changing the tab.
+    static func grouping(of tabs: [TaskTab], shown: UUID? = nil, settingChildrenCollapsed collapsed: Bool, of parentID: UUID) -> TabStripGrouping {
+        let entries = stripEntries(tabs).map { entry in
+            var entry = entry
+            if entry.id == parentID { entry.childrenCollapsed = collapsed }
+            return entry
+        }
+        return TabStripGrouping(entries, shown: shown)
     }
 
     private static func stripEntries(_ tabs: [TaskTab]) -> [TabStripGrouping.Entry] {

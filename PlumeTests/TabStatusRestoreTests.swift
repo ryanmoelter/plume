@@ -132,6 +132,24 @@ struct TabStatusRestoreTests {
         #expect(relaunched.status(forTab: tab.id) == .interruptedByRestart)
     }
 
+    @Test func aFlushWithNoStatusPendingStillSavesTheContext() throws {
+        let context = ModelContext(try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        ))
+        let task = WorkTask(title: "Task", orderIndex: 0)
+        context.insert(task)
+        try context.save()
+
+        let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker())
+        let persistence = StatusPersistence(context: context, engine: engine, debounce: .seconds(60))
+        task.lastOpenedAt = Date(timeIntervalSince1970: 100)
+        #expect(context.hasChanges)
+        persistence.flush()
+
+        #expect(!context.hasChanges)
+    }
+
     @Test func anUnknownPersistedValueReadsAsNotStarted() {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         #expect(tab.lastStatus == .notStarted)

@@ -13,6 +13,7 @@ struct HomeFeedSource {
     var tabTitle: (TaskTab) -> String
     var context: (WorkTask, TaskTab) -> HomeRowContext = { _, _ in HomeRowContext() }
     var sideWork: (TaskTab) -> [HomeSideWork] = { _ in [] }
+    var lastOpened: (WorkTask) -> Date? = { $0.lastOpenedAt }
 
     static var live: HomeFeedSource {
         HomeFeedSource(
@@ -35,7 +36,8 @@ struct HomeFeedSource {
             taskTitle: { TitleStore.shared.displayTitle(for: $0) },
             tabTitle: { TitleStore.shared.title(forTab: $0.id) ?? $0.displayTitle },
             context: HomeRowContext.live(task:tab:),
-            sideWork: HomeSideWork.live(tab:)
+            sideWork: HomeSideWork.live(tab:),
+            lastOpened: { TaskOpenStamps.shared.lastOpened($0) }
         )
     }
 }
@@ -141,7 +143,7 @@ extension HomeFeed {
                 isUnread: isUnread,
                 hasSession: tab.hasAgentSession,
                 isDormant: source.isDormant(tab.id),
-                lastOpenedAt: task.lastOpenedAt ?? task.createdAt,
+                lastOpenedAt: source.lastOpened(task) ?? task.createdAt,
                 permissionToolName: source.permissionToolName(tab.id),
                 workStartedAt: source.workStarted(tab.id),
                 preview: isUnread ? source.preview(tab) : nil,

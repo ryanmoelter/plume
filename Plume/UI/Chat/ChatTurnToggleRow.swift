@@ -96,7 +96,6 @@ struct ChatTurnToggleRow: View, ThemedView {
 
     private static func glyph(for activity: ChatTurnCollapse.Activity?) -> ChatActivityCaption.Glyph {
         switch activity {
-        case .waitingOnSubagents: .subagents
         case .waitingForYou, nil: .none
         case .tool, .describedTool, .working: .ellipsis
         }
@@ -108,7 +107,6 @@ struct ChatTurnToggleRow: View, ThemedView {
         }
         if let label = activity.toolLabel { return .fixed(label) }
         switch activity {
-        case .waitingOnSubagents: return .fixed(ChatWorkingIndicator.waitingCaption)
         case .waitingForYou: return .fixed("Waiting for you")
         case .working, .tool, .describedTool: return .verb
         }
@@ -124,6 +122,26 @@ struct ChatActivityPacerSchedule: TimelineSchedule {
         return AnyIterator {
             guard let entry = next else { return nil }
             next = pacer?.nextChange(after: entry).map { max($0, entry.addingTimeInterval(0.01)) }
+            return entry
+        }
+    }
+}
+
+/// A subagent row's schedule: the pacer's changes, plus the elapsed label's
+/// own while the subagent works.
+struct SubagentRowSchedule: TimelineSchedule {
+    var pacer: ChatActivityPacer?
+    var elapsedSince: Date?
+
+    func entries(from startDate: Date, mode: Mode) -> AnyIterator<Date> {
+        var next: Date? = startDate
+        return AnyIterator {
+            guard let entry = next else { return nil }
+            let candidates = [
+                pacer?.nextChange(after: entry),
+                elapsedSince.map { ElapsedTime.nextLabelChange(since: $0, after: entry) },
+            ].compactMap { $0 }
+            next = candidates.min().map { max($0, entry.addingTimeInterval(0.01)) }
             return entry
         }
     }

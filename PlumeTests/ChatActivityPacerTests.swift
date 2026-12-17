@@ -5,9 +5,8 @@ import Testing
 
 /// The live turn's label holds each activity long enough to read, shows
 /// every call even when it finished before a rebuild saw it, speeds through
-/// a backlog without falling more than two seconds behind, waits for a quiet
-/// spell before going back to the verb, shows waiting states and the finish
-/// at once, and resumes where it was after a remount rather than replaying.
+/// a backlog without falling more than two seconds behind, keeps the last
+/// call up between calls, shows waiting states and the finish at once, and resumes where it was after a remount rather than replaying.
 @MainActor
 struct ChatActivityPacerTests {
     private typealias Activity = ChatTurnCollapse.Activity
@@ -100,8 +99,8 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(3.9 + ChatActivityPacer.maximumLag)) == tool("call39"))
     }
 
-    @Test(arguments: [ChatTurnCollapse.Activity.waitingForYou, .waitingOnSubagents])
-    func aWaitingStateSkipsTheQueue(_ waiting: ChatTurnCollapse.Activity) {
+    @Test func aWaitingStateSkipsTheQueue() {
+        let waiting = ChatTurnCollapse.Activity.waitingForYou
         var pacer = ChatActivityPacer()
         pacer.receive(tool("Read"), turn: "u1", at: at(0))
         pacer.receive(tool("Bash"), turn: "u1", at: at(0.2))
@@ -170,8 +169,7 @@ struct ChatActivityPacerTests {
     }
 
     /// Eight quick Reads that all finished before a rebuild saw them: each
-    /// still arrives, the backlog hurries them, and the verb waits for the
-    /// quiet spell after the last.
+    /// still arrives, the backlog hurries them, and the last stays up.
     @Test func aBurstOfFinishedCallsShowsEachOne() {
         var pacer = ChatActivityPacer()
         pacer.receive(.working, turn: "u1", at: at(-5))
@@ -187,21 +185,20 @@ struct ChatActivityPacerTests {
         #expect(seen.count >= 6)
         #expect(!seen.contains(.working))
         #expect(pacer.displayed(at: at(3.9)) == tool("Read 7"))
-        #expect(pacer.displayed(at: at(ChatActivityPacer.workingDelay)) == .working)
+        #expect(pacer.displayed(at: at(60)) == tool("Read 7"))
     }
 
-    /// Between calls the turn reads as working, but the verb replaces the
-    /// last call's label only once nothing new arrives for a while.
-    @Test func workingWaitsForAQuietSpellBeforeReplacingALabel() {
+    /// Between calls the turn reads as working, but the label keeps the
+    /// last call until the next one arrives.
+    @Test func theLastCallStaysUpBetweenCalls() {
         var pacer = ChatActivityPacer()
         pacer.receive(tool("Read"), calls: [call("Read")], turn: "u1", at: at(0))
         pacer.receive(.working, calls: [call("Read")], turn: "u1", at: at(0.5))
-        #expect(pacer.displayed(at: at(3)) == tool("Read"))
-        #expect(pacer.nextChange(after: at(3)) == at(0.5 + ChatActivityPacer.workingDelay))
-        pacer.receive(.working, calls: [call("Read"), call("Grep")], turn: "u1", at: at(3))
-        #expect(pacer.displayed(at: at(3)) == tool("Grep"))
-        #expect(pacer.displayed(at: at(3 + ChatActivityPacer.workingDelay - 0.1)) == tool("Grep"))
-        #expect(pacer.displayed(at: at(3 + ChatActivityPacer.workingDelay)) == .working)
+        #expect(pacer.displayed(at: at(60)) == tool("Read"))
+        #expect(pacer.nextChange(after: at(3)) == nil)
+        pacer.receive(.working, calls: [call("Read"), call("Grep")], turn: "u1", at: at(60))
+        #expect(pacer.displayed(at: at(60)) == tool("Grep"))
+        #expect(pacer.displayed(at: at(120)) == tool("Grep"))
     }
 
     private func labels(of pacer: ChatActivityPacer, from start: TimeInterval) -> [Activity] {

@@ -20,8 +20,13 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// command, a `Monitor` or a `Workflow`, is still running. Derived for
     /// display by `StatusEngine.status(forTab:)` from `BackgroundTaskTracker`;
     /// no event ever sets it. Subagents rank above it, and so does every
-    /// other status except `notStarted` and `done`.
+    /// other status except `notStarted`, `done` and `monitoring`.
     case waitingOnBackgroundTasks
+    /// The agent's turn is over and its only running work is `Monitor`s,
+    /// which start new turns when something happens rather than finishing
+    /// work the agent waits on. Derived like `waitingOnBackgroundTasks`,
+    /// which outranks it.
+    case monitoring
     /// The one resting state: the agent's turn is over and it is the user's
     /// move. Covers a finished turn and a cleanly exited process alike, which
     /// read the same to someone scanning the sidebar.
@@ -59,6 +64,7 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         case .working: "Working"
         case .waitingOnSubagents: "Waiting on subagents"
         case .waitingOnBackgroundTasks: "Waiting on background tasks"
+        case .monitoring: "Monitoring"
         case .awaitingReply: "Awaiting reply"
         case .done: "Done"
         case .drafted: "Unsent draft"
@@ -81,18 +87,19 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         switch self {
         case .notStarted: 0
         case .done: 1
-        case .waitingOnBackgroundTasks: 2
-        case .awaitingReply: 3
-        case .interrupted: 4
-        case .interruptedByRestart: 5
-        case .drafted: 6
-        case .error: 7
-        case .waitingOnSubagents: 8
-        case .working: 9
-        case .needsTerminalInput: 10
-        case .permissionNeeded: 11
-        case .questionAsked: 12
-        case .planApproval: 13
+        case .monitoring: 2
+        case .waitingOnBackgroundTasks: 3
+        case .awaitingReply: 4
+        case .interrupted: 5
+        case .interruptedByRestart: 6
+        case .drafted: 7
+        case .error: 8
+        case .waitingOnSubagents: 9
+        case .working: 10
+        case .needsTerminalInput: 11
+        case .permissionNeeded: 12
+        case .questionAsked: 13
+        case .planApproval: 14
         }
     }
 
@@ -101,8 +108,8 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         switch self {
         case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput:
             true
-        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .done, .drafted,
-             .interrupted, .interruptedByRestart, .error:
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .monitoring, .awaitingReply, .done,
+             .drafted, .interrupted, .interruptedByRestart, .error:
             false
         }
     }
@@ -118,8 +125,8 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// - A tab that was waiting on an answer never got one, and quitting is
     ///   what stopped it. That reads as `interruptedByRestart` — the question
     ///   or plan is still there in the transcript, unanswered.
-    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks` and
-    ///   `awaitingReply` claimed a live process and say nothing that outlives
+    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks`,
+    ///   `monitoring` and `awaitingReply` claimed a live process and say nothing that outlives
     ///   it, so they read as `notStarted`.
     /// - `drafted` reads as `notStarted` too: the draft is persisted on its
     ///   own, and `StatusEngine` derives `drafted` from it again.
@@ -127,7 +134,7 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         switch self {
         case .interrupted, .interruptedByRestart, .error, .done: self
         case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput: .interruptedByRestart
-        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .drafted:
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .monitoring, .awaitingReply, .drafted:
             .notStarted
         }
     }

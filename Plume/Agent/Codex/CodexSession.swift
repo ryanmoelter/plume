@@ -211,6 +211,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
     /// finished merging.
     private var isReady = false
     private var hasStartedHandshake = false
+    /// From launch until the handshake has merged the thread's history,
+    /// whether or not that load succeeded.
+    private(set) var isLoadingHistory = false
     private var allowsPlumeTools = false
     @ObservationIgnored var childSessionTools: CodexChildSessionTools?
     @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
@@ -316,9 +319,11 @@ final class CodexSession: AgentSession, SideQuestionSession {
         hasStartedHandshake = true
         allowsPlumeTools = !preserveRemoteConfiguration
         isReady = false
+        isLoadingHistory = true
         do {
             try client.start(workingDirectory: workingDirectory, environment: environment)
         } catch {
+            isLoadingHistory = false
             Log.agent.error("Codex launch failed: \(error.localizedDescription, privacy: .public)")
             lastError = error.localizedDescription
             hasExited = true
@@ -357,6 +362,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         preserveRemoteConfiguration: Bool,
         threadEnvironment: [String: String]
     ) async {
+        defer { isLoadingHistory = false }
         do {
             _ = try await client.send("initialize", Self.initializeParameters)
             client.notify("initialized")

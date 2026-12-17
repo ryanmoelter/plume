@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct TabStripView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var task: WorkTask
     let pane: Int
     let paneCount: Int
@@ -22,9 +23,17 @@ struct TabStripView: View {
     /// Each children toggle's frame, keyed by its parent tab, so a collapsed
     /// group's bar reaches under it.
     @State private var toggleFrames: [UUID: CGRect] = [:]
+    /// The chips an expand is revealing, in strip order.
+    @State private var revealing: [UUID] = []
+    /// The chips fading out before a collapse shuts their space.
+    @State private var fading: Set<UUID> = []
+    /// Collapses waiting on their chips' fade, keyed by parent tab ID.
+    @State private var pendingCollapses: [UUID: PendingCollapse] = [:]
+    /// The group bars follow the chips' layout, which arrives already at its
+    /// new place, so they take the running expand or collapse themselves.
+    @State private var barAnimation: Animation?
 
     private static let chipSpacing: CGFloat = 6
-    private static let groupAnimation = Animation.snappy(duration: 0.25)
     private nonisolated static let coordinateSpace = "tabStrip"
 
     private func addTab(_ kind: TabKind) {
@@ -67,17 +76,21 @@ struct TabStripView: View {
                 .onGeometryChange(for: CGRect.self) {
                     $0.frame(in: .named(Self.coordinateSpace))
                 } action: { chipFrames[tab.id] = $0 }
-                .transition(.opacity.combined(with: .scale(scale: 0.6, anchor: .leading)))
+                .opacity(fading.contains(tab.id) ? 0 : 1)
+                .transition(chipTransition(tab.id))
                 if let group = grouping.group(parentID: tab.id) {
+                    let isFading = isFadingOut(group, in: grouping)
                     TabChildrenToggle(
                         title: paneLabel.map { "\(chipTitle(of: tab)) (\($0))" } ?? chipTitle(of: tab),
                         childCount: grouping.hiddenDescendantCount(of: group),
-                        isCollapsed: group.isCollapsed,
-                        toggle: { TaskStore.setChildrenCollapsed(!group.isCollapsed, of: tab) }
+                        isCollapsed: group.isCollapsed || isFading,
+                        toggle: { toggleChildren(of: tab, isCollapsed: group.isCollapsed, isFading: isFading) }
                     )
                     .onGeometryChange(for: CGRect.self) {
                         $0.frame(in: .named(Self.coordinateSpace))
                     } action: { toggleFrames[tab.id] = $0 }
+                    .opacity(fading.contains(tab.id) ? 0 : 1)
+                    .transition(chipTransition(tab.id))
                 }
             }
 
@@ -88,9 +101,6 @@ struct TabStripView: View {
 
             Spacer()
         }
-        // Keyed on `hidden` so only collapsing and expanding animate, not a
-        // reorder.
-        .animation(Self.groupAnimation, value: grouping.hidden)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .plumeID(AccessibilityID.tabStrip, label: paneLabel)
@@ -100,7 +110,7 @@ struct TabStripView: View {
                 bars: groupBars(grouping),
                 color: groupBarColor,
                 highlightColor: ChatRole.selection(for: colorScheme),
-                animation: Self.groupAnimation
+                animation: barAnimation
             )
         }
         // One destination for the whole strip, placing the drop by its
@@ -124,6 +134,92 @@ struct TabStripView: View {
             perform: reorder
         ))
         .themeTint(colorScheme: colorScheme)
+        .onChange(of: task.id) {
+            commitPendingCollapses()
+            revealing = []
+            fading = []
+            barAnimation = nil
+        }
+    }
+
+    private struct PendingCollapse {
+        let parent: TaskTab
+        let hidden: Set<UUID>
+        let id = UUID()
+    }
+
+    /// A task switch ends the fade early, so its collapse still lands.
+    private func commitPendingCollapses() {
+        for pending in pendingCollapses.values where !pending.parent.isDeleted && fading.isSuperset(of: pending.hidden) {
+            TaskStore.setChildrenCollapsed(true, of: pending.parent)
+        }
+        pendingCollapses = [:]
+    }
+
+    private func chipTransition(_ id: UUID) -> AnyTransition {
+        TabStripReveal.chipTransition(revealIndex: revealing.firstIndex(of: id), count: revealing.count, reduceMotion: reduceMotion)
+    }
+
+    private func isFadingOut(_ group: TabStripGrouping.Group, in grouping: TabStripGrouping) -> Bool {
+        !group.isCollapsed && grouping.ids[group.range].dropFirst().contains { fading.contains($0) }
+    }
+
+    /// Opens or closes `parent`'s child chips the way a Home section opens
+    /// and closes, so the strip never changes this way on a task switch.
+    private func toggleChildren(of parent: TaskTab, isCollapsed: Bool, isFading: Bool) {
+        let before = grouping
+        let shownID = before.shown
+        if isFading {
+            let reopening = fading
+            withAnimation(TabStripReveal.chipEntrance) { fading.subtract(reopening) }
+            return
+        }
+        if isCollapsed {
+            let after = TaskStore.grouping(of: tabs, shown: shownID, settingChildrenCollapsed: false, of: parent.id)
+            let shown = TabStripReveal.shown(from: before, to: after)
+            let width = reduceMotion ? nil : TabStripReveal.expandWidth(count: shown.count)
+            barAnimation = width
+            withAnimation(width) {
+                revealing = shown
+                TaskStore.setChildrenCollapsed(false, of: parent)
+            } completion: {
+                guard revealing == shown else {
+                    barAnimation = nil
+                    return
+                }
+                // The bars held back from the revealed chips catch up now.
+                let catchUp = TabStripReveal.chipEntrance
+                barAnimation = catchUp
+                withAnimation(catchUp) { revealing = [] } completion: { barAnimation = nil }
+            }
+        } else {
+            let after = TaskStore.grouping(of: tabs, shown: shownID, settingChildrenCollapsed: true, of: parent.id)
+            let hidden = TabStripReveal.hidden(from: before, to: after)
+            guard !reduceMotion, !hidden.isEmpty else {
+                barAnimation = nil
+                TaskStore.setChildrenCollapsed(true, of: parent)
+                return
+            }
+            revealing = []
+            barAnimation = TabStripReveal.collapseFade
+            let pending = PendingCollapse(parent: parent, hidden: Set(hidden))
+            pendingCollapses[parent.id] = pending
+            withAnimation(TabStripReveal.collapseFade) {
+                fading.formUnion(hidden)
+            } completion: {
+                if pendingCollapses[parent.id]?.id == pending.id { pendingCollapses[parent.id] = nil }
+                // Reopened while the chips were fading.
+                guard fading.isSuperset(of: hidden) else { return }
+                let width = TabStripReveal.collapseWidth(count: hidden.count)
+                barAnimation = width
+                withAnimation(width) {
+                    TaskStore.setChildrenCollapsed(true, of: parent)
+                    fading.subtract(hidden)
+                } completion: {
+                    barAnimation = nil
+                }
+            }
+        }
     }
 
     private func newTabMenu(paneLabel: String?) -> some View {
@@ -183,8 +279,14 @@ struct TabStripView: View {
             return 1 + (inner.map(levels).max() ?? 0)
         }
         return visible.compactMap { group in
-            guard let parent = chipFrames[group.parentID],
-                  let last = chipFrames[grouping.lastVisibleID(in: group)] else { return nil }
+            // A chip an expand is still revealing may not have faded in yet,
+            // so no bar reaches under it.
+            let lastArrived = grouping.ids[group.range].last {
+                !grouping.hidden.contains($0) && !revealing.contains($0)
+            } ?? group.parentID
+            guard !fading.contains(group.parentID), !revealing.contains(group.parentID),
+                  let parent = chipFrames[group.parentID],
+                  let last = chipFrames[lastArrived] else { return nil }
             let end = max(last.maxX, toggleFrames[group.parentID]?.maxX ?? last.maxX)
             return TabStripGroupBars.Bar(
                 id: group.parentID,
@@ -227,7 +329,6 @@ struct TabStripView: View {
 private struct TabChip: View {
     let task: WorkTask
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.appearsActive) private var appearsActive
 
     let tab: TaskTab
     let pane: Int
@@ -265,6 +366,14 @@ private struct TabChip: View {
 
     private var chipTitle: String {
         TitleStore.shared.chipTitle(for: tab, hasConversation: hasConversation)
+    }
+
+    private var backgroundStatus: (status: TaskStatus, symbol: StatusSymbol)? {
+        switch StatusEngine.shared.status(forTab: tab.id) {
+        case .waitingOnBackgroundTasks: (.waitingOnBackgroundTasks, .backgroundTasks)
+        case .monitoring where !UnreadStore.shared.isUnread(tabID: tab.id): (.monitoring, .monitor)
+        default: nil
+        }
     }
 
     private var unseenHelp: String? {
@@ -346,16 +455,17 @@ private struct TabChip: View {
                     .plumeID(AccessibilityID.tabChipUnsaved, label: controlLabel)
             }
 
-            if tab.kind == .agent, StatusEngine.shared.status(forTab: tab.id) == .waitingOnBackgroundTasks {
-                Image(systemName: StatusSymbol.backgroundTasks.filled)
+            if tab.kind == .agent, let backgroundStatus {
+                Image(systemName: backgroundStatus.symbol.filled)
                     .font(.caption)
                     .foregroundStyle(ChatRole.activity(for: colorScheme))
-                    .help(TaskStatus.waitingOnBackgroundTasks.label)
+                    .help(backgroundStatus.status.label)
                     .plumeID(
                         AccessibilityID.tabChipStatus,
                         label: controlLabel,
-                        value: TaskStatus.waitingOnBackgroundTasks.rawValue
+                        value: backgroundStatus.status.rawValue
                     )
+                    .id(backgroundStatus.status)
                     .transition(.opacity)
             } else if let unseenHelp {
                 Circle()
@@ -380,10 +490,12 @@ private struct TabChip: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
+        .animation(IconTransition<String, EmptyView>.change, value: backgroundStatus?.status)
+        .animation(IconTransition<String, EmptyView>.change, value: unseenHelp != nil)
         .foregroundStyle(themeForeground ?? .primary)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(chipBackground, in: .rect(cornerRadius: 6))
+        .background { TabChipWash(kind: TabChipWashKind(isSelected: isSelected, isShown: isShown), cornerRadius: 6) }
         .contentShape(.rect)
         // Simultaneous, not exclusive: a plain `.onTapGesture` claims the
         // mouse-down, and the chip's drag never starts.
@@ -608,13 +720,6 @@ private struct TabChip: View {
         }
     }
 
-    /// The unfocused pane's tab takes the gray inactive wash, so the accent
-    /// marks only the focused pane.
-    private var chipBackground: Color {
-        if isSelected { return SidebarSelectionFill.wash(for: colorScheme, isActive: appearsActive) }
-        return isInOtherPane ? SidebarSelectionFill.wash(for: colorScheme, isActive: false) : .clear
-    }
-
     private var isInOtherPane: Bool { isShown && !isSelected }
 
     private var chipValue: String? {
@@ -632,6 +737,7 @@ private struct TabChildrenToggle: View {
     let toggle: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     /// The strip's tint is the theme's foreground, so the accent is named here.
@@ -646,14 +752,17 @@ private struct TabChildrenToggle: View {
     var body: some View {
         Button(action: toggle) {
             HStack(spacing: 2) {
-                Image(systemName: isCollapsed ? "chevron.right" : "chevron.left")
+                Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .bold))
+                    .rotationEffect(.degrees(isCollapsed ? 0 : 180))
                 if isCollapsed, childCount > 0 {
                     Text("\(childCount)")
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
+                        .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : HomeSectionReveal.chevron, value: isCollapsed)
             .foregroundStyle(accent)
             .padding(.horizontal, 4)
             .frame(minWidth: 18, minHeight: 22)
@@ -687,7 +796,7 @@ private struct TabStripGroupBars: View {
     let bars: [Bar]
     let color: Color
     let highlightColor: Color
-    let animation: Animation
+    let animation: Animation?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
