@@ -234,10 +234,10 @@ struct InfoPaneContent: View, ThemedView {
         }
     }
 
-    private func subagentRow(_ subagent: SubagentTranscript) -> AnyView {
+    private func subagentRow(_ subagent: SubagentTranscript, isNested: Bool = false) -> AnyView {
         AnyView(
             VStack(alignment: .leading, spacing: 0) {
-                InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID) { onOpenSubagent(subagent) }
+                InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID, isNested: isNested) { onOpenSubagent(subagent) }
                 if let children = facts.subagentChildren[subagent.id] {
                     subagentChildren(children, of: subagent)
                 }
@@ -249,7 +249,7 @@ struct InfoPaneContent: View, ThemedView {
     /// Indented so each child's icon sits under its parent's title.
     private func subagentChildren(_ children: InfoPaneFacts.SubagentChildren, of parent: SubagentTranscript) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(children.liveSubagents) { subagentRow($0) }
+            ForEach(children.liveSubagents) { subagentRow($0, isNested: true) }
             ForEach(children.backgroundTasks) { entry in
                 HStack(spacing: InfoPaneLayout.columnSpacing) {
                     InfoPaneIcon { Image(systemName: entry.kind.symbol.name) }
@@ -257,7 +257,7 @@ struct InfoPaneContent: View, ThemedView {
                 }
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
             }
-            ForEach(children.completedSubagents) { subagentRow($0) }
+            ForEach(children.completedSubagents) { subagentRow($0, isNested: true) }
         }
         .padding(.leading, InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
         .plumeID(AccessibilityID.infoPaneSubagentChildren, label: parent.title)
@@ -356,6 +356,7 @@ struct InfoPaneContent: View, ThemedView {
             Text(entry.description ?? entry.kind.label)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .emphasis(parent == nil ? .primary : .secondary)
             Spacer(minLength: 4)
             ElapsedLabel(since: entry.startedAt)
                 .emphasis(.subtle)
@@ -738,6 +739,7 @@ private struct InfoPaneSubagentRow: View {
 
     let subagent: SubagentTranscript
     let tabID: UUID
+    let isNested: Bool
     let onOpen: () -> Void
 
     var body: some View {
@@ -746,6 +748,7 @@ private struct InfoPaneSubagentRow: View {
             tabID: tabID,
             columns: .infoPane(wash: wash),
             lineAnimation: InfoPaneLayout.sectionAnimation,
+            titleEmphasis: isNested ? .secondary : .primary,
             onOpen: onOpen
         )
         .padding(.horizontal, -wash.inset)
