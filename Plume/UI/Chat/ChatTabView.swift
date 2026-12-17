@@ -116,9 +116,13 @@ struct ChatTabView: View, ThemedView {
         case .claudeCode:
             tab.sessionJSONLPath?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
         case .codex:
-            tab.agentSessionID?.isEmpty == false
-                && !(CodexItemStore.shared.restoreFoundNoHistory(forTab: tab.id)
-                    && AgentSessionManager.shared.existingSession(for: tab.id) == nil)
+            CodexTranscriptArrival.isComing(
+                hasThreadID: tab.agentSessionID?.isEmpty == false,
+                isRestoring: CodexItemStore.shared.isRestoring(forTab: tab.id),
+                restoreFoundNoHistory: CodexItemStore.shared.restoreFoundNoHistory(forTab: tab.id),
+                sessionLoadingHistory: AgentSessionManager.shared.existingSession(for: tab.id)
+                    .map { ($0 as? CodexSession)?.isLoadingHistory ?? false }
+            )
         }
     }
 

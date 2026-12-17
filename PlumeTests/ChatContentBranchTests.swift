@@ -41,3 +41,41 @@ struct ChatContentBranchTests {
         #expect(branch.rowsExpectation(hasConversationMessages: false, isTranscriptPending: false) == .noRows)
     }
 }
+
+/// A Codex tab waits for its transcript only while the history cache or a
+/// session's handshake is still loading it.
+@MainActor
+struct CodexTranscriptArrivalTests {
+    @Test func sessionThatFinishedLoadingHasNothingComing() {
+        #expect(!CodexTranscriptArrival.isComing(
+            hasThreadID: true, isRestoring: false, restoreFoundNoHistory: false, sessionLoadingHistory: false
+        ))
+    }
+
+    @Test func sessionStillLoadingHistoryIsComing() {
+        #expect(CodexTranscriptArrival.isComing(
+            hasThreadID: true, isRestoring: false, restoreFoundNoHistory: true, sessionLoadingHistory: true
+        ))
+    }
+
+    @Test func cacheLoadInFlightIsComing() {
+        #expect(CodexTranscriptArrival.isComing(
+            hasThreadID: true, isRestoring: true, restoreFoundNoHistory: false, sessionLoadingHistory: false
+        ))
+    }
+
+    @Test func withoutSessionWaitsUntilTheCacheFindsNothing() {
+        #expect(CodexTranscriptArrival.isComing(
+            hasThreadID: true, isRestoring: false, restoreFoundNoHistory: false, sessionLoadingHistory: nil
+        ))
+        #expect(!CodexTranscriptArrival.isComing(
+            hasThreadID: true, isRestoring: false, restoreFoundNoHistory: true, sessionLoadingHistory: nil
+        ))
+    }
+
+    @Test func noThreadMeansNothingComing() {
+        #expect(!CodexTranscriptArrival.isComing(
+            hasThreadID: false, isRestoring: true, restoreFoundNoHistory: false, sessionLoadingHistory: true
+        ))
+    }
+}

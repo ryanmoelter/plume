@@ -29,3 +29,20 @@ enum ChatContentBranch: Equatable {
         }
     }
 }
+
+/// Whether a Codex tab with no transcript yet should wait for one.
+enum CodexTranscriptArrival {
+    /// `sessionLoadingHistory` is nil without a session. A session that has
+    /// finished its handshake and still left no transcript has none to give.
+    static func isComing(
+        hasThreadID: Bool,
+        isRestoring: Bool,
+        restoreFoundNoHistory: Bool,
+        sessionLoadingHistory: Bool?
+    ) -> Bool {
+        guard hasThreadID else { return false }
+        if isRestoring { return true }
+        guard let sessionLoadingHistory else { return !restoreFoundNoHistory }
+        return sessionLoadingHistory
+    }
+}
