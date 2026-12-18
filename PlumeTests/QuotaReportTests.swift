@@ -15,18 +15,28 @@ struct QuotaReportTests {
             fiveHour: .init(percentUsed: 42, resetsAt: now.addingTimeInterval(2 * 3600 + 15 * 60)),
             sevenDay: .init(percentUsed: 61, resetsAt: now.addingTimeInterval(3 * 86400 + 4 * 3600)),
             isUsingOverage: false,
-            credit: .init(usedCents: 1234, limitCents: 5000, remainingCents: 3766, currency: "usd")
+            credit: .init(usedCents: 1234, limitCents: 5000, remainingCents: 3766, currency: "usd", heardAt: now.addingTimeInterval(-180))
         )
     }
 
     @Test func textNamesWindowsResetsAndCredit() {
         let text = report().text(now: now, timeZone: utc)
         #expect(text == """
-            Claude quota, last heard 3m ago
+            Claude quota, windows last heard 3m ago
             5h: 42% used, resets in 2h 15m (Fri 10:15 AM)
             7d: 61% used, resets in 3d 4h (Mon 12:00 PM)
-            Usage credits: 12.34 USD of 50.00 USD used, 37.66 USD left
+            Usage credits: 12.34 USD of 50.00 USD used, 37.66 USD left (heard 3m ago)
             """)
+    }
+
+    @Test func windowAgeComesFromTheWindowsNotTheCredit() {
+        var mixed = report(heardAgo: 7200)
+        mixed.heardAt = now.addingTimeInterval(-60)
+        mixed.windowsHeardAt = now.addingTimeInterval(-7200)
+        mixed.credit?.heardAt = now.addingTimeInterval(-60)
+        let text = mixed.text(now: now, timeZone: utc)
+        #expect(text.hasPrefix("Claude quota, windows last heard 2h ago"))
+        #expect(text.contains("(heard 1m ago)"))
     }
 
     @Test func emptyReportSaysNothingWasHeard() {
@@ -42,7 +52,7 @@ struct QuotaReportTests {
     @Test func overageAndMissingWindowsAreHandled() {
         let overage = QuotaReport(available: true, heardAt: now, sevenDay: .init(percentUsed: 100), isUsingOverage: true)
         let lines = overage.text(now: now).split(separator: "\n")
-        #expect(lines == ["Claude quota, last heard under a minute ago", "7d: 100% used", "Using overage: yes"])
+        #expect(lines == ["Claude quota, windows last heard under a minute ago", "7d: 100% used", "Using overage: yes"])
     }
 
     @Test(arguments: [(30.0, "under a minute"), (300, "5m"), (3600, "1h"), (7500, "2h 5m"), (90000, "1d 1h"), (86400, "1d")])
@@ -79,6 +89,7 @@ struct QuotaReportTests {
         let mapped = QuotaReport(snapshot)
         #expect(mapped.available)
         #expect(mapped.heardAt == received)
+        #expect(mapped.windowsHeardAt == received)
         #expect(mapped.fiveHour?.percentUsed == 42)
         #expect(mapped.sevenDay == nil)
         #expect(mapped.credit?.remainingCents == 100)

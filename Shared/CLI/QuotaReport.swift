@@ -24,6 +24,8 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
     var available: Bool
     /// When the newest reading arrived.
     var heardAt: Date?
+    /// When the 5h and 7d windows arrived, which can be older than `heardAt`.
+    var windowsHeardAt: Date?
     var fiveHour: Window?
     var sevenDay: Window?
     var fable: Window?
@@ -43,7 +45,8 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         guard available, let heardAt else {
             return "No Claude quota reading yet: Plume has not heard from Claude since it launched."
         }
-        var lines = ["Claude quota, last heard \(Self.duration(now.timeIntervalSince(heardAt))) ago"]
+        let windowsHeardAt = windowsHeardAt ?? heardAt
+        var lines = ["Claude quota, windows last heard \(Self.duration(now.timeIntervalSince(windowsHeardAt))) ago"]
         for (label, window) in [("5h", fiveHour), ("7d", sevenDay), ("Fable 7d", fable)] {
             guard let window else { continue }
             lines.append("\(label): \(window.percentUsed)% used\(Self.resetSuffix(window.resetsAt, now: now, timeZone: timeZone))")
@@ -66,7 +69,9 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         case (nil, nil): break
         }
         if let remaining = credit.remainingCents { line += ", \(money(remaining)) left" }
-        return line + resetSuffix(credit.resetsAt, now: now, timeZone: timeZone)
+        line += resetSuffix(credit.resetsAt, now: now, timeZone: timeZone)
+        if let heardAt = credit.heardAt { line += " (heard \(duration(now.timeIntervalSince(heardAt))) ago)" }
+        return line
     }
 
     private static func resetSuffix(_ resetsAt: Date?, now: Date, timeZone: TimeZone) -> String {

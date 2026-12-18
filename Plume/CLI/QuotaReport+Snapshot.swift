@@ -6,6 +6,7 @@ extension QuotaReport {
             self = .empty
             return
         }
+        let hasWindows = snapshot.rateLimit.fiveHour != nil || snapshot.rateLimit.sevenDay != nil
         func window(_ window: RateLimitInfo.Window?) -> Window? {
             window.map { Window(percentUsed: Int(($0.utilization * 100).rounded()), resetsAt: $0.resetsAt) }
         }
@@ -18,6 +19,7 @@ extension QuotaReport {
         self.init(
             available: true,
             heardAt: snapshot.lastHeardAt,
+            windowsHeardAt: hasWindows ? snapshot.receivedAt : nil,
             fiveHour: window(snapshot.rateLimit.fiveHour),
             sevenDay: window(snapshot.rateLimit.sevenDay),
             fable: window(snapshot.rateLimit.fable),
