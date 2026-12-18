@@ -248,7 +248,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
         case .loading:
             Color.clear
         case .missing:
-            notice("This task’s output file isn’t there.", detail: outputPath)
+            notice(isRunning ? "Waiting for output…" : "Couldn’t find this task’s output.", detail: outputPath)
         case .text(let output) where output.lineCount == 0:
             notice(isRunning ? "No output yet." : "This task printed nothing.", detail: nil)
         case .text(let output):
