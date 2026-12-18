@@ -17,7 +17,7 @@ struct EmptyStateFolders: View, ThemedView {
                     choose: choose
                 )
             } label: {
-                Label("Add folder", systemImage: "plus")
+                Label("Add Folder", systemImage: "plus")
             }
             .menuStyle(.button)
             .buttonStyle(.plain)

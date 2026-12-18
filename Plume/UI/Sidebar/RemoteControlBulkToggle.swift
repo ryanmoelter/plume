@@ -98,12 +98,17 @@ struct TaskRemoteControlAllButton: View {
     static func title(for task: WorkTask) -> String {
         let states = RemoteControlEndpoint.agents(in: task).map(\.isOn)
         let target = RemoteControlBulkTarget.majorityTarget(for: states)
-        return "Turn \(target ? "On" : "Off") Remote Control for All Agents"
+        return "\(target ? "Connect" : "Disconnect") Remote Control"
     }
 
     var body: some View {
         Button { Self.apply(to: task) } label: {
-            Label(Self.title(for: task), systemImage: StatusSymbol.remoteControl.name)
+            Label {
+                Text(Self.title(for: task))
+                Text("For all agents")
+            } icon: {
+                Image(systemName: StatusSymbol.remoteControl.name)
+            }
         }
         .plainMenuIcon()
     }

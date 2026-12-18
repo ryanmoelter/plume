@@ -165,7 +165,7 @@ struct AndroidDeviceView: View, ThemedView {
                     Button {
                         session.setAutoRotate(!autoRotate)
                     } label: {
-                        Label("Auto-rotate", systemImage: autoRotate ? "checkmark" : "xmark")
+                        Label("Auto-Rotate", systemImage: autoRotate ? "checkmark" : "xmark")
                     }
                     .disabled(session.autoRotate == nil || !session.isConnected)
                     .plumeID(AccessibilityID.deviceAutoRotateMenuItem, value: autoRotate ? "on" : "off")
