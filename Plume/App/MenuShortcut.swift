@@ -23,6 +23,10 @@ nonisolated struct MenuShortcut: Equatable, Codable {
 
     /// What a Delete key event reports as its unmodified character.
     static let backspace: Character = "\u{7F}"
+    static let tab: Character = "\t"
+
+    /// What Shift-Tab reports as its unmodified character.
+    private static let backtab = "\u{19}"
 
     var keyEquivalent: KeyEquivalent { KeyEquivalent(key) }
 
@@ -45,7 +49,7 @@ nonisolated struct MenuShortcut: Equatable, Codable {
         if modifiers.contains(.option) { text += "⌥" }
         if modifiers.contains(.shift) { text += "⇧" }
         if modifiers.contains(.command) { text += "⌘" }
-        return text + (key == Self.backspace ? "⌫" : String(key).uppercased())
+        return text + (key == Self.backspace ? "⌫" : key == Self.tab ? "⇥" : String(key).uppercased())
     }
 
     /// Parses what `displayName` writes — "⌥⇧J", "⌘]". Nil when the text is
@@ -61,7 +65,7 @@ nonisolated struct MenuShortcut: Equatable, Codable {
             remainder.removeFirst()
         }
         guard remainder.count == 1, let key = remainder.first else { return nil }
-        self.init(key == "⌫" ? Self.backspace : Character(String(key).lowercased()), modifiers: modifiers)
+        self.init(key == "⌫" ? Self.backspace : key == "⇥" ? Self.tab : Character(String(key).lowercased()), modifiers: modifiers)
     }
 
     /// Whether `characters` and `flags` are this exact chord.
@@ -72,7 +76,8 @@ nonisolated struct MenuShortcut: Equatable, Codable {
     /// declared `.shift` to tell them apart.
     func matches(characters: String?, flags: NSEvent.ModifierFlags) -> Bool {
         guard isClaimable else { return false }
-        guard let characters, characters.lowercased() == String(key).lowercased() else { return false }
+        guard let characters,
+              (characters == Self.backtab ? "\t" : characters.lowercased()) == String(key).lowercased() else { return false }
         return MenuShortcut.deviceIndependentFlags(flags) == MenuShortcut.appKitFlags(modifiers)
     }
 
