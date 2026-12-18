@@ -1516,6 +1516,8 @@ struct ChatTabView: View, ThemedView {
         newTab.workspace = TabDirectoryStore.shared.currentWorkspace(of: tab)
         newTab.transport = .headless
         newTab.agentSessionID = newSessionID
+        newTab.inheritMove(from: tab, parentSessionID: resumeSessionID, forkSessionID: newSessionID)
+        try? modelContext.save()
         // Derived here, because `persistHeadlessSessionID` only derives it for
         // an id it has not already seen — and the fork's id is recorded above,
         // before the CLI reports it. Without the path the tab watches nothing,

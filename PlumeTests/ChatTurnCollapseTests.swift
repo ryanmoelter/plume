@@ -172,6 +172,21 @@ struct ChatTurnCollapseTests {
         #expect(hidden["u1"] == nil)
     }
 
+    @Test func aWorktreeMoveStaysVisible() {
+        var move = ToolCall(
+            id: "w", name: "EnterWorktree", summary: ToolCallSummary(name: "EnterWorktree", detail: nil), input: .json("{}")
+        )
+        move.directoryMove = DirectoryMove(path: "/wt", isWorktreeMove: true)
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1"), .toolCall(move)], at: 1),
+            message("a2", .assistant, [.markdown("Done")], at: 3),
+            message("u2", .user, [.markdown("Next")], at: 9)
+        ]
+        let result = pieces(messages)
+        #expect(result.map(\.id) == ["u1/0/0", "u1/turn", "a1/1", "a2/0/0", "u2/0/0"])
+    }
+
     @Test func aTurnWithNoFinalTextHidesAllItsWork() {
         let messages = [
             message("u1", .user, [.markdown("Go")], at: 0),

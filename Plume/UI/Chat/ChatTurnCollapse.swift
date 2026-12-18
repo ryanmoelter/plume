@@ -652,7 +652,7 @@ enum ChatTurnCollapse {
     private static func isKept(_ block: ChatBlock) -> Bool {
         switch block {
         case .notice, .image: true
-        case .toolCall(let call): call.interactive != nil || spawnsSubagent(call) || sharesMedia(call)
+        case .toolCall(let call): call.interactive != nil || call.directoryMove != nil || spawnsSubagent(call) || sharesMedia(call)
         default: false
         }
     }

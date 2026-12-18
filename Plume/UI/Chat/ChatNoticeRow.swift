@@ -12,7 +12,18 @@ struct ChatNoticeRow: View, ThemedView {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            header
+            VStack(alignment: .leading, spacing: 2) {
+                header
+                if let subtitle = notice.subtitle {
+                    Text(subtitle)
+                        .font(typography.caption.mono)
+                        .emphasis(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.leading, subtitleIndent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             if isExpanded, let detail = notice.detail {
                 Text(detail)
                     .font(typography.caption.mono)
@@ -29,6 +40,7 @@ struct ChatNoticeRow: View, ThemedView {
                 .strokeBorder(tintBorder, lineWidth: 1)
         }
         .listItemPadding(vertical: false)
+        .plumeID(notice.kind == .moved ? AccessibilityID.chatDirectoryMove : AccessibilityID.chatNotice, value: notice.title)
     }
 
     @ViewBuilder
@@ -63,6 +75,9 @@ struct ChatNoticeRow: View, ThemedView {
         }
     }
 
+    /// Lines the subtitle up under the title rather than the symbol.
+    @ScaledMetric(relativeTo: .caption) private var subtitleIndent: CGFloat = 18
+
     /// Only error and warning carry a hue. An info or compaction notice is
     /// a boundary marker, so it takes the surface wash and the text hierarchy
     /// instead of a color no one needs to decode.
@@ -70,7 +85,7 @@ struct ChatNoticeRow: View, ThemedView {
         switch notice.kind {
         case .error: colors.danger
         case .warning: colors.warning
-        case .info, .compaction: nil
+        case .info, .compaction, .moved: nil
         }
     }
 
@@ -89,11 +104,13 @@ struct ChatNoticeRow: View, ThemedView {
     }
 
     private var symbol: String {
-        switch notice.kind {
+        if let symbol = notice.symbol { return symbol }
+        return switch notice.kind {
         case .error: "exclamationmark.triangle.fill"
         case .warning: "exclamationmark.circle"
         case .info: "info.circle"
         case .compaction: "arrow.down.right.and.arrow.up.left"
+        case .moved: "folder"
         }
     }
 }

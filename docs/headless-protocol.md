@@ -383,7 +383,7 @@ Read from the CLI's own dispatcher; `interrupt`, `set_permission_mode` and `set_
 | `set_model` | `model` | Switches model mid-session |
 | `remote_control` | `enabled`, `name` | Publishes the conversation to claude.ai/code — see below |
 | `set_max_thinking_tokens` | | Thinking budget |
-| `set_cwd` | | Moves the working directory |
+| `set_cwd` | `path`, `trust_accepted`, `trusted_directory` | Moves the working directory — see below |
 | `get_settings` / `update_settings` | | Read and write session settings |
 | `rewind_files` | `dry_run` | Undo file changes |
 | `generate_session_title` | `description` | Ask the CLI to title the session — see below |
@@ -683,6 +683,33 @@ Probed against 2.1.304 unless marked *(binary)*, which means read from the embed
 **No control request removes a directory** *(binary)*. `removeDirectories` exists only as a permission-update type, and a launch-time directory stays until the process exits. Changing the set means relaunching with `--resume` and the new flags. `AdditionalDirectoryStore` waits for that until the session is idle: no turn, subagent, background task or side question running, a fork has finished its first turn (before then its id has no transcript to resume), and a rewind has had a turn since (before then the file's tip is still the abandoned branch). The wait never holds a message: one sent while the session is idle but for background work goes to the old process. One queued behind a running turn goes to the new process, because the restart fires at that turn's end, before the queue drains. When the last background task ends, the restart waits a further `subagentWakeGrace` for the `<task-notification>` turn it may wake. A message the CLI has not yet taken mid-turn also holds the restart; a forced restart resends it to the new process. The new process launches only once the old one has exited, so two processes never resume one transcript at once. Until then the old session stays registered, and a message sent in the gap queues for the new process. A restart that fails to launch stays pending and retries the next time the session goes idle.
 
 A `remote_control` request written before the `initialize` reply is accepted: a probe that wrote it ahead of `initialize` itself got `success` for both. A restarted session can therefore re-enable Remote Control right after launch.
+
+## Moving the session — `set_cwd`
+
+Serves `/cd`, which Plume supplies and intercepts like `/btw` (`ChangeDirectoryCommand`). Measured against 2.1.348.
+
+```json
+{"type":"control_request","request_id":"c1",
+ "request":{"subtype":"set_cwd","path":"../other"}}
+```
+
+**Send the path as typed.** The CLI expands `~`, resolves a relative path against its current folder, and follows symlinks. Every reply is `subtype: "success"` with a `status`, except a malformed request:
+
+| `status` | payload | meaning |
+|---|---|---|
+| `ok` | `cwd`, `changed`, `transcript_relocated` | Moved. `cwd` is the realpath (`/tmp` becomes `/private/tmp`); `changed` is false when already there |
+| `needs_trust` | `directory`, `trust_root` | The folder is untrusted. `directory` is its realpath. For a linked worktree, CLI 2.1.352 adds `trust_root`, the main checkout |
+| `rejected` | `reason`, `message` | `not_found`, `not_a_directory`, `busy` (a turn is running), and others. `message` is a sentence for a person |
+
+An empty `path` is an error-shaped response: `set_cwd: invalid request — path must be a non-empty string`.
+
+**Accepting trust needs the directory echoed back.** Resend with `"trust_accepted": true, "trusted_directory": "<directory from needs_trust>"`. `trust_accepted` alone is an error-shaped response. On acceptance the CLI writes `hasTrustDialogAccepted` for the realpath into `~/.claude.json` itself, or for `trust_root` when the reply named one. Plume records the trust with `ClaudeTrustStore.grantTrust(to:)` first anyway, on the user's click, and the prompt names the folder that gets trusted: `trust_root` when there is one. A session started in a worktree can move to a sibling worktree or the main checkout this way; nothing about worktrees refuses a `set_cwd`.
+
+A move emits `system/ui_invalidate` before the reply and `system/commands_changed` after it. If a turn has already run, a fresh `system/init` carrying the new `cwd` arrives before the reply.
+
+**The transcript moves with the session.** The `.jsonl` relocates into the new folder's project directory and gains `{"type":"relocated","relocatedCwd":…,"sessionId":…}` rows, with no `uuid`. Later rows carry the new `cwd`. `EnterWorktree` and `ExitWorktree` write `relocated` rows too, and every kind repeats once per turn with the same path, so the chat draws a "Moved to" row only for one naming a folder the session isn't already in (`TranscriptParser`'s `applyRelocation`).
+
+**A resume does not restore the move.** Resumed from the folder it was launched in, the CLI finds the session but starts there, and appends rows with the old `cwd`. Resumed from the moved-to folder, it starts there. Plume records the move on the tab (`TaskTab.movedDirectoryPath`, keyed by `movedDirectorySessionID`), and `AgentLauncher.claudeLaunchDirectory` resumes that session from the moved-to folder while it exists.
 
 ## Error-shaped control responses
 
