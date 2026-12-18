@@ -27,7 +27,7 @@ struct StaleDefaultsCleanupTests {
     private let suiteName = "StaleDefaultsCleanupTests-\(UUID().uuidString)"
 
     private func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: suiteName)!
+        ScratchDefaults.make(suiteName: suiteName)!
     }
 
     private func runNow(_ defaults: UserDefaults) {

@@ -136,12 +136,12 @@ struct ShortcutBindingsTests {
     }
 
     @Test func aRecordedSendNowChordSurvivesAReload() {
-        let defaults = UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
         let chord = MenuShortcut("j", modifiers: [.command, .shift])
         AppSettings(defaults: defaults).shortcutBindings.assign(chord, to: .sendNow)
 
         #expect(AppSettings(defaults: defaults).shortcutBindings[.sendNow] == chord)
-        #expect(AppSettings(defaults: UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!).shortcutBindings[.sendNow] == nil)
+        #expect(AppSettings(defaults: ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!).shortcutBindings[.sendNow] == nil)
     }
 
     @Test func assigningOverridesOnlyThatAction() {
@@ -224,7 +224,7 @@ struct ShortcutBindingsTests {
     }
 
     @Test func settingsPersistBindingsAcrossReload() {
-        let defaults = UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         let chord = MenuShortcut("j", modifiers: [.option])
         settings.shortcutBindings.assign(chord, to: .nextTab)
@@ -235,12 +235,12 @@ struct ShortcutBindingsTests {
     }
 
     @Test func settingsDefaultToNoOverrides() {
-        let defaults = UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
         #expect(AppSettings(defaults: defaults).shortcutBindings == ShortcutBindings())
     }
 
     @Test func fullDiskAccessPromptFlagDefaultsOffAndPersists() {
-        let defaults = UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         #expect(!settings.hasPromptedForFullDiskAccess)
 

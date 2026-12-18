@@ -100,7 +100,7 @@ struct RemoteControlIntentTests {
     }
 
     @Test func claudesDefaultPersists() {
-        let defaults = UserDefaults(suiteName: "RemoteControlIntentTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "RemoteControlIntentTests-\(UUID().uuidString)")!
         #expect(ClaudeRemoteControlDefault(defaults: defaults).autoEnable == nil)
         ClaudeRemoteControlDefault(defaults: defaults).record(false)
         #expect(ClaudeRemoteControlDefault(defaults: defaults).autoEnable == false)
@@ -417,7 +417,7 @@ struct RemoteControlIntentTests {
     }
 
     @Test func theNewSessionSettingFollowsClaudeCodeByDefaultAndPersists() {
-        let defaults = UserDefaults(suiteName: "RemoteControlIntentTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "RemoteControlIntentTests-\(UUID().uuidString)")!
         #expect(AppSettings(defaults: defaults).newSessionRemoteControl == .followClaudeCode)
         AppSettings(defaults: defaults).newSessionRemoteControl = .off
         #expect(AppSettings(defaults: defaults).newSessionRemoteControl == .off)

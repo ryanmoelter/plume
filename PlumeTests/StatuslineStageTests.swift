@@ -21,7 +21,7 @@ struct StatuslineStageTests {
 
         init() throws {
             let suite = "StatuslineStageTests-\(UUID().uuidString)"
-            let defaults = try #require(UserDefaults(suiteName: suite))
+            let defaults = try #require(ScratchDefaults.make(suiteName: suite))
             settings = AppSettings(defaults: defaults, domainName: suite)
             let now = Date()
             store = QuotaStore(now: now)
@@ -41,7 +41,7 @@ struct StatuslineStageTests {
                 at: now
             )
             poller = ClaudeUsagePoller(store: store, settings: settings, fetch: { _ in .failed })
-            cleanup = { defaults.removePersistentDomain(forName: suite) }
+            cleanup = { ScratchDefaults.remove(suite) }
         }
 
         func strip(_ stage: StatuslineStage, provider: AgentProviderKind = .claudeCode) -> StatuslineStripView {

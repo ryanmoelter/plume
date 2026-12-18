@@ -7,7 +7,7 @@ import Testing
 /// what a tab with no session yet autocompletes from.
 @MainActor
 struct SlashCommandMemoryTests {
-    private let defaults = UserDefaults(suiteName: "SlashCommandMemoryTests.\(UUID().uuidString)")!
+    private let defaults = ScratchDefaults.make(suiteName: "SlashCommandMemoryTests.\(UUID().uuidString)")!
     private let file = FileManager.default.temporaryDirectory
         .appending(path: "SlashCommandMemoryTests-\(UUID().uuidString)")
         .appending(path: "slash-commands.json")

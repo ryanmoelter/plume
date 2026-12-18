@@ -51,8 +51,8 @@ import Testing
     @Test(arguments: [AgentProviderKind.claudeCode, .codex])
     func dismissalPersistsUntilCLIIsDetected(provider: AgentProviderKind) throws {
         let suite = "ModelMenuTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let settings = AppSettings(defaults: defaults)
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         let state = ComposerSettings(session: nil, tab: tab,
@@ -77,8 +77,8 @@ import Testing
 
     @Test func dismissingBothProvidersKeepsSettingsReachable() throws {
         let suite = "ModelMenuTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let settings = AppSettings(defaults: defaults)
         settings.dismissMissingProvider(.claudeCode)
         settings.dismissMissingProvider(.codex)

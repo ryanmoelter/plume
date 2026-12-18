@@ -15,7 +15,7 @@ struct HomeComposerTabTests {
     private let plume = HomeProject(path: "/repos/plume", isRepository: true)
 
     init() throws {
-        defaults = try #require(UserDefaults(suiteName: "HomeComposerTabTests-\(UUID().uuidString)"))
+        defaults = try #require(ScratchDefaults.make(suiteName: "HomeComposerTabTests-\(UUID().uuidString)"))
     }
 
     // MARK: Identity
