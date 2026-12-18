@@ -2,7 +2,7 @@ import Foundation
 
 /// Where in a project a task started from Home runs: one of the repository's
 /// worktrees, or a new one named from the message.
-nonisolated enum HomeWorkspaceChoice: Hashable, Sendable {
+nonisolated enum HomeWorkspaceChoice: Hashable, Sendable, Codable {
     case newWorktree
     /// The project's own folder: the repository's main checkout, or a plain
     /// folder that isn't in one.
@@ -94,7 +94,7 @@ nonisolated struct HomeWorktreeListing: Equatable, Sendable {
 
 /// Group, project, workspace and subfolder for the next task Home starts. A
 /// nil group is the ungrouped section.
-nonisolated struct HomeDestination: Equatable, Sendable {
+nonisolated struct HomeDestination: Equatable, Sendable, Codable {
     var groupID: UUID?
     var projectPath: String?
     var workspace: HomeWorkspaceChoice
