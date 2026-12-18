@@ -57,6 +57,7 @@ struct SidebarView: View {
                         }
                     }
                     .animation(.easeOut(duration: 0.15), value: search.isActive)
+                    .sidebarSelectionWashHost(holdsSelection: selection?.taskID != nil)
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
@@ -190,7 +191,13 @@ struct SidebarView: View {
                 showsAgentProviders: showsAgentProviders,
                 onSelect: { select(task) }
             )
-                .sidebarRow(isSelected: selection == .task(task.id), tintBar: tintBar(for: task), washTint: washTint(for: task))
+                .equatable()
+                .sidebarRow(
+                    isSelected: selection == .task(task.id),
+                    tintBar: tintBar(for: task),
+                    washTint: washTint(for: task),
+                    washID: task.id
+                )
                 // Simultaneous, not exclusive: a plain `.onTapGesture` claims
                 // the mouse-down, and the row's drag never starts.
                 .simultaneousGesture(TapGesture().onEnded {
@@ -302,19 +309,20 @@ struct SidebarView: View {
 
             if !search.isActive {
                 SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
-                    .sidebarRow(isSelected: selection == .home)
+                    .sidebarRow(isSelected: selection == .home, washID: SidebarSelection.home)
                     .onTapGesture(perform: selectHome)
                     .transition(.opacity)
 
                 if showsReviews {
                     SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
-                        .sidebarRow(isSelected: selection == .reviews)
+                        .sidebarRow(isSelected: selection == .reviews, washID: SidebarSelection.reviews)
                         .onTapGesture(perform: selectReviews)
                         .transition(.opacity)
                 }
             }
         }
         .animation(.easeOut(duration: 0.15), value: search.isActive)
+        .sidebarSelectionWashHost(holdsSelection: selection == .home || selection == .reviews)
         .padding(.horizontal, SidebarMetrics.listHorizontalInset)
         .padding(.bottom, SidebarMetrics.pinnedBarBottomPadding)
     }

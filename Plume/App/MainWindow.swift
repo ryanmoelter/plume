@@ -42,19 +42,8 @@ struct MainWindow: View {
                 setsAmbientFont: false
             )
         } detail: {
-            if let task = selectedTask {
-                TaskDetailView(task: task, showsAgentProviders: showsAgentProviders)
-            } else if selection == .home {
-                HomeView(tasks: navigableTasks, open: open(taskID:tabID:), select: selectStartedFromHome)
-            } else {
-                ContentUnavailableView(
-                    "No Task Selected",
-                    systemImage: "sidebar.left",
-                    description: Text(AppSettings.shared.shortcutBindings[.newTask].map { "Select a task, or press \($0.displayName) to start one." }
-                        ?? "Select a task, or click + to start one.")
-                )
-                .themeTint(colorScheme: colorScheme)
-            }
+            detail(showsAgentProviders: showsAgentProviders)
+                .background { SwitchTransitionDetailAnchor() }
         }
         .environment(\.openTaskTab) { open(taskID: $0, tabID: $1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
@@ -109,8 +98,9 @@ struct MainWindow: View {
             if let selection, selection.available(reviewsEnabled: isEnabled) != selection { choose(.home) }
         }
         .onChange(of: selection) { old, new in
-            for id in [old?.taskID, new?.taskID].compactMap({ $0 }) {
-                tasks.first { $0.id == id }?.lastOpenedAt = Date()
+            TaskOpenStamps.shared.record([old?.taskID, new?.taskID].compactMap { $0 }) { [context] id, date in
+                let task = try? context.fetch(FetchDescriptor<WorkTask>(predicate: #Predicate { $0.id == id })).first
+                task?.lastOpenedAt = date
             }
         }
         .clearsUnreadOnView(of: selectedTask)
@@ -185,9 +175,11 @@ struct MainWindow: View {
         guard let task = liveTask(id: taskID) else { return }
         // Selecting the tab would mark it seen while nothing shows it.
         if task.isReviewsSurface, !AppSettings.shared.labsReviewEnabled { return }
+        let tab = task.orderedTabs.first { $0.id == tabID }
+        // Selected before the switch begins, so it waits on the tab it reveals.
+        if let tab { TaskStore.selectTab(tab, in: task) }
         choose(task.isReviewsSurface ? .reviews : .task(task.id))
-        guard let tab = task.orderedTabs.first(where: { $0.id == tabID }) else { return }
-        TaskStore.selectTab(tab, in: task)
+        guard let tab else { return }
         BellStore.shared.markSeen(tabID: tab.id)
         Notifier.shared.dismiss(tabID: tab.id)
     }
@@ -250,6 +242,23 @@ struct MainWindow: View {
             firstTab: .terminal
         )
         choose(.task(task.id))
+    }
+
+    @ViewBuilder
+    private func detail(showsAgentProviders: Bool) -> some View {
+        if let task = selectedTask {
+            TaskDetailView(task: task, showsAgentProviders: showsAgentProviders)
+        } else if selection == .home {
+            HomeView(tasks: navigableTasks, open: open(taskID:tabID:), select: selectStartedFromHome)
+        } else {
+            ContentUnavailableView(
+                "No Task Selected",
+                systemImage: "sidebar.left",
+                description: Text(AppSettings.shared.shortcutBindings[.newTask].map { "Select a task, or press \($0.displayName) to start one." }
+                    ?? "Select a task, or click + to start one.")
+            )
+            .themeTint(colorScheme: colorScheme)
+        }
     }
 
     /// Broken out of `body` because the full `SidebarView(...)` initializer
@@ -418,6 +427,13 @@ struct MainWindow: View {
             .normalized(reviewsSurfaceID: surfaceID)
             .available(reviewsEnabled: AppSettings.shared.labsReviewEnabled)
         if available == .reviews { TaskStore.reviewsSurface(in: context) }
+        if available != selection {
+            if let hostWindow { SwitchKeyGuard.begin(in: hostWindow) }
+            let incoming = available == .reviews ? TaskStore.existingReviewsSurface(in: context) : available?.taskID.flatMap(liveTask(id:))
+            SwitchTransitionController.controller(for: hostWindow)?.beginTaskSwitch(
+                revealing: SwitchTransitionController.readinessTargets(of: incoming)
+            )
+        }
         selection = available
         LastOpenTask.shared.record(available)
     }

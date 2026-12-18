@@ -3,13 +3,13 @@
   <channel>
     <title>Plume</title>
     <item>
-      <title>Plume 0.22.0-beta.2</title>
-      <pubDate>Wed, 16 Dec 2026 17:04:48 +0000</pubDate>
+      <title>Plume 0.22.0-beta.3</title>
+      <pubDate>Thu, 17 Dec 2026 19:34:20 +0000</pubDate>
       <sparkle:channel>beta</sparkle:channel>
-      <sparkle:version>50</sparkle:version>
-      <sparkle:shortVersionString>0.22.0-beta.2</sparkle:shortVersionString>
+      <sparkle:version>51</sparkle:version>
+      <sparkle:shortVersionString>0.22.0-beta.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.22.0-beta.2</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.22.0-beta.3</sparkle:fullReleaseNotesLink>
       <description><![CDATA[
 <meta charset="utf-8">
 <style>
@@ -19,6 +19,26 @@ code, pre { font: 12px ui-monospace, Menlo, monospace; }
 a { color: #2a7de1; }
 .sparkle-installed-version, .sparkle-installed-version ~ div { display: none; }
 </style>
+<div data-sparkle-version="51" class="beta">
+<h2>0.22.0-beta.3</h2>
+<ul>
+<li>Faster, smoother transitions between tasks and tabs</li>
+<li>Highlight the selected agent in a task's sidebar row instead of the whole task</li>
+<li>Better show subagent and monitor status<ul>
+<li>Show tabs that only have monitors running as Monitoring</li>
+<li>Show what a running subagent is doing in its row</li>
+<li>Nest a subagent's background work under it in the info pane</li>
+</ul>
+</li>
+<li>Improve collapsed turns<ul>
+<li>Close a turn when it ends, even while subagents or background work keep running</li>
+<li>Fold skills and messages between agents into the turn, but keep subagent rows visible</li>
+<li>Keep a slash command's skill text with the message that ran it</li>
+</ul>
+</li>
+<li>Undo in the markdown editor one word at a time, like the composer</li>
+</ul>
+</div>
 <div data-sparkle-version="50" class="beta">
 <h2>0.22.0-beta.2</h2>
 <ul>
@@ -427,45 +447,9 @@ a { color: #2a7de1; }
 </li>
 </ul>
 </div>
-<div data-sparkle-version="41" class="beta">
-<h2>0.20.0-beta.1</h2>
-<ul>
-<li>Clean up the info pane<ul>
-<li>Show sections more clearly</li>
-<li>Make it less overwhelming</li>
-<li>Sort pull requests and Linear issues by status</li>
-<li>Open a check's page when clicking it</li>
-</ul>
-</li>
-<li>Show link chips for more links<ul>
-<li>Bare GitHub PR and Linear links</li>
-<li>Linear Diffs PR links</li>
-<li>claude.ai artifact links</li>
-</ul>
-</li>
-<li>Optionally open all PR links in GitHub or Linear Diffs, in Settings &gt; Projects</li>
-<li>Show files an agent sends: images inline, other files as cards</li>
-<li>Restart a conversation's Claude process from its tab to clear transient bugs</li>
-<li>Rebind the composer's formatting shortcuts (Bold, Italic, Code, Link) in Settings &gt; Shortcuts</li>
-<li>Page the transcript with Page Up and Page Down while typing</li>
-<li>Let agents link a Linear issue to their task with <code>plume issue link</code></li>
-<li>Place a device tab's toolbar on the side that leaves the device the most room</li>
-<li>Order Home's Idle section by most recently opened</li>
-<li>Link to the running version's release notes from Settings &gt; About</li>
-<li>Misc fixes<ul>
-<li>Show Linear's in-progress states as a progress pie, matching Linear</li>
-<li>Click a subagent row in the chat to open its transcript</li>
-<li>Offer "Always allow" choices on permission requests</li>
-<li>Use far less CPU when an agent runs many subagents</li>
-<li>Keep a task's branch row when another task in the same folder is deleted</li>
-<li>Stop child processes from outliving Plume through inherited pipes</li>
-</ul>
-</li>
-</ul>
-</div>
 
 ]]></description>
-      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.22.0-beta.2/Plume-0.22.0-beta.2.dmg" sparkle:edSignature="O4IHnCt5l59v4xwy8lT7xzg8paAwLt/6VZ2aeL3MrQW2TRHWuWY0uH76n3p4ZwvT8ik/Y/kmXjpFY4CtX9yqDA==" length="44129077" type="application/octet-stream" />
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.22.0-beta.3/Plume-0.22.0-beta.3.dmg" sparkle:edSignature="YNOVcPHxcDU7+PiDuUQSZU3ZQvoWsHB0WsCPkgsZaylKQ+7UsK1AkASv/hDIRDPVUdNBSaC6quXdWmagfbsJAw==" length="44528880" type="application/octet-stream" />
     </item>
     <item>
       <title>Plume 0.21.0</title>

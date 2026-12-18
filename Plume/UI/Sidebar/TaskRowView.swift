@@ -437,7 +437,7 @@ struct TaskRowView: View {
             .font(font)
             .imageScale(.small)
             .foregroundStyle(ChatRole.attention(for: colorScheme))
-            .help("Remote control is on")
+            .help("Remote Control is on")
     }
 
     private func detachedChildMarker(label: String) -> some View {
@@ -603,7 +603,7 @@ struct TaskRowView: View {
         let member = detailLine(line, at: index, owner: owner, wipeKey: wipeKey, icons: icons, groups: groups)
             .animation(AgentGroupBar.fade, value: groups.isEmphasized(index))
             .agentGroupMember(groups.nesting[index])
-            .sidebarSelectionWashMember(groups.isWashed(index))
+            .sidebarSelectionWashMember(groups.isWashed(index), group: groups.washed)
         if !groups.nesting[index].isEmpty, let tabID = groups.targets[index] {
             // Reaching half the stack's spacing past each edge leaves no gap
             // between lines where the pointer falls through to the row.
@@ -898,5 +898,16 @@ struct TaskRowView: View {
             + (isUnread ? ["unread"] : [])
             + lines.compactMap { TaskRowDetails.accessibilityText($0, forgeForDirectory: PullRequestStore.shared.forge(for:)) }
             + [TaskActivityRow.accessibilityText(tabIDs: agentTabIDs)].compactMap { $0 }).joined(separator: ", ")
+    }
+}
+
+/// `onSelect` is a new closure on every sidebar render, which alone would
+/// re-run every row's body whenever the selection moves. It always selects
+/// this row's task, so it takes no part in the comparison.
+extension TaskRowView: Equatable {
+    static func == (lhs: TaskRowView, rhs: TaskRowView) -> Bool {
+        lhs.task === rhs.task
+            && lhs.isSelected == rhs.isSelected
+            && lhs.showsAgentProviders == rhs.showsAgentProviders
     }
 }

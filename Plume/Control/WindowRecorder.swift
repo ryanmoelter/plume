@@ -17,6 +17,10 @@ nonisolated struct RecordingFrameRequest: Sendable {
 /// Records a window the way `screenshot` captures one: `WindowCapture` on a
 /// timer, so no Screen Recording grant is needed and focus never moves.
 /// One recording at a time per process. It stops itself at `maxSeconds`.
+///
+/// The timer ticks off the main thread, so a recording keeps capturing what
+/// the window server shows while the main thread is blocked. The main actor
+/// only refreshes the frame request, whenever it is free.
 @MainActor
 final class WindowRecorder {
     static let shared = WindowRecorder()
@@ -24,21 +28,47 @@ final class WindowRecorder {
     private var active: Session?
     private var last: Task<RecordStopResult, Error>?
 
-    private final class Session {
+    nonisolated private final class Session: @unchecked Sendable {
         let encoder: RecordingEncoder
-        let source: () -> RecordingFrameRequest?
+        let source: @MainActor () -> RecordingFrameRequest?
         let maxSeconds: Double
         let timer: DispatchSourceTimer
         let activity: NSObjectProtocol
+        let tickQueue: DispatchQueue
+        /// Read and written on `tickQueue`.
         var inFlight = 0
         var dropped = 0
+        private let lock = NSLock()
+        private var latest: RecordingFrameRequest
+        private var isRefreshing = false
 
-        init(encoder: RecordingEncoder, source: @escaping () -> RecordingFrameRequest?, maxSeconds: Double, timer: DispatchSourceTimer) {
+        init(encoder: RecordingEncoder, source: @escaping @MainActor () -> RecordingFrameRequest?, first: RecordingFrameRequest, maxSeconds: Double, timer: DispatchSourceTimer, tickQueue: DispatchQueue) {
             self.encoder = encoder
+            self.tickQueue = tickQueue
             self.source = source
             self.maxSeconds = maxSeconds
             self.timer = timer
+            latest = first
             activity = ControlActivity.begin(reason: "control server recording")
+        }
+
+        var request: RecordingFrameRequest { lock.withLock { latest } }
+
+        /// Whether a refresh should be queued: one at a time, so a blocked
+        /// main thread doesn't collect a backlog of them.
+        func beginRefresh() -> Bool {
+            lock.withLock {
+                guard !isRefreshing else { return false }
+                isRefreshing = true
+                return true
+            }
+        }
+
+        func endRefresh(_ request: RecordingFrameRequest?) {
+            lock.withLock {
+                if let request { latest = request }
+                isRefreshing = false
+            }
         }
     }
 
@@ -46,21 +76,24 @@ final class WindowRecorder {
     /// it becomes the frame at time zero and fixes the output size.
     func start(
         url: URL, firstFrame: CGImage, fps: Int, maxSeconds: Double,
-        source: @escaping () -> RecordingFrameRequest?
+        source: @escaping @MainActor () -> RecordingFrameRequest?
     ) throws -> (width: Int, height: Int) {
         guard active == nil else { throw ControlError.unsupported("a recording is already running; send recordStop first") }
+        guard let first = source() else { throw ControlError.noWindow }
         let size = RecordingEncoder.outputSize(width: firstFrame.width, height: firstFrame.height)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: url)
         let encoder = try RecordingEncoder(url: url, width: size.width, height: size.height, fps: fps, colorSpace: firstFrame.colorSpace)
         encoder.queue.sync { _ = encoder.append(firstFrame) }
 
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        let session = Session(encoder: encoder, source: source, maxSeconds: maxSeconds, timer: timer)
+        let tickQueue = DispatchQueue(label: "com.ryanmoelter.Plume.recording.tick", qos: .userInteractive)
+        let timer = DispatchSource.makeTimerSource(queue: tickQueue)
+        let session = Session(encoder: encoder, source: source, first: first, maxSeconds: maxSeconds, timer: timer, tickQueue: tickQueue)
         timer.schedule(deadline: .now() + 1.0 / Double(fps), repeating: 1.0 / Double(fps), leeway: .milliseconds(2))
-        timer.setEventHandler { [weak self] in
-            MainActor.assumeIsolated { self?.tick() }
+        let stop: @Sendable (RecordingStopReason) -> Void = { [weak self] reason in
+            DispatchQueue.main.async { self?.finish(reason, of: session) }
         }
+        timer.setEventHandler { @Sendable in Self.tick(session, stop: stop) }
         active = session
         last = nil
         timer.resume()
@@ -68,20 +101,22 @@ final class WindowRecorder {
     }
 
     func stop() async throws -> RecordStopResult {
-        if active != nil { finish(.request) }
+        if let active { finish(.request, of: active) }
         guard let last else { throw ControlError.notFound("recording; send recordStart first") }
         return try await last.value
     }
 
-    private func tick() {
-        guard let session = active else { return }
+    nonisolated private static func tick(_ session: Session, stop: @escaping @Sendable (RecordingStopReason) -> Void) {
         if session.encoder.elapsed() >= session.maxSeconds {
-            finish(.limit)
+            stop(.limit)
             return
         }
-        guard let request = session.source() else {
-            finish(.windowClosed)
-            return
+        if session.beginRefresh() {
+            DispatchQueue.main.async {
+                let next = MainActor.assumeIsolated { session.source() }
+                session.endRefresh(next)
+                if next == nil { stop(.windowClosed) }
+            }
         }
         // Two frames queued is the most worth keeping: each is stamped when
         // it is captured, so a backlog only delays frames, never mistimes them.
@@ -90,18 +125,19 @@ final class WindowRecorder {
             return
         }
         session.inFlight += 1
+        let request = session.request
         let encoder = session.encoder
         encoder.queue.async {
             let appended = encoder.capture(request)
-            DispatchQueue.main.async {
+            session.tickQueue.async {
                 session.inFlight -= 1
                 if !appended { session.dropped += 1 }
             }
         }
     }
 
-    private func finish(_ reason: RecordingStopReason) {
-        guard let session = active else { return }
+    private func finish(_ reason: RecordingStopReason, of session: Session) {
+        guard active === session else { return }
         active = nil
         session.timer.cancel()
         ProcessInfo.processInfo.endActivity(session.activity)
@@ -110,9 +146,10 @@ final class WindowRecorder {
             let summary = try await encoder.finish()
             // Frames still in flight when the timer stopped have landed by
             // now, since `finish` runs behind them on the same queue.
+            let dropped = session.tickQueue.sync { session.dropped }
             return RecordStopResult(
                 path: encoder.url.path(percentEncoded: false), width: encoder.width, height: encoder.height,
-                frames: summary.frames, dropped: session.dropped, duration: summary.duration, stoppedBy: reason
+                frames: summary.frames, dropped: dropped, duration: summary.duration, stoppedBy: reason
             )
         }
     }

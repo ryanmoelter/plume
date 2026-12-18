@@ -18,6 +18,8 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     case nextTask
     case previousTask
     case sendNow
+    case nextModel
+    case nextProvider
     case showHome
     case searchConversations
     case formatBold
@@ -38,6 +40,8 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .nextTask: "Next Task"
         case .previousTask: "Previous Task"
         case .sendNow: "Send Now"
+        case .nextModel: "Next Model"
+        case .nextProvider: "Next Provider"
         case .showHome: "Home"
         case .searchConversations: "Search All Conversations…"
         case .formatBold: "Bold"
@@ -77,6 +81,8 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .nextTask: MenuShortcut("]")
         case .previousTask: MenuShortcut("[")
         case .sendNow: nil
+        case .nextModel: MenuShortcut("\t", modifiers: .option)
+        case .nextProvider: MenuShortcut("\t", modifiers: [.option, .shift])
         case .showHome: MenuShortcut("h", modifiers: [.command, .shift])
         case .searchConversations: MenuShortcut("f", modifiers: [.command, .shift])
         case .formatBold: MenuShortcut("b")

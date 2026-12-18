@@ -35,8 +35,7 @@ struct SidebarSelectionFill: View {
     var body: some View {
         if isSelected, !lines.isEmpty {
             GeometryReader { proxy in
-                let bounds = lines.map { proxy[$0] }.reduce(CGRect.null) { $0.union($1) }
-                    .insetBy(dx: 0, dy: -Self.partialVerticalOutset)
+                let bounds = partialBounds(in: proxy)
                 fill
                     .frame(width: proxy.size.width, height: bounds.height)
                     .offset(y: bounds.minY)
@@ -46,26 +45,24 @@ struct SidebarSelectionFill: View {
         }
     }
 
+    private func partialBounds(in proxy: GeometryProxy) -> CGRect {
+        lines.map { proxy[$0] }.reduce(CGRect.null) { $0.union($1) }
+            .insetBy(dx: 0, dy: -Self.partialVerticalOutset)
+    }
+
     private var fill: some View {
         (isSelected ? Self.wash(for: colorScheme, isActive: appearsActive, tint: tint) : .clear)
             .clipShape(.rect(cornerRadius: SidebarMetrics.selectionCornerRadius))
     }
 }
 
-/// The lines of a row that take its selection wash, in place of the whole row.
-struct SidebarSelectionWashLines: PreferenceKey {
-    static let defaultValue: [Anchor<CGRect>] = []
-
-    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
-        value += nextValue()
-    }
-}
-
 extension View {
     @ViewBuilder
-    func sidebarSelectionWashMember(_ isMember: Bool) -> some View {
+    func sidebarSelectionWashMember(_ isMember: Bool, group: Int?) -> some View {
         if isMember {
-            anchorPreference(key: SidebarSelectionWashLines.self, value: .bounds) { [$0] }
+            anchorPreference(key: SidebarWashPreference.self, value: .bounds) {
+                SidebarWashSource(lines: [$0], group: group)
+            }
         } else {
             self
         }

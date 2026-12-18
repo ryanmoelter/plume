@@ -266,7 +266,7 @@ struct DevicePickerView: View {
 
     private func recentMenu(for model: RemoteDeviceModel) -> some View {
         Menu {
-            Button("Remove from recents") {
+            Button("Remove from Recents") {
                 AppSettings.shared.removeRecentRemoteDeviceModel(model.id)
             }
             .plumeID(AccessibilityID.devicePickerRecentRemoveItem, label: model.id) {

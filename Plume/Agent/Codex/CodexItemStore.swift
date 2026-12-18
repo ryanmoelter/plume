@@ -42,6 +42,7 @@ final class CodexItemStore {
     private var hydratedTabs: Set<UUID> = []
     private var savedCopies: Set<UUID> = []
     private var restoredTabs: Set<UUID> = []
+    private var restoringTabs: Set<UUID> = []
     @ObservationIgnored private var cacheWrites: [UUID: Task<Void, Never>] = [:]
     /// Reports the ID of a tab's last item the first time it is known and
     /// whenever it changes.
@@ -61,6 +62,7 @@ final class CodexItemStore {
             reportedLinearRevisions.removeValue(forKey: tabID)
             hydratedTabs.remove(tabID)
             restoredTabs.remove(tabID)
+            restoringTabs.remove(tabID)
             savedCopies.remove(tabID)
         }
         threadIDs[tabID] = threadID
@@ -69,13 +71,27 @@ final class CodexItemStore {
 
     func isSavedCopy(forTab tabID: UUID) -> Bool { savedCopies.contains(tabID) }
 
+    /// Whether the history cache finished loading with nothing saved and no
+    /// item has arrived since, so only a running app-server could still
+    /// supply history.
+    func restoreFoundNoHistory(forTab tabID: UUID) -> Bool {
+        restoredTabs.contains(tabID) && tabs[tabID] == nil
+    }
+
+    /// Whether a history cache load for the tab is in flight.
+    func isRestoring(forTab tabID: UUID) -> Bool {
+        restoringTabs.contains(tabID)
+    }
+
     func restore(tabID: UUID, threadID: String) async {
         bind(tabID: tabID, threadID: threadID)
         guard let cache, !hydratedTabs.contains(tabID), let binding = bindings[tabID] else {
             persist(tabID: tabID)
             return
         }
+        restoringTabs.insert(tabID)
         let snapshot = await cache.load(tabID: tabID, threadID: threadID)
+        if bindings[tabID] == binding { restoringTabs.remove(tabID) }
         guard !Task.isCancelled, bindings[tabID] == binding, !hydratedTabs.contains(tabID) else { return }
         restoredTabs.insert(tabID)
         guard let snapshot else {
@@ -392,6 +408,7 @@ final class CodexItemStore {
         threadIDs.removeValue(forKey: tabID)
         hydratedTabs.remove(tabID)
         restoredTabs.remove(tabID)
+        restoringTabs.remove(tabID)
         savedCopies.remove(tabID)
     }
 

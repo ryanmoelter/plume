@@ -12,6 +12,9 @@ final class MarkdownFileStore {
     private var watcher: FileWatcher?
     private var path: String?
     private var pending: Task<Void, Never>?
+    /// Bumped by every read and by `stop`, so a read that finishes after a
+    /// newer one, or after the store moved on, publishes nothing.
+    private var readGeneration = 0
 
     private let debounce: Duration
 
@@ -46,6 +49,7 @@ final class MarkdownFileStore {
         pending?.cancel()
         pending = nil
         path = nil
+        readGeneration += 1
         content = nil
     }
 
@@ -58,9 +62,19 @@ final class MarkdownFileStore {
         }
     }
 
+    /// Off the main actor: a chat mounting starts a watch, and a task
+    /// switch must not wait on the disk.
     private func read() {
         guard let path else { return }
-        content = try? String(contentsOfFile: path, encoding: .utf8)
-        didRead?()
+        readGeneration += 1
+        let generation = readGeneration
+        Task { [weak self] in
+            let content = await Task.detached(priority: .userInitiated) {
+                try? String(contentsOfFile: path, encoding: .utf8)
+            }.value
+            guard let self, self.readGeneration == generation else { return }
+            self.content = content
+            self.didRead?()
+        }
     }
 }

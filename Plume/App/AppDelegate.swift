@@ -189,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // agent that outlives the app goes on writing a transcript the next
         // run resumes from.
         Log.app.info("Terminating, closing \(AgentSessionManager.shared.activeSessionCount, privacy: .public) agent session(s)")
+        TaskOpenStamps.shared.flush()
         // Before teardown, whose statuses describe the quit rather than the work.
         StatusPersistence.current?.flush()
         LastOpenTask.shared.flush()

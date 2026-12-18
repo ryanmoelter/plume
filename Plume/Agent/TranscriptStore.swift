@@ -70,6 +70,9 @@ final class TranscriptStore {
     /// Each tab's `Workflow` runs by run id. Their agents are listed here and
     /// never in `subagentTranscripts`, so they appear only under their run.
     private(set) var workflowRuns: [UUID: [String: WorkflowRun]] = [:]
+    /// Tabs whose last read found no transcript file, so a view knows no
+    /// transcript is coming until one is written.
+    private(set) var missingTranscripts: Set<UUID> = []
 
     private var watchers: [UUID: FileWatcher] = [:]
     /// One watcher per subagent transcript, keyed by tab then by file path.
@@ -253,6 +256,7 @@ final class TranscriptStore {
         subagentLinearEvidence.removeValue(forKey: tabID)
         paths.removeValue(forKey: tabID)
         transcripts.removeValue(forKey: tabID)
+        if missingTranscripts.contains(tabID) { missingTranscripts.remove(tabID) }
         reportedLatestMessageIDs.removeValue(forKey: tabID)
         subagentTranscripts.removeValue(forKey: tabID)
         workflowRuns.removeValue(forKey: tabID)
@@ -791,6 +795,7 @@ final class TranscriptStore {
                     guard let parsed else {
                         if !self.repointIfRelocated(tabID: tabID, from: path, locatedAt: located), self.transcripts[tabID] == nil {
                             self.reportLatestMessage(nil, tabID: tabID)
+                            self.missingTranscripts.insert(tabID)
                         }
                         return
                     }
@@ -808,6 +813,7 @@ final class TranscriptStore {
                     #endif
                     let previousDirectory = self.transcripts[tabID]?.cwd
                     self.transcripts[tabID] = parsed.transcript
+                    if self.missingTranscripts.contains(tabID) { self.missingTranscripts.remove(tabID) }
                     self.reportLatestMessage(parsed.transcript.messages.last?.id, tabID: tabID)
                     if let cwd = parsed.transcript.cwd, cwd != previousDirectory {
                         self.onWorkingDirectoryChanged?(tabID, cwd)

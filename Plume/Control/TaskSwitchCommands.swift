@@ -63,13 +63,20 @@ extension InProcessControlBackend {
         to task: WorkTask, in window: CLICommandHandler.WindowRegistration, timeout: Double
     ) async -> SwitchLatencyMeasurement {
         let tab = focusedTab(of: task)
+        let target = tab.flatMap(ContentReadiness.Target.init)
         return await withCheckedContinuation { continuation in
             SwitchLatencyProbe.begin(
                 TitleStore.shared.displayTitle(for: task),
                 tabID: tab?.id,
                 expectsRows: tab.map(expectsRows) ?? false,
-                timeout: timeout
+                timeout: timeout,
+                awaitsReady: target != nil
             ) { continuation.resume(returning: $0) }
+            if let target {
+                ContentReadiness.shared.whenReady([target], timeout: timeout) { outcome in
+                    if outcome == .ready { SwitchLatencyProbe.noteReady() }
+                }
+            }
             SwitchLatencyProbe.time("reveal") { window.reveal(task.id) }
         }
     }

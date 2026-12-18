@@ -197,6 +197,7 @@ enum AccessibilityID {
     static let debugUpdatesFeedURLField = "debug-updates-feed-url-field"
     static let debugUpdatesCheckBackgroundButton = "debug-updates-check-background-button"
     static let debugUpdatesResetStateButton = "debug-updates-reset-state-button"
+    static let debugSwitchSlowMotionPicker = "debug-switch-slow-motion-picker"
     static let debugThemeOverridePicker = "debug-theme-override-picker"
     static let debugGreetingOverridePicker = "debug-greeting-override-picker"
 
@@ -702,6 +703,8 @@ enum AccessibilityID {
     // MARK: Review
 
     static let newReviewTabCommand = "new-review-tab-command"
+    static let nextModelCommand = "next-model-command"
+    static let nextProviderCommand = "next-provider-command"
     static let toggleReviewPaneCommand = "toggle-review-pane-command"
     static let reviewTab = "review-tab"
     static let reviewFileList = "review-file-list"
