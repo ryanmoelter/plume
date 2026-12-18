@@ -759,6 +759,17 @@ struct ChatTabView: View, ThemedView {
         .animation(.snappy(duration: 0.22), value: planPresentation)
         .animation(.snappy(duration: 0.22), value: openSubagentID)
         .animation(.snappy(duration: 0.22), value: openBackgroundTask)
+        // One panel over the chat at a time: a pinned info pane stays
+        // clickable under the output overlay, and both would claim Esc.
+        .onChange(of: openBackgroundTask) { _, target in
+            guard target != nil else { return }
+            openSubagentID = nil
+            isSideChatShown = false
+            if planPresentation.isExpanded { dismissPlanPanel() }
+        }
+        .onChange(of: openSubagentID != nil || isSideChatShown || planPresentation.isExpanded) { _, opened in
+            if opened { openBackgroundTask = nil }
+        }
         .onChange(of: planPresentation) { _, presentation in
             guard presentation == .expanded, planApproval.showsApprovalOptions else {
                 planFeedbackFocused = false
