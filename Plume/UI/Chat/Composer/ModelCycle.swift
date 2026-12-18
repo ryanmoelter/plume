@@ -4,6 +4,13 @@ import Foundation
 /// neither includes the menu's "Default" row: a default that resolves to the
 /// first model would leave the chip unchanged on a press.
 nonisolated enum ModelCycle {
+    /// How many models the model menu lists before "More"; the cycle stops there too.
+    static let topLevelCount = 4
+
+    static func topLevel(_ models: [AgentModel]) -> [AgentModel] {
+        Array(models.prefix(topLevelCount))
+    }
+
     /// The model after `current` in `models`, or the first when `current` is
     /// absent from the list. Nil when there are no models.
     static func nextModel(in models: [AgentModel], after current: AgentModel?) -> AgentModel? {
