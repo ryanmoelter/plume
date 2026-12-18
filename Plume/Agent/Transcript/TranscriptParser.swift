@@ -626,8 +626,16 @@ nonisolated enum TranscriptParser {
         /// `relocatedCwd` is a realpath, while earlier spellings may keep a symlink.
         private static func isSameFolder(_ path: String, _ other: String?) -> Bool {
             guard let other else { return false }
+            // Symlinks resolve only on disk, and a removed worktree is gone,
+            // so resolve the deepest folder that still exists.
             func canonical(_ path: String) -> String {
-                URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+                var existing = URL(fileURLWithPath: path).standardizedFileURL
+                var rest: [String] = []
+                while existing.path != "/", !FileManager.default.fileExists(atPath: existing.path) {
+                    rest.insert(existing.lastPathComponent, at: 0)
+                    existing.deleteLastPathComponent()
+                }
+                return rest.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
             }
             return path == other || canonical(path) == canonical(other)
         }

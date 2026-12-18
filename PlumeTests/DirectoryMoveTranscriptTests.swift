@@ -88,6 +88,20 @@ struct DirectoryMoveTranscriptTests {
         #expect(try #require(toolCall("t1", in: transcript)).directoryMove == nil)
     }
 
+    @Test func aRemovedWorktreeBehindASymlinkStillClaimsItsRelocation() {
+        let missing = "zzq-plume-missing-\(UUID().uuidString)"
+        let transcript = parse([
+            user("u1", parent: nil, cwd: "/tmp"),
+            relocated("/private/tmp/\(missing)"),
+            toolUse("a1", parent: "u1", id: "t1", name: "EnterWorktree", input: #"{"name":"feature"}"#, cwd: "/tmp"),
+            toolResult("r1", parent: "a1", id: "t1", result: #"{"worktreePath":"/tmp/\#(missing)"}"#, cwd: "/tmp/\(missing)"),
+            user("u2", parent: "r1", cwd: "/tmp/\(missing)"),
+            relocated("/private/tmp/\(missing)"),
+        ])
+
+        #expect(moves(in: transcript).map(\.symbol) == ["tree"])
+    }
+
     @Test func aCdIsNotClaimedByALaterWorktreeCallElsewhere() {
         let transcript = parse([
             user("u1", parent: nil),
