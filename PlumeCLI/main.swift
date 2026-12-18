@@ -24,6 +24,8 @@ func run(_ invocation: CLIInvocation) -> Int32 {
         } else {
             print(report.state.rawValue)
         }
+    case .quota(let json):
+        return Quota.run(json: json)
     case .newTab(let directory, let taskID, let select):
         return NewTab.run(directory: directory, taskID: taskID, select: select)
     case .open(let path, let taskID, let select):
@@ -64,6 +66,34 @@ enum Notify {
         guard fd >= 0 else { return }
         defer { close(fd) }
         try? CLISocket.writeAll(Data(payload.utf8), to: fd)
+    }
+}
+
+enum Quota {
+    static func run(json: Bool) -> Int32 {
+        guard let path = CLISocket.resolvedPath(environment: environment) else {
+            printError("plume: this tab's Plume exported no \(CLISocket.pathEnvironmentKey), so it can't be reached")
+            return CLIExitCode.failure
+        }
+        do {
+            let response = try CLISocket.send(.quota, to: path, replyTimeout: 30)
+            guard response.ok, let report = response.quota else {
+                printError("plume: \(response.error ?? "Plume returned no quota")")
+                return CLIExitCode.failure
+            }
+            if json {
+                FileHandle.standardOutput.write(try report.jsonData() + Data([0x0A]))
+            } else {
+                print(report.text())
+            }
+            return CLIExitCode.success
+        } catch CLISocket.ClientError.unreachable {
+            printError("plume: Plume isn't running")
+            return CLIExitCode.failure
+        } catch {
+            printError("plume: \(error.localizedDescription)")
+            return CLIExitCode.failure
+        }
     }
 }
 

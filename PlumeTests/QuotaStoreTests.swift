@@ -24,6 +24,30 @@ struct QuotaStoreTests {
         #expect(store.snapshot?.receivedAt == now.addingTimeInterval(60))
     }
 
+    @Test func aPollUpdatesStaleWindows() {
+        let store = QuotaStore()
+        let now = Date()
+        store.record(info(fiveHour: 0, sevenDay: 0.78), at: now.addingTimeInterval(-86400))
+        let usage = ClaudeUsageReading(
+            fiveHour: .init(utilization: 0.42, resetsAt: nil), sevenDay: .init(utilization: 0.878, resetsAt: nil)
+        )
+        store.record(usage, at: now)
+
+        #expect(store.snapshot?.rateLimit.fiveHour?.utilization == 0.42)
+        #expect(store.snapshot?.rateLimit.sevenDay?.utilization == 0.878)
+        #expect(store.snapshot?.receivedAt == now)
+    }
+
+    @Test func aNewerStreamReadingSurvivesAnOlderPoll() {
+        let store = QuotaStore()
+        let now = Date()
+        store.record(info(fiveHour: 0.5), at: now)
+        store.record(ClaudeUsageReading(fiveHour: .init(utilization: 0.1, resetsAt: nil)), at: now.addingTimeInterval(-30))
+
+        #expect(store.snapshot?.rateLimit.fiveHour?.utilization == 0.5)
+        #expect(store.snapshot?.receivedAt == now)
+    }
+
     @Test func keepsTheLastReadingWhenAPayloadCarriesNoWindows() {
         let store = QuotaStore()
         store.record(info(fiveHour: 0.45))

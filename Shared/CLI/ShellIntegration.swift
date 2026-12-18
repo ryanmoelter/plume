@@ -20,6 +20,9 @@ nonisolated enum ShellIntegration {
               '(--body)--message[Notification body]:body:' \\
               '1:title:' '2:body:'
             """),
+        Command(name: "quota", summary: "Print the Claude 5h and 7d quota Plume last heard", completion: """
+            _arguments '--json[Print JSON]'
+            """),
         Command(name: "presence", summary: "Print whether the Mac is awake, asleep or locked", completion: """
             _arguments '--json[Print JSON]'
             """),

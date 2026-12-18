@@ -70,8 +70,9 @@ final class QuotaStore {
         now = date
     }
 
-    /// A `get_usage` reading, which brings what the stream never
-    /// does: the credit spend, and the Fable window between Fable turns.
+    /// A `get_usage` reading: the credit spend and the Fable window the
+    /// stream never brings, and the 5h and 7d windows between turns, unless a
+    /// stream reading newer than the request has them.
     /// `date` is when the request was sent, so a stream reading that arrives
     /// while it is in flight is newer than the reply.
     ///
@@ -80,8 +81,24 @@ final class QuotaStore {
     /// answer.
     func record(_ usage: ClaudeUsageReading, at date: Date = Date()) {
         let credit = usage.credit?.isEnabled == false ? nil : usage.credit
-        guard snapshot != nil || usage.fable != nil || credit != nil else { return }
+        let hasWindows = usage.fiveHour != nil || usage.sevenDay != nil
+        guard snapshot != nil || hasWindows || usage.fable != nil || credit != nil else { return }
         var next = snapshot ?? .empty(at: date)
+        if hasWindows, next.receivedAt <= date {
+            next = QuotaSnapshot(
+                rateLimit: RateLimitInfo(
+                    fiveHour: usage.fiveHour ?? next.rateLimit.fiveHour,
+                    sevenDay: usage.sevenDay ?? next.rateLimit.sevenDay,
+                    isUsingOverage: next.rateLimit.isUsingOverage,
+                    fable: next.rateLimit.fable
+                ),
+                receivedAt: date,
+                fableReceivedAt: next.fableReceivedAt,
+                fableSource: next.fableSource,
+                credit: next.credit,
+                creditReceivedAt: next.creditReceivedAt
+            )
+        }
         if next.fableHeardAt <= date {
             next = next.with(fable: usage.fable, receivedAt: date)
             next.fableSource = usage.fable == nil ? nil : .endpoint

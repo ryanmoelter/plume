@@ -8,6 +8,7 @@ import Testing
 struct CLIProtocolTests {
     @Test(arguments: [
         CLIRequest.ping,
+        .quota,
         .notify(.init(tabID: UUID(), title: "Done; really", body: "line\nbreak")),
         .newTab(.init(taskID: UUID(), directory: "/tmp/a b", select: true)),
         .newTab(.init(taskID: UUID(), directory: nil, select: false)),

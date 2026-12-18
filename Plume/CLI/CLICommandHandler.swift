@@ -92,6 +92,8 @@ final class CLICommandHandler {
         return showing ?? windows.lazy.compactMap { $0.window() }.first
     }
 
+    var quotaSnapshot: @MainActor () -> QuotaSnapshot? = { QuotaStore.shared.snapshot }
+
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
         TerminalAlerts.shared.notify(tabID: tabID, title: title, body: body)
     }
@@ -114,6 +116,10 @@ final class CLICommandHandler {
         case .ping:
             var response = CLIResponse.success
             response.version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+            return response
+        case .quota:
+            var response = CLIResponse.success
+            response.quota = QuotaReport(quotaSnapshot())
             return response
         case .notify(let params):
             guard notify(params.tabID, params.title, params.body) else {
