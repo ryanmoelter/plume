@@ -45,11 +45,11 @@ enum RemoteControlStatus: Equatable {
 
     var title: String {
         switch self {
-        case .off: "Remote control is off"
-        case .connecting: "Remote control is connecting…"
-        case .on: "Remote control is on"
-        case .reconnectsOnResume: "Remote control reconnects on resume"
-        case .failed: "Remote control failed"
+        case .off: "Remote Control is off"
+        case .connecting: "Remote Control is connecting…"
+        case .on: "Remote Control is on"
+        case .reconnectsOnResume: "Remote Control reconnects on resume"
+        case .failed: "Remote Control failed"
         }
     }
 
@@ -112,7 +112,7 @@ struct RemoteControlRow: View, ThemedView {
     }
 
     private var childrenTitle: String {
-        "Turn \(isEnabled ? "Off" : "On") Remote Control for This Agent and Its Children"
+        "\(isEnabled ? "Disconnect" : "Connect") Remote Control + Children"
     }
 
     private func toggleChildren() {
@@ -140,7 +140,10 @@ struct RemoteControlRow: View, ThemedView {
             Button(isEnabled ? "Disconnect Remote Control" : "Connect Remote Control", action: toggle)
                 .disabled(codexRemote?.operation == .disabling)
             if !childEndpoints.isEmpty {
-                Button(childrenTitle, action: toggleChildren)
+                Button(action: toggleChildren) {
+                    Text(childrenTitle)
+                    Text("For this agent and its children")
+                }
             }
             if codexRemote != nil {
                 Button("Pair and Manage Devices…") { showsCodexDetails = true }
