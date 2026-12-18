@@ -389,8 +389,7 @@ final class ConversationSearchModel {
             publish(ConversationSearchResults(query: query))
             return
         }
-        let tabs = Dictionary(service.snapshot().map { ($0.tabID, $0) }, uniquingKeysWith: { first, _ in first })
-        let found = await service.index.search(query, tabs: tabs)
+        let found = await service.index.search(query, tabs: service.snapshot())
         guard searched == generation, query == self.query else { return }
         publish(found)
     }

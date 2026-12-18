@@ -84,12 +84,12 @@ struct ConversationSearchGroupingTests {
     private let otherTab = UUID()
     private let archivedTab = UUID()
 
-    private var tabs: [UUID: ConversationSearchTab] {
+    private var tabs: [ConversationSearchTab] {
         [
-            liveTab: tab(liveTab, task: liveTask, title: "Live", namesTab: true),
-            secondTab: tab(secondTab, task: liveTask, title: "Live", namesTab: true),
-            otherTab: tab(otherTab, task: otherTask, title: "Other"),
-            archivedTab: tab(archivedTab, task: archivedTask, title: "Old", archived: true),
+            tab(liveTab, task: liveTask, title: "Live", namesTab: true),
+            tab(secondTab, task: liveTask, title: "Live", namesTab: true),
+            tab(otherTab, task: otherTask, title: "Other"),
+            tab(archivedTab, task: archivedTask, title: "Old", archived: true),
         ]
     }
 
@@ -133,6 +133,33 @@ struct ConversationSearchGroupingTests {
         #expect(results.live[0].moreCount == 2)
         #expect(results.rows.map(\.id).last == "more/\(liveTask.uuidString)")
         #expect(results.hit(for: .more(liveTask))?.messageID == "m5")
+    }
+
+    @Test func aTitleMatchLeadsItsTaskAndATitleOnlyTaskIsFound() {
+        let named = UUID()
+        let namedTask = UUID()
+        var tabs = tabs
+        tabs.insert(tab(named, task: namedTask, title: "Fix the Needle parser"), at: 0)
+        tabs[1].tabTitle = "needle hunt"
+        let results = ConversationSearchGrouping.group(
+            [hit(1, otherTab, at: 900), hit(2, liveTab, at: 100)],
+            query: "needle", tabs: tabs
+        ) { ids in Dictionary(uniqueKeysWithValues: ids.map { ($0, "a needle \($0)") }) }
+
+        #expect(results.live.map(\.taskID) == [namedTask, liveTask, otherTask])
+        let titleOnly = results.live[0]
+        #expect(titleOnly.taskTitleMatch == 8..<14)
+        #expect(titleOnly.hits.isEmpty)
+        #expect(titleOnly.titleHits.map(\.tabID) == [named])
+        #expect(titleOnly.titleHits[0].messageID == nil)
+        #expect(titleOnly.titleHits[0].snippet.match == nil)
+
+        let tabTitle = results.live[1]
+        #expect(tabTitle.taskTitleMatch == nil)
+        #expect(tabTitle.titleHits.map(\.tabID) == [liveTab])
+        #expect(tabTitle.titleHits[0].snippet == ConversationSearchSnippet(text: "needle hunt", match: 0..<6))
+        #expect(tabTitle.hits.map(\.messageID) == ["m2"])
+        #expect(results.rows.map(\.id).prefix(3) == ["title/\(named.uuidString)", "title/\(liveTab.uuidString)", "\(liveTab.uuidString)/m2"])
     }
 }
 
@@ -282,7 +309,7 @@ struct ConversationSearchIndexerTests {
         let path = directory.appending(path: "session.jsonl").path
         try write(userLine("Where is the needle?") + assistantLine("In the haystack."), to: path)
         let tab = tab(path: path)
-        let tabs = [tab.tabID: tab]
+        let tabs = [tab]
 
         let first = await ConversationSearchIndexer.refresh([tab], in: index)
         #expect(first.indexed == 1)
@@ -319,7 +346,7 @@ struct ConversationSearchIndexerTests {
         #expect(stats.removed == 1)
         #expect(await index.indexedTabIDs() == [keptTab.tabID, lostTab.tabID])
         #expect(await index.fileRecords()[lostTab.tabID]?.isMissing == true)
-        #expect(await index.search("needle", tabs: [keptTab.tabID: keptTab, lostTab.tabID: lostTab]).live.count == 1)
+        #expect(await index.search("needle", tabs: [keptTab, lostTab]).live.count == 1)
     }
 
     @Test func aTabWithNoTranscriptIsRecordedAndScannedForOnlyNowAndThen() async throws {
@@ -591,6 +618,29 @@ struct ConversationSearchPreviewTests {
         model.clear()
         #expect(model.returnTabID == nil)
         #expect(!service.returnToSearch(fromTab: tab))
+    }
+
+    @Test func aTitleRowPreviewsAndOpensItsTabWithNoMessage() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, live, _) = try await indexedService()
+        var opened: [(hit: ConversationSearchHit, opening: ConversationSearchOpening)] = []
+        let model = ConversationSearchModel(service: service, previewDelay: .zero)
+        model.install { hit, _, opening in opened.append((hit, opening)) }
+        model.setQuery("Tab 1")
+        for _ in 0..<200 where model.results?.query != "Tab 1" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let rows = try #require(model.results?.rows)
+        // The message "A needle in tab 1" matches too, below its title.
+        #expect(rows.map(\.id) == ["title/\(live[1].uuidString)", "\(live[1].uuidString)/u1"])
+        model.moveSelection(by: 1)
+        model.moveSelection(by: -1)
+        await model.previewJob?.value
+        model.openSelected()
+        #expect(opened.map(\.hit.tabID) == [live[1], live[1]])
+        #expect(opened.allSatisfy { $0.hit.messageID == nil })
+        #expect(opened.map(\.opening) == [.preview, .open])
     }
 
     @Test func clearingAfterPreviewsRestoresWhereTheSearchBegan() async throws {

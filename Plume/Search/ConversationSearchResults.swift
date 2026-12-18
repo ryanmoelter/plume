@@ -51,6 +51,14 @@ nonisolated struct ConversationSearchSnippet: Equatable, Sendable {
         return ConversationSearchSnippet(text: snippet, match: lower..<upper)
     }
 
+    /// A title with its match marked, or nil when it doesn't contain `query`.
+    /// Titles are short, so they are neither flattened nor clipped.
+    static func title(_ text: String, query: String) -> ConversationSearchSnippet? {
+        let found = (text as NSString).range(of: query, options: [.caseInsensitive, .diacriticInsensitive])
+        guard !query.isEmpty, found.location != NSNotFound else { return nil }
+        return ConversationSearchSnippet(text: text, match: found.location..<NSMaxRange(found))
+    }
+
     private static func clipped(_ text: NSString, from start: Int, prefix: String) -> String {
         let available = text.length - start
         guard available > maximumLength else { return prefix + text.substring(from: start) }
@@ -62,13 +70,14 @@ nonisolated struct ConversationSearchSnippet: Equatable, Sendable {
 nonisolated struct ConversationSearchHit: Identifiable, Equatable, Sendable {
     var tabID: UUID
     var taskID: UUID
-    var messageID: String
+    /// Nil for a title match, which opens the tab with no find bar.
+    var messageID: String?
     var timestamp: Date?
     /// Nil unless the task has more than one indexed tab.
     var tabTitle: String?
     var snippet: ConversationSearchSnippet
 
-    var id: String { "\(tabID.uuidString)/\(messageID)" }
+    var id: String { messageID.map { "\(tabID.uuidString)/\($0)" } ?? "title/\(tabID.uuidString)" }
 }
 
 /// One task's hits, newest first.
@@ -76,6 +85,11 @@ nonisolated struct ConversationSearchGroup: Identifiable, Equatable, Sendable {
     var taskID: UUID
     var taskTitle: String
     var isArchived: Bool
+    /// Where the query falls in `taskTitle`.
+    var taskTitleMatch: Range<Int>?
+    /// The tabs whose title matches, or the first tab when only the task's
+    /// title does. Each shows above the message hits.
+    var titleHits: [ConversationSearchHit] = []
     var hits: [ConversationSearchHit]
     /// Matching messages beyond `hits`.
     var moreCount: Int
@@ -95,7 +109,7 @@ nonisolated struct ConversationSearchResults: Equatable, Sendable {
     /// Every row the keyboard steps through, in display order.
     var rows: [ConversationSearchRow] {
         (live + archived).flatMap { group in
-            group.hits.map(ConversationSearchRow.hit) + (group.moreCount > 0 ? [.more(group.taskID)] : [])
+            (group.titleHits + group.hits).map(ConversationSearchRow.hit) + (group.moreCount > 0 ? [.more(group.taskID)] : [])
         }
     }
 
@@ -141,32 +155,38 @@ nonisolated enum ConversationSearchGrouping {
     static let hitsPerTask = 3
 
     /// Groups `hits` by task. Live tasks come first, then archived ones;
-    /// within each, the task with the most recent matching message leads.
+    /// within each, tasks whose title or a tab's title matches lead, in
+    /// `tabs`' order, then the task with the most recent matching message.
     /// A hit from a tab no longer in `tabs` is dropped. `text` reads a shown
     /// hit's message text, for its snippet.
     static func group(
         _ hits: [ConversationSearchRawHit],
         query: String,
-        tabs: [UUID: ConversationSearchTab],
+        tabs tabList: [ConversationSearchTab],
         text: ([Int64]) -> [Int64: String]
     ) -> ConversationSearchResults {
+        let tabs = Dictionary(tabList.map { ($0.tabID, $0) }, uniquingKeysWith: { first, _ in first })
+        let titles = titleHits(in: tabList, query: query)
         var byTask: [UUID: [ConversationSearchRawHit]] = [:]
-        var taskOrder: [UUID] = []
+        var taskOrder = titles.order
         for hit in hits.sorted(by: newestFirst) {
             guard let tab = tabs[hit.tabID] else { continue }
-            if byTask[tab.taskID] == nil { taskOrder.append(tab.taskID) }
+            if byTask[tab.taskID] == nil, titles.byTask[tab.taskID] == nil { taskOrder.append(tab.taskID) }
             byTask[tab.taskID, default: []].append(hit)
         }
-        let shown = taskOrder.flatMap { byTask[$0]!.prefix(hitsPerTask) }
+        let shown = taskOrder.flatMap { (byTask[$0] ?? []).prefix(hitsPerTask) }
         let texts = text(shown.map(\.rowID))
         var results = ConversationSearchResults(query: query)
         for taskID in taskOrder {
-            let taskHits = byTask[taskID]!
-            guard let first = tabs[taskHits[0].tabID] else { continue }
+            let taskHits = byTask[taskID] ?? []
+            let title = titles.byTask[taskID]
+            guard let first = title?.tab ?? taskHits.first.flatMap({ tabs[$0.tabID] }) else { continue }
             let group = ConversationSearchGroup(
                 taskID: taskID,
                 taskTitle: first.taskTitle,
                 isArchived: first.isArchived,
+                taskTitleMatch: title?.taskTitleMatch,
+                titleHits: title?.hits ?? [],
                 hits: taskHits.prefix(hitsPerTask).map { raw in
                     let tab = tabs[raw.tabID]
                     return ConversationSearchHit(
@@ -183,6 +203,46 @@ nonisolated enum ConversationSearchGrouping {
             if group.isArchived { results.archived.append(group) } else { results.live.append(group) }
         }
         return results
+    }
+
+    private struct TitleMatch {
+        var tab: ConversationSearchTab
+        var taskTitleMatch: Range<Int>?
+        var hits: [ConversationSearchHit]
+    }
+
+    /// Titles come from the tabs Plume holds rather than the index, so a
+    /// rename is found by the next search.
+    private static func titleHits(
+        in tabs: [ConversationSearchTab],
+        query: String
+    ) -> (byTask: [UUID: TitleMatch], order: [UUID]) {
+        guard query.count >= ConversationSearchDatabase.minimumQueryLength else { return ([:], []) }
+        var byTask: [UUID: TitleMatch] = [:]
+        var order: [UUID] = []
+        var firstTab: [UUID: ConversationSearchTab] = [:]
+        for tab in tabs {
+            if firstTab[tab.taskID] == nil { firstTab[tab.taskID] = tab }
+            let taskMatch = ConversationSearchSnippet.title(tab.taskTitle, query: query)?.match
+            let tabMatch = ConversationSearchSnippet.title(tab.tabTitle, query: query)
+            guard taskMatch != nil || tabMatch != nil else { continue }
+            if byTask[tab.taskID] == nil {
+                order.append(tab.taskID)
+                byTask[tab.taskID] = TitleMatch(tab: firstTab[tab.taskID]!, taskTitleMatch: taskMatch, hits: [])
+            }
+            if let tabMatch {
+                byTask[tab.taskID]!.hits.append(titleHit(tab, snippet: tabMatch))
+            }
+        }
+        for (taskID, match) in byTask where match.hits.isEmpty {
+            let tab = match.tab
+            byTask[taskID]!.hits = [titleHit(tab, snippet: ConversationSearchSnippet(text: tab.tabTitle))]
+        }
+        return (byTask, order)
+    }
+
+    private static func titleHit(_ tab: ConversationSearchTab, snippet: ConversationSearchSnippet) -> ConversationSearchHit {
+        ConversationSearchHit(tabID: tab.tabID, taskID: tab.taskID, messageID: nil, snippet: snippet)
     }
 
     private static func newestFirst(_ lhs: ConversationSearchRawHit, _ rhs: ConversationSearchRawHit) -> Bool {

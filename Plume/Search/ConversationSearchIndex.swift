@@ -48,7 +48,8 @@ actor ConversationSearchIndex {
         (try? openDatabase()?.indexedTabIDs()) ?? []
     }
 
-    func search(_ query: String, tabs: [UUID: ConversationSearchTab]) -> ConversationSearchResults {
+    /// `tabs` in the order title matches list their tasks.
+    func search(_ query: String, tabs: [ConversationSearchTab]) -> ConversationSearchResults {
         guard let database = openDatabase() else { return ConversationSearchResults(query: query) }
         do {
             let hits = try database.matches(query, limit: Self.hitLimit)

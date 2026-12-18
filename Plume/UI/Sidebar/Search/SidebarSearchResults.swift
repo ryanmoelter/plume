@@ -56,7 +56,7 @@ struct SidebarSearchResults: View {
                 label: group.taskTitle,
                 value: group.isArchived ? "archived" : "live"
             )
-        ForEach(group.hits) { hit in
+        ForEach(group.titleHits + group.hits) { hit in
             let row = ConversationSearchRow.hit(hit)
             let isSelected = model.selectedRowID == row.id
             SidebarSearchHitRow(hit: hit, isArchived: group.isArchived, isSelected: isSelected)
@@ -66,7 +66,7 @@ struct SidebarSearchResults: View {
                 .plumeID(
                     AccessibilityID.sidebarSearchResultRow,
                     label: "\(group.taskTitle): \(hit.snippet.text)",
-                    value: hit.messageID + (isSelected ? "; selected" : ""),
+                    value: (hit.messageID ?? "title") + (isSelected ? "; selected" : ""),
                     invoke: { model.open(row) }
                 )
         }
@@ -103,6 +103,7 @@ extension AnyTransition {
 private struct SidebarSearchGroupHeader: View {
     let group: ConversationSearchGroup
     @Query private var tasks: [WorkTask]
+    @Environment(\.theme) private var theme
 
     init(group: ConversationSearchGroup) {
         self.group = group
@@ -122,7 +123,11 @@ private struct SidebarSearchGroupHeader: View {
                 iconMinWidth: SidebarMetrics.taskIconMinWidth,
                 spacing: 5
             ) {
-                Text(group.taskTitle)
+                Text(highlighted(
+                    ConversationSearchSnippet(text: group.taskTitle, match: group.taskTitleMatch),
+                    style: theme.colors.findHighlight,
+                    isSelected: false
+                ))
                     .font(.body.weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -175,15 +180,22 @@ private struct SidebarSearchHitRow: View {
     }
 
     private var snippet: AttributedString {
-        let text = hit.snippet.text
-        guard let match = hit.snippet.match else { return AttributedString(text) }
-        let utf16 = text.utf16
-        let lower = utf16.index(utf16.startIndex, offsetBy: match.lowerBound)
-        let upper = utf16.index(utf16.startIndex, offsetBy: match.upperBound)
-        var attributed = AttributedString(text)
-        guard let range = Range(lower..<upper, in: attributed) else { return attributed }
-        let style = theme.colors.findHighlight
-        attributed[range].backgroundColor = style.color.opacity(isSelected ? 0.55 : style.tintOpacity + 0.1)
-        return attributed
+        highlighted(hit.snippet, style: theme.colors.findHighlight, isSelected: isSelected)
     }
+}
+
+private func highlighted(
+    _ snippet: ConversationSearchSnippet,
+    style: ChatFindHighlightStyle,
+    isSelected: Bool
+) -> AttributedString {
+    let text = snippet.text
+    var attributed = AttributedString(text)
+    guard let match = snippet.match else { return attributed }
+    let utf16 = text.utf16
+    let lower = utf16.index(utf16.startIndex, offsetBy: match.lowerBound)
+    let upper = utf16.index(utf16.startIndex, offsetBy: match.upperBound)
+    guard let range = Range(lower..<upper, in: attributed) else { return attributed }
+    attributed[range].backgroundColor = style.color.opacity(isSelected ? 0.55 : style.tintOpacity + 0.1)
+    return attributed
 }

@@ -2,7 +2,8 @@ import SwiftData
 import SwiftUI
 
 /// Shows a search hit: its task, unarchived if need be, then its tab, then
-/// the chat's find bar on the query at that message.
+/// the chat's find bar on the query at that message. A title match has no
+/// message, so it opens no find bar.
 enum ConversationSearchLanding {
     static func open(
         _ hit: ConversationSearchHit,
@@ -24,7 +25,9 @@ enum ConversationSearchLanding {
         // A terminal-transport tab draws the CLI's own screen, with no find bar.
         guard tab.kind == .agent, tab.transport == .headless else { return }
         let find = ChatFindModel.forTab(tab.id)
-        find.open(query: query, focusingMessageID: hit.messageID, takesFocus: false)
+        if let messageID = hit.messageID {
+            find.open(query: query, focusingMessageID: messageID, takesFocus: false)
+        }
         // A chat that mounts for this claims its composer itself.
         if opening == .open { find.commands?.focusComposer() }
     }

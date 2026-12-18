@@ -7,9 +7,10 @@ The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations�
 - Every `.agent` tab whose provider is Claude Code and that has a transcript (`sessionJSONLPath` or `agentSessionID`). Codex tabs are not indexed.
 - The prose ⌘F in a chat searches, as `ChatBlockProse` names it for both: user and assistant markdown, slash-command lines, messages from other agents and side sessions, and messages this agent sent. Tool calls, thinking, notices and other injected content are left out.
 - A `<details>` block contributes its summary only.
+- Task titles and tab titles, as the sidebar shows them. They are matched in memory against the tabs snapshotted for each search, with the same case- and diacritic-insensitive substring rule, so the index never holds them and a rename is found by the next search.
 - Two gaps remain between the index and ⌘F. A reference chip shows a live title in place of its link text, so a raw key such as `PLUME-142` can find a message here that the chat's find bar cannot match. A collapsed message from another agent hides its tail from ⌘F, so a hit there lands on another match.
 
-Live tasks come first, then an "Archived" section. Each task's header shows its icon and status badge, as its sidebar row does. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit. A hit's time reads as the chat's message timestamps do (`ChatTimestampFormat`). A selected archived hit adds a "Return to unarchive and open" line under its time. "No results for ‘query’" shows only once the current query's own search has finished; until then the previous results stay. Opening an archived hit moves its task to the end of the live results at once, and the next search puts it in order.
+Live tasks come first, then an "Archived" section. Within each, tasks with a title match lead, most recently opened first, then the rest by their newest matching message. Each task's header shows its icon and status badge, as its sidebar row does, and highlights a match in the task's title. A title match is the group's first row: each tab whose title matches, highlighted, or the task's first tab when only the task's title matches. A task whose title matches shows even when no message does. Opening a title row selects its tab with no find bar, and Return still puts the keyboard in the composer. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit. A hit's time reads as the chat's message timestamps do (`ChatTimestampFormat`). A selected archived hit adds a "Return to unarchive and open" line under its time. "No results for ‘query’" shows only once the current query's own search has finished; until then the previous results stay. Opening an archived hit moves its task to the end of the live results at once, and the next search puts it in order.
 
 Entering and leaving search swaps the task list, Home and Reviews for the results: the outgoing rows fade out before the incoming ones fade in (`AnyTransition.sidebarSearchSwap`), so the two never overlap.
 
@@ -64,7 +65,7 @@ After Return, Esc in that tab's composer puts the keyboard back in the field, wi
 | `sidebar-search-field` | The field; `setValue` sets the query. Its label is `returns on escape` while Esc in a composer is armed |
 | `sidebar-search-status` | "Indexing…" or "No results for ‘query’" |
 | `sidebar-search-group-header` | A task header; value `live` or `archived` |
-| `sidebar-search-result-row` | A hit; value is the message ID, plus `; selected` |
+| `sidebar-search-result-row` | A hit; value is the message ID, or `title` for a title match, plus `; selected` |
 | `sidebar-search-more-row` | The "N more matches" row |
 | `search-conversations-invoke` | The menu command |
 
