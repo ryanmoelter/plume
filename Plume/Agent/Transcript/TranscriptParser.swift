@@ -179,6 +179,10 @@ nonisolated enum TranscriptParser {
         // written meanwhile is theirs, and the call draws the move itself.
         private var pendingWorktreeTools: [String: DirectoryMove.WorktreeTool] = [:]
         private var relocationCount = 0
+        // The CLI writes a worktree call's `relocated` row before the call's
+        // own row, so the move is first drawn as a plain one. The call's
+        // result then claims this notice and redraws it as a worktree move.
+        private var unclaimedRelocation: (messageIndex: Int, path: String)?
         // Folders a `/cd` row announced, awaiting the CLI's note about the
         // change, which the "Moved to" row already says.
         private var announcedMoves: [String] = []
@@ -236,6 +240,7 @@ nonisolated enum TranscriptParser {
                 transcript.lastStopReason = nil
                 handbackID = nil
                 pendingWorktreeTools = [:]
+                unclaimedRelocation = nil
             }
             // Only the turn's latest tool call counts: an agent can keep working
             // after handing back, and a rejected hand-back delivered nothing.
@@ -395,10 +400,13 @@ nonisolated enum TranscriptParser {
                 }
 
                 for result in results {
-                    let directoryMove = pendingWorktreeTools.removeValue(forKey: result.toolUseId).flatMap { tool in
+                    var directoryMove = pendingWorktreeTools.removeValue(forKey: result.toolUseId).flatMap { tool in
                         result.isError ? nil : DirectoryMove(tool, result: entry.toolUseResult)
                     }
-                    if let directoryMove { movedDirectory = directoryMove.path }
+                    if let move = directoryMove {
+                        movedDirectory = move.path
+                        if claimRelocation(for: move) { directoryMove = nil }
+                    }
                     applyResult(
                         toolUseId: result.toolUseId,
                         content: result.content,
@@ -576,15 +584,29 @@ nonisolated enum TranscriptParser {
         /// reproduces.
         private mutating func applyRelocation(_ entry: TranscriptEntry) {
             guard let cwd = entry.relocatedCwd?.trimmedNonEmpty else { return }
+            transcript.cwd = cwd
             relocationCount += 1
             defer { movedDirectory = cwd }
             guard pendingWorktreeTools.isEmpty, !Self.isSameFolder(cwd, movedDirectory) else { return }
             announcedMoves.append(cwd)
+            unclaimedRelocation = (transcript.messages.count, cwd)
             appendNotice(
                 DirectoryMove(path: cwd).notice,
                 id: "relocated/\(relocationCount)",
                 timestamp: entry.timestamp
             )
+        }
+
+        /// False when no plain "Moved to" row already stands for this move,
+        /// which leaves the call to draw it.
+        private mutating func claimRelocation(for move: DirectoryMove) -> Bool {
+            guard let relocation = unclaimedRelocation,
+                  Self.isSameFolder(relocation.path, move.path),
+                  transcript.messages.indices.contains(relocation.messageIndex)
+            else { return false }
+            unclaimedRelocation = nil
+            transcript.messages[relocation.messageIndex].blocks = [.notice(move.notice)]
+            return true
         }
 
         /// True for the CLI's reminder that the working directory changed,

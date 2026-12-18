@@ -67,6 +67,38 @@ struct DirectoryMoveTranscriptTests {
         #expect(moves(in: transcript).map(\.title) == ["Moved to /start/.worktrees/feature"])
     }
 
+    /// The CLI writes `relocated` while the call runs, before the call's own
+    /// row reaches the file.
+    @Test func aWorktreeCallClaimsTheRelocationWrittenBeforeIt() throws {
+        let transcript = parse([
+            user("u1", parent: nil),
+            relocated("/start/.worktrees/feature"),
+            toolUse("a1", parent: "u1", id: "t1", name: "EnterWorktree", input: #"{"name":"feature"}"#),
+            toolResult("r1", parent: "a1", id: "t1", result: #"{"worktreePath":"/start/.worktrees/feature"}"#, cwd: "/start/.worktrees/feature"),
+            relocated("/start/.worktrees/feature"),
+            relocated("/start"),
+            toolUse("a2", parent: "r1", id: "t2", name: "ExitWorktree", input: #"{"action":"remove"}"#, cwd: "/start/.worktrees/feature"),
+            toolResult("r2", parent: "a2", id: "t2", result: #"{"restoredCwd":"/start","worktreePath":"/start/.worktrees/feature","action":"remove"}"#, cwd: "/start"),
+            relocated("/start"),
+        ])
+
+        let notices = moves(in: transcript)
+        #expect(notices.map(\.title) == ["Moved to /start/.worktrees/feature", "Moved to /start · removed worktree"])
+        #expect(notices.map(\.symbol) == ["tree", "tree"])
+        #expect(try #require(toolCall("t1", in: transcript)).directoryMove == nil)
+    }
+
+    @Test func aCdIsNotClaimedByALaterWorktreeCallElsewhere() {
+        let transcript = parse([
+            user("u1", parent: nil),
+            relocated("/elsewhere"),
+            toolUse("a1", parent: "u1", id: "t1", name: "EnterWorktree", input: #"{"name":"feature"}"#, cwd: "/elsewhere"),
+            toolResult("r1", parent: "a1", id: "t1", result: #"{"worktreePath":"/wt"}"#, cwd: "/wt"),
+        ])
+
+        #expect(moves(in: transcript).map(\.symbol) == [nil, "tree"])
+    }
+
     @Test func exitWorktreeMovesBackAndNotesARemoval() throws {
         let transcript = parse([
             user("u1", parent: nil),
@@ -188,6 +220,15 @@ struct DirectoryMoveTranscriptTests {
 
         #expect(try #require(toolCall("t1", in: transcript)).directoryMove?.notice.symbol == "tree")
         #expect(DirectoryMove(path: "/x").notice.symbol == nil)
+    }
+
+    @Test func aCdMovesTheTranscriptsFolderBeforeTheNextTurn() {
+        let transcript = parse([
+            user("u1", parent: nil),
+            relocated("/elsewhere"),
+        ])
+
+        #expect(transcript.cwd == "/elsewhere")
     }
 
     @Test func aMoveRowsIdIsStableAcrossReparses() {
