@@ -1,0 +1,51 @@
+import AppKit
+import Testing
+@testable import Plume
+
+@Suite struct ModelCycleTests {
+    private let models = ["a", "b", "c"].map { AgentModel(id: $0, label: $0.uppercased()) }
+
+    @Test func modelAdvancesAndWraps() {
+        #expect(ModelCycle.nextModel(in: models, after: models[0])?.id == "b")
+        #expect(ModelCycle.nextModel(in: models, after: models[2])?.id == "a")
+    }
+
+    @Test func unknownCurrentModelStartsAtTheFirst() {
+        #expect(ModelCycle.nextModel(in: models, after: AgentModel(id: "zz", label: "ZZ"))?.id == "a")
+        #expect(ModelCycle.nextModel(in: models, after: nil)?.id == "a")
+    }
+
+    @Test func emptyModelListHasNoNext() {
+        #expect(ModelCycle.nextModel(in: [], after: nil) == nil)
+    }
+
+    @Test func providerAdvancesAndWraps() {
+        let both: [AgentProviderKind] = [.claudeCode, .codex]
+        #expect(ModelCycle.nextProvider(in: both, after: .claudeCode) == .codex)
+        #expect(ModelCycle.nextProvider(in: both, after: .codex) == .claudeCode)
+    }
+
+    @Test func lonelyProviderHasNoNext() {
+        #expect(ModelCycle.nextProvider(in: [.claudeCode], after: .claudeCode) == nil)
+        #expect(ModelCycle.nextProvider(in: [], after: .claudeCode) == nil)
+    }
+
+    @Test func defaultChordsAreOptionTabAndOptionShiftTab() {
+        let bindings = ShortcutBindings()
+        #expect(bindings[.nextModel]?.displayName == "⌥⇥")
+        #expect(bindings[.nextProvider]?.displayName == "⌥⇧⇥")
+        #expect(MenuShortcut(displayName: "⌥⇧⇥") == bindings[.nextProvider])
+    }
+
+    @Test func shiftTabMatchesWhateverCharacterItReports() {
+        let chord = ShortcutBindings()[.nextProvider]!
+        #expect(chord.matches(characters: "\u{19}", flags: [.option, .shift]))
+        #expect(chord.matches(characters: "\t", flags: [.option, .shift]))
+        #expect(!chord.matches(characters: "\t", flags: [.option]))
+    }
+
+    @Test func defaultsDoNotCollide() {
+        let all = ShortcutBindings().all
+        #expect(Set(all.map(\.displayName)).count == all.count)
+    }
+}
