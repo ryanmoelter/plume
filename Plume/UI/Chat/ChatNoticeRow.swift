@@ -12,7 +12,18 @@ struct ChatNoticeRow: View, ThemedView {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            header
+            VStack(alignment: .leading, spacing: 2) {
+                header
+                if let subtitle = notice.subtitle {
+                    Text(subtitle)
+                        .font(typography.caption.mono)
+                        .emphasis(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.leading, subtitleIndent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             if isExpanded, let detail = notice.detail {
                 Text(detail)
                     .font(typography.caption.mono)
@@ -63,6 +74,9 @@ struct ChatNoticeRow: View, ThemedView {
                 .buttonStyle(.plain)
         }
     }
+
+    /// Lines the subtitle up under the title rather than the symbol.
+    @ScaledMetric(relativeTo: .caption) private var subtitleIndent: CGFloat = 18
 
     /// Only error and warning carry a hue. An info or compaction notice is
     /// a boundary marker, so it takes the surface wash and the text hierarchy

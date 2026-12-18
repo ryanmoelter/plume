@@ -64,7 +64,8 @@ struct DirectoryMoveTranscriptTests {
 
         let call = try #require(toolCall("t1", in: transcript))
         #expect(call.directoryMove == DirectoryMove(path: "/start/.worktrees/feature", isWorktreeMove: true))
-        #expect(moves(in: transcript).map(\.title) == ["Moved to /start/.worktrees/feature"])
+        #expect(moves(in: transcript).map(\.title) == ["Moved to feature"])
+        #expect(moves(in: transcript).map(\.subtitle) == ["/start/.worktrees/feature"])
     }
 
     /// The CLI writes `relocated` while the call runs, before the call's own
@@ -83,7 +84,7 @@ struct DirectoryMoveTranscriptTests {
         ])
 
         let notices = moves(in: transcript)
-        #expect(notices.map(\.title) == ["Moved to /start/.worktrees/feature", "Moved to /start · removed worktree"])
+        #expect(notices.map(\.title) == ["Moved to feature", "Moved to start · removed worktree"])
         #expect(notices.map(\.symbol) == ["tree", "tree"])
         #expect(try #require(toolCall("t1", in: transcript)).directoryMove == nil)
     }
@@ -123,7 +124,7 @@ struct DirectoryMoveTranscriptTests {
 
         let notice = try #require(moves(in: transcript).first)
         #expect(moves(in: transcript).count == 1)
-        #expect(notice.title == "Moved to /start · removed worktree")
+        #expect(notice.title == "Moved to start · removed worktree")
         #expect(notice.symbol == "tree")
         #expect(notice.detail == "Removed the worktree at /start/.worktrees/feature.")
     }
@@ -164,7 +165,7 @@ struct DirectoryMoveTranscriptTests {
             relocated("/elsewhere"),
         ])
 
-        #expect(moves(in: transcript).map(\.title) == ["Moved to /elsewhere"])
+        #expect(moves(in: transcript).map(\.title) == ["Moved to elsewhere"])
     }
 
     @Test func aCdBackToWhereItStartedIsAMove() {
@@ -175,7 +176,7 @@ struct DirectoryMoveTranscriptTests {
             relocated("/start"),
         ])
 
-        #expect(moves(in: transcript).map(\.title) == ["Moved to /elsewhere", "Moved to /start"])
+        #expect(moves(in: transcript).map(\.title) == ["Moved to elsewhere", "Moved to start"])
     }
 
     @Test func aCdBeforeTheFirstTurnIsAMove() {
@@ -185,7 +186,7 @@ struct DirectoryMoveTranscriptTests {
             relocated("/elsewhere"),
         ])
 
-        #expect(moves(in: transcript).map(\.title) == ["Moved to /elsewhere"])
+        #expect(moves(in: transcript).map(\.title) == ["Moved to elsewhere"])
     }
 
     @Test func aCdAfterAWorktreeIsMeasuredFromTheWorktree() {
@@ -197,7 +198,7 @@ struct DirectoryMoveTranscriptTests {
             relocated("/other"),
         ])
 
-        #expect(moves(in: transcript).map(\.title) == ["Moved to /wt", "Moved to /other"])
+        #expect(moves(in: transcript).map(\.title) == ["Moved to wt", "Moved to other"])
     }
 
     @Test func theCliNoteAboutAnAnnouncedCdIsHidden() {
@@ -209,7 +210,7 @@ struct DirectoryMoveTranscriptTests {
             user("u2", parent: "n1", cwd: "/elsewhere", text: "next"),
         ])
 
-        #expect(moves(in: transcript).map(\.title) == ["Moved to /elsewhere"])
+        #expect(moves(in: transcript).map(\.title) == ["Moved to elsewhere"])
         let blocks = transcript.messages.flatMap(\.blocks)
         #expect(!blocks.contains { if case .injected = $0 { true } else { false } })
     }

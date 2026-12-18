@@ -24,6 +24,8 @@ nonisolated struct ChatNotice: Equatable {
     let detail: String?
     /// An SF Symbol replacing the kind's own.
     var symbol: String? = nil
+    /// A second line under the title, always shown.
+    var subtitle: String? = nil
 }
 
 nonisolated extension ChatNotice {

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 extension TaskTab {
     /// Where `/cd` moved `sessionID`, while that folder still exists.
@@ -28,5 +29,24 @@ extension TaskTab {
         guard let moved = parent.movedDirectory(forSession: parentSessionID) else { return }
         recordMove(to: moved, sessionID: forkSessionID)
         movedDirectoryForkedFromSessionID = parentSessionID
+    }
+
+    /// Takes the tab's workspace into the repository `path` is in, when that
+    /// is another repository. A move within one repository keeps the stored
+    /// branch, which may still name a worktree Plume made for the tab.
+    func followRepository(containing path: String) async {
+        let repository = await GitService.shared.checkoutFacts(containing: path)?.repositoryDirectory
+        guard !Self.isSameFolder(repository, repoPath) else { return }
+        let branch = repository == nil ? nil : await GitService.shared.currentBranch(in: path)
+        guard !isDeleted else { return }
+        workspaceKind = .directory
+        repoPath = repository
+        branchName = branch == "HEAD" ? nil : branch
+        try? modelContext?.save()
+    }
+
+    private static func isSameFolder(_ a: String?, _ b: String?) -> Bool {
+        guard let a, let b else { return a == b }
+        return URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
     }
 }

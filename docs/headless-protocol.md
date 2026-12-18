@@ -698,12 +698,12 @@ Serves `/cd`, which Plume supplies and intercepts like `/btw` (`ChangeDirectoryC
 | `status` | payload | meaning |
 |---|---|---|
 | `ok` | `cwd`, `changed`, `transcript_relocated` | Moved. `cwd` is the realpath (`/tmp` becomes `/private/tmp`); `changed` is false when already there |
-| `needs_trust` | `directory` | The folder is untrusted. `directory` is its realpath |
+| `needs_trust` | `directory`, `trust_root` | The folder is untrusted. `directory` is its realpath. For a linked worktree, CLI 2.1.352 adds `trust_root`, the main checkout |
 | `rejected` | `reason`, `message` | `not_found`, `not_a_directory`, `busy` (a turn is running), and others. `message` is a sentence for a person |
 
 An empty `path` is an error-shaped response: `set_cwd: invalid request — path must be a non-empty string`.
 
-**Accepting trust needs the directory echoed back.** Resend with `"trust_accepted": true, "trusted_directory": "<directory from needs_trust>"`. `trust_accepted` alone is an error-shaped response. On acceptance the CLI writes `hasTrustDialogAccepted` for the realpath into `~/.claude.json` itself. Plume records the trust with `ClaudeTrustStore.grantTrust(to:)` first anyway, on the user's click.
+**Accepting trust needs the directory echoed back.** Resend with `"trust_accepted": true, "trusted_directory": "<directory from needs_trust>"`. `trust_accepted` alone is an error-shaped response. On acceptance the CLI writes `hasTrustDialogAccepted` for the realpath into `~/.claude.json` itself, or for `trust_root` when the reply named one. Plume records the trust with `ClaudeTrustStore.grantTrust(to:)` first anyway, on the user's click. A session started in a worktree can move to a sibling worktree or the main checkout this way; nothing about worktrees refuses a `set_cwd`.
 
 A move emits `system/ui_invalidate` before the reply and `system/commands_changed` after it. If a turn has already run, a fresh `system/init` carrying the new `cwd` arrives before the reply.
 

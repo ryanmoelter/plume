@@ -390,4 +390,61 @@ struct ChangeDirectoryTests {
 
         #expect(AgentLauncher.claudeLaunchDirectory(for: tab, resumeSessionID: "session-1") == "/start")
     }
+
+    // MARK: - Repository
+
+    private func makeRepository(branch: String) throws -> String {
+        let path = FileManager.default.temporaryDirectory
+            .appending(path: "plume-cd-\(UUID().uuidString)").resolvingSymlinksInPath().path
+        try FileManager.default.createDirectory(atPath: "\(path)/sub", withIntermediateDirectories: true)
+        try GitRunner.run(["init", "-b", branch], in: path)
+        try GitRunner.run(["config", "user.email", "test@example.com"], in: path)
+        try GitRunner.run(["config", "user.name", "Test"], in: path)
+        try GitRunner.run(["config", "commit.gpgsign", "false"], in: path)
+        try GitRunner.run(["commit", "--allow-empty", "-m", "init"], in: path)
+        return path
+    }
+
+    @Test func aMoveIntoAnotherRepositoryTakesItsRepositoryAndBranch() async throws {
+        let start = try makeRepository(branch: "main")
+        let other = try makeRepository(branch: "feature")
+        defer {
+            try? FileManager.default.removeItem(atPath: start)
+            try? FileManager.default.removeItem(atPath: other)
+        }
+        let (_, tab) = makeTab()
+        tab.workspace = TabWorkspace(kind: .worktree, directory: start, repoPath: start, branchName: "main")
+
+        await tab.followRepository(containing: "\(other)/sub")
+
+        #expect(tab.workspace == TabWorkspace(kind: .directory, directory: start, repoPath: other, branchName: "feature"))
+    }
+
+    @Test func aMoveWithinTheRepositoryKeepsTheWorkspace() async throws {
+        let start = try makeRepository(branch: "main")
+        defer { try? FileManager.default.removeItem(atPath: start) }
+        let (_, tab) = makeTab()
+        let workspace = TabWorkspace(kind: .worktree, directory: start, repoPath: start, branchName: "plume/made")
+        tab.workspace = workspace
+
+        await tab.followRepository(containing: "\(start)/sub")
+
+        #expect(tab.workspace == workspace)
+    }
+
+    @Test func aMoveOutOfGitClearsTheRepositoryAndBranch() async throws {
+        let start = try makeRepository(branch: "main")
+        let plain = FileManager.default.temporaryDirectory.appending(path: "plume-cd-plain-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: plain, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(atPath: start)
+            try? FileManager.default.removeItem(atPath: plain)
+        }
+        let (_, tab) = makeTab()
+        tab.workspace = TabWorkspace(kind: .worktree, directory: start, repoPath: start, branchName: "main")
+
+        await tab.followRepository(containing: plain)
+
+        #expect(tab.workspace == TabWorkspace(kind: .directory, directory: start, repoPath: nil, branchName: nil))
+    }
 }

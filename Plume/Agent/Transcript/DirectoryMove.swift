@@ -53,11 +53,12 @@ nonisolated struct DirectoryMove: Equatable, Sendable {
     var notice: ChatNotice {
         ChatNotice(
             kind: .moved,
-            title: "Moved to \(Self.abbreviated(path))" + (removedAWorktree ? " · removed worktree" : ""),
+            title: "Moved to \((path as NSString).lastPathComponent)" + (removedAWorktree ? " · removed worktree" : ""),
             detail: removedAWorktree
                 ? removedWorktree.map { "Removed the worktree at \(Self.abbreviated($0))." } ?? "Removed the worktree."
                 : nil,
-            symbol: isWorktreeMove ? "tree" : nil
+            symbol: isWorktreeMove ? "tree" : nil,
+            subtitle: Self.abbreviated(path)
         )
     }
 

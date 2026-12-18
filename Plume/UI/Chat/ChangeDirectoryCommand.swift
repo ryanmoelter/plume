@@ -136,6 +136,7 @@ final class ChangeDirectoryCommand {
             TabDirectoryStore.shared.setDirectory(cwd, forTab: pending.tab)
             pending.tab.recordMove(to: cwd, sessionID: sessionID ?? pending.tab.agentSessionID)
             try? pending.tab.modelContext?.save()
+            Task { [tab = pending.tab] in await tab.followRepository(containing: cwd) }
         case .needsTrust(let directory):
             prompt = .needsTrust(directory: directory, isTrusting: false, failure: nil)
         case .rejected(ChangeDirectoryOutcome.busyReason, _):
