@@ -7,6 +7,7 @@ import Foundation
 /// One request line from `plume` to the running app.
 nonisolated enum CLIRequest: Equatable, Sendable {
     case ping
+    case quota
     case notify(Notify)
     case newTab(NewTab)
     case openMarkdown(OpenMarkdown)
@@ -179,7 +180,7 @@ nonisolated extension CLIRequest: Codable {
     }
 
     private enum Command: String, Codable {
-        case ping, notify
+        case ping, notify, quota
         case newTab = "tab.new"
         case openMarkdown = "markdown.open"
         case newTask = "task.new"
@@ -211,6 +212,7 @@ nonisolated extension CLIRequest: Codable {
         }
         switch command {
         case .ping: self = .ping
+        case .quota: self = .quota
         case .notify: self = .notify(try container.decode(Notify.self, forKey: .params))
         case .newTab: self = .newTab(try container.decode(NewTab.self, forKey: .params))
         case .openMarkdown: self = .openMarkdown(try container.decode(OpenMarkdown.self, forKey: .params))
@@ -239,6 +241,8 @@ nonisolated extension CLIRequest: Codable {
         switch self {
         case .ping:
             try container.encode(Command.ping, forKey: .command)
+        case .quota:
+            try container.encode(Command.quota, forKey: .command)
         case .notify(let params):
             try container.encode(Command.notify, forKey: .command)
             try container.encode(params, forKey: .params)
@@ -310,6 +314,8 @@ nonisolated struct CLIResponse: Codable, Equatable, Sendable {
     var tabID: UUID?
     var taskID: UUID?
     var version: String?
+    /// The account's quota reading, from `quota`.
+    var quota: QuotaReport?
     /// Whether the request made the tab it names, as `devices.show` reports.
     var created: Bool?
     /// The pending claim `devices.reserve` recorded, which names the lease once it connects.
