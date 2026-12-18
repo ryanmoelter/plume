@@ -46,7 +46,8 @@ nonisolated extension Devices {
             }
         case .release(let udid, let ownerFlag, let force):
             let owner = try claimant(ownerFlag: ownerFlag, environment: environment, devices: devices).owner
-            if try pool.release(udid, owner: owner, force: force) != nil {
+            if let released = try pool.release(udid, owner: owner, force: force) {
+                closeClaimedTab(udid: udid, owner: released.owner, app: app)
                 console.print("released \(udid)")
             } else {
                 console.print("\(udid) was not leased")
@@ -79,6 +80,13 @@ nonisolated extension Devices {
     }
 
     /// Best effort: the lease stands whether or not a tab opens.
+    /// Best effort: the owning app closes the device tab a claim opened for this simulator, if
+    /// the user hasn't changed it.
+    static func closeClaimedTab(udid: String, owner: DeviceLeaseOwner, app: any DeviceAppClient) {
+        guard case .tab(let tabID, let socket) = owner else { return }
+        _ = try? app.send(.closeClaimedDeviceTab(.init(tabID: tabID, kind: .simulator, udid: udid)), to: socket)
+    }
+
     static func showSimulatorTab(udid: String, name: String, callerTab: UUID, socket: String, app: any DeviceAppClient, console: any CLIConsole) {
         let request = CLIRequest.showDevice(.init(tabID: callerTab, kind: .simulator, displayName: name, udid: udid))
         do {
@@ -104,9 +112,11 @@ nonisolated extension Devices {
 
     /// `release --mine`'s simulators. Skipped when nothing is tracked, so an Android-only Mac never
     /// runs simctl.
-    static func releaseSimulators(ownedBy owner: DeviceLeaseOwner, pool: SimulatorPool) throws -> [String] {
+    static func releaseSimulators(ownedBy owner: DeviceLeaseOwner, pool: SimulatorPool, app: any DeviceAppClient) throws -> [String] {
         guard pool.hasTrackedState() else { return [] }
-        return try pool.releaseMine(owner: owner).map(\.udid)
+        let released = try pool.releaseMine(owner: owner)
+        for (udid, lease) in released { closeClaimedTab(udid: udid, owner: lease.owner, app: app) }
+        return released.map(\.udid)
     }
 
     static func printCapReached(_ error: BootCapReached, console: any CLIConsole) -> Int32 {
