@@ -742,7 +742,7 @@ struct ChatTabView: View, ThemedView {
                 .id(openBackgroundTask.id)
                 .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
                 .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
+                .transition(BackgroundTaskOutputOverlay.PanelTransition())
             }
         }
         .overlay {

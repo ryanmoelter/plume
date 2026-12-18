@@ -160,6 +160,20 @@ final class BackgroundTaskOutputStore {
 /// A background task's output, live, over the chat, shaped like
 /// `SubagentTranscriptOverlay`.
 struct BackgroundTaskOutputOverlay: View, ThemedView {
+    /// The panel's scale and fade. The output is an AppKit view, which
+    /// SwiftUI's scale and opacity never reach, so the transition also tells
+    /// it whether the panel is settled and it fades itself.
+    struct PanelTransition: Transition {
+        func body(content: Content, phase: TransitionPhase) -> some View {
+            content
+                .scaleEffect(phase.isIdentity ? 1 : 0.96)
+                .opacity(phase.isIdentity ? 1 : 0)
+                .environment(\.backgroundTaskOutputIsSettled, phase.isIdentity)
+        }
+    }
+
+    static let revealDelay: TimeInterval = 0.22
+
     @Environment(\.theme) var theme
 
     let target: BackgroundTaskOutputTarget
@@ -170,6 +184,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
     let onClose: () -> Void
 
     @State private var store: BackgroundTaskOutputStore?
+    @State private var appearedAt = Date()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -199,7 +214,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
         HStack(spacing: 12) {
             Image(systemName: target.kind.symbol.name)
                 .emphasis(.secondary)
-                .frame(width: 12)
+                .frame(width: InfoPaneLayout.iconColumnWidth)
             VStack(alignment: .leading, spacing: 1) {
                 Text(target.title)
                     .font(.headline)
@@ -249,7 +264,8 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
                 BackgroundTaskOutputText(
                     output: output,
                     fontSize: typography.caption.size,
-                    color: colors.foreground
+                    color: colors.foreground,
+                    revealsAt: appearedAt.addingTimeInterval(Self.revealDelay)
                 )
                 .plumeID(AccessibilityID.backgroundTaskOutputText, label: target.id)
             }
@@ -321,11 +337,13 @@ private struct BackgroundTaskOutputText: NSViewRepresentable {
     let output: BackgroundTaskOutputStore.Output
     let fontSize: CGFloat
     let color: Color
+    let revealsAt: Date
 
     final class Coordinator {
         var revision = 0
         var fontSize: CGFloat = 0
         var color: Color?
+        var reveal: DispatchWorkItem?
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -341,13 +359,37 @@ private struct BackgroundTaskOutputText: NSViewRepresentable {
         textView.isRichText = false
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 8, height: 10)
+        scrollView.alphaValue = 0
         apply(to: scrollView, context: context)
+        fade(scrollView, context: context)
         DispatchQueue.main.async { Self.scrollToBottom(scrollView) }
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         apply(to: scrollView, context: context)
+        fade(scrollView, context: context)
+    }
+
+    /// Hides the text the moment the panel starts to close, and shows it
+    /// once the panel has finished growing into place.
+    private func fade(_ scrollView: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        guard context.environment.backgroundTaskOutputIsSettled else {
+            coordinator.reveal?.cancel()
+            coordinator.reveal = nil
+            NSAnimationContext.runAnimationGroup { $0.duration = 0; scrollView.alphaValue = 0 }
+            return
+        }
+        guard scrollView.alphaValue < 1, coordinator.reveal == nil else { return }
+        let reveal = DispatchWorkItem { [weak scrollView] in
+            NSAnimationContext.runAnimationGroup { animation in
+                animation.duration = 0.12
+                scrollView?.animator().alphaValue = 1
+            }
+        }
+        coordinator.reveal = reveal
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, revealsAt.timeIntervalSinceNow), execute: reveal)
     }
 
     private func apply(to scrollView: NSScrollView, context: Context) {
@@ -437,4 +479,8 @@ private struct BackgroundTaskOutputText: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NSTextView else { return }
         textView.scrollRangeToVisible(NSRange(location: (textView.string as NSString).length, length: 0))
     }
+}
+
+extension EnvironmentValues {
+    @Entry var backgroundTaskOutputIsSettled = true
 }
