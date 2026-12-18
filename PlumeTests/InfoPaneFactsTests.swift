@@ -553,8 +553,8 @@ struct InfoPaneLayoutTests {
         #expect(RemoteControlStatus(claude: .connecting) == .connecting)
         #expect(RemoteControlStatus(claude: .connected(RemoteControlLink())) == .on)
         #expect(RemoteControlStatus(claude: .failed("nope")) == .failed("nope"))
-        #expect(RemoteControlStatus.off.title == "Remote control is off")
-        #expect(RemoteControlStatus.on.title == "Remote control is on")
+        #expect(RemoteControlStatus.off.title == "Remote Control is off")
+        #expect(RemoteControlStatus.on.title == "Remote Control is on")
     }
 }
 

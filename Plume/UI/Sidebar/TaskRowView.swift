@@ -437,7 +437,7 @@ struct TaskRowView: View {
             .font(font)
             .imageScale(.small)
             .foregroundStyle(ChatRole.attention(for: colorScheme))
-            .help("Remote control is on")
+            .help("Remote Control is on")
     }
 
     private func detachedChildMarker(label: String) -> some View {
