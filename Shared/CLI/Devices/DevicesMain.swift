@@ -468,14 +468,16 @@ nonisolated enum Devices {
         case .release(let serial, let mine, let owner, let force):
             let claimant = try claimant(ownerFlag: owner, environment: environment, devices: devices)
             if mine {
-                let released = try pool.releaseMine(owner: claimant.owner).map(\.key)
+                let releasedLeases = try pool.releaseMine(owner: claimant.owner)
+                let released = releasedLeases.map(\.key)
+                for (_, lease) in releasedLeases { closeClaimedTab(for: lease, app: app) }
                 let remote = try pool.remoteLeases(ownedBy: claimant.owner)
                 for (key, lease) in remote { try releaseRemote(key: key, lease: lease, pool: pool, app: app, console: console) }
                 let vms = releaseVMs(ownedBy: claimant.owner, environment: environment, app: app)
                 var failures = vms.failures
                 var releasedSimulators: [String] = []
                 do {
-                    releasedSimulators = try releaseSimulators(ownedBy: claimant.owner, pool: simulators)
+                    releasedSimulators = try releaseSimulators(ownedBy: claimant.owner, pool: simulators, app: app)
                 } catch {
                     failures.append("simulators: \(describe(error))")
                 }
@@ -491,7 +493,8 @@ nonisolated enum Devices {
                 if let held = try pool.lease(key, owner: claimant.owner, force: force), held.kind == .remote {
                     try releaseRemote(key: key, lease: held, pool: pool, app: app, console: console)
                     console.print("released \(serial)")
-                } else if try pool.release(key, owner: claimant.owner, force: force) != nil {
+                } else if let released = try pool.release(key, owner: claimant.owner, force: force) {
+                    closeClaimedTab(for: released, app: app)
                     console.print("released \(serial)")
                 } else {
                     console.print("\(serial) was not leased")
@@ -683,6 +686,15 @@ nonisolated enum Devices {
             }
         }
         _ = try pool.release(key, owner: lease.owner, force: true)
+    }
+
+    /// Best effort: the owning app closes the device tab a claim opened for this lease, if the
+    /// user hasn't changed it.
+    static func closeClaimedTab(for lease: DeviceLease, app: any DeviceAppClient) {
+        guard case .tab(let tabID, let socket) = lease.owner else { return }
+        _ = try? app.send(.closeClaimedDeviceTab(.init(
+            tabID: tabID, kind: .init(lease.kind), serial: lease.serial, avdID: lease.avd
+        )), to: socket)
     }
 
     static func describe(_ error: any Error) -> String {

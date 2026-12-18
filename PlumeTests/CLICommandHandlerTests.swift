@@ -424,6 +424,62 @@ struct CLICommandHandlerTests {
         #expect(task.tabs.contains { $0.deviceTarget == .simulator(udid: "PHONE") })
     }
 
+    // MARK: devices.closeClaimedTab
+
+    private func closeClaimed(_ handler: CLICommandHandler, caller: TaskTab, avd: String = "Pixel_8") async -> CLIResponse {
+        await handler.handle(.closeClaimedDeviceTab(.init(tabID: caller.id, kind: .emulator, avdID: avd)))
+    }
+
+    @Test func releasingClosesTheTabAClaimOpened() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let handler = makeHandler(task: task)
+        let shown = await show(handler, caller: caller)
+        let opened = try #require(shown.tabID)
+
+        #expect(await closeClaimed(handler, caller: caller).ok)
+
+        #expect(!task.liveTabs.contains { $0.id == opened })
+    }
+
+    @Test func releasingLeavesATabTheUserOpened() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let own = TaskStore.addDeviceTab(to: task, besideTab: caller.id, in: context)
+        own.setDevice(.emulator(avdID: "Pixel_8"), displayName: "Pixel 8")
+        let handler = makeHandler(task: task)
+
+        _ = await closeClaimed(handler, caller: caller)
+
+        #expect(task.liveTabs.contains { $0.id == own.id })
+    }
+
+    @Test func releasingLeavesATabTheUserChanged() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let handler = makeHandler(task: task)
+        let opened = try #require(await show(handler, caller: caller).tabID)
+        let tab = try #require(task.tabs.first { $0.id == opened })
+        tab.setDevice(.emulator(avdID: "Other"), displayName: "Other")
+
+        _ = await closeClaimed(handler, caller: caller)
+
+        #expect(task.liveTabs.contains { $0.id == opened })
+    }
+
+    @Test func releasingASimulatorClosesTheTabItsClaimOpened() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let handler = makeHandler(task: task)
+        let phone = Simulator(udid: "PHONE", name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        handler.simulatorCatalog = { .listed(developerDirectory: "/Xcode", simulators: [phone]) }
+        let opened = try #require(await handler.handle(.showDevice(.init(tabID: caller.id, kind: .simulator, udid: "PHONE"))).tabID)
+
+        _ = await handler.handle(.closeClaimedDeviceTab(.init(tabID: caller.id, kind: .simulator, udid: "PHONE")))
+
+        #expect(!task.liveTabs.contains { $0.id == opened })
+    }
+
     @Test func showingNeedsAKnownCallerAndATarget() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let caller = try #require(task.tabs.first)

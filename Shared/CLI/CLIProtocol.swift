@@ -13,6 +13,7 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case newTask(NewTask)
     case openSettings(OpenSettings)
     case showDevice(ShowDevice)
+    case closeClaimedDeviceTab(ShowDevice)
     case reserveDevice(ReserveDevice)
     case releaseDevice(ReleaseDevice)
     case extendDevice(ExtendDevice)
@@ -184,6 +185,7 @@ nonisolated extension CLIRequest: Codable {
         case newTask = "task.new"
         case openSettings = "settings.open"
         case showDevice = "devices.show"
+        case closeClaimedDeviceTab = "devices.closeClaimedTab"
         case reserveDevice = "devices.reserve"
         case releaseDevice = "devices.release"
         case extendDevice = "devices.extend"
@@ -215,6 +217,7 @@ nonisolated extension CLIRequest: Codable {
         case .newTask: self = .newTask(try container.decode(NewTask.self, forKey: .params))
         case .openSettings: self = .openSettings(try container.decode(OpenSettings.self, forKey: .params))
         case .showDevice: self = .showDevice(try container.decode(ShowDevice.self, forKey: .params))
+        case .closeClaimedDeviceTab: self = .closeClaimedDeviceTab(try container.decode(ShowDevice.self, forKey: .params))
         case .reserveDevice: self = .reserveDevice(try container.decode(ReserveDevice.self, forKey: .params))
         case .releaseDevice: self = .releaseDevice(try container.decode(ReleaseDevice.self, forKey: .params))
         case .extendDevice: self = .extendDevice(try container.decode(ExtendDevice.self, forKey: .params))
@@ -253,6 +256,9 @@ nonisolated extension CLIRequest: Codable {
             try container.encode(params, forKey: .params)
         case .showDevice(let params):
             try container.encode(Command.showDevice, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .closeClaimedDeviceTab(let params):
+            try container.encode(Command.closeClaimedDeviceTab, forKey: .command)
             try container.encode(params, forKey: .params)
         case .reserveDevice(let params):
             try container.encode(Command.reserveDevice, forKey: .command)
