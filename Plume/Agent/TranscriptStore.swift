@@ -470,6 +470,11 @@ final class TranscriptStore {
             let spawn = parent.spawnDescriptors[id]
             var descriptor = cache.descriptor(forSubagentPath: subagentPath) ?? spawn
             if descriptor?.name == nil { descriptor?.name = spawn?.name }
+            // A forked skill's sidecar names only the generic agent type.
+            if descriptor?.description == nil, let spawned = spawn?.description {
+                descriptor?.description = spawned
+                descriptor?.agentType = spawn?.agentType
+            }
 
             let parentSignal = parent.spawnResults.signal(forAgentID: id, toolUseID: descriptor?.toolUseID)
             let subagent = SubagentTranscript(
