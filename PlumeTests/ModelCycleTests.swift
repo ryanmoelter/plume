@@ -25,6 +25,14 @@ import Testing
         #expect(ModelCycle.nextProvider(in: both, after: .codex) == .claudeCode)
     }
 
+    @Test func cycleStaysWithinTheTopLevelModels() {
+        let many = (0..<6).map { AgentModel(id: "m\($0)", label: "M\($0)") }
+        let top = ModelCycle.topLevel(many)
+        #expect(top.count == ModelCycle.topLevelCount)
+        #expect(ModelCycle.nextModel(in: top, after: many[3])?.id == "m0")
+        #expect(ModelCycle.nextModel(in: top, after: many[4])?.id == "m0")
+    }
+
     @Test func lonelyProviderHasNoNext() {
         #expect(ModelCycle.nextProvider(in: [.claudeCode], after: .claudeCode) == nil)
         #expect(ModelCycle.nextProvider(in: [], after: .claudeCode) == nil)
