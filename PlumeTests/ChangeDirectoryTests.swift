@@ -94,6 +94,8 @@ struct ChangeDirectoryTests {
             == .moved(cwd: "/a/b"))
         #expect(ChangeDirectoryOutcome(response: try reply("c", #"{"status":"needs_trust","directory":"/private/tmp/x"}"#))
             == .needsTrust(directory: "/private/tmp/x"))
+        #expect(ChangeDirectoryOutcome(response: try reply("c", #"{"status":"needs_trust","directory":"/r/wt","trust_root":"/r/main"}"#))
+            == .needsTrust(directory: "/r/wt", trustRoot: "/r/main"))
         #expect(ChangeDirectoryOutcome(response: try reply("c", #"{"status":"rejected","reason":"not_found","message":"Couldn't find a directory at /nope."}"#))
             == .rejected(reason: "not_found", message: "Couldn't find a directory at /nope."))
         #expect(ChangeDirectoryOutcome(response: ControlResponse(
@@ -412,24 +414,31 @@ struct ChangeDirectoryTests {
             try? FileManager.default.removeItem(atPath: start)
             try? FileManager.default.removeItem(atPath: other)
         }
-        let (_, tab) = makeTab()
-        tab.workspace = TabWorkspace(kind: .worktree, directory: start, repoPath: start, branchName: "main")
 
-        await tab.followRepository(containing: "\(other)/sub")
+        let checkout = await TaskTab.checkoutAfterMove(from: start, to: "\(other)/sub", repoPath: start)
 
-        #expect(tab.workspace == TabWorkspace(kind: .directory, directory: start, repoPath: other, branchName: "feature"))
+        #expect(checkout == MovedCheckout(repoPath: other, branchName: "feature"))
     }
 
-    @Test func aMoveWithinTheRepositoryKeepsTheWorkspace() async throws {
+    @Test func aMoveWithinTheCheckoutKeepsTheWorkspace() async throws {
         let start = try makeRepository(branch: "main")
         defer { try? FileManager.default.removeItem(atPath: start) }
-        let (_, tab) = makeTab()
-        let workspace = TabWorkspace(kind: .worktree, directory: start, repoPath: start, branchName: "plume/made")
-        tab.workspace = workspace
 
-        await tab.followRepository(containing: "\(start)/sub")
+        #expect(await TaskTab.checkoutAfterMove(from: start, to: "\(start)/sub", repoPath: start) == nil)
+    }
 
-        #expect(tab.workspace == workspace)
+    @Test func aMoveToASiblingWorktreeTakesItsBranch() async throws {
+        let repository = try makeRepository(branch: "main")
+        let worktree = repository + "-wt"
+        try GitRunner.run(["worktree", "add", "-b", "plume/made", worktree], in: repository)
+        defer {
+            try? FileManager.default.removeItem(atPath: repository)
+            try? FileManager.default.removeItem(atPath: worktree)
+        }
+
+        let checkout = await TaskTab.checkoutAfterMove(from: worktree, to: repository, repoPath: repository)
+
+        #expect(checkout == MovedCheckout(repoPath: repository, branchName: "main"))
     }
 
     @Test func aMoveOutOfGitClearsTheRepositoryAndBranch() async throws {
@@ -440,11 +449,42 @@ struct ChangeDirectoryTests {
             try? FileManager.default.removeItem(atPath: start)
             try? FileManager.default.removeItem(atPath: plain)
         }
+
+        let checkout = await TaskTab.checkoutAfterMove(from: start, to: plain, repoPath: start)
+
+        #expect(checkout == MovedCheckout(repoPath: nil, branchName: nil))
+    }
+
+    @Test func adoptingACheckoutMakesTheWorkspaceAPlainFolder() {
         let (_, tab) = makeTab()
-        tab.workspace = TabWorkspace(kind: .worktree, directory: start, repoPath: start, branchName: "main")
+        tab.workspace = TabWorkspace(kind: .worktree, directory: "/start", repoPath: "/start", branchName: "main")
 
-        await tab.followRepository(containing: plain)
+        tab.adopt(MovedCheckout(repoPath: "/other", branchName: "feature"))
 
-        #expect(tab.workspace == TabWorkspace(kind: .directory, directory: start, repoPath: nil, branchName: nil))
+        #expect(tab.workspace == TabWorkspace(kind: .directory, directory: "/start", repoPath: "/other", branchName: "feature"))
+    }
+
+    // MARK: - Worktree trust
+
+    @Test func aWorktreesTrustIsGrantedOnItsMainCheckout() async throws {
+        let (task, tab) = makeTab()
+        let (session, lines) = sessionCapturingLines()
+        let command = ChangeDirectoryCommand()
+        command.resolveSession = { _, _ in session }
+        var granted: [String] = []
+        command.grantTrust = { granted.append($0); return nil }
+
+        command.run("/r/wt", typed: "/cd /r/wt", tab: tab, task: task) { _ in }
+        session.handle(.controlResponse(try reply(
+            try lastRequestID(lines()),
+            #"{"status":"needs_trust","directory":"/r/wt","trust_root":"/r/main"}"#
+        )))
+        #expect(command.trustTarget == "/r/main")
+
+        command.trustAndMove()
+        while lines().count < 2 { await Task.yield() }
+
+        #expect(granted == ["/r/main"])
+        #expect(try request(lines().last)["trusted_directory"] == .string("/r/wt"))
     }
 }

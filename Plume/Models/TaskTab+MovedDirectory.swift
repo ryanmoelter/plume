@@ -31,22 +31,37 @@ extension TaskTab {
         movedDirectoryForkedFromSessionID = parentSessionID
     }
 
-    /// Takes the tab's workspace into the repository `path` is in, when that
-    /// is another repository. A move within one repository keeps the stored
-    /// branch, which may still name a worktree Plume made for the tab.
-    func followRepository(containing path: String) async {
-        let repository = await GitService.shared.checkoutFacts(containing: path)?.repositoryDirectory
-        guard !Self.isSameFolder(repository, repoPath) else { return }
-        let branch = repository == nil ? nil : await GitService.shared.currentBranch(in: path)
-        guard !isDeleted else { return }
-        workspaceKind = .directory
-        repoPath = repository
-        branchName = branch == "HEAD" ? nil : branch
-        try? modelContext?.save()
+    /// The checkout a tab moving from `previous` to `path` ends up in, or nil
+    /// when it stays in the same checkout and `repoPath` already names its
+    /// repository. A move within one checkout keeps the stored branch, which
+    /// may name a worktree Plume made for the tab.
+    nonisolated static func checkoutAfterMove(from previous: String?, to path: String, repoPath: String?) async -> MovedCheckout? {
+        let destination = await GitService.shared.checkoutFacts(containing: path)
+        let origin: CheckoutFacts? = if let previous { await GitService.shared.checkoutFacts(containing: previous) } else { nil }
+        if isSameFolder(destination?.checkoutRoot, origin?.checkoutRoot),
+           isSameFolder(destination?.repositoryDirectory, repoPath) {
+            return nil
+        }
+        guard let destination else { return MovedCheckout(repoPath: nil, branchName: nil) }
+        let branch = await GitService.shared.currentBranch(in: path)
+        return MovedCheckout(repoPath: destination.repositoryDirectory, branchName: branch == "HEAD" ? nil : branch)
     }
 
-    private static func isSameFolder(_ a: String?, _ b: String?) -> Bool {
+    func adopt(_ checkout: MovedCheckout) {
+        workspaceKind = .directory
+        repoPath = checkout.repoPath
+        branchName = checkout.branchName
+    }
+
+    nonisolated private static func isSameFolder(_ a: String?, _ b: String?) -> Bool {
         guard let a, let b else { return a == b }
         return URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
     }
+}
+
+/// The repository and branch a tab takes on moving into another checkout;
+/// both nil outside git.
+nonisolated struct MovedCheckout: Equatable, Sendable {
+    let repoPath: String?
+    let branchName: String?
 }

@@ -703,7 +703,7 @@ Serves `/cd`, which Plume supplies and intercepts like `/btw` (`ChangeDirectoryC
 
 An empty `path` is an error-shaped response: `set_cwd: invalid request — path must be a non-empty string`.
 
-**Accepting trust needs the directory echoed back.** Resend with `"trust_accepted": true, "trusted_directory": "<directory from needs_trust>"`. `trust_accepted` alone is an error-shaped response. On acceptance the CLI writes `hasTrustDialogAccepted` for the realpath into `~/.claude.json` itself, or for `trust_root` when the reply named one. Plume records the trust with `ClaudeTrustStore.grantTrust(to:)` first anyway, on the user's click. A session started in a worktree can move to a sibling worktree or the main checkout this way; nothing about worktrees refuses a `set_cwd`.
+**Accepting trust needs the directory echoed back.** Resend with `"trust_accepted": true, "trusted_directory": "<directory from needs_trust>"`. `trust_accepted` alone is an error-shaped response. On acceptance the CLI writes `hasTrustDialogAccepted` for the realpath into `~/.claude.json` itself, or for `trust_root` when the reply named one. Plume records the trust with `ClaudeTrustStore.grantTrust(to:)` first anyway, on the user's click, and the prompt names the folder that gets trusted: `trust_root` when there is one. A session started in a worktree can move to a sibling worktree or the main checkout this way; nothing about worktrees refuses a `set_cwd`.
 
 A move emits `system/ui_invalidate` before the reply and `system/commands_changed` after it. If a turn has already run, a fresh `system/init` carrying the new `cwd` arrives before the reply.
 

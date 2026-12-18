@@ -21,6 +21,9 @@ final class ChangeDirectoryCommand {
     }
 
     private(set) var prompt: Prompt?
+    /// The folder trusting grants, while the prompt asks: the move's own
+    /// folder, or the main checkout a worktree's trust lives on.
+    private(set) var trustTarget: String?
 
     @ObservationIgnored var grantTrust: (String) async -> ClaudeTrustStore.GrantError? = {
         await ClaudeTrustStore.grantTrustInBackground(to: $0)
@@ -93,10 +96,11 @@ final class ChangeDirectoryCommand {
 
     func trustAndMove() {
         guard case .needsTrust(let directory, false, _) = prompt, let request = pending else { return }
-        guard !ClaudeTrustStore.isTooBroadToGrant(directory) else { return }
+        let target = trustTarget ?? directory
+        guard !ClaudeTrustStore.isTooBroadToGrant(target) else { return }
         prompt = .needsTrust(directory: directory, isTrusting: true, failure: nil)
         Task {
-            let error = await grantTrust(directory)
+            let error = await grantTrust(target)
             guard case .needsTrust(directory, true, _) = prompt, pending?.id == request.id else { return }
             if let error {
                 prompt = .needsTrust(directory: directory, isTrusting: false, failure: error.errorDescription)
@@ -133,11 +137,11 @@ final class ChangeDirectoryCommand {
         case .moved(let cwd):
             prompt = nil
             self.pending = nil
-            TabDirectoryStore.shared.setDirectory(cwd, forTab: pending.tab)
+            follow(pending.tab, to: cwd)
             pending.tab.recordMove(to: cwd, sessionID: sessionID ?? pending.tab.agentSessionID)
             try? pending.tab.modelContext?.save()
-            Task { [tab = pending.tab] in await tab.followRepository(containing: cwd) }
-        case .needsTrust(let directory):
+        case .needsTrust(let directory, let trustRoot):
+            trustTarget = trustRoot
             prompt = .needsTrust(directory: directory, isTrusting: false, failure: nil)
         case .rejected(ChangeDirectoryOutcome.busyReason, _):
             fail(Self.busyMessage)
@@ -171,7 +175,22 @@ final class ChangeDirectoryCommand {
         }
         prompt = nil
         pending = nil
-        TabDirectoryStore.shared.setDirectory(resolved, forTab: tab)
+        follow(tab, to: resolved)
+    }
+
+    /// Moves the tab's folder, then its repository and branch once git
+    /// answers. A later move, or the tab closing, drops the answer.
+    private func follow(_ tab: TaskTab, to path: String) {
+        let previous = TabDirectoryStore.shared.directory(for: tab)
+        TabDirectoryStore.shared.setDirectory(path, forTab: tab)
+        let repoPath = tab.repoPath
+        Task {
+            guard let checkout = await TaskTab.checkoutAfterMove(from: previous, to: path, repoPath: repoPath),
+                  tab.modelContext != nil, !tab.isDeleted,
+                  TabDirectoryStore.shared.directory(for: tab) == path else { return }
+            tab.adopt(checkout)
+            try? tab.modelContext?.save()
+        }
     }
 
     /// `path` as the CLI would read it from `base`: `~` expanded, a relative
@@ -220,10 +239,11 @@ struct ChangeDirectoryPromptRow: View, ThemedView {
     }
 
     private func trustQuestion(directory: String, isTrusting: Bool, failure: String?) -> some View {
-        let isTooBroad = ClaudeTrustStore.isTooBroadToGrant(directory)
+        let target = command.trustTarget ?? directory
+        let isTooBroad = ClaudeTrustStore.isTooBroadToGrant(target)
         let question = isTooBroad
             ? "Plume won't trust a folder this broad. Answer Claude Code's prompt in a terminal tab instead."
-            : "Claude Code doesn't trust \((directory as NSString).abbreviatingWithTildeInPath) yet."
+            : "Claude Code doesn't trust \((target as NSString).abbreviatingWithTildeInPath) yet."
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: "folder.badge.questionmark")

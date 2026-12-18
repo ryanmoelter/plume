@@ -5,8 +5,9 @@ nonisolated enum ChangeDirectoryOutcome: Equatable {
     /// `cwd` is the realpath the session now runs in.
     case moved(cwd: String)
     /// Claude Code doesn't trust `directory`, a realpath. Resending with it as
-    /// `trusted_directory` moves there.
-    case needsTrust(directory: String)
+    /// `trusted_directory` moves there, and trusts `trustRoot` instead when
+    /// there is one: the main checkout of a linked worktree.
+    case needsTrust(directory: String, trustRoot: String? = nil)
     /// `reason` is the CLI's code, such as `busy`, `not_found` or
     /// `not_a_directory`; `message` is its sentence for a person.
     case rejected(reason: String, message: String)
@@ -32,7 +33,7 @@ nonisolated enum ChangeDirectoryOutcome: Equatable {
                 self = .failed("Claude Code asked for trust without naming the folder.")
                 return
             }
-            self = .needsTrust(directory: directory)
+            self = .needsTrust(directory: directory, trustRoot: payload["trust_root"]?.stringValue?.trimmedNonEmpty)
         case "rejected":
             let reason = payload["reason"]?.stringValue ?? ""
             let message = payload["message"]?.stringValue?.trimmedNonEmpty
