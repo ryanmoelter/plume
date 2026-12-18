@@ -213,7 +213,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
                 Label("Open in Terminal Tab", systemImage: "terminal")
             }
             .controlSize(.small)
-            .help("Follow this output with tail -f in a new terminal tab")
+            .help("Follow this output with tail -F in a new terminal tab")
             .plumeID(AccessibilityID.backgroundTaskOutputOpenInTerminal, invoke: openInTerminal)
             Button(action: onClose) {
                 Image(systemName: "xmark.circle.fill")
@@ -296,7 +296,8 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
         return output.text.split(separator: "\n", omittingEmptySubsequences: false).suffix(20).joined(separator: "\n")
     }
 
-    /// Opens a terminal tab beside `source` that follows `path` with `tail -f`.
+    /// Opens a terminal tab beside `source` that follows `path` with
+    /// `tail -F`, which waits for a missing file and follows a replaced one.
     static func openInTerminal(path: String, beside source: TaskTab, in task: WorkTask, context: ModelContext) {
         let tab = TaskStore.addTab(to: task, kind: .terminal, pane: source.paneIndex, in: context)
         // Created before the tab mounts, so the tab hosts this command instead of a bare shell.
@@ -305,7 +306,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
             options: TerminalSurfaceOptions(
                 workingDirectory: TabDirectoryStore.shared.startingDirectory(for: tab, in: task),
                 envVars: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id),
-                command: LoginShellCommand.wrap("tail -f \(shellQuoted(path))")
+                command: LoginShellCommand.wrap("tail -F \(shellQuoted(path))")
             )
         )
     }
