@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.22.0-beta.3 (51)
+
+- Faster, smoother transitions between tasks and tabs
+- Highlight the selected agent in a task's sidebar row instead of the whole task
+- Better show subagent and monitor status
+  - Show tabs that only have monitors running as Monitoring
+  - Show what a running subagent is doing in its row
+  - Nest a subagent's background work under it in the info pane
+- Improve collapsed turns
+  - Close a turn when it ends, even while subagents or background work keep running
+  - Fold skills and messages between agents into the turn, but keep subagent rows visible
+  - Keep a slash command's skill text with the message that ran it
+- Undo in the markdown editor one word at a time, like the composer
+
 ## 0.22.0-beta.2 (50)
 
 - Collapse turns into one row

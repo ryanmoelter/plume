@@ -112,6 +112,33 @@ struct ChatComposer: View, ThemedView {
         return sendNow
     }
 
+    /// What the model cycling commands run. As with Send Now, only the visible
+    /// composer of the focused pane publishes them.
+    private var modelCycleCommands: ModelCycleCommands? {
+        guard isVisible, isFocused, handOff == nil, !isCommandMode else { return nil }
+        let state = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+        let installed = AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? [])
+        let hasOtherProvider = installed.contains { $0 != state.provider }
+        return ModelCycleCommands(
+            nextModel: { cycleModel() },
+            nextProvider: state.canChangeProvider && hasOtherProvider ? { cycleProvider(installed: installed) } : nil
+        )
+    }
+
+    private func cycleModel() {
+        let state = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+        if state.cycleModel() { return }
+        Task {
+            await state.refreshModels(installed: AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? []))
+            state.cycleModel()
+        }
+    }
+
+    private func cycleProvider(installed: Set<AgentProviderKind>) {
+        ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+            .cycleProvider(installed: installed)
+    }
+
     /// Images ride only on the headless transport. A terminal tab's input is
     /// a paste into a real TUI, which has no way to carry one.
     private var acceptsImages: Bool {
@@ -540,6 +567,7 @@ struct ChatComposer: View, ThemedView {
             sendNowRequested.wrappedValue = false
         }
         .focusedSceneValue(\.sendNowAction, sendNowCommand)
+        .focusedSceneValue(\.modelCycleCommands, modelCycleCommands)
         .task(id: skillDirectory) {
             if let directory = skillDirectory { await CodexSkillStore.shared.refresh(directory: directory) }
         }

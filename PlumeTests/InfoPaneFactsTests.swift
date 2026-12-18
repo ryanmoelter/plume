@@ -304,6 +304,117 @@ struct InfoPaneFactsTests {
         #expect(facts.first?.url == URL(string: issue.url))
         #expect(facts.first?.statusWord == nil)
     }
+
+    // MARK: - Nesting under subagents
+
+    private func subagent(_ id: String, parent: String?, _ status: TaskStatus = .working) -> SubagentTranscript {
+        var subagent = subagent(id, status)
+        subagent.descriptor = SubagentDescriptor(description: id, parentAgentID: parent)
+        return subagent
+    }
+
+    private func task(_ id: String, parent: String?) -> BackgroundTaskTracker.Entry {
+        BackgroundTaskTracker.Entry(id: id, kind: .monitor, startedAt: Date(), expiresAt: nil, parentAgentID: parent)
+    }
+
+    @Test func aSubagentsTasksAndSubagentsNestUnderIt() {
+        let nesting = InfoPaneFacts.nest(
+            live: [subagent("a", parent: nil), subagent("b", parent: "a")],
+            completed: [subagent("c", parent: "a", .done)],
+            backgroundTasks: [task("t1", parent: "a"), task("t2", parent: nil), task("t3", parent: "b")]
+        )
+
+        #expect(nesting.live.map(\.id) == ["a"])
+        #expect(nesting.completed.isEmpty)
+        #expect(nesting.backgroundTasks.map(\.id) == ["t2"])
+        #expect(nesting.children["a"]?.liveSubagents.map(\.id) == ["b"])
+        #expect(nesting.children["a"]?.completedSubagents.map(\.id) == ["c"])
+        #expect(nesting.children["a"]?.backgroundTasks.map(\.id) == ["t1"])
+        #expect(nesting.children["b"]?.backgroundTasks.map(\.id) == ["t3"])
+
+        let facts = InfoPaneFacts(
+            tabID: UUID(),
+            liveSubagents: nesting.live,
+            completedSubagents: nesting.completed,
+            backgroundTasks: nesting.backgroundTasks,
+            subagentChildren: nesting.children
+        )
+        #expect(facts.subagentCount == 3)
+        #expect(facts.allLiveSubagents.map(\.id) == ["a", "b"])
+    }
+
+    @Test func workingSubagentIDsReachNestedSubagentsAndSkipStoppedOnes() {
+        let nesting = InfoPaneFacts.nest(
+            live: [subagent("a", parent: nil), subagent("b", parent: "a"), subagent("c", parent: nil, .done)],
+            completed: [],
+            backgroundTasks: []
+        )
+        let facts = InfoPaneFacts(
+            tabID: UUID(),
+            liveSubagents: nesting.live,
+            completedSubagents: nesting.completed,
+            subagentChildren: nesting.children
+        )
+
+        #expect(facts.workingSubagentIDs == ["a", "b"])
+    }
+
+    @Test func nestedTasksAreCountedAtAnyDepthAndTopLevelOnesAreNot() {
+        let nesting = InfoPaneFacts.nest(
+            live: [subagent("a", parent: nil), subagent("b", parent: "a")],
+            completed: [],
+            backgroundTasks: [task("t1", parent: "a"), task("t2", parent: nil), task("t3", parent: "b")]
+        )
+        let facts = InfoPaneFacts(
+            tabID: UUID(),
+            liveSubagents: nesting.live,
+            completedSubagents: nesting.completed,
+            backgroundTasks: nesting.backgroundTasks,
+            subagentChildren: nesting.children
+        )
+
+        #expect(facts.allNestedBackgroundTasks.map(\.id) == ["t1", "t3"])
+    }
+
+    /// A foreground parent never appears in the live list, and one that
+    /// ended may be gone from the transcript's subagents too.
+    @Test func anUnknownParentLeavesItsChildAtTheTopLevel() {
+        let nesting = InfoPaneFacts.nest(
+            live: [subagent("b", parent: "gone")],
+            completed: [],
+            backgroundTasks: [task("t1", parent: "gone")]
+        )
+
+        #expect(nesting.live.map(\.id) == ["b"])
+        #expect(nesting.backgroundTasks.map(\.id) == ["t1"])
+        #expect(nesting.children.isEmpty)
+    }
+
+    @Test func runningWorkNeverNestsUnderASettledSubagent() {
+        let nesting = InfoPaneFacts.nest(
+            live: [subagent("b", parent: "a")],
+            completed: [subagent("a", parent: nil, .done), subagent("c", parent: "a", .done)],
+            backgroundTasks: [task("t1", parent: "a")]
+        )
+
+        #expect(nesting.live.map(\.id) == ["b"])
+        #expect(nesting.completed.map(\.id) == ["a"])
+        #expect(nesting.backgroundTasks.map(\.id) == ["t1"])
+        #expect(nesting.children["a"]?.completedSubagents.map(\.id) == ["c"])
+        #expect(nesting.children["a"]?.liveSubagents.isEmpty == true)
+    }
+
+    @Test func aParentCycleLeavesItsMembersAtTheTopLevel() {
+        let nesting = InfoPaneFacts.nest(
+            live: [subagent("a", parent: "b"), subagent("b", parent: "a"), subagent("c", parent: "a"), subagent("d", parent: "d")],
+            completed: [],
+            backgroundTasks: []
+        )
+
+        #expect(nesting.live.map(\.id) == ["a", "b", "d"])
+        #expect(nesting.children["a"]?.liveSubagents.map(\.id) == ["c"])
+        #expect(nesting.children["b"] == nil)
+    }
 }
 
 @MainActor
@@ -442,8 +553,8 @@ struct InfoPaneLayoutTests {
         #expect(RemoteControlStatus(claude: .connecting) == .connecting)
         #expect(RemoteControlStatus(claude: .connected(RemoteControlLink())) == .on)
         #expect(RemoteControlStatus(claude: .failed("nope")) == .failed("nope"))
-        #expect(RemoteControlStatus.off.title == "Remote control is off")
-        #expect(RemoteControlStatus.on.title == "Remote control is on")
+        #expect(RemoteControlStatus.off.title == "Remote Control is off")
+        #expect(RemoteControlStatus.on.title == "Remote Control is on")
     }
 }
 

@@ -68,6 +68,8 @@ nonisolated struct ControlServerRequest: Decodable {
         case "injectUsage": command = .injectUsage(try InjectUsageParams(from: decoder))
         case "scrollTo": command = .scrollTo(try ScrollToParams(from: decoder))
         case "sidebar.width": command = .sidebarWidth(try SidebarWidthParams(from: decoder))
+        case "appearance": command = .appearance(try AppearanceParams(from: decoder))
+        case "activate": command = .activate(try ActivateParams(from: decoder))
         case "menu.open": command = .openMenu(try MenuOpenParams(from: decoder))
         case "menu.items": command = .menuItems
         case "menu.pick": command = .pickMenuItem(try MenuPickParams(from: decoder))
@@ -77,6 +79,8 @@ nonisolated struct ControlServerRequest: Decodable {
         case "markdown.state": command = .markdownState(try MarkdownTabParams(from: decoder))
         case "markdown.save": command = .saveMarkdown(try MarkdownTabParams(from: decoder))
         case "markdown.alert": command = .markdownAlert(try MarkdownAlertParams(from: decoder))
+        case "markdown.undo": command = .undoMarkdown(try MarkdownTabParams(from: decoder))
+        case "markdown.redo": command = .redoMarkdown(try MarkdownTabParams(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .command, in: container, debugDescription: "unknown command \"\(name)\""
@@ -133,6 +137,8 @@ nonisolated enum ControlCommand {
     case injectUsage(InjectUsageParams)
     case scrollTo(ScrollToParams)
     case sidebarWidth(SidebarWidthParams)
+    case appearance(AppearanceParams)
+    case activate(ActivateParams)
     case openMenu(MenuOpenParams)
     case menuItems
     case pickMenuItem(MenuPickParams)
@@ -142,6 +148,8 @@ nonisolated enum ControlCommand {
     case markdownState(MarkdownTabParams)
     case saveMarkdown(MarkdownTabParams)
     case markdownAlert(MarkdownAlertParams)
+    case undoMarkdown(MarkdownTabParams)
+    case redoMarkdown(MarkdownTabParams)
 }
 
 /// Scrolls the scroll view under `target` until the control is visible, or
@@ -1240,6 +1248,8 @@ nonisolated enum ControlResult: Encodable {
     case injectUsage(InjectUsageResult)
     case scrollTo(ScrollToResult)
     case sidebarWidth(SidebarWidthResult)
+    case appearance(AppearanceResult)
+    case activate(ActivateResult)
     case popupMenu(PopupMenuResult)
     case markdown(MarkdownStateResult)
     case markdownAlert(MarkdownAlertResult)
@@ -1276,6 +1286,8 @@ nonisolated enum ControlResult: Encodable {
         case .injectUsage(let v): try v.encode(to: encoder)
         case .scrollTo(let v): try v.encode(to: encoder)
         case .sidebarWidth(let v): try v.encode(to: encoder)
+        case .appearance(let v): try v.encode(to: encoder)
+        case .activate(let v): try v.encode(to: encoder)
         case .popupMenu(let v): try v.encode(to: encoder)
         case .markdown(let v): try v.encode(to: encoder)
         case .markdownAlert(let v): try v.encode(to: encoder)

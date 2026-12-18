@@ -90,6 +90,11 @@ nonisolated struct LiveBackgroundTask: Equatable {
     let id: String
     let taskType: String
     let description: String?
+    /// The id of the subagent that launched the task, which is that
+    /// subagent's `SubagentTranscript.id`. Nil when the main thread did, and
+    /// the id may name a subagent Plume never saw.
+    var parentTaskID: String? = nil
+    var startTime: Date? = nil
 
     /// Nil for a subagent, which `isSubagent` covers, and for any type not
     /// known to be a task worth staying awake for. A `Monitor` arrives as

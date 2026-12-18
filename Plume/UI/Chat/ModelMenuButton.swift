@@ -82,12 +82,12 @@ final class ModelPopupButton: NSButton {
             let defaultTitle = state.defaultModel(for: provider).map { "Default (\($0.label))" } ?? "Default"
             menu.addItem(ModelActionItem(title: defaultTitle) { state.clearModel(for: provider) })
             let models = state.models(for: provider)
-            for model in models.prefix(4) {
+            for model in ModelCycle.topLevel(models) {
                 menu.addItem(ModelActionItem(title: model.label) { state.setModel(model, provider: provider) })
             }
             let more = NSMenu(title: "More")
             more.autoenablesItems = false
-            for model in models.dropFirst(4) {
+            for model in models.dropFirst(ModelCycle.topLevelCount) {
                 more.addItem(ModelActionItem(title: model.label) { state.setModel(model, provider: provider) })
             }
             if !more.items.isEmpty { more.addItem(.separator()) }

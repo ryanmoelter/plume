@@ -48,7 +48,7 @@ enum TaskRemovalSafety {
         case .working, .waitingOnSubagents,
              .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput:
             true
-        case .notStarted, .waitingOnBackgroundTasks, .awaitingReply, .done, .drafted, .interrupted,
+        case .notStarted, .waitingOnBackgroundTasks, .monitoring, .awaitingReply, .done, .drafted, .interrupted,
              .interruptedByRestart, .error:
             false
         }

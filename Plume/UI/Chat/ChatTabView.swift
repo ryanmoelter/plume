@@ -14,6 +14,7 @@ struct ChatTabView: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.contentReadinessOwner) private var readinessOwner
     @State private var settings = AppSettings.shared
     @State private var paneFocus = PaneFocusState()
     @State private var planPresentation = PlanPresentation.hidden(.closed)
@@ -55,6 +56,7 @@ struct ChatTabView: View, ThemedView {
     /// Held here so the composer can page the list above it.
     @State private var listCommands = ChatListCommands()
     @State private var sendNowRequested = false
+    @State private var surfaceStage = ChatSurfaceStage.rows
     /// The conversation's width and the collapsed side pane's size, which
     /// decide whether the pane pins beside the chat, how far the first
     /// message starts below it, and how much room the find bar leaves it.
@@ -98,6 +100,46 @@ struct ChatTabView: View, ThemedView {
             return stored
         case .codex: return CodexItemStore.shared.transcript(forTab: tab.id)
         }
+    }
+
+    /// What the chat's list is expected to show, once every stage of the
+    /// surface has mounted; nil before that.
+    private var readinessExpectation: ChatRowsExpectation? {
+        guard surfaceStage.isReadyToReveal else { return nil }
+        return contentBranch.rowsExpectation(
+            hasConversationMessages: !conversationMessages.isEmpty,
+            isTranscriptPending: transcript == nil && isTranscriptComing
+        )
+    }
+
+    private var isTranscriptComing: Bool {
+        switch tab.provider {
+        case .claudeCode:
+            tab.sessionJSONLPath?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
+        case .codex:
+            CodexTranscriptArrival.isComing(
+                hasThreadID: tab.agentSessionID?.isEmpty == false,
+                isRestoring: CodexItemStore.shared.isRestoring(forTab: tab.id),
+                restoreFoundNoHistory: CodexItemStore.shared.restoreFoundNoHistory(forTab: tab.id),
+                sessionLoadingHistory: AgentSessionManager.shared.existingSession(for: tab.id)
+                    .map { ($0 as? CodexSession)?.isLoadingHistory ?? false }
+            )
+        }
+    }
+
+    private var contentBranch: ChatContentBranch {
+        .pick(
+            forkFailedToStart: headlessSession?.startFailure?.remedy == .redoInstead,
+            hasTranscriptMessages: !transcriptMessages.isEmpty,
+            hasConversationMessages: !conversationMessages.isEmpty,
+            hasPlan: hasPlan
+        )
+    }
+
+    private func advanceSurface(to stage: ChatSurfaceStage) {
+        guard stage.mountsMinimap else { return surfaceStage = stage }
+        // An opacity fade isn't motion, so it ignores animateChatMotion.
+        withAnimation(.easeIn(duration: 0.15)) { surfaceStage = stage }
     }
 
     private var transcriptMessages: [ChatMessage] {
@@ -379,19 +421,25 @@ struct ChatTabView: View, ThemedView {
             forge: StackStore.shared.forge(for: gitDirectory)
         )
         stack?.ignoredChecks = PullRequestStore.shared.ignoredPendingChecks(for: gitDirectory)
-        return InfoPaneFacts(
-            tabID: tab.id,
-            parentSession: relations.parent.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
-            childSessions: relations.children.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
-            liveSubagents: split.live,
-            completedSubagents: split.completed,
-            workflows: workflowRuns,
+        let nesting = InfoPaneFacts.nest(
+            live: split.live,
+            completed: split.completed,
             // A run with a matching entry gets its own section instead of a
             // background-task row, though it still keeps the Mac awake
             // through this same tracker. An entry with no matching run (not
             // parsed yet, say) still shows as a background task.
             backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id)
-                .filter { !($0.kind == .workflow && workflowTaskIDs.contains($0.id)) },
+                .filter { !($0.kind == .workflow && workflowTaskIDs.contains($0.id)) }
+        )
+        return InfoPaneFacts(
+            tabID: tab.id,
+            parentSession: relations.parent.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
+            childSessions: relations.children.map { Self.sessionFacts(for: $0, ownBranch: branch?.name) },
+            liveSubagents: nesting.live,
+            completedSubagents: nesting.completed,
+            workflows: workflowRuns,
+            backgroundTasks: nesting.backgroundTasks,
+            subagentChildren: nesting.children,
             planTitle: hasPlan ? planTitle : nil,
             folder: checkout?.projectName ?? gitDirectory.map { ($0 as NSString).lastPathComponent },
             folderRows: FolderRowsCache.shared.rows(for: tab.id),
@@ -518,10 +566,10 @@ struct ChatTabView: View, ThemedView {
     private func content(linearLinks: [LinkedLinearIssue]) -> some View {
         // A fork that never started has only the inherited history to show,
         // which would hide why it failed and what to do instead.
-        if let startFailure = headlessSession?.startFailure, startFailure.remedy == .redoInstead,
-           transcriptMessages.isEmpty {
+        let branch = contentBranch
+        if branch == .forkStartFailure, let startFailure = headlessSession?.startFailure {
             startFailureState(startFailure)
-        } else if !conversationMessages.isEmpty || hasPlan {
+        } else if branch == .conversation {
             conversationView(messages: conversationMessages, linearLinks: linearLinks)
         } else if let untrustedPath {
             untrustedDirectoryState(path: untrustedPath)
@@ -574,6 +622,14 @@ struct ChatTabView: View, ThemedView {
         .chatLinkHandling(directory: gitDirectory.map { URL(fileURLWithPath: $0) })
         .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
         .onAppear { registerWatchIfNeeded() }
+        .onAppear {
+            ContentReadiness.shared.chatMounted(tabID: tab.id, owner: readinessOwner)
+            ChatSurfaceStage.mount(after: .rows, advanceSurface)
+        }
+        .onChange(of: readinessExpectation, initial: true) { _, expectation in
+            if let expectation { ContentReadiness.shared.setChatSurface(expectation, tabID: tab.id, owner: readinessOwner) }
+        }
+        .onDisappear { ContentReadiness.shared.chatUnmounted(tabID: tab.id, owner: readinessOwner) }
         .task(id: folderRowsInput) {
             let input = folderRowsInput
             let rows = await Task.detached { input.rows() }.value
@@ -1300,6 +1356,7 @@ struct ChatTabView: View, ThemedView {
             trailingReserve: geometry.chatTrailingReserve,
             topTrailingReserve: geometry.isPinned ? 0 : collapsedInfoPaneSize.width + geometry.trailingInset,
             sidePane: sideInfoPane(geometry: geometry, linearLinks: linearLinks),
+            stage: surfaceStage,
             panelGlass: planGlass,
             commands: listCommands
         )
@@ -1314,9 +1371,11 @@ struct ChatTabView: View, ThemedView {
         .overlay(alignment: .bottom) {
             let reserve = geometry.chatTrailingReserve
             // Moves with the chat's own horizontal shift.
-            bottomChrome(transcript: transcript)
-                .padding(.trailing, reserve)
-                .animation(.easeOut(duration: 0.22), value: reserve)
+            if surfaceStage.mountsComposer {
+                bottomChrome(transcript: transcript)
+                    .padding(.trailing, reserve)
+                    .animation(.easeOut(duration: 0.22), value: reserve)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             let redraws = !sideInfoPaneGeometry(width: width)
@@ -1501,7 +1560,7 @@ struct ChatTabView: View, ThemedView {
         // padding makes the content taller than the viewport by the
         // composer's height, and the screen then scrolls with room to spare.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            emptyStateComposer(isComposerEnabled: isComposerEnabled)
+            if surfaceStage.mountsComposer { emptyStateComposer(isComposerEnabled: isComposerEnabled) }
         }
     }
 
