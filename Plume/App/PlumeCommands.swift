@@ -69,6 +69,10 @@ struct SendNowActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+struct ModelCycleCommandsKey: FocusedValueKey {
+    typealias Value = ModelCycleCommands
+}
+
 extension FocusedValues {
     var newTaskAction: (() -> Void)? {
         get { self[NewTaskActionKey.self] }
@@ -103,6 +107,11 @@ extension FocusedValues {
     var taskCommands: TaskCommands? {
         get { self[TaskCommandsKey.self] }
         set { self[TaskCommandsKey.self] = newValue }
+    }
+
+    var modelCycleCommands: ModelCycleCommands? {
+        get { self[ModelCycleCommandsKey.self] }
+        set { self[ModelCycleCommandsKey.self] = newValue }
     }
 
     var sendNowAction: (() -> Void)? {
@@ -166,6 +175,7 @@ struct PlumeCommands: Commands {
     @FocusedValue(\.taskCommands) private var task
     @FocusedValue(\.selectAdjacentTask) private var selectAdjacentTask
     @FocusedValue(\.sendNowAction) private var sendNow
+    @FocusedValue(\.modelCycleCommands) private var modelCycle
     @FocusedValue(\.chatFindCommands) private var chatFind
 
     /// The chord this menu is *built* with. SwiftUI never re-evaluates a
@@ -313,6 +323,15 @@ struct PlumeCommands: Commands {
             Button("Send Now") { sendNow?() }
                 .keyboardShortcut(shortcut(for: .sendNow))
                 .disabled(sendNow == nil)
+
+            Button("Next Model") { modelCycle?.nextModel?() }
+                .keyboardShortcut(shortcut(for: .nextModel))
+                .plumeID(AccessibilityID.nextModelCommand)
+                .disabled(modelCycle?.nextModel == nil)
+            Button("Next Provider") { modelCycle?.nextProvider?() }
+                .keyboardShortcut(shortcut(for: .nextProvider))
+                .plumeID(AccessibilityID.nextProviderCommand)
+                .disabled(modelCycle?.nextProvider == nil)
 
             if task?.isReviewEnabled == true {
                 Divider()

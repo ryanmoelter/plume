@@ -703,6 +703,8 @@ enum AccessibilityID {
     // MARK: Review
 
     static let newReviewTabCommand = "new-review-tab-command"
+    static let nextModelCommand = "next-model-command"
+    static let nextProviderCommand = "next-provider-command"
     static let toggleReviewPaneCommand = "toggle-review-pane-command"
     static let reviewTab = "review-tab"
     static let reviewFileList = "review-file-list"

@@ -77,7 +77,7 @@ struct ShortcutRecorder: NSViewRepresentable {
             )
             guard
                 !modifiers.isEmpty,
-                let characters = event.charactersIgnoringModifiers?.lowercased(),
+                let characters = event.charactersIgnoringModifiers.map({ $0 == "\u{19}" ? "\t" : $0.lowercased() }),
                 let key = characters.first,
                 characters.count == 1
             else {
