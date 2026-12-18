@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import SwiftData
 import Testing
 @testable import Plume
 
@@ -681,6 +682,12 @@ struct ConversationSearchPreviewTests {
         model.focusedTabDidChange(to: UUID())
         model.clear()
         #expect(restored == [start])
+
+        let edited = try await previewAgain()
+        model.focusedTabDidChange(to: edited)
+        service.composerDidEdit(tabID: edited)
+        model.clear()
+        #expect(restored == [start])
     }
 }
 
@@ -736,7 +743,9 @@ struct ConversationSearchFollowUpTests {
     private func model(_ service: ConversationSearchService, findBars: FindBars) -> ConversationSearchModel {
         let model = ConversationSearchModel(service: service, previewDelay: .zero)
         model.install(
-            open: { hit, query, _ in findBars.open[hit.tabID] = query },
+            open: { hit, query, _ in
+                if hit.messageID != nil { findBars.open[hit.tabID] = query }
+            },
             findBars: findBars.bars
         )
         return model
@@ -822,6 +831,31 @@ struct ConversationSearchFollowUpTests {
         #expect(model.previewFindBars.isEmpty)
         model.clear()
         #expect(findBars.closed.isEmpty)
+    }
+
+    @Test func aTitleRowClosesTheFindBarAPreviewOpenedOnItsTab() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, live, _) = try await indexedService()
+        let findBars = FindBars()
+        let model = model(service, findBars: findBars)
+        // Matches tab 0's title and its message "A needle in tab 0".
+        try await search("tab 0", in: model)
+        let rows = try #require(model.results?.rows)
+        #expect(rows.map(\.id) == ["title/\(live.uuidString)", "\(live.uuidString)/u0"])
+
+        model.moveSelection(by: 1)
+        await model.previewJob?.value
+        #expect(findBars.open[live] == "tab 0")
+        model.moveSelection(by: -1)
+        await model.previewJob?.value
+        #expect(findBars.closed == [live])
+        #expect(model.previewFindBars.isEmpty)
+
+        model.moveSelection(by: 1)
+        await model.previewJob?.value
+        model.open(rows[0])
+        #expect(findBars.closed == [live, live])
+        #expect(findBars.open[live] == nil)
     }
 
     @Test func returnOnAnArchivedHitMovesItsTaskToTheLiveResults() async throws {
@@ -987,5 +1021,51 @@ struct ChatFindLandingTests {
         model.open(query: "needle", focusingMessageID: "u2")
         model.setQuery("other")
         #expect(!model.holdsPendingLanding)
+    }
+}
+
+/// Every tab is searched by title, and only Claude agent tabs with a
+/// conversation by message. A database that can't be searched still shows
+/// title matches.
+@MainActor
+struct ConversationSearchTitleScopeTests {
+    @Test func everyTabIsATitleCandidateButOnlyConversationsAreIndexed() throws {
+        let context = ModelContext(try ModelContainer(
+            for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
+            configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
+        ))
+        let task = WorkTask(title: "Mixed", orderIndex: 0)
+        context.insert(task)
+        let kinds: [(TabKind, AgentProviderKind?, String?)] = [
+            (.agent, .claudeCode, "session"), (.terminal, nil, nil), (.agent, .codex, "thread"), (.agent, .claudeCode, nil),
+        ]
+        for (index, (kind, provider, session)) in kinds.enumerated() {
+            let tab = TaskTab(kind: kind, orderIndex: index, task: task)
+            tab.providerID = provider?.rawValue
+            tab.agentSessionID = session
+            context.insert(tab)
+            task.tabs.append(tab)
+        }
+
+        let snapshot = ConversationSearchTab.snapshot(of: [task])
+        #expect(snapshot.count == 4)
+        #expect(snapshot.map(\.indexesMessages) == [true, false, false, false])
+        #expect(snapshot.allSatisfy { !$0.namesTab })
+        #expect(snapshot.map(\.showsChat) == [true, false, true, true])
+    }
+
+    @Test func titleMatchesPublishWhenTheDatabaseCannotOpen() async throws {
+        let blocker = FileManager.default.temporaryDirectory.appending(path: "conversation-search-blocked-\(UUID().uuidString)")
+        try Data().write(to: blocker)
+        defer { try? FileManager.default.removeItem(at: blocker) }
+        let index = ConversationSearchIndex(url: blocker.appending(path: "index.sqlite"))
+        let tab = ConversationSearchTab(
+            tabID: UUID(), taskID: UUID(), taskTitle: "Find the needle", tabTitle: "Shell",
+            isArchived: false, namesTab: false, showsChat: false, indexesMessages: false
+        )
+
+        let results = await index.search("needle", tabs: [tab])
+        #expect(results.live.map(\.taskID) == [tab.taskID])
+        #expect(results.rows.map(\.id) == ["title/\(tab.tabID.uuidString)"])
     }
 }

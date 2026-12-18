@@ -13,6 +13,9 @@ nonisolated struct ConversationSearchTab: Equatable, Sendable {
     /// Whether the tab draws Plume's chat, where a result can land in the
     /// find bar. A terminal-transport tab draws the CLI's own interface.
     var showsChat: Bool
+    /// False for a tab searched by its title only: a terminal, a Codex tab,
+    /// or an agent tab with no conversation yet.
+    var indexesMessages = true
     var transcriptPath: String?
     var sessionID: String?
     var workingDirectory: String?

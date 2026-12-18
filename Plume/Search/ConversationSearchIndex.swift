@@ -49,19 +49,20 @@ actor ConversationSearchIndex {
     }
 
     /// `tabs` in the order title matches list their tasks.
+    /// Title matches still publish when the database can't be searched.
     func search(_ query: String, tabs: [ConversationSearchTab]) -> ConversationSearchResults {
-        guard let database = openDatabase() else { return ConversationSearchResults(query: query) }
+        let database = openDatabase()
+        var hits: [ConversationSearchRawHit] = []
         do {
-            let hits = try database.matches(query, limit: Self.hitLimit)
-            var results = ConversationSearchGrouping.group(hits, query: query, tabs: tabs) { rowIDs in
-                (try? database.texts(rowIDs: rowIDs)) ?? [:]
-            }
-            results.isTruncated = hits.count >= Self.hitLimit
-            return results
+            hits = try database?.matches(query, limit: Self.hitLimit) ?? []
         } catch {
             Log.search.error("Search failed: \(String(describing: error), privacy: .public)")
-            return ConversationSearchResults(query: query)
         }
+        var results = ConversationSearchGrouping.group(hits, query: query, tabs: tabs) { rowIDs in
+            (try? database?.texts(rowIDs: rowIDs)) ?? [:]
+        }
+        results.isTruncated = hits.count >= Self.hitLimit
+        return results
     }
 
     private func openDatabase() -> ConversationSearchDatabase? {

@@ -97,7 +97,7 @@ final class ConversationSearchService {
     /// Live tabs first; archived tabs after them, at a lower priority. Each
     /// pass re-runs the searches showing, so their results arrive as it lands.
     func refresh() async {
-        let tabs = snapshot()
+        let tabs = snapshot().filter(\.indexesMessages)
         let index = index
         await index.prune(keeping: Set(tabs.map(\.tabID)))
         let known = await index.indexedTabIDs()
@@ -308,7 +308,7 @@ final class ConversationSearchModel {
         returnTabID = returnsOnEscape ? hit.tabID : nil
         origin = nil
         previewedTabID = nil
-        previewFindBars[hit.tabID] = nil
+        releasePreviewFindBar(for: hit)
         // The live query may be newer than the rows shown.
         opener(hit, results.query, .open)
         if wasArchived {
@@ -330,14 +330,22 @@ final class ConversationSearchModel {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self, selectedRowID == row.id else { return }
             let tabID = hit.tabID
+            if hit.messageID == nil { releasePreviewFindBar(for: hit) }
             let wasOpen = findBars.isOpen(tabID)
             if origin == nil { origin = currentOrigin() }
             previewedTabID = tabID
             opener(hit, results.query, .preview)
-            if findBars.isOpen(tabID), !wasOpen || previewFindBars[tabID] != nil {
+            if hit.messageID != nil, findBars.isOpen(tabID), !wasOpen || previewFindBars[tabID] != nil {
                 previewFindBars[tabID] = results.query
             }
         }
+    }
+
+    /// A message hit keeps the bar a preview opened, as the user's now. A
+    /// title match lands on no message, so the bar closes.
+    private func releasePreviewFindBar(for hit: ConversationSearchHit) {
+        guard let query = previewFindBars.removeValue(forKey: hit.tabID) else { return }
+        if hit.messageID == nil { findBars.close(hit.tabID, query) }
     }
 
     private func closePreviewFindBars() {
@@ -361,8 +369,12 @@ final class ConversationSearchModel {
         return true
     }
 
+    /// Typing is the user acting where they are, so clearing the search
+    /// leaves them there.
     func composerDidEdit(tabID: UUID) {
         if returnTabID == tabID { returnTabID = nil }
+        origin = nil
+        previewedTabID = nil
     }
 
     /// For Esc, a nil tab, such as Home, is not a different tab. For the
@@ -403,18 +415,17 @@ final class ConversationSearchModel {
 }
 
 extension ConversationSearchTab {
-    /// Every Claude agent tab in `tasks` that has a conversation, live tasks
-    /// before archived ones and the most recently opened task first.
+    /// Every tab in `tasks`, for their titles, live tasks before archived
+    /// ones and the most recently opened task first. Only Claude agent tabs
+    /// with a conversation index their messages.
     static func snapshot(of tasks: [WorkTask]) -> [ConversationSearchTab] {
         let ordered = tasks.filter { !$0.isSurface }.sorted { lhs, rhs in
             if lhs.isArchived != rhs.isArchived { return !lhs.isArchived }
             return (lhs.lastOpenedAt ?? .distantPast) > (rhs.lastOpenedAt ?? .distantPast)
         }
         return ordered.flatMap { task -> [ConversationSearchTab] in
-            let tabs = task.orderedLiveTabs.filter { tab in
-                tab.kind == .agent && tab.provider == .claudeCode
-                    && (tab.sessionJSONLPath?.isEmpty == false || tab.agentSessionID?.isEmpty == false)
-            }
+            let tabs = task.orderedLiveTabs
+            let indexedCount = tabs.count(where: indexesMessages)
             let taskTitle = TitleStore.shared.displayTitle(for: task)
             return tabs.map { tab in
                 ConversationSearchTab(
@@ -423,14 +434,20 @@ extension ConversationSearchTab {
                     taskTitle: taskTitle,
                     tabTitle: TitleStore.shared.displayTitle(forTab: tab) ?? tab.displayTitle,
                     isArchived: task.isArchived,
-                    namesTab: tabs.count > 1,
-                    showsChat: tab.transport == .headless,
+                    namesTab: indexedCount > 1,
+                    showsChat: tab.kind == .agent && tab.transport == .headless,
+                    indexesMessages: indexesMessages(tab),
                     transcriptPath: tab.sessionJSONLPath.flatMap { $0.isEmpty ? nil : $0 },
                     sessionID: tab.agentSessionID.flatMap { $0.isEmpty ? nil : $0 },
                     workingDirectory: tab.workingDirectoryPath
                 )
             }
         }
+    }
+
+    private static func indexesMessages(_ tab: TaskTab) -> Bool {
+        tab.kind == .agent && tab.provider == .claudeCode
+            && (tab.sessionJSONLPath?.isEmpty == false || tab.agentSessionID?.isEmpty == false)
     }
 
     static func snapshot(in context: ModelContext) -> [ConversationSearchTab] {
