@@ -3,8 +3,9 @@ import SwiftUI
 
 extension View {
     /// Runs `action` on the mouse-down, the way a list selects, rather than
-    /// on the mouse-up a tap waits for. Simultaneous, so the view's drag and
-    /// taps still start. A control-click is left to the context menu.
+    /// on the mouse-up a tap waits for. A spatial event gesture, because a
+    /// simultaneous `DragGesture` claims the mouse drag and `.onDrag` never
+    /// starts. A control-click is left to the context menu.
     func onPress(perform action: @escaping @MainActor () -> Void) -> some View {
         modifier(PressAction(action: action))
     }
@@ -16,7 +17,7 @@ private struct PressAction: ViewModifier {
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(
-            DragGesture(minimumDistance: 0).updating($isPressed) { _, isPressed, _ in
+            SpatialEventGesture().updating($isPressed) { _, isPressed, _ in
                 guard !isPressed else { return }
                 isPressed = true
                 guard !NSEvent.modifierFlags.contains(.control) else { return }
