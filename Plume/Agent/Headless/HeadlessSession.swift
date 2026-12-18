@@ -1507,7 +1507,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                         description: task.description,
                         startedAt: task.startTime ?? now,
                         expiresAt: nil,
-                        parentAgentID: task.parentTaskID
+                        parentAgentID: task.parentTaskID,
+                        derivesOutputPath: task.derivesOutputPath
                     )
                 }
             })

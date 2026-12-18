@@ -731,9 +731,9 @@ struct ChatTabView: View, ThemedView {
                     target: openBackgroundTask,
                     isRunning: BackgroundTaskTracker.shared.inFlight(tabID: tab.id).contains { $0.id == openBackgroundTask.id },
                     glass: planGlass,
-                    onOpenInTerminal: {
+                    onOpenInTerminal: { path in
                         BackgroundTaskOutputOverlay.openInTerminal(
-                            path: openBackgroundTask.outputPath, beside: tab, in: task, context: modelContext
+                            path: path, beside: tab, in: task, context: modelContext
                         )
                         self.openBackgroundTask = nil
                     },

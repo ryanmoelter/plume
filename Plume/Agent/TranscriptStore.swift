@@ -557,7 +557,7 @@ final class TranscriptStore {
         let fold: TranscriptFold
         let transcript: Transcript
         let backgroundTasks: [BackgroundTaskTracker.Entry]
-        let tasksDirectory: String?
+        let tasksDirectories: [String]
         let transcriptEvidence: [LinearEvidence]
         let references: ConversationReferences
         let referenceCache: ConversationReferenceScanner.Cache
@@ -596,7 +596,7 @@ final class TranscriptStore {
             self.fold = fold
             self.transcript = transcript
             backgroundTasks = snapshot.backgroundTasks
-            tasksDirectory = BackgroundTaskOutput.tasksDirectory(
+            tasksDirectories = BackgroundTaskOutput.tasksDirectories(
                 transcriptPath: transcriptPath, named: snapshot.tasksDirectories
             )
             transcriptEvidence = timings.time(\.linear) { LinearActivityScanner.scan(transcript.messages, subagent: nil) }
@@ -849,7 +849,7 @@ final class TranscriptStore {
                     self.backgroundTasks.replace(
                         tabID: tabID,
                         entries: self.isTabLive(tabID) ? parsed.parent.backgroundTasks : [],
-                        tasksDirectory: parsed.parent.tasksDirectory
+                        tasksDirectories: parsed.parent.tasksDirectories
                     )
                     self.backgroundTasks.replaceSubagentTaskNames(
                         tabID: tabID, names: parsed.subagentTaskNames, carrying: merge.carried

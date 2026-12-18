@@ -74,15 +74,35 @@ struct BackgroundTaskOutputTests {
         let lines = [toolUse(id: "toolu_1", name: "Bash", background: true), toolResult(id: "toolu_1", text: bashAcknowledgement("bq1"))]
         for entry in TranscriptParser.decodedEntries(in: transcript(lines)) { state.consume(entry) }
         let fork = "/Users/me/.claude/projects/-Users-example-Code-widget/f0f0f0f0.jsonl"
+        let forkDefault = "/private/tmp/claude-\(getuid())/-Users-example-Code-widget/f0f0f0f0/tasks"
 
-        let fallback = BackgroundTaskOutput.tasksDirectory(transcriptPath: fork, named: state.tasksDirectories) { _ in "default" }
-        let parent = BackgroundTaskOutput.tasksDirectory(
-            transcriptPath: "/Users/me/.claude/projects/-Users-example-Code-widget/8c37f2a5.jsonl",
-            named: state.tasksDirectories
-        ) { _ in "default" }
+        #expect(BackgroundTaskOutput.tasksDirectories(transcriptPath: fork, named: state.tasksDirectories) == [forkDefault])
+    }
 
-        #expect(fallback == "default")
-        #expect(parent == tasks)
+    /// Whether the CLI's folder follows a move to another project is
+    /// unmeasured, so the folder named before the move stays a candidate
+    /// beside the default for the new key.
+    @Test func aMovedSessionKeepsBothFolders() {
+        let moved = "/Users/me/.claude/projects/-Users-example-Code-widget-worktree/8c37f2a5.jsonl"
+        let movedDefault = "/private/tmp/claude-\(getuid())/-Users-example-Code-widget-worktree/8c37f2a5/tasks"
+
+        #expect(BackgroundTaskOutput.tasksDirectories(transcriptPath: moved, named: ["8c37f2a5": tasks]) == [tasks, movedDefault])
+    }
+
+    /// The default folder counts before it exists, since a subagent's
+    /// Monitor can be a session's first task.
+    @Test func theDefaultFolderIsACandidateBeforeItExists() {
+        let transcript = "/Users/me/.claude/projects/-Users-example-nowhere/\(UUID().uuidString).jsonl"
+
+        #expect(BackgroundTaskOutput.tasksDirectories(transcriptPath: transcript, named: [:]).count == 1)
+    }
+
+    @Test func theFirstExistingCandidateWins() throws {
+        let url = try writeFile("x")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        #expect(BackgroundTaskOutput.firstExisting(["/nonexistent/\(UUID()).output", url.path]) == url.path)
+        #expect(BackgroundTaskOutput.firstExisting(["/nonexistent/\(UUID()).output"]) == nil)
     }
 
     @Test func theNewestFolderForASessionWins() {
@@ -113,18 +133,49 @@ struct BackgroundTaskOutputTests {
         #expect(tracker.inFlight(tabID: tabID).first?.outputPath == "/out/b1.output")
     }
 
+    @Test func anExplicitPathComesBeforeTheFolders() {
+        let tracker = BackgroundTaskTracker()
+        let tabID = UUID()
+        tracker.replace(tabID: tabID, entries: [
+            .init(id: "b1", kind: .backgroundCommand, startedAt: start, expiresAt: nil, outputPath: "/out/b1.output"),
+        ], tasksDirectories: [tasks])
+
+        #expect(tracker.inFlight(tabID: tabID, now: start).first?.outputPaths == ["/out/b1.output", "\(tasks)/b1.output"])
+    }
+
+    /// Nobody has measured where an MCP monitor writes, so its row stays
+    /// unclickable rather than guessing.
+    @Test func anMCPMonitorGetsNoDerivedPath() {
+        let tracker = BackgroundTaskTracker()
+        let tabID = UUID()
+        tracker.replace(tabID: tabID, entries: [], tasksDirectories: [tasks])
+        tracker.replaceLive(tabID: tabID, entries: [
+            .init(id: "m1", kind: .monitor, startedAt: start, expiresAt: nil, derivesOutputPath: false),
+        ])
+
+        #expect(tracker.inFlight(tabID: tabID).first?.outputPaths == [])
+    }
+
+    @Test func onlyALocalBashTaskDerivesAPath() {
+        func task(_ type: String) -> LiveBackgroundTask {
+            LiveBackgroundTask(id: "t", taskType: type, description: nil)
+        }
+        #expect(task("local_bash").derivesOutputPath)
+        #expect(!task("monitor_mcp").derivesOutputPath)
+    }
+
     @Test func aMonitorsOutputIsFoundInTheTasksFolder() {
         let tracker = BackgroundTaskTracker()
         let tabID = UUID()
-        tracker.replace(tabID: tabID, entries: [], tasksDirectory: tasks)
+        tracker.replace(tabID: tabID, entries: [], tasksDirectories: [tasks])
         tracker.replaceLive(tabID: tabID, entries: [
             .init(id: "bm1", kind: .monitor, startedAt: start, expiresAt: nil),
             .init(id: "w1", kind: .workflow, startedAt: start, expiresAt: nil),
         ])
 
-        let byID = Dictionary(uniqueKeysWithValues: tracker.inFlight(tabID: tabID).map { ($0.id, $0.outputPath) })
-        #expect(byID["bm1"] == "\(tasks)/bm1.output")
-        #expect(byID["w1"] == .some(nil))
+        let byID = Dictionary(uniqueKeysWithValues: tracker.inFlight(tabID: tabID).map { ($0.id, $0.outputPaths) })
+        #expect(byID["bm1"] == ["\(tasks)/bm1.output"])
+        #expect(byID["w1"] == [])
     }
 
     @Test func withoutAFolderATaskHasNoOutputPath() {
@@ -132,7 +183,7 @@ struct BackgroundTaskOutputTests {
         let tabID = UUID()
         tracker.replaceLive(tabID: tabID, entries: [.init(id: "bm1", kind: .monitor, startedAt: start, expiresAt: nil)])
 
-        #expect(tracker.inFlight(tabID: tabID).first?.outputPath == nil)
+        #expect(tracker.inFlight(tabID: tabID).first?.outputPaths == [])
     }
 
     // MARK: - Reading

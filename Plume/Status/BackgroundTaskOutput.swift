@@ -77,17 +77,23 @@ nonisolated enum BackgroundTaskOutput {
         return lines.joined(separator: "\n")
     }
 
-    /// The folder a session's tasks write to. A folder the transcript named
-    /// counts only when it belongs to this session: a forked transcript first
-    /// names its parent's folder, and a move to another project changes the
-    /// key. `named` is keyed by session id, holding the newest folder named.
-    static func tasksDirectory(
-        transcriptPath: String,
-        named: [String: String],
-        fallback: (String) -> String? = defaultTasksDirectory(transcriptPath:)
-    ) -> String? {
+    /// The folders a session's tasks may write to, best first: the newest
+    /// one the transcript named for this session, then the default folder
+    /// for the transcript's current project key. A folder named for another
+    /// session never counts, since a forked transcript first names its
+    /// parent's. Whether the CLI's folder follows a move to another project
+    /// (`EnterWorktree`, `/cd`) is unmeasured, so both stay candidates and
+    /// the reader opens whichever file exists.
+    static func tasksDirectories(transcriptPath: String, named: [String: String]) -> [String] {
         let sessionID = URL(fileURLWithPath: transcriptPath).deletingPathExtension().lastPathComponent
-        return named[sessionID] ?? fallback(transcriptPath)
+        let candidates = [named[sessionID], defaultTasksDirectory(transcriptPath: transcriptPath)].compactMap { $0 }
+        return candidates.count == 2 && candidates[0] == candidates[1] ? [candidates[0]] : candidates
+    }
+
+    /// The first of `paths` that exists. Touches the disk, so call it off
+    /// the main actor.
+    static func firstExisting(_ paths: [String]) -> String? {
+        paths.first { FileManager.default.fileExists(atPath: $0) }
     }
 
     /// The session id a `tasks` folder belongs to, nil for any other path.
@@ -167,18 +173,13 @@ nonisolated enum BackgroundTaskOutput {
         return starts
     }
 
-    /// Where the CLI keeps a session's task output by default, for a session
-    /// whose transcript has not named an output path yet. Nil unless the
-    /// folder exists, since `CLAUDE_CODE_TMPDIR` can move it.
+    /// Where the CLI keeps a session's task output by default, whether or not
+    /// it exists yet. `CLAUDE_CODE_TMPDIR` can move it.
     static func defaultTasksDirectory(transcriptPath: String) -> String? {
         let transcript = URL(fileURLWithPath: transcriptPath)
         let sessionID = transcript.deletingPathExtension().lastPathComponent
         let projectKey = transcript.deletingLastPathComponent().lastPathComponent
         guard !sessionID.isEmpty, !projectKey.isEmpty else { return nil }
-        let directory = "/private/tmp/claude-\(getuid())/\(projectKey)/\(sessionID)/tasks"
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue
-        else { return nil }
-        return directory
+        return "/private/tmp/claude-\(getuid())/\(projectKey)/\(sessionID)/tasks"
     }
 }

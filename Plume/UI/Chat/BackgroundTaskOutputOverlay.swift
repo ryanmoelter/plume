@@ -9,14 +9,15 @@ struct BackgroundTaskOutputTarget: Equatable {
     let id: String
     let kind: BackgroundTaskTracker.Kind
     let title: String
-    let outputPath: String
+    /// Where the output may be, best first; never empty.
+    let outputPaths: [String]
 
     init?(_ entry: BackgroundTaskTracker.Entry) {
-        guard let outputPath = entry.outputPath else { return nil }
+        guard !entry.outputPaths.isEmpty else { return nil }
         id = entry.id
         kind = entry.kind
         title = entry.description ?? entry.kind.label
-        self.outputPath = outputPath
+        outputPaths = entry.outputPaths
     }
 }
 
@@ -44,35 +45,60 @@ final class BackgroundTaskOutputStore {
         case text(Output)
     }
 
-    let path: String
+    let candidates: [String]
+    /// The first candidate found on disk, kept once found.
+    private(set) var path: String?
     private(set) var state: State = .loading
 
     @ObservationIgnored private var watcher: FileWatcher?
+    @ObservationIgnored private var isStarted = false
+    @ObservationIgnored private var poll: Task<Void, Never>?
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var rereadRequested = false
     /// Never reused, so a view that missed a revision can tell.
     @ObservationIgnored private var revision = 0
 
-    init(path: String) {
-        self.path = path
+    init(candidates: [String]) {
+        self.candidates = candidates
     }
 
     func start() {
-        guard watcher == nil else { return }
-        let watcher = FileWatcher(url: URL(fileURLWithPath: path), createsFile: false) { [weak self] in
-            self?.read()
-        }
-        self.watcher = watcher
-        watcher.start()
+        guard !isStarted else { return }
+        isStarted = true
         read()
     }
 
     func stop() {
+        isStarted = false
+        poll?.cancel()
+        poll = nil
         watcher?.stop()
         watcher = nil
     }
 
-    private enum Reading: Sendable {
+    /// Watches the file once one exists; until then, looks again each second.
+    private func found(_ resolved: String?) {
+        guard isStarted else { return }
+        guard let resolved else {
+            guard poll == nil else { return }
+            poll = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                self?.poll = nil
+                self?.read()
+            }
+            return
+        }
+        guard path == nil else { return }
+        path = resolved
+        let watcher = FileWatcher(url: URL(fileURLWithPath: resolved), createsFile: false) { [weak self] in
+            self?.read()
+        }
+        self.watcher = watcher
+        watcher.start()
+    }
+
+    private nonisolated enum Reading: Sendable {
         case missing
         case unchanged
         case text(String, truncated: Bool, lineCount: Int, edit: BackgroundTaskOutput.Edit?)
@@ -86,23 +112,18 @@ final class BackgroundTaskOutputStore {
             return
         }
         isReading = true
-        let path = path
+        let known = path
+        let candidates = candidates
         let previous: Output? = if case .text(let output) = state { output } else { nil }
         let previousText = previous?.text
         let previousTruncated = previous?.truncated
         Task { [weak self] in
-            let reading = await Task.detached(priority: .utility) { () -> Reading in
-                guard case .text(let text, let truncated) = BackgroundTaskOutput.read(path: path) else { return .missing }
-                guard let previousText else {
-                    return .text(text, truncated: truncated, lineCount: BackgroundTaskOutput.lineCount(text), edit: nil)
-                }
-                guard let edit = BackgroundTaskOutput.edit(from: previousText, to: text) else {
-                    return truncated == previousTruncated ? .unchanged
-                        : .text(text, truncated: truncated, lineCount: BackgroundTaskOutput.lineCount(text), edit: nil)
-                }
-                return .text(text, truncated: truncated, lineCount: BackgroundTaskOutput.lineCount(text), edit: edit)
+            let (resolved, reading) = await Task.detached(priority: .utility) { () -> (String?, Reading) in
+                guard let path = known ?? BackgroundTaskOutput.firstExisting(candidates) else { return (nil, .missing) }
+                return (path, Self.reading(path: path, previousText: previousText, previousTruncated: previousTruncated))
             }.value
             guard let self else { return }
+            found(resolved)
             switch reading {
             case .missing:
                 if state != .missing { state = .missing }
@@ -123,6 +144,17 @@ final class BackgroundTaskOutputStore {
             }
         }
     }
+
+    private nonisolated static func reading(path: String, previousText: String?, previousTruncated: Bool?) -> Reading {
+        guard case .text(let text, let truncated) = BackgroundTaskOutput.read(path: path) else { return .missing }
+        let lineCount = BackgroundTaskOutput.lineCount(text)
+        guard let previousText else { return .text(text, truncated: truncated, lineCount: lineCount, edit: nil) }
+        guard let edit = BackgroundTaskOutput.edit(from: previousText, to: text) else {
+            return truncated == previousTruncated ? .unchanged
+                : .text(text, truncated: truncated, lineCount: lineCount, edit: nil)
+        }
+        return .text(text, truncated: truncated, lineCount: lineCount, edit: edit)
+    }
 }
 
 /// A background task's output, live, over the chat, shaped like
@@ -133,7 +165,8 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
     let target: BackgroundTaskOutputTarget
     let isRunning: Bool
     var glass: Glass = .regular
-    let onOpenInTerminal: () -> Void
+    /// Given the file the overlay found, or its best guess while none exists.
+    let onOpenInTerminal: (String) -> Void
     let onClose: () -> Void
 
     @State private var store: BackgroundTaskOutputStore?
@@ -149,7 +182,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
         .listItemPadding(bleed: true)
         .padding(.vertical, 8)
         .onAppear {
-            let store = BackgroundTaskOutputStore(path: target.outputPath)
+            let store = BackgroundTaskOutputStore(candidates: target.outputPaths)
             self.store = store
             store.start()
         }
@@ -176,12 +209,12 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
                     .emphasis(.subtle)
             }
             Spacer()
-            Button(action: onOpenInTerminal) {
+            Button(action: openInTerminal) {
                 Label("Open in Terminal Tab", systemImage: "terminal")
             }
             .controlSize(.small)
             .help("Follow this output with tail -f in a new terminal tab")
-            .plumeID(AccessibilityID.backgroundTaskOutputOpenInTerminal, invoke: onOpenInTerminal)
+            .plumeID(AccessibilityID.backgroundTaskOutputOpenInTerminal, invoke: openInTerminal)
             Button(action: onClose) {
                 Image(systemName: "xmark.circle.fill")
                     .emphasis(.secondary)
@@ -200,7 +233,7 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
         case .loading:
             Color.clear
         case .missing:
-            notice("This task’s output file isn’t there.", detail: target.outputPath)
+            notice("This task’s output file isn’t there.", detail: outputPath)
         case .text(let output) where output.lineCount == 0:
             notice(isRunning ? "No output yet." : "This task printed nothing.", detail: nil)
         case .text(let output):
@@ -238,6 +271,14 @@ struct BackgroundTaskOutputOverlay: View, ThemedView {
         }
         .multilineTextAlignment(.center)
         .padding(24)
+    }
+
+    private var outputPath: String {
+        store?.path ?? target.outputPaths[0]
+    }
+
+    private func openInTerminal() {
+        onOpenInTerminal(outputPath)
     }
 
     private var stateSummary: String {

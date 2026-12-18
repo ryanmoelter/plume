@@ -60,8 +60,15 @@ final class BackgroundTaskTracker {
         /// The `SubagentTranscript.id` of the subagent that started the task.
         /// Only a live list names one; nil means the main agent or unknown.
         let parentAgentID: String?
-        /// The file the CLI writes the task's output to, when known.
+        /// The file the task's own acknowledgement says it writes to.
         let outputPath: String?
+        /// False for a task type whose output file nobody has measured, such
+        /// as an MCP monitor, so only an explicit `outputPath` names one.
+        let derivesOutputPath: Bool
+        /// Where the output may be, best first: `outputPath`, then the file
+        /// named for the id in each of the tab's tasks folders. Filled by
+        /// `inFlight`; the reader opens the first that exists.
+        private(set) var outputPaths: [String] = []
 
         init(
             id: String,
@@ -70,7 +77,8 @@ final class BackgroundTaskTracker {
             startedAt: Date,
             expiresAt: Date?,
             parentAgentID: String? = nil,
-            outputPath: String? = nil
+            outputPath: String? = nil,
+            derivesOutputPath: Bool = true
         ) {
             self.id = id
             self.kind = kind
@@ -79,6 +87,7 @@ final class BackgroundTaskTracker {
             self.expiresAt = expiresAt
             self.parentAgentID = parentAgentID
             self.outputPath = outputPath
+            self.derivesOutputPath = derivesOutputPath
         }
     }
 
@@ -106,9 +115,8 @@ final class BackgroundTaskTracker {
     private var detachedInventories: [UUID: DetachedInventory] = [:]
     /// Keyed by tab, then subagent id, then task id.
     private var subagentTaskNamesByTab: [UUID: [String: [String: Name]]] = [:]
-    /// Each Claude Code tab's `tasks` folder, which names the output file of
-    /// any task whose own entry carries no path.
-    private var tasksDirectoryByTab: [UUID: String] = [:]
+    /// Each Claude Code tab's candidate `tasks` folders, best first.
+    private var tasksDirectoriesByTab: [UUID: [String]] = [:]
 
     /// Bumped when an expiry passes, so a derived reason set recomputes
     /// without anything having written to the transcript.
@@ -118,8 +126,9 @@ final class BackgroundTaskTracker {
 
     init() {}
 
-    func replace(tabID: UUID, entries: [Entry], tasksDirectory: String? = nil) {
-        if tasksDirectoryByTab[tabID] != tasksDirectory { tasksDirectoryByTab[tabID] = tasksDirectory }
+    func replace(tabID: UUID, entries: [Entry], tasksDirectories: [String] = []) {
+        let directories = tasksDirectories.isEmpty ? nil : tasksDirectories
+        if tasksDirectoriesByTab[tabID] != directories { tasksDirectoriesByTab[tabID] = directories }
         if entries.isEmpty {
             guard entriesByTab[tabID] != nil else { return }
             entriesByTab.removeValue(forKey: tabID)
@@ -147,7 +156,8 @@ final class BackgroundTaskTracker {
                 startedAt: startedAt,
                 expiresAt: entry.expiresAt,
                 parentAgentID: entry.parentAgentID,
-                outputPath: entry.outputPath
+                outputPath: entry.outputPath,
+                derivesOutputPath: entry.derivesOutputPath
             )
         }
         guard liveEntriesByTab[tabID] != carried else { return }
@@ -201,7 +211,7 @@ final class BackgroundTaskTracker {
         let removedLive = liveEntriesByTab.removeValue(forKey: tabID) != nil
         let removedDetached = detachedInventories.removeValue(forKey: tabID) != nil
         subagentTaskNamesByTab.removeValue(forKey: tabID)
-        tasksDirectoryByTab.removeValue(forKey: tabID)
+        tasksDirectoriesByTab.removeValue(forKey: tabID)
         guard removedInferred || removedLive || removedDetached else { return }
         armExpiryTimer()
     }
@@ -211,7 +221,7 @@ final class BackgroundTaskTracker {
         liveEntriesByTab.removeAll()
         detachedInventories.removeAll()
         subagentTaskNamesByTab.removeAll()
-        tasksDirectoryByTab.removeAll()
+        tasksDirectoriesByTab.removeAll()
         armExpiryTimer()
     }
 
@@ -236,9 +246,9 @@ final class BackgroundTaskTracker {
         } else {
             primary = (entriesByTab[tabID] ?? []).filter { $0.isRunning(at: now) }
         }
-        let tasksDirectory = tasksDirectoryByTab[tabID]
+        let tasksDirectories = tasksDirectoriesByTab[tabID] ?? []
         var seen = Set<String>()
-        return (primary.map { $0.locatingOutput(in: tasksDirectory) } + (detachedInventories[tabID]?.entries ?? []))
+        return (primary.map { $0.locatingOutput(in: tasksDirectories) } + (detachedInventories[tabID]?.entries ?? []))
             .filter { seen.insert($0.id).inserted }
             .sorted { $0.startedAt == $1.startedAt ? $0.id < $1.id : $0.startedAt < $1.startedAt }
     }
@@ -307,7 +317,8 @@ private extension BackgroundTaskTracker.Entry {
             startedAt: min(startedAt, inferred.startedAt),
             expiresAt: inferred.expiresAt,
             parentAgentID: parentAgentID ?? inferred.parentAgentID,
-            outputPath: outputPath ?? inferred.outputPath
+            outputPath: outputPath ?? inferred.outputPath,
+            derivesOutputPath: derivesOutputPath
         )
     }
 
@@ -320,21 +331,19 @@ private extension BackgroundTaskTracker.Entry {
             startedAt: startedAt,
             expiresAt: expiresAt,
             parentAgentID: parentAgentID,
-            outputPath: outputPath
+            outputPath: outputPath,
+            derivesOutputPath: derivesOutputPath
         )
     }
 
     /// A workflow writes no output file of its own.
-    func locatingOutput(in tasksDirectory: String?) -> Self {
-        guard outputPath == nil, kind != .workflow, let tasksDirectory else { return self }
-        return Self(
-            id: id,
-            kind: kind,
-            description: description,
-            startedAt: startedAt,
-            expiresAt: expiresAt,
-            parentAgentID: parentAgentID,
-            outputPath: (tasksDirectory as NSString).appendingPathComponent("\(id).output")
-        )
+    func locatingOutput(in tasksDirectories: [String]) -> Self {
+        var located = self
+        let derived = kind != .workflow && derivesOutputPath
+            ? tasksDirectories.map { ($0 as NSString).appendingPathComponent("\(id).output") }
+            : []
+        var seen = Set<String>()
+        located.outputPaths = ([outputPath].compactMap { $0 } + derived).filter { seen.insert($0).inserted }
+        return located
     }
 }
