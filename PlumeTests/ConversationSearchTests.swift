@@ -592,6 +592,46 @@ struct ConversationSearchPreviewTests {
         #expect(model.returnTabID == nil)
         #expect(!service.returnToSearch(fromTab: tab))
     }
+
+    @Test func clearingAfterPreviewsRestoresWhereTheSearchBegan() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, _, _) = try await indexedService()
+        let start = ConversationSearchOrigin(selection: .task(UUID()), tabID: UUID())
+        var restored: [ConversationSearchOrigin] = []
+        let model = ConversationSearchModel(service: service, previewDelay: .zero)
+        model.install(open: { _, _, _ in }, origin: { start }, restore: { restored.append($0) })
+        func previewAgain() async throws -> UUID {
+            model.setQuery("needle")
+            for _ in 0..<200 where model.results?.query != "needle" {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            model.moveSelection(by: 1)
+            model.moveSelection(by: -1)
+            await model.previewJob?.value
+            let row = try #require(model.selectedRow)
+            return try #require(model.results?.hit(for: row)?.tabID)
+        }
+
+        model.clear()
+        #expect(restored.isEmpty)
+
+        let previewed = try await previewAgain()
+        model.setQuery("ne")
+        #expect(restored.isEmpty)
+        model.focusedTabDidChange(to: previewed)
+        model.clear()
+        #expect(restored == [start])
+
+        _ = try await previewAgain()
+        model.openSelected()
+        model.clear()
+        #expect(restored == [start])
+
+        _ = try await previewAgain()
+        model.focusedTabDidChange(to: UUID())
+        model.clear()
+        #expect(restored == [start])
+    }
 }
 
 /// A preview's find bar follows the sidebar's query: a change of query, a
@@ -672,10 +712,12 @@ struct ConversationSearchFollowUpTests {
         let (service, _, _) = try await indexedService()
         let model = model(service, findBars: FindBars())
 
-        try await search("ne", in: model)
-        #expect(model.results?.isEmpty == true)
+        model.setQuery("ne")
+        #expect(!model.isActive)
+        #expect(model.results == nil)
         #expect(!model.showsNoResults)
         model.setQuery("nee")
+        #expect(model.isActive)
         #expect(!model.showsNoResults)
 
         try await search("zzz", in: model)

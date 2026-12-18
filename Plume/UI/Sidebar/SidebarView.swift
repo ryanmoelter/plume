@@ -131,9 +131,15 @@ struct SidebarView: View {
                 ConversationSearchService.shared.install { [container = context.container] in
                     ConversationSearchTab.snapshot(in: container.mainContext)
                 }
-                search.install { [context, openTaskTab] hit, query, opening in
-                    ConversationSearchLanding.open(hit, query: query, opening: opening, in: context, openTaskTab: openTaskTab)
-                }
+                search.install(
+                    open: { [context, openTaskTab] hit, query, opening in
+                        ConversationSearchLanding.open(hit, query: query, opening: opening, in: context, openTaskTab: openTaskTab)
+                    },
+                    origin: { [context, $selection] in ConversationSearchLanding.origin(of: $selection.wrappedValue, in: context) },
+                    restore: { [$selection, openTaskTab] in
+                        ConversationSearchLanding.restore($0, selection: $selection, openTaskTab: openTaskTab)
+                    }
+                )
             }
             .overlay {
                 if tasks.isEmpty, !search.isActive {

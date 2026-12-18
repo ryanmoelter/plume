@@ -28,4 +28,27 @@ enum ConversationSearchLanding {
         // A chat that mounts for this claims its composer itself.
         if opening == .open { find.commands?.focusComposer() }
     }
+
+    static func origin(of selection: SidebarSelection?, in context: ModelContext) -> ConversationSearchOrigin {
+        guard let taskID = selection?.taskID else { return ConversationSearchOrigin(selection: selection) }
+        let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.id == taskID })
+        return ConversationSearchOrigin(selection: selection, tabID: (try? context.fetch(descriptor).first)?.selectedTabID)
+    }
+
+    /// A task that has since gone, or a task with no tab, leaves the
+    /// selection where it is.
+    static func restore(
+        _ origin: ConversationSearchOrigin,
+        selection: Binding<SidebarSelection?>,
+        openTaskTab: ((UUID, UUID) -> Void)?
+    ) {
+        switch origin.selection {
+        case .task(let taskID):
+            if let tabID = origin.tabID { openTaskTab?(taskID, tabID) }
+        case .home, .reviews:
+            selection.wrappedValue = origin.selection
+        case nil:
+            break
+        }
+    }
 }

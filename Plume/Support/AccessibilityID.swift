@@ -821,7 +821,7 @@ enum AccessibilityID {
     /// The sidebar's search field; `value` is the query and `setValue` types one.
     static let sidebarSearchField = "sidebar-search-field"
     /// What the results area says instead of, or above, results: `value`
-    /// reads `indexing 12 of 300`, `too short`, `no results` or `<n> tasks`.
+    /// reads `indexing 12 of 300` or `no results`.
     static let sidebarSearchStatus = "sidebar-search-status"
     /// A task's header in the results, labelled with its title; `value` is
     /// `live` or `archived`.

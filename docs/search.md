@@ -1,6 +1,6 @@
 # Search across conversations
 
-The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations…) finds text in every Claude agent tab's conversation, archived tasks included. A non-empty query replaces the task list with results grouped by task, and hides the Home and Reviews rows. Esc or the clear button restores both.
+The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations…) finds text in every Claude agent tab's conversation, archived tasks included. A query of 3 or more characters replaces the task list with results grouped by task, and hides the Home and Reviews rows. A shorter query leaves the sidebar as it is. Esc or the clear button restores both.
 
 ## Scope
 
@@ -9,7 +9,7 @@ The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations�
 - A `<details>` block contributes its summary only.
 - Two gaps remain between the index and ⌘F. A reference chip shows a live title in place of its link text, so a raw key such as `PLUME-142` can find a message here that the chat's find bar cannot match. A collapsed message from another agent hides its tail from ⌘F, so a hit there lands on another match.
 
-Live tasks come first, then an "Archived" section. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit. "No results" shows only once the current query's own search has finished; until then the previous results stay. Opening an archived hit moves its task to the end of the live results at once, and the next search puts it in order.
+Live tasks come first, then an "Archived" section. Each task's header shows its icon and status badge, as its sidebar row does. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit. A hit's time reads as the chat's message timestamps do (`ChatTimestampFormat`). A selected archived hit adds a "Return to unarchive and open" line under its time. "No results for ‘query’" shows only once the current query's own search has finished; until then the previous results stay. Opening an archived hit moves its task to the end of the live results at once, and the next search puts it in order.
 
 Entering and leaving search swaps the task list, Home and Reviews for the results: the outgoing rows fade out before the incoming ones fade in (`AnyTransition.sidebarSearchSwap`), so the two never overlap.
 
@@ -17,7 +17,7 @@ Entering and leaving search swaps the task list, Home and Reviews for the result
 
 `Plume/Search/` owns the index, a SQLite FTS5 database at `AppPaths.searchIndexFile` (`search-index/index.sqlite` under Application Support, so a debug build has its own).
 
-- `ConversationSearchDatabase` holds the connection. Tables: `files` (one fingerprint per tab: path, size, mtime, inode), `entries` (one row per message), and `entries_fts`, an external-content FTS5 table kept in step by triggers. The tokenizer is `trigram remove_diacritics 1`, so a query matches any substring, case-insensitively and ignoring accents. Queries shorter than 3 characters match nothing; the sidebar says so.
+- `ConversationSearchDatabase` holds the connection. Tables: `files` (one fingerprint per tab: path, size, mtime, inode), `entries` (one row per message), and `entries_fts`, an external-content FTS5 table kept in step by triggers. The tokenizer is `trigram remove_diacritics 1`, so a query matches any substring, case-insensitively and ignoring accents. Queries shorter than 3 characters match nothing, so the sidebar does not search them.
 - The query is quoted as one FTS5 phrase, so operators like `AND` or `*` are plain text.
 - `PRAGMA user_version` holds `schemaVersion`. A mismatch drops and recreates the tables inside the open connection, and the next refresh refills them from the transcripts. Bump `schemaVersion` whenever the schema or the indexed text changes.
 - Only a corrupt file (`SQLITE_CORRUPT` or `SQLITE_NOTADB`) is deleted and rebuilt. The connection waits up to 5 seconds for a lock, so a second instance of the same build can share the index. Any other failure to open leaves the files alone: search is unavailable, and the index tries to open again after 30 seconds.
@@ -45,6 +45,7 @@ A transcript path is resolved in order: the tab's stored path, the path the inde
 - A find bar a preview opened closes again, without moving the keyboard, when the query changes, a search finds nothing, or the search is cleared (`ConversationSearchModel.previewFindBars`). A bar Return or a click opened stays, and so does one the user had open before the preview, or whose query the user has since changed.
 - Return opens the selected hit, and a click opens the clicked one. Either puts the keyboard in the tab's composer.
 - Esc in the field clears the query.
+- Clearing the query after a preview, by Esc or the clear button, puts back the task and tab selected before the first preview (`ConversationSearchModel.origin`). Opening a hit, or the user moving to a tab no preview chose, drops it, and a task that no longer exists leaves the selection where it is.
 
 A preview switches tasks under the focused field, so the panes must not claim the keyboard. The field conforms to `PaneFocusHolding`, and `claimsPaneFocus` skips its claim while the field is first responder and `holdsFieldFocus` is set. An open clears it, so the opened tab's composer claims the keyboard as usual.
 
@@ -61,7 +62,7 @@ After Return, Esc in that tab's composer puts the keyboard back in the field, wi
 | plumeID | What |
 |---|---|
 | `sidebar-search-field` | The field; `setValue` sets the query. Its label is `returns on escape` while Esc in a composer is armed |
-| `sidebar-search-status` | "Indexing…", "No results" or the too-short notice |
+| `sidebar-search-status` | "Indexing…" or "No results for ‘query’" |
 | `sidebar-search-group-header` | A task header; value `live` or `archived` |
 | `sidebar-search-result-row` | A hit; value is the message ID, plus `; selected` |
 | `sidebar-search-more-row` | The "N more matches" row |

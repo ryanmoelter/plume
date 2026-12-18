@@ -154,6 +154,13 @@ struct ConversationSearchFindBars {
     )
 }
 
+/// Where a window was, so clearing a search can put it back after previews
+/// moved it.
+struct ConversationSearchOrigin: Equatable {
+    var selection: SidebarSelection?
+    var tabID: UUID?
+}
+
 /// One window's search across conversations, behind its sidebar's field.
 ///
 /// The main actor only snapshots the tabs from SwiftData and publishes
@@ -180,6 +187,12 @@ final class ConversationSearchModel {
     @ObservationIgnored private let previewDelay: Duration
     @ObservationIgnored private var opener: (ConversationSearchHit, String, ConversationSearchOpening) -> Void = { _, _, _ in }
     @ObservationIgnored private var findBars = ConversationSearchFindBars.chat
+    @ObservationIgnored private var currentOrigin: () -> ConversationSearchOrigin? = { nil }
+    @ObservationIgnored private var restore: (ConversationSearchOrigin) -> Void = { _ in }
+    /// Where the window was before the first preview, until a hit is opened
+    /// or the user moves elsewhere.
+    @ObservationIgnored private(set) var origin: ConversationSearchOrigin?
+    @ObservationIgnored private var previewedTabID: UUID?
     /// The find bars a preview opened, by tab, with the query each shows.
     /// A bar the user had open already is theirs, and stays out.
     @ObservationIgnored private(set) var previewFindBars: [UUID: String] = [:]
@@ -195,11 +208,8 @@ final class ConversationSearchModel {
         self.previewDelay = previewDelay
     }
 
-    var isActive: Bool { !query.isEmpty }
-
-    var isQueryTooShort: Bool {
-        isActive && query.count < ConversationSearchDatabase.minimumQueryLength
-    }
+    /// Shorter queries match nothing, so the sidebar stays as it is.
+    var isActive: Bool { query.count >= ConversationSearchDatabase.minimumQueryLength }
 
     var indexing: ConversationSearchService.Progress? { service.indexing }
 
@@ -208,7 +218,7 @@ final class ConversationSearchModel {
     /// Only for the query's own results: until they publish, the previous
     /// query's emptiness says nothing about this one.
     var showsNoResults: Bool {
-        guard let results, !isQueryTooShort else { return false }
+        guard let results, isActive else { return false }
         return results.isEmpty && results.query == query
     }
 
@@ -219,10 +229,14 @@ final class ConversationSearchModel {
     /// Hooks the model to its window's navigation. Later calls replace it.
     func install(
         open: @escaping (ConversationSearchHit, String, ConversationSearchOpening) -> Void,
-        findBars: ConversationSearchFindBars = .chat
+        findBars: ConversationSearchFindBars = .chat,
+        origin: @escaping () -> ConversationSearchOrigin? = { nil },
+        restore: @escaping (ConversationSearchOrigin) -> Void = { _ in }
     ) {
         opener = open
         self.findBars = findBars
+        currentOrigin = origin
+        self.restore = restore
         service.register(self)
     }
 
@@ -244,10 +258,10 @@ final class ConversationSearchModel {
         cancelPreview()
         closePreviewFindBars()
         generation += 1
-        guard !newQuery.isEmpty else {
+        guard isActive else {
             results = nil
             selectedRowID = nil
-            returnTabID = nil
+            if newQuery.isEmpty { leaveSearch() }
             return
         }
         searchJob = Task { [weak self] in
@@ -259,6 +273,15 @@ final class ConversationSearchModel {
 
     func clear() {
         setQuery("")
+    }
+
+    /// Puts back what previews moved away from, unless a hit was opened.
+    private func leaveSearch() {
+        returnTabID = nil
+        previewedTabID = nil
+        guard let origin else { return }
+        self.origin = nil
+        restore(origin)
     }
 
     /// Previews the newly selected hit once the arrows pause.
@@ -283,6 +306,8 @@ final class ConversationSearchModel {
         guard var results, let hit = results.hit(for: row) else { return }
         let wasArchived = results.group(hit.taskID)?.isArchived == true
         returnTabID = returnsOnEscape ? hit.tabID : nil
+        origin = nil
+        previewedTabID = nil
         previewFindBars[hit.tabID] = nil
         // The live query may be newer than the rows shown.
         opener(hit, results.query, .open)
@@ -306,6 +331,8 @@ final class ConversationSearchModel {
             guard !Task.isCancelled, let self, selectedRowID == row.id else { return }
             let tabID = hit.tabID
             let wasOpen = findBars.isOpen(tabID)
+            if origin == nil { origin = currentOrigin() }
+            previewedTabID = tabID
             opener(hit, results.query, .preview)
             if findBars.isOpen(tabID), !wasOpen || previewFindBars[tabID] != nil {
                 previewFindBars[tabID] = results.query
@@ -338,8 +365,10 @@ final class ConversationSearchModel {
         if returnTabID == tabID { returnTabID = nil }
     }
 
-    /// A nil tab, such as Home, is not a different tab.
+    /// For Esc, a nil tab, such as Home, is not a different tab. For the
+    /// origin, anything but the previewed tab is the user moving elsewhere.
     func focusedTabDidChange(to tabID: UUID?) {
+        if tabID != previewedTabID { origin = nil }
         guard let tabID, tabID != returnTabID else { return }
         returnTabID = nil
     }

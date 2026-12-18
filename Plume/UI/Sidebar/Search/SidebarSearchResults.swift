@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 /// What the sidebar shows in place of its task list while the search field
@@ -17,7 +18,7 @@ struct SidebarSearchResults: View {
                 .plumeID(AccessibilityID.sidebarSearchStatus, value: status.value)
                 .transition(.sidebarSearchSwap)
         }
-        if let results = model.results, !model.isQueryTooShort {
+        if let results = model.results {
             ForEach(results.live) { group in
                 groupRows(group, followsHeader: false)
             }
@@ -33,24 +34,19 @@ struct SidebarSearchResults: View {
     }
 
     private var status: (text: String, value: String)? {
-        if model.isQueryTooShort {
-            return ("Type \(ConversationSearchDatabase.minimumQueryLength) or more characters", "too short")
-        }
         if let progress = model.indexing {
             return ("Indexing… \(progress.done) of \(progress.total)", "indexing \(progress.done) of \(progress.total)")
         }
         if model.showsNoResults {
-            return ("No results", "no results")
+            let query = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ("No results for \u{2018}\(query)\u{2019}", "no results")
         }
         return nil
     }
 
     @ViewBuilder
     private func groupRows(_ group: ConversationSearchGroup, followsHeader: Bool) -> some View {
-        Text(group.taskTitle)
-            .font(.body.weight(.medium))
-            .lineLimit(1)
-            .truncationMode(.tail)
+        SidebarSearchGroupHeader(group: group)
             .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
             .padding(.top, followsHeader ? 0 : SidebarMetrics.rowVerticalPadding + 4)
             .padding(.bottom, 2)
@@ -63,7 +59,7 @@ struct SidebarSearchResults: View {
         ForEach(group.hits) { hit in
             let row = ConversationSearchRow.hit(hit)
             let isSelected = model.selectedRowID == row.id
-            SidebarSearchHitRow(hit: hit, isSelected: isSelected)
+            SidebarSearchHitRow(hit: hit, isArchived: group.isArchived, isSelected: isSelected)
                 .sidebarRow(isSelected: isSelected, washID: row.id)
                 .onTapGesture { model.open(row) }
                 .id(row.id)
@@ -103,8 +99,49 @@ extension AnyTransition {
     )
 }
 
+/// The task's title, with the icon and status badge its sidebar row shows.
+private struct SidebarSearchGroupHeader: View {
+    let group: ConversationSearchGroup
+    @Query private var tasks: [WorkTask]
+
+    init(group: ConversationSearchGroup) {
+        self.group = group
+        let taskID = group.taskID
+        _tasks = Query(filter: #Predicate<WorkTask> { $0.id == taskID })
+    }
+
+    var body: some View {
+        let task = tasks.first
+        let status = task.map(TaskRowView.liveStatus(of:)) ?? .notStarted
+        let isInactive = task.map { TaskRowView.isInactive(status: status, tabKinds: $0.liveTabs.map(\.kind)) } ?? false
+        HStack(alignment: .top, spacing: 6) {
+            SidebarIconTitle(
+                icon: task.flatMap { task in
+                    task.iconName.map { SidebarTaskIcon(task: task, name: $0, isInactive: isInactive) }
+                },
+                iconMinWidth: SidebarMetrics.taskIconMinWidth,
+                spacing: 5
+            ) {
+                Text(group.taskTitle)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 4)
+            if let task {
+                StatusBadge(
+                    status: status,
+                    workStartedAt: StatusEngine.shared.workStarted(forTask: task.id),
+                    isUnread: TaskRowView.isUnread(task, status: status)
+                )
+            }
+        }
+    }
+}
+
 private struct SidebarSearchHitRow: View {
     let hit: ConversationSearchHit
+    let isArchived: Bool
     let isSelected: Bool
     @Environment(\.theme) private var theme
 
@@ -116,16 +153,23 @@ private struct SidebarSearchHitRow: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let caption {
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                captionLine(caption)
+            }
+            if isArchived, isSelected {
+                captionLine("Return to unarchive and open")
             }
         }
     }
 
+    private func captionLine(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
     private var caption: String? {
-        let time = hit.timestamp.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)) }
+        let time = hit.timestamp.map { ChatTimestampFormat.string(for: $0, now: .now) }
         let parts = [hit.tabTitle, time].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
