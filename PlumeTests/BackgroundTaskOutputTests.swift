@@ -237,6 +237,19 @@ struct BackgroundTaskOutputTests {
         #expect(applying(edit, to: old) == new)
     }
 
+    /// Every "tick" line before "mark" also starts like the new window, so
+    /// the true start is the 41st such line.
+    @Test func aMovedWindowOfRepeatedLinesKeepsWhatItShared() throws {
+        let old = String(repeating: "tick\n", count: 40) + "mark\ntick\nend\n"
+        let new = "tick\nend\nmore\n"
+        let edit = try #require(BackgroundTaskOutput.edit(from: old, to: new))
+
+        #expect(edit.dropFront == old.utf16.count - "tick\nend\n".utf16.count)
+        #expect(edit.keep == "tick\nend\n".utf16.count)
+        #expect(edit.insert == "more\n")
+        #expect(applying(edit, to: old) == new)
+    }
+
     @Test func unrelatedTextReplacesEverything() throws {
         let old = "é one\ntwo\n"
         let new = "three\nfour\n"

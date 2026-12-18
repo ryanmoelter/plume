@@ -125,11 +125,8 @@ nonisolated enum BackgroundTaskOutput {
         // More than old's last line changed, so look for a window that moved.
         let lastLineStart = old.utf16.lastIndex(of: 0x0A)
             .map { old.utf16.distance(from: old.utf16.startIndex, to: $0) } ?? 0
-        if best.keep.utf16 < lastLineStart {
-            for start in lineStarts(in: old, matchingFirstLineOf: new) {
-                let keep = commonPrefix(oldScalars[start...], new.unicodeScalars[...])
-                if keep.utf16 > best.keep.utf16 { best = (start, keep) }
-            }
+        if best.keep.utf16 < lastLineStart, let moved = movedWindow(from: old, to: new), moved.keep.utf16 > best.keep.utf16 {
+            best = moved
         }
         let dropFront = old.utf16.distance(from: old.utf16.startIndex, to: best.start)
         let insert = String(new.unicodeScalars[best.keep.end...])
@@ -157,20 +154,35 @@ nonisolated enum BackgroundTaskOutput {
         return (newIndex, utf16)
     }
 
-    /// Where in `old` the new text's first line also starts a line, for a
-    /// tail window that moved forward. Capped, since each candidate costs a walk.
-    private static func lineStarts(in old: String, matchingFirstLineOf new: String) -> [String.Index] {
-        guard let firstLineEnd = new.firstIndex(of: "\n") else { return [] }
-        let probe = String(new[...firstLineEnd])
-        var starts: [String.Index] = []
-        var searchStart = old.startIndex
-        while starts.count < 8, let match = old.range(of: probe, range: searchStart..<old.endIndex) {
-            if match.lowerBound == old.startIndex || old[old.index(before: match.lowerBound)] == "\n" {
-                starts.append(match.lowerBound)
-            }
-            searchStart = match.upperBound
+    /// The longest end of `old` that `new` starts with, for a tail window
+    /// that moved forward. One Knuth–Morris–Pratt pass, so output whose
+    /// lines all look alike still finds the true overlap in linear time.
+    private static func movedWindow(
+        from old: String,
+        to new: String
+    ) -> (start: String.UnicodeScalarView.Index, keep: (end: String.UnicodeScalarView.Index, utf16: Int))? {
+        let pattern = Array(new.unicodeScalars)
+        guard !pattern.isEmpty else { return nil }
+        var failure = [Int](repeating: 0, count: pattern.count)
+        var matched = 0
+        for i in 1..<pattern.count {
+            while matched > 0, pattern[i] != pattern[matched] { matched = failure[matched - 1] }
+            if pattern[i] == pattern[matched] { matched += 1 }
+            failure[i] = matched
         }
-        return starts
+        matched = 0
+        for scalar in old.unicodeScalars {
+            while matched > 0, matched == pattern.count || scalar != pattern[matched] {
+                matched = failure[matched - 1]
+            }
+            if scalar == pattern[matched] { matched += 1 }
+        }
+        guard matched > 0 else { return nil }
+        let oldScalars = old.unicodeScalars
+        let start = oldScalars.index(oldScalars.endIndex, offsetBy: -matched)
+        let utf16 = oldScalars[start...].reduce(0) { $0 + $1.utf16.count }
+        let end = new.unicodeScalars.index(new.unicodeScalars.startIndex, offsetBy: matched)
+        return (start, (end, utf16))
     }
 
     /// Where the CLI keeps a session's task output by default, whether or not
