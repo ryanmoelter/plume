@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The sidebar's search across conversations. ↑ and ↓ move through the
-/// results, Return opens one and Esc clears the query.
+/// results and preview each, Return opens one and Esc clears the query.
 struct SidebarSearchField: View {
     let model: ConversationSearchModel
 
@@ -11,6 +11,7 @@ struct SidebarSearchField: View {
             .frame(height: 28)
             .plumeID(
                 AccessibilityID.sidebarSearchField,
+                label: model.returnTabID == nil ? nil : "returns on escape",
                 value: model.query,
                 setValue: { model.setQuery($0) }
             )
@@ -29,6 +30,7 @@ private struct SearchField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = FocusReportingSearchField(string: query)
+        field.holdsFocus = { [weak coordinator = context.coordinator] in coordinator?.model.holdsFieldFocus ?? false }
         field.onFocus = { [weak coordinator = context.coordinator] in coordinator?.model.fieldDidTakeFocus() }
         field.onMoveToWindow = { [weak coordinator = context.coordinator, weak field] in
             guard let coordinator, let field else { return }
@@ -52,9 +54,12 @@ private struct SearchField: NSViewRepresentable {
         context.coordinator.focusIfRequested(field)
     }
 
-    final class FocusReportingSearchField: NSSearchField {
+    final class FocusReportingSearchField: NSSearchField, PaneFocusHolding {
         var onFocus: (() -> Void)?
         var onMoveToWindow: (() -> Void)?
+        var holdsFocus: () -> Bool = { false }
+
+        var holdsFocusAgainstPaneClaims: Bool { holdsFocus() }
 
         override func becomeFirstResponder() -> Bool {
             let became = super.becomeFirstResponder()

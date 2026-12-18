@@ -393,7 +393,7 @@ struct ConversationSearchModelTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let model = ConversationSearchModel(service: try await indexedService())
         var opened: [String] = []
-        model.install { _, query in opened.append(query) }
+        model.install { _, query, _ in opened.append(query) }
         try await search("needle", in: model)
         let row = try #require(model.selectedRow)
 
@@ -408,8 +408,8 @@ struct ConversationSearchModelTests {
         let first = ConversationSearchModel(service: service)
         let second = ConversationSearchModel(service: service)
         var openedIn: [String] = []
-        first.install { _, _ in openedIn.append("first") }
-        second.install { _, _ in openedIn.append("second") }
+        first.install { _, _, _ in openedIn.append("first") }
+        second.install { _, _, _ in openedIn.append("second") }
 
         try await search("needle", in: first)
         try await search("haystack", in: second)
@@ -430,7 +430,7 @@ struct ConversationSearchModelTests {
         let service = try await indexedService()
         let models = [ConversationSearchModel(service: service), ConversationSearchModel(service: service)]
         for model in models {
-            model.install { _, _ in }
+            model.install { _, _, _ in }
             try await search("needle", in: model)
         }
         let before = models.map { $0.results }
@@ -444,6 +444,153 @@ struct ConversationSearchModelTests {
         }
         #expect(before.allSatisfy { $0?.isEmpty == false })
         #expect(models.allSatisfy { $0.results?.isEmpty == true })
+    }
+}
+
+/// The arrows preview the selected hit once they pause, archived hits
+/// excepted, and Return arms Esc in the opened tab's composer to come back
+/// to the field until the user edits, moves elsewhere or clears the search.
+@MainActor
+struct ConversationSearchPreviewTests {
+    private let directory = FileManager.default.temporaryDirectory
+        .appending(path: "conversation-search-preview-\(UUID().uuidString)")
+
+    private struct Opened: Equatable {
+        var tabID: UUID
+        var opening: ConversationSearchOpening
+    }
+
+    /// One live task with two tabs, then one archived task, each tab with
+    /// one message holding "needle".
+    private func indexedService() async throws -> (ConversationSearchService, live: [UUID], archived: UUID) {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let liveTask = UUID()
+        let specs: [(task: UUID, archived: Bool)] = [(liveTask, false), (liveTask, false), (UUID(), true)]
+        var tabs: [ConversationSearchTab] = []
+        for (number, spec) in specs.enumerated() {
+            let path = directory.appending(path: "session-\(number).jsonl").path
+            let line = #"{"type":"user","uuid":"u\#(number)","timestamp":"2026-01-0\#(number + 1)T00:00:00Z","isSidechain":false,"message":{"role":"user","content":"A needle in tab \#(number)"}}"# + "\n"
+            try Data(line.utf8).write(to: URL(filePath: path))
+            tabs.append(ConversationSearchTab(
+                tabID: UUID(), taskID: spec.task, taskTitle: "Task \(number)", tabTitle: "Tab \(number)",
+                isArchived: spec.archived, namesTab: true, showsChat: true,
+                transcriptPath: path, sessionID: nil, workingDirectory: nil
+            ))
+        }
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        _ = await ConversationSearchIndexer.refresh(tabs, in: index)
+        let service = ConversationSearchService(index: index)
+        service.install { [tabs] in tabs }
+        return (service, [tabs[0].tabID, tabs[1].tabID], tabs[2].tabID)
+    }
+
+    private func model(
+        _ service: ConversationSearchService,
+        previewDelay: Duration = .zero,
+        recording opened: @escaping (Opened) -> Void
+    ) async throws -> ConversationSearchModel {
+        let model = ConversationSearchModel(service: service, previewDelay: previewDelay)
+        model.install { hit, _, opening in opened(Opened(tabID: hit.tabID, opening: opening)) }
+        model.setQuery("needle")
+        for _ in 0..<200 where model.results?.query != "needle" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(model.results?.rows.count == 3)
+        return model
+    }
+
+    @Test func arrowingPreviewsOnlyWhereItStops() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, live, _) = try await indexedService()
+        var opened: [Opened] = []
+        let model = try await model(service, previewDelay: .milliseconds(50)) { opened.append($0) }
+
+        model.moveSelection(by: 1)
+        #expect(model.holdsFieldFocus)
+        model.moveSelection(by: -1)
+        await model.previewJob?.value
+
+        let first = try #require(model.results?.live.first?.hits.first?.tabID)
+        #expect(opened == [Opened(tabID: first, opening: .preview)])
+        #expect(Set(live).contains(first))
+        #expect(model.returnTabID == nil)
+    }
+
+    @Test func anArchivedHitIsNotPreviewed() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, _, archived) = try await indexedService()
+        var opened: [Opened] = []
+        let model = try await model(service) { opened.append($0) }
+
+        model.moveSelection(by: 2)
+        await model.previewJob?.value
+        #expect(model.selectedRow.flatMap { model.results?.hit(for: $0)?.tabID } == archived)
+        #expect(opened.isEmpty)
+        #expect(!model.holdsFieldFocus)
+
+        model.openSelected()
+        #expect(opened == [Opened(tabID: archived, opening: .open)])
+    }
+
+    @Test func returnOpensWithoutWaitingAndArmsEscape() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, _, _) = try await indexedService()
+        var opened: [Opened] = []
+        let model = try await model(service, previewDelay: .seconds(60)) { opened.append($0) }
+
+        model.moveSelection(by: 1)
+        model.openSelected()
+        let tab = try #require(opened.last?.tabID)
+        #expect(opened == [Opened(tabID: tab, opening: .open)])
+        #expect(!model.holdsFieldFocus)
+        #expect(model.returnTabID == tab)
+
+        let focusRequest = model.focusRequest
+        #expect(!service.returnToSearch(fromTab: UUID()))
+        #expect(service.returnToSearch(fromTab: tab))
+        #expect(model.focusRequest == focusRequest + 1)
+        #expect(model.query == "needle")
+        #expect(model.returnTabID == nil)
+        #expect(!service.returnToSearch(fromTab: tab))
+    }
+
+    @Test func aClickOpensWithoutArmingEscape() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, _, _) = try await indexedService()
+        let model = try await model(service) { _ in }
+
+        model.openSelected()
+        let row = try #require(model.selectedRow)
+        model.open(row)
+        #expect(model.returnTabID == nil)
+    }
+
+    @Test func editingMovingAwayOrClearingDisarmsEscape() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, live, _) = try await indexedService()
+        let model = try await model(service) { _ in }
+        func armed() throws -> UUID {
+            model.openSelected()
+            return try #require(model.returnTabID)
+        }
+
+        var tab = try armed()
+        service.composerDidEdit(tabID: UUID())
+        #expect(model.returnTabID == tab)
+        service.composerDidEdit(tabID: tab)
+        #expect(!service.returnToSearch(fromTab: tab))
+
+        tab = try armed()
+        model.focusedTabDidChange(to: tab)
+        model.focusedTabDidChange(to: nil)
+        #expect(model.returnTabID == tab)
+        model.focusedTabDidChange(to: live.first { $0 != tab })
+        #expect(model.returnTabID == nil)
+
+        tab = try armed()
+        model.clear()
+        #expect(model.returnTabID == nil)
+        #expect(!service.returnToSearch(fromTab: tab))
     }
 }
 

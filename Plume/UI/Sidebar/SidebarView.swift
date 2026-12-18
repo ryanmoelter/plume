@@ -73,6 +73,7 @@ struct SidebarView: View {
                     guard let id else { return }
                     proxy.scrollTo(id)
                 }
+                .onChange(of: focusedTabID) { _, id in search.focusedTabDidChange(to: id) }
             }
             // Hand-built because `List(.sidebar)` paints its own accent
             // highlight on a row selected from code or right-clicked, with no
@@ -123,8 +124,8 @@ struct SidebarView: View {
                 ConversationSearchService.shared.install { [container = context.container] in
                     ConversationSearchTab.snapshot(in: container.mainContext)
                 }
-                search.install { [context, openTaskTab] hit, query in
-                    ConversationSearchLanding.open(hit, query: query, in: context, openTaskTab: openTaskTab)
+                search.install { [context, openTaskTab] hit, query, opening in
+                    ConversationSearchLanding.open(hit, query: query, opening: opening, in: context, openTaskTab: openTaskTab)
                 }
             }
             .overlay {
@@ -299,18 +300,27 @@ struct SidebarView: View {
             SidebarSearchField(model: search)
                 .padding(.bottom, SidebarMetrics.rowVerticalPadding)
 
-            SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
-                .sidebarRow(isSelected: selection == .home)
-                .onTapGesture(perform: selectHome)
+            if !search.isActive {
+                SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
+                    .sidebarRow(isSelected: selection == .home)
+                    .onTapGesture(perform: selectHome)
+                    .transition(.opacity)
 
-            if showsReviews {
-                SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
-                    .sidebarRow(isSelected: selection == .reviews)
-                    .onTapGesture(perform: selectReviews)
+                if showsReviews {
+                    SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
+                        .sidebarRow(isSelected: selection == .reviews)
+                        .onTapGesture(perform: selectReviews)
+                        .transition(.opacity)
+                }
             }
         }
+        .animation(.easeOut(duration: 0.15), value: search.isActive)
         .padding(.horizontal, SidebarMetrics.listHorizontalInset)
         .padding(.bottom, SidebarMetrics.pinnedBarBottomPadding)
+    }
+
+    private var focusedTabID: UUID? {
+        tasks.first { $0.id == selection?.taskID }?.selectedTabID
     }
 
     private var showsReviews: Bool {

@@ -187,10 +187,10 @@ final class ChatFindModel {
     /// `focusingMessageID` makes the first match in that message current
     /// rather than the first one below the reader. Reopening with the same
     /// query keeps the match that was current when the bar closed.
-    func open(query newQuery: String? = nil, focusingMessageID: String? = nil) {
+    func open(query newQuery: String? = nil, focusingMessageID: String? = nil, takesFocus: Bool = true) {
         let wasOpen = isOpen
         isOpen = true
-        focusRequest += 1
+        if takesFocus { focusRequest += 1 }
         let isNewQuery = newQuery.map { $0 != query } ?? false
         if let newQuery { query = newQuery }
         if let focusingMessageID {

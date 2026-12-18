@@ -56,6 +56,20 @@ final class ConversationSearchService {
         for model in models.compactMap(\.model) { model.searchAgain() }
     }
 
+    /// For Esc in a composer: whether a window took the keyboard back to its
+    /// search field because Return opened this tab from it.
+    func returnToSearch(fromTab tabID: UUID) -> Bool {
+        for model in models.compactMap(\.model) where model.returnToSearch(fromTab: tabID) {
+            return true
+        }
+        return false
+    }
+
+    /// Typing in or sending from the composer keeps its Esc for the composer.
+    func composerDidEdit(tabID: UUID) {
+        for model in models.compactMap(\.model) { model.composerDidEdit(tabID: tabID) }
+    }
+
     private struct WeakModel {
         weak var model: ConversationSearchModel?
     }
@@ -113,6 +127,15 @@ final class ConversationSearchService {
     }
 }
 
+/// How a search hit is shown.
+nonisolated enum ConversationSearchOpening {
+    /// For the arrow keys: the hit's task and tab come up, and the keyboard
+    /// stays in the search field.
+    case preview
+    /// For Return or a click: the keyboard goes to the tab's composer.
+    case open
+}
+
 /// One window's search across conversations, behind its sidebar's field.
 ///
 /// The main actor only snapshots the tabs from SwiftData and publishes
@@ -127,17 +150,27 @@ final class ConversationSearchModel {
     private(set) var selectedRowID: String?
     /// Bumped to put the keyboard in the field.
     private(set) var focusRequest = 0
+    /// The tab Return last opened, whose composer sends Esc back to the field.
+    private(set) var returnTabID: UUID?
 
+    /// Whether the field keeps the keyboard when a preview switches tasks
+    /// under it, rather than a pane claiming it.
+    @ObservationIgnored private(set) var holdsFieldFocus = false
+    @ObservationIgnored private(set) var previewJob: Task<Void, Never>?
     @ObservationIgnored private var handledFocusRequest = 0
     @ObservationIgnored private let service: ConversationSearchService
-    @ObservationIgnored private var opener: (ConversationSearchHit, String) -> Void = { _, _ in }
+    @ObservationIgnored private let previewDelay: Duration
+    @ObservationIgnored private var opener: (ConversationSearchHit, String, ConversationSearchOpening) -> Void = { _, _, _ in }
     @ObservationIgnored private var searchJob: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
 
     static let searchDelay = Duration.milliseconds(150)
+    /// Holding an arrow key switches tasks only once it lets go.
+    static let previewDelay = Duration.milliseconds(120)
 
-    init(service: ConversationSearchService = .shared) {
+    init(service: ConversationSearchService = .shared, previewDelay: Duration = ConversationSearchModel.previewDelay) {
         self.service = service
+        self.previewDelay = previewDelay
     }
 
     var isActive: Bool { !query.isEmpty }
@@ -155,7 +188,7 @@ final class ConversationSearchModel {
     }
 
     /// Hooks the model to its window's navigation. Later calls replace it.
-    func install(open: @escaping (ConversationSearchHit, String) -> Void) {
+    func install(open: @escaping (ConversationSearchHit, String, ConversationSearchOpening) -> Void) {
         opener = open
         service.register(self)
     }
@@ -175,10 +208,12 @@ final class ConversationSearchModel {
         guard newQuery != query else { return }
         query = newQuery
         searchJob?.cancel()
+        cancelPreview()
         generation += 1
         guard !newQuery.isEmpty else {
             results = nil
             selectedRowID = nil
+            returnTabID = nil
             return
         }
         searchJob = Task { [weak self] in
@@ -192,26 +227,72 @@ final class ConversationSearchModel {
         setQuery("")
     }
 
+    /// Previews the newly selected hit once the arrows pause.
     func moveSelection(by offset: Int) {
         guard let rows = results?.rows, !rows.isEmpty else { return }
         let current = rows.firstIndex { $0.id == selectedRowID }
         let next = current.map { min(max($0 + offset, 0), rows.count - 1) } ?? (offset >= 0 ? 0 : rows.count - 1)
+        guard next != current else { return }
         selectedRowID = rows[next].id
+        schedulePreview(of: rows[next])
     }
 
+    /// Return: opens the hit, and Esc in its composer comes back here.
     func openSelected() {
         guard let row = selectedRow else { return }
-        open(row)
+        open(row, returnsOnEscape: true)
     }
 
-    func open(_ row: ConversationSearchRow) {
+    func open(_ row: ConversationSearchRow, returnsOnEscape: Bool = false) {
+        cancelPreview()
         selectedRowID = row.id
         guard let results, let hit = results.hit(for: row) else { return }
         let wasArchived = results.group(hit.taskID)?.isArchived == true
+        returnTabID = returnsOnEscape ? hit.tabID : nil
         // The live query may be newer than the rows shown.
-        opener(hit, results.query)
+        opener(hit, results.query, .open)
         // The task moved out of the archive.
         if wasArchived { service.searchesAreStale() }
+    }
+
+    /// An archived hit is left for Return, since opening it unarchives its task.
+    private func schedulePreview(of row: ConversationSearchRow) {
+        cancelPreview()
+        guard let results, let hit = results.hit(for: row),
+              results.group(hit.taskID)?.isArchived != true
+        else { return }
+        holdsFieldFocus = true
+        let delay = previewDelay
+        previewJob = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, selectedRowID == row.id else { return }
+            opener(hit, results.query, .preview)
+        }
+    }
+
+    private func cancelPreview() {
+        previewJob?.cancel()
+        previewJob = nil
+        holdsFieldFocus = false
+    }
+
+    // MARK: - Esc from the composer
+
+    func returnToSearch(fromTab tabID: UUID) -> Bool {
+        guard isActive, returnTabID == tabID else { return false }
+        returnTabID = nil
+        requestFocus()
+        return true
+    }
+
+    func composerDidEdit(tabID: UUID) {
+        if returnTabID == tabID { returnTabID = nil }
+    }
+
+    /// A nil tab, such as Home, is not a different tab.
+    func focusedTabDidChange(to tabID: UUID?) {
+        guard let tabID, tabID != returnTabID else { return }
+        returnTabID = nil
     }
 
     // MARK: - Searching

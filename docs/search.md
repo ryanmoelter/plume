@@ -1,6 +1,6 @@
 # Search across conversations
 
-The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations…) finds text in every Claude agent tab's conversation, archived tasks included. A non-empty query replaces the task list with results grouped by task. Esc or the clear button restores the list.
+The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations…) finds text in every Claude agent tab's conversation, archived tasks included. A non-empty query replaces the task list with results grouped by task, and hides the Home and Reviews rows. Esc or the clear button restores both.
 
 ## Scope
 
@@ -35,15 +35,29 @@ A transcript path is resolved in order: the tab's stored path, the path the inde
 
 ## Landing on a hit
 
-`ConversationSearchLanding.open` selects the task and tab, unarchiving the task first if needed, then opens the tab's find bar with `ChatFindModel.open(query:focusingMessageID:)`. A chat that is not mounted yet keeps the landing pending until its transcript loads, then places the current match inside the hit's message. The landing stays pending until a match lands in that message, or a search over the transcript the mounted list pushed misses it; a transcript kept from before the tab was hidden does not count. A landing search in flight is never restarted by a streaming rebuild. Typing in the find bar, or closing it, drops the pending landing. A terminal-transport tab is only selected; it has no find bar.
+`ConversationSearchLanding.open` selects the task and tab, unarchiving the task first if needed, then opens the tab's find bar with `ChatFindModel.open(query:focusingMessageID:takesFocus:)`. The find bar never takes the keyboard from a landing. A chat that is not mounted yet keeps the landing pending until its transcript loads, then places the current match inside the hit's message. The landing stays pending until a match lands in that message, or a search over the transcript the mounted list pushed misses it; a transcript kept from before the tab was hidden does not count. A landing search in flight is never restarted by a streaming rebuild. Typing in the find bar, or closing it, drops the pending landing. A terminal-transport tab is only selected; it has no find bar.
 
-## Keys and control-server IDs
+## Keys and focus
 
-↑ and ↓ move the selection through the result rows, Return opens it, Esc clears the query.
+- ↑ and ↓ move the selection through the result rows and preview it: the hit's task and tab come up with the find bar on the message, and the keyboard stays in the field. The preview waits for the arrows to pause for 120 ms (`ConversationSearchModel.previewDelay`), so holding ↓ switches tasks once. An archived hit is not previewed, because opening it unarchives its task; the current task stays as it is.
+- Return opens the selected hit, and a click opens the clicked one. Either puts the keyboard in the tab's composer.
+- Esc in the field clears the query.
+
+A preview switches tasks under the focused field, so the panes must not claim the keyboard. The field conforms to `PaneFocusHolding`, and `claimsPaneFocus` skips its claim while the field is first responder and `holdsFieldFocus` is set. An open clears it, so the opened tab's composer claims the keyboard as usual.
+
+After Return, Esc in that tab's composer puts the keyboard back in the field, with the query, results and selection unchanged. The composer's autocomplete still takes Esc first, and while Return's Esc is armed it comes ahead of interrupting a turn. In the find bar, Esc still closes the bar into the composer, and the next Esc goes back to the search. `ConversationSearchModel.returnTabID` holds the armed tab, per window and in memory. It is disarmed by any of these:
+
+- Esc using it.
+- Typing in or sending from that composer.
+- Another task or tab taking focus. Home does not count.
+- A click on a result.
+- Clearing the search.
+
+## Control-server IDs
 
 | plumeID | What |
 |---|---|
-| `sidebar-search-field` | The field; `setValue` sets the query |
+| `sidebar-search-field` | The field; `setValue` sets the query. Its label is `returns on escape` while Esc in a composer is armed |
 | `sidebar-search-status` | "Indexing…", "No results" or the too-short notice |
 | `sidebar-search-group-header` | A task header; value `live` or `archived` |
 | `sidebar-search-result-row` | A hit; value is the message ID, plus `; selected` |

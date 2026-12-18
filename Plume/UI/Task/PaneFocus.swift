@@ -52,6 +52,7 @@ private struct ClaimsPaneFocus: ViewModifier {
             // that focused the pane place first responder before the check.
             DispatchQueue.main.async {
                 if defers, anchor?.containsFirstResponder == true { return }
+                if PaneFocusHold.isHeld(in: anchor?.window ?? NSApp.keyWindow) { return }
                 claim()
             }
         }
@@ -157,10 +158,29 @@ struct PaneClickProbe: NSViewRepresentable {
     }
 }
 
+/// A field that can keep the keyboard while what it drives switches tasks
+/// under it, as the sidebar search does while the arrows preview hits.
+@MainActor
+protocol PaneFocusHolding: NSTextField {
+    var holdsFocusAgainstPaneClaims: Bool { get }
+}
+
+@MainActor
+enum PaneFocusHold {
+    static func isHeld(in window: NSWindow?) -> Bool {
+        guard let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
+              let field = editor.delegate as? any PaneFocusHolding
+        else { return false }
+        return field.holdsFocusAgainstPaneClaims
+    }
+}
+
 /// The NSView behind a pane, so a claim can check where first responder is.
 @MainActor
 final class PaneAnchor {
     fileprivate weak var view: NSView?
+
+    var window: NSWindow? { view?.window }
 
     var containsFirstResponder: Bool {
         guard let view, let window = view.window else { return false }

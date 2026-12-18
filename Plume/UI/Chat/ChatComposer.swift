@@ -403,6 +403,7 @@ struct ChatComposer: View, ThemedView {
                     sendKey: settings.composerSendKey,
                     onSend: send,
                     onTextChange: { text in
+                        ConversationSearchService.shared.composerDidEdit(tabID: tab.id)
                         let sendable = sendableText(text)
                         if sendable != hasSendableText { hasSendableText = sendable }
                         if let error = addDirectoryError, error.draft != text { addDirectoryError = nil }
@@ -422,7 +423,7 @@ struct ChatComposer: View, ThemedView {
                     autocompleteHandler: autocomplete,
                     onEditQueuedMessage: editQueuedHandler,
                     onPageScroll: pageScrollHandler,
-                    onEscape: interruptOnEscape,
+                    onEscape: handleEscape,
                     onTogglePlanMode: togglePlanModeHandler,
                     recognizedSlashCommandNames: Set(availableSlashCommands(prefix: "/").map(\.name)),
                     recognizedSkillNames: Set(availableSkills.map(\.name)),
@@ -640,6 +641,16 @@ struct ChatComposer: View, ThemedView {
         .plumeID(AccessibilityID.composerStopButton)
     }
 
+    /// Esc after Return opened this tab from the sidebar search goes back
+    /// to the search, ahead of interrupting.
+    private func handleEscape(_ modifiers: NSEvent.ModifierFlags) -> Bool {
+        if modifiers.isDisjoint(with: [.command, .option, .control, .shift]),
+           ConversationSearchService.shared.returnToSearch(fromTab: tab.id) {
+            return true
+        }
+        return interruptOnEscape(modifiers)
+    }
+
     /// Unlike the stop button, never stops subagents outside a turn: Esc is
     /// too easy to press by accident to kill background work with.
     private func interruptOnEscape(_ modifiers: NSEvent.ModifierFlags) -> Bool {
@@ -741,6 +752,7 @@ struct ChatComposer: View, ThemedView {
 
     private func send() {
         guard canSend, headlessSession?.isSteering != true else { return }
+        ConversationSearchService.shared.composerDidEdit(tabID: tab.id)
         let text = drafts.draft(forTab: tab.id)
         // Plume's own commands act on a session, which a hand-off has none
         // of, so they stay in the draft rather than reaching a new agent as
