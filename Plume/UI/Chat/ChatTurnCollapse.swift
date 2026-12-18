@@ -11,7 +11,8 @@ import Foundation
 /// tool calls, subagents and the text between them. Collapsed, the turn shows
 /// the toggle row and then only what the reader still needs: the final
 /// reply, notices, the questions and plans the user answered, the subagents
-/// it started, and what the user sent mid-turn.
+/// it started, the images and videos it showed, and what the user sent
+/// mid-turn.
 ///
 /// The toggle row is a piece of its own, and the work stays ordinary pieces
 /// after it that a collapsed turn simply never builds. So a collapsed turn
@@ -556,7 +557,9 @@ enum ChatTurnCollapse {
         var hidesWork = false
     }
 
-    /// Kept: the final reply, every notice, every question or plan, which
+    /// Kept: the final reply, every notice, every image the agent wrote and
+    /// every image or video it sent with `SendUserFile` (not a tool's result
+    /// screenshots, which are work), every question or plan, which
     /// was the user's turn to answer, every subagent launch, whose row
     /// tracks work that outlives the turn, and every user-role line but the
     /// agent's own traffic (`foldsInput`). The reply is the closing run of
@@ -648,10 +651,19 @@ enum ChatTurnCollapse {
 
     private static func isKept(_ block: ChatBlock) -> Bool {
         switch block {
-        case .notice: true
-        case .toolCall(let call): call.interactive != nil || spawnsSubagent(call)
+        case .notice, .image: true
+        case .toolCall(let call): call.interactive != nil || spawnsSubagent(call) || sharesMedia(call)
         default: false
         }
+    }
+
+    /// A `SendUserFile` call that went through with an image or a video: the
+    /// agent showing the user something, which a tool's own screenshot
+    /// result is not.
+    private static func sharesMedia(_ call: ToolCall) -> Bool {
+        guard !call.didFail, let sent = call.sentFiles else { return false }
+        return !sent.inlineImages.isEmpty
+            || sent.files.contains { MarkdownMedia.videoExtensions.contains($0.pathExtension.lowercased()) }
     }
 
     /// Codex names every collab call "Agent", its wait and close included,
