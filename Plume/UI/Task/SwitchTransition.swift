@@ -136,6 +136,15 @@ enum SwitchTransitionStyle {
     #endif
 
     #if DEBUG
+    /// `PLUME_SWITCH_IGNORE_OCCLUSION=1` runs transitions in a window other
+    /// windows cover, so an agent can time them in a scratch instance behind
+    /// the user's own windows.
+    static let ignoresOcclusion = ProcessInfo.processInfo.environment["PLUME_SWITCH_IGNORE_OCCLUSION"] == "1"
+    #else
+    static let ignoresOcclusion = false
+    #endif
+
+    #if DEBUG
     static let slowFactorDefaultsKey = "PlumeSwitchAnimationScale"
     #endif
 
@@ -322,6 +331,9 @@ final class SwitchTransitionController {
         entersByScale = !reduced
         isTaskSwitchPending = true
         CATransaction.flush()
+        #if DEBUG
+        SwitchLatencyProbe.mark("exitFlushed")
+        #endif
 
         // The live chrome still shows the outgoing task until this turn
         // commits, so the old chrome crossfades only from then.
@@ -334,6 +346,9 @@ final class SwitchTransitionController {
             self.releaseTitleCover(duration: chromeDuration)
             CATransaction.flush()
             self.isTaskSwitchPending = false
+            #if DEBUG
+            SwitchLatencyProbe.mark("chromeReleased")
+            #endif
         }
         awaitReveal(
             of: targets, overlay: overlay, duration: duration, token: token,
@@ -449,6 +464,9 @@ final class SwitchTransitionController {
     /// selection is expected to change.
     func freezeTabContent(anchor: NSView, areas: [CGRect]) {
         guard SwitchTransitionStyle.isEnabled, !isTaskSwitchPending else { return }
+        #if DEBUG
+        SwitchLatencyProbe.mark("frozen")
+        #endif
         thaw()
         guard let contentView = window?.contentView else { return }
         if let overlay, overlay.covers(areas.map { anchor.convert($0, to: contentView) }) {
@@ -480,9 +498,11 @@ final class SwitchTransitionController {
     }
 
     /// `paneRects` are in the frozen anchor's bounds, indexed by pane.
-    func beginTabSwitch(_ switches: [PaneSwitch], paneRects: [CGRect], anchor: NSView, revealing targets: [ContentReadiness.Target]) {
-        guard let frozen, frozen.anchor === anchor else { return }
-        guard let contentView = window?.contentView else { return thaw() }
+    /// False when there was no freeze to animate from.
+    @discardableResult
+    func beginTabSwitch(_ switches: [PaneSwitch], paneRects: [CGRect], anchor: NSView, revealing targets: [ContentReadiness.Target]) -> Bool {
+        guard let frozen, frozen.anchor === anchor else { return false }
+        guard let contentView = window?.contentView else { thaw(); return false }
         thaw()
         let duration = SwitchTransitionStyle.duration(SwitchTransitionStyle.tabDuration)
         let reduced = SwitchTransitionStyle.reducesMotion
@@ -491,18 +511,18 @@ final class SwitchTransitionController {
         var exitDuration: CFTimeInterval = 0
         switch frozen.picture {
         case .retargeting(let running):
-            guard running === self.overlay else { return }
+            guard running === self.overlay else { return false }
             let changed = switches.compactMap { change -> CGRect? in
                 paneRects.indices.contains(change.pane) ? anchor.convert(paneRects[change.pane], to: contentView) : nil
             }
-            guard changed.count == switches.count, running.covers(changed) else { return cancel() }
+            guard changed.count == switches.count, running.covers(changed) else { cancel(); return false }
             token = retarget(running, duration: duration)
             overlay = running
         case .covered(let snapshot, let frame, _):
             let local = switches.compactMap { change -> CGRect? in
                 paneRects.indices.contains(change.pane) ? paneRects[change.pane] : nil
             }
-            guard local.count == switches.count else { return cancel() }
+            guard local.count == switches.count else { cancel(); return false }
             token = start()
             let panes = local.map { anchor.convert($0, to: contentView) }
             let bands = panes.map { SwitchBand(rect: $0.offsetBy(dx: -frame.minX, dy: -frame.minY), hasBackdrop: true) }
@@ -521,7 +541,11 @@ final class SwitchTransitionController {
             enteringTabIDs.append(change.incomingTabID)
         }
         CATransaction.flush()
+        #if DEBUG
+        SwitchLatencyProbe.mark("exitFlushed")
+        #endif
         awaitReveal(of: targets, overlay: overlay, duration: duration, token: token, minimumWait: exitDuration)
+        return true
     }
 
     // MARK: Reveal
@@ -754,7 +778,7 @@ final class SwitchTransitionController {
 
     private static func visibleRect(of anchor: NSView, in contentView: NSView) -> CGRect? {
         guard anchor.window != nil, anchor.window?.isVisible == true,
-              anchor.window?.occlusionState.contains(.visible) == true
+              SwitchTransitionStyle.ignoresOcclusion || anchor.window?.occlusionState.contains(.visible) == true
         else { return nil }
         let rect = anchor.convert(anchor.bounds, to: contentView).intersection(contentView.bounds)
         return rect.width >= 1 && rect.height >= 1 ? rect.integral : nil
@@ -1154,6 +1178,9 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
         private var order: [UUID] = []
         private var isResolveScheduled = false
         private var selectionChanged = false
+        /// The switch started when the selection began to change, before the
+        /// turn's view updates, and the controller running it.
+        private var predicted: (switches: [PaneSwitch], controller: SwitchTransitionController)?
         /// The controller holding this anchor's freeze, which outlives a
         /// move out of its window.
         private weak var freezingController: SwitchTransitionController?
@@ -1194,6 +1221,7 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
             trackingToken += 1
             isResolveScheduled = false
             selectionChanged = false
+            predicted = nil
             guard let task else { return }
             let token = trackingToken
             let panes = task.panes
@@ -1221,6 +1249,7 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
                 if selectionMayChangeShownTabs(), let controller {
                     controller.freezeTabContent(anchor: self, areas: expectedChangedAreas())
                     freezingController = controller
+                    beginPredictedSwitch(in: controller)
                 }
             }
             guard !isResolveScheduled else { return }
@@ -1229,6 +1258,31 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
                 guard let self, token == self.trackingToken else { return }
                 self.resolve()
             }
+        }
+
+        /// Starts the exit from the selection being written, so it reaches the
+        /// screen before the turn builds the incoming tab, and holds the tab
+        /// content on the outgoing tabs until the frame that moves the strip's
+        /// selection has committed.
+        private func beginPredictedSwitch(in controller: SwitchTransitionController) {
+            guard let task, let selection = TaskStore.selectionInProgress, selection.task == ObjectIdentifier(task) else { return }
+            let panes = task.panes
+            let after = WorkTask.paneTabIDs(
+                in: panes.map { $0.map(\.id) }, selected: selection.tabID, remembered: task.paneSelectedTabIDs
+            )
+            guard case .animate(let switches) = TabSwitchPlan.resolution(
+                selectionChanged: true, before: before, after: after, order: order
+            ) else { return }
+            freezingController = nil
+            guard controller.beginTabSwitch(switches, paneRects: paneRects, anchor: self, revealing: targets(of: switches, in: task))
+            else { return }
+            predicted = (switches, controller)
+            TabContentHold.shared.hold(before, for: task.id)
+        }
+
+        private func targets(of switches: [PaneSwitch], in task: WorkTask) -> [ContentReadiness.Target] {
+            let incoming = Set(switches.map(\.incomingTabID))
+            return task.tabs.filter { incoming.contains($0.id) }.compactMap(ContentReadiness.Target.init)
         }
 
         /// Runs while the selection's write is about to land, so the task
@@ -1275,15 +1329,18 @@ struct TabSwitchTransitionAnchor: NSViewRepresentable {
             let resolution = TabSwitchPlan.resolution(
                 selectionChanged: selectionChanged, before: before, after: task.paneTabIDs, order: order
             )
+            let started = predicted
             track()
+            if let started {
+                if resolution != .animate(started.switches) { started.controller.cancel() }
+                return
+            }
             guard let frozenIn else { return }
             switch resolution {
             case .leaveRunning:
                 frozenIn.thaw(frozenBy: self)
             case .animate(let switches):
-                let incoming = Set(switches.map(\.incomingTabID))
-                let targets = task.tabs.filter { incoming.contains($0.id) }.compactMap(ContentReadiness.Target.init)
-                frozenIn.beginTabSwitch(switches, paneRects: paneRects, anchor: self, revealing: targets)
+                frozenIn.beginTabSwitch(switches, paneRects: paneRects, anchor: self, revealing: targets(of: switches, in: task))
             }
         }
     }

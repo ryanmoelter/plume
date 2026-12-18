@@ -144,11 +144,21 @@ final class InProcessControlBackend: ControlBackend {
         let window = try window(for: params.windowNumber)
         let point = WindowGeometry.appKitPoint(fromTopLeft: CGPoint(x: params.x, y: params.y), contentHeight: contentHeight(of: window))
         let view = SyntheticClick.hitView(at: point, in: window)
-        await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount)
-        return ClickResult(
+        let hold = params.holdMs.map { Duration.milliseconds($0) } ?? SyntheticClick.releaseDelay
+        var latency: SwitchLatencyMeasurement?
+        if params.measure {
+            latency = await SwitchLatencyProbe.measureClick(timeout: params.timeout) {
+                await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
+            }
+        } else {
+            await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
+        }
+        var result = ClickResult(
             rect: Rect(CGRect(x: params.x, y: params.y, width: 0, height: 0)), windowNumber: window.windowNumber,
             view: view.map { String(describing: type(of: $0)) }
         )
+        result.latency = latency
+        return result
     }
 
     func pointerDrag(_ params: PointerDragParams) async throws -> ClickResult {

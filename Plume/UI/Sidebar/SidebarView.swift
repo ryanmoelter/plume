@@ -178,12 +178,12 @@ struct SidebarView: View {
                     washTint: washTint(for: task),
                     washID: task.id
                 )
-                // Simultaneous, not exclusive: a plain `.onTapGesture` claims
-                // the mouse-down, and the row's drag never starts.
-                .simultaneousGesture(TapGesture().onEnded {
+                .onPress {
                     select(task)
                     TaskRowClick.rowClicked(task)
-                })
+                }
+                // Simultaneous, not exclusive: a plain `.onTapGesture` claims
+                // the mouse-down, and the row's drag never starts.
                 .simultaneousGesture(TapGesture(count: 2).onEnded { appearanceEditingID = task.id })
                 .popover(isPresented: isEditingAppearance(of: task.id), arrowEdge: .trailing) {
                     TaskAppearancePopover(task: task)
@@ -286,12 +286,12 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
                 .sidebarRow(isSelected: selection == .home, washID: SidebarSelection.home)
-                .onTapGesture(perform: selectHome)
+                .onPress(perform: selectHome)
 
             if showsReviews {
                 SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
                     .sidebarRow(isSelected: selection == .reviews, washID: SidebarSelection.reviews)
-                    .onTapGesture(perform: selectReviews)
+                    .onPress(perform: selectReviews)
             }
         }
         .sidebarSelectionWashHost(holdsSelection: selection == .home || selection == .reviews)

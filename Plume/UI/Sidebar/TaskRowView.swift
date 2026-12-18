@@ -612,10 +612,10 @@ struct TaskRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, Self.lineSpacing / 2)
                 .contentShape(.rect)
-                .simultaneousGesture(TapGesture().onEnded {
+                .onPress {
                     TaskRowClick.claim()
                     selectAgentTab(tabID)
-                })
+                }
                 .plumeHover { hovering in
                     if hovering {
                         hoveredLines.insert(index)
@@ -655,10 +655,9 @@ struct TaskRowView: View {
         .animation(AgentGroupBar.fade, value: isHoveringCapToggle)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
-        .simultaneousGesture(TapGesture().onEnded {
-            TaskRowClick.claim()
-            toggleAgentCap()
-        })
+        // The row's press picks its tab, so the claim comes with the press.
+        .onPress(perform: TaskRowClick.claim)
+        .simultaneousGesture(TapGesture().onEnded(toggleAgentCap))
         .plumeHover { isHoveringCapToggle = $0 }
         .onDisappear { isHoveringCapToggle = false }
         .plumeID(
