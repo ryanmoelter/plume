@@ -594,6 +594,160 @@ struct ConversationSearchPreviewTests {
     }
 }
 
+/// A preview's find bar follows the sidebar's query: a change of query, a
+/// search with no results or clearing closes it, unless Return chose that
+/// hit or the user had the bar open first. "No results" waits for the
+/// query's own search, and Return on an archived hit moves its task to the
+/// live results at once.
+@MainActor
+struct ConversationSearchFollowUpTests {
+    private let directory = FileManager.default.temporaryDirectory
+        .appending(path: "conversation-search-follow-up-\(UUID().uuidString)")
+
+    /// Stands in for the chats' find bars: a preview or open shows one.
+    @MainActor
+    private final class FindBars {
+        var open: [UUID: String] = [:]
+        var closed: [UUID] = []
+
+        var bars: ConversationSearchFindBars {
+            ConversationSearchFindBars(
+                isOpen: { [unowned self] in open[$0] != nil },
+                close: { [unowned self] tabID, query in
+                    guard open[tabID] == query else { return }
+                    open[tabID] = nil
+                    closed.append(tabID)
+                }
+            )
+        }
+    }
+
+    /// A live task and an archived one, each with one message holding "needle".
+    private func indexedService() async throws -> (ConversationSearchService, live: UUID, archived: UUID) {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var tabs: [ConversationSearchTab] = []
+        for (number, archived) in [false, true].enumerated() {
+            let path = directory.appending(path: "session-\(number).jsonl").path
+            let line = #"{"type":"user","uuid":"u\#(number)","timestamp":"2026-01-0\#(number + 1)T00:00:00Z","isSidechain":false,"message":{"role":"user","content":"A needle in tab \#(number)"}}"# + "\n"
+            try Data(line.utf8).write(to: URL(filePath: path))
+            tabs.append(ConversationSearchTab(
+                tabID: UUID(), taskID: UUID(), taskTitle: "Task \(number)", tabTitle: "Tab \(number)",
+                isArchived: archived, namesTab: false, showsChat: true,
+                transcriptPath: path, sessionID: nil, workingDirectory: nil
+            ))
+        }
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        _ = await ConversationSearchIndexer.refresh(tabs, in: index)
+        let service = ConversationSearchService(index: index)
+        service.install { [tabs] in tabs }
+        return (service, tabs[0].tabID, tabs[1].tabID)
+    }
+
+    private func model(_ service: ConversationSearchService, findBars: FindBars) -> ConversationSearchModel {
+        let model = ConversationSearchModel(service: service, previewDelay: .zero)
+        model.install(
+            open: { hit, query, _ in findBars.open[hit.tabID] = query },
+            findBars: findBars.bars
+        )
+        return model
+    }
+
+    private func search(_ query: String, in model: ConversationSearchModel) async throws {
+        model.setQuery(query)
+        for _ in 0..<200 where model.results?.query != query {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(model.results?.query == query)
+    }
+
+    private func preview(_ model: ConversationSearchModel) async {
+        model.moveSelection(by: -1)
+        model.moveSelection(by: 1)
+        model.moveSelection(by: -1)
+        await model.previewJob?.value
+    }
+
+    @Test func noResultsWaitsForTheQuerysOwnSearch() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, _, _) = try await indexedService()
+        let model = model(service, findBars: FindBars())
+
+        try await search("ne", in: model)
+        #expect(model.results?.isEmpty == true)
+        #expect(!model.showsNoResults)
+        model.setQuery("nee")
+        #expect(!model.showsNoResults)
+
+        try await search("zzz", in: model)
+        #expect(model.showsNoResults)
+        model.setQuery("zzzz")
+        #expect(!model.showsNoResults)
+    }
+
+    @Test func aPreviewsFindBarClosesWhenTheQueryChanges() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, live, _) = try await indexedService()
+        let findBars = FindBars()
+        let model = model(service, findBars: findBars)
+        try await search("needle", in: model)
+
+        await preview(model)
+        #expect(findBars.open[live] == "needle")
+        #expect(model.previewFindBars == [live: "needle"])
+
+        model.setQuery("needl")
+        #expect(findBars.closed == [live])
+        #expect(model.previewFindBars.isEmpty)
+    }
+
+    @Test func aPreviewsFindBarClosesWhenTheSearchIsCleared() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, live, _) = try await indexedService()
+        let findBars = FindBars()
+        let model = model(service, findBars: findBars)
+        try await search("needle", in: model)
+
+        await preview(model)
+        model.clear()
+        #expect(findBars.closed == [live])
+    }
+
+    @Test func aFindBarReturnChoseOrTheUserOpenedStays() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, live, _) = try await indexedService()
+        let findBars = FindBars()
+        let model = model(service, findBars: findBars)
+        try await search("needle", in: model)
+
+        await preview(model)
+        model.openSelected()
+        model.clear()
+        #expect(findBars.closed.isEmpty)
+
+        findBars.open[live] = "needle"
+        try await search("needle", in: model)
+        await preview(model)
+        #expect(model.previewFindBars.isEmpty)
+        model.clear()
+        #expect(findBars.closed.isEmpty)
+    }
+
+    @Test func returnOnAnArchivedHitMovesItsTaskToTheLiveResults() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (service, _, archived) = try await indexedService()
+        let model = model(service, findBars: FindBars())
+        try await search("needle", in: model)
+        let results = try #require(model.results)
+        let archivedTask = try #require(results.archived.first?.taskID)
+        let row = try #require(results.rows.first { results.hit(for: $0)?.tabID == archived })
+
+        model.open(row)
+        #expect(model.results?.archived.isEmpty == true)
+        #expect(model.results?.live.map(\.taskID) == results.live.map(\.taskID) + [archivedTask])
+        #expect(model.results?.group(archivedTask)?.isArchived == false)
+    }
+}
+
 /// A search result selects a task whose chat mounts afterwards, so the find
 /// bar has to land once the list shows the transcript.
 @MainActor

@@ -41,23 +41,29 @@ struct SidebarView: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if search.isActive {
                             SidebarSearchResults(model: search)
+                                .transition(.sidebarSearchSwap)
                         } else {
-                            ForEach(groups) { group in
-                                groupHeader(group)
-                                    .padding(.top, SidebarMetrics.headerTopSpacing)
-                                if group.isExpanded {
-                                    taskRows(in: tasksFor(group))
+                            Group {
+                                ForEach(groups) { group in
+                                    groupHeader(group)
+                                        .padding(.top, SidebarMetrics.headerTopSpacing)
+                                    if group.isExpanded {
+                                        taskRows(in: tasksFor(group))
+                                    }
                                 }
-                            }
 
-                            Text("Ungrouped")
-                                .sidebarSectionHeader()
-                                .padding(.top, SidebarMetrics.headerTopSpacing)
-                            taskRows(in: ungroupedTasks)
+                                Text("Ungrouped")
+                                    .sidebarSectionHeader()
+                                    .padding(.top, SidebarMetrics.headerTopSpacing)
+                                taskRows(in: ungroupedTasks)
+                            }
+                            .transition(.sidebarSearchSwap)
                         }
                     }
                     .animation(.easeOut(duration: 0.15), value: search.isActive)
-                    .sidebarSelectionWashHost(holdsSelection: selection?.taskID != nil)
+                    .sidebarSelectionWashHost(
+                        holdsSelection: search.isActive ? search.selectedRowID != nil : selection?.taskID != nil
+                    )
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
@@ -311,13 +317,13 @@ struct SidebarView: View {
                 SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
                     .sidebarRow(isSelected: selection == .home, washID: SidebarSelection.home)
                     .onTapGesture(perform: selectHome)
-                    .transition(.opacity)
+                    .transition(.sidebarSearchSwap)
 
                 if showsReviews {
                     SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
                         .sidebarRow(isSelected: selection == .reviews, washID: SidebarSelection.reviews)
                         .onTapGesture(perform: selectReviews)
-                        .transition(.opacity)
+                        .transition(.sidebarSearchSwap)
                 }
             }
         }

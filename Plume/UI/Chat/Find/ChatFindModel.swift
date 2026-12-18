@@ -206,7 +206,7 @@ final class ChatFindModel {
     }
 
     /// Keeps the query for the next open, as a browser does.
-    func close() {
+    func close(focusingComposer: Bool = true) {
         guard isOpen else { return }
         pendingLanding = nil
         landingScheduled = false
@@ -227,7 +227,7 @@ final class ChatFindModel {
         cancelSearchJob()
         setMatches([], current: nil)
         commands?.cancelTextReveal()
-        commands?.focusComposer()
+        if focusingComposer { commands?.focusComposer() }
     }
 
     func setQuery(_ newQuery: String) {

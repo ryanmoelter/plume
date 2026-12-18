@@ -15,18 +15,18 @@ struct SidebarSearchResults: View {
                 .padding(.vertical, SidebarMetrics.rowVerticalPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .plumeID(AccessibilityID.sidebarSearchStatus, value: status.value)
-                .transition(.opacity)
+                .transition(.sidebarSearchSwap)
         }
         if let results = model.results, !model.isQueryTooShort {
             ForEach(results.live) { group in
-                groupRows(group, query: results.query)
+                groupRows(group, followsHeader: false)
             }
             if !results.archived.isEmpty {
                 Text("Archived")
                     .sidebarSectionHeader()
                     .padding(.top, SidebarMetrics.headerTopSpacing)
                 ForEach(results.archived) { group in
-                    groupRows(group, query: results.query)
+                    groupRows(group, followsHeader: group.id == results.archived.first?.id)
                 }
             }
         }
@@ -39,20 +39,20 @@ struct SidebarSearchResults: View {
         if let progress = model.indexing {
             return ("Indexing… \(progress.done) of \(progress.total)", "indexing \(progress.done) of \(progress.total)")
         }
-        if let results = model.results, results.isEmpty {
+        if model.showsNoResults {
             return ("No results", "no results")
         }
         return nil
     }
 
     @ViewBuilder
-    private func groupRows(_ group: ConversationSearchGroup, query: String) -> some View {
+    private func groupRows(_ group: ConversationSearchGroup, followsHeader: Bool) -> some View {
         Text(group.taskTitle)
             .font(.body.weight(.medium))
             .lineLimit(1)
             .truncationMode(.tail)
             .padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
-            .padding(.top, SidebarMetrics.rowVerticalPadding + 4)
+            .padding(.top, followsHeader ? 0 : SidebarMetrics.rowVerticalPadding + 4)
             .padding(.bottom, 2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .plumeID(
@@ -64,7 +64,7 @@ struct SidebarSearchResults: View {
             let row = ConversationSearchRow.hit(hit)
             let isSelected = model.selectedRowID == row.id
             SidebarSearchHitRow(hit: hit, isSelected: isSelected)
-                .sidebarRow(isSelected: isSelected)
+                .sidebarRow(isSelected: isSelected, washID: row.id)
                 .onTapGesture { model.open(row) }
                 .id(row.id)
                 .plumeID(
@@ -80,7 +80,7 @@ struct SidebarSearchResults: View {
             Text(group.moreCount == 1 ? "1 more match" : "\(group.moreCount) more matches")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .sidebarRow(isSelected: isSelected)
+                .sidebarRow(isSelected: isSelected, washID: row.id)
                 .onTapGesture { model.open(row) }
                 .id(row.id)
                 .plumeID(
@@ -91,6 +91,16 @@ struct SidebarSearchResults: View {
                 )
         }
     }
+}
+
+extension AnyTransition {
+    /// Search results and the task list replacing each other: the outgoing
+    /// rows fade out before the incoming ones fade in, so the two never
+    /// overlap.
+    static let sidebarSearchSwap = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.1).delay(0.08)),
+        removal: .opacity.animation(.easeIn(duration: 0.08))
+    )
 }
 
 private struct SidebarSearchHitRow: View {

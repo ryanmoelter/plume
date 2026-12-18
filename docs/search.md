@@ -9,7 +9,9 @@ The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations�
 - A `<details>` block contributes its summary only.
 - Two gaps remain between the index and ⌘F. A reference chip shows a live title in place of its link text, so a raw key such as `PLUME-142` can find a message here that the chat's find bar cannot match. A collapsed message from another agent hides its tail from ⌘F, so a hit there lands on another match.
 
-Live tasks come first, then an "Archived" section. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit.
+Live tasks come first, then an "Archived" section. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit. "No results" shows only once the current query's own search has finished; until then the previous results stay. Opening an archived hit moves its task to the end of the live results at once, and the next search puts it in order.
+
+Entering and leaving search swaps the task list, Home and Reviews for the results: the outgoing rows fade out before the incoming ones fade in (`AnyTransition.sidebarSearchSwap`), so the two never overlap.
 
 ## The index
 
@@ -40,6 +42,7 @@ A transcript path is resolved in order: the tab's stored path, the path the inde
 ## Keys and focus
 
 - ↑ and ↓ move the selection through the result rows and preview it: the hit's task and tab come up with the find bar on the message, and the keyboard stays in the field. The preview waits for the arrows to pause for 120 ms (`ConversationSearchModel.previewDelay`), so holding ↓ switches tasks once. An archived hit is not previewed, because opening it unarchives its task; the current task stays as it is.
+- A find bar a preview opened closes again, without moving the keyboard, when the query changes, a search finds nothing, or the search is cleared (`ConversationSearchModel.previewFindBars`). A bar Return or a click opened stays, and so does one the user had open before the preview, or whose query the user has since changed.
 - Return opens the selected hit, and a click opens the clicked one. Either puts the keyboard in the tab's composer.
 - Esc in the field clears the query.
 

@@ -136,6 +136,24 @@ nonisolated enum ConversationSearchOpening {
     case open
 }
 
+/// The chats' find bars, as the search sees them: a preview opens one, and
+/// the search closes it again once the preview no longer matches.
+struct ConversationSearchFindBars {
+    var isOpen: (UUID) -> Bool
+    /// Closes the tab's bar if it still shows this query, leaving the
+    /// keyboard where it is.
+    var close: (UUID, String) -> Void
+
+    static let chat = ConversationSearchFindBars(
+        isOpen: { ChatFindModel.forTab($0).isOpen },
+        close: { tabID, query in
+            let find = ChatFindModel.forTab(tabID)
+            guard find.isOpen, find.query == query else { return }
+            find.close(focusingComposer: false)
+        }
+    )
+}
+
 /// One window's search across conversations, behind its sidebar's field.
 ///
 /// The main actor only snapshots the tabs from SwiftData and publishes
@@ -161,6 +179,10 @@ final class ConversationSearchModel {
     @ObservationIgnored private let service: ConversationSearchService
     @ObservationIgnored private let previewDelay: Duration
     @ObservationIgnored private var opener: (ConversationSearchHit, String, ConversationSearchOpening) -> Void = { _, _, _ in }
+    @ObservationIgnored private var findBars = ConversationSearchFindBars.chat
+    /// The find bars a preview opened, by tab, with the query each shows.
+    /// A bar the user had open already is theirs, and stays out.
+    @ObservationIgnored private(set) var previewFindBars: [UUID: String] = [:]
     @ObservationIgnored private var searchJob: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
 
@@ -183,13 +205,24 @@ final class ConversationSearchModel {
 
     var wantsFieldFocus: Bool { handledFocusRequest < focusRequest }
 
+    /// Only for the query's own results: until they publish, the previous
+    /// query's emptiness says nothing about this one.
+    var showsNoResults: Bool {
+        guard let results, !isQueryTooShort else { return false }
+        return results.isEmpty && results.query == query
+    }
+
     var selectedRow: ConversationSearchRow? {
         results?.rows.first { $0.id == selectedRowID }
     }
 
     /// Hooks the model to its window's navigation. Later calls replace it.
-    func install(open: @escaping (ConversationSearchHit, String, ConversationSearchOpening) -> Void) {
+    func install(
+        open: @escaping (ConversationSearchHit, String, ConversationSearchOpening) -> Void,
+        findBars: ConversationSearchFindBars = .chat
+    ) {
         opener = open
+        self.findBars = findBars
         service.register(self)
     }
 
@@ -209,6 +242,7 @@ final class ConversationSearchModel {
         query = newQuery
         searchJob?.cancel()
         cancelPreview()
+        closePreviewFindBars()
         generation += 1
         guard !newQuery.isEmpty else {
             results = nil
@@ -246,13 +280,17 @@ final class ConversationSearchModel {
     func open(_ row: ConversationSearchRow, returnsOnEscape: Bool = false) {
         cancelPreview()
         selectedRowID = row.id
-        guard let results, let hit = results.hit(for: row) else { return }
+        guard var results, let hit = results.hit(for: row) else { return }
         let wasArchived = results.group(hit.taskID)?.isArchived == true
         returnTabID = returnsOnEscape ? hit.tabID : nil
+        previewFindBars[hit.tabID] = nil
         // The live query may be newer than the rows shown.
         opener(hit, results.query, .open)
-        // The task moved out of the archive.
-        if wasArchived { service.searchesAreStale() }
+        if wasArchived {
+            results.unarchive(hit.taskID)
+            self.results = results
+            service.searchesAreStale()
+        }
     }
 
     /// An archived hit is left for Return, since opening it unarchives its task.
@@ -266,8 +304,19 @@ final class ConversationSearchModel {
         previewJob = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self, selectedRowID == row.id else { return }
+            let tabID = hit.tabID
+            let wasOpen = findBars.isOpen(tabID)
             opener(hit, results.query, .preview)
+            if findBars.isOpen(tabID), !wasOpen || previewFindBars[tabID] != nil {
+                previewFindBars[tabID] = results.query
+            }
         }
+    }
+
+    private func closePreviewFindBars() {
+        let bars = previewFindBars
+        previewFindBars = [:]
+        for (tabID, query) in bars { findBars.close(tabID, query) }
     }
 
     private func cancelPreview() {
@@ -320,6 +369,7 @@ final class ConversationSearchModel {
     private func publish(_ found: ConversationSearchResults) {
         let rows = found.rows
         if !rows.contains(where: { $0.id == selectedRowID }) { selectedRowID = rows.first?.id }
+        if found.isEmpty { closePreviewFindBars() }
         results = found
     }
 }

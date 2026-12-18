@@ -99,6 +99,15 @@ nonisolated struct ConversationSearchResults: Equatable, Sendable {
         }
     }
 
+    /// Moves the task's group to the end of the live tasks, where it sits
+    /// just above the archive it left, until the next search orders it.
+    mutating func unarchive(_ taskID: UUID) {
+        guard let index = archived.firstIndex(where: { $0.taskID == taskID }) else { return }
+        var group = archived.remove(at: index)
+        group.isArchived = false
+        live.append(group)
+    }
+
     func group(_ taskID: UUID) -> ConversationSearchGroup? {
         live.first { $0.taskID == taskID } ?? archived.first { $0.taskID == taskID }
     }
