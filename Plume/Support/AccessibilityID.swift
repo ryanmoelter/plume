@@ -544,6 +544,13 @@ enum AccessibilityID {
     static let subagentClearOverride = "subagent-clear-override"
     static let subagentTranscriptClose = "subagent-transcript-close"
 
+    // MARK: Background task output
+
+    static let backgroundTaskOutput = "background-task-output"
+    static let backgroundTaskOutputText = "background-task-output-text"
+    static let backgroundTaskOutputClose = "background-task-output-close"
+    static let backgroundTaskOutputOpenInTerminal = "background-task-output-open-in-terminal"
+
     // MARK: Workflow runs
 
     static let workflowRunToggle = "workflow-run-toggle"

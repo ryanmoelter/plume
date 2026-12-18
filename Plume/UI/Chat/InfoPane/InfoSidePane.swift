@@ -24,6 +24,7 @@ struct InfoSidePane: View, ThemedView {
     let onCollapsedSize: (CGSize) -> Void
     let onPin: () -> Void
     let onOpenSubagent: (SubagentTranscript) -> Void
+    var onOpenBackgroundTask: ((BackgroundTaskOutputTarget) -> Void)?
     let onOpenPlan: () -> Void
     let onOpenSideChat: () -> Void
     let remoteControlSession: (any AgentSession)?
@@ -151,6 +152,12 @@ struct InfoSidePane: View, ThemedView {
             onOpenSubagent: { subagent in
                 closeTransient()
                 onOpenSubagent(subagent)
+            },
+            onOpenBackgroundTask: onOpenBackgroundTask.map { open in
+                { target in
+                    closeTransient()
+                    open(target)
+                }
             },
             onOpenPlan: {
                 closeTransient()

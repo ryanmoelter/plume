@@ -108,6 +108,11 @@ nonisolated struct LiveBackgroundTask: Equatable {
         }
     }
 
+    /// Only `Bash` and `Monitor` tasks are measured writing `tasks/<id>.output`.
+    var derivesOutputPath: Bool {
+        taskType == "local_bash"
+    }
+
     var isSubagent: Bool {
         ["local_agent", "remote_agent", "in_process_teammate"].contains(taskType)
     }
