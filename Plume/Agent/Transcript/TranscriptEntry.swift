@@ -304,6 +304,9 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
     let status: String?
     /// Set on a `SendMessage` result that woke a finished subagent back up.
     let resumedAgentID: String?
+    /// The skill a forked `Skill` call ran, such as `code-review`. Such a
+    /// call spawns a subagent that has no `Agent` tool_use of its own.
+    let commandName: String?
     /// Set on a `TaskOutput` result, which reports the agent's state when the
     /// parent blocked on it. The CLI writes no notification for that finish.
     let task: TranscriptTaskOutput?
@@ -315,7 +318,7 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
     let restoredCwd: String?
 
     private enum CodingKeys: String, CodingKey {
-        case agentId, status, resumedAgentId, task
+        case agentId, status, resumedAgentId, task, commandName
         case runId, taskId, workflowName, summary, transcriptDir, scriptPath
         case worktreePath, restoredCwd
     }
@@ -325,6 +328,7 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
         agentID = try? container.decodeIfPresent(String.self, forKey: .agentId)
         status = try? container.decodeIfPresent(String.self, forKey: .status)
         resumedAgentID = try? container.decodeIfPresent(String.self, forKey: .resumedAgentId)
+        commandName = (try? container.decodeIfPresent(String.self, forKey: .commandName))?.trimmedNonEmpty
         task = try? container.decodeIfPresent(TranscriptTaskOutput.self, forKey: .task)
         worktreePath = (try? container.decodeIfPresent(String.self, forKey: .worktreePath))?.trimmedNonEmpty
         restoredCwd = (try? container.decodeIfPresent(String.self, forKey: .restoredCwd))?.trimmedNonEmpty

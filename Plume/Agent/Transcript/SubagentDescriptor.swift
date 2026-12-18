@@ -123,6 +123,15 @@ nonisolated enum SubagentSpawnScanner {
                         name: input["name"]?.stringValue?.trimmedNonEmpty
                     )
                 case .toolResult(let toolUseId, let content, _, _):
+                    if let result = entry.toolUseResult, let agentID = result.agentID,
+                       let command = result.commandName {
+                        agentIDByToolUseID[toolUseId] = agentID
+                        byToolUseID[toolUseId] = SubagentDescriptor(
+                            description: SubagentSpawnScanner.skillDisplayName(command),
+                            toolUseID: toolUseId
+                        )
+                        continue
+                    }
                     guard let content, let agentID = agentID(in: content) else { continue }
                     agentIDByToolUseID[toolUseId] = agentID
                 default:
@@ -136,6 +145,14 @@ nonisolated enum SubagentSpawnScanner {
                 result[pair.value] = byToolUseID[pair.key]
             }
         }
+    }
+
+    /// `code-review` reads as "Code Review"; a plugin prefix (`plugin:name`) is dropped.
+    static func skillDisplayName(_ command: String) -> String {
+        let bare = command.split(separator: ":").last.map(String.init) ?? command
+        return bare.split(whereSeparator: { $0 == "-" || $0 == "_" })
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            .joined(separator: " ")
     }
 
     /// The spawn result reports the id as `agentId: <id>` on its own line.
