@@ -557,6 +557,7 @@ final class TranscriptStore {
         let fold: TranscriptFold
         let transcript: Transcript
         let backgroundTasks: [BackgroundTaskTracker.Entry]
+        let tasksDirectory: String?
         let transcriptEvidence: [LinearEvidence]
         let references: ConversationReferences
         let referenceCache: ConversationReferenceScanner.Cache
@@ -571,6 +572,7 @@ final class TranscriptStore {
             bytes: ParentBytes,
             continuing previous: consuming TranscriptFold?,
             fingerprint: FileFingerprint?,
+            transcriptPath: String,
             referenceCache: ConversationReferenceScanner.Cache,
             timings: inout ReadTimings
         ) {
@@ -594,6 +596,8 @@ final class TranscriptStore {
             self.fold = fold
             self.transcript = transcript
             backgroundTasks = snapshot.backgroundTasks
+            tasksDirectory = snapshot.tasksDirectory
+                ?? BackgroundTaskOutput.defaultTasksDirectory(transcriptPath: transcriptPath)
             transcriptEvidence = timings.time(\.linear) { LinearActivityScanner.scan(transcript.messages, subagent: nil) }
             references = timings.time(\.references) {
                 ConversationReferenceScanner.scan(transcript.messages, cache: &referenceCache)
@@ -744,6 +748,7 @@ final class TranscriptStore {
                     bytes: $0,
                     continuing: fold.take(),
                     fingerprint: fingerprint,
+                    transcriptPath: path,
                     referenceCache: referenceCache,
                     timings: &timings
                 )
@@ -842,7 +847,8 @@ final class TranscriptStore {
                     // record, not a running process, so its tasks stopped with it.
                     self.backgroundTasks.replace(
                         tabID: tabID,
-                        entries: self.isTabLive(tabID) ? parsed.parent.backgroundTasks : []
+                        entries: self.isTabLive(tabID) ? parsed.parent.backgroundTasks : [],
+                        tasksDirectory: parsed.parent.tasksDirectory
                     )
                     self.backgroundTasks.replaceSubagentTaskNames(
                         tabID: tabID, names: parsed.subagentTaskNames, carrying: merge.carried

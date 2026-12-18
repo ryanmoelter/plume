@@ -347,6 +347,8 @@ Every event also carries `uuid` and `session_id`. What the run showed:
 
 `HeadlessSession` therefore treats the list as the source of truth for its tab's background tasks, and clears them when its process exits.
 
+**The list names no output file, but every `Bash` and `Monitor` task has one.** The CLI writes a task's output to `<tmp>/claude-<uid>/<project key>/<session id>/tasks/<task id>.output`, where `<tmp>` is `/private/tmp` unless `CLAUDE_CODE_TMPDIR` moves it and the project key is the transcript's folder name. A subagent's tasks write to the main session's folder too. The `Bash` acknowledgement names the path (`Output is being written to: …/tasks/b5b6p3ipm.output.`), and so do a `task_notification`'s `output_file` and a transcript `<task-notification>`'s `<output-file>`, but the `Monitor` acknowledgement and a stopped monitor's notification name none. Checked on **2.1.352** against real transcripts: each `Monitor` whose session folder still held that run's files had its `.output` there. The system's `/tmp` cleanup removes old files later, so a path can name a file that is gone. `BackgroundTaskScanner` reads the folder from the first path a transcript names, `BackgroundTaskOutput.defaultTasksDirectory` falls back to the default location when it exists, and `BackgroundTaskTracker.inFlight` gives every non-workflow entry `<folder>/<id>.output`. The info pane opens that file in `BackgroundTaskOutputOverlay`.
+
 **An entry names the subagent that launched it.** Measured on **2.1.349**, a foreground subagent ran a backgrounded `Bash` and a `Monitor`, and both entries carried two fields the earlier run lacked:
 
 ```

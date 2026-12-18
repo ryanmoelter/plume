@@ -17,11 +17,15 @@ nonisolated enum BackgroundTaskResult {
         /// acknowledgement names one; Monitor and Bash announce the id alone,
         /// so for those the scanner reads the call's own `description`.
         let description: String?
+        /// Where the CLI writes the task's output. Only the Bash
+        /// acknowledgement names it.
+        let outputPath: String?
 
-        init(id: String, expiry: Duration?, description: String? = nil) {
+        init(id: String, expiry: Duration?, description: String? = nil, outputPath: String? = nil) {
             self.id = id
             self.expiry = expiry
             self.description = description
+            self.outputPath = outputPath
         }
     }
 
@@ -37,7 +41,7 @@ nonisolated enum BackgroundTaskResult {
         },
         Shape(prefix: "Command running in background with ID: ") { rest in
             guard let id = token(upTo: ".", in: rest) else { return nil }
-            return Started(id: id, expiry: nil)
+            return Started(id: id, expiry: nil, outputPath: outputPath(in: rest))
         },
         Shape(prefix: "agentId: ") { rest in
             let id = String(rest.prefix { !$0.isWhitespace })
@@ -85,6 +89,17 @@ nonisolated enum BackgroundTaskResult {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !text.contains("internal ID") else { return nil }
         return text
+    }
+
+    /// The path runs to its `.output` extension; the sentence's own period
+    /// follows it.
+    private static func outputPath(in rest: Substring) -> String? {
+        guard let start = rest.range(of: "Output is being written to: "),
+              let end = rest[start.upperBound...].range(of: ".output")
+        else { return nil }
+        let path = rest[start.upperBound..<end.upperBound]
+        guard path.hasPrefix("/"), !path.contains(where: \.isNewline) else { return nil }
+        return String(path)
     }
 
     private static func number(in text: Substring) -> Int? {
@@ -175,6 +190,10 @@ nonisolated enum BackgroundTaskScanner {
         private var launchByToolUseID: [String: Launch] = [:]
         private var entries: [String: BackgroundTaskTracker.Entry] = [:]
         private var stopsAtFirstEvent: Set<String> = []
+        /// The session's `tasks` folder, from the first output path the
+        /// transcript names. A Monitor writes there too, though its
+        /// acknowledgement names no path.
+        private(set) var tasksDirectory: String?
 
         init() {}
 
@@ -215,8 +234,10 @@ nonisolated enum BackgroundTaskScanner {
                         kind: launch.kind,
                         description: started.description ?? launch.description,
                         startedAt: startedAt,
-                        expiresAt: started.expiry.map { startedAt.addingTimeInterval($0.seconds) }
+                        expiresAt: started.expiry.map { startedAt.addingTimeInterval($0.seconds) },
+                        outputPath: started.outputPath
                     )
+                    if let path = started.outputPath { learnTasksDirectory(from: path) }
                     // Only a persistent monitor declares no end, so an
                     // announcement naming none overrides the call's argument.
                     if launch.stopsAtFirstEvent, started.expiry != nil {
@@ -227,6 +248,11 @@ nonisolated enum BackgroundTaskScanner {
                 }
             }
 
+            if tasksDirectory == nil, entry.type == "queue-operation", let content = entry.systemContent,
+               let path = BackgroundTaskScanner.tagValues("output-file", in: content[...]).first {
+                learnTasksDirectory(from: path)
+            }
+
             for id in finishedTaskIDs(in: entry, stoppingAtFirstEvent: stopsAtFirstEvent) {
                 entries.removeValue(forKey: id)
                 stopsAtFirstEvent.remove(id)
@@ -235,6 +261,12 @@ nonisolated enum BackgroundTaskScanner {
 
         var inFlight: [BackgroundTaskTracker.Entry] {
             entries.values.sorted { $0.startedAt < $1.startedAt }
+        }
+
+        private mutating func learnTasksDirectory(from path: String) {
+            guard tasksDirectory == nil else { return }
+            let directory = (path as NSString).deletingLastPathComponent
+            if (directory as NSString).lastPathComponent == "tasks" { tasksDirectory = directory }
         }
     }
 
