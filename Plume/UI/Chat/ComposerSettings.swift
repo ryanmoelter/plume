@@ -194,6 +194,24 @@ struct ComposerSettings {
         session?.setModel(model)
     }
 
+    /// Moves to the next model of the current provider, in the menu's order.
+    @discardableResult
+    func cycleModel() -> Bool {
+        guard let next = ModelCycle.nextModel(in: models, after: model) else { return false }
+        setModel(next)
+        return true
+    }
+
+    /// Moves to the next installed provider, on its default model. Only
+    /// before the conversation starts, like the menu.
+    @discardableResult
+    func cycleProvider(installed: Set<AgentProviderKind>) -> Bool {
+        guard canChangeProvider else { return false }
+        let offered = [AgentProviderKind.claudeCode, .codex].filter { installed.contains($0) }
+        guard let next = ModelCycle.nextProvider(in: offered, after: provider) else { return false }
+        return clearModel(for: next)
+    }
+
     /// Selects a model and its provider as one pre-launch choice.
     @discardableResult
     func setModel(_ model: AgentModel, provider: AgentProviderKind) -> Bool {
