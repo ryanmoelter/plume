@@ -64,14 +64,107 @@ nonisolated enum BackgroundTaskOutput {
         return String(result)
     }
 
+    /// Splits on scalars, because `\r\n` is one Character and never
+    /// matches a split on either half.
     private static func resolvingCarriageReturns(_ text: String) -> String {
         guard text.unicodeScalars.contains("\r") else { return text }
-        // `\r\n` is one Character, so it never matches a split on `\n`.
-        let text = text.replacingOccurrences(of: "\r\n", with: "\n")
-        return text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            guard let last = line.lastIndex(of: "\r") else { return String(line) }
-            return String(line[line.index(after: last)...])
-        }.joined(separator: "\n")
+        let lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            // A trailing `\r` only parks the cursor; the redraw it awaits
+            // hasn't been written yet.
+            let segments = line.split(separator: "\r", omittingEmptySubsequences: true)
+            return segments.last.map { String(String.UnicodeScalarView($0)) } ?? ""
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The folder a session's tasks write to. A folder the transcript named
+    /// counts only when it belongs to this session: a forked transcript first
+    /// names its parent's folder, and a move to another project changes the
+    /// key. `named` is keyed by session id, holding the newest folder named.
+    static func tasksDirectory(
+        transcriptPath: String,
+        named: [String: String],
+        fallback: (String) -> String? = defaultTasksDirectory(transcriptPath:)
+    ) -> String? {
+        let sessionID = URL(fileURLWithPath: transcriptPath).deletingPathExtension().lastPathComponent
+        return named[sessionID] ?? fallback(transcriptPath)
+    }
+
+    /// The session id a `tasks` folder belongs to, nil for any other path.
+    static func sessionID(ofTasksDirectory directory: String) -> String? {
+        let url = URL(fileURLWithPath: directory)
+        guard url.lastPathComponent == "tasks" else { return nil }
+        let sessionID = url.deletingLastPathComponent().lastPathComponent
+        return sessionID.isEmpty ? nil : sessionID
+    }
+
+    // MARK: Updates
+
+    /// How to turn the text last shown into the next, in UTF-16 offsets for
+    /// `NSTextStorage`: drop `dropFront` from the start, keep the next `keep`,
+    /// and replace everything after with `insert`. An append keeps all of
+    /// it; a tail window that moved on drops whole lines from the front; a
+    /// redrawn last line replaces only that line.
+    struct Edit: Equatable, Sendable {
+        let dropFront: Int
+        let keep: Int
+        let insert: String
+    }
+
+    /// Nil when nothing changed. Walks both texts, so call it off the main actor.
+    static func edit(from old: String, to new: String) -> Edit? {
+        guard old != new else { return nil }
+        let oldScalars = old.unicodeScalars
+        var best = (start: oldScalars.startIndex, keep: commonPrefix(oldScalars[...], new.unicodeScalars[...]))
+        // More than old's last line changed, so look for a window that moved.
+        let lastLineStart = old.utf16.lastIndex(of: 0x0A)
+            .map { old.utf16.distance(from: old.utf16.startIndex, to: $0) } ?? 0
+        if best.keep.utf16 < lastLineStart {
+            for start in lineStarts(in: old, matchingFirstLineOf: new) {
+                let keep = commonPrefix(oldScalars[start...], new.unicodeScalars[...])
+                if keep.utf16 > best.keep.utf16 { best = (start, keep) }
+            }
+        }
+        let dropFront = old.utf16.distance(from: old.utf16.startIndex, to: best.start)
+        let insert = String(new.unicodeScalars[best.keep.end...])
+        return Edit(dropFront: dropFront, keep: best.keep.utf16, insert: insert)
+    }
+
+    static func lineCount(_ text: String) -> Int {
+        guard !text.isEmpty else { return 0 }
+        let newlines = text.utf8.reduce(0) { $0 + ($1 == UInt8(ascii: "\n") ? 1 : 0) }
+        return text.utf8.last == UInt8(ascii: "\n") ? newlines : newlines + 1
+    }
+
+    private static func commonPrefix(
+        _ old: Substring.UnicodeScalarView,
+        _ new: Substring.UnicodeScalarView
+    ) -> (end: String.UnicodeScalarView.Index, utf16: Int) {
+        var newIndex = new.startIndex
+        var oldIndex = old.startIndex
+        var utf16 = 0
+        while oldIndex < old.endIndex, newIndex < new.endIndex, old[oldIndex] == new[newIndex] {
+            utf16 += old[oldIndex].utf16.count
+            oldIndex = old.index(after: oldIndex)
+            newIndex = new.index(after: newIndex)
+        }
+        return (newIndex, utf16)
+    }
+
+    /// Where in `old` the new text's first line also starts a line, for a
+    /// tail window that moved forward. Capped, since each candidate costs a walk.
+    private static func lineStarts(in old: String, matchingFirstLineOf new: String) -> [String.Index] {
+        guard let firstLineEnd = new.firstIndex(of: "\n") else { return [] }
+        let probe = String(new[...firstLineEnd])
+        var starts: [String.Index] = []
+        var searchStart = old.startIndex
+        while starts.count < 8, let match = old.range(of: probe, range: searchStart..<old.endIndex) {
+            if match.lowerBound == old.startIndex || old[old.index(before: match.lowerBound)] == "\n" {
+                starts.append(match.lowerBound)
+            }
+            searchStart = match.upperBound
+        }
+        return starts
     }
 
     /// Where the CLI keeps a session's task output by default, for a session

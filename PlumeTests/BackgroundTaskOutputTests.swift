@@ -55,7 +55,7 @@ struct BackgroundTaskOutputTests {
 
         let entry = try #require(state.inFlight.first)
         #expect(entry.outputPath == "\(tasks)/bq1.output")
-        #expect(state.tasksDirectory == tasks)
+        #expect(state.tasksDirectories == ["8c37f2a5": tasks])
     }
 
     @Test func aTaskNotificationNamesTheFolder() {
@@ -64,7 +64,38 @@ struct BackgroundTaskOutputTests {
             + tasks + #"/a1.output</output-file>\n<status>completed</status>\n</task-notification>"}"#
         for entry in TranscriptParser.decodedEntries(in: transcript([notification])) { state.consume(entry) }
 
-        #expect(state.tasksDirectory == tasks)
+        #expect(state.tasksDirectories == ["8c37f2a5": tasks])
+    }
+
+    /// A forked transcript opens with its parent's history, so the first
+    /// folder it names is the parent session's.
+    @Test func aForkedTranscriptUsesItsOwnSessionsFolder() {
+        var state = BackgroundTaskScanner.State()
+        let lines = [toolUse(id: "toolu_1", name: "Bash", background: true), toolResult(id: "toolu_1", text: bashAcknowledgement("bq1"))]
+        for entry in TranscriptParser.decodedEntries(in: transcript(lines)) { state.consume(entry) }
+        let fork = "/Users/me/.claude/projects/-Users-example-Code-widget/f0f0f0f0.jsonl"
+
+        let fallback = BackgroundTaskOutput.tasksDirectory(transcriptPath: fork, named: state.tasksDirectories) { _ in "default" }
+        let parent = BackgroundTaskOutput.tasksDirectory(
+            transcriptPath: "/Users/me/.claude/projects/-Users-example-Code-widget/8c37f2a5.jsonl",
+            named: state.tasksDirectories
+        ) { _ in "default" }
+
+        #expect(fallback == "default")
+        #expect(parent == tasks)
+    }
+
+    @Test func theNewestFolderForASessionWins() {
+        var state = BackgroundTaskScanner.State()
+        let moved = "/private/tmp/claude-501/-Users-example-Code-widget-worktree/8c37f2a5/tasks"
+        let lines = [
+            toolUse(id: "toolu_1", name: "Bash", background: true), toolResult(id: "toolu_1", text: bashAcknowledgement("bq1")),
+            toolUse(id: "toolu_2", name: "Bash", background: true),
+            toolResult(id: "toolu_2", text: "Command running in background with ID: bq2. Output is being written to: \(moved)/bq2.output."),
+        ]
+        for entry in TranscriptParser.decodedEntries(in: transcript(lines)) { state.consume(entry) }
+
+        #expect(state.tasksDirectories == ["8c37f2a5": moved])
     }
 
     // MARK: - Tracker
@@ -116,6 +147,58 @@ struct BackgroundTaskOutputTests {
         let raw = "step 1\r\n10%\r50%\r100%\ndone\r\n"
 
         #expect(BackgroundTaskOutput.displayText(raw) == "step 1\n100%\ndone\n")
+    }
+
+    @Test func aLineAwaitingItsRedrawKeepsWhatItShowed() {
+        #expect(BackgroundTaskOutput.displayText("Progress: 73%\r") == "Progress: 73%")
+        #expect(BackgroundTaskOutput.displayText("a\r\r\nb 10%\r20%\r\r") == "a\n20%")
+    }
+
+    // MARK: - Edits
+
+    private func applying(_ edit: BackgroundTaskOutput.Edit, to old: String) -> String {
+        let text = NSMutableString(string: old)
+        text.replaceCharacters(in: NSRange(location: edit.dropFront + edit.keep, length: text.length - edit.dropFront - edit.keep), with: edit.insert)
+        text.deleteCharacters(in: NSRange(location: 0, length: edit.dropFront))
+        return text as String
+    }
+
+    @Test func anAppendKeepsEverything() throws {
+        let edit = try #require(BackgroundTaskOutput.edit(from: "a\nb\n", to: "a\nb\nc\n"))
+
+        #expect(edit == .init(dropFront: 0, keep: 4, insert: "c\n"))
+    }
+
+    @Test func aRedrawnLastLineReplacesOnlyThatLine() throws {
+        let edit = try #require(BackgroundTaskOutput.edit(from: "a\nProgress 10%", to: "a\nProgress 20%"))
+
+        #expect(edit == .init(dropFront: 0, keep: 11, insert: "20%"))
+    }
+
+    /// The window dropped "line-1\n" (7 units) and gained "line-4\n".
+    @Test func aMovedWindowDropsWholeLinesFromTheFront() throws {
+        let old = "line-1\nline-2\nline-3\n"
+        let new = "line-2\nline-3\nline-4\n"
+        let edit = try #require(BackgroundTaskOutput.edit(from: old, to: new))
+
+        #expect(edit.dropFront == 7)
+        #expect(edit.insert == "line-4\n")
+        #expect(applying(edit, to: old) == new)
+    }
+
+    @Test func unrelatedTextReplacesEverything() throws {
+        let old = "é one\ntwo\n"
+        let new = "three\nfour\n"
+        let edit = try #require(BackgroundTaskOutput.edit(from: old, to: new))
+
+        #expect(applying(edit, to: old) == new)
+        #expect(BackgroundTaskOutput.edit(from: new, to: new) == nil)
+    }
+
+    @Test func linesAreCountedWithOrWithoutATrailingNewline() {
+        #expect(BackgroundTaskOutput.lineCount("") == 0)
+        #expect(BackgroundTaskOutput.lineCount("a\nb\n") == 2)
+        #expect(BackgroundTaskOutput.lineCount("a\nb") == 2)
     }
 
     @Test func aMissingFileReadsAsMissing() {

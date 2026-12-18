@@ -190,10 +190,10 @@ nonisolated enum BackgroundTaskScanner {
         private var launchByToolUseID: [String: Launch] = [:]
         private var entries: [String: BackgroundTaskTracker.Entry] = [:]
         private var stopsAtFirstEvent: Set<String> = []
-        /// The session's `tasks` folder, from the first output path the
-        /// transcript names. A Monitor writes there too, though its
+        /// Each `tasks` folder the transcript names, by the session id in its
+        /// path, newest last. A Monitor writes there too, though its
         /// acknowledgement names no path.
-        private(set) var tasksDirectory: String?
+        private(set) var tasksDirectories: [String: String] = [:]
 
         init() {}
 
@@ -248,9 +248,10 @@ nonisolated enum BackgroundTaskScanner {
                 }
             }
 
-            if tasksDirectory == nil, entry.type == "queue-operation", let content = entry.systemContent,
-               let path = BackgroundTaskScanner.tagValues("output-file", in: content[...]).first {
-                learnTasksDirectory(from: path)
+            if entry.type == "queue-operation", let content = entry.systemContent {
+                for path in BackgroundTaskScanner.tagValues("output-file", in: content[...]) {
+                    learnTasksDirectory(from: path)
+                }
             }
 
             for id in finishedTaskIDs(in: entry, stoppingAtFirstEvent: stopsAtFirstEvent) {
@@ -264,9 +265,9 @@ nonisolated enum BackgroundTaskScanner {
         }
 
         private mutating func learnTasksDirectory(from path: String) {
-            guard tasksDirectory == nil else { return }
             let directory = (path as NSString).deletingLastPathComponent
-            if (directory as NSString).lastPathComponent == "tasks" { tasksDirectory = directory }
+            guard let sessionID = BackgroundTaskOutput.sessionID(ofTasksDirectory: directory) else { return }
+            tasksDirectories[sessionID] = directory
         }
     }
 

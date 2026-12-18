@@ -596,8 +596,9 @@ final class TranscriptStore {
             self.fold = fold
             self.transcript = transcript
             backgroundTasks = snapshot.backgroundTasks
-            tasksDirectory = snapshot.tasksDirectory
-                ?? BackgroundTaskOutput.defaultTasksDirectory(transcriptPath: transcriptPath)
+            tasksDirectory = BackgroundTaskOutput.tasksDirectory(
+                transcriptPath: transcriptPath, named: snapshot.tasksDirectories
+            )
             transcriptEvidence = timings.time(\.linear) { LinearActivityScanner.scan(transcript.messages, subagent: nil) }
             references = timings.time(\.references) {
                 ConversationReferenceScanner.scan(transcript.messages, cache: &referenceCache)
