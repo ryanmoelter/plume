@@ -52,8 +52,8 @@ struct CodexComposerProgress: View, ThemedView {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: toggle) {
                 HStack(spacing: InfoPaneLayout.columnSpacing) {
-                    InfoPaneIcon { Image(systemName: step.status.symbol) }
-                    Text(step.text).lineLimit(1)
+                    InfoPaneIcon { Image(systemName: isExpanded ? "checklist" : step.status.symbol) }
+                    Text(isExpanded ? "Progress" : step.text).lineLimit(1)
                     Spacer(minLength: 0)
                     Text(progress.count).monospacedDigit()
                     Image(systemName: "chevron.right")
@@ -64,11 +64,14 @@ struct CodexComposerProgress: View, ThemedView {
             }
             .buttonStyle(.plain)
             .help(isExpanded ? "Collapse progress" : "Expand progress")
-            .accessibilityLabel("Progress, \(step.text), \(progress.count) complete")
+            .accessibilityLabel(isExpanded
+                ? "Progress, \(progress.count) complete"
+                : "Progress, \(step.text), \(progress.count) complete")
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             .plumeID(
                 AccessibilityID.composerProgressToggle,
-                label: step.text, value: "\(isExpanded ? "expanded" : "collapsed") \(progress.count)",
+                label: isExpanded ? "Progress" : step.text,
+                value: "\(isExpanded ? "expanded" : "collapsed") \(progress.count)",
                 invoke: toggle
             )
             if isExpanded {
@@ -84,6 +87,7 @@ struct CodexComposerProgress: View, ThemedView {
         }
         .font(typography.caption.font)
         .padding(.horizontal, dimensions.composerFieldInset)
+        .clipped()
     }
 
     private func toggle() {
