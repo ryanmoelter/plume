@@ -379,7 +379,9 @@ private struct TabChip: View {
 
     private var unseenHelp: String? {
         if BellStore.shared.hasUnseenBell(tabID: tab.id) { return "This terminal rang a bell" }
-        if UnreadStore.shared.isUnread(tabID: tab.id) { return "Finished a turn you haven't read" }
+        if UnreadStore.shared.isUnread(tabID: tab.id), !StatusEngine.shared.status(forTab: tab.id).hidesUnread {
+            return "Finished a turn you haven't read"
+        }
         return nil
     }
 

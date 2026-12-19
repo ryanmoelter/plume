@@ -12,15 +12,15 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// `awaitingReply`, which claims a turn actually ended.
     case notStarted
     case working
-    /// The agent's own turn is over but subagents it spawned are still
-    /// working. Not `working`, which would tell the user they cannot reply
+    /// The agent's own turn is over but subagents or child sessions it
+    /// started are still working. Not `working`, which would tell the user they cannot reply
     /// yet, and not `awaitingReply`, which would call the task settled.
     case waitingOnSubagents
     /// The agent's turn is over but work it started, such as a backgrounded
-    /// command, a `Monitor` or a `Workflow`, is still running. Derived for
-    /// display by `StatusEngine.status(forTab:)` from `BackgroundTaskTracker`;
-    /// no event ever sets it. Subagents rank above it, and so does every
-    /// other status except `notStarted`, `done` and `monitoring`.
+    /// command or a `Workflow`, is still running, so the agent isn't done.
+    /// Derived for display by `StatusEngine.status(forTab:)` from
+    /// `BackgroundTaskTracker`; no event ever sets it. Ranks just below
+    /// `waitingOnSubagents`, and never shows the unread dot.
     case waitingOnBackgroundTasks
     /// The agent's turn is over and its only running work is `Monitor`s,
     /// which start new turns when something happens rather than finishing
@@ -78,29 +78,53 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         }
     }
 
-    /// Higher wins when aggregating tab statuses into a task status. Every
-    /// state that wants the user outranks `working`, because a tab stalled on
-    /// a question is more worth surfacing than one still busy. Among those,
-    /// the more consequential the answer, the higher — and an unnamed summons
-    /// ranks below every named one, so a tie shows the reason it can state.
+    /// Higher wins when aggregating tab statuses into a task status.
+    ///
+    /// - An error tops the ladder: the agent is stuck until the user acts.
+    /// - Every named summons outranks `working`, because a tab stalled on a
+    ///   question is more worth surfacing than one still busy; the more
+    ///   consequential the answer, the higher.
+    /// - The blue states follow, then a draft, which resolves an interruption
+    ///   and so outranks it.
+    /// - `needsTerminalInput` sits with the resting states, because the
+    ///   terminal hook that reports it also fires when a turn simply ends.
     var priority: Int {
         switch self {
         case .notStarted: 0
         case .done: 1
-        case .monitoring: 2
-        case .waitingOnBackgroundTasks: 3
-        case .awaitingReply: 4
+        case .awaitingReply: 2
+        case .needsTerminalInput: 3
+        case .monitoring: 4
         case .interrupted: 5
         case .interruptedByRestart: 6
         case .drafted: 7
-        case .error: 8
+        case .waitingOnBackgroundTasks: 8
         case .waitingOnSubagents: 9
         case .working: 10
-        case .needsTerminalInput: 11
-        case .permissionNeeded: 12
-        case .questionAsked: 13
-        case .planApproval: 14
+        case .permissionNeeded: 11
+        case .questionAsked: 12
+        case .planApproval: 13
+        case .error: 14
         }
+    }
+
+    /// Whether a child session in this status still has its parent waiting
+    /// on it: it is working or wants something before it can finish. An
+    /// error ends the child's work, so it does not.
+    var keepsParentWaiting: Bool {
+        switch self {
+        case .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .permissionNeeded, .questionAsked, .planApproval:
+            true
+        case .notStarted, .done, .awaitingReply, .needsTerminalInput, .monitoring, .interrupted, .interruptedByRestart,
+             .drafted, .error:
+            false
+        }
+    }
+
+    /// Delegated work still running, drawn blue in place of the unread dot.
+    /// The dot shows once the work ends and the tab drops to `awaitingReply`.
+    var hidesUnread: Bool {
+        self == .waitingOnSubagents || self == .waitingOnBackgroundTasks
     }
 
     /// Whether the agent has stopped and wants a specific answer.

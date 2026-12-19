@@ -234,7 +234,12 @@ struct UnreadStoreTests {
         #expect(!UnreadStore.showsUnread(taskStatus: status, hasUnreadTab: true))
     }
 
-    @Test(arguments: [TaskStatus.awaitingReply, .working, .waitingOnSubagents, .error, .interrupted])
+    @Test(arguments: [TaskStatus.waitingOnSubagents, .waitingOnBackgroundTasks])
+    func delegatedWorkStillRunningOutranksTheDot(status: TaskStatus) {
+        #expect(!UnreadStore.showsUnread(taskStatus: status, hasUnreadTab: true))
+    }
+
+    @Test(arguments: [TaskStatus.awaitingReply, .working, .error, .interrupted])
     func theDotOutranksEverythingElse(status: TaskStatus) {
         #expect(UnreadStore.showsUnread(taskStatus: status, hasUnreadTab: true))
         #expect(!UnreadStore.showsUnread(taskStatus: status, hasUnreadTab: false))

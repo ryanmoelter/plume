@@ -31,7 +31,8 @@ final class StatusEngine {
     /// a live session reports, nothing read from those files may claim the tab
     /// is doing anything.
     private var dormantTabs: Set<UUID> = []
-    private var childTabs: Set<UUID> = []
+    /// Each child session's parent tab, from `ChildSessionIndex`.
+    private var parentOfTab: [UUID: UUID] = [:]
 
     /// Called with a task ID when its aggregated status changes, so the
     /// snapshot can be persisted without this type depending on SwiftData.
@@ -101,11 +102,11 @@ final class StatusEngine {
         status(forTab: id, countingDraft: true)
     }
 
-    private func status(forTab id: UUID, countingDraft: Bool) -> TaskStatus {
+    private func status(forTab id: UUID, countingDraft: Bool, visiting: Set<UUID> = []) -> TaskStatus {
         let background = backgroundWork(tabID: id)
         return Self.effectiveStatus(
             own: ownStatus(forTab: id),
-            subagentsWorking: subagentsWorking(tabID: id),
+            subagentsWorking: subagentsWorking(tabID: id) || hasChildKeepingItWaiting(id, visiting: visiting),
             dormant: dormantTabs.contains(id),
             hasDraft: countingDraft && drafts.hasDraft(forTab: id),
             backgroundTasksRunning: background.tasks,
@@ -113,10 +114,11 @@ final class StatusEngine {
         )
     }
 
-    /// `status(forTab:)` without the draft or background tasks. Observers get
-    /// this, so a turn that ends with a draft waiting still reads as
-    /// `awaitingReply` to the unread mark and the notifier, and neither typing
-    /// nor a task finishing reports a status change.
+    /// `status(forTab:)` without the draft, background tasks or child
+    /// sessions. Observers get this, so a turn that ends with a draft waiting
+    /// or a child still working reads as `awaitingReply` to the unread mark
+    /// and the notifier, and neither typing nor a task or child finishing
+    /// reports a status change.
     func agentStatus(forTab id: UUID) -> TaskStatus {
         Self.effectiveStatus(
             own: ownStatus(forTab: id),
@@ -144,6 +146,25 @@ final class StatusEngine {
         tabsWithWorkingSubagents.contains(tabID) || tabsWithLiveSubagents.contains(tabID)
     }
 
+    /// Only registered children count: a closed one is forgotten.
+    private func hasChildKeepingItWaiting(_ tabID: UUID, visiting: Set<UUID>) -> Bool {
+        let visiting = visiting.union([tabID])
+        return parentOfTab.contains { child, parent in
+            parent == tabID && !visiting.contains(child) && tabStatuses[child] != nil
+                && status(forTab: child, countingDraft: false, visiting: visiting).keepsParentWaiting
+        }
+    }
+
+    private func isChild(_ tabID: UUID) -> Bool {
+        parentOfTab[tabID] != nil
+    }
+
+    /// A child whose parent is in the same task rolls up into that parent
+    /// rather than into the task.
+    private func topLevelTabs(of tabs: Set<UUID>) -> [UUID] {
+        tabs.filter { tab in parentOfTab[tab].map { !tabs.contains($0) } ?? true }
+    }
+
     /// Every tab's status as its agent left it, without any draft.
     var effectiveTabStatuses: [TaskStatus] {
         tabStatuses.keys.map { agentStatus(forTab: $0) }
@@ -154,7 +175,8 @@ final class StatusEngine {
         tabStatuses[id] ?? .notStarted
     }
 
-    /// Working subagents raise a settled tab to `waitingOnSubagents`, so the
+    /// Working subagents, or child sessions that `keepsParentWaiting`, raise a
+    /// settled tab to `waitingOnSubagents`, so the
     /// task never reads as finished while it is still moving. Every state
     /// that wants the user outranks that, along with `error` and
     /// `interrupted`: they need the user either way, and a subagent cannot
@@ -167,13 +189,13 @@ final class StatusEngine {
     /// "working" is the state the transcript was left in, not a live process.
     ///
     /// Running background tasks raise a settled tab to
-    /// `waitingOnBackgroundTasks`, below every other status, and running
-    /// monitors alone raise it to `monitoring`, below that. A dormant tab has
-    /// no process, so its tracker entries are never raised.
+    /// `waitingOnBackgroundTasks`, and running monitors alone raise it to
+    /// `monitoring`. A dormant tab has no process, so its tracker entries are
+    /// never raised.
     ///
-    /// A draft shows over a resting or interrupted status, since the user's
-    /// next message is the news there; anything the agent is doing or wants,
-    /// and an error, outranks it.
+    /// A draft shows over a resting, monitoring or interrupted status, since
+    /// the user's next message is the news there; anything the agent is doing
+    /// or wants, background tasks and an error included, outranks it.
     static func effectiveStatus(
         own: TaskStatus,
         subagentsWorking: Bool,
@@ -191,7 +213,7 @@ final class StatusEngine {
             }
         }
         switch status {
-        case .notStarted, .awaitingReply, .waitingOnBackgroundTasks, .monitoring, .interrupted, .interruptedByRestart:
+        case .notStarted, .awaitingReply, .monitoring, .interrupted, .interruptedByRestart:
             return hasDraft ? .drafted : status
         default: return status
         }
@@ -213,18 +235,22 @@ final class StatusEngine {
         tabsByTask.first(where: { $0.value.contains(id) })?.key
     }
 
-    /// Sees a draft only in a registered tab, and never one in a child
-    /// session: its draft belongs to the child's own row. A view showing the
-    /// task reads `status(forTask:tabIDs:)`, and code that reacts to what the
-    /// agents did reads `agentStatus(forTask:)`.
+    /// The highest status among the task's top-level tabs, each with its
+    /// child sessions rolled in. Sees a draft only in a registered tab, and
+    /// never one in a child session: its draft belongs to the child's own row.
+    /// A view showing the task reads `status(forTask:tabIDs:)`, and code that
+    /// reacts to what the agents did reads `agentStatus(forTask:)`.
     func status(forTask id: UUID) -> TaskStatus {
         guard let tabs = tabsByTask[id] else { return .notStarted }
-        return TaskStatus.aggregate(tabs.map { status(forTab: $0, countingDraft: !childTabs.contains($0)) })
+        return TaskStatus.aggregate(topLevelTabs(of: tabs).map { status(forTab: $0, countingDraft: !isChild($0)) })
     }
 
-    /// Marks a tab as a child session, whose draft never shows on its task.
-    func setChild(_ isChild: Bool, tabID: UUID) {
-        if isChild { childTabs.insert(tabID) } else { childTabs.remove(tabID) }
+    /// Records the tab a child session belongs to. Its draft never shows on
+    /// its task, and while it `keepsParentWaiting`, a settled parent reads
+    /// `waitingOnSubagents`.
+    func setParent(_ parentID: UUID, ofChild tabID: UUID) {
+        guard parentID != tabID else { return }
+        parentOfTab[tabID] = parentID
     }
 
     /// `status(forTask:)` that also counts a draft in any of `tabIDs`, since a
@@ -232,21 +258,20 @@ final class StatusEngine {
     func status(forTask id: UUID, tabIDs: [UUID]) -> TaskStatus {
         let registered = tabsByTask[id] ?? []
         let drafted = tabIDs.contains {
-            !registered.contains($0) && !childTabs.contains($0) && drafts.hasDraft(forTab: $0)
+            !registered.contains($0) && !isChild($0) && drafts.hasDraft(forTab: $0)
         }
         guard drafted else { return status(forTask: id) }
-        return TaskStatus.aggregate(
-            registered.map { status(forTab: $0, countingDraft: !childTabs.contains($0)) } + [.drafted]
-        )
+        return TaskStatus.aggregate([status(forTask: id), .drafted])
     }
 
     func agentStatus(forTask id: UUID) -> TaskStatus {
         guard let tabs = tabsByTask[id] else { return .notStarted }
-        return TaskStatus.aggregate(tabs.map { agentStatus(forTab: $0) })
+        return TaskStatus.aggregate(topLevelTabs(of: tabs).map { agentStatus(forTab: $0) })
     }
 
+    /// Counts a child session's summons too, which its task row does not show.
     var tasksNeedingInput: Int {
-        tabsByTask.keys.count { agentStatus(forTask: $0).wantsAttention }
+        tabsByTask.values.count { tabs in tabs.contains { agentStatus(forTab: $0).wantsAttention } }
     }
 
     /// Every tab doing something, with the task it belongs to.
@@ -451,7 +476,7 @@ final class StatusEngine {
         tabsWithWorkingSubagents.remove(tabID)
         tabsWithLiveSubagents.remove(tabID)
         dormantTabs.remove(tabID)
-        childTabs.remove(tabID)
+        parentOfTab.removeValue(forKey: tabID)
         workStartedAt.removeValue(forKey: tabID)
         tabsByTask[taskID]?.remove(tabID)
         if tabsByTask[taskID]?.isEmpty == true {

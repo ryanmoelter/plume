@@ -339,34 +339,23 @@ struct SavedWorkspaceReaderTests {
 }
 
 struct TaskStatusTests {
-    @Test func wantingAttentionOutranksWorking() {
-        #expect(TaskStatus.aggregate([.awaitingReply, .working, .questionAsked]) == .questionAsked)
+    @Test func theLadderRunsFromNotStartedToError() {
+        let ladder: [TaskStatus] = [
+            .notStarted, .done, .awaitingReply, .needsTerminalInput, .monitoring, .interrupted, .interruptedByRestart,
+            .drafted, .waitingOnBackgroundTasks, .waitingOnSubagents, .working, .permissionNeeded, .questionAsked,
+            .planApproval, .error,
+        ]
+        #expect(TaskStatus.allCases.sorted { $0.priority < $1.priority } == ladder)
+        #expect(Set(TaskStatus.allCases.map(\.priority)).count == TaskStatus.allCases.count)
     }
 
-    /// Among tabs that all want the user, the one whose answer decides the
-    /// most is the one worth surfacing.
-    @Test func namedReasonsRankByConsequence() {
-        #expect(TaskStatus.aggregate([.permissionNeeded, .planApproval]) == .planApproval)
-        #expect(TaskStatus.aggregate([.permissionNeeded, .questionAsked]) == .questionAsked)
-        #expect(TaskStatus.aggregate([.needsTerminalInput, .permissionNeeded]) == .permissionNeeded)
-    }
-
-    @Test func workingOutranksErrorAndRest() {
-        #expect(TaskStatus.aggregate([.awaitingReply, .error, .working]) == .working)
-    }
-
-    /// An interruption is a settled state, so it loses to anything still
-    /// running — but it outranks a finished turn on a sibling tab, since a
-    /// tab the user stopped is the one worth going back to.
-    @Test func interruptedSitsBetweenAwaitingReplyAndError() {
-        #expect(TaskStatus.aggregate([.awaitingReply, .interrupted]) == .interrupted)
-        #expect(TaskStatus.aggregate([.interrupted, .error]) == .error)
-        #expect(TaskStatus.aggregate([.interrupted, .working]) == .working)
-    }
-
-    @Test func aRestartInterruptionSitsBetweenInterruptedAndError() {
-        #expect(TaskStatus.aggregate([.interrupted, .interruptedByRestart]) == .interruptedByRestart)
-        #expect(TaskStatus.aggregate([.interruptedByRestart, .error]) == .error)
+    @Test func onlyWorkOrANamedSummonsKeepsAParentWaiting() {
+        let waiting: Set<TaskStatus> = [
+            .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .permissionNeeded, .questionAsked, .planApproval,
+        ]
+        for status in TaskStatus.allCases {
+            #expect(status.keepsParentWaiting == waiting.contains(status), "\(status)")
+        }
     }
 
     @Test func emptyAggregatesToNotStarted() {

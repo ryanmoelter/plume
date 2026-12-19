@@ -23,7 +23,7 @@ struct DraftedStatusTests {
         #expect(StatusEngine.effectiveStatus(own: own, subagentsWorking: false, dormant: true, hasDraft: true) == .drafted)
     }
 
-    @Test(arguments: TaskStatus.allCases.filter { ![.notStarted, .awaitingReply, .waitingOnBackgroundTasks, .monitoring, .interrupted, .interruptedByRestart, .drafted].contains($0) })
+    @Test(arguments: TaskStatus.allCases.filter { ![.notStarted, .awaitingReply, .monitoring, .interrupted, .interruptedByRestart, .drafted].contains($0) })
     func everyOtherStatusOutranksADraft(own: TaskStatus) {
         #expect(StatusEngine.effectiveStatus(own: own, subagentsWorking: false, hasDraft: true) == own)
     }
@@ -34,7 +34,7 @@ struct DraftedStatusTests {
 
     @Test func draftedRanksAboveTheRestingAndInterruptedStatusesOnly() {
         let resting: [TaskStatus] = [
-            .waitingOnBackgroundTasks, .monitoring, .notStarted, .done, .awaitingReply, .interrupted, .interruptedByRestart,
+            .needsTerminalInput, .monitoring, .notStarted, .done, .awaitingReply, .interrupted, .interruptedByRestart,
         ]
         #expect(TaskStatus.aggregate(resting + [.drafted]) == .drafted)
         for status in TaskStatus.allCases where !(resting + [.drafted]).contains(status) {
@@ -161,7 +161,7 @@ struct ChildDraftRollUpTests {
         let (task, parent, child) = (UUID(), UUID(), UUID())
         engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
         engine.setStatus(.awaitingReply, taskID: task, tabID: child)
-        engine.setChild(true, tabID: child)
+        engine.setParent(parent, ofChild: child)
 
         drafts.setDraft("later", forTab: child)
         #expect(engine.status(forTab: child) == .drafted)
@@ -172,12 +172,12 @@ struct ChildDraftRollUpTests {
         #expect(engine.status(forTask: task) == .drafted)
     }
 
-    @Test func aChildsOtherStatusesStillReachTheTask() {
+    @Test func aChildsQuestionReachesTheTaskOnlyThroughItsParent() {
         let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker(), drafts: DraftStore())
         let (task, parent, child) = (UUID(), UUID(), UUID())
         engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
         engine.setStatus(.questionAsked, taskID: task, tabID: child)
-        engine.setChild(true, tabID: child)
-        #expect(engine.status(forTask: task) == .questionAsked)
+        engine.setParent(parent, ofChild: child)
+        #expect(engine.status(forTask: task) == .waitingOnSubagents)
     }
 }
