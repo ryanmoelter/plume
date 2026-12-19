@@ -20,6 +20,7 @@ struct SidebarView: View {
     let requestDelete: (WorkTask) -> Void
     let newAgentTask: () -> Void
     let newTerminalTask: () -> Void
+    let search: ConversationSearchModel
 
     /// The group just created, whose popover opens with its name selected.
     @State private var newGroupID: UUID?
@@ -31,26 +32,38 @@ struct SidebarView: View {
     /// Only ever set true. Setting a `FocusState` false resigns whatever is
     /// first responder at that moment.
     @FocusState private var isListFocused: Bool
+    @Environment(\.openTaskTab) private var openTaskTab
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(groups) { group in
-                            groupHeader(group)
-                                .padding(.top, SidebarMetrics.headerTopSpacing)
-                            if group.isExpanded {
-                                taskRows(in: tasksFor(group))
-                            }
-                        }
+                        if search.isActive {
+                            SidebarSearchResults(model: search)
+                                .transition(.sidebarSearchSwap)
+                        } else {
+                            Group {
+                                ForEach(groups) { group in
+                                    groupHeader(group)
+                                        .padding(.top, SidebarMetrics.headerTopSpacing)
+                                    if group.isExpanded {
+                                        taskRows(in: tasksFor(group))
+                                    }
+                                }
 
-                        Text("Ungrouped")
-                            .sidebarSectionHeader()
-                            .padding(.top, SidebarMetrics.headerTopSpacing)
-                        taskRows(in: ungroupedTasks)
+                                Text("Ungrouped")
+                                    .sidebarSectionHeader()
+                                    .padding(.top, SidebarMetrics.headerTopSpacing)
+                                taskRows(in: ungroupedTasks)
+                            }
+                            .transition(.sidebarSearchSwap)
+                        }
                     }
-                    .sidebarSelectionWashHost(holdsSelection: selection?.taskID != nil)
+                    .animation(.easeOut(duration: 0.15), value: search.isActive)
+                    .sidebarSelectionWashHost(
+                        holdsSelection: search.isActive ? search.selectedRowID != nil : selection?.taskID != nil
+                    )
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
@@ -63,6 +76,11 @@ struct SidebarView: View {
                     withAnimation { proxy.scrollTo(task.sidebarRowID) }
                 }
                 .controlSidebarReveal(proxy: proxy) { id in tasks.first { $0.id == id }?.sidebarRowID }
+                .onChange(of: search.selectedRowID) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id)
+                }
+                .onChange(of: focusedTabID) { _, id in search.focusedTabDidChange(to: id) }
             }
             // Hand-built because `List(.sidebar)` paints its own accent
             // highlight on a row selected from code or right-clicked, with no
@@ -109,8 +127,22 @@ struct SidebarView: View {
                     .plumeID(AccessibilityID.newTaskButton)
                 }
             }
+            .task {
+                ConversationSearchService.shared.install { [container = context.container] in
+                    ConversationSearchTab.snapshot(in: container.mainContext)
+                }
+                search.install(
+                    open: { [context, openTaskTab] hit, query, opening in
+                        ConversationSearchLanding.open(hit, query: query, opening: opening, in: context, openTaskTab: openTaskTab)
+                    },
+                    origin: { [context, $selection] in ConversationSearchLanding.origin(of: $selection.wrappedValue, in: context) },
+                    restore: { [$selection, openTaskTab] in
+                        ConversationSearchLanding.restore($0, selection: $selection, openTaskTab: openTaskTab)
+                    }
+                )
+            }
             .overlay {
-                if tasks.isEmpty {
+                if tasks.isEmpty, !search.isActive {
                     ContentUnavailableView {
                         Label("No Tasks", systemImage: "square.stack.3d.up")
                     } description: {
@@ -284,19 +316,31 @@ struct SidebarView: View {
 
     private var pinnedRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
-                .sidebarRow(isSelected: selection == .home, washID: SidebarSelection.home)
-                .onTapGesture(perform: selectHome)
+            SidebarSearchField(model: search)
+                .padding(.bottom, SidebarMetrics.rowVerticalPadding)
 
-            if showsReviews {
-                SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
-                    .sidebarRow(isSelected: selection == .reviews, washID: SidebarSelection.reviews)
-                    .onTapGesture(perform: selectReviews)
+            if !search.isActive {
+                SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
+                    .sidebarRow(isSelected: selection == .home, washID: SidebarSelection.home)
+                    .onTapGesture(perform: selectHome)
+                    .transition(.sidebarSearchSwap)
+
+                if showsReviews {
+                    SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
+                        .sidebarRow(isSelected: selection == .reviews, washID: SidebarSelection.reviews)
+                        .onTapGesture(perform: selectReviews)
+                        .transition(.sidebarSearchSwap)
+                }
             }
         }
+        .animation(.easeOut(duration: 0.15), value: search.isActive)
         .sidebarSelectionWashHost(holdsSelection: selection == .home || selection == .reviews)
         .padding(.horizontal, SidebarMetrics.listHorizontalInset)
         .padding(.bottom, SidebarMetrics.pinnedBarBottomPadding)
+    }
+
+    private var focusedTabID: UUID? {
+        tasks.first { $0.id == selection?.taskID }?.selectedTabID
     }
 
     private var showsReviews: Bool {

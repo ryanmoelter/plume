@@ -831,4 +831,22 @@ enum AccessibilityID {
     // MARK: Composer attachments
 
     static let composerAttachmentRemoveButton = "composer-attachment-remove-button"
+
+    // MARK: Conversation search
+
+    /// The sidebar's search field; `value` is the query and `setValue` types one.
+    static let sidebarSearchField = "sidebar-search-field"
+    /// What the results area says instead of, or above, results: `value`
+    /// reads `indexing 12 of 300` or `no results`.
+    static let sidebarSearchStatus = "sidebar-search-status"
+    /// A task's header in the results, labelled with its title; `value` is
+    /// `live` or `archived`.
+    static let sidebarSearchGroupHeader = "sidebar-search-group-header"
+    /// A hit, labelled `<task title>: <snippet>`; `value` is the message id,
+    /// then `; selected`. Invoking opens it.
+    static let sidebarSearchResultRow = "sidebar-search-result-row"
+    /// A task's "N more" row, labelled with the task's title.
+    static let sidebarSearchMoreRow = "sidebar-search-more-row"
+    /// Twin of Edit ▸ Find ▸ Search All Conversations….
+    static let searchConversationsInvoke = "search-conversations-invoke"
 }

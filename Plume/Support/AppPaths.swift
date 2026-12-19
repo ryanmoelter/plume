@@ -104,6 +104,12 @@ nonisolated enum AppPaths {
             .appending(path: parentTabID.uuidString)
     }
 
+    /// The search index over every tab's transcript. `docs/search.md` is the
+    /// reference.
+    static var searchIndexFile: URL {
+        applicationSupport.appending(path: "search-index").appending(path: "index.sqlite")
+    }
+
     /// The debug control server's sockets, one per running instance.
     static var controlDirectory: URL {
         applicationSupport.appending(path: "control")

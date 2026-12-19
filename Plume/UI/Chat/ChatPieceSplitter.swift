@@ -398,7 +398,7 @@ enum ChatPieceSplitter {
                 if context.isNote(block) { row[0].wash = .none }
                 return row
             }
-            return receivedMessagePieces(link, text: receivedText(of: kind, text), at: blockIndex, in: context, leading: leading, parse: parse)
+            return receivedMessagePieces(link, text: ChatBlockProse.receivedText(of: kind, text), at: blockIndex, in: context, leading: leading, parse: parse)
         case .notice(let notice):
             return single(.notice(notice))
         case .image(let image):
@@ -502,11 +502,6 @@ enum ChatPieceSplitter {
             index += step
         }
         return nil
-    }
-
-    private static func receivedText(of kind: InjectedContent, _ text: String) -> String {
-        if case .sideSessionEvent(let event) = kind { return AgentPeerLink.messageText(of: event) }
-        return kind.bodyText(text)
     }
 
     /// A piece holds one wash, so a bubble can't nest inside an attention

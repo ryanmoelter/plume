@@ -97,6 +97,16 @@ final class ChatFindModel {
     /// Turns find folded again. The list may show one open until it
     /// rebuilds, so a match there reopens it whatever the list shows.
     @ObservationIgnored private var foldedTurns: Set<String> = []
+    /// The message an `open` asked to land on before this tab's list had
+    /// shown its transcript, as when a search result selects a task. Placed
+    /// once the list is attached and the transcript has loaded.
+    @ObservationIgnored private var pendingLanding: String?
+    /// Whether `pendingRefresh` is the landing's search rather than a refresh.
+    @ObservationIgnored private var landingScheduled = false
+    #if DEBUG
+    @ObservationIgnored private(set) var searchesStarted = 0
+    @ObservationIgnored private(set) var revealedPieceIDs: [String] = []
+    #endif
 
     static let searchDelay = Duration.milliseconds(100)
     /// A streamed reply rebuilds the list every 100 ms; the corpus follows
@@ -177,13 +187,14 @@ final class ChatFindModel {
     /// `focusingMessageID` makes the first match in that message current
     /// rather than the first one below the reader. Reopening with the same
     /// query keeps the match that was current when the bar closed.
-    func open(query newQuery: String? = nil, focusingMessageID: String? = nil) {
+    func open(query newQuery: String? = nil, focusingMessageID: String? = nil, takesFocus: Bool = true) {
         let wasOpen = isOpen
         isOpen = true
-        focusRequest += 1
+        if takesFocus { focusRequest += 1 }
         let isNewQuery = newQuery.map { $0 != query } ?? false
         if let newQuery { query = newQuery }
         if let focusingMessageID {
+            pendingLanding = focusingMessageID
             search(placing: { .inMessage(focusingMessageID, otherwise: $0) })
         } else if isNewQuery {
             search(placing: { .fromPiece($0) })
@@ -195,8 +206,10 @@ final class ChatFindModel {
     }
 
     /// Keeps the query for the next open, as a browser does.
-    func close() {
+    func close(focusingComposer: Bool = true) {
         guard isOpen else { return }
+        pendingLanding = nil
+        landingScheduled = false
         closedCurrent = current
         // The reader is looking at the current match, so its turn stays
         // open, and becomes theirs.
@@ -214,13 +227,19 @@ final class ChatFindModel {
         cancelSearchJob()
         setMatches([], current: nil)
         commands?.cancelTextReveal()
-        commands?.focusComposer()
+        if focusingComposer { commands?.focusComposer() }
     }
 
     func setQuery(_ newQuery: String) {
         guard newQuery != query else { return }
         query = newQuery
         closedCurrent = nil
+        pendingLanding = nil
+        if landingScheduled {
+            pendingRefresh?.cancel()
+            pendingRefresh = nil
+            landingScheduled = false
+        }
         commands?.cancelTextReveal()
         pendingSearch?.cancel()
         pendingSearch = Task { [weak self] in
@@ -261,6 +280,7 @@ final class ChatFindModel {
     func attach(_ commands: ChatListCommands) {
         self.commands = commands
         commands.setFindHighlights(ChatFindHighlights(matches: matches, current: current))
+        if inputs != nil { landIfPending() }
     }
 
     /// The list went away. Its transcript is pushed again on the next mount,
@@ -280,8 +300,12 @@ final class ChatFindModel {
         let isUnchanged = isOpen && self.inputs?.hasSameContent(as: inputs) == true
         self.inputs = inputs
         inputsOwner = owner
-        if isUnchanged { return }
-        corpusIsStale = true
+        if !isUnchanged { corpusIsStale = true }
+        if landIfPending() || isUnchanged { return }
+        scheduleRefresh()
+    }
+
+    private func scheduleRefresh() {
         guard isSearching, pendingRefresh == nil else { return }
         pendingRefresh = Task { [weak self] in
             try? await Task.sleep(for: Self.refreshDelay)
@@ -304,6 +328,10 @@ final class ChatFindModel {
             if isOpen, placing != nil { foldOpenedTurns(except: nil, holding: nil) }
             return
         }
+        #if DEBUG
+        searchesStarted += 1
+        #endif
+        let searchesAttachedList = commands != nil && inputsOwner === commands
         let corpus = currentCorpus()
         if let placing {
             pendingPlacement = placing(ChatFindCursor.startPieceIndex(
@@ -325,13 +353,48 @@ final class ChatFindModel {
             searchJob = nil
             // A newer query is waiting out its delay.
             guard query == self.query else { return }
-            publish(found, for: query, in: corpus)
+            publish(found, for: query, in: corpus, fromAttachedList: searchesAttachedList)
         }
     }
 
-    private func publish(_ found: [ChatFindMatch], for query: String, in corpus: ChatFindCorpus) {
+    /// Searches for the pending landing after the list's current update, so
+    /// the list holds the pieces the reveal scrolls to. A landing already on
+    /// its way is left to finish, or a streaming reply would restart it on
+    /// every rebuild; if it misses, `publish` lands again.
+    @discardableResult
+    private func landIfPending(after delay: Duration? = nil) -> Bool {
+        guard pendingLanding != nil, isSearching, commands != nil else { return false }
+        if landingScheduled { return true }
+        if case .inMessage = pendingPlacement, searchJob != nil { return true }
+        pendingRefresh?.cancel()
+        landingScheduled = true
+        pendingRefresh = Task { [weak self] in
+            if let delay { try? await Task.sleep(for: delay) }
+            guard let self, !Task.isCancelled else { return }
+            pendingRefresh = nil
+            landingScheduled = false
+            guard let landing = pendingLanding else { return }
+            search(placing: { .inMessage(landing, otherwise: $0) })
+        }
+        return true
+    }
+
+    /// The corpus matches the transcript the attached list last pushed, so
+    /// a landing that missed it will miss for good.
+    private var corpusShowsAttachedTranscript: Bool {
+        commands != nil && inputsOwner === commands && !corpusIsStale && inputs?.messages.isEmpty == false
+    }
+
+    /// `fromAttachedList` is whether `corpus` came from the attached list's
+    /// own transcript, so a landing that missed waits for a streamed reply
+    /// to settle rather than search again at once.
+    private func publish(_ found: [ChatFindMatch], for query: String, in corpus: ChatFindCorpus, fromAttachedList: Bool) {
         let placement = pendingPlacement
         pendingPlacement = nil
+        if case let .inMessage(target, _) = placement, pendingLanding == target {
+            let landed = found.contains { corpus.messageIDs[$0.pieceID] == target }
+            if (landed && commands != nil) || corpusShowsAttachedTranscript { pendingLanding = nil }
+        }
         let index: Int?
         switch placement {
         case nil:
@@ -349,6 +412,10 @@ final class ChatFindModel {
         if searchedQuery != query { searchedQuery = query }
         if placement != nil { revealCurrent() } else { keepCurrentTurnOpen() }
         didSearch?()
+        // A transcript change during a landing scheduled no refresh.
+        guard corpusIsStale else { return }
+        let delay = fromAttachedList ? Self.refreshDelay : nil
+        if pendingLanding == nil || !landIfPending(after: delay) { scheduleRefresh() }
     }
 
     private func cancelSearchJob() {
@@ -374,6 +441,9 @@ final class ChatFindModel {
             foldOpenedTurns(except: nil, holding: nil)
             return
         }
+        #if DEBUG
+        revealedPieceIDs.append(match.pieceID)
+        #endif
         let turnKey = turnKey(of: match)
         let reopening = turnKey.map(foldedTurns.contains) ?? false
         foldOpenedTurns(except: turnKey, holding: match.pieceID)
@@ -485,10 +555,29 @@ extension ChatFindModel {
         guard let pendingRefresh else { return }
         pendingRefresh.cancel()
         self.pendingRefresh = nil
+        landingScheduled = false
         search(placing: nil)
     }
 
     var holdsCorpus: Bool { corpus != nil }
+    var holdsPendingLanding: Bool { pendingLanding != nil }
+
+    /// Returns once no landing or refresh is scheduled or searching.
+    func settleLanding() async {
+        while true {
+            if let pendingRefresh {
+                await pendingRefresh.value
+            } else if searchJob != nil {
+                await settle()
+            } else {
+                return
+            }
+        }
+    }
+    /// Returns once a scheduled refresh or landing has started its search.
+    func runScheduledRefresh() async {
+        if let pendingRefresh { await pendingRefresh.value }
+    }
     var holdsInputs: Bool { inputs != nil }
     var holdsStaleCorpus: Bool { corpus != nil && corpusIsStale }
     var findOpenedTurns: Set<String> { openedTurns }
