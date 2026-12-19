@@ -54,8 +54,8 @@ final class ChatListCommands {
 
     /// Expands a collapsed turn for find without scrolling. Returns whether
     /// it expanded the turn.
-    func expandTurnForFind(_ turnKey: String) -> Bool {
-        expandForFindIfCollapsed(turnKey)
+    func expandTurnForFind(_ turnKey: String, group: String? = nil) -> Bool {
+        expandForFindIfCollapsed(turnKey, group: group)
     }
 
     /// Scrolls a find match clear of the find bar, expanding the collapsed
@@ -63,15 +63,20 @@ final class ChatListCommands {
     ///
     /// `reopening` expands a turn find folded whose rebuild may not have
     /// reached the list yet, so its pieces would still read as shown.
+    /// `group` is the live turn's group hiding the match, which opens in
+    /// place of the turn.
     @discardableResult
     func revealMatch(
         _ match: ChatFindMatch,
         turnKey: String?,
+        group: String? = nil,
         reopening: Bool = false,
         direction: ChatTextRevealDirection? = nil,
         obstructedTop: CGFloat
     ) -> Bool {
-        let expanded = reopening ? reopenForFind(turnKey) : expandForFindIfCollapsed(turnKey)
+        let expanded = reopening
+            ? reopenForFind(turnKey, group: group)
+            : expandForFindIfCollapsed(turnKey, group: group)
         controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop, direction: direction)
         return expanded
     }
@@ -113,6 +118,14 @@ final class ChatListCommands {
     var topPieceID: String? { controller?.topPieceID }
     var shownPieceIDs: [String] { controller?.inputs.pieces.map(\.id) ?? [] }
 
+    /// The ids of the live turn's group rows the list shows, open or not.
+    func groupIDs(turn key: String) -> Set<String> {
+        Set(controller?.inputs.pieces.compactMap { piece -> String? in
+            guard case .turnGroup(let group) = piece.content, group.turnKey == key else { return nil }
+            return group.id
+        } ?? [])
+    }
+
     func focusComposer() {
         controller?.focusComposer()
     }
@@ -146,26 +159,36 @@ final class ChatListCommands {
     /// `ChatTurnCollapse.turnKey(containing:in:)`.
     ///
     /// Only a collapsed turn gets an override: an open turn needs none, and
-    /// one on a turn with no row yet would open it once it gains one.
-    func reveal(pieceID: String, turnKey: String?) {
-        expandIfCollapsed(turnKey)
+    /// one on a turn with no row yet would open it once it gains one. A live
+    /// turn has no row, so `group`, the one of its groups hiding the piece
+    /// (`ChatTurnCollapse.groupID(hiding:messageID:in:among:)`), opens
+    /// instead.
+    func reveal(pieceID: String, turnKey: String?, group: String? = nil) {
+        expandIfCollapsed(turnKey, group: group)
         controller?.scrollWhenPresent(to: pieceID)
     }
 
-    private func expandIfCollapsed(_ turnKey: String?) {
-        guard let turnKey, let controller, let tabID = controller.inputs.tabID,
-              controller.isCollapsed(turn: turnKey) else { return }
-        ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
+    private func expandIfCollapsed(_ turnKey: String?, group: String?) {
+        guard let turnKey, let controller, let tabID = controller.inputs.tabID else { return }
+        if controller.isCollapsed(turn: turnKey) {
+            ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
+        } else if let group, controller.isCollapsed(group: group) {
+            ChatTurnExpansion.forTab(tabID).setExpanded(true, group: group, turn: turnKey)
+        }
     }
 
-    private func expandForFindIfCollapsed(_ turnKey: String?) -> Bool {
-        guard let turnKey, controller?.isCollapsed(turn: turnKey) == true else { return false }
-        return reopenForFind(turnKey)
+    private func expandForFindIfCollapsed(_ turnKey: String?, group: String?) -> Bool {
+        guard let turnKey, let controller else { return false }
+        if controller.isCollapsed(turn: turnKey) { return reopenForFind(turnKey, group: nil) }
+        guard let group, controller.isCollapsed(group: group) else { return false }
+        return reopenForFind(turnKey, group: group)
     }
 
-    private func reopenForFind(_ turnKey: String?) -> Bool {
+    private func reopenForFind(_ turnKey: String?, group: String?) -> Bool {
         guard let turnKey, let tabID = controller?.inputs.tabID else { return false }
-        return ChatTurnExpansion.forTab(tabID).expandForFind(turn: turnKey)
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        if let group { return expansion.expandForFind(group: group, turn: turnKey) }
+        return expansion.expandForFind(turn: turnKey)
     }
 }
 
@@ -844,6 +867,13 @@ final class ChatListController: NSObject {
         return inputs.pieces.contains { piece in
             guard piece.id == id, case .turnToggle(let toggle) = piece.content else { return false }
             return !toggle.isExpanded
+        }
+    }
+
+    func isCollapsed(group id: String) -> Bool {
+        inputs.pieces.contains { piece in
+            guard piece.id == id, case .turnGroup(let group) = piece.content else { return false }
+            return !group.isExpanded
         }
     }
 

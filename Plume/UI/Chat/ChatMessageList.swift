@@ -300,8 +300,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// key, or a live turn's group's piece id.
     private func toggleTurn(_ key: String) {
         if let row = pieces.first(where: { $0.id == key }), case .turnGroup(let group) = row.content {
-            // A live turn grows at the bottom, so a reader following it keeps following.
-            commands.hold(pieceID: key, overridingFollow: false)
+            // The group naming the activity grows at the bottom, so a reader
+            // following it keeps following.
+            commands.hold(pieceID: key, overridingFollow: group.activity == nil)
             turnExpansion.setExpanded(!group.isExpanded, group: group.id, turn: group.turnKey)
             return
         }

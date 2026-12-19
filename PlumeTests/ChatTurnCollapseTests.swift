@@ -1485,6 +1485,45 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnExpansion.forTab(tabID).overrides == expected)
         #expect(controller.awaitedJump == "a2/0")
     }
+
+    /// A live turn has no row, so revealing opens only the group hiding the
+    /// piece, and find folds just that group again.
+    @Test func revealOpensTheLiveGroupHidingThePiece() {
+        let tabID = UUID()
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let controller = ChatListController()
+        defer { controller.tearDown() }
+        let commands = ChatListCommands()
+        commands.controller = controller
+        let plan = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init())
+        controller.update(ChatListInputs(pieces: pieces(liveTurn, status: .working), tabID: tabID))
+        let groups = commands.groupIDs(turn: "u1")
+        #expect(groups == ["a1/0/group", "a1/2/group"])
+        #expect(plan.newest.liveGroup?.id == "a1/2/group")
+
+        let group = ChatTurnCollapse.groupID(hiding: "a2/0", messageID: "a2", in: liveTurn, among: groups)
+        #expect(group == "a1/2/group")
+        commands.reveal(pieceID: "a2/0", turnKey: "u1", group: group)
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        #expect(expansion.expandedGroups == ["u1": ["a1/2/group"]])
+        #expect(expansion.overrides.isEmpty)
+        #expect(controller.awaitedJump == "a2/0")
+
+        expansion.setExpanded(false, group: "a1/2/group", turn: "u1")
+        #expect(commands.expandTurnForFind("u1", group: "a1/0/group"))
+        #expect(expansion.isOpenedByFind(turn: "u1"))
+        #expect(expansion.foldForFind(turn: "u1"))
+        #expect(expansion.expandedGroups.isEmpty)
+    }
+
+    @Test func theGroupHidingAPieceOpensAtOrBeforeIt() {
+        let groups: Set<String> = ["a1/0/group", "a1/2/group"]
+        #expect(ChatTurnCollapse.groupID(hiding: "a1/0/0", messageID: "a1", in: liveTurn, among: groups) == "a1/0/group")
+        #expect(ChatTurnCollapse.groupID(hiding: "a1/2", messageID: "a1", in: liveTurn, among: groups) == "a1/2/group")
+        #expect(ChatTurnCollapse.groupID(hiding: "a2/0", messageID: "a2", in: liveTurn, among: groups) == "a1/2/group")
+        #expect(ChatTurnCollapse.groupID(hiding: "u1/0/0", messageID: "u1", in: liveTurn, among: groups) == nil)
+        #expect(ChatTurnCollapse.groupID(hiding: "a2/0", messageID: "a2", in: liveTurn, among: []) == nil)
+    }
 }
 
 private extension ChatTurnCollapse.Plan {

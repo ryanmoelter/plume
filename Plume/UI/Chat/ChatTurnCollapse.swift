@@ -583,6 +583,29 @@ enum ChatTurnCollapse {
 
     static func isAsk(_ message: ChatMessage) -> Bool { askID(of: message) != nil }
 
+    /// The group of a live turn that hides a piece: the nearest of
+    /// `groupIDs` that opens at or before the piece's block, since a live
+    /// turn's groups cover every block it hides.
+    static func groupID(
+        hiding pieceID: String,
+        messageID: String,
+        in messages: [ChatMessage],
+        among groupIDs: Set<String>
+    ) -> String? {
+        guard !groupIDs.isEmpty, let index = messages.lastIndex(where: { $0.id == messageID }) else { return nil }
+        let rest = pieceID.hasPrefix(messageID + "/") ? pieceID.dropFirst(messageID.count + 1) : ""
+        let block = Int(rest.prefix { $0.isNumber }) ?? messages[index].blocks.count
+        for position in stride(from: index, through: 0, by: -1) {
+            let message = messages[position]
+            let last = position == index ? min(block, message.blocks.count - 1) : message.blocks.count - 1
+            for blockIndex in stride(from: last, through: 0, by: -1) {
+                let id = Group.id(messageID: message.id, block: blockIndex)
+                if groupIDs.contains(id) { return id }
+            }
+        }
+        return nil
+    }
+
     /// The id of the message that opened the turn, or of the question or
     /// plan call that did.
     static func turnKey(openedBy opener: ChatMessage) -> String {
