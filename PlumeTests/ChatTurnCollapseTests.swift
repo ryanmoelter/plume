@@ -562,6 +562,86 @@ struct ChatTurnCollapseTests {
         #expect(result.first { $0.id == "u1/turn" }?.content == .turnToggle(Toggle(turnKey: "u1", isExpanded: false, duration: 94)))
     }
 
+    // MARK: - Questions and plans
+
+    private var question: InteractiveToolPayload {
+        .questions([.init(header: "Approach", question: "Which approach?", multiSelect: false, options: [])])
+    }
+
+    /// The work before a question, then the work after its answer.
+    private func askedTurn(answered: Bool) -> [ChatMessage] {
+        var messages = [
+            message("u1", .user, [.markdown("Fix it")], at: 0),
+            message("a1", .assistant, [.thinking("hm"), toolCall("t1", result: "ok")], at: 2),
+            message("a2", .assistant, [.markdown("One question."), toolCall("q", interactive: question, result: answered ? "Fast" : nil)], at: 10)
+        ]
+        if answered {
+            messages += [
+                message("a3", .assistant, [toolCall("t2", result: "ok")], at: 70),
+                message("a4", .assistant, [.markdown("Done.")], at: 100, stop: endTurn)
+            ]
+        }
+        return messages
+    }
+
+    @Test func aQuestionEndsItsTurn() {
+        let messages = askedTurn(answered: false)
+        let plan = ChatTurnCollapse.plan(for: messages, status: .questionAsked, policy: .init())
+        #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: false, duration: 10))
+        #expect(plan.newest.live == nil)
+        #expect(plan.member("a2")?.turnKey == "u1")
+        #expect(plan.member("a2")?.hiddenBlocks == [0])
+        #expect(Set(["a1", "a2"]).isSubset(of: plan.finishedMessageIDs))
+        #expect(pieces(messages, status: .questionAsked).map(\.id) == ["u1/0/0", "u1/turn", "a2/1"])
+    }
+
+    @Test func theAnswerOpensATurnKeyedByTheQuestion() {
+        let messages = askedTurn(answered: true)
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.toggle(before: "a1")?.turnKey == "u1")
+        #expect(plan.toggle(before: "a3") == Toggle(turnKey: "q", isExpanded: false, duration: 30))
+        #expect(plan.member("a4")?.turnKey == "q")
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a2/1", "q/turn", "a4/0/0"])
+        #expect(ChatTurnCollapse.turnKey(containing: "a2", in: messages) == "u1")
+        #expect(ChatTurnCollapse.turnKey(containing: "a3", in: messages) == "q")
+    }
+
+    /// Its clock counts from the tab's working clock, the user's answer,
+    /// not from the question.
+    @Test func theTurnAfterAnAnswerCountsFromTheAnswer() {
+        var messages = askedTurn(answered: true)
+        messages.removeLast()
+        messages[3].isLive = true
+        let answered = start.addingTimeInterval(65)
+        var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(), workStartedAt: answered)
+        plan.anchorLiveClock(workStartedAt: answered)
+        #expect(plan.newest.live?.turnKey == "q")
+        #expect(plan.liveTurnStartedAt == answered)
+        #expect(plan.newest.liveGroup?.startedAt == answered)
+    }
+
+    @Test func aPlanEndsItsTurnToo() {
+        var messages = askedTurn(answered: true)
+        messages[2].blocks[1] = toolCall("p", interactive: .plan(markdown: "# Plan", filePath: nil), result: "Approved")
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.toggle(before: "a3")?.turnKey == "p")
+    }
+
+    /// A subagent's call and a permission prompt earn no bookmark, so
+    /// neither ends a turn.
+    @Test func otherKeptCallsDoNotEndATurn() {
+        let agent = ChatBlock.toolCall(ToolCall(
+            id: "ag", name: "Agent", summary: ToolCallSummary(name: "Agent", detail: "explore"), input: .json("{}"), result: "ok"
+        ))
+        var messages = askedTurn(answered: true)
+        messages[2].blocks[1] = agent
+        let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(plan.toggles.count == 1)
+        #expect(plan.member("a4")?.turnKey == "u1")
+        let parked = ChatTurnCollapse.plan(for: Array(messages.prefix(3)), status: .permissionNeeded, policy: .init())
+        #expect(parked.newest.live?.turnKey == "u1")
+    }
+
     // MARK: - Lines the user did not send
 
     private func injected(_ id: String, _ kind: InjectedContent, at seconds: TimeInterval) -> ChatMessage {

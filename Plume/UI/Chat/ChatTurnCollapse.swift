@@ -322,9 +322,9 @@ enum ChatTurnCollapse {
         var turns = Turns()
         let ending = ending(of: messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
         if holdsTurnOpen(status), ending == .open, messages.last?.closesTurn != true {
-            turns.liveStartedAt = policy.sentAt[messages[opener].id] ?? messages[opener].timestamp
+            turns.liveStartedAt = liveStart(openedBy: messages[opener], policy: policy)
             let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
-            turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
+            turns.liveTurnHadPaused = isAsk(messages[opener]) || latest.map(\.endsTurn) ?? true
         }
         if status == .waitingOnSubagents { turns.subagentWaitStartedAt = lastWrite(of: messages[opener...]) }
         let start = workStart(openedAt: opener, in: messages)
@@ -348,9 +348,9 @@ enum ChatTurnCollapse {
         to turns: inout Turns
     ) {
         let opener = messages[openerIndex]
-        let key = opener.id
+        let key = turnKey(openedBy: opener)
         let work = messages[run]
-        let isFollowedByOpener = run.upperBound < messages.count
+        let isFollowedByOpener = run.upperBound < messages.count || work.last.map(isAsk) == true
         let isActive = holdsTurnOpen(status)
         let isFinished = work.last?.closesTurn == true || ending == .paused
             || !work.contains(where: \.isLive) && !(isActive && !isFollowedByOpener)
@@ -360,7 +360,6 @@ enum ChatTurnCollapse {
             replyIsFinal: isFinished || replyIsFinal,
             keepsPendingCall: isNewest && !isFinished && status.wantsAttention
         )
-        let start = policy.sentAt[key] ?? opener.timestamp
         // An earlier turn still streaming its reply has stopped working: the
         // next turn already follows it. So has one whose reply ended it, though
         // the tab may not have said so yet, even while that reply streams, and
@@ -389,7 +388,9 @@ enum ChatTurnCollapse {
         }
         guard folded.hidesWork else { return }
         guard hasStopped else {
-            let live = Live(turnKey: key, activity: activity(of: work, status: status), startedAt: start)
+            let live = Live(
+                turnKey: key, activity: activity(of: work, status: status), startedAt: liveStart(openedBy: opener, policy: policy)
+            )
             turns.live = live
             turns.liveCalls = calls(in: work)
             turns.liveGroupPlace = steps.trailing
@@ -399,6 +400,11 @@ enum ChatTurnCollapse {
             }
             return
         }
+        // The user's answer to a question or plan has no time, so the turn
+        // after it counts from the agent's first message.
+        let start = isAsk(opener)
+            ? work.first { $0.role != .user }?.timestamp
+            : policy.sentAt[key] ?? opener.timestamp
         turns.toggles[messages[run.lowerBound].id] = Toggle(
             turnKey: key, isExpanded: isExpanded, duration: duration(from: start, through: work)
         )
@@ -484,7 +490,8 @@ enum ChatTurnCollapse {
     /// Any other user-role input opens one only after the agent paused
     /// (`pauses`), or an interruption cut it off. Input that lands before the
     /// pause, which arrives after tool results rather than after text, joins
-    /// the turn under way.
+    /// the turn under way. An agent message that asks a question or proposes
+    /// a plan (`isAsk`) ends the turn it is in and opens the next.
     static func openerIndices(in messages: [ChatMessage]) -> [Int] {
         let sentRowOpens = sentRowOpens(in: messages)
         var openers: [Int] = []
@@ -499,6 +506,7 @@ enum ChatTurnCollapse {
             }
             switch message.role {
             case .assistant:
+                if isAsk(message) { openers.append(index) }
                 isPaused = pauses(message)
             case .user where isPaused:
                 openers.append(index)
@@ -553,13 +561,40 @@ enum ChatTurnCollapse {
 
     /// The turn a message's work belongs to, for a caller that must expand
     /// it before showing the message. Nil for a message that opens a turn,
-    /// and for a slash command's expansion after it, which no turn hides.
+    /// and for a slash command's expansion after it, which no turn hides. A
+    /// question or plan belongs to the turn it ends.
     static func turnKey(containing messageID: String, in messages: [ChatMessage]) -> String? {
         guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return nil }
         let openers = openerIndices(in: messages)
-        guard !openers.contains(index), let opener = openers.last(where: { $0 < index }),
+        guard isAsk(messages[index]) || !openers.contains(index), let opener = openers.last(where: { $0 < index }),
               index >= workStart(openedAt: opener, in: messages) else { return nil }
-        return messages[opener].id
+        return turnKey(openedBy: messages[opener])
+    }
+
+    /// The id of the question or plan call that ends a turn, which keys the
+    /// turn after it. The same calls earn a bookmark in the minimap.
+    static func askID(of message: ChatMessage) -> String? {
+        guard message.role == .assistant else { return nil }
+        for case .toolCall(let call) in message.blocks.reversed() where ChatOutlineBuilder.userInputKind(of: call) != nil {
+            return call.id
+        }
+        return nil
+    }
+
+    static func isAsk(_ message: ChatMessage) -> Bool { askID(of: message) != nil }
+
+    /// The id of the message that opened the turn, or of the question or
+    /// plan call that did.
+    static func turnKey(openedBy opener: ChatMessage) -> String {
+        askID(of: opener) ?? opener.id
+    }
+
+    /// The turn after a question or plan counts from when the tab started
+    /// working on the answer: its start is the question's, which
+    /// `Plan.anchorLiveClock` moves up to the tab's working clock.
+    private static func liveStart(openedBy opener: ChatMessage, policy: Policy) -> Date? {
+        if isAsk(opener) { return opener.lastWrittenAt ?? opener.timestamp }
+        return policy.sentAt[opener.id] ?? opener.timestamp
     }
 
     static func toggleID(_ key: String) -> String { "\(key)/turn" }
@@ -596,11 +631,13 @@ enum ChatTurnCollapse {
         work.lazy.filter { $0.role != .user }.compactMap { $0.lastWrittenAt ?? $0.timestamp }.max()
     }
 
-    /// Each turn's work: the messages after its opener and the next.
+    /// Each turn's work: the messages after its opener and the next, the
+    /// next included when it is a question or plan.
     private static func workRuns(between openers: [Int], in messages: [ChatMessage]) -> [(opener: Int, run: Range<Int>)] {
         var runs: [(opener: Int, run: Range<Int>)] = []
         for (position, opener) in openers.enumerated() {
-            let end = position + 1 < openers.count ? openers[position + 1] : messages.count
+            let next = position + 1 < openers.count ? openers[position + 1] : nil
+            let end = next.map { isAsk(messages[$0]) ? $0 + 1 : $0 } ?? messages.count
             let start = workStart(openedAt: opener, in: messages)
             if start < end { runs.append((opener, start..<end)) }
         }

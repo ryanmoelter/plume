@@ -206,18 +206,20 @@ final class ChatTurnSummaries {
     }
 
     /// The turn's work: the messages after the one that opened it, which
-    /// is the message keyed by the turn.
+    /// is the message keyed by the turn, or the one holding the question or
+    /// plan call keyed by it.
     private func candidate(for toggle: ChatTurnCollapse.Toggle, in context: Context) -> Candidate? {
         let key = toggle.turnKey
         let messages = context.messages
-        guard let opener = index(of: key, in: messages) else { return nil }
+        guard let opener = index(of: key, in: messages)
+            ?? messages.lastIndex(where: { ChatTurnCollapse.askID(of: $0) == key }) else { return nil }
         var end = opener + 1
         while end < messages.count, context.plan.member(messages[end].id)?.turnKey == key { end += 1 }
         guard end > opener + 1 else { return nil }
         let work = messages[(opener + 1)..<end]
         let isInterrupted = end < messages.count && messages[end].isInterruption
         return Candidate(
-            opener: messages[opener],
+            opener: Self.request(openedBy: messages[opener], key: key),
             work: work,
             stamp: ChatTurnSummaryStamp(
                 work: work, isFinished: toggle.activity == nil && work.last?.isLive != true, isInterrupted: isInterrupted
@@ -225,6 +227,17 @@ final class ChatTurnSummaries {
             isInterrupted: isInterrupted,
             isExpanded: toggle.isExpanded
         )
+    }
+
+    /// A question or plan opens a turn with the user's answer, which the
+    /// call's result carries.
+    private static func request(openedBy opener: ChatMessage, key: String) -> ChatMessage {
+        guard opener.role == .assistant else { return opener }
+        let answer = opener.blocks.lazy.compactMap { block -> String? in
+            guard case .toolCall(let call) = block, call.id == key else { return nil }
+            return call.result
+        }.first
+        return ChatMessage(id: key, role: .user, blocks: answer.map { [.markdown($0)] } ?? [], timestamp: opener.timestamp)
     }
 
     private func index(of id: String, in messages: [ChatMessage]) -> Int? {

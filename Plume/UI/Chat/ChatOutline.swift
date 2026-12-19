@@ -204,6 +204,17 @@ enum ChatOutlineBuilder {
         return ChatOutline(entries: entries)
     }
 
+    /// A question or plan, which is not the user's message but is the
+    /// user's turn, so it anchors like a prompt. `ChatTurnCollapse` ends a
+    /// turn at one for the same reason.
+    nonisolated static func userInputKind(of call: ToolCall) -> ChatOutline.Kind? {
+        switch call.interactive {
+        case .questions(let questions): .question(questions.first?.question ?? "Question")
+        case .plan(let markdown, _): .plan(PlanSummary.title(of: markdown) ?? "Plan")
+        case nil: nil
+        }
+    }
+
     /// What the user said or was asked, or nil for the agent's own output.
     ///
     /// The user's role alone is not the test. A transcript records plenty
@@ -214,16 +225,7 @@ enum ChatOutlineBuilder {
     /// `ChatMessage.isSentByUser` applies it to whole messages for the
     /// chat's turns, so the map and the turns agree on what the user sent.
     private static func userInputKind(of piece: ChatPiece) -> ChatOutline.Kind? {
-        if case .toolCall(let call, _) = piece.content, let interactive = call.interactive {
-            // Neither is the user's message, but both are the user's turn,
-            // so they anchor like a prompt.
-            switch interactive {
-            case .questions(let questions):
-                return .question(questions.first?.question ?? "Question")
-            case .plan(let markdown, _):
-                return .plan(PlanSummary.title(of: markdown) ?? "Plan")
-            }
-        }
+        if case .toolCall(let call, _) = piece.content, let kind = userInputKind(of: call) { return kind }
         guard piece.role == .user else { return nil }
         // Another agent's message arrives under the user's role but is not
         // the user speaking, so it anchors nothing.
