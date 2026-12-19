@@ -31,7 +31,7 @@ nonisolated enum GitRunner {
         environment: [String: String] = [:],
         successStatuses: Set<Int32> = [0],
         input: Data? = nil,
-        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(queue: BlockingWork.timers)
     ) throws -> String {
         let outputData = try runData(
             arguments,
@@ -54,7 +54,7 @@ nonisolated enum GitRunner {
         environment: [String: String] = [:],
         successStatuses: Set<Int32> = [0],
         input: Data? = nil,
-        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(queue: BlockingWork.timers)
     ) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

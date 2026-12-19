@@ -74,7 +74,7 @@ nonisolated enum CommandModeRunner {
         in directory: String?,
         environment: [String: String] = LoginShellCommand.plumeEnvironment,
         timeout: Duration = timeout,
-        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(queue: BlockingWork.timers),
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async -> CommandModeResult {
         let handle = ProcessGroupHandle()
