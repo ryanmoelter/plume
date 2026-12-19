@@ -36,8 +36,9 @@ final class QuotaStore {
     @ObservationIgnored private let defaults: UserDefaults?
     static let defaultsKey = "claudeQuotaSnapshot"
 
-    /// False while checking usage is off: credit and Fable are then neither
-    /// kept nor recorded, from the stream or `get_usage`.
+    /// False while checking usage is off: what `get_usage` reports, credit and
+    /// its Fable window, is then neither kept nor recorded. The stream's Fable
+    /// window is unaffected.
     @ObservationIgnored private(set) var acceptsUsageReadings: Bool
 
     init(defaults: UserDefaults? = nil, now: Date = Date(), acceptsUsageReadings: Bool = true) {
@@ -47,29 +48,19 @@ final class QuotaStore {
         snapshot = defaults?.data(forKey: Self.defaultsKey)
             .flatMap { try? JSONDecoder().decode(QuotaSnapshot.self, from: $0) }?
             .restored(now: now)
-        if !acceptsUsageReadings, let loaded = snapshot, loaded.hasUsageReadings {
-            persist(loaded.withoutUsageReadings())
+        if !acceptsUsageReadings, let loaded = snapshot, loaded.hasEndpointReadings {
+            persist(loaded.withoutEndpointReadings())
         }
     }
 
     /// Follows the Settings toggle. Turning it off deletes the credit and
-    /// Fable readings, in memory and on disk.
+    /// `get_usage` Fable readings, in memory and on disk.
     func setAcceptsUsageReadings(_ accepts: Bool) {
         acceptsUsageReadings = accepts
-        if !accepts { forgetUsageReadings() }
-    }
-
-    func forgetUsageReadings() {
-        guard let snapshot else { return }
-#if DEBUG
-        let baseline = injection?.baseline?.withoutUsageReadings()
-        injection?.baseline = baseline
-#endif
-        persist(snapshot.withoutUsageReadings())
+        if !accepts { forgetEndpointReadings() }
     }
 
     func record(_ rateLimit: RateLimitInfo, at date: Date = Date()) {
-        let rateLimit = acceptsUsageReadings ? rateLimit : rateLimit.withoutFable()
         let hasWindows = rateLimit.fiveHour != nil || rateLimit.sevenDay != nil
         // The windows go missing from a payload that reports neither, which is
         // not the same as the account having no quota — keep the last reading.
@@ -337,14 +328,7 @@ struct QuotaSnapshot: Equatable, Codable {
         return newest == .distantPast ? receivedAt : newest
     }
 
-    var hasUsageReadings: Bool { credit != nil || rateLimit.fable != nil }
-
-    func withoutUsageReadings() -> QuotaSnapshot {
-        var next = with(fable: nil, receivedAt: nil)
-        next.credit = nil
-        next.creditReceivedAt = nil
-        return next
-    }
+    var hasEndpointReadings: Bool { credit != nil || (rateLimit.fable != nil && fableSource == .endpoint) }
 
     func withoutEndpointReadings() -> QuotaSnapshot {
         var next = self

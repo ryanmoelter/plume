@@ -155,10 +155,12 @@ struct SidebarQuotaExtras: Equatable {
 
     var showsAny: Bool { showsFable || showsCredit }
 
-    /// With `readsUsage` off there is nothing to show, "always" included.
+    /// With `readsUsage` off, credit and a `get_usage` Fable window are
+    /// hidden, "always" included. A Fable window from the stream still shows.
     init(snapshot: QuotaSnapshot?, alwaysShows: Bool, readsUsage: Bool = true, now: Date) {
         guard readsUsage else {
-            showsFable = false
+            let streamFable = snapshot?.fableSource == .endpoint ? nil : snapshot?.rateLimit.fable
+            showsFable = (streamFable?.utilization ?? 0) > 0
             showsCredit = false
             return
         }

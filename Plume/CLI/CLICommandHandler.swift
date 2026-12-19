@@ -94,7 +94,7 @@ final class CLICommandHandler {
 
     var quotaSnapshot: @MainActor () -> QuotaSnapshot? = {
         let snapshot = QuotaStore.shared.snapshot
-        return AppSettings.shared.readsClaudeUsage ? snapshot : snapshot?.withoutUsageReadings()
+        return AppSettings.shared.readsClaudeUsage ? snapshot : snapshot?.withoutEndpointReadings()
     }
 
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
