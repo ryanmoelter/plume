@@ -33,7 +33,9 @@ final class PlumeSubagentStore {
         case .antigravity: AntigravitySubagentStore.shared.hasWorkingNativeSubagents(forTab: parent.id)
         }
         publishActivity(tabID: parent.id, nativeWorking: nativeWorking, statusEngine: .shared)
-        SubagentCompletionTracker.shared.observe(PlumeSubagentPresentation.transcripts(for: parent.id), tabID: parent.id)
+        SubagentCompletionTracker.shared.observe(
+            PlumeSubagentPresentation.transcripts(for: parent.id), tabID: parent.id, source: .plume
+        )
     }
 
     func publishActivity(tabID: UUID, nativeWorking: Bool, statusEngine: StatusEngine) {
@@ -51,7 +53,7 @@ final class PlumeSubagentStore {
         child.transport = .headless
         child.parentTabID = parent.id
         entries.append(Entry(parent: parent, child: child))
-        SubagentCompletionTracker.shared.observe([], tabID: parent.id)
+        SubagentCompletionTracker.shared.observe([], tabID: parent.id, source: .plume)
         return child
     }
 
