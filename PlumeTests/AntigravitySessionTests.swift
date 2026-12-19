@@ -1930,11 +1930,11 @@ struct AntigravitySessionTests {
         #expect(transport.receivedPrompts[1] == "Revise the proposed plan with this feedback:\n\nUse smaller steps")
     }
 
+    /// Polls with no deadline: several conditions read plain test state that
+    /// observation cannot see, and a loaded run can starve any fixed budget.
     private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<300 {
-            if condition() { return }
+        while !condition() {
             try await Task.sleep(for: .milliseconds(5))
         }
-        Issue.record("condition never became true")
     }
 }

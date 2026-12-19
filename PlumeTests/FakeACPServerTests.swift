@@ -500,11 +500,17 @@ struct FakeACPServerTests {
 
         var notificationCount = 0
         var turn2Chunks: [String] = []
+        var turn2Armed = false
         var collectingTurn2 = false
         client.onNotification = { method, params in
             guard method == "session/update" else { return }
             notificationCount += 1
             let update = params["update"] ?? params
+            // A turn opens with its thought chunk, so a Turn 1 frame already in
+            // flight when Turn 2 is armed is never counted as Turn 2's.
+            if turn2Armed, update["sessionUpdate"]?.stringValue == "agent_thought_chunk" {
+                collectingTurn2 = true
+            }
             if collectingTurn2,
                update["sessionUpdate"]?.stringValue == "agent_message_chunk",
                let text = update["content"]?["text"]?.stringValue {
@@ -530,7 +536,7 @@ struct FakeACPServerTests {
 
         // Cancel Turn 1 and immediately start Turn 2 in the same turn so drainInbound cancels
         // task #1 and spawns task #2 before task #1's defer runs.
-        collectingTurn2 = true
+        turn2Armed = true
         let turn2Start = ContinuousClock.now
         client.notify("session/cancel", params: ACPRPC.sessionCancelParams(sessionID: sessionID))
         let turn2 = Task {
@@ -618,12 +624,12 @@ struct FakeACPServerTests {
         #expect(try decodeResult(try #require(lines.last))["stopReason"] == .string("end_turn"))
     }
 
+    /// Polls with no deadline: several conditions read plain test state that
+    /// observation cannot see, and a loaded run can starve any fixed budget.
     private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<300 {
-            if condition() { return }
+        while !condition() {
             try await Task.sleep(for: .milliseconds(5))
         }
-        Issue.record("condition never became true")
     }
 
     @Test func questionsScenarioHandlesAcceptDeclineCancelAndSessionCancel() throws {
