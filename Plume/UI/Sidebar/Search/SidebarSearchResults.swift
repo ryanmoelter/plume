@@ -137,7 +137,8 @@ private struct SidebarSearchGroupHeader: View {
                 StatusBadge(
                     status: status,
                     workStartedAt: StatusEngine.shared.workStarted(forTask: task.id),
-                    isUnread: TaskRowView.isUnread(task, status: status)
+                    isUnread: TaskRowView.isUnread(task, status: status),
+                    delegatedWorkHidesUnread: false
                 )
             }
         }

@@ -18,6 +18,7 @@ struct StatusEngineSubagentTests {
     @Test(arguments: [
         (TaskStatus.awaitingReply, TaskStatus.waitingOnSubagents),
         (.notStarted, .waitingOnSubagents),
+        (.needsTerminalInput, .waitingOnSubagents),
         (.waitingOnSubagents, .waitingOnSubagents),
         (.working, .working),
         (.permissionNeeded, .permissionNeeded),

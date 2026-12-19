@@ -301,6 +301,7 @@ struct TaskRowView: View {
                     status: status,
                     workStartedAt: StatusEngine.shared.workStarted(forTask: task.id),
                     isUnread: isUnread,
+                    delegatedWorkHidesUnread: false,
                     glyphWidth: hasSeveralAgents ? Self.badgeColumnWidth : nil
                 )
             }
@@ -865,11 +866,13 @@ struct TaskRowView: View {
         return references.filter { seen.insert($0).inserted }
     }
 
+    /// A tab still waiting on its own delegated work keeps its dot to itself,
+    /// but another tab's unread turn still shows over it.
     static func isUnread(_ task: WorkTask, status: TaskStatus) -> Bool {
-        UnreadStore.showsUnread(
-            taskStatus: status,
-            hasUnreadTab: UnreadStore.shared.hasUnread(among: TaskStore.unreadSourceTabIDs(of: task))
-        )
+        let unread = TaskStore.unreadSourceTabIDs(of: task).filter {
+            UnreadStore.shared.isUnread(tabID: $0) && !StatusEngine.shared.status(forTab: $0).hidesUnread
+        }
+        return !unread.isEmpty && !status.wantsAttention
     }
 
     private func accessibilityLabel(

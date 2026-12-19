@@ -41,7 +41,7 @@ struct StatusEngineBackgroundTaskTests {
         (.planApproval, .planApproval),
         (.questionAsked, .questionAsked),
         (.permissionNeeded, .permissionNeeded),
-        (.needsTerminalInput, .needsTerminalInput),
+        (.needsTerminalInput, .waitingOnBackgroundTasks),
         (.error, .error),
         (.interrupted, .interrupted),
         (.interruptedByRestart, .interruptedByRestart),

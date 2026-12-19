@@ -121,6 +121,13 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         }
     }
 
+    /// A turn that ended with nothing left to say. `needsTerminalInput` counts,
+    /// because the terminal hook that reports it also fires when a turn simply
+    /// ends; running subagents and background tasks raise all of these.
+    var isSettled: Bool {
+        self == .notStarted || self == .awaitingReply || self == .needsTerminalInput
+    }
+
     /// Delegated work still running, drawn blue in place of the unread dot.
     /// The dot shows once the work ends and the tab drops to `awaitingReply`.
     var hidesUnread: Bool {

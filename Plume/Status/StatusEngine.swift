@@ -205,7 +205,7 @@ final class StatusEngine {
         monitorsRunning: Bool = false
     ) -> TaskStatus {
         var status = raised(own, subagentsWorking: subagentsWorking && !dormant)
-        if !dormant, status == .notStarted || status == .awaitingReply {
+        if !dormant, status.isSettled {
             if backgroundTasksRunning {
                 status = .waitingOnBackgroundTasks
             } else if monitorsRunning {
@@ -222,9 +222,9 @@ final class StatusEngine {
     private static func raised(_ own: TaskStatus, subagentsWorking: Bool) -> TaskStatus {
         guard subagentsWorking else { return own }
         switch own {
-        case .notStarted, .awaitingReply, .waitingOnSubagents:
+        case .notStarted, .awaitingReply, .needsTerminalInput, .waitingOnSubagents:
             return .waitingOnSubagents
-        case .working, .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput,
+        case .working, .planApproval, .questionAsked, .permissionNeeded,
              .error, .interrupted, .interruptedByRestart, .done, .drafted, .waitingOnBackgroundTasks,
              .monitoring:
             return own
@@ -248,9 +248,14 @@ final class StatusEngine {
     /// Records the tab a child session belongs to. Its draft never shows on
     /// its task, and while it `keepsParentWaiting`, a settled parent reads
     /// `waitingOnSubagents`.
+    /// Outlives `forget`, so an archived child is still one when it returns.
     func setParent(_ parentID: UUID, ofChild tabID: UUID) {
         guard parentID != tabID else { return }
         parentOfTab[tabID] = parentID
+    }
+
+    func clearParent(ofChild tabID: UUID) {
+        parentOfTab.removeValue(forKey: tabID)
     }
 
     /// `status(forTask:)` that also counts a draft in any of `tabIDs`, since a
@@ -476,7 +481,6 @@ final class StatusEngine {
         tabsWithWorkingSubagents.remove(tabID)
         tabsWithLiveSubagents.remove(tabID)
         dormantTabs.remove(tabID)
-        parentOfTab.removeValue(forKey: tabID)
         workStartedAt.removeValue(forKey: tabID)
         tabsByTask[taskID]?.remove(tabID)
         if tabsByTask[taskID]?.isEmpty == true {
@@ -490,6 +494,7 @@ final class StatusEngine {
         tabsWithWorkingSubagents.removeAll()
         tabsWithLiveSubagents.removeAll()
         dormantTabs.removeAll()
+        parentOfTab.removeAll()
         workStartedAt.removeAll()
         tabsByTask.removeAll()
     }

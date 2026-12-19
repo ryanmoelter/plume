@@ -125,6 +125,24 @@ struct StatusEngineChildSessionTests {
         #expect(f.engine.status(forTask: f.task) == .working)
     }
 
+    @Test func anArchivedChildIsStillAChildWhenItReturns() {
+        let (f, _) = makeFixture()
+        f.engine.forget(tabID: f.child, taskID: f.task)
+        f.engine.restore(tabID: f.child, taskID: f.task, lastStatus: .error)
+        f.engine.setStatus(.awaitingReply, taskID: f.task, tabID: f.parent)
+
+        #expect(f.engine.status(forTask: f.task) == .awaitingReply)
+    }
+
+    @Test func aClearedChildIsATopLevelTab() {
+        let (f, _) = makeFixture()
+        f.engine.setStatus(.awaitingReply, taskID: f.task, tabID: f.parent)
+        f.engine.setStatus(.error, taskID: f.task, tabID: f.child)
+        f.engine.clearParent(ofChild: f.child)
+
+        #expect(f.engine.status(forTask: f.task) == .error)
+    }
+
     @Test func aForgottenChildNoLongerHoldsItsParent() {
         let (f, _) = makeFixture()
         f.engine.setStatus(.awaitingReply, taskID: f.task, tabID: f.parent)
