@@ -5,6 +5,7 @@ import SwiftUI
 /// out of the chat, since it is written for the model.
 struct SideSessionEventRow: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.chatSubagentOpener) private var subagentOpener
 
     let event: SideSessionEvent
 
@@ -37,6 +38,10 @@ struct SideSessionEventRow: View, ThemedView {
 
     private func select() {
         guard let sessionID = event.sessionID else { return }
-        ChildSessionCoordinator.shared.select(sessionID: sessionID)
+        if let subagentOpener, let subagent = subagentOpener.plumeSubagent(sessionID: sessionID) {
+            subagentOpener.open(subagent)
+        } else {
+            ChildSessionCoordinator.shared.select(sessionID: sessionID)
+        }
     }
 }

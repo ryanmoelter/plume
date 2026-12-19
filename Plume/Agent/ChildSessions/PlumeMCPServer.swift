@@ -24,11 +24,43 @@ final class PlumeMCPServer {
 
     let name = PlumeMCPServer.serverName
 
-    enum Role: Equatable {
+    nonisolated enum Role: Equatable {
         case parent
-        /// A session another one started, which may message its parent but
-        /// start no sessions of its own.
-        case child(parentID: String)
+        case child(parentID: String, canStartTabs: Bool)
+        case subagent(parentID: String)
+
+        @MainActor
+        init(tab: TaskTab, isSubagent: Bool) {
+            if isSubagent {
+                self = .subagent(parentID: tab.parentTabIDRaw)
+            } else if tab.isChildSession {
+                self = .child(
+                    parentID: tab.parentTabIDRaw,
+                    canStartTabs: tab.effectiveChildSessionDepth < TaskTab.maximumChildSessionDepth
+                )
+            } else {
+                self = .parent
+            }
+        }
+
+        var parentID: String? {
+            switch self {
+            case .parent: nil
+            case .child(let id, _), .subagent(let id): id
+            }
+        }
+
+        var canStartTabs: Bool {
+            switch self {
+            case .parent: true
+            case .child(_, let allowed): allowed
+            case .subagent: false
+            }
+        }
+
+        var tools: [PlumeMCPTool] {
+            if case .subagent = self { [.sendMessage] } else { PlumeMCPTool.allCases }
+        }
     }
 
     struct ToolCall: Equatable {
@@ -61,13 +93,6 @@ final class PlumeMCPServer {
         self.role = role
         self.proposalPermissionMode = proposalPermissionMode
         self.callTool = callTool
-    }
-
-    func tools(for role: Role) -> [PlumeMCPTool] {
-        switch role {
-        case .parent: PlumeMCPTool.allCases
-        case .child: [.sendMessage]
-        }
     }
 
     nonisolated static func isPlumeTool(_ toolName: String) -> Bool {
@@ -137,7 +162,8 @@ final class PlumeMCPServer {
         case "initialize":
             return Self.result(id: id, initializeResult(params: params))
         case "tools/list":
-            return Self.result(id: id, .object(["tools": .array(tools(for: role()).map { Self.definition($0, role: role()) })]))
+            let current = role()
+            return Self.result(id: id, .object(["tools": .array(current.tools.map { Self.definition($0, role: current) })]))
         case "tools/call":
             return await callResult(id: id, params: params)
         case "ping":
@@ -182,7 +208,7 @@ final class PlumeMCPServer {
             return Self.error(id: id, code: -32602, message: "Unknown tool: \(name)")
         }
         let result: ToolResult
-        if tools(for: role()).contains(tool) {
+        if role().tools.contains(tool) {
             let call = ToolCall(
                 tool: tool,
                 arguments: params["arguments"]?.objectValue ?? [:],
@@ -194,7 +220,7 @@ final class PlumeMCPServer {
             result = await running.value
             inFlight[key] = nil
         } else {
-            result = .failure("\(tool.rawValue) is not available here: a session another session started can only message the session that started it.")
+            result = .failure("\(tool.rawValue) is not available here. A subagent can only message its parent.")
         }
         var payload: [String: JSONValue] = [
             "content": .array([.object(["type": .string("text"), "text": .string(result.text)])])

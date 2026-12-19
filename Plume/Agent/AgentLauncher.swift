@@ -381,7 +381,7 @@ enum AgentLauncher {
             isModelExplicitlyChosen: tab.isModelUserChosen,
             effort: effort,
             environment: HeadlessCommand.environment
-                .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)) { current, _ in current },
+                .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID)) { current, _ in current },
             fork: fork,
             sessionID: sessionID,
             addDirectories: AdditionalDirectories.list(
@@ -401,7 +401,10 @@ enum AgentLauncher {
         session.onRemoteControlIntentChanged = { [weak tab] intent, name in
             tab?.recordRemoteControlIntent(intent, name: name)
         }
-        if started {
+        if started, tab.isPlumeSubagent, let path = tab.sessionJSONLPath {
+            TranscriptStore.shared.watch(tabID: tab.id, transcriptPath: path)
+        }
+        if started, !tab.isPlumeSubagent {
             switch remoteControlAtLaunch(
                 intent: tab.remoteControlIntent,
                 isNewSession: resumeSessionID == nil || fork != nil,
@@ -524,11 +527,12 @@ enum AgentLauncher {
             return
         }
         let workingDirectory = TabDirectoryStore.shared.directory(for: tab)
-        let notesDirectory = AppPaths.sideSessionNotesDirectory(parentTabID: tab.parentTabID ?? tab.id).path
-        if tab.isChildSession {
-            let directories = tab.additionalDirectories.filter { $0 != notesDirectory }
-            if directories != tab.additionalDirectories { tab.additionalDirectories = directories }
+        var notesDirectories = tab.parentTabID.map { [AppPaths.sideSessionNotesDirectory(parentTabID: $0).path] } ?? []
+        if !tab.isPlumeSubagent {
+            notesDirectories.append(AppPaths.sideSessionNotesDirectory(parentTabID: tab.id).path)
         }
+        let directories = tab.additionalDirectories.filter { !notesDirectories.contains($0) }
+        if directories != tab.additionalDirectories { tab.additionalDirectories = directories }
         session.onAdoptDirectories = { [weak tab] paths in
             guard let tab else { return }
             AdditionalDirectoryStore.adopt(paths, into: tab)
@@ -537,7 +541,7 @@ enum AgentLauncher {
         ChildSessionCoordinator.shared.attach(to: session, tab: tab)
         if tab.isChildSession {
             session.onThreadAdopted = { [weak tab] id in
-                guard let tab, tab.isLive else { return }
+                guard let tab, tab.isSessionOpen else { return }
                 recordSessionID(id, on: tab)
             }
         }
@@ -550,11 +554,11 @@ enum AgentLauncher {
             defaultPermissionProfile: tab.isChildSession
                 ? AgentPermissionPreset.codexWorkspace.id : AppSettings.shared.defaultCodexPermissionProfile.id,
             isChildSession: tab.isChildSession,
-            childNotesDirectory: notesDirectory,
+            childNotesDirectories: notesDirectories,
             // One app-server runs every headless Codex tab, so the tab's own
             // IDs ride on its thread rather than on the process.
             environment: LoginShellCommand.sharedPlumeEnvironment(),
-            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id),
+            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.cliTabID),
             additionalDirectories: tab.additionalDirectories,
             replaceAdditionalDirectories: !tab.removedAdditionalDirectories.isEmpty
         )

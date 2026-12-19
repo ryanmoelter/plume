@@ -47,6 +47,7 @@ final class UnreadStore {
 
     func observe(_ engine: StatusEngine, audience: @escaping () -> NotificationAudience) {
         engine.setTabStatusObserver("UnreadStore") { [weak self, weak engine] taskID, tabID, status, _ in
+            guard PlumeSubagentStore.shared.child(id: tabID) == nil else { return }
             let seen = Self.isSeen(tabID: tabID, taskID: taskID, audience: audience())
             let isRestored = engine?.isDormant(tabID: tabID) ?? false
             self?.record(status, tabID: tabID, isSeen: seen, isRestored: isRestored)

@@ -265,7 +265,7 @@ final class TranscriptStore {
         completionTracker.forget(tabID: tabID)
         // Nothing watches this tab now, so a subagent that was working when
         // the watch stopped would otherwise pin the task at working forever.
-        statusEngine.setSubagentActivity(tabID: tabID, working: false)
+        PlumeSubagentStore.shared.publishActivity(tabID: tabID, nativeWorking: false, statusEngine: statusEngine)
         backgroundTasks.forget(tabID: tabID)
         linearActivity.forgetActivity(tabID: tabID)
         linkedPullRequests.forget(tabID: tabID)
@@ -309,7 +309,7 @@ final class TranscriptStore {
         transcripts.removeAll()
         reportedLatestMessageIDs.removeAll()
         for tabID in subagentTranscripts.keys {
-            statusEngine.setSubagentActivity(tabID: tabID, working: false)
+            PlumeSubagentStore.shared.publishActivity(tabID: tabID, nativeWorking: false, statusEngine: statusEngine)
         }
         subagentTranscripts.removeAll()
         workflowRuns.removeAll()
@@ -424,7 +424,11 @@ final class TranscriptStore {
     /// than the file changes — scrolling alone would otherwise re-parse every
     /// subagent file per frame.
     func subagents(forTab tabID: UUID) -> [SubagentTranscript] {
-        subagentTranscripts[tabID] ?? []
+        (subagentTranscripts[tabID] ?? []) + PlumeSubagentPresentation.transcripts(for: tabID)
+    }
+
+    func hasWorkingNativeSubagents(forTab tabID: UUID) -> Bool {
+        subagentTranscripts[tabID]?.contains { $0.status == .working } == true
     }
 
     /// The tab's `Workflow` runs by run id.
@@ -1011,10 +1015,6 @@ final class TranscriptStore {
         }
     }
 
-    /// This is the only place that sees every subagent's status per tab, so it
-    /// is what tells `StatusEngine` a finished turn is still not done, and what
-    /// starts a finished subagent's linger.
-    ///
     /// The linger is driven from here rather than from the chat's list because
     /// this store watches every tab whether or not a view is mounted. Driven
     /// from a view, a subagent that finished while the user was looking
@@ -1027,9 +1027,10 @@ final class TranscriptStore {
             working: Set((subagents + workflowAgents).filter { $0.status == .working }.map(\.id))
         )
         completionTracker.observe(subagents, tabID: tabID)
-        statusEngine.setSubagentActivity(
+        PlumeSubagentStore.shared.publishActivity(
             tabID: tabID,
-            working: subagents.contains { $0.status == .working }
+            nativeWorking: subagents.contains { $0.status == .working },
+            statusEngine: statusEngine
         )
     }
 

@@ -1,18 +1,29 @@
 import SwiftUI
 
-/// Every request the headless session is waiting on, stacked in arrival
-/// order. Parallel tool calls mean there can be several at once, and each
-/// stalls its own call until answered.
-struct PendingPermissionDock: View {
+/// Request IDs are unique only within the session that must answer them.
+struct PendingPermissionDock: View, ThemedView {
+    @Environment(\.theme) var theme
     let tabID: UUID
     var onOpenPlan: (() -> Void)?
 
     var body: some View {
-        if let session = AgentSessionManager.shared.existingSession(for: tabID),
-           !session.pendingPermissions.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
+            if let session = AgentSessionManager.shared.existingSession(for: tabID) {
                 ForEach(session.pendingPermissions) { permission in
                     row(for: permission, in: session)
+                }
+            }
+            ForEach(PlumeSubagentStore.shared.children(of: tabID), id: \.id) { child in
+                if let session = AgentSessionManager.shared.existingSession(for: child.id) {
+                    ForEach(session.pendingPermissions) { permission in
+                        VStack(alignment: .leading, spacing: DecisionCard.rowSpacing) {
+                            Label("\(child.displayTitle) · \(child.provider.displayName)", systemImage: StatusSymbol.subagents.name)
+                                .font(typography.caption.semibold)
+                                .chatTextColumn()
+                                .plumeID("subagent-permission", label: child.displayTitle, value: permission.id)
+                            row(for: permission, in: session)
+                        }
+                    }
                 }
             }
         }
@@ -21,7 +32,7 @@ struct PendingPermissionDock: View {
     @ViewBuilder
     private func row(for permission: PendingPermission, in session: any AgentSession) -> some View {
         if let request = permission.codexElicitation, let codex = session as? CodexSession {
-            CodexElicitationRow(request: request, permissionID: permission.id, isChild: permission.agentID != nil) {
+            CodexElicitationRow(request: request, permissionID: permission.id, isChild: session.tabID != tabID || permission.agentID != nil) {
                 codex.answerElicitation(permission, action: $0, content: $1)
             }
         } else if let interactive = permission.interactive {
@@ -38,7 +49,7 @@ struct PendingPermissionDock: View {
                         session.resolve(permission, with: .deny(message: denialMessage(reason)))
                     }
                 },
-                openPlan: onOpenPlan
+                openPlan: session.tabID == tabID ? onOpenPlan : nil
             )
         } else {
             PermissionRequestRow(

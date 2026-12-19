@@ -35,6 +35,7 @@ struct ToolCallRow: View, ThemedView {
             ChildSessionProposalCard(
                 proposalID: proposalID,
                 board: proposalBoard,
+                proposedSubagent: call.proposesSubagent,
                 fallback: { ChildSessionFormats.proposalFallback(of: call) }
             )
         } else if let subagentOpener, let runID = call.workflowLaunch?.runID,
@@ -57,6 +58,10 @@ struct ToolCallRow: View, ThemedView {
 
     /// The subagent this call spawned, once its transcript exists.
     private func spawnedSubagent(opener: ChatSubagentOpener) -> SubagentTranscript? {
+        if PlumeMCPTool.startSession.matches(call.name), !call.didFail, let result = call.result,
+           let started = ChildSessionFormats.startedSession(in: result) {
+            return opener.plumeSubagent(sessionID: started.sessionID)
+        }
         guard ChatSubagentOpener.spawnToolNames.contains(call.name) else { return nil }
         return opener.subagent(forToolUseID: call.id)
     }

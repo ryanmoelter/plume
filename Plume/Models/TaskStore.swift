@@ -150,6 +150,7 @@ enum TaskStore {
         )
         tab.transport = .headless
         tab.parentTabID = parent.id
+        tab.childSessionDepth = parent.effectiveChildSessionDepth + 1
         if !parent.hasHadChildSession {
             if !hadExistingChildren {
                 parent.childrenCollapsed = true
@@ -915,7 +916,7 @@ enum TaskStore {
     /// less than the others.
     static func forgetTab(_ tab: TaskTab) {
         let tabID = tab.id
-        if let taskID = tab.task?.id {
+        if let taskID = tab.task?.id ?? StatusEngine.shared.taskID(forTab: tabID) {
             StatusEngine.shared.forget(tabID: tabID, taskID: taskID)
         }
         AgentEventMonitor.shared.stopWatching(tabID: tabID)
@@ -1224,6 +1225,10 @@ enum TaskStore {
             CommandModeRuns.shared.reparent(tabID: moved.id, taskID: destination.id)
             AgentSessionManager.shared.reparent(tabID: moved.id, taskID: destination.id)
             StatusEngine.shared.reparent(tabID: moved.id, taskID: destination.id)
+            for child in PlumeSubagentStore.shared.children(of: moved.id) {
+                AgentSessionManager.shared.reparent(tabID: child.id, taskID: destination.id)
+                StatusEngine.shared.reparent(tabID: child.id, taskID: destination.id)
+            }
             moved.paneIndex = paneIndex
         }
         var ordered = target

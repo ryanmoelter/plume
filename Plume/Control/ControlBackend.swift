@@ -108,6 +108,10 @@ enum ControlDispatcher {
                 result = .title(try ControlTitleCommands.setTabTitle(params, in: try ControlTabCommands.frontmostContext()))
             case .renameTask(let params):
                 result = .title(try ControlTitleCommands.renameTask(params, in: try ControlTabCommands.frontmostContext()))
+            case .listChildSessions(let params):
+                result = .childSessionList(
+                    try ControlChildSessionCommands.list(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .startChildSession(let params):
                 result = .childSession(
                     try await ControlChildSessionCommands.start(params, in: try ControlTabCommands.frontmostContext())

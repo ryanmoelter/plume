@@ -57,6 +57,15 @@ struct AgentPeerRow: View, ThemedView {
                 )
             }
         case .session(let reference, _):
+            if let subagentOpener, let reference, let subagent = subagentOpener.plumeSubagent(sessionID: reference) {
+                return Resolved(
+                    title: subagent.descriptor?.description ?? subagent.title,
+                    caption: caption(lead: subagentLead(subagent), relation: link.direction == .to ? "To subagent" : "From subagent"),
+                    status: subagent.status,
+                    badge: AnyView(StatusBadge(status: subagent.status)),
+                    open: { subagentOpener.open(subagent) }
+                )
+            }
             if let sessionDirectory, let reference, let session = sessionDirectory.session(reference) {
                 let facts = session.facts
                 return Resolved(

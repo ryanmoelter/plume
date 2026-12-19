@@ -134,6 +134,14 @@ final class CodexSubagentStore {
     }
 
     func subagents(forTab tabID: UUID) -> [SubagentTranscript] {
+        nativeSubagents(forTab: tabID) + PlumeSubagentPresentation.transcripts(for: tabID)
+    }
+
+    func hasWorkingNativeSubagents(forTab tabID: UUID) -> Bool {
+        nativeSubagents(forTab: tabID).contains { $0.status == .working }
+    }
+
+    private func nativeSubagents(forTab tabID: UUID) -> [SubagentTranscript] {
         let values = (children[tabID] ?? [:]).map { threadID, child in
             var transcript = items.transcript(forTab: child.storeID) ?? Transcript()
             transcript.model = child.descriptor?.model
@@ -283,7 +291,7 @@ final class CodexSubagentStore {
         restoredTabs.remove(tabID)
         parentHydratedTabs.remove(tabID)
         verifiedChildren.removeValue(forKey: tabID)
-        statusEngine.setSubagentActivity(tabID: tabID, working: false)
+        PlumeSubagentStore.shared.publishActivity(tabID: tabID, nativeWorking: false, statusEngine: statusEngine)
         linearActivity?.replaceChildren(tabID: tabID, evidence: [])
     }
 
@@ -377,7 +385,7 @@ final class CodexSubagentStore {
     }
 
     private func publish(tabID: UUID) {
-        let subagents = subagents(forTab: tabID)
+        let subagents = nativeSubagents(forTab: tabID)
         ChatActivityPacing.keepSubagentPacers(
             tabID: tabID,
             working: Set(subagents.filter { $0.status == .working }.map(\.id))
@@ -388,7 +396,9 @@ final class CodexSubagentStore {
         }
         linearActivity?.replaceChildren(tabID: tabID, evidence: evidence)
         completionTracker.observe(subagents, tabID: tabID)
-        statusEngine.setSubagentActivity(tabID: tabID, working: subagents.contains { $0.status == .working })
+        PlumeSubagentStore.shared.publishActivity(
+            tabID: tabID, nativeWorking: subagents.contains { $0.status == .working }, statusEngine: statusEngine
+        )
         persist(tabID: tabID)
     }
 }

@@ -41,6 +41,33 @@ struct ChildSessionTabTests {
         #expect(first.provider == .claudeCode)
     }
 
+    @Test func nestedTabsKeepTheirDepthAndAdvertiseOnlyAvailablePresentations() throws {
+        let (task, root) = try makeTask()
+        let child = TaskStore.addChildTab(to: task, parent: root, in: context)
+        #expect(child.childSessionDepth == 1)
+        child.childSessionDepth = 0
+        #expect(child.effectiveChildSessionDepth == 1)
+        let second = TaskStore.addChildTab(to: task, parent: child, in: context)
+        let third = TaskStore.addChildTab(to: task, parent: second, in: context)
+        #expect(second.childSessionDepth == 2)
+        #expect(third.childSessionDepth == 3)
+        for tab in [root, child, second, third] {
+            let role = PlumeMCPServer.Role(tab: tab, isSubagent: false)
+            #expect(role.tools == PlumeMCPTool.allCases)
+            let presentations: JSONValue = tab === third ? .array([.string("subagent")]) : .array([.string("tab"), .string("subagent")])
+            let schema = ChildSessionFormats.inputSchema(of: .startSession, role: role)
+            #expect(schema["properties"]?["presentation"]?["enum"] == presentations)
+            let codex = CodexChildSessionTools(role: role) { _, _ in .success("done") }
+            let start = try #require(codex.definitions.first { $0["name"] == .string("plume_start_session") })
+            #expect(start["inputSchema"]?["properties"]?["presentation"]?["enum"] == presentations)
+            if let parentID = tab.parentTabID {
+                #expect(ChildSessionFormats.instructions(for: role).contains(parentID.uuidString))
+                #expect(ChildSessionFormats.description(of: .sendMessage, role: role).contains(parentID.uuidString))
+            }
+        }
+        #expect(PlumeMCPServer.Role(tab: third, isSubagent: true).tools == [.sendMessage])
+    }
+
     @Test func aParentWithChildrenLaunchesWithTheirNotesFolder() throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let parent = try #require(task.tabs.first)

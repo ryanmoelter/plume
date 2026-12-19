@@ -8,6 +8,11 @@ nonisolated struct StartSessionRequest: Equatable {
         case offer
     }
 
+    enum Presentation: String, CaseIterable {
+        case tab
+        case subagent
+    }
+
     enum Context: String, CaseIterable {
         case fresh
         /// The child resumes a copy of the parent's whole conversation.
@@ -22,10 +27,11 @@ nonisolated struct StartSessionRequest: Equatable {
     var title: String
     var prompt: String
     var initiation: Initiation
+    var presentation: Presentation = .tab
     var name: String?
     var background: String?
     var context: Context = .fresh
-    /// Nil follows the parent: a worktree when the parent works in one.
+    /// By default a tab follows its parent's worktree choice and a subagent shares the folder.
     var useWorktree: Bool?
     var provider: AgentProviderKind = .claudeCode
     var model: AgentModel?
@@ -50,6 +56,12 @@ nonisolated struct StartSessionRequest: Equatable {
             return .failure(.invalid("initiation must be one of \(Initiation.allCases.map(\.rawValue).joined(separator: ", "))"))
         }
         var request = StartSessionRequest(title: title, prompt: prompt, initiation: initiation)
+        if let value = arguments["presentation"], value != .null {
+            guard let raw = text("presentation"), let presentation = Presentation(rawValue: raw) else {
+                return .failure(.invalid("presentation must be tab or subagent"))
+            }
+            request.presentation = presentation
+        }
         if let value = arguments["provider"], value != .null {
             guard let raw = text("provider"), let provider = AgentProviderKind(rawValue: raw) else {
                 return .failure(.invalid("provider must be claude-code or codex"))

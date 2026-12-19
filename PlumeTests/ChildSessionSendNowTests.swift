@@ -38,11 +38,13 @@ struct ChildSessionSendNowTests {
         #expect(ChildSessionFormats.delivered(to: "Fix", .sentNow) == "Sent now to \"Fix\"; it reads the message after its current tool call.")
     }
 
-    @Test func onlyAParentsSchemaOffersSendNow() {
+    @Test func onlySessionsThatCanStartChildrenOfferSendNow() {
         let parent = ChildSessionFormats.inputSchema(of: .sendMessage, role: .parent)
-        let child = ChildSessionFormats.inputSchema(of: .sendMessage, role: .child(parentID: "p"))
+        let child = ChildSessionFormats.inputSchema(of: .sendMessage, role: .child(parentID: "p", canStartTabs: false))
+        let subagent = ChildSessionFormats.inputSchema(of: .sendMessage, role: .subagent(parentID: "p"))
         #expect(parent["properties"]?["send_now"]?["type"] == .string("boolean"))
-        #expect(child["properties"]?["send_now"] == nil)
+        #expect(child["properties"]?["send_now"]?["type"] == .string("boolean"))
+        #expect(subagent["properties"]?["send_now"] == nil)
     }
 
     private func send(_ arguments: [String: JSONValue], from parentSession: HeadlessSession) async throws -> String {

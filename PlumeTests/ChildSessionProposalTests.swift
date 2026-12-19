@@ -29,6 +29,18 @@ struct ChildSessionProposalStoreTests {
         #expect(ChildSessionProposalStore.makeID().wholeMatch(of: /task_[0-9a-f]{8}/) != nil)
     }
 
+    @Test func presentationSurvivesStorageAndCannotChangeOnStart() throws {
+        let encoded = try store(["presentation": .string("subagent")]).json
+        let saved = try #require(ChildSessionProposalStore(json: encoded).proposals.first)
+        #expect(try saved.request().get().presentation == .subagent)
+        #expect(saved.conflict(with: ["presentation": .string("subagent")]) == nil)
+        #expect(saved.conflict(with: ["presentation": .string("tab")]) != nil)
+
+        let legacy = try #require(ChildSessionProposalStore(json: try store().json).proposals.first)
+        #expect(legacy.presentation == nil)
+        #expect(try legacy.request().get().presentation == .tab)
+    }
+
     @Test func theProviderSurvivesStorageAndCannotChangeOnStart() throws {
         let encoded = try store(["provider": .string("codex"), "model": .string("gpt-5.6-luna")]).json
         let saved = try #require(ChildSessionProposalStore(json: encoded).proposals.first)

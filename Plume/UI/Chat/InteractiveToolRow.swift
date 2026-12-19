@@ -63,6 +63,23 @@ struct InteractiveToolRow: View, ThemedView {
             .buttonStyle(.plain)
             .plumeID(AccessibilityID.planReviewButton, label: PlanSummary.firstLine(of: markdown), invoke: openPlan)
             .accessibilityLabel(isPending ? "Proposed plan, review" : "Proposed plan, view")
+        } else if let answer, isPending {
+            header(symbol: StatusSymbol.plan.name, title: "Proposed plan")
+            Text(verbatim: markdown)
+                .font(proseTypography.body.font)
+                .fixedSize(horizontal: false, vertical: true)
+                .chatTextColumn()
+            HStack(spacing: DecisionCard.nestedPadding) {
+                TextField("Feedback (optional)", text: $rejectionReason)
+                    .plumeID(AccessibilityID.planFeedbackField, value: rejectionReason, setValue: { rejectionReason = $0 })
+                Button("Reject") { answer(.rejectPlan(reason: rejectionReason)) }
+                    .plumeID(AccessibilityID.planRejectButton, invoke: { answer(.rejectPlan(reason: rejectionReason)) })
+                Button("Approve") { answer(.approvePlan) }
+                    .buttonStyle(.borderedProminent)
+                    .plumeID(AccessibilityID.planApproveButton, invoke: { answer(.approvePlan) })
+            }
+            .font(typography.caption.font)
+            .chatTextColumn()
         } else {
             planSummary(markdown: markdown, filePath: filePath)
         }

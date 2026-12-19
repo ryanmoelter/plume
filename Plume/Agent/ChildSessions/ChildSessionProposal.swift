@@ -20,6 +20,7 @@ nonisolated struct ChildSessionProposal: Codable, Equatable, Identifiable {
     var context: String?
     var useWorktree: Bool?
     var provider: String?
+    var presentation: String?
     var model: String?
     var effort: String?
     var permissionMode: String?
@@ -47,6 +48,7 @@ nonisolated struct ChildSessionProposal: Codable, Equatable, Identifiable {
         context = request.context.rawValue
         useWorktree = request.useWorktree
         provider = request.provider == .claudeCode ? nil : request.provider.rawValue
+        presentation = request.presentation == .tab ? nil : request.presentation.rawValue
         model = request.model?.token
         effort = request.effort?.token
         permissionMode = request.permissionMode?.token
@@ -83,6 +85,7 @@ nonisolated struct ChildSessionProposal: Codable, Equatable, Identifiable {
                 ("name", asked.name == proposed.name),
                 ("background", asked.background == proposed.background),
                 ("provider", asked.provider == proposed.provider),
+                ("presentation", asked.presentation == proposed.presentation),
                 ("model", asked.model == proposed.model),
                 ("effort", asked.effort == proposed.effort),
                 ("permission_mode", asked.permissionMode == proposed.permissionMode),
@@ -109,6 +112,7 @@ nonisolated struct ChildSessionProposal: Codable, Equatable, Identifiable {
         ]
         for (key, value) in [
             ("name", name), ("background", background), ("context", context),
+            ("presentation", presentation),
             ("provider", provider), ("model", model), ("effort", effort), ("permission_mode", permissionMode)
         ] {
             if let value { arguments[key] = .string(value) }
@@ -330,7 +334,7 @@ nonisolated enum StartSessionCall: Equatable {
 
     /// What a start by `proposal_id` may repeat, as long as it matches.
     static let repeatable: Set<String> = [
-        "title", "prompt", "name", "background", "provider", "model", "effort", "permission_mode", "use_worktree", "context"
+        "title", "prompt", "name", "background", "provider", "presentation", "model", "effort", "permission_mode", "use_worktree", "context"
     ]
 
     static func parse(_ arguments: [String: JSONValue]) -> Result<StartSessionCall, ChildSessionError> {
