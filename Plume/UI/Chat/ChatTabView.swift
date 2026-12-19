@@ -13,6 +13,7 @@ struct ChatTabView: View, ThemedView {
 
     @Environment(\.theme) var theme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
     @Environment(\.contentReadinessOwner) private var readinessOwner
     @State private var settings = AppSettings.shared
@@ -68,6 +69,7 @@ struct ChatTabView: View, ThemedView {
     /// already in place rather than animating there.
     @State private var conversationWidth = ChatConversationWidth(Self.lastConversationWidth)
     @State private var collapsedInfoPaneSize = Self.lastCollapsedInfoPaneSize
+    @State private var infoPaneShowsProgressSteps = false
     /// What `InfoPaneLayout.showsBeside` last answered. Seeded across mounts,
     /// so switching tasks inside the dead band keeps the pane as it was.
     @State private var showsInfoPaneBeside = Self.lastShowsInfoPaneBeside
@@ -445,6 +447,8 @@ struct ChatTabView: View, ThemedView {
             backgroundTasks: nesting.backgroundTasks,
             subagentChildren: nesting.children,
             planTitle: hasPlan ? planTitle : nil,
+            turnProgress: settings.showsCodexProgressInInfoPane
+                ? (headlessSession as? CodexSession)?.turnProgress : nil,
             folder: checkout?.projectName ?? gitDirectory.map { ($0 as NSString).lastPathComponent },
             folderRows: FolderRowsCache.shared.rows(for: tab.id),
             canEditFolders: FolderEditingPolicy.canEdit(provider: tab.provider, transport: tab.transport),
@@ -537,6 +541,13 @@ struct ChatTabView: View, ThemedView {
     }
 
     private var compactAction: CompactAction? {
+        if tab.provider == .codex, tab.transport == .headless {
+            let session = headlessSession as? CodexSession
+            return CompactAction(
+                availability: session?.compactAvailability ?? .unavailable(reason: "Connect this chat before compacting."),
+                run: { Task { _ = await session?.compact() } }
+            )
+        }
         guard tab.provider == .claudeCode, let session = claudeSession else { return nil }
         let hasConversation = !(tab.agentSessionID ?? "").isEmpty
         return CompactAction(
@@ -974,10 +985,15 @@ struct ChatTabView: View, ThemedView {
     /// A closed plan opens from the info pane instead.
     private func composerPanel(transcript: Transcript) -> some View {
         let isDocked = planPresentation.hiddenForm == .dockBar
+        let progress = composerProgress(paneShowsSteps: infoPaneShowsProgressSteps)
         return VStack(spacing: 0) {
             if hasPlan, isDocked {
                 planDockBar(path: planFilePath)
                     .transition(.opacity)
+                Divider()
+            }
+            if let progress {
+                progress
                 Divider()
             }
             ChatComposer(
@@ -985,7 +1001,7 @@ struct ChatTabView: View, ThemedView {
                 tab: tab,
                 isVisible: isVisible && !planPresentation.isExpanded,
                 isFocused: isFocused,
-                hasContentAbove: isDocked,
+                hasContentAbove: isDocked || progress != nil,
                 hasContentBelow: true,
                 editQueuedMessageIndex: $editQueuedMessageIndex,
                 withdrawnMessageToEdit: $withdrawnMessageToEdit,
@@ -995,9 +1011,18 @@ struct ChatTabView: View, ThemedView {
             Divider()
             statuslineFooter(transcript: transcript)
         }
+        .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
         .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
         .listItemPadding(vertical: false)
         .padding(.bottom, dimensions.panelInset)
+    }
+
+    private func composerProgress(paneShowsSteps: Bool) -> CodexComposerProgress? {
+        CodexComposerProgress(
+            progress: (headlessSession as? CodexSession)?.turnProgress,
+            paneShowsSteps: settings.showsCodexProgressInInfoPane && paneShowsSteps,
+            maxHeight: chatHeight > 0 ? min(160, chatHeight / 4) : 160
+        )
     }
 
     /// Session-wide facts, below the composer rather than above it: what the
@@ -1397,6 +1422,7 @@ struct ChatTabView: View, ThemedView {
             commands: listCommands
         )
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatHeight = $0 }
+        .onPreferenceChange(InfoPaneShowsProgressSteps.self) { infoPaneShowsProgressSteps = $0 }
         .environment(\.chatSubagentOpener, subagentOpener)
         .environment(\.chatSessionDirectory, sessionDirectory)
         .environment(\.chatProposalBoard, proposalBoard)
@@ -1604,20 +1630,26 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func emptyStateComposer(isComposerEnabled: Bool) -> some View {
-        GlassEffectContainer {
-            // The composer alone: the session facts don't exist yet, and
-            // where this runs has been hoisted above as the decision the
-            // empty state is actually about.
-            ChatComposer(
-                task: task,
-                tab: tab,
-                isVisible: isVisible,
-                isFocused: isFocused,
-                onLaunch: { [pendingFirstMessages, tabID = tab.id] in
-                    pendingFirstMessages.set(OptimisticFirstMessage(text: $0), forTab: tabID)
+        let progress = composerProgress(paneShowsSteps: false)
+        return GlassEffectContainer {
+            VStack(spacing: 0) {
+                if let progress {
+                    progress
+                    Divider()
                 }
-            )
-            .disabled(!isComposerEnabled)
+                ChatComposer(
+                    task: task,
+                    tab: tab,
+                    isVisible: isVisible,
+                    isFocused: isFocused,
+                    hasContentAbove: progress != nil,
+                    onLaunch: { [pendingFirstMessages, tabID = tab.id] in
+                        pendingFirstMessages.set(OptimisticFirstMessage(text: $0), forTab: tabID)
+                    }
+                )
+                .disabled(!isComposerEnabled)
+            }
+            .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: progress != nil)
             .glassEffect(planGlass, in: .rect(cornerRadius: dimensions.panelCornerRadius))
             .listItemPadding(vertical: false)
             .padding(.bottom, dimensions.panelInset)

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// Picks folders to add to a tab's `--add-dir` list.
 @MainActor
 enum AddFolderPanel {
-    static func present(for tab: TaskTab) {
+    static func present(for tab: TaskTab, onFinish: @escaping @MainActor (Bool) -> Void = { _ in }) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -17,9 +17,16 @@ enum AddFolderPanel {
         }
         // Not modal, so no tracking loop runs inside the click that opened it.
         panel.begin { [weak tab] response in
-            guard response == .OK, let tab else { return }
+            guard response == .OK, let tab else {
+                onFinish(false)
+                return
+            }
             let paths = panel.urls.map(\.path)
-            Task { report(await AdditionalDirectoryStore.add(paths, to: tab)) }
+            Task {
+                let rejected = await AdditionalDirectoryStore.add(paths, to: tab)
+                report(rejected)
+                onFinish(rejected.count < paths.count)
+            }
         }
     }
 

@@ -263,7 +263,7 @@ enum ChatTurnCollapse {
     ) -> Turns {
         var turns = Turns()
         let ending = ending(of: messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
-        if holdsTurnOpen(status), ending == .open {
+        if holdsTurnOpen(status), ending == .open, messages.last?.closesTurn != true {
             turns.liveStartedAt = policy.sentAt[messages[opener].id] ?? messages[opener].timestamp
             let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
             turns.liveTurnHadPaused = latest.map(\.endsTurn) ?? true
@@ -294,7 +294,7 @@ enum ChatTurnCollapse {
         let work = messages[run]
         let isFollowedByOpener = run.upperBound < messages.count
         let isActive = holdsTurnOpen(status)
-        let isFinished = ending == .paused
+        let isFinished = work.last?.closesTurn == true || ending == .paused
             || !work.contains(where: \.isLive) && !(isActive && !isFollowedByOpener)
         let isExpanded = policy.overrides[key] ?? !policy.collapsesFinishedTurns
         let folded = fold(
@@ -329,7 +329,7 @@ enum ChatTurnCollapse {
             activity: activity,
             startedAt: activity == nil ? nil : start
         )
-        if isNewest, activity == nil, !isFinished { turns.isEndedByReply = true }
+        if isNewest, activity == nil, !isFinished || ending == .endedByReply { turns.isEndedByReply = true }
         if activity != nil { turns.liveCalls = calls(in: work) }
         if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
     }
@@ -350,6 +350,7 @@ enum ChatTurnCollapse {
     /// A row ending in text pauses only once the tab started working after
     /// it, since otherwise it can land just before the row with its call.
     static func ending(of work: ArraySlice<ChatMessage>, status: TaskStatus, workStartedAt: Date?) -> Ending {
+        if status == .working, work.last?.closesTurn == true { return .endedByReply }
         guard status == .working, !work.contains(where: \.isLive),
               let latest = work.last(where: { $0.role == .assistant }) else { return .open }
         let restartedAfter = workStartedAt.flatMap { start in
@@ -433,6 +434,7 @@ enum ChatTurnCollapse {
             case .user, .notice:
                 break
             }
+            if message.closesTurn { isPaused = true }
         }
         return openers
     }
@@ -442,7 +444,7 @@ enum ChatTurnCollapse {
     /// row written with `stop_reason: null` and a Codex agent message with no
     /// `phase`, since text ends a turn only when nothing follows it.
     nonisolated static func pauses(_ message: ChatMessage) -> Bool {
-        guard message.role == .assistant else { return false }
+        guard message.role == .assistant, message.replyPhase != .commentary else { return false }
         if message.endsTurn { return true }
         guard message.stopReason != "tool_use" else { return false }
         for block in message.blocks.reversed() {
@@ -567,27 +569,24 @@ enum ChatTurnCollapse {
     /// screenshots, which are work), every question or plan, which
     /// was the user's turn to answer, every subagent launch, whose row
     /// tracks work that outlives the turn, and every user-role line but the
-    /// agent's own traffic (`foldsInput`). The reply is the closing run of
-    /// text and images of the message that ended the turn: the last to carry
-    /// `end_turn`, or in a finished turn the last that `pauses`. Without one,
-    /// a finished turn, such as one interrupted, keeps the closing text of
-    /// its last assistant message, so a cut-off answer stays; a live turn
-    /// keeps no text, since any of it may yet be followed by a tool call. With
-    /// `keepsPendingCall`, the call the turn is parked on, the last block of
-    /// its last message, stays too.
+    /// agent's own traffic (`foldsInput`). The reply keeps its closing run
+    /// of text and images. A live turn needs an explicit reply marker,
+    /// since unmarked text may still be followed by a tool call. With
+    /// `keepsPendingCall`, the call the turn is parked on stays too.
     static func fold(
         of work: ArraySlice<ChatMessage>,
         replyIsFinal: Bool,
         keepsPendingCall: Bool = false
     ) -> Fold {
-        let last = work.last { $0.role == .assistant }
-        let ending = endingMessage(of: work, replyIsFinal: replyIsFinal)
         let replyID = replyMessage(of: work, replyIsFinal: replyIsFinal)?.id
+        let candidateID = replyID ?? work.last(where: { $0.role == .assistant })?.id
         var fold = Fold()
-        let pendingMessageID = keepsPendingCall ? work.last.flatMap { $0.role == .assistant ? $0.id : nil } : nil
+        let pendingMessageID = keepsPendingCall ? work.last.flatMap {
+            $0.role == .assistant && $0.replyPhase != .commentary ? $0.id : nil
+        } : nil
         for message in work where message.role == .assistant {
             let pendingIndex = message.id == pendingMessageID ? message.blocks.indices.last : nil
-            let isCandidate = message.id == (ending ?? last)?.id
+            let isCandidate = message.replyPhase != .commentary && message.id == candidateID
             let replyStart = isCandidate ? finalReplyStart(of: message.blocks) : message.blocks.count
             var hidden = IndexSet()
             for (index, block) in message.blocks.enumerated()
@@ -622,22 +621,17 @@ enum ChatTurnCollapse {
         }
     }
 
-    /// The message whose closing text is the turn's reply: the last to carry
-    /// `end_turn`, or in a finished turn the last that `pauses`, else its
-    /// last assistant message. Nil in a live turn with no `end_turn` yet.
+    /// An explicit final answer wins even when a later item has no phase.
+    /// Commentary stays folded even if the turn ends without a reply.
     nonisolated static func replyMessage(
         of work: some BidirectionalCollection<ChatMessage>,
         replyIsFinal: Bool
     ) -> ChatMessage? {
-        endingMessage(of: work, replyIsFinal: replyIsFinal)
-            ?? (replyIsFinal ? work.last { $0.role == .assistant } : nil)
-    }
-
-    private nonisolated static func endingMessage(
-        of work: some BidirectionalCollection<ChatMessage>,
-        replyIsFinal: Bool
-    ) -> ChatMessage? {
-        work.last { $0.endsTurn || (replyIsFinal && pauses($0)) }
+        if let final = work.last(where: { $0.replyPhase == .finalAnswer }) { return final }
+        if let ending = work.last(where: { $0.endsTurn || (replyIsFinal && pauses($0)) }) { return ending }
+        guard replyIsFinal, let last = work.last(where: { $0.role == .assistant }),
+              last.replyPhase != .commentary else { return nil }
+        return last
     }
 
     /// Where the closing run of text and images begins, skipping blocks that

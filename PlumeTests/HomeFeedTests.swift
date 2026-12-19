@@ -8,6 +8,25 @@ import Testing
 /// resumed. Everything else stays off Home.
 @MainActor
 struct HomeFeedTests {
+    @Test func previousLaunchCodexPreviewSkipsToolsAndCodeOnlyReplies() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let writer = CodexHistoryCache(directory: folder)
+        let tabID = UUID()
+        let entries: [CodexHistoryCache.Entry] = [
+            .init(stableID: "turn#reply", item: .object(["type": .string("agentMessage"), "text": .string("## Ready to review")])),
+            .init(stableID: "turn#code", item: .object(["type": .string("agentMessage"), "text": .string("```\nswift\n```")])),
+            .init(stableID: "turn#call", item: .object(["type": .string("commandExecution"), "command": .string("date")]))
+        ]
+        await writer.schedule(tabID: tabID, snapshot: .init(threadID: "root", entries: entries))
+        await writer.flush()
+        let saved = await CodexRootHistory.read(
+            tabID: tabID, threadID: "root", store: CodexItemStore(), cache: CodexHistoryCache(directory: folder)
+        )
+        let snapshot = try #require(saved)
+        #expect(CodexPreviewRequest.preview(in: snapshot) == "Ready to review")
+    }
+
     private func entry(
         task: UUID = UUID(),
         title: String = "Task",

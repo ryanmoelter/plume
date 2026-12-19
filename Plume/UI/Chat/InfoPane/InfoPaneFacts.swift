@@ -141,6 +141,7 @@ struct InfoPaneFacts: Equatable {
     var subagentChildren: [String: SubagentChildren] = [:]
     /// What the plan row reads, or nil when the conversation has no plan.
     var planTitle: String?
+    var turnProgress: CodexTurnProgress?
     /// The working directory's display name.
     var folder: String?
     /// Every folder the conversation reaches, the working directory first.
@@ -175,6 +176,7 @@ struct InfoPaneFacts: Equatable {
 
     var sections: [InfoPaneSection] {
         var sections: [InfoPaneSection] = []
+        if turnProgress != nil { sections.append(.progress) }
         if parentSession != nil { sections.append(.parentSession) }
         if !childSessions.isEmpty { sections.append(.childSessions) }
         if !liveSubagents.isEmpty || !completedSubagents.isEmpty { sections.append(.subagents) }
@@ -206,7 +208,7 @@ struct InfoPaneFacts: Equatable {
             case .remoteControl: remoteControl == .on
             case .pullRequests: pullRequest?.hasPullRequest == true || stack != nil
             case .folder, .sideChat, .parentSession: false
-            case .backgroundTasks, .plan, .artifacts: true
+            case .backgroundTasks, .plan, .artifacts, .progress: true
             }
         }
     }
@@ -308,7 +310,9 @@ extension InfoPaneFacts {
         _ subagents: [SubagentTranscript],
         hasSettled: (SubagentTranscript) -> Bool
     ) -> (live: [SubagentTranscript], completed: [SubagentTranscript]) {
-        (subagents.filter { !hasSettled($0) }, newestFirst(subagents.filter(hasSettled)))
+        let live = subagents.filter { !hasSettled($0) }
+        let completed = subagents.filter(hasSettled)
+        return (live, completed.first?.provider == .codex ? completed : newestFirst(completed))
     }
 
     /// Orders by last activity, newest first. Subagents with no timestamp
@@ -520,6 +524,7 @@ enum InfoPaneSection: Equatable {
     case subagents
     case workflows
     case backgroundTasks
+    case progress
     case plan
     case artifacts
     case sideChat

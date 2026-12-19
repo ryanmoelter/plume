@@ -138,7 +138,7 @@ struct InfoPaneSectionHeader<Accessory: View>: View {
             .emphasis(.secondary)
         }
         .buttonStyle(InfoPaneRowButtonStyle(suppressesWash: suppressesWash))
-        .plumeID(accessibilityID, value: accessibilityValue ?? (isExpanded ? "expanded" : "collapsed"))
+        .plumeID(accessibilityID, value: accessibilityValue ?? (isExpanded ? "expanded" : "collapsed"), invoke: action)
     }
 }
 

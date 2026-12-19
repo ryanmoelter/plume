@@ -35,6 +35,9 @@ final class AppSettings {
         static let animateChatMotion = "animateRowHeight"
         static let animateCharacterReveal = "animateCharacterReveal"
         static let collapsesFinishedTurns = "collapsesFinishedTurns"
+        #if DEBUG
+        static let showsCodexProgressInInfoPane = "showsCodexProgressInInfoPane"
+        #endif
         /// Written alongside `accentTintRaw` for older builds, which read only
         /// this key. It wins over `accentTintRaw` unless it still holds
         /// `extendedAccentSentinel`, since an older build may have changed it.
@@ -201,6 +204,9 @@ final class AppSettings {
         self.animateCharacterReveal = defaults.object(forKey: Key.animateCharacterReveal) == nil
             ? true
             : defaults.bool(forKey: Key.animateCharacterReveal)
+        #if DEBUG
+        self.showsCodexProgressInInfoPane = defaults.bool(forKey: Key.showsCodexProgressInInfoPane)
+        #endif
         self.collapsesFinishedTurns = defaults.object(forKey: Key.collapsesFinishedTurns) == nil
             ? true
             : defaults.bool(forKey: Key.collapsesFinishedTurns)
@@ -628,6 +634,14 @@ final class AppSettings {
             defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
         }
     }
+
+    #if DEBUG
+    var showsCodexProgressInInfoPane: Bool {
+        didSet { defaults.set(showsCodexProgressInInfoPane, forKey: Key.showsCodexProgressInInfoPane) }
+    }
+    #else
+    let showsCodexProgressInInfoPane = false
+    #endif
 
     static let accentPaletteSlotRange = ThemeChrome.paletteSlots
     /// Stored for the system accent, so an absent key still means first launch.

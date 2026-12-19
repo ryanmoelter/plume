@@ -5,6 +5,50 @@ import Testing
 
 @MainActor
 struct CodexSubagentStoreTests {
+    @Test func activityAndCompletedRowsKeepDiscoveryOrder() {
+        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        let store = CodexSubagentStore(completionTracker: tracker)
+        let tab = UUID()
+        defer { store.forget(tabID: tab) }
+        let discovered = store.receiveParentItem(tabID: tab, taskID: UUID(), parentThreadID: "parent", item: .object([
+            "type": .string("collabAgentToolCall"),
+            "receiverThreadIds": .array([.string("z"), .string("a"), .string("z"), .string("parent")]),
+            "agentsStates": .object(["a": .object(["status": .string("running")]),
+                                     "z": .object(["status": .string("running")])])
+        ]))
+        #expect(discovered == ["z", "a"])
+        #expect(store.subagents(forTab: tab).allSatisfy { $0.transcript.messages.isEmpty })
+        store.appendText(tabID: tab, threadID: "z", itemID: "reply", turnID: "t", type: "agentMessage", field: "text", delta: "Done")
+        #expect(store.subagents(forTab: tab).map(\.id) == discovered)
+        #expect(store.subagents(forTab: tab).first?.transcript.messages.last?.blocks == [.markdown("Done")])
+        store.receiveTurnLifecycle(tabID: tab, threadID: "z", working: false)
+        let badges = tracker.visibleBadges(forTab: tab)
+        #expect(badges.map(\.id.subagentID) == discovered)
+        #expect(badges.map(\.status) == [.done, .working])
+        store.receiveTurnLifecycle(tabID: tab, threadID: "a", working: false)
+        let children = store.subagents(forTab: tab)
+        #expect(InfoPaneFacts.splitSubagents(children, hasSettled: { _ in true }).completed.map(\.id) == discovered)
+        let chips = HomeSideWork.items(subagents: children, hasSettled: { _ in false }, backgroundTasks: [])
+        #expect(chips.map(\.id) == ["subagent-z", "subagent-a"])
+    }
+
+    @Test func sidebarSkipsHistoricalRowsAndForgetsLiveBadges() {
+        let store = CodexSubagentStore()
+        let tab = UUID()
+        for id in ["a", "b"] {
+            store.receiveParentItem(tabID: tab, taskID: UUID(), parentThreadID: "parent", item: .object([
+                "type": .string("subAgentActivity"), "agentThreadId": .string(id), "kind": .string("completed")
+            ]), historical: true)
+        }
+        #expect(!TaskActivityRow.hasActivity(tabIDs: [tab]))
+        store.receiveTurnLifecycle(tabID: tab, threadID: "a", working: true)
+        #expect(TaskActivityRow.accessibilityText(tabIDs: [tab]) == "1 subagent")
+        store.receiveTurnLifecycle(tabID: tab, threadID: "a", working: false)
+        #expect(TaskActivityRow.hasActivity(tabIDs: [tab]))
+        store.forget(tabID: tab)
+        #expect(!TaskActivityRow.hasActivity(tabIDs: [tab]))
+    }
+
     @Test func historicalStartDoesNotAssertActivityUntilLiveStatusConfirmsIt() {
         let store = CodexSubagentStore()
         let tabID = UUID()

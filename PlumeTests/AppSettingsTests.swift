@@ -24,6 +24,18 @@ struct AppSettingsTests {
         #expect(settings.worktreeBasePath == nil)
     }
 
+    #if DEBUG
+    @Test func codexProgressDefaultsToComposerAndRemembersDebugOverride() {
+        let defaults = makeDefaults()
+        let settings = AppSettings(defaults: defaults)
+        #expect(!settings.showsCodexProgressInInfoPane)
+        settings.showsCodexProgressInInfoPane = true
+        #expect(AppSettings(defaults: defaults).showsCodexProgressInInfoPane)
+        settings.showsCodexProgressInInfoPane = false
+        #expect(!AppSettings(defaults: defaults).showsCodexProgressInInfoPane)
+    }
+    #endif
+
     @Test func worktreeBasePathPersists() {
         let defaults = makeDefaults()
         let settings = AppSettings(defaults: defaults)

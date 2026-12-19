@@ -24,6 +24,7 @@ enum MarkdownComposerStyler {
         text: String,
         fontSize: CGFloat,
         recognizedSlashCommandNames: Set<String> = [],
+        recognizedDollarCommandNames: Set<String> = [],
         recognizedSkillNames: Set<String> = [],
         isCommandMode: Bool = false,
         accent: NSColor = ThemeChrome.accentNSColor(),
@@ -49,6 +50,7 @@ enum MarkdownComposerStyler {
         let highlight = MarkdownHighlighter.highlight(in: text)
         let lines = highlight.parse.lines
         let commandRange = SlashCommandMatcher.recognizedCommandRange(text: text, commandNames: recognizedSlashCommandNames)
+            ?? SlashCommandMatcher.recognizedCommandRange(text: text, commandNames: recognizedDollarCommandNames, prefix: "$")
         let mentionRange = activeMention.flatMap { $0.length > 0 && NSMaxRange($0) <= ns.length ? $0 : nil }
         let skillRanges = CodexSkill.references(in: text, names: recognizedSkillNames)
             .map { NSRange($0.range, in: text) }

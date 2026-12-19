@@ -15,7 +15,7 @@ struct HomeFeedSource {
     var sideWork: (TaskTab) -> [HomeSideWork] = { _ in [] }
     var lastOpened: (WorkTask) -> Date? = { $0.lastOpenedAt }
 
-    static var live: HomeFeedSource {
+    static func live(codexPreview: @escaping (TaskTab) -> String?) -> HomeFeedSource {
         HomeFeedSource(
             status: { StatusEngine.shared.status(forTab: $0) },
             isUnread: { UnreadStore.shared.isUnread(tabID: $0) },
@@ -27,9 +27,8 @@ struct HomeFeedSource {
                     .pendingPermissions.first { $0.interactive == nil }?.displayName
             },
             preview: { tab in
-                // Codex keeps its messages only while its chat is mounted.
-                guard tab.provider == .claudeCode,
-                      let messages = TranscriptStore.shared.transcript(forTab: tab.id)?.messages
+                if tab.provider == .codex { return codexPreview(tab) }
+                guard let messages = TranscriptStore.shared.transcript(forTab: tab.id)?.messages
                 else { return nil }
                 return HomePreviewCache.shared.preview(forTab: tab.id, messages: messages)
             },

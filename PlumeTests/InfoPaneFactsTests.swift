@@ -94,6 +94,41 @@ struct InfoPaneFactsTests {
         #expect(InfoPaneFacts(tabID: UUID()).sections.isEmpty)
     }
 
+    @Test func progressLeadsSessionActivityAndLinksInBothPaneSizes() {
+        var facts = InfoPaneFacts(
+            tabID: UUID(),
+            parentSession: .init(id: UUID(), title: "Parent", status: .working),
+            liveSubagents: [subagent("review")],
+            turnProgress: CodexTurnProgress(plan: [.object(["step": .string("Edit"), "status": .string("inProgress")])]),
+            canPinPullRequests: true
+        )
+        #expect(facts.sections == [.progress, .parentSession, .subagents, .pullRequests])
+        #expect(facts.collapsedSections == [.progress, .subagents])
+
+        facts.turnProgress = nil
+        #expect(facts.sections == [.parentSession, .subagents, .pullRequests])
+        #expect(facts.collapsedSections == [.subagents])
+    }
+
+    @Test func composerShowsTheActiveOrNextStepWhileThePaneDoesNotShowTheChecklist() {
+        var progress = CodexTurnProgress(plan: [
+            .object(["step": .string("Read"), "status": .string("completed")]),
+            .object(["step": .string("Test"), "status": .string("pending")]),
+            .object(["step": .string("Edit"), "status": .string("inProgress")])
+        ])
+        func composer(paneShowsSteps: Bool = false) -> CodexComposerProgress? {
+            CodexComposerProgress(progress: progress, paneShowsSteps: paneShowsSteps, maxHeight: 160)
+        }
+
+        #expect(composer()?.step.text == "Edit")
+        #expect(composer()?.progress.count == "1/3")
+        #expect(composer(paneShowsSteps: true) == nil)
+        progress.steps[2].status = .completed
+        #expect(composer()?.step.text == "Test")
+        progress.steps[1].status = .completed
+        #expect(composer() == nil)
+    }
+
     @Test func whatNeedsAttentionComesBeforeWhereItRuns() {
         let facts = InfoPaneFacts(
             tabID: UUID(),

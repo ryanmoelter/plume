@@ -38,6 +38,7 @@ nonisolated struct ConversationSearchFileRecord: Equatable, Sendable {
 /// A matching message, without its text.
 nonisolated struct ConversationSearchRawHit: Equatable, Sendable {
     var rowID: Int64
+    var sourcePath: String? = nil
     var tabID: UUID
     var messageID: String
     var role: ConversationSearchEntry.Role
@@ -201,10 +202,11 @@ nonisolated final class ConversationSearchDatabase {
     func matches(_ query: String, limit: Int) throws -> [ConversationSearchRawHit] {
         guard query.count >= Self.minimumQueryLength else { return [] }
         let statement = try prepare("""
-            SELECT e.id, e.tab_id, e.message_id, e.role, e.ts
+            SELECT e.id, e.tab_id, e.message_id, e.role, e.ts, f.path
             FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid
+            JOIN files f ON f.tab_id = e.tab_id
             WHERE entries_fts MATCH ?
-            ORDER BY e.ts DESC
+            ORDER BY e.ts DESC, e.id DESC
             LIMIT ?
             """)
         defer { sqlite3_finalize(statement) }
@@ -215,6 +217,7 @@ nonisolated final class ConversationSearchDatabase {
             guard let tabID = UUID(uuidString: string(statement, 1)) else { continue }
             hits.append(ConversationSearchRawHit(
                 rowID: sqlite3_column_int64(statement, 0),
+                sourcePath: string(statement, 5),
                 tabID: tabID,
                 messageID: string(statement, 2),
                 role: ConversationSearchEntry.Role(rawValue: Int(sqlite3_column_int(statement, 3))) ?? .assistant,

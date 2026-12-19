@@ -1,13 +1,13 @@
 # Search across conversations
 
-The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations…) finds text in every Claude agent tab's conversation, archived tasks included. A query of 3 or more characters replaces the task list with results grouped by task, and hides the Home and Reviews rows. A shorter query leaves the sidebar as it is. Esc or the clear button restores both.
+The sidebar's search field (⇧⌘F, Edit ▸ Find ▸ Search All Conversations…) finds text in Claude conversations and available headless Codex history, archived tasks included. A query of 3 or more characters replaces the task list with results grouped by task, and hides the Home and Reviews rows. A shorter query leaves the sidebar as it is. Esc or the clear button restores both.
 
 ## Scope
 
-- Every `.agent` tab whose provider is Claude Code and that has a transcript (`sessionJSONLPath` or `agentSessionID`). Codex tabs are not indexed.
+- Every `.agent` tab whose provider is Claude Code and that has a transcript (`sessionJSONLPath` or `agentSessionID`). Headless Codex tabs contribute their live root conversation or its saved snapshot. Search never starts a session to fetch missing history.
 - The prose ⌘F in a chat searches, as `ChatBlockProse` names it for both: user and assistant markdown, slash-command lines, messages from other agents and side sessions, and messages this agent sent. Tool calls, thinking, notices and other injected content are left out.
 - A `<details>` block contributes its summary only.
-- Task titles and tab titles, as the sidebar shows them, for every tab of every task: terminals, Codex tabs and agent tabs with no conversation yet included (`ConversationSearchTab.indexesMessages` is false for those). They are matched in memory against the tabs snapshotted for each search, with the same case- and diacritic-insensitive substring rule, so the index never holds them and a rename is found by the next search. A database that can't be opened or searched still shows title matches.
+- Task titles and tab titles, as the sidebar shows them, for every tab of every task: terminals, Codex tabs without available history and agent tabs with no conversation yet included (`ConversationSearchTab.indexesMessages` is false for those). They are matched in memory against the tabs snapshotted for each search, with the same case- and diacritic-insensitive substring rule, so the index never holds them and a rename is found by the next search. A database that can't be opened or searched still shows title matches.
 - Two gaps remain between the index and ⌘F. A reference chip shows a live title in place of its link text, so a raw key such as `PLUME-142` can find a message here that the chat's find bar cannot match. A collapsed message from another agent hides its tail from ⌘F, so a hit there lands on another match.
 
 Live tasks come first, then an "Archived" section. Within each, tasks with a title match lead, most recently opened first, then the rest by their newest matching message. Each task's header shows its icon and status badge, as its sidebar row does, and highlights a match in the task's title. A title match is the group's first row: each tab whose title matches, highlighted, or the task's first tab when only the task's title matches. A task whose title matches shows even when no message does. Opening a title row selects its tab with no find bar, and closes a find bar a preview opened there. On a chat, Return still puts the keyboard in the composer; any other tab takes the keyboard as it does when selected. Each task shows at most 3 hits, newest first, and a "N more matches" row that opens the newest hit. A hit's time reads as the chat's message timestamps do (`ChatTimestampFormat`). A selected archived hit adds a "Return to unarchive and open" line under its time. "No results for ‘query’" shows only once the current query's own search has finished; until then the previous results stay. Opening an archived hit moves its task to the end of the live results at once, and the next search puts it in order.
@@ -34,7 +34,9 @@ A refresh compares each tab's transcript fingerprint with the stored one and re-
 
 Live tabs are indexed before archived ones, which run at background priority. While the first build runs, the sidebar shows "Indexing… n of m". `Log.search` logs each pass's time and counts.
 
-A transcript path is resolved in order: the tab's stored path, the path the index last used, the path derived from the working directory and session ID, then `SessionJSONLReader.locateTranscript`. That last step scans every project directory, so a tab with a missing record skips it for an hour (`missingRescanInterval`) and checks only the cheap paths.
+While search is open, changes to Codex items also trigger a coalesced refresh of the affected tabs. The index ties each hit to its thread and turn-qualified message ID. A refresh removes entries for unavailable snapshots. Search reads the same bounded history as Home’s unread reply previews.
+
+A Claude transcript path is resolved in order: the tab's stored path, the path the index last used, the path derived from the working directory and session ID, then `SessionJSONLReader.locateTranscript`. That last step scans every project directory, so a tab with a missing record skips it for an hour (`missingRescanInterval`) and checks only the cheap paths.
 
 ## Landing on a hit
 

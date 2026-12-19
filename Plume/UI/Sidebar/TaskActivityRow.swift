@@ -13,21 +13,14 @@ import SwiftUI
 /// with one agent, or a single agent's tab when the row shows each agent
 /// under its own header.
 ///
-/// Both views only read the tracker. `TranscriptStore` is what observes, so a
-/// subagent's linger runs whether or not anything is mounted to show it — a
-/// row here disappears on its own rather than waiting for the user to open the
-/// task it belongs to.
+/// Both providers publish to the tracker even when the chat is unmounted.
 struct TaskActivityRow: View, ThemedView {
     @Environment(\.theme) var theme
 
     let tabIDs: [UUID]
 
-    private static func visibleSubagents(in tabIDs: [UUID]) -> [(tabID: UUID, subagent: SubagentTranscript)] {
-        tabIDs.flatMap { tabID in
-            TranscriptStore.shared.subagents(forTab: tabID)
-                .filter { !SubagentCompletionTracker.shared.hasSettled($0, tabID: tabID) }
-                .map { (tabID, $0) }
-        }
+    private static func visibleSubagents(in tabIDs: [UUID]) -> [SubagentCompletionTracker.Badge] {
+        tabIDs.flatMap { SubagentCompletionTracker.shared.visibleBadges(forTab: $0) }
     }
 
     private static func backgroundWorkCount(in tabIDs: [UUID]) -> BackgroundWorkCount {
@@ -70,10 +63,11 @@ struct TaskActivityRow: View, ThemedView {
                         Image(systemName: StatusSymbol.subagents.filled)
                             .imageScale(.small)
                             .emphasis(.secondary)
-                        ForEach(rows, id: \.subagent.id) { row in
-                            StatusBadge(status: row.subagent.status)
+                        ForEach(rows) { row in
+                            StatusBadge(status: row.status)
                                 .imageScale(.small)
-                                .help(row.subagent.title)
+                                .help(row.title)
+                                .plumeID(AccessibilityID.taskSubagentBadge, label: row.title, value: row.status.rawValue)
                         }
                     }
                 }

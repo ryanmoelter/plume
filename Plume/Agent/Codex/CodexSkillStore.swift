@@ -50,8 +50,12 @@ final class CodexSkillStore {
     private(set) var errors: [String: String] = [:]
 
     func skills(in directory: String?) -> [CodexSkill] {
-        guard let directory else { return [] }
-        return catalogs[directory] ?? []
+        catalog(in: directory) ?? []
+    }
+
+    func catalog(in directory: String?) -> [CodexSkill]? {
+        guard let directory else { return nil }
+        return catalogs[directory]
     }
 
     func replace(_ response: JSONValue, directory: String) {

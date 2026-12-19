@@ -144,11 +144,12 @@ struct ContextUsageSection: View, ThemedView {
     private func compactButton(_ compact: CompactAction) -> some View {
         var reason: String?
         if case .unavailable(let why) = compact.availability { reason = why }
-        return Button("Compact") {
+        let run = {
             dismiss()
             compact.run()
         }
-        .plumeID(AccessibilityID.statuslineCompactButton)
+        return Button("Compact", action: run)
+        .plumeID(AccessibilityID.statuslineCompactButton, invoke: run)
         .disabled(reason != nil)
         .help(reason ?? "Summarize the conversation to free up context")
         .padding(.top, 6)

@@ -26,7 +26,10 @@ final class ConversationSearchService {
     @ObservationIgnored private(set) var snapshot: () -> [ConversationSearchTab] = { [] }
     @ObservationIgnored private var models: [WeakModel] = []
     @ObservationIgnored private var refreshJob: Task<Void, Never>?
-    @ObservationIgnored private var refreshRequested = false
+    @ObservationIgnored private var fullRefreshRequested = false
+    @ObservationIgnored private var changedCodexTabs = Set<UUID>()
+    @ObservationIgnored private var observedCodexRevisions: [UUID: UInt64] = [:]
+    @ObservationIgnored private var watchesCodex = false
     @ObservationIgnored private var isInstalled = false
 
     /// Long enough to stay out of launch's way.
@@ -77,43 +80,78 @@ final class ConversationSearchService {
     /// Coalesces with a refresh already waiting or running: one that is
     /// running finishes, then refreshes once more.
     func scheduleRefresh(after delay: Duration) {
-        guard refreshJob == nil else {
-            refreshRequested = true
-            return
+        fullRefreshRequested = true
+        startRefresh(after: delay)
+    }
+
+    func watchCodexWhileSearching() {
+        guard !watchesCodex else { return }
+        watchesCodex = true
+        let previous = withObservationTracking {
+            CodexItemStore.shared.contentRevisions
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(300))
+                self?.codexDidChange()
+            }
         }
+        observedCodexRevisions = previous
+    }
+
+    private func codexDidChange() {
+        watchesCodex = false
+        guard models.contains(where: { $0.model?.isActive == true }) else { return }
+        let previous = observedCodexRevisions
+        watchCodexWhileSearching()
+        let current = observedCodexRevisions
+        changedCodexTabs.formUnion(Set(previous.keys).union(current.keys).filter { previous[$0] != current[$0] })
+        if !changedCodexTabs.isEmpty { startRefresh(after: .seconds(1)) }
+    }
+
+    private func startRefresh(after delay: Duration) {
+        guard refreshJob == nil else { return }
         refreshJob = Task(priority: .utility) { [weak self] in
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await self?.refresh()
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
+            let changed = changedCodexTabs
+            let full = fullRefreshRequested
+            changedCodexTabs.removeAll()
+            fullRefreshRequested = false
+            await refresh(only: full ? nil : changed)
             refreshJob = nil
-            if refreshRequested {
-                refreshRequested = false
-                scheduleRefresh(after: Self.focusRefreshDelay)
+            if fullRefreshRequested || !changedCodexTabs.isEmpty {
+                startRefresh(after: Self.focusRefreshDelay)
             }
         }
     }
 
     /// Live tabs first; archived tabs after them, at a lower priority. Each
     /// pass re-runs the searches showing, so their results arrive as it lands.
-    func refresh() async {
-        let tabs = snapshot().filter(\.indexesMessages)
+    func refresh(only changed: Set<UUID>? = nil) async {
+        let all = snapshot().filter(\.indexesMessages)
+        let tabs = changed.map { ids in all.filter { $0.isHeadlessCodex && ids.contains($0.tabID) } } ?? all
         let index = index
-        await index.prune(keeping: Set(tabs.map(\.tabID)))
         let known = await index.indexedTabIDs()
-        let isFirstBuild = tabs.contains { !known.contains($0.tabID) && $0.transcriptPath != nil }
+        if changed == nil {
+            let retained = Set(all.map(\.tabID))
+            if !known.isSubset(of: retained) {
+                await index.prune(keeping: retained)
+                searchesAreStale()
+            }
+        }
+        let isFirstBuild = tabs.contains { !known.contains($0.tabID) && ($0.transcriptPath != nil || $0.isHeadlessCodex) }
         let live = tabs.filter { !$0.isArchived }
         let archived = tabs.filter(\.isArchived)
         if isFirstBuild { indexing = Progress(done: 0, total: tabs.count) }
         for (pass, priority, offset) in [(live, TaskPriority.utility, 0), (archived, .background, live.count)] {
             let began = ContinuousClock.now
             let stats = await Task.detached(priority: priority) {
-                await ConversationSearchIndexer.refresh(pass, in: index) { done in
+                await ConversationSearchIndexer.refresh(pass, in: index, progress: { done in
                     guard isFirstBuild else { return }
                     await MainActor.run { [weak self] in
                         self?.indexing = Progress(done: offset + done, total: tabs.count)
                     }
-                }
+                })
             }.value
             let elapsed = ContinuousClock.now - began
             Log.search.info("""
@@ -401,6 +439,7 @@ final class ConversationSearchModel {
             publish(ConversationSearchResults(query: query))
             return
         }
+        service.watchCodexWhileSearching()
         let found = await service.index.search(query, tabs: service.snapshot())
         guard searched == generation, query == self.query else { return }
         publish(found)
@@ -416,7 +455,7 @@ final class ConversationSearchModel {
 
 extension ConversationSearchTab {
     /// Every tab in `tasks`, for their titles, live tasks before archived
-    /// ones and the most recently opened task first. Only Claude agent tabs
+    /// ones and the most recently opened task first. Only supported agent tabs
     /// with a conversation index their messages.
     static func snapshot(of tasks: [WorkTask]) -> [ConversationSearchTab] {
         let ordered = tasks.filter { !$0.isSurface }.sorted { lhs, rhs in
@@ -437,6 +476,7 @@ extension ConversationSearchTab {
                     namesTab: indexedCount > 1,
                     showsChat: tab.kind == .agent && tab.transport == .headless,
                     indexesMessages: indexesMessages(tab),
+                    isHeadlessCodex: tab.kind == .agent && tab.provider == .codex && tab.transport == .headless,
                     transcriptPath: tab.sessionJSONLPath.flatMap { $0.isEmpty ? nil : $0 },
                     sessionID: tab.agentSessionID.flatMap { $0.isEmpty ? nil : $0 },
                     workingDirectory: tab.workingDirectoryPath
@@ -446,8 +486,11 @@ extension ConversationSearchTab {
     }
 
     private static func indexesMessages(_ tab: TaskTab) -> Bool {
-        tab.kind == .agent && tab.provider == .claudeCode
-            && (tab.sessionJSONLPath?.isEmpty == false || tab.agentSessionID?.isEmpty == false)
+        guard tab.kind == .agent else { return false }
+        switch tab.provider {
+        case .claudeCode: return tab.sessionJSONLPath?.isEmpty == false || tab.agentSessionID?.isEmpty == false
+        case .codex: return tab.transport == .headless && tab.agentSessionID?.isEmpty == false
+        }
     }
 
     static func snapshot(in context: ModelContext) -> [ConversationSearchTab] {
