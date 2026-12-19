@@ -134,6 +134,18 @@ struct StatusEngineChildSessionTests {
         #expect(f.engine.status(forTask: f.task) == .awaitingReply)
     }
 
+    @Test func aChildWorkingAfterARelaunchRaisesItsDormantParent() {
+        let (f, _) = makeFixture()
+        f.engine.restore(tabID: f.parent, taskID: f.task)
+        f.engine.restore(tabID: f.child, taskID: f.task)
+
+        f.engine.setStatus(.working, taskID: f.task, tabID: f.child)
+
+        #expect(f.engine.isDormant(tabID: f.parent))
+        #expect(f.engine.status(forTab: f.parent) == .waitingOnSubagents)
+        #expect(f.engine.workStarted(forTab: f.parent) != nil)
+    }
+
     @Test func aClearedChildIsATopLevelTab() {
         let (f, _) = makeFixture()
         f.engine.setStatus(.awaitingReply, taskID: f.task, tabID: f.parent)

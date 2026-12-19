@@ -330,6 +330,26 @@ struct StatusEngineClockTests {
         #expect(engine.workStarted(forTask: task) == started)
     }
 
+    @Test func parentRestedThenTheChildStarts() throws {
+        let (engine, _) = isolatedEngine()
+        let (task, parent, child) = (UUID(), UUID(), UUID())
+        engine.setParent(parent, ofChild: child)
+        engine.setStatus(.working, taskID: task, tabID: parent)
+        let earlier = try #require(engine.workStarted(forTab: parent))
+        engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
+
+        engine.setStatus(.working, taskID: task, tabID: child)
+        let restarted = try #require(engine.workStarted(forTab: parent))
+        #expect(restarted > earlier)
+
+        engine.setStatus(.working, taskID: task, tabID: parent)
+        #expect(engine.workStarted(forTab: parent) == restarted)
+
+        engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
+        engine.setStatus(.awaitingReply, taskID: task, tabID: child)
+        #expect(engine.workStarted(forTab: parent) == nil)
+    }
+
     @Test func forgettingATabDropsItsClock() {
         let engine = StatusEngine()
         let (task, tab) = (UUID(), UUID())

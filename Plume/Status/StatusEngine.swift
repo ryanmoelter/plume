@@ -106,7 +106,8 @@ final class StatusEngine {
         let background = backgroundWork(tabID: id)
         return Self.effectiveStatus(
             own: ownStatus(forTab: id),
-            subagentsWorking: subagentsWorking(tabID: id) || hasChildKeepingItWaiting(id, visiting: visiting),
+            subagentsWorking: subagentsWorking(tabID: id),
+            childrenWorking: hasChildKeepingItWaiting(id, visiting: visiting),
             dormant: dormantTabs.contains(id),
             hasDraft: countingDraft && drafts.hasDraft(forTab: id),
             backgroundTasksRunning: background.tasks,
@@ -185,8 +186,9 @@ final class StatusEngine {
     /// A tab never holds `done` — only a subagent reaches it — so it is left
     /// alone rather than raised.
     ///
-    /// Restored tabs are dormant and never raised at all: their subagents'
-    /// "working" is the state the transcript was left in, not a live process.
+    /// Restored tabs are dormant and never raised by their own subagents:
+    /// that "working" is the state the transcript was left in, not a live
+    /// process. A child session reports live, so it still raises one.
     ///
     /// Running background tasks raise a settled tab to
     /// `waitingOnBackgroundTasks`, and running monitors alone raise it to
@@ -199,12 +201,13 @@ final class StatusEngine {
     static func effectiveStatus(
         own: TaskStatus,
         subagentsWorking: Bool,
+        childrenWorking: Bool = false,
         dormant: Bool = false,
         hasDraft: Bool = false,
         backgroundTasksRunning: Bool = false,
         monitorsRunning: Bool = false
     ) -> TaskStatus {
-        var status = raised(own, subagentsWorking: subagentsWorking && !dormant)
+        var status = raised(own, subagentsWorking: (subagentsWorking && !dormant) || childrenWorking)
         if !dormant, status == .notStarted || status == .awaitingReply {
             if backgroundTasksRunning {
                 status = .waitingOnBackgroundTasks
@@ -356,6 +359,7 @@ final class StatusEngine {
         let previousTabStatus = agentStatus(forTab: tabID)
         let previousTaskStatus = agentStatus(forTask: taskID)
         let wasInStretch = isInStretch(tabID)
+        let ancestorStretches = ancestorStretches(of: tabID)
         if dormant { dormantTabs.insert(tabID) }
         Log.status.info("Tab \(tabID, privacy: .public) in task \(taskID, privacy: .public): \(self.tabStatuses[tabID]?.rawValue ?? "unregistered", privacy: .public) → \(status.rawValue, privacy: .public)")
         tabStatuses[tabID] = status
@@ -365,6 +369,7 @@ final class StatusEngine {
             previousTabStatus: previousTabStatus,
             previousTaskStatus: previousTaskStatus,
             wasInStretch: wasInStretch,
+            ancestorStretches: ancestorStretches,
             notifiable: notifiable
         )
     }
@@ -398,6 +403,7 @@ final class StatusEngine {
         let previousTabStatus = agentStatus(forTab: tabID)
         let previousTaskStatus = agentStatus(forTask: taskID)
         let wasInStretch = isInStretch(tabID)
+        let ancestorStretches = ancestorStretches(of: tabID)
         switch (source, working) {
         case (.transcript, true): tabsWithWorkingSubagents.insert(tabID)
         case (.transcript, false): tabsWithWorkingSubagents.remove(tabID)
@@ -409,7 +415,8 @@ final class StatusEngine {
             tabID: tabID,
             previousTabStatus: previousTabStatus,
             previousTaskStatus: previousTaskStatus,
-            wasInStretch: wasInStretch
+            wasInStretch: wasInStretch,
+            ancestorStretches: ancestorStretches
         )
     }
 
@@ -444,6 +451,7 @@ final class StatusEngine {
         previousTabStatus: TaskStatus,
         previousTaskStatus: TaskStatus,
         wasInStretch: Bool,
+        ancestorStretches: [(tabID: UUID, wasInStretch: Bool)],
         notifiable: Bool = true
     ) {
         let newTabStatus = agentStatus(forTab: tabID)
@@ -455,9 +463,32 @@ final class StatusEngine {
                 observer(taskID, tabID, newTabStatus, notifiable)
             }
         }
+        restartClocks(of: ancestorStretches)
         let newTaskStatus = agentStatus(forTask: taskID)
         if newTaskStatus != previousTaskStatus {
             onTaskStatusChanged?(taskID, newTaskStatus)
+        }
+    }
+
+    /// A child moves its ancestors' stretches without any report for them,
+    /// so their clocks are restarted here.
+    private func ancestorStretches(of tabID: UUID) -> [(tabID: UUID, wasInStretch: Bool)] {
+        var stretches: [(tabID: UUID, wasInStretch: Bool)] = []
+        var current = tabID
+        while let parent = parentOfTab[current], parent != tabID, !stretches.contains(where: { $0.tabID == parent }) {
+            stretches.append((parent, isInStretch(parent)))
+            current = parent
+        }
+        return stretches
+    }
+
+    private func restartClocks(of ancestorStretches: [(tabID: UUID, wasInStretch: Bool)]) {
+        for (ancestor, wasInStretch) in ancestorStretches {
+            switch (wasInStretch, isInStretch(ancestor)) {
+            case (false, true): workStartedAt[ancestor] = Date()
+            case (true, false): workStartedAt.removeValue(forKey: ancestor)
+            default: break
+            }
         }
     }
 
