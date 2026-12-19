@@ -86,6 +86,20 @@ nonisolated enum ClaudeTrustStore {
         forms(of: path)
     }
 
+    /// `grantTrust(to:)` off the main actor, for a user's click. Nil once
+    /// `path` is trusted, whether it already was or is now.
+    static func grantTrustInBackground(to path: String) async -> GrantError? {
+        await Task.detached { () -> GrantError? in
+            guard !isTrusted(path) else { return nil }
+            do throws(GrantError) {
+                try grantTrust(to: path)
+                return nil
+            } catch {
+                return error
+            }
+        }.value
+    }
+
     /// Records that the user trusts exactly `path`, not an ancestor, then
     /// re-reads the file to confirm the flag stuck.
     ///

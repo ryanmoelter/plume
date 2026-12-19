@@ -41,6 +41,8 @@ final class CLICommandHandler {
     var physicalDiscovery: PhysicalDeviceDiscovery = .shared
     var remoteDevices = RemoteDeviceDefaults()
     var clock: () -> Date = Date.init
+    /// Device tabs a claim opened and the user hasn't changed, with the device each opened on.
+    private var claimOpenedDeviceTabs: [UUID: DeviceTarget] = [:]
     var simulatorCatalog: () async -> SimulatorCatalog.Listing = { await SimulatorCatalog.list() }
 
     /// What `devices.reserve` falls back on, and how it starts a reservation, so tests reserve
@@ -90,6 +92,8 @@ final class CLICommandHandler {
         return showing ?? windows.lazy.compactMap { $0.window() }.first
     }
 
+    var quotaSnapshot: @MainActor () -> QuotaSnapshot? = { QuotaStore.shared.snapshot }
+
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
         TerminalAlerts.shared.notify(tabID: tabID, title: title, body: body)
     }
@@ -113,6 +117,10 @@ final class CLICommandHandler {
             var response = CLIResponse.success
             response.version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
             return response
+        case .quota:
+            var response = CLIResponse.success
+            response.quota = QuotaReport(quotaSnapshot())
+            return response
         case .notify(let params):
             guard notify(params.tabID, params.title, params.body) else {
                 return .failure("no Plume tab \(params.tabID.uuidString)")
@@ -128,6 +136,8 @@ final class CLICommandHandler {
             return openSettings(params)
         case .showDevice(let params):
             return await showDevice(params)
+        case .closeClaimedDeviceTab(let params):
+            return await closeClaimedDeviceTab(params)
         case .reserveDevice(let params):
             return await reserveDevice(params)
         case .releaseDevice(let params):
@@ -256,10 +266,30 @@ final class CLICommandHandler {
         let displayName = params.displayName ?? target.fallbackName
         if tab.deviceTarget == nil { tab.setDevice(target, displayName: displayName) }
         deviceSessions.existingSession(for: tab.id)?.point(at: tab.deviceTarget ?? target, displayName: displayName)
+        if created, let opened = tab.deviceTarget { claimOpenedDeviceTabs[tab.id] = opened }
         var response = CLIResponse.success
         response.tabID = tab.id
         response.created = created
         return response
+    }
+
+    /// Closes the tab a claim opened for this device, as its close button would, once its lease is
+    /// released. A tab the user opened or has pointed at another device since stays. Closing a tab
+    /// never stops the device.
+    func closeClaimedDeviceTab(_ params: CLIRequest.ShowDevice) async -> CLIResponse {
+        guard let target = await deviceTarget(params) else { return .success }
+        for (tabID, opened) in claimOpenedDeviceTabs where physicalDiscovery.namesSameDevice(opened, target) {
+            guard let (task, _) = currentTask(ofTab: tabID) else {
+                claimOpenedDeviceTabs[tabID] = nil
+                continue
+            }
+            claimOpenedDeviceTabs[tabID] = nil
+            guard let tab = task.orderedTabs.first(where: { $0.id == tabID }),
+                  let current = tab.deviceTarget, physicalDiscovery.namesSameDevice(current, opened)
+            else { continue }
+            closeTab(tabID)
+        }
+        return .success
     }
 
     /// A device tab with no device and no reservation starting, else a new one in the pane

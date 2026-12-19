@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct RemoteDeviceCatalogTests {
     private let cli = GatedModelsCLI()
-    private let settings = AppSettings(defaults: UserDefaults(suiteName: "RemoteDeviceCatalogTests-\(UUID().uuidString)")!)
+    private let settings = AppSettings(defaults: ScratchDefaults.make(suiteName: "RemoteDeviceCatalogTests-\(UUID().uuidString)")!)
 
     private func signedInCatalog() async -> RemoteDeviceCatalog {
         let catalog = RemoteDeviceCatalog(cli: cli, settings: settings) { _ in URL(fileURLWithPath: "/usr/local/bin/android") }

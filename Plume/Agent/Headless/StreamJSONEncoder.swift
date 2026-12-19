@@ -131,6 +131,22 @@ nonisolated enum StreamJSONEncoder {
         ])
     }
 
+    /// Moves the session to `path`, which the CLI resolves itself: `~`, a
+    /// path relative to its current folder, and symlinks. `trusted_directory`
+    /// must echo the `directory` of a `needs_trust` reply; the CLI refuses
+    /// `trust_accepted` without it.
+    static func setWorkingDirectory(path: String, trustedDirectory: String?, requestID: String) -> String? {
+        var body: [String: JSONValue] = [
+            "subtype": .string("set_cwd"),
+            "path": .string(path)
+        ]
+        if let trustedDirectory {
+            body["trust_accepted"] = .bool(true)
+            body["trusted_directory"] = .string(trustedDirectory)
+        }
+        return controlRequest(id: requestID, body: body)
+    }
+
     static func getContextUsage(requestID: String) -> String? {
         controlRequest(id: requestID, body: [
             "subtype": .string("get_context_usage"),

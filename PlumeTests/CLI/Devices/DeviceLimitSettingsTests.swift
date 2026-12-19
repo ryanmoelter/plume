@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct DeviceLimitSettingsTests {
-    let defaults = UserDefaults(suiteName: "DeviceLimitSettingsTests-\(UUID().uuidString)")!
+    let defaults = ScratchDefaults.make(suiteName: "DeviceLimitSettingsTests-\(UUID().uuidString)")!
 
     @Test func defaultsMatchTheCLI() {
         let settings = AppSettings(defaults: defaults)

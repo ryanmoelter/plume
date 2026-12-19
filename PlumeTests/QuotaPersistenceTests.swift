@@ -9,7 +9,7 @@ struct QuotaPersistenceTests {
     private let start = Date(timeIntervalSince1970: 1_000_000)
 
     private func scratchDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "QuotaPersistenceTests.\(UUID().uuidString)")!
+        ScratchDefaults.make(suiteName: "QuotaPersistenceTests.\(UUID().uuidString)")!
     }
 
     // MARK: - Claude

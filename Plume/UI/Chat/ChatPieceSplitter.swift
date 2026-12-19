@@ -370,6 +370,9 @@ enum ChatPieceSplitter {
             if let send = bubbleSend(call, at: blockIndex, in: context) {
                 return sentMessagePieces(send, at: blockIndex, in: context, leading: leading, parse: parse)
             }
+            if let move = call.directoryMove {
+                return single(.notice(move.notice))
+            }
             return single(.toolCall(call, isPending: isPending(blockIndex, in: context)))
         case .injected(let kind, let text):
             if let command = kind.slashCommandLine {

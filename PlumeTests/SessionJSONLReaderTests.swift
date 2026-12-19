@@ -5,6 +5,20 @@ import Foundation
 /// Encoding rules here are checked against real `~/.claude/projects`
 /// directory names.
 struct SessionJSONLReaderTests {
+    @Test func activeWorktreeFollowsEnterAndExitAndIgnoresOtherLines() throws {
+        let enter = #"{"toolUseResult":{"worktreePath":"/r/.plume/worktrees/a"}}"#
+        let exit = #"{"toolUseResult":{"restoredCwd":"/r"}}"#
+        let noise = #"{"type":"user","message":"not json-decodable as an entry"#
+        let path = NSTemporaryDirectory() + "worktree-\(UUID().uuidString).jsonl"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        try [noise, enter, noise].joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        #expect(SessionJSONLReader.activeWorktree(atPath: path) == "/r/.plume/worktrees/a")
+
+        try [enter, noise, exit].joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        #expect(SessionJSONLReader.activeWorktree(atPath: path) == nil)
+    }
+
     @Test func slashesBecomeDashes() {
         #expect(SessionJSONLReader.encodedProjectDirectory(for: "/Users/me/dev")
             == "-Users-me-dev")

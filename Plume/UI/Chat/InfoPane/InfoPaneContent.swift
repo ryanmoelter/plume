@@ -14,6 +14,8 @@ struct InfoPaneContent: View, ThemedView {
     let facts: InfoPaneFacts
     let headerButton: InfoPaneHeaderButton?
     let onOpenSubagent: (SubagentTranscript) -> Void
+    /// Nil where a task's output can't be shown, as on a Codex tab.
+    var onOpenBackgroundTask: ((BackgroundTaskOutputTarget) -> Void)?
     let onOpenPlan: () -> Void
     let onOpenSideChat: () -> Void
     let remoteControlSession: (any AgentSession)?
@@ -251,15 +253,7 @@ struct InfoPaneContent: View, ThemedView {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(children.liveSubagents) { subagentRow($0) }
             ForEach(children.backgroundTasks) { entry in
-                HStack(spacing: InfoPaneLayout.columnSpacing) {
-                    InfoPaneIcon {
-                        IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
-                            Image(systemName: $0)
-                        }
-                    }
-                    backgroundTaskRow(entry, parent: parent)
-                }
-                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                backgroundTaskRow(entry, parent: parent)
             }
             ForEach(children.completedSubagents) { subagentRow($0) }
         }
@@ -304,15 +298,7 @@ struct InfoPaneContent: View, ThemedView {
         let isGrouped = facts.backgroundTasks.count > 1
         return Group {
             if !isGrouped, let entry = facts.backgroundTasks.first {
-                HStack(spacing: InfoPaneLayout.columnSpacing) {
-                    InfoPaneIcon {
-                        IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
-                            Image(systemName: $0)
-                        }
-                    }
-                    backgroundTaskRow(entry)
-                }
-                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                backgroundTaskRow(entry)
             } else {
                 backgroundTaskSection
             }
@@ -343,35 +329,50 @@ struct InfoPaneContent: View, ThemedView {
         } rows: {
             if isExpanded {
                 ForEach(facts.backgroundTasks) { entry in
-                    HStack(spacing: InfoPaneLayout.columnSpacing) {
-                        InfoPaneIcon {
-                            IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
-                                Image(systemName: $0)
-                            }
-                        }
-                        backgroundTaskRow(entry)
-                    }
-                    .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                    backgroundTaskRow(entry)
                 }
             }
         }
     }
 
+    /// Opens the task's output when its file is known; otherwise a plain row.
+    @ViewBuilder
     private func backgroundTaskRow(_ entry: BackgroundTaskTracker.Entry, parent: SubagentTranscript? = nil) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
-            Text(entry.description ?? entry.kind.label)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .emphasis(parent == nil ? .primary : .secondary)
-            Spacer(minLength: 4)
-            ElapsedLabel(since: entry.startedAt)
-                .emphasis(.subtle)
+        let open = onOpenBackgroundTask.flatMap { open in
+            BackgroundTaskOutputTarget(entry).map { target in { open(target) } }
         }
-        .help(entry.kind.label)
+        let row = HStack(spacing: InfoPaneLayout.columnSpacing) {
+            InfoPaneIcon {
+                IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
+                    Image(systemName: $0)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
+                Text(entry.description ?? entry.kind.label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .emphasis(parent == nil ? .primary : .secondary)
+                Spacer(minLength: 4)
+                ElapsedLabel(since: entry.startedAt)
+                    .emphasis(.subtle)
+            }
+        }
+        Group {
+            if let open {
+                Button(action: open) { row }
+                    .buttonStyle(InfoPaneRowButtonStyle())
+                    .help("Show this \(entry.kind == .monitor ? "monitor" : "task")’s output")
+            } else {
+                row
+                    .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                    .help(entry.kind.label)
+            }
+        }
         .plumeID(
             AccessibilityID.infoPaneBackgroundTask,
             label: entry.description ?? entry.kind.label,
-            value: parent.map { "under \($0.title)" }
+            value: parent.map { "under \($0.title)" },
+            invoke: open
         )
     }
 

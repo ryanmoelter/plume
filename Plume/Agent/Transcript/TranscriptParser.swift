@@ -171,6 +171,22 @@ nonisolated enum TranscriptParser {
         private var lastSlashCommand: String?
         private var handbackID: String?
 
+        // Where the session is, as far as moves go: the first `cwd`, then
+        // wherever each move went. Not every row's `cwd`, which follows a
+        // shell `cd` that a later `relocated` repeat would then read as a move.
+        private var movedDirectory: String?
+        // Worktree calls still waiting on their result. A `relocated` row
+        // written meanwhile is theirs, and the call draws the move itself.
+        private var pendingWorktreeTools: [String: DirectoryMove.WorktreeTool] = [:]
+        private var relocationCount = 0
+        // The CLI writes a worktree call's `relocated` row before the call's
+        // own row, so the move is first drawn as a plain one. The call's
+        // result then claims this notice and redraws it as a worktree move.
+        private var unclaimedRelocation: (messageIndex: Int, path: String)?
+        // Folders a `/cd` row announced, awaiting the CLI's note about the
+        // change, which the "Moved to" row already says.
+        private var announcedMoves: [String] = []
+
         init(includeSidechain: Bool = false) {
             self.includeSidechain = includeSidechain
         }
@@ -223,6 +239,8 @@ nonisolated enum TranscriptParser {
             if entry.isPrompt {
                 transcript.lastStopReason = nil
                 handbackID = nil
+                pendingWorktreeTools = [:]
+                unclaimedRelocation = nil
             }
             // Only the turn's latest tool call counts: an agent can keep working
             // after handing back, and a rejected hand-back delivered nothing.
@@ -241,9 +259,17 @@ nonisolated enum TranscriptParser {
             if let effort = entry.effort { transcript.effort = effort }
             if let gitBranch = entry.gitBranch { transcript.gitBranch = gitBranch }
             if let cwd = entry.cwd { transcript.cwd = cwd }
+            if movedDirectory == nil, entry.type != "relocated", let cwd = entry.cwd?.trimmedNonEmpty {
+                movedDirectory = cwd
+            }
             if let sessionID = entry.sessionId { transcript.sessionID = sessionID }
             if let planFilePath = entry.attachment?.planFilePath { transcript.planFilePath = planFilePath }
             if let permissionMode = entry.permissionMode { transcript.permissionMode = permissionMode }
+
+            if entry.type == "relocated" {
+                applyRelocation(entry)
+                return
+            }
 
             if let notice = ChatNotice.decoding(entry) {
                 appendNotice(notice, id: entry.uuid, timestamp: entry.timestamp)
@@ -329,6 +355,9 @@ nonisolated enum TranscriptParser {
                         )
                         pendingAssistantBlocks.append(.toolCall(call))
                         pendingToolCalls[id] = .pendingAssistant(blockIndex: pendingAssistantBlocks.count - 1)
+                        if let tool = DirectoryMove.WorktreeTool(name: name, input: input) {
+                            pendingWorktreeTools[id] = tool
+                        }
                     case .image(let image):
                         pendingAssistantBlocks.append(.image(image))
                     case .toolResult, .toolReference, .ignored:
@@ -371,22 +400,32 @@ nonisolated enum TranscriptParser {
                 }
 
                 for result in results {
+                    var directoryMove = pendingWorktreeTools.removeValue(forKey: result.toolUseId).flatMap { tool in
+                        result.isError ? nil : DirectoryMove(tool, result: entry.toolUseResult)
+                    }
+                    if let move = directoryMove {
+                        movedDirectory = move.path
+                        if claimRelocation(for: move) { directoryMove = nil }
+                    }
                     applyResult(
                         toolUseId: result.toolUseId,
                         content: result.content,
                         images: result.images,
                         isError: result.isError,
-                        workflowLaunch: entry.toolUseResult?.workflowLaunch
+                        workflowLaunch: entry.toolUseResult?.workflowLaunch,
+                        directoryMove: directoryMove
                     )
                 }
 
                 // One line's text blocks are one unit of injected content, so
                 // they classify together rather than block by block.
                 let text = texts.joined(separator: "\n")
-                otherBlocks.insert(
-                    contentsOf: userTextBlocks(text, isMeta: entry.isMeta, isCompactSummary: entry.isCompactSummary),
-                    at: 0
-                )
+                if !(entry.isMeta && consumeAnnouncedDirectoryNote(text)) {
+                    otherBlocks.insert(
+                        contentsOf: userTextBlocks(text, isMeta: entry.isMeta, isCompactSummary: entry.isCompactSummary),
+                        at: 0
+                    )
+                }
 
                 // A user message made up only of tool_results carries no
                 // message of its own — the results attach to the tool calls.
@@ -508,7 +547,8 @@ nonisolated enum TranscriptParser {
             content: String?,
             images: [ChatImage],
             isError: Bool,
-            workflowLaunch: WorkflowLaunch?
+            workflowLaunch: WorkflowLaunch?,
+            directoryMove: DirectoryMove?
         ) {
             guard let location = pendingToolCalls.removeValue(forKey: toolUseId) else { return }
             switch location {
@@ -520,6 +560,7 @@ nonisolated enum TranscriptParser {
                 call.resultImages = images
                 call.didFail = isError
                 if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
+                call.directoryMove = directoryMove
                 pendingAssistantBlocks[blockIndex] = .toolCall(call)
             case .flushedMessage(let messageIndex, let blockIndex):
                 guard transcript.messages.indices.contains(messageIndex),
@@ -530,8 +571,73 @@ nonisolated enum TranscriptParser {
                 call.resultImages = images
                 call.didFail = isError
                 if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
+                call.directoryMove = directoryMove
                 transcript.messages[messageIndex].blocks[blockIndex] = .toolCall(call)
             }
+        }
+
+        /// A `/cd` leaves only `relocated` rows, repeated on later turns with
+        /// the same path, and a worktree call writes them too. Only one that
+        /// names a folder the session isn't already in, outside a worktree
+        /// call, is a move of its own. The row has no uuid, so its notice
+        /// takes an id from its place among relocations, which a re-parse
+        /// reproduces.
+        private mutating func applyRelocation(_ entry: TranscriptEntry) {
+            guard let cwd = entry.relocatedCwd?.trimmedNonEmpty else { return }
+            transcript.cwd = cwd
+            relocationCount += 1
+            defer { movedDirectory = cwd }
+            guard pendingWorktreeTools.isEmpty, !Self.isSameFolder(cwd, movedDirectory) else { return }
+            announcedMoves.append(cwd)
+            unclaimedRelocation = (transcript.messages.count, cwd)
+            appendNotice(
+                DirectoryMove(path: cwd).notice,
+                id: "relocated/\(relocationCount)",
+                timestamp: entry.timestamp
+            )
+        }
+
+        /// False when no plain "Moved to" row already stands for this move,
+        /// which leaves the call to draw it.
+        private mutating func claimRelocation(for move: DirectoryMove) -> Bool {
+            guard let relocation = unclaimedRelocation,
+                  Self.isSameFolder(relocation.path, move.path),
+                  transcript.messages.indices.contains(relocation.messageIndex)
+            else { return false }
+            unclaimedRelocation = nil
+            transcript.messages[relocation.messageIndex].blocks = [.notice(move.notice)]
+            return true
+        }
+
+        /// True for the CLI's reminder that the working directory changed,
+        /// when it names a folder a "Moved to" row already announced.
+        private mutating func consumeAnnouncedDirectoryNote(_ text: String) -> Bool {
+            let opening = "The session's working directory has changed to "
+            guard let start = text.range(of: opening),
+                  text[..<start.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines) == "<system-reminder>",
+                  let end = text.range(of: " (by ", range: start.upperBound..<text.endIndex)
+            else { return false }
+            let folder = String(text[start.upperBound..<end.lowerBound])
+            guard let index = announcedMoves.firstIndex(where: { Self.isSameFolder($0, folder) }) else { return false }
+            announcedMoves.remove(at: index)
+            return true
+        }
+
+        /// `relocatedCwd` is a realpath, while earlier spellings may keep a symlink.
+        private static func isSameFolder(_ path: String, _ other: String?) -> Bool {
+            guard let other else { return false }
+            // Symlinks resolve only on disk, and a removed worktree is gone,
+            // so resolve the deepest folder that still exists.
+            func canonical(_ path: String) -> String {
+                var existing = URL(fileURLWithPath: path).standardizedFileURL
+                var rest: [String] = []
+                while existing.path != "/", !FileManager.default.fileExists(atPath: existing.path) {
+                    rest.insert(existing.lastPathComponent, at: 0)
+                    existing.deleteLastPathComponent()
+                }
+                return rest.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
+            }
+            return path == other || canonical(path) == canonical(other)
         }
 
         private mutating func appendNotice(_ notice: ChatNotice, id: String?, timestamp: Date?) {

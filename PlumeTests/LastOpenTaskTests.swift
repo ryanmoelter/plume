@@ -7,7 +7,7 @@ import Testing
 /// leave it in place.
 @MainActor
 struct LastOpenTaskTests {
-    private let store = UserDefaults(suiteName: UUID().uuidString)!
+    private let store = ScratchDefaults.make(suiteName: UUID().uuidString)!
     private let key = "lastSelectedTaskID"
 
     private func recorder(writeDelay: Duration = .seconds(60)) -> LastOpenTask {

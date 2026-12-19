@@ -39,6 +39,40 @@ struct ClaudeResumeDirectoryTests {
         #expect(AgentLauncher.claudeLaunchDirectory(for: tab, resumeSessionID: "abc") == checkout)
     }
 
+    @Test func aMoveInsideAnEnteredWorktreeFallsBackToTheTranscript() throws {
+        let tab = makeTab()
+        let moved = FileManager.default.temporaryDirectory.appending(path: "wt-\(UUID().uuidString)")
+        let inside = moved.appending(path: "sub")
+        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: moved) }
+        let url = try writeTranscript([
+            #"{"type":"user","cwd":"\#(checkout)"}"#,
+            #"{"type":"user","toolUseResult":{"worktreePath":"\#(moved.path)"}}"#,
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        tab.sessionJSONLPath = url.path
+        tab.recordMove(to: inside.path, sessionID: "abc")
+
+        #expect(AgentLauncher.claudeLaunchDirectory(for: tab, resumeSessionID: "abc") == checkout)
+    }
+
+    @Test func aMoveAfterLeavingTheWorktreeIsKept() throws {
+        let tab = makeTab()
+        let moved = FileManager.default.temporaryDirectory.appending(path: "wt-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: moved) }
+        let url = try writeTranscript([
+            #"{"type":"user","cwd":"\#(checkout)"}"#,
+            #"{"type":"user","toolUseResult":{"worktreePath":"\#(moved.path)"}}"#,
+            #"{"type":"user","toolUseResult":{"worktreePath":"\#(moved.path)","restoredCwd":"\#(checkout)"}}"#,
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        tab.sessionJSONLPath = url.path
+        tab.recordMove(to: moved.path, sessionID: "abc")
+
+        #expect(AgentLauncher.claudeLaunchDirectory(for: tab, resumeSessionID: "abc") == moved.path)
+    }
+
     @Test func aFreshLaunchRunsFromTheTabsCurrentDirectory() throws {
         let tab = makeTab()
         let url = try writeTranscript([#"{"type":"user","cwd":"\#(checkout)"}"#])

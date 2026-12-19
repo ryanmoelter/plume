@@ -455,4 +455,118 @@ struct HomeComposerModelTests {
         #expect(model.destination.groupID == nil)
         #expect(model.destination.projectPath == "/docs/notes")
     }
+
+    // MARK: Restored destination
+
+    private final class Saved {
+        var destinations: [HomeDestination] = []
+    }
+
+    private func restoringModel(_ restored: HomeDestination?, saved: Saved = Saved()) -> HomeComposerModel {
+        HomeComposerModel(
+            resolve: { [disk] in disk.resolve($0) },
+            configuredFolders: { [] },
+            listWorktrees: { [disk] _ in (disk.worktrees, "main") },
+            restore: { restored },
+            saveDestination: { saved.destinations.append($0) }
+        )
+    }
+
+    private struct TwoProjects {
+        let group = HomeDestinationCatalog.GroupOption(id: UUID(), name: "Work", tintRaw: nil, iconName: nil)
+        let recent = UUID()
+        var inputs: HomeComposerInputs {
+            HomeComposerInputs(groups: [group], tasks: [
+                .init(id: recent, groupID: nil, path: "/repos/plume", workspaceKindRaw: "", createdAt: Date()),
+                .init(id: UUID(), groupID: group.id, path: "/repos/notes", workspaceKindRaw: "", createdAt: Date()),
+            ])
+        }
+    }
+
+    private func twoProjects() -> TwoProjects {
+        disk.projects["/repos/plume"] = HomeProject(path: "/repos/plume", isRepository: true)
+        disk.projects["/repos/notes"] = HomeProject(path: "/repos/notes", isRepository: true)
+        return TwoProjects()
+    }
+
+    @Test func aRestoredDestinationWinsOverTheLastOpenTask() async {
+        let f = twoProjects()
+        let restored = HomeDestination(
+            groupID: f.group.id, projectPath: "/repos/notes", workspace: .newWorktree, subfolder: "docs"
+        )
+        let model = restoringModel(restored)
+
+        await model.refresh(f.inputs, recentTaskID: f.recent, picksDefaults: true)
+
+        #expect(model.destination == restored)
+    }
+
+    @Test func aRestoredProjectThatIsGoneFallsBack() async {
+        let f = twoProjects()
+        let model = restoringModel(HomeDestination(
+            groupID: f.group.id, projectPath: "/repos/gone", workspace: .newWorktree, subfolder: "docs"
+        ))
+
+        await model.refresh(f.inputs, recentTaskID: f.recent, picksDefaults: true)
+
+        #expect(model.destination.groupID == f.group.id)
+        #expect(model.destination.projectPath == "/repos/notes")
+        #expect(model.destination.subfolder == nil)
+    }
+
+    @Test func aRestoredGroupThatIsGoneFallsBack() async {
+        let f = twoProjects()
+        let model = restoringModel(HomeDestination(groupID: UUID(), projectPath: "/repos/plume", workspace: .projectFolder))
+
+        await model.refresh(f.inputs, recentTaskID: f.recent, picksDefaults: true)
+
+        #expect(model.destination.groupID == f.group.id)
+        #expect(model.destination.projectPath == "/repos/plume")
+    }
+
+    @Test func aRestoredFolderNoTaskUsesIsListed() async {
+        let f = twoProjects()
+        disk.projects["/docs/added"] = HomeProject(path: "/docs/added", isRepository: false)
+        let model = restoringModel(HomeDestination(groupID: nil, projectPath: "/docs/added", workspace: .projectFolder))
+
+        await model.refresh(f.inputs, recentTaskID: f.recent, picksDefaults: true)
+
+        #expect(model.destination.projectPath == "/docs/added")
+    }
+
+    @Test func aPrefillWinsOverTheRestoredDestination() async {
+        let f = twoProjects()
+        let model = restoringModel(HomeDestination(groupID: f.group.id, projectPath: "/repos/notes", workspace: .projectFolder))
+        model.prefill(fromTaskID: f.recent, directory: nil)
+
+        await model.refresh(f.inputs, recentTaskID: nil, picksDefaults: true)
+
+        #expect(model.destination.projectPath == "/repos/plume")
+    }
+
+    @Test func theRestoredDestinationAppliesOnlyOnce() async {
+        let f = twoProjects()
+        let model = restoringModel(HomeDestination(groupID: f.group.id, projectPath: "/repos/notes", workspace: .projectFolder))
+        await model.refresh(f.inputs, recentTaskID: f.recent, picksDefaults: true)
+
+        await model.refresh(f.inputs, recentTaskID: f.recent, picksDefaults: true)
+
+        #expect(model.destination.projectPath == "/repos/plume")
+    }
+
+    @Test func everyDestinationFromTheFirstPickIsSaved() async {
+        let f = twoProjects()
+        let saved = Saved()
+        let model = restoringModel(nil, saved: saved)
+        model.chooseProject("/repos/notes")
+        #expect(saved.destinations.isEmpty)
+
+        await model.refresh(f.inputs, recentTaskID: f.recent, picksDefaults: true)
+        #expect(saved.destinations.last?.projectPath == "/repos/plume")
+
+        model.chooseProject("/repos/notes")
+        model.chooseSubfolder("docs")
+        #expect(saved.destinations.last == model.destination)
+        #expect(saved.destinations.last?.subfolder == "docs")
+    }
 }

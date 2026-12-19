@@ -13,19 +13,33 @@ import Foundation
 final class HomeComposerTab {
     /// Fixed, so the draft `DraftStore` keeps for Home survives a relaunch.
     static let tabID = UUID(uuidString: "5C1E8D7A-0B4F-4E2A-9C3D-6F1A2B3C4D5E")!
-    static let shared = HomeComposerTab(id: tabID)
+    static let shared = HomeComposerTab(id: tabID, model: HomeComposerModel(
+        restore: { await restoredDestination(forTab: tabID, drafts: .shared, destinations: .shared) },
+        saveDestination: { HomeDestinationStore.shared.save($0) }
+    ))
+
+    /// Only a draft keeps the destination it was written for; with none,
+    /// Home picks its defaults.
+    static func restoredDestination(
+        forTab id: UUID, drafts: DraftStore, destinations: HomeDestinationStore
+    ) async -> HomeDestination? {
+        await drafts.waitForLoad()
+        guard drafts.hasDraft(forTab: id) else { return nil }
+        return await destinations.restored()
+    }
 
     let task: WorkTask
     let tab: TaskTab
     /// Lives as long as the tab, so a start still in flight when Home
     /// unmounts reports its failure to the composer Home shows next.
-    let model = HomeComposerModel()
+    let model: HomeComposerModel
 
     /// The settings' defaults the tab last took, which tell a choice the user
     /// made in the composer apart from one the settings made.
     private var followedDefaults: LaunchDefaults
 
-    init(id: UUID, settings: AppSettings = .shared) {
+    init(id: UUID, settings: AppSettings = .shared, model: HomeComposerModel = HomeComposerModel()) {
+        self.model = model
         task = WorkTask(title: "Home", orderIndex: 0)
         tab = TaskTab(kind: .agent, orderIndex: 0, task: task)
         tab.id = id

@@ -30,13 +30,27 @@ final class SlashCommandMemory {
     static var existing: SlashCommandMemory? { isSharedCreated ? shared : nil }
     private static var isSharedCreated = false
 
+    /// One suite per test process, so concurrent runs never empty each other's
+    /// state. Each run deletes the plists of processes that have exited.
+    private static func scratchDefaults() -> UserDefaults {
+        let prefix = "SlashCommandMemory.tests-"
+        let preferences = URL(fileURLWithPath: NSHomeDirectory()).appending(path: "Library/Preferences")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: preferences.path)) ?? []
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".plist") {
+            let pidText = name.dropFirst(prefix.count).dropLast(".plist".count)
+            guard let pid = Int32(pidText), kill(pid, 0) != 0, errno == ESRCH else { continue }
+            try? FileManager.default.removeItem(at: preferences.appending(path: name))
+        }
+        return UserDefaults(suiteName: prefix + "\(getpid())")!
+    }
+
     static let shared: SlashCommandMemory = {
         isSharedCreated = true
         guard NSClassFromString("XCTestCase") == nil else {
             return SlashCommandMemory(
                 file: FileManager.default.temporaryDirectory
                     .appending(path: "SlashCommandMemory-\(UUID().uuidString).json"),
-                defaults: UserDefaults(suiteName: "SlashCommandMemory.\(UUID().uuidString)")!
+                defaults: SlashCommandMemory.scratchDefaults()
             )
         }
         return SlashCommandMemory()

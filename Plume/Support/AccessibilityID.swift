@@ -421,6 +421,11 @@ enum AccessibilityID {
     static let composerWorkspacePicker = "composer-workspace-picker"
     static let composerSideQuestionError = "composer-side-question-error"
     static let composerAddDirectoryError = "composer-add-directory-error"
+    static let composerChangeDirectoryError = "composer-change-directory-error"
+    static let composerChangeDirectoryTrustQuestion = "composer-change-directory-trust-question"
+    static let composerChangeDirectoryTrust = "composer-change-directory-trust"
+    static let composerChangeDirectoryCancel = "composer-change-directory-cancel"
+    static let composerChangeDirectoryOpenTerminal = "composer-change-directory-open-terminal"
     static let emptyStateAddFolderMenu = "empty-state-add-folder-menu"
     static let addFolderMenuRecentFolder = "add-folder-menu-recent-folder"
     static let addFolderMenuRecentProject = "add-folder-menu-recent-project"
@@ -539,6 +544,13 @@ enum AccessibilityID {
     static let subagentClearOverride = "subagent-clear-override"
     static let subagentTranscriptClose = "subagent-transcript-close"
 
+    // MARK: Background task output
+
+    static let backgroundTaskOutput = "background-task-output"
+    static let backgroundTaskOutputText = "background-task-output-text"
+    static let backgroundTaskOutputClose = "background-task-output-close"
+    static let backgroundTaskOutputOpenInTerminal = "background-task-output-open-in-terminal"
+
     // MARK: Workflow runs
 
     static let workflowRunToggle = "workflow-run-toggle"
@@ -655,6 +667,10 @@ enum AccessibilityID {
     /// one's reads `collapsed, live: <activity>`, with ` | latest: <activity>`
     /// while the paced label catches up. A one-line turn summary adds
     /// `, summary: <text>`. Invoking toggles it.
+    /// A "Moved to" notice from `/cd`; `value` is its title, which names the path.
+    static let chatDirectoryMove = "chat-directory-move"
+    /// Any other transcript notice; `value` is its title.
+    static let chatNotice = "chat-notice"
     static let chatTurnToggle = "chat-turn-toggle"
     /// A collapsed turn's bulleted summary, labelled with its turn key.
     /// `value` is the bullets, one per line.

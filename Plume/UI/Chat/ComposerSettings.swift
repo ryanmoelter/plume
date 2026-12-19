@@ -194,10 +194,11 @@ struct ComposerSettings {
         session?.setModel(model)
     }
 
-    /// Moves to the next model of the current provider, in the menu's order.
+    /// Moves to the next top-level model of the current provider, in the menu's order.
+    /// From a model under "More", goes to the first top-level model.
     @discardableResult
     func cycleModel() -> Bool {
-        guard let next = ModelCycle.nextModel(in: models, after: model) else { return false }
+        guard let next = ModelCycle.nextModel(in: ModelCycle.topLevel(models), after: model) else { return false }
         setModel(next)
         return true
     }

@@ -24,7 +24,7 @@ struct SidebarQuotaRowLayoutTests {
 
     private func row(_ extra: Extra) throws -> (SidebarQuotaRow, () -> Void) {
         let suite = "SidebarQuotaRowLayoutTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
         let settings = AppSettings(defaults: defaults, domainName: suite)
         let now = Date()
         let quota = QuotaStore(now: now)
@@ -49,7 +49,7 @@ struct SidebarQuotaRowLayoutTests {
         case .none:
             break
         }
-        return (SidebarQuotaRow(quota: quota, settings: settings), { defaults.removePersistentDomain(forName: suite) })
+        return (SidebarQuotaRow(quota: quota, settings: settings), { ScratchDefaults.remove(suite) })
     }
 
     @Test(arguments: [Extra.fable, .credit, .fableAndCredit])

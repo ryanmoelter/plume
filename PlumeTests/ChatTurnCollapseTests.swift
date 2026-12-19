@@ -143,6 +143,50 @@ struct ChatTurnCollapseTests {
         #expect(result.map(\.id) == ["u1/0/0", "u1/turn", "a1/1", "n1/0", "a2/0/0", "u2/0/0"])
     }
 
+    private func sendFile(_ id: String, _ path: String, failed: Bool = false, display: String = "render") -> ChatBlock {
+        let input: [String: JSONValue] = ["files": .array([.string(path)]), "display": .string(display)]
+        return .toolCall(ToolCall(
+            id: id,
+            name: "SendUserFile",
+            summary: ToolCallSummary(name: "SendUserFile", detail: path),
+            input: .json("{}"),
+            didFail: failed,
+            sentFiles: SentUserFiles(name: "SendUserFile", input: input)
+        ))
+    }
+
+    @Test func aTurnsMediaStaysVisible() {
+        let pixel = ChatImage(mediaType: "image/png", base64: "aW1hZ2U=")
+        let messages = [
+            message("u1", .user, [.markdown("Go"), .image(pixel)], at: 0),
+            message("a1", .assistant, [
+                toolCall("t1"), .image(pixel), sendFile("v", "/tmp/demo.mov"),
+                sendFile("p", "/tmp/shot.png"), sendFile("d", "/tmp/notes.txt"),
+                sendFile("f", "/tmp/bad.png", failed: true), sendFile("x", "/tmp/shot.png", display: "attach")
+            ], at: 1),
+            message("a2", .assistant, [.markdown("Done")], at: 3, stop: endTurn),
+            message("u2", .user, [.markdown("Next")], at: 9)
+        ]
+        let hidden = ChatTurnCollapse.fold(of: messages[0...2], replyIsFinal: true).hiddenBlocks
+        #expect(hidden["a1"] == IndexSet([0, 4, 5, 6]))
+        #expect(hidden["u1"] == nil)
+    }
+
+    @Test func aWorktreeMoveStaysVisible() {
+        var move = ToolCall(
+            id: "w", name: "EnterWorktree", summary: ToolCallSummary(name: "EnterWorktree", detail: nil), input: .json("{}")
+        )
+        move.directoryMove = DirectoryMove(path: "/wt", isWorktreeMove: true)
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1"), .toolCall(move)], at: 1),
+            message("a2", .assistant, [.markdown("Done")], at: 3),
+            message("u2", .user, [.markdown("Next")], at: 9)
+        ]
+        let result = pieces(messages)
+        #expect(result.map(\.id) == ["u1/0/0", "u1/turn", "a1/1", "a2/0/0", "u2/0/0"])
+    }
+
     @Test func aTurnWithNoFinalTextHidesAllItsWork() {
         let messages = [
             message("u1", .user, [.markdown("Go")], at: 0),

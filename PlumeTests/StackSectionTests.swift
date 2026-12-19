@@ -597,7 +597,7 @@ struct StackGraphGeometryTests {
 @MainActor
 struct OpenedStackFoldSettingsTests {
     private func scratchDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "OpenedStackFoldSettingsTests-\(UUID().uuidString)")!
+        ScratchDefaults.make(suiteName: "OpenedStackFoldSettingsTests-\(UUID().uuidString)")!
     }
 
     @Test func openedBranchesPersistPerRepository() {

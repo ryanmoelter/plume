@@ -87,6 +87,8 @@ A remote lease lasts only as long as its reservation, so renewing one, or claimi
 
 A claim from a tab asks that tab's app to show the device (`devices.show`), and records the tab in the lease as `deviceTabID`. `deviceTabCreatedByClaim` is true when the request opened the tab, and stays true when a later claim reuses it. The app picks a device tab in the caller's current task already on the device, else one with no device yet, else opens a new one behind the selection. A new tab goes in the pane opposite the caller's, opening a split when the task has none; a reused tab stays where it is. It never repoints a tab showing another device.
 
+Releasing a local lease (an emulator, a physical device or a simulator) sends `devices.closeClaimedTab` to the owner tab's app, which closes the device tab a claim opened for that device, the way the tab's close button does. The app remembers those tabs in memory, with the device each opened on. A tab the user opened, or pointed at another device since, stays. Closing never stops the emulator or shuts the simulator down; the idle grace does that. A release the app can't be reached for, and an expiry, leave the tab. A remote lease closes its tab through its reservation, as above.
+
 ## From device-pool
 
 `plume devices` replaces Ryan's Python `device-pool` helper and keeps its commands and exit codes. There is no bridge: the two registries are separate files, and leases do not carry over.

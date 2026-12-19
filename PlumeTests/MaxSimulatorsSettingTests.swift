@@ -6,7 +6,7 @@ import Testing
 /// `plume devices` reads it straight from UserDefaults.
 @MainActor
 struct MaxSimulatorsSettingTests {
-    let defaults = UserDefaults(suiteName: "MaxSimulatorsSettingTests-\(UUID().uuidString)")!
+    let defaults = ScratchDefaults.make(suiteName: "MaxSimulatorsSettingTests-\(UUID().uuidString)")!
 
     @Test func storesTheClampedValue() {
         let settings = AppSettings(defaults: defaults)
