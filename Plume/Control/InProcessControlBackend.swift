@@ -447,7 +447,7 @@ final class InProcessControlBackend: ControlBackend {
         func search(_ menu: NSMenu) -> NSMenuItem? {
             menu.update()
             for item in menu.items {
-                if item.keyEquivalent.lowercased() == String(shortcut.key).lowercased(),
+                if item.keyEquivalent.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
                    MenuShortcut.deviceIndependentFlags(item.keyEquivalentModifierMask) == wanted {
                     return item
                 }
