@@ -1135,6 +1135,8 @@ struct ChatTabView: View, ThemedView {
                         ?? tab.model?.nominalContextWindow,
                     sessionCostUSD: displayedSessionCost,
                     codexWindows: tab.provider == .codex ? CodexQuotaStore.shared.windows : [],
+                    antigravityWindows: tab.provider == .antigravity ? AntigravityQuotaStore.shared.windows : [],
+                    antigravityCredits: tab.provider == .antigravity ? AntigravityQuotaStore.shared.credits : nil,
                     headlessSession: headlessSession as? HeadlessSession,
                     compact: compactAction
                 )
@@ -1143,11 +1145,24 @@ struct ChatTabView: View, ThemedView {
                     CodexQuotaStrip(windows: CodexQuotaStore.shared.windows)
                         .transition(.opacity)
                 }
+                if meters == .wide, tab.provider == .antigravity,
+                   AntigravityQuotaStore.shared.hasDisplayableUsage {
+                    AntigravityQuotaStrip(
+                        windows: AntigravityQuotaStore.shared.windows,
+                        credits: AntigravityQuotaStore.shared.credits,
+                        receivedAt: AntigravityQuotaStore.shared.receivedAt
+                    )
+                    .transition(.opacity)
+                }
             }
             .fixedSize(horizontal: true, vertical: false)
             .animation(
                 QuotaTransition.animation,
                 value: tab.provider == .codex && CodexQuotaStore.shared.windows.contains(where: { $0.usedPercent > 0 })
+            )
+            .animation(
+                QuotaTransition.animation,
+                value: tab.provider == .antigravity && AntigravityQuotaStore.shared.hasDisplayableUsage
             )
         }
     }

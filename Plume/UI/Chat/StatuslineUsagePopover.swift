@@ -6,16 +6,18 @@ enum UsagePopoverSection: Equatable {
     case credit
 
     /// The credit is spent on the Claude account, so it closes Claude's
-    /// sections, ahead of Codex's.
+    /// sections, ahead of Codex's and Antigravity's.
     static func ordered(
         claude: [QuotaWindowSummary],
         fable: QuotaWindowSummary?,
         showsCredit: Bool,
-        codex: [QuotaWindowSummary]
+        codex: [QuotaWindowSummary],
+        antigravity: [QuotaWindowSummary] = []
     ) -> [UsagePopoverSection] {
         (claude + [fable].compactMap { $0 }).map(Self.quota)
             + (showsCredit ? [.credit] : [])
             + codex.map(Self.quota)
+            + antigravity.map(Self.quota)
     }
 }
 
@@ -29,6 +31,7 @@ struct StatuslineUsagePopover: View, ThemedView {
     let sections: [UsagePopoverSection]
     var credit: UsageCredit?
     var isCreditStale = false
+    var antigravityCredits: AntigravityCredits?
     /// Asked for a fresh breakdown each time the popover opens.
     let headlessSession: HeadlessSession?
     var compact: CompactAction?
@@ -55,6 +58,10 @@ struct StatuslineUsagePopover: View, ThemedView {
                             value: UsageCreditFormat.controlValue(credit, isStale: isCreditStale)
                         )
                 }
+            }
+            if let antigravityCredits {
+                if !sections.isEmpty || hasContext { Divider() }
+                AntigravityCreditsSection(credits: antigravityCredits)
             }
         }
         .usagePopoverStyle(typography: typography)

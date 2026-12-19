@@ -97,6 +97,22 @@ Model (`category: "model"`), mode (`category: "mode"`), and thought level (`cate
 
 Interrupting a running turn sends the `session/cancel` notification (`{sessionId}`), cancels any pending permission requests with `outcome: "cancelled"`, and waits for the in-flight `session/prompt` request to resolve with `stopReason: "cancelled"`.
 
+## Usage quotas and polling (`agy usage --json`)
+
+Antigravity account quota is polled out-of-band via `agy usage --json` in `AntigravityUsagePoller` (`Plume/Agent/Antigravity/AntigravityUsagePoller.swift`) and persisted in `AntigravityQuotaStore` (`Plume/Agent/Antigravity/AntigravityQuotaStore.swift`).
+
+- **Command**: `AntigravityUsagePoller.fetchUsageJSON(timeout:)` invokes `agy usage --json` inside a non-interactive login shell (`LoginShellCommand.wrapNonInteractive("exec ...")`) with `-mc` process-group isolation and a 15-second timeout, killing the process group on timeout or cancellation.
+- **Schedule**: reuses `ClaudeUsagePollSchedule` (20-minute interval, 2-minute turn-end throttle triggered from `AntigravitySession.finishPrompt`, exponential failure backoff capped at 60 minutes). `start()` is guarded by `QuotaPersistence.sharedDefaults() != nil` so tests never spawn live `agy`.
+- **Schema**: accepts `{ "quota": { "groups": [...] }, "credits": {...} }` as well as top-level `{ "groups": [...], "credits": {...} }`, extracting the JSON object cleanly if wrapped by non-JSON preamble/trailing lines:
+  - Each group has `name`, optional `description`, and `buckets`.
+  - Each bucket has optional `id`, `name`, `description`, `window` (e.g. `"5h"`, `"7d"`, `"24h"`, `"weekly"`, `"daily"`), `disabled`, `remaining_fraction` (`0...1`), `remaining_amount`, and RFC3339 `reset_time` (fractional or standard).
+  - Buckets with `disabled == true` or omitted `remaining_fraction` are skipped (missing `remaining_fraction` is never treated as 100% used).
+  - `usedPercent = Int(((1.0 - clampedRemaining) * 100).rounded())`, clamped `0...100`.
+  - Duplicate bucket IDs are deduplicated (first wins); windows sort stably by shorter `durationMinutes` first (`5h` before `7d`).
+  - Optional `credits` carries `remaining_credits`, optional `plan_name`, and optional `upgrade_uri`.
+- **Persistence & refill**: persisted as `AntigravityQuotaSnapshot` under `UserDefaults` key `antigravityQuotaSnapshot`. On launch restore, windows whose reset time (or elapsed window length) has passed zero out (`usedPercent: 0, resetsAt: nil`) via `QuotaFreshness.hasRefilled`.
+- **UI**: `AntigravityQuotaStrip` renders active windows (`usedPercent > 0`) in the sidebar footer (`SidebarAntigravityQuotaRow`) and in Antigravity chat tabs' statusline strip (wide + stacked layouts and `StatuslineUsagePopover`, including credits/plan summary).
+
 ---
 
 ## Stateful `#if DEBUG` fake backend

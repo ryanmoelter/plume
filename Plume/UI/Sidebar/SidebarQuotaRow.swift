@@ -516,3 +516,48 @@ struct SidebarCodexQuotaRow: View, ThemedView {
         .plumeID("sidebar-codex-quota-row")
     }
 }
+
+/// Keep the Antigravity row visible while installed, even before its first reading.
+struct SidebarAntigravityQuotaRow: View, ThemedView {
+    @Environment(\.theme) var theme
+    @State private var quota = AntigravityQuotaStore.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AgentProviderIcon(provider: .antigravity, size: 16)
+                .opacity(quota.windows.isEmpty ? colors.emphasis[.secondary] : 1)
+            if quota.hasDisplayableUsage {
+                ViewThatFits(in: .horizontal) {
+                    AntigravityQuotaStrip(
+                        windows: quota.windows,
+                        credits: quota.credits,
+                        receivedAt: quota.receivedAt,
+                        sidebar: true
+                    )
+                    AntigravityQuotaStrip(
+                        windows: quota.windows,
+                        credits: quota.credits,
+                        receivedAt: quota.receivedAt,
+                        layout: .stacked,
+                        sidebar: true
+                    )
+                }
+                .transition(.opacity)
+            } else {
+                Text("\u{2014}")
+                    .foregroundStyle(colors.foreground.opacity(colors.emphasis[.secondary]))
+                    .accessibilityLabel(quota.windows.isEmpty ? "No quota reading yet" : "No quota usage")
+                    .transition(.opacity)
+            }
+            Spacer(minLength: 0)
+        }
+        .animation(QuotaTransition.animation, value: quota.visibleWindows.map(\.id))
+        .font(typography.caption.font)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .padding(.horizontal, SidebarFooterMetrics.inset)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Antigravity account quota")
+        .plumeID("sidebar-antigravity-quota-row")
+    }
+}

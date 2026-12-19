@@ -531,6 +531,7 @@ final class AntigravitySession: AgentSession {
         isWorking = false
         workingSince = nil
         cancelPendingPermissions()
+        AntigravityUsagePoller.shared.turnEnded()
 
         let stopReason = response.stopReason ?? "end_turn"
         switch stopReason {
