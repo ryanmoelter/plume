@@ -269,17 +269,23 @@ struct SidebarView: View {
 
     private func select(_ task: WorkTask) {
         selection = .task(task.id)
-        isListFocused = true
+        focusList()
     }
 
     private func selectHome() {
         selection = .home
-        isListFocused = true
+        focusList()
     }
 
     private func selectReviews() {
         selection = .reviews
-        isListFocused = true
+        focusList()
+    }
+
+    /// A press selects before SwiftUI handles its mouse-down, and focus moved
+    /// that early keeps the click from counting toward a row's double-click.
+    private func focusList() {
+        DispatchQueue.main.async { isListFocused = true }
     }
 
     private var pinnedRows: some View {

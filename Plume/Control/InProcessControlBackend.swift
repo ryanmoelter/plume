@@ -147,6 +147,8 @@ final class InProcessControlBackend: ControlBackend {
         let hold = params.holdMs.map { Duration.milliseconds($0) } ?? SyntheticClick.releaseDelay
         var latency: SwitchLatencyMeasurement?
         if params.measure {
+            let activity = ControlActivity.begin(reason: "Measuring a click")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             latency = await SwitchLatencyProbe.measureClick(timeout: params.timeout) {
                 await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
             }
