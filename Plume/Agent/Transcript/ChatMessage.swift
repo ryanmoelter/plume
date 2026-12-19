@@ -16,8 +16,78 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     let role: Role
     var blocks: [ChatBlock]
     let timestamp: Date?
+    /// When the last row folded into an assistant message was written, or
+    /// the stream finished writing a reply the transcript has yet to. A
+    /// turn's duration ends here rather than at `timestamp`, the first row.
+    var lastWrittenAt: Date?
+    /// The API's `stop_reason` from the last row folded into an assistant
+    /// message that carried one: `end_turn` once the agent paused, `tool_use`
+    /// when it went on to call a tool.
+    var stopReason: String?
     /// Set while the stream is still writing this message.
     var isLive = false
+    /// The uuid the host sent this line under, where the transcript wrote it
+    /// under a uuid of its own: a message that joined a running turn.
+    var sentID: String?
+    /// Set only on an optimistic sent row: the reply streaming when it was
+    /// sent, else the row it was sent after. `ChatStreamHandoff.merge` draws
+    /// that reply above it while it streams.
+    var followsMessageID: String?
+    /// Set only on an optimistic sent row placed after a transcript row,
+    /// rather than at the end. `ChatTurnCollapse.sentRowOpens` has why.
+    var isAnchored = false
+
+    init(
+        id: String,
+        role: Role,
+        blocks: [ChatBlock],
+        timestamp: Date?,
+        lastWrittenAt: Date? = nil,
+        stopReason: String? = nil,
+        isLive: Bool = false,
+        sentID: String? = nil,
+        followsMessageID: String? = nil,
+        isAnchored: Bool = false
+    ) {
+        self.id = id
+        self.role = role
+        self.blocks = blocks
+        self.timestamp = timestamp
+        self.lastWrittenAt = lastWrittenAt
+        self.stopReason = stopReason
+        self.isLive = isLive
+        self.sentID = sentID
+        self.followsMessageID = followsMessageID
+        self.isAnchored = isAnchored
+    }
+}
+
+nonisolated extension ChatMessage {
+    /// Whether the user sent this row, by the rule `ChatOutline` bookmarks
+    /// prompts with. The user's role alone is not the test: a transcript
+    /// records skill bodies, task notifications and system notes under it
+    /// too.
+    var isSentByUser: Bool {
+        role == .user && blocks.contains { block in
+            switch block {
+            case .markdown, .image: true
+            case .injected(let kind, _): kind.isSentByUser
+            case .thinking, .toolCall, .notice: false
+            }
+        }
+    }
+
+    /// Whether the agent paused here, so any input after it opens a new turn.
+    var endsTurn: Bool {
+        role == .assistant && stopReason == "end_turn"
+    }
+
+    var isInterruption: Bool {
+        role == .user && blocks.contains { block in
+            if case .injected(.interrupted, _) = block { return true }
+            return false
+        }
+    }
 }
 
 nonisolated enum ChatBlock: Equatable {
@@ -48,6 +118,18 @@ nonisolated struct ToolCall: Identifiable, Equatable {
     var resultImages: [ChatImage] = []
     var artifact: ArtifactToolCall?
     var sentFiles: SentUserFiles?
+    /// Set on a `Workflow` call once its result names the run it launched.
+    var workflowLaunch: WorkflowLaunch?
+    var agentMessageSend: AgentMessageSend?
+    /// Set once an `EnterWorktree` or `ExitWorktree` call succeeds, which
+    /// then draws as a "Moved to" row.
+    var directoryMove: DirectoryMove?
+
+    /// A send that went through. Until its result arrives, or when it
+    /// failed, the call draws as a plain tool row.
+    var deliveredSend: AgentMessageSend? {
+        didFail || result == nil ? nil : agentMessageSend
+    }
 
     /// The claude.ai page an Artifact call worked on, to link from its row.
     var artifactURL: URL? {

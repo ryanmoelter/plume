@@ -5,20 +5,25 @@ import SwiftUI
 struct LinearIssueLine: View {
     let identifier: String
     let state: LinearIssueFetchState?
+    /// The agent header the line sits under, which tells a driver apart the
+    /// same issue under two agents.
+    var owner: String? = nil
 
     var body: some View {
         HStack(spacing: 4) {
             LinearLogo(size: 10)
                 .emphasis(.secondary)
             if let issue = state?.issue {
-                LinearIssueGlyph(issue)
+                LinearIssueGlyph(issue, changeKey: identifier)
                     .font(.caption)
                     .imageScale(.small)
-                Text(issue.title)
-                    .font(.caption)
-                    .emphasis(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                FadeWipeText(issue.title, key: identifier) {
+                    Text($0)
+                        .font(.caption)
+                        .emphasis(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             Text(identifier)
                 .font(.caption)
@@ -40,6 +45,10 @@ struct LinearIssueLine: View {
             }
         }
         .help(state?.issue.map { "\($0.stateName): \($0.title)" } ?? "")
-        .plumeID(AccessibilityID.taskLinearIssueLine, label: identifier)
+        .plumeID(
+            AccessibilityID.taskLinearIssueLine,
+            label: owner.map { "\(identifier) · \($0)" } ?? identifier,
+            value: owner.map { "agent: \($0)" }
+        )
     }
 }

@@ -7,21 +7,43 @@ import Foundation
 nonisolated enum SessionJSONLReader {
     static let projectsDirectory = URL.homeDirectory.appending(path: ".claude/projects")
 
-    /// Claude Code encodes a project directory by replacing `/` and `.` with
-    /// `-`, so `/Users/me/dev` becomes `-Users-me-dev` and a hidden directory
-    /// yields a double dash (`…Notability/.claude/worktrees/x` →
-    /// `-Users-…-Notability--claude-worktrees-x`). Worktree cwds therefore get
-    /// their own directory, separate from the parent repo's.
+    /// Claude Code encodes a project directory as JavaScript's
+    /// `path.replace(/[^a-zA-Z0-9]/g, "-")`: every UTF-16 unit outside ASCII
+    /// letters and digits becomes `-`. So `/Users/me/dev` becomes
+    /// `-Users-me-dev`, a hidden directory yields a double dash
+    /// (`…/Repo/.plume/x` → `…-Repo--plume-x`), and an emoji yields two.
     ///
-    /// Only `/` and `.` are verified against real transcript directories.
-    /// Prefer the hook payload's `transcript_path`, which is authoritative;
-    /// this derivation is the fallback.
+    /// Past 200 characters the CLI keeps the first 200 and appends a Bun
+    /// hash of the path, which this doesn't reproduce; `locateTranscript`
+    /// finds those by session ID instead. Prefer the hook payload's
+    /// `transcript_path`, which is authoritative; this derivation is the
+    /// fallback.
     static func encodedProjectDirectory(for path: String) -> String {
-        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
-        let trimmed = standardized.count > 1 && standardized.hasSuffix("/")
-            ? String(standardized.dropLast())
-            : standardized
-        return String(trimmed.map { $0 == "/" || $0 == "." ? "-" : $0 })
+        let units = lexicallyStandardized(path.precomposedStringWithCanonicalMapping).utf16.map { unit -> UInt16 in
+            switch unit {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A: unit
+            default: 0x2D
+            }
+        }
+        return String(decoding: units, as: UTF16.self)
+    }
+
+    /// Resolves `.`, `..` and repeated or trailing slashes without going
+    /// through `URL`, whose `path` decomposes `é` into two UTF-16 units where
+    /// the CLI, encoding the precomposed cwd, counts one.
+    private static func lexicallyStandardized(_ path: String) -> String {
+        guard path.hasPrefix("/") else {
+            return URL(fileURLWithPath: path).standardizedFileURL.path.precomposedStringWithCanonicalMapping
+        }
+        var components: [Substring] = []
+        for component in path.split(separator: "/") {
+            switch component {
+            case ".": continue
+            case "..": _ = components.popLast()
+            default: components.append(component)
+            }
+        }
+        return "/" + components.joined(separator: "/")
     }
 
     static func transcriptPath(workingDirectory: String, sessionID: String) -> String {
@@ -116,6 +138,56 @@ nonisolated enum SessionJSONLReader {
 
     private struct DirectoryEntry: Decodable {
         let cwd: String?
+    }
+
+    /// The worktree an `EnterWorktree` left the session in, when no later
+    /// `ExitWorktree` came back out.
+    static func activeWorktree(atPath path: String) -> String? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        let decoder = JSONDecoder()
+        var active: String?
+        let markers = [Data("worktreePath".utf8), Data("restoredCwd".utf8)]
+        for line in data.split(separator: UInt8(ascii: "\n")) {
+            guard markers.contains(where: { line.range(of: $0) != nil }) else { continue }
+            guard let result = (try? decoder.decode(WorktreeEntry.self, from: Data(line)))?.toolUseResult else { continue }
+            if result.restoredCwd != nil {
+                active = nil
+            } else if let worktree = result.worktreePath, !worktree.isEmpty {
+                active = worktree
+            }
+        }
+        return active
+    }
+
+    static func isInsideActiveWorktree(_ directory: String, transcriptPath: String?) -> Bool {
+        guard let transcriptPath, let worktree = activeWorktree(atPath: transcriptPath) else { return false }
+        let root = (worktree as NSString).standardizingPath
+        let folder = (directory as NSString).standardizingPath
+        return folder == root || folder.hasPrefix(root + "/")
+    }
+
+    private struct WorktreeEntry: Decodable {
+        struct Result: Decodable {
+            let worktreePath: String?
+            let restoredCwd: String?
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                worktreePath = try? container.decodeIfPresent(String.self, forKey: .worktreePath)
+                restoredCwd = try? container.decodeIfPresent(String.self, forKey: .restoredCwd)
+            }
+
+            private enum CodingKeys: String, CodingKey { case worktreePath, restoredCwd }
+        }
+
+        let toolUseResult: Result?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            toolUseResult = try? container.decodeIfPresent(Result.self, forKey: .toolUseResult)
+        }
+
+        private enum CodingKeys: String, CodingKey { case toolUseResult }
     }
 
     static func exists(atPath path: String) -> Bool {

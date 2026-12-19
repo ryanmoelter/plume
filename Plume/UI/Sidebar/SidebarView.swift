@@ -6,17 +6,21 @@ struct SidebarView: View {
     @Environment(\.modelContext) private var context
     @Binding var selection: SidebarSelection?
 
-    @Query(filter: #Predicate<WorkTask> { !$0.isArchived }, sort: \WorkTask.orderIndex)
+    @Query(filter: WorkTask.listedPredicate, sort: \WorkTask.orderIndex)
     private var tasks: [WorkTask]
     @Query(sort: \TaskGroup.orderIndex)
     private var groups: [TaskGroup]
 
     @Binding var archiveShown: Bool
+    let showsAgentProviders: Bool
     /// Both delete and archive can touch a Plume-owned worktree, so
     /// `MainWindow` owns the shared confirmation dialog and this view only
     /// asks it to run one.
     let requestArchive: (WorkTask) -> Void
     let requestDelete: (WorkTask) -> Void
+    let newAgentTask: () -> Void
+    let newTerminalTask: () -> Void
+    let search: ConversationSearchModel
 
     /// The group just created, whose popover opens with its name selected.
     @State private var newGroupID: UUID?
@@ -28,43 +32,55 @@ struct SidebarView: View {
     /// Only ever set true. Setting a `FocusState` false resigns whatever is
     /// first responder at that moment.
     @FocusState private var isListFocused: Bool
-    @State private var linkingLinearTask: WorkTask?
+    @Environment(\.openTaskTab) private var openTaskTab
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
-                            .sidebarRow(isSelected: selection == .home)
-                            .onTapGesture(perform: selectHome)
-                            .id(SidebarSelection.home)
+                        if search.isActive {
+                            SidebarSearchResults(model: search)
+                                .transition(.sidebarSearchSwap)
+                        } else {
+                            Group {
+                                ForEach(groups) { group in
+                                    groupHeader(group)
+                                        .padding(.top, SidebarMetrics.headerTopSpacing)
+                                    if group.isExpanded {
+                                        taskRows(in: tasksFor(group))
+                                    }
+                                }
 
-                        ForEach(groups) { group in
-                            groupHeader(group)
-                                .padding(.top, SidebarMetrics.headerTopSpacing)
-                            if group.isExpanded {
-                                taskRows(in: tasksFor(group))
+                                Text("Ungrouped")
+                                    .sidebarSectionHeader()
+                                    .padding(.top, SidebarMetrics.headerTopSpacing)
+                                taskRows(in: ungroupedTasks)
                             }
+                            .transition(.sidebarSearchSwap)
                         }
-
-                        Text("Ungrouped")
-                            .sidebarSectionHeader()
-                            .padding(.top, SidebarMetrics.headerTopSpacing)
-                        taskRows(in: ungroupedTasks)
                     }
+                    .animation(.easeOut(duration: 0.15), value: search.isActive)
+                    .sidebarSelectionWashHost(
+                        holdsSelection: search.isActive ? search.selectedRowID != nil : selection?.taskID != nil
+                    )
                     .padding(.horizontal, SidebarMetrics.listHorizontalInset)
                     .padding(.bottom, SidebarMetrics.rowVerticalPadding)
                 }
+                // Bars rather than insets, so the tasks scrolling under them
+                // get the scroll edge effect.
+                .safeAreaBar(edge: .top) { pinnedRows }
+                .safeAreaBar(edge: .bottom) { SidebarFooter(archiveShown: $archiveShown) }
                 .onChange(of: selection) { _, selection in
-                    if selection == .home {
-                        withAnimation { proxy.scrollTo(SidebarSelection.home) }
-                        return
-                    }
                     guard let task = tasks.first(where: { $0.id == selection?.taskID }) else { return }
                     withAnimation { proxy.scrollTo(task.sidebarRowID) }
                 }
                 .controlSidebarReveal(proxy: proxy) { id in tasks.first { $0.id == id }?.sidebarRowID }
+                .onChange(of: search.selectedRowID) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id)
+                }
+                .onChange(of: focusedTabID) { _, id in search.focusedTabDidChange(to: id) }
             }
             // Hand-built because `List(.sidebar)` paints its own accent
             // highlight on a row selected from code or right-clicked, with no
@@ -90,9 +106,12 @@ struct SidebarView: View {
             .toolbar {
                 ToolbarItem {
                     Menu {
-                        Button("New Task") { createTask(in: nil) }
-                            .plumeID(AccessibilityID.newTaskButton)
-                        Button("New Group") {
+                        Button("New Agent Task", systemImage: "bubble.left.and.bubble.right", action: newAgentTask)
+                            .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTask])
+                        Button("New Terminal Task", systemImage: "apple.terminal", action: newTerminalTask)
+                            .keyboardShortcut(AppSettings.shared.shortcutBindings[.newTerminalTask])
+                        Divider()
+                        Button("New Group", systemImage: "rectangle.3.group") {
                             let group = TaskStore.createGroup(in: context, existing: groups)
                             newGroupID = group.id
                             appearanceEditingID = group.id
@@ -102,18 +121,33 @@ struct SidebarView: View {
                         Label("Add", systemImage: "plus")
                             .labelStyle(.iconOnly)
                     } primaryAction: {
-                        createTask(in: nil)
+                        newAgentTask()
                     }
                     .menuStyle(.borderlessButton)
                     .plumeID(AccessibilityID.newTaskButton)
                 }
             }
+            .task {
+                ConversationSearchService.shared.install { [container = context.container] in
+                    ConversationSearchTab.snapshot(in: container.mainContext)
+                }
+                search.install(
+                    open: { [context, openTaskTab] hit, query, opening in
+                        ConversationSearchLanding.open(hit, query: query, opening: opening, in: context, openTaskTab: openTaskTab)
+                    },
+                    origin: { [context, $selection] in ConversationSearchLanding.origin(of: $selection.wrappedValue, in: context) },
+                    restore: { [$selection, openTaskTab] in
+                        ConversationSearchLanding.restore($0, selection: $selection, openTaskTab: openTaskTab)
+                    }
+                )
+            }
             .overlay {
-                if tasks.isEmpty {
+                if tasks.isEmpty, !search.isActive {
                     ContentUnavailableView {
                         Label("No Tasks", systemImage: "square.stack.3d.up")
                     } description: {
-                        Text("Press ⌘N to start a task.")
+                        Text(AppSettings.shared.shortcutBindings[.newTask].map { "Press \($0.displayName) to start a task." }
+                            ?? "Click + to start a task.")
                     } actions: {
                         Menu {
                             ImportSourceMenuItems { source in
@@ -128,29 +162,26 @@ struct SidebarView: View {
                     }
                 }
             }
-
-            SidebarFooter(archiveShown: $archiveShown)
-        }
-        .sheet(item: $linkingLinearTask) { task in
-            LinkLinearIssueSheet(task: task)
         }
     }
 
     private func groupHeader(_ group: TaskGroup) -> some View {
         GroupSectionHeader(
             group: group,
-            onCreateTask: { createTask(in: group) },
+            isEmpty: tasksFor(group).isEmpty,
+            onOpenHome: { composeInGroup(group) },
             onEdit: { appearanceEditingID = group.id }
         )
         .sidebarSectionHeader()
         .plumeID(AccessibilityID.groupHeader, label: group.name)
+        .plumeMenuItem(AccessibilityID.groupNewTaskMenuItem, label: group.name) { composeInGroup(group) }
         .popover(isPresented: isEditingAppearance(of: group.id), arrowEdge: .trailing) {
             GroupAppearancePopover(group: group, selectsName: newGroupID == group.id)
         }
         .contextMenu {
             Button("Edit…") { appearanceEditingID = group.id }
                 .plumeID(AccessibilityID.groupEditButton, label: group.name)
-            Button("New Task in Group") { createTask(in: group) }
+            Button("New Agent Task in Group…") { composeInGroup(group) }
             Divider()
             Button("Delete Group", role: .destructive) {
                 TaskStore.deleteGroup(group, in: context)
@@ -169,12 +200,22 @@ struct SidebarView: View {
             TaskRowView(
                 task: task,
                 isSelected: selection == .task(task.id),
+                showsAgentProviders: showsAgentProviders,
                 onSelect: { select(task) }
             )
-                .sidebarRow(isSelected: selection == .task(task.id), tintBar: tintBar(for: task), washTint: washTint(for: task))
+                .equatable()
+                .sidebarRow(
+                    isSelected: selection == .task(task.id),
+                    tintBar: tintBar(for: task),
+                    washTint: washTint(for: task),
+                    washID: task.id
+                )
+                .onPress {
+                    select(task)
+                    TaskRowClick.rowClicked(task)
+                }
                 // Simultaneous, not exclusive: a plain `.onTapGesture` claims
                 // the mouse-down, and the row's drag never starts.
-                .simultaneousGesture(TapGesture().onEnded { select(task) })
                 .simultaneousGesture(TapGesture(count: 2).onEnded { appearanceEditingID = task.id })
                 .popover(isPresented: isEditingAppearance(of: task.id), arrowEdge: .trailing) {
                     TaskAppearancePopover(task: task)
@@ -190,6 +231,12 @@ struct SidebarView: View {
                     label: TitleStore.shared.displayTitle(for: task),
                     isPresent: !task.hasNeverStarted
                 ) { requestArchive(task) }
+                .plumeMenuItem(
+                    AccessibilityID.taskRemoteControlAllButton,
+                    label: TitleStore.shared.displayTitle(for: task),
+                    value: TaskRemoteControlAllButton.title(for: task),
+                    isPresent: TaskRemoteControlAllButton.isOffered(for: task)
+                ) { TaskRemoteControlAllButton.apply(to: task) }
                 .plumeMenuItem(
                     AccessibilityID.taskDeleteButton,
                     label: TitleStore.shared.displayTitle(for: task)
@@ -232,7 +279,8 @@ struct SidebarView: View {
     /// relationship and ordering change — never the surface registry keyed by
     /// the tab's id.
     private func dropTab(_ tabID: UUID, onto task: WorkTask) {
-        guard let tab = tasks.flatMap(\.liveTabs).first(where: { $0.id == tabID }),
+        // The Reviews surface's tabs are in no row, so the store finds them.
+        guard let tab = tasks.flatMap(\.liveTabs).first(where: { $0.id == tabID }) ?? TaskStore.openTab(tabID, in: context),
               tab.task?.id != task.id
         else { return }
         TaskStore.moveTab(tab, to: task)
@@ -253,12 +301,56 @@ struct SidebarView: View {
 
     private func select(_ task: WorkTask) {
         selection = .task(task.id)
-        isListFocused = true
+        focusList()
     }
 
     private func selectHome() {
         selection = .home
-        isListFocused = true
+        focusList()
+    }
+
+    private func selectReviews() {
+        selection = .reviews
+        focusList()
+    }
+
+    /// A press selects before SwiftUI handles its mouse-down, and focus moved
+    /// that early keeps the click from counting toward a row's double-click.
+    private func focusList() {
+        DispatchQueue.main.async { isListFocused = true }
+    }
+
+    private var pinnedRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarSearchField(model: search)
+                .padding(.bottom, SidebarMetrics.rowVerticalPadding)
+
+            if !search.isActive {
+                SidebarHomeRow(tasks: tasks, isSelected: selection == .home, onSelect: selectHome)
+                    .sidebarRow(isSelected: selection == .home, washID: SidebarSelection.home)
+                    .onPress(perform: selectHome)
+                    .transition(.sidebarSearchSwap)
+
+                if showsReviews {
+                    SidebarReviewsRow(isSelected: selection == .reviews, onSelect: selectReviews)
+                        .sidebarRow(isSelected: selection == .reviews, washID: SidebarSelection.reviews)
+                        .onPress(perform: selectReviews)
+                        .transition(.sidebarSearchSwap)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: search.isActive)
+        .sidebarSelectionWashHost(holdsSelection: selection == .home || selection == .reviews)
+        .padding(.horizontal, SidebarMetrics.listHorizontalInset)
+        .padding(.bottom, SidebarMetrics.pinnedBarBottomPadding)
+    }
+
+    private var focusedTabID: UUID? {
+        tasks.first { $0.id == selection?.taskID }?.selectedTabID
+    }
+
+    private var showsReviews: Bool {
+        AppSettings.shared.labsReviewEnabled
     }
 
     private func tintBar(for task: WorkTask) -> Color? {
@@ -288,6 +380,9 @@ struct SidebarView: View {
         if let tab = TaskRemoteControl.toggleableTab(in: task) {
             TaskRemoteControlToggle(tabID: tab.id)
         }
+        if TaskRemoteControlAllButton.isOffered(for: task) {
+            TaskRemoteControlAllButton(task: task)
+        }
         if !groups.isEmpty || task.group != nil {
             Menu("Move to") {
                 ForEach(groups) { group in
@@ -305,23 +400,21 @@ struct SidebarView: View {
         if !task.hasNeverStarted {
             Button("Archive") { requestArchive(task) }
         }
-        linearMenuItems(for: task)
+        legacyPullRequestMenuItems(for: task)
         Divider()
         Button("Delete", role: .destructive) { requestDelete(task) }
     }
 
     @ViewBuilder
-    private func linearMenuItems(for task: WorkTask) -> some View {
-        if AppSettings.shared.showsLinearIssues {
-            Button("Pin Linear Issue…") { linkingLinearTask = task }
-                .plumeID(AccessibilityID.taskLinkLinearIssueMenuItem, label: TitleStore.shared.displayTitle(for: task))
-                .disabled(!LinearStore.shared.isConfigured)
-            let working = LinearStore.shared.links(for: task, branches: task.linearBranches).filter { $0.role == .working }
-            if !working.isEmpty {
-                Menu("Unpin Linear Issue") {
-                    ForEach(working) { issue in
-                        Button("Unpin \(issue.identifier)") {
-                            TaskStore.unlinkLinearIssue(issue.identifier, from: task)
+    private func legacyPullRequestMenuItems(for task: WorkTask) -> some View {
+        let primary = TaskStore.primaryAgentTab(of: task)
+        if primary == nil, AppSettings.shared.showsPullRequestStatus {
+            let legacyPins = TaskStore.legacyPinnedPullRequests(of: task)
+            if !legacyPins.isEmpty {
+                Menu("Unpin Pull Request") {
+                    ForEach(legacyPins, id: \.self) { reference in
+                        Button("Unpin \(reference.numberLabel)") {
+                            TaskStore.unpinLegacyPullRequest(reference, from: task)
                         }
                     }
                 }
@@ -338,7 +431,7 @@ struct SidebarView: View {
     private func moveSelection(by offset: Int) {
         let destination = SidebarKeyboardNavigation.destination(
             from: selection,
-            in: SidebarKeyboardNavigation.entries(taskIDs: navigableTasks.map(\.id)),
+            in: SidebarKeyboardNavigation.entries(taskIDs: navigableTasks.map(\.id), showsReviews: showsReviews),
             offset: offset
         )
         if let destination { selection = destination }
@@ -352,12 +445,9 @@ struct SidebarView: View {
         tasks.filter { $0.group == nil }
     }
 
-    private func createTask(in group: TaskGroup?) {
-        let siblings = group.map(tasksFor) ?? ungroupedTasks
-        let task = TaskStore.createTask(
-            in: context, group: group, siblings: siblings, defaultsToRecentFolder: true
-        )
-        selection = .task(task.id)
+    private func composeInGroup(_ group: TaskGroup) {
+        HomeComposerTab.shared.compose(inGroup: group.id)
+        selection = .home
     }
 }
 

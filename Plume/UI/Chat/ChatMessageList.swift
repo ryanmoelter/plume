@@ -33,9 +33,15 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// Room the pinned side pane takes off the list's trailing edge; the
     /// rows lay out in what is left.
     var trailingReserve: CGFloat = 0
+    /// How far in from the trailing edge the collapsed side pane reaches,
+    /// along the top. Zero while the pane is pinned.
+    var topTrailingReserve: CGFloat = 0
     /// Drawn over the list and under the minimap, so the minimap's preview
     /// covers it.
     let sidePane: SidePane
+    /// The side pane, and then the minimap, mount in later frames than the
+    /// rows; each costs tens of milliseconds in a long chat.
+    var stage: ChatSurfaceStage = .minimap
     /// The composer's and the side pane's glass, so the minimap's preview
     /// reads as the same chrome.
     var panelGlass: Glass = .regular
@@ -60,15 +66,30 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @State private var untabbedCache = ChatPieceCache()
     /// The reference revision the pieces were last built at.
     @State private var builtReferenceRevision = 0
+    @State private var builtTurnPolicy: ChatTurnCollapse.Policy?
+    /// The blocks the last build's turns hid, per message, so the next can
+    /// rebase the reveal of a message whose shown blocks changed.
+    @State private var builtHiddenBlocks: [String: IndexSet] = [:]
+    /// When the live turn started, which its clocks count from in place of
+    /// the tab's working clock: answering a permission prompt restarts that.
+    @State private var liveTurnStartedAt: Date?
     /// This view instance, to `ReferenceChipStore`.
     @State private var chipMount = UUID()
     /// The agent messages the reader has opened past their preview. View
     /// state only: every message starts collapsed again in a new view.
     @State private var expandedAgentMessages: Set<String> = []
+    /// Only for a list with no tab; a tab's turns are kept per tab.
+    @State private var untabbedTurns = ChatTurnExpansion()
 
     /// The ids the last rebuild produced, so the next one can name what
     /// arrived. See `ChatListMotion`.
     @State private var previousPieceIDs: [String] = []
+    /// The last rebuild's `ChatListMotion.handoffs`.
+    @State private var handoffs: [String: String] = [:]
+    /// The last rebuild's user rows, and the optimistic ones among the
+    /// pieces last shown, for `ChatListMotion.handoffs` to pair.
+    @State private var builtUserRows: [String: ChatMessage] = [:]
+    @State private var shownOptimisticRows: [String: ChatMessage] = [:]
 
     /// A rebuild waiting out `streamRebuildInterval`. Deltas land dozens of
     /// times a second and each rebuild splits the whole transcript, while
@@ -76,6 +97,12 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// nothing visible.
     @State private var pendingStreamRebuild: Task<Void, Never>?
     private static var streamRebuildInterval: Duration { .milliseconds(100) }
+
+    /// Bumped by deferred work to rebuild through `onChange`, which runs with
+    /// the current `messages` and `status`. A closure calling `rebuildPieces`
+    /// itself rebuilds from the copy of this view it captured, so a turn that
+    /// ended in the meantime would come back as still working.
+    @State private var rebuildRequest = 0
 
     /// The pieces that grow into place. Only replaced when a rebuild actually
     /// brings some, so a piece has time to mount and read it — an id left
@@ -117,11 +144,6 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// realized item.
     @State private var visiblePieceIDs: Set<String> = []
 
-    /// The minimap and the info pane mount a turn after the list, so the
-    /// frame that first shows a chat carries only its rows. Each costs tens
-    /// of milliseconds to build in a long chat.
-    @State private var mountsChrome = false
-
     /// The list's handle, and the message ids of the last rebuild so a
     /// prompt the user just sent can be told from a transcript loading.
     let commands: ChatListCommands
@@ -132,6 +154,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @Environment(\.chatFontSize) private var chatFontSize
     @Environment(\.chatLinkDirectory) private var linkDirectory
     @Environment(\.paneFocus) private var paneFocus
+    @Environment(\.contentReadinessOwner) private var readinessOwner
 
     /// The minimap overlays the list rather than taking a column beside it, so
     /// the list gets the whole viewport and centers its columns in the same
@@ -140,13 +163,25 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// within.
     var body: some View {
         list
+            .overlay {
+                // Under the side pane, which opens over it.
+                if let tabID {
+                    ChatFindOverlay(
+                        model: ChatFindModel.forTab(tabID),
+                        commands: commands,
+                        trailingReserve: trailingReserve,
+                        topTrailingReserve: topTrailingReserve,
+                        glass: panelGlass
+                    )
+                }
+            }
             .overlay(alignment: .topTrailing) {
-                if mountsChrome {
+                if stage.mountsInfoPane {
                     sidePane.transition(.opacity)
                 }
             }
             .overlay(alignment: .leading) {
-                if mountsChrome, !outline.isEmpty {
+                if stage.mountsMinimap, !outline.isEmpty {
                     ChatMinimap(
                         outline: outline,
                         visiblePieceIDs: visiblePieceIDs,
@@ -164,12 +199,6 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
-            .onAppear {
-                AfterCommit.perform {
-                    // An opacity fade isn't motion, so it ignores animateChatMotion.
-                    withAnimation(.easeIn(duration: 0.15)) { mountsChrome = true }
-                }
-            }
     }
 
     private var list: some View {
@@ -177,14 +206,16 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             inputs: ChatListInputs(
                 pieces: shownPieces,
                 tabID: tabID,
+                readinessOwner: readinessOwner,
                 leadingInset: topInset,
                 sideReserve: trailingReserve,
                 animate: settings.animateChatMotion,
                 trailingInset: bottomPadding + floatingPanelHeight,
                 chatFontSize: chatFontSize,
-                workStartedAt: tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
+                workStartedAt: liveTurnStartedAt ?? tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
                 linkDirectory: linkDirectory,
-                arrivals: arrivals
+                arrivals: arrivals,
+                handoffs: handoffs
             ),
             revealModel: revealModel,
             paneFocus: paneFocus,
@@ -192,16 +223,22 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             redoContext: redoContext,
             onOpenPlan: onOpenPlan,
             onToggleAgentMessage: toggleAgentMessage,
-            onVisiblePieceIDs: { visiblePieceIDs = $0 },
+            onToggleTurn: toggleTurn,
+            onVisiblePieceIDs: visiblePiecesChanged,
             onDetachedChange: { jumpButton.isDetached = $0 }
         )
         .onChange(of: messages, initial: true) { rebuildPieces() }
         .onChange(of: status) { rebuildPieces() }
         .onChange(of: pendingToolUseIDs) { rebuildPieces() }
+        .onChange(of: rebuildRequest) { rebuildPieces() }
+        .onChange(of: turnExpansion.overrides) { rebuildPieces() }
+        .onChange(of: settings.collapsesFinishedTurns) { rebuildPieces() }
+        .onChange(of: turnSummaryInputs) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
         .onChange(of: dimensions.contentWidth) { rebuildPieces() }
         .onChange(of: referenceRevision) { rebuildPieces() }
         .onChange(of: linkDirectory) { rebuildPieces() }
+        .onChange(of: linearTeamKeys) { rebuildPieces() }
         .onDisappear {
             pendingStreamRebuild?.cancel()
             pendingStreamRebuild = nil
@@ -247,18 +284,71 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         rebuildPieces()
     }
 
+    /// Holds the reader on the toggle row, which both directions leave in
+    /// place: the turn's work opens and closes below it.
+    private func toggleTurn(_ key: String) {
+        let id = ChatTurnCollapse.toggleID(key)
+        guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let toggle) = row.content
+        else { return }
+        commands.hold(pieceID: id, overridingFollow: toggle.holdsReaderOnToggle)
+        // The overrides changing rebuilds the pieces.
+        turnExpansion.setExpanded(!toggle.isExpanded, turn: key)
+    }
+
+    private var turnExpansion: ChatTurnExpansion {
+        tabID.map(ChatTurnExpansion.forTab) ?? untabbedTurns
+    }
+
+    private func visiblePiecesChanged(_ ids: Set<String>) {
+        visiblePieceIDs = ids
+        turnSummaries?.setVisiblePieceIDs(ids)
+    }
+
+    private var summaryMode: TurnSummaryMode {
+        settings.turnSummaryMode.effective(collapsesTurns: settings.collapsesFinishedTurns)
+    }
+
+    private var turnSummaryInputs: TurnSummaryInputs {
+        TurnSummaryInputs(mode: summaryMode, revision: turnSummaries?.revision ?? 0)
+    }
+
+    private struct TurnSummaryInputs: Equatable {
+        var mode: TurnSummaryMode
+        var revision: Int
+    }
+
+    /// The turn summary, which a list without a tab goes without.
+    private var turnSummaries: ChatTurnSummaries? {
+        tabID.map(ChatTurnSummaries.forTab)
+    }
+
+    private var turnPolicy: ChatTurnCollapse.Policy {
+        ChatTurnCollapse.Policy(
+            collapsesFinishedTurns: settings.collapsesFinishedTurns,
+            overrides: turnExpansion.overrides,
+            sentAt: turnExpansion.sentAt
+        )
+    }
+
     private func scheduleStreamRebuild() {
         guard pendingStreamRebuild == nil else { return }
         pendingStreamRebuild = Task { @MainActor in
             try? await Task.sleep(for: Self.streamRebuildInterval)
             pendingStreamRebuild = nil
             guard !Task.isCancelled else { return }
-            rebuildPieces()
+            rebuildRequest += 1
         }
     }
 
     private var referenceRevision: Int {
         tabID.map { ReferenceChipStore.shared.revision(for: $0) } ?? 0
+    }
+
+    /// A chat opened before Linear finishes loading its catalogs builds with
+    /// no team keys, so a bare mention stays plain text until something else
+    /// rebuilds. Read here so SwiftUI tracks it and rebuilds once it changes.
+    private var linearTeamKeys: Set<String> {
+        LinearStore.shared.teamKeys
     }
 
     private func rebuildPieces() {
@@ -271,37 +361,109 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
 
     private func rebuildPiecesNow() {
         let merged = ChatStreamHandoff.merge(messages, live: live)
+        let movedTurns = turnExpansion.handOver(departing: Array(shownOptimisticRows.values), shown: shownPieces, to: merged)
+        if !movedTurns.isEmpty {
+            builtTurnPolicy?.moveOverrides(movedTurns)
+            tabID.map(ChatActivityPacing.forTab)?.moveTurn(movedTurns)
+            self.turnSummaries?.moveTurns(movedTurns)
+            tabID.map(ChatFindModel.forTab)?.moveTurns(movedTurns)
+        }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
         let revision = referenceRevision
+        let policy = turnPolicy
+        var turns = ChatTurnCollapse.Plan.empty
+        let replyIsFinal = !ChatTurnCollapse.holdsTurnOpen(status)
+        let workStartedAt = tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) }
+        let pacing = tabID.map(ChatActivityPacing.forTab)
+        let turnSummaries = turnSummaries
+        let linearIssueURL = { (identifier: String) -> URL? in
+            guard case .linear(let issue) = store.detail(for: .linear(identifier: identifier)) else { return nil }
+            return URL(string: issue.url)
+        }
         let split = { (status: TaskStatus) in
-            cache.pieces(
+            turns = cache.turnPlans.plan(
+                for: merged, status: status, policy: policy, replyIsFinal: replyIsFinal, workStartedAt: workStartedAt
+            )
+            turns.anchorLiveClock(workStartedAt: workStartedAt)
+            pacing?.pace(&turns)
+            turnSummaries?.annotate(&turns, messages: merged, mode: summaryMode)
+            return cache.pieces(
                 for: merged,
+                status: status,
+                hiddenToolUseIDs: pendingToolUseIDs,
+                expandedAgentMessages: expandedAgentMessages,
+                turns: turns,
+                dimensions: dimensions,
+                referenceRevision: revision,
+                linkBase: linkDirectory,
+                teamKeys: LinearStore.shared.teamKeys,
+                referenceTitle: { store.title(for: $0) },
+                linearIssueURL: linearIssueURL
+            )
+        }
+        var rebuilt = split(status)
+        if let tabID {
+            ChatFindModel.forTab(tabID).transcriptChanged(ChatFindCorpusInputs(
+                messages: merged,
                 status: status,
                 hiddenToolUseIDs: pendingToolUseIDs,
                 expandedAgentMessages: expandedAgentMessages,
                 dimensions: dimensions,
                 referenceRevision: revision,
                 linkBase: linkDirectory,
-                referenceTitle: { store.title(for: $0) }
-            )
+                teamKeys: LinearStore.shared.teamKeys,
+                referenceTitle: { store.title(for: $0) },
+                linearIssueURL: linearIssueURL
+            ), from: commands)
         }
-        var rebuilt = split(status)
+        builtUserRows = userRows(of: merged)
         if let tabID { store.want(cache.referenceTargets, owner: tabID, mount: chipMount) }
         // A title arriving grows a finished message without anything new
         // being written, so it shows at once rather than revealing again.
-        let settling = revision == builtReferenceRevision ? [] : Set(merged.lazy.filter { !$0.isLive }.map(\.id))
+        var settling = revision == builtReferenceRevision ? [] : Set(merged.lazy.filter { !$0.isLive }.map(\.id))
+        // Folding a turn changes its messages' lengths without anything new
+        // being written.
+        settling.formUnion(turns.finishedMessageIDs)
         builtReferenceRevision = revision
+        let jumping = builtTurnPolicy.map { turns.messageIDs(toggledSince: $0, by: policy) } ?? []
+        builtTurnPolicy = policy
+        let hiddenBlocks = turns.hiddenBlocks
+        let refolded = Set(hiddenBlocks.keys).union(builtHiddenBlocks.keys)
+            .filter { hiddenBlocks[$0] != builtHiddenBlocks[$0] && !jumping.contains($0) }
+        let model = revealModel
+        let rebasing = ChatReveal.rebasedPositions(previous: pieces, current: rebuilt, changed: refolded) {
+            model?.reveal(for: $0)?.position
+        }
         // Before the pieces reach the list, so a new message's rows mount
         // with its reveal already in place.
-        revealModel?.update(targets: ChatReveal.targets(of: merged, pieces: rebuilt), settling: settling)
+        revealModel?.update(
+            targets: ChatReveal.targets(of: merged, pieces: rebuilt),
+            settling: settling,
+            jumping: jumping,
+            rebasing: rebasing
+        )
         let turnEnded = status == .awaitingReply || status == .waitingOnSubagents
         heldTurnTargets = turnEnded ? revealModel?.unsettledTargets ?? [:] : [:]
-        if !heldTurnTargets.isEmpty { rebuilt = split(status == .waitingOnSubagents ? status : .working) }
+        if !heldTurnTargets.isEmpty { rebuilt = split(.working) }
+        // Only now is `turns` the plan whose pieces the list draws.
+        pacing?.commit()
+        turnSummaries?.commit()
+        liveTurnStartedAt = turns.liveTurnStartedAt ?? turns.subagentWaitStartedAt
+        builtHiddenBlocks = turns.hiddenBlocks
         pieces = rebuilt
         showRevealedPieces()
         outline = cache.outline
         pinSentPrompt()
+    }
+
+    /// The user rows `ChatListMotion.handoffs` may pair. Every one only
+    /// while an optimistic row is showing, since only its departure pairs
+    /// anything; otherwise just the optimistic rows, to know when one is.
+    private func userRows(of merged: [ChatMessage]) -> [String: ChatMessage] {
+        let canHandOff = !shownOptimisticRows.isEmpty
+        let rows = merged.lazy.filter { $0.role == .user && (canHandOff || OptimisticRow.isOptimistic(messageID: $0.id)) }
+        return Dictionary(rows.map { ($0.id, $0) }) { first, _ in first }
     }
 
     /// Hands the list every piece the reveal has reached, and asks the reveal
@@ -318,13 +480,18 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             }
         }
         let ids = shown.map(\.id)
-        let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids)
+        let rows = builtUserRows
+        let departing = shownOptimisticRows
+        let handoffs = ChatListMotion.handoffs(previous: shownPieces, current: shown) { rows[$0] ?? departing[$0] }
+        shownOptimisticRows = rows.filter { OptimisticRow.isOptimistic(messageID: $0.key) }
+        let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids).subtracting(handoffs.keys)
         if !arrived.isEmpty { arrivals = arrived }
         previousPieceIDs = ids
+        self.handoffs = ChatListMotion.handoffs(handoffs, carrying: self.handoffs, current: ids)
         shownPieces = shown
         thresholds.merge(heldTurnTargets) { min($0, $1) }
         revealModel?.watch(thresholds) {
-            if heldTurnTargets.isEmpty { showRevealedPieces() } else { rebuildPieces() }
+            if heldTurnTargets.isEmpty { showRevealedPieces() } else { rebuildRequest += 1 }
         }
     }
 
@@ -346,13 +513,32 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     private func pinSentPrompt() {
         let ids = messages.map(\.id)
         defer { previousMessageIDs = ids }
-        guard !previousMessageIDs.isEmpty,
-              ids.count > previousMessageIDs.count,
-              ids.starts(with: previousMessageIDs) else { return }
-        let appendedIDs = Set(ids[previousMessageIDs.count...])
-        guard let entry = outline.entries.last(where: { $0.kind.isSentByUser && appendedIDs.contains($0.messageID) })
+        let appendedIDs = ChatSendPin.candidateIDs(previous: previousMessageIDs, current: ids)
+        guard !appendedIDs.isEmpty,
+              let entry = outline.entries.last(where: { $0.kind.isSentByUser && appendedIDs.contains($0.messageID) })
         else { return }
         commands.pin(pieceID: entry.id)
+    }
+}
+
+/// Which messages a rebuild added that the send-to-top pin may go to.
+///
+/// By identity rather than position, since a sent row sits where it was
+/// sent, so transcript rows can land above it in the same rebuild. Empty
+/// on a first build and on a transcript that did not just grow, such as
+/// a resume. A transcript row taking over from an optimistic row is that
+/// row arriving, not a new send, so while one departs only new optimistic
+/// rows count.
+nonisolated enum ChatSendPin {
+    static func candidateIDs(previous: [String], current: [String]) -> Set<String> {
+        guard !previous.isEmpty else { return [] }
+        let isTranscriptRow = { (id: String) in !OptimisticRow.isOptimistic(messageID: id) }
+        guard current.filter(isTranscriptRow).starts(with: previous.filter(isTranscriptRow)) else { return [] }
+        let previousIDs = Set(previous)
+        let added = Set(current).subtracting(previousIDs)
+        let currentIDs = Set(current)
+        let departed = previous.contains { OptimisticRow.isOptimistic(messageID: $0) && !currentIDs.contains($0) }
+        return departed ? added.filter { OptimisticRow.isOptimistic(messageID: $0) } : added
     }
 }
 
@@ -400,6 +586,7 @@ private struct ChatJumpToBottomButton: View {
         .glassEffect(.regular, in: .circle)
         .padding(.bottom, bottomInset + 12)
         .help("Jump to the newest message")
+        .plumeID(AccessibilityID.chatJumpToBottomButton, value: visibility.isDetached ? "shown" : "hidden", invoke: action)
         .opacity(visibility.isDetached ? 1 : 0)
         .allowsHitTesting(visibility.isDetached)
     }

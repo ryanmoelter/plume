@@ -1,3 +1,4 @@
+import SwiftData
 import Foundation
 import GhosttyTerminal
 import os
@@ -96,8 +97,7 @@ enum AgentLauncher {
         case (.claudeCode, .headless):
             if !restartHeadless(task: task, tab: tab) { relaunchHeadless(task: task, tab: tab) }
         case (.codex, .headless):
-            AgentSessionManager.shared.closeSession(for: tab.id)
-            launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
+            relaunchHeadless(task: task, tab: tab)
         case (_, .terminal):
             SurfaceManager.shared.closeSession(for: tab.id)
             launch(message: nil, task: task, tab: tab, resumeSessionID: tab.agentSessionID)
@@ -105,18 +105,32 @@ enum AgentLauncher {
     }
 
     /// Replaces the tab's headless session with a new process resuming the
-    /// same conversation. Unsent messages, side chats, the title policy and
-    /// Remote Control live only in the old session, so they move across.
+    /// same conversation. Unsent messages, side chats and the title policy
+    /// live only in the old session, so they move across.
     ///
     /// For a session that has exited, or none at all. A running one goes
     /// through `restartHeadless`, which waits for its process to exit.
+    ///
+    /// `opening` is a message no session ever held, such as one a refused
+    /// launch was carrying. It is sent first, ahead of the unsent messages.
     @discardableResult
-    static func relaunchHeadless(task: WorkTask, tab: TaskTab) -> (any AgentSession)? {
+    static func relaunchHeadless(
+        task: WorkTask,
+        tab: TaskTab,
+        opening: [UserContentBlock] = []
+    ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = queue(of: previous)
         if let previous = previous as? HeadlessSession { persistLiveSettings(of: previous, to: tab) }
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
-        return resume(task: task, tab: tab, inheriting: previous, queued: queued)
+        let launching: (() -> Void)? = opening.hasContent
+            ? { launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID) }
+            : nil
+        let resumed = resume(task: task, tab: tab, inheriting: previous, queued: queued, launching: launching)
+        // The new session already holds the unsent messages. Only now tell
+        // the parent the previous turn stopped, so wake checks see the queue.
+        (previous as? CodexSession)?.reportInterruptedParentTurn()
+        return resumed
     }
 
     /// Relaunches a fork whose cut the CLI refused, keeping the whole
@@ -180,6 +194,7 @@ enum AgentLauncher {
                   AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession === previous
             else { return }
             _ = AgentSessionManager.shared.detachSession(for: tab.id)
+            previous.onRemoteControlIntentChanged = nil
             resume(task: tab.task ?? task, tab: tab, inheriting: previous, queued: previous.queue)
             ChildSessionCoordinator.shared.childRestarted(tab)
         }
@@ -188,6 +203,7 @@ enum AgentLauncher {
 
     private static func queue(of session: (any AgentSession)?) -> [QueuedMessage] {
         if let headless = session as? HeadlessSession { return headless.queue }
+        if let codex = session as? CodexSession { return codex.queue }
         return (session?.queuedMessages ?? []).map { QueuedMessage(parts: [.user($0)]) }
     }
 
@@ -216,6 +232,8 @@ enum AgentLauncher {
             } else {
                 for message in queued { resumed.submit(message) }
             }
+        } else if let resumed = resumed as? CodexSession {
+            for message in queued { resumed.submit(message) }
         } else if let resumed {
             for message in queued { resumed.submit(blocks: message.display) }
         } else if !queued.isEmpty {
@@ -225,6 +243,7 @@ enum AgentLauncher {
                 DraftStore.shared.setDraft(draft.filter { !$0.isEmpty }.joined(separator: "\n\n"), forTab: tab.id)
             }
             (previous as? HeadlessSession)?.onHostMessagesReturned?(parts.hosts)
+            (previous as? CodexSession)?.onHostMessagesReturned?(parts.hosts)
         }
         return resumed
     }
@@ -234,7 +253,7 @@ enum AgentLauncher {
     ///
     /// A mode or model the tab only inherited stays unset, so the tab keeps
     /// following the default rather than pinning today's value.
-    private static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
+    static func persistLiveSettings(of session: HeadlessSession, to tab: TaskTab) {
         if let sessionID = session.sessionID, !sessionID.isEmpty, tab.agentSessionID == nil {
             recordSessionID(sessionID, on: tab)
         }
@@ -246,8 +265,26 @@ enum AgentLauncher {
             )
             if tab.permissionMode != nil || mode != inherited { tab.permissionMode = mode }
         }
-        if tab.isModelUserChosen, let model = session.model, tab.model != model { tab.model = model }
+        if tab.isModelUserChosen { persistChosenModel(of: session, to: tab) }
         if let effort = session.effort, tab.effort != effort { tab.effort = effort }
+        // Start Fresh clears the intent and stops the live session recording
+        // one, so a bridge turned on since would otherwise not survive this.
+        if tab.remoteControlIntent == nil, session.remoteControl.isOnOrConnecting {
+            tab.remoteControlIntent = .on
+            tab.remoteControlName = session.remoteControlName
+        }
+    }
+
+    /// Saves what the user asked for, not what it resolved to, so an alias such
+    /// as `haiku` or `opusplan` keeps its plan-mode behavior across a relaunch.
+    /// `default` has no ID of its own, so the resolved model stands in.
+    private static func persistChosenModel(of session: HeadlessSession, to tab: TaskTab) {
+        guard let requested = session.requestedModelID else { return }
+        if requested != "default" {
+            if tab.modelRaw != requested { tab.modelRaw = requested }
+        } else if let model = session.model, tab.model != model {
+            tab.model = model
+        }
     }
 
     /// Records a headless session's id with the transcript it writes, which
@@ -274,13 +311,13 @@ enum AgentLauncher {
     ) {
         // `claude -p` skips the folder-trust prompt outright rather than
         // blocking on it, so a directory the user never accepted would run
-        // unasked. Refuse instead, and point at the terminal transport, where
-        // the prompt can actually be answered. Never write the trust flag
-        // here — that would grant the very trust the prompt exists to ask for.
+        // unasked. Refuse instead, so the chat can ask the user. Never write
+        // the trust flag here — that would grant the very trust the prompt
+        // exists to ask for.
         guard let workingDirectory = claudeLaunchDirectory(for: tab, resumeSessionID: resumeSessionID) else { return }
 
         guard ClaudeTrustStore.isTrusted(workingDirectory) else {
-            UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory)
+            UntrustedDirectoryStore.shared.markUntrusted(tabID: tab.id, path: workingDirectory, message: blocks)
             // Also reported through the session, so a refusal that follows a
             // sent message lands in the conversation beside it. The full-pane
             // state only shows while the conversation is empty, which a
@@ -331,7 +368,7 @@ enum AgentLauncher {
             return
         }
         ChildSessionCoordinator.shared.attach(to: session, task: task, tab: tab)
-        session.start(
+        let started = session.start(
             workingDirectory: workingDirectory,
             permissionMode: resolvedPermissionMode(
                 tab: tab.permissionMode,
@@ -361,8 +398,54 @@ enum AgentLauncher {
             AdditionalDirectoryStore.grant(paths, to: tab)
         }
         session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
+        session.onRemoteControlIntentChanged = { [weak tab] intent, name in
+            tab?.recordRemoteControlIntent(intent, name: name)
+        }
+        if started {
+            switch remoteControlAtLaunch(
+                intent: tab.remoteControlIntent,
+                isNewSession: resumeSessionID == nil || fork != nil,
+                setting: AppSettings.shared.newSessionRemoteControl
+            ) {
+            case .enableNow:
+                // The CLI accepts this before it has answered `initialize`.
+                session.setRemoteControl(enabled: true, name: tab.remoteControlName, userChosen: false)
+            case .enableIfClaudeDefaultsOn:
+                session.enableRemoteControlIfClaudeDefaultsOn()
+            case .leaveOff:
+                break
+            }
+        }
         if blocks.hasContent {
             session.submit(blocks: blocks)
+        }
+    }
+
+    enum RemoteControlAtLaunch: Equatable {
+        case enableNow
+        /// Only Claude Code's `initialize` reply says what its own setting is.
+        case enableIfClaudeDefaultsOn
+        case leaveOff
+    }
+
+    /// A tab's own intent always wins. The setting decides only for a tab
+    /// with none, and only for a new conversation, a fork or a child session
+    /// included, so it never republishes a resumed one.
+    static func remoteControlAtLaunch(
+        intent: RemoteControlIntent?,
+        isNewSession: Bool,
+        setting: NewSessionRemoteControl
+    ) -> RemoteControlAtLaunch {
+        switch intent {
+        case .on: return .enableNow
+        case .off: return .leaveOff
+        case nil: break
+        }
+        guard isNewSession else { return .leaveOff }
+        return switch setting {
+        case .on: .enableNow
+        case .off: .leaveOff
+        case .followClaudeCode: .enableIfClaudeDefaultsOn
         }
     }
 
@@ -374,42 +457,48 @@ enum AgentLauncher {
         tab: TaskTab,
         resumeSessionID: String?
     ) {
-        guard SurfaceManager.shared.existingSession(for: tab.id) == nil else { return }
+        guard SurfaceManager.shared.existingSession(for: tab.id) == nil,
+              !CodexTerminalMonitor.shared.isLaunching(tabID: tab.id) else { return }
         guard !AgentSessionManager.shared.isCodexThreadOwnedElsewhere(resumeSessionID, by: tab.id) else {
             Log.agent.error("Refusing to resume a Codex thread already open in another Plume tab")
             StatusEngine.shared.setStatus(.error, taskID: task.id, tabID: tab.id)
             return
         }
-        let socket: String
-        do {
-            socket = try CodexTerminalMonitor.shared.start(
-                tabID: tab.id, taskID: task.id, directory: TabDirectoryStore.shared.directory(for: tab),
-                resumeThreadID: resumeSessionID
-            ) { [tabID = tab.id] id in
-                AgentEventMonitor.shared.onSessionIDDiscovered?(tabID, id)
-            }
-        } catch {
-            StatusEngine.shared.setStatus(.error, taskID: task.id, tabID: tab.id)
-            return
+        let startup = CodexTerminalMonitor.shared.start(
+            tabID: tab.id, taskID: task.id, directory: TabDirectoryStore.shared.directory(for: tab),
+            resumeThreadID: resumeSessionID
+        ) { [tabID = tab.id] id in
+            AgentEventMonitor.shared.onSessionIDDiscovered?(tabID, id)
         }
-        let provider = CodexProvider(remoteSocket: socket)
-        let launch = provider.launchCommand(
-            firstMessage: message,
-            resumeSessionID: resumeSessionID,
-            taskID: nil,
-            tabID: nil,
-            permissionMode: nil
-        )
-        StatusEngine.shared.register(tabID: tab.id, taskID: task.id, status: .notStarted)
-        SurfaceManager.shared.session(
-            for: tab.id,
-            options: TerminalSurfaceOptions(
-                workingDirectory: TabDirectoryStore.shared.directory(for: tab),
-                envVars: launch.environment
-                    .merging(LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)) { current, _ in current },
-                command: launch.command
-            )
-        )
+        Task { [task, tab] in
+            do {
+                let socket = try await startup.task.value
+                guard !tab.isDeleted,
+                      CodexTerminalMonitor.shared.isCurrentLaunch(tabID: tab.id, generation: startup.generation),
+                      SurfaceManager.shared.existingSession(for: tab.id) == nil else { return }
+                let currentTask = tab.task ?? task
+                let provider = CodexProvider(remoteSocket: socket)
+                let launch = provider.launchCommand(
+                    firstMessage: message, resumeSessionID: resumeSessionID,
+                    taskID: nil, tabID: nil, permissionMode: nil
+                )
+                StatusEngine.shared.register(tabID: tab.id, taskID: currentTask.id, status: .notStarted)
+                SurfaceManager.shared.session(
+                    for: tab.id,
+                    options: TerminalSurfaceOptions(
+                        workingDirectory: TabDirectoryStore.shared.directory(for: tab),
+                        envVars: launch.environment
+                            .merging(LoginShellCommand.plumeEnvironment(taskID: currentTask.id, tabID: tab.id)) { current, _ in current },
+                        command: launch.command
+                    )
+                )
+            } catch {
+                guard !tab.isDeleted,
+                      CodexTerminalMonitor.shared.isCurrentLaunch(tabID: tab.id, generation: startup.generation) else { return }
+                Log.agent.error("Codex terminal configuration could not be prepared safely")
+                StatusEngine.shared.setStatus(.error, taskID: tab.task?.id ?? task.id, tabID: tab.id)
+            }
+        }
     }
 
     private static func launchCodexHeadless(
@@ -434,17 +523,40 @@ enum AgentLauncher {
             session.failToLaunch(reason: "This Codex conversation is already open in another \(AppIdentity.displayName) tab. Continue there, or close that tab before resuming here.")
             return
         }
+        let workingDirectory = TabDirectoryStore.shared.directory(for: tab)
+        let notesDirectory = AppPaths.sideSessionNotesDirectory(parentTabID: tab.parentTabID ?? tab.id).path
+        if tab.isChildSession {
+            let directories = tab.additionalDirectories.filter { $0 != notesDirectory }
+            if directories != tab.additionalDirectories { tab.additionalDirectories = directories }
+        }
+        session.onAdoptDirectories = { [weak tab] paths in
+            guard let tab else { return }
+            AdditionalDirectoryStore.adopt(paths, into: tab)
+        }
+        session.declinedDirectories = { [weak tab] in tab?.removedAdditionalDirectories ?? [] }
+        ChildSessionCoordinator.shared.attach(to: session, tab: tab)
+        if tab.isChildSession {
+            session.onThreadAdopted = { [weak tab] id in
+                guard let tab, tab.isLive else { return }
+                recordSessionID(id, on: tab)
+            }
+        }
         session.start(
-            workingDirectory: TabDirectoryStore.shared.directory(for: tab),
+            workingDirectory: workingDirectory,
             resumeThreadID: resumeSessionID,
             model: resumeSessionID == nil || tab.isModelUserChosen ? tab.model : nil,
             collaborationMode: tab.codexCollaborationMode,
             permissionProfile: tab.permissionModeRaw,
-            defaultPermissionProfile: AppSettings.shared.defaultCodexPermissionProfile.id,
+            defaultPermissionProfile: tab.isChildSession
+                ? AgentPermissionPreset.codexWorkspace.id : AppSettings.shared.defaultCodexPermissionProfile.id,
+            isChildSession: tab.isChildSession,
+            childNotesDirectory: notesDirectory,
             // One app-server runs every headless Codex tab, so the tab's own
             // IDs ride on its thread rather than on the process.
             environment: LoginShellCommand.sharedPlumeEnvironment(),
-            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id)
+            threadEnvironment: LoginShellCommand.plumeEnvironment(taskID: task.id, tabID: tab.id),
+            additionalDirectories: tab.additionalDirectories,
+            replaceAdditionalDirectories: !tab.removedAdditionalDirectories.isEmpty
         )
         if blocks.hasContent {
             session.submit(blocks: blocks)
@@ -496,7 +608,9 @@ enum AgentLauncher {
     /// A resume runs from where the session was launched, not from where the
     /// tab is now. Claude Code refuses to resume from inside a worktree the
     /// session entered with `EnterWorktree`, and moves the session back into
-    /// that worktree itself.
+    /// that worktree itself. A session `/cd` moved is the exception: a resume
+    /// doesn't restore that move, so it runs from the folder moved to, unless
+    /// that folder is inside such a worktree.
     static func claudeLaunchDirectory(for tab: TaskTab, resumeSessionID: String?) -> String? {
         let current = TabDirectoryStore.shared.directory(for: tab)
         guard let resumeSessionID, !resumeSessionID.isEmpty else { return current }
@@ -504,6 +618,10 @@ enum AgentLauncher {
             SessionJSONLReader.hasContent(atPath: $0) ? $0 : nil
         }
         let transcript = recordedTranscript ?? SessionJSONLReader.locateTranscript(sessionID: resumeSessionID)
+        if let moved = tab.movedDirectory(forSession: resumeSessionID),
+           !SessionJSONLReader.isInsideActiveWorktree(moved, transcriptPath: transcript) {
+            return moved
+        }
         return transcript.flatMap(SessionJSONLReader.launchDirectory(atPath:)) ?? current
     }
 }

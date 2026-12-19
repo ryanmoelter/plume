@@ -7,6 +7,7 @@ nonisolated struct MentionQuery: Equatable, Sendable {
     enum Trigger: Character, Sendable {
         case at = "@"
         case hash = "#"
+        case bang = "!"
     }
 
     /// A prefix that keeps the menu to one source: `@linear:`, `@pr:`,
@@ -14,12 +15,14 @@ nonisolated struct MentionQuery: Equatable, Sendable {
     enum Filter: String, CaseIterable, Sendable {
         case linear
         case pr
+        case mr
         case file
 
         init(source: MentionCandidate.Source) {
             switch source {
             case .linear: self = .linear
             case .pullRequests: self = .pr
+            case .mergeRequests: self = .mr
             case .files: self = .file
             }
         }
@@ -28,6 +31,7 @@ nonisolated struct MentionQuery: Equatable, Sendable {
             switch self {
             case .linear: .linear
             case .pr: .pullRequests
+            case .mr: .mergeRequests
             case .file: .files
             }
         }
@@ -38,12 +42,14 @@ nonisolated struct MentionQuery: Equatable, Sendable {
             switch self {
             case .linear: "Search Linear issues"
             case .pr: "Search pull requests"
+            case .mr: "Search merge requests"
             case .file: "Search files"
             }
         }
     }
 
     let trigger: Trigger
+    let includesMergeRequests: Bool
     /// What follows the trigger, any filter prefix and any opening quote, up
     /// to the caret.
     let text: String
@@ -60,9 +66,11 @@ nonisolated struct MentionQuery: Equatable, Sendable {
         filter: Filter? = nil,
         isQuoted: Bool = false,
         triggerLocation: Int,
-        caretLocation: Int
+        caretLocation: Int,
+        includesMergeRequests: Bool = false
     ) {
         self.trigger = trigger
+        self.includesMergeRequests = includesMergeRequests
         self.text = text
         self.filter = filter
         self.isQuoted = isQuoted
@@ -79,7 +87,10 @@ nonisolated struct MentionQuery: Equatable, Sendable {
         if let filter { return [filter.source] }
         switch trigger {
         case .hash: return [.pullRequests]
-        case .at: return isPathLike ? [.files] : [.linear, .pullRequests, .files]
+        case .bang: return [.mergeRequests]
+        case .at:
+            if isPathLike { return [.files] }
+            return includesMergeRequests ? [.linear, .mergeRequests, .files] : [.linear, .pullRequests, .files]
         }
     }
 
@@ -103,6 +114,7 @@ nonisolated struct MentionQuery: Equatable, Sendable {
 
     static let leadingBoundaries: Set<unichar> = Set("([\"'".utf16)
     private static let atSign = "@".utf16.first!
+    private static let bangSign = "!".utf16.first!
     private static let hashSign = "#".utf16.first!
     private static let quote = "\"".utf16.first!
 
@@ -112,17 +124,22 @@ nonisolated struct MentionQuery: Equatable, Sendable {
         query(text: text, caretLocation: caretLocation, markup: MentionMarkup.around(caretLocation, in: text))
     }
 
-    static func query(text: String, caretLocation: Int, markup: MentionMarkup) -> MentionQuery? {
+    static func query(text: String, caretLocation: Int, markup: MentionMarkup, includesMergeRequests: Bool = false) -> MentionQuery? {
         let ns = text as NSString
         guard caretLocation > 0, caretLocation <= ns.length else { return nil }
 
-        guard let triggerLocation = nearestTrigger(in: ns, before: caretLocation) else { return nil }
-        let trigger: Trigger = ns.character(at: triggerLocation) == atSign ? .at : .hash
+        guard let triggerLocation = nearestTrigger(in: ns, before: caretLocation, includesMergeRequests: includesMergeRequests) else { return nil }
+        let trigger: Trigger = switch ns.character(at: triggerLocation) {
+        case atSign: .at
+        case bangSign: .bang
+        default: .hash
+        }
 
         let queryRange = NSRange(location: triggerLocation + 1, length: caretLocation - triggerLocation - 1)
         var query = ns.substring(with: queryRange)
         var filter: Filter?
         if trigger == .at, let prefixed = Filter.allCases.first(where: { query.lowercased().hasPrefix($0.rawValue + ":") }) {
+            if prefixed == .mr && !includesMergeRequests { return nil }
             filter = prefixed
             query.removeFirst(prefixed.rawValue.count + 1)
         }
@@ -132,7 +149,7 @@ nonisolated struct MentionQuery: Equatable, Sendable {
             query.removeFirst()
             if query.contains("\"") { return nil }
         }
-        guard isOpen(query, trigger: trigger, isQuoted: isQuoted) else { return nil }
+        guard isOpen(query, trigger: filter == .mr ? .bang : trigger, isQuoted: isQuoted) else { return nil }
 
         // Spanning an existing link or code would reopen the menu on prose.
         let range = NSRange(location: triggerLocation, length: caretLocation - triggerLocation)
@@ -144,19 +161,20 @@ nonisolated struct MentionQuery: Equatable, Sendable {
             filter: filter,
             isQuoted: isQuoted,
             triggerLocation: triggerLocation,
-            caretLocation: caretLocation
+            caretLocation: caretLocation,
+            includesMergeRequests: includesMergeRequests
         )
     }
 
     /// The closest trigger at a word boundary on the caret's line. Only the
     /// closest one counts: a farther trigger would mean a query spanning an
     /// earlier mention.
-    private static func nearestTrigger(in ns: NSString, before caret: Int) -> Int? {
+    private static func nearestTrigger(in ns: NSString, before caret: Int, includesMergeRequests: Bool) -> Int? {
         var index = caret - 1
         while index >= 0 {
             let character = ns.character(at: index)
             if character == 0x0A || character == 0x0D { return nil }
-            if character == atSign || character == hashSign, isBoundary(before: index, in: ns),
+            if character == atSign || character == hashSign || (includesMergeRequests && index > 0 && character == bangSign), isBoundary(before: index, in: ns),
                !isInsideQuotedPath(index, caret: caret, in: ns) {
                 return index
             }
@@ -187,7 +205,7 @@ nonisolated struct MentionQuery: Equatable, Sendable {
     private static func isOpen(_ query: String, trigger: Trigger, isQuoted: Bool) -> Bool {
         if query.hasPrefix(" ") { return false }
         if query.contains("  ") { return false }
-        if trigger == .hash, query.hasPrefix("#") { return false }
+        if (trigger == .hash && query.hasPrefix("#")) || (trigger == .bang && query.hasPrefix("!")) { return false }
         if query.unicodeScalars.contains(where: { $0 != " " && CharacterSet.whitespacesAndNewlines.contains($0) }) {
             return false
         }

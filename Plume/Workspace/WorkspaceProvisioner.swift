@@ -90,6 +90,8 @@ nonisolated enum WorkspaceProvisioner {
         }
         let directoryName = worktreeDirectoryName(for: branch, strippingPrefix: strippingPrefix)
         let project = placementFolder(for: repository)
+        // The Settings field stores raw text, so a stray space would otherwise name a folder.
+        let basePath = basePath?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let basePath, !basePath.isEmpty else {
             // `plume wt` puts a bare layout's worktrees directly in its folder.
             if ProjectRoot.isBareLayoutRepository(repository) {
@@ -110,15 +112,26 @@ nonisolated enum WorkspaceProvisioner {
             return base.appending(path: directoryName).path
         }
         return base
-            .appending(path: repositoryURL.lastPathComponent)
+            .appending(path: namespace(for: repository))
             .appending(path: directoryName)
             .path
     }
 
-    /// The folder worktree locations resolve against: the project folder
-    /// holding a bare layout's `.bare`, else the repository itself.
+    /// The folder worktree locations resolve against: the one holding a bare
+    /// repository, else the repository itself.
     private static func placementFolder(for repository: String) -> String {
-        ProjectRoot.isBareLayoutRepository(repository) ? (repository as NSString).deletingLastPathComponent : repository
+        ProjectRoot.isBareLayoutRepository(repository) ? BareRepository.worktreesFolder(of: repository) : repository
+    }
+
+    /// The folder name that keeps one repository's worktrees apart from
+    /// another's under a shared base path. Two bare repositories in one
+    /// folder share a placement folder, so it can't be that folder's name.
+    private static func namespace(for repository: String) -> String {
+        guard ProjectRoot.isBareLayoutRepository(repository) else {
+            return URL(fileURLWithPath: repository).standardizedFileURL.lastPathComponent
+        }
+        let name = (BareRepository.projectRoot(of: repository) as NSString).lastPathComponent
+        return name.hasSuffix(".git") && name.count > 4 ? String(name.dropLast(4)) : name
     }
 
     private static func isInside(_ path: String, _ directory: String) -> Bool {
@@ -202,7 +215,22 @@ nonisolated enum WorkspaceProvisioner {
             )
             try ensureExcluded(path: path, in: repository)
         }
-        try GitRunner.run(["worktree", "add", "-b", branch, path] + (startPoint.map { [$0] } ?? []), in: repository)
+        let branchExisted = (try? GitRunner.run(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: repository)) != nil
+        // git-lfs and other filters run from the checkout, so git needs the login PATH.
+        let loginPath = LoginShellPath.merged(
+            loginDirectories: LoginShellPath.cachedDirectories,
+            inherited: ProcessInfo.processInfo.environment["PATH"]
+        )
+        do {
+            try GitRunner.run(
+                ["worktree", "add", "-b", branch, path] + (startPoint.map { [$0] } ?? []),
+                in: repository,
+                environment: ["PATH": loginPath]
+            )
+        } catch {
+            if !branchExisted { _ = try? GitRunner.run(["branch", "-D", branch], in: repository) }
+            throw error
+        }
         return path
     }
 

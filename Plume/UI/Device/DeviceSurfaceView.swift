@@ -11,7 +11,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
             guard session !== oldValue else { return }
             if let oldValue, isSink { oldValue.removeSink(self) }
             isSink = false
-            releaseAndroidKeys(to: oldValue)
+            releaseHeldKeys(to: oldValue)
             updateSink()
         }
     }
@@ -25,8 +25,11 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     private var wheel = WheelAccumulator()
     private var previousFlags: NSEvent.ModifierFlags = []
     private var pressedAndroidKeys = AndroidPressedKeys()
+    private var pressedSimulatorKeys = SimulatorPressedKeys()
+    private var scrollDrag = SimulatorScrollDrag()
     private var occlusionObserver: NSObjectProtocol?
     private var resignKeyObserver: NSObjectProtocol?
+    private var becomeKeyObserver: NSObjectProtocol?
     private var keyUpMonitor: Any?
     private var resizeWork: DispatchWorkItem?
 
@@ -62,7 +65,13 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         deviceRotation = frame.rotation
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.contents = frame.layerContents
+        // A simulator's frames are its live framebuffer, the same surface each time, which Core
+        // Animation doesn't redraw for an unchanged `contents`.
+        if let surface = frame.surface, surface === presentedFrame?.surface, let layer {
+            layer.markContentsChanged()
+        } else {
+            layer?.contents = frame.layerContents
+        }
         CATransaction.commit()
         presentedFrame = frame
     }
@@ -83,7 +92,13 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
             resignKeyObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didResignKeyNotification, object: window, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.releaseAndroidKeys() }
+                MainActor.assumeIsolated { self?.releaseHeldKeys() }
+            }
+            // Caps Lock may have changed in another app, and focus stays on the surface across it.
+            becomeKeyObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncCapsLockIfFocused() }
             }
         }
         updateSink()
@@ -107,15 +122,29 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     }
 
     private func removeWindowObservers() {
-        for observer in [occlusionObserver, resignKeyObserver].compactMap({ $0 }) {
+        for observer in [occlusionObserver, resignKeyObserver, becomeKeyObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(observer)
         }
         occlusionObserver = nil
         resignKeyObserver = nil
+        becomeKeyObserver = nil
     }
 
+    private var isWindowVisible: Bool {
+        #if DEBUG
+        if Self.ignoresOcclusion { return window != nil }
+        #endif
+        return window?.occlusionState.contains(.visible) == true
+    }
+
+    #if DEBUG
+    /// Every window reads occluded while the login session is locked, so an agent driving a debug
+    /// build there sets `PLUME_DEVICE_IGNORE_OCCLUSION=1` to stream anyway.
+    private static let ignoresOcclusion = ProcessInfo.processInfo.environment["PLUME_DEVICE_IGNORE_OCCLUSION"] == "1"
+    #endif
+
     private func updateSink() {
-        let shouldStream = session != nil && window?.occlusionState.contains(.visible) == true
+        let shouldStream = session != nil && isWindowVisible
         guard shouldStream != isSink, let session else { return }
         isSink = shouldStream
         EmulatorLog.info("tab \(session.tabID.uuidString.prefix(8)) surface \(shouldStream ? "visible" : "hidden")")
@@ -132,9 +161,14 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard let point = devicePoint(for: event, clamped: false) else { return }
-        isTouching = true
-        session?.send(.touch(.down, point))
+        let point = devicePoint(for: event, clamped: false)
+        isTouching = point != nil
+        for input in Self.mouseDownInputs(liftingScroll: liftScrollDrag(), at: point) { session?.send(input) }
+    }
+
+    /// A click anywhere lifts a scroll's finger, but only one on the device image touches it.
+    nonisolated static func mouseDownInputs(liftingScroll lift: [DeviceInput], at point: DevicePoint?) -> [DeviceInput] {
+        lift + (point.map { [.touch(.down, $0)] } ?? [])
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -150,6 +184,22 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        if let session, session.isSimulator, session.simulatorForm != .watch {
+            guard !isTouching else { return }
+            let steps = scrollDrag.handle(
+                phase: event.phase,
+                momentumPhase: event.momentumPhase,
+                location: convert(event.locationInWindow, from: nil),
+                deltaX: event.hasPreciseScrollingDeltas ? event.scrollingDeltaX : 0,
+                deltaY: event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : 0,
+                isInsideImage: { devicePoint(forViewPoint: $0, clamped: false) != nil }
+            )
+            for step in steps {
+                guard let point = devicePoint(forViewPoint: step.point, clamped: true) else { continue }
+                session.send(.touch(step.phase, point))
+            }
+            return
+        }
         if event.phase == .began { wheel.reset() }
         let delta = wheel.add(
             deltaX: event.scrollingDeltaX,
@@ -161,9 +211,13 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     }
 
     private func devicePoint(for event: NSEvent, clamped: Bool) -> DevicePoint? {
+        devicePoint(forViewPoint: convert(event.locationInWindow, from: nil), clamped: clamped)
+    }
+
+    private func devicePoint(forViewPoint viewPoint: CGPoint, clamped: Bool) -> DevicePoint? {
         let deviceSize = naturalDeviceSize
         let point = DeviceCoordinateMapper.devicePoint(
-            for: convert(event.locationInWindow, from: nil),
+            for: viewPoint,
             viewSize: bounds.size,
             imageSize: imageSize,
             deviceSize: deviceSize,
@@ -186,7 +240,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
 
     override func keyDown(with event: NSEvent) {
         if keepsShortcutOnMac(event) {
-            releaseAndroidKeys()
+            releaseHeldKeys()
             super.keyDown(with: event)
         } else if !forward(type: .keyDown, event: event) {
             super.keyDown(with: event)
@@ -211,7 +265,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
               session?.isConnected == true
         else { return super.performKeyEquivalent(with: event) }
         if keepsShortcutOnMac(event) {
-            releaseAndroidKeys()
+            releaseHeldKeys()
             return false
         }
         if let action = DevicePasteShortcut.action(
@@ -220,7 +274,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
             // Consumed even with no text, so the chord never falls through to the device as Meta+V.
             switch action {
             case .paste: paste(nil)
-            case .releaseKeysOnly: releaseAndroidKeys()
+            case .releaseKeysOnly: releaseHeldKeys()
             }
             return true
         }
@@ -232,7 +286,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         guard let session, session.isConnected else { return }
         // Lifts the Meta that ⌘ put down, whether or not there is text, so the device sees a plain paste
         // and the later ⌘ release is no lone Meta tap.
-        releaseAndroidKeys()
+        releaseHeldKeys()
         guard let text = DevicePasteShortcut.text(from: .general) else { return }
         session.paste(text: text)
     }
@@ -240,11 +294,26 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         installKeyUpMonitor()
+        syncCapsLock()
         return true
     }
 
+    func deviceDidConnect() {
+        syncCapsLockIfFocused()
+    }
+
+    private func syncCapsLockIfFocused() {
+        guard window?.firstResponder === self else { return }
+        syncCapsLock()
+    }
+
+    private func syncCapsLock() {
+        guard let session, session.isSimulator else { return }
+        session.send(SimulatorPressedKeys.capsLockSync(modifierFlags: NSEvent.modifierFlags))
+    }
+
     override func resignFirstResponder() -> Bool {
-        releaseAndroidKeys()
+        releaseHeldKeys()
         removeKeyUpMonitor()
         return super.resignFirstResponder()
     }
@@ -256,7 +325,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
         guard keyUpMonitor == nil else { return }
         keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
             guard let self, event.window === window, window?.firstResponder === self,
-                  pressedAndroidKeys.holds(keyCode: event.keyCode)
+                  pressedAndroidKeys.holds(keyCode: event.keyCode) || pressedSimulatorKeys.holds(keyCode: event.keyCode)
             else { return event }
             _ = forward(type: .keyUp, event: event)
             return nil
@@ -281,20 +350,36 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
 
     /// Lifts every key the device holds, so focus leaving or a Plume shortcut firing mid-chord never
     /// leaves a key or Meta stuck down.
-    private func releaseAndroidKeys() {
-        releaseAndroidKeys(to: session)
+    private func releaseHeldKeys() {
+        releaseHeldKeys(to: session)
     }
 
-    private func releaseAndroidKeys(to session: DeviceSession?) {
-        let inputs = pressedAndroidKeys.releaseAll()
+    private func releaseHeldKeys(to session: DeviceSession?) {
+        let inputs = liftScrollDrag() + pressedAndroidKeys.releaseAll().map(DeviceInput.androidKey) + pressedSimulatorKeys.releaseAll()
         guard let session, session.isConnected else { return }
-        for input in inputs { session.send(.androidKey(input)) }
+        for input in inputs { session.send(input) }
+    }
+
+    /// Ends a scroll drag, lifting its finger if down, and drops one armed but not yet down.
+    private func liftScrollDrag() -> [DeviceInput] {
+        scrollDrag.reset().compactMap { step in
+            devicePoint(forViewPoint: step.point, clamped: true).map { DeviceInput.touch(step.phase, $0) }
+        }
     }
 
     private func forward(type: KeyEventType, event: NSEvent) -> Bool {
         guard let session, session.isConnected else { return false }
         let inputs: [DeviceInput]
-        if session.isPhysical {
+        switch DeviceKeyRoute(isPhysical: session.isPhysical, isSimulator: session.isSimulator) {
+        case .simulator:
+            guard let keys = pressedSimulatorKeys.inputs(
+                type: type,
+                keyCode: event.keyCode,
+                modifierFlags: event.modifierFlags,
+                isRepeat: type == .keyDown && event.isARepeat
+            ) else { return false }
+            inputs = keys
+        case .android:
             guard let keys = pressedAndroidKeys.inputs(
                 type: type,
                 keyCode: event.keyCode,
@@ -304,7 +389,7 @@ final class DeviceSurfaceView: NSView, DeviceFrameSink {
                 isRepeat: type == .keyDown && event.isARepeat
             ) else { return false }
             inputs = keys.map { .androidKey($0) }
-        } else {
+        case .emulator:
             let keys = EmulatorKeyMapper.keyEvents(
                 type: type,
                 keyCode: event.keyCode,
@@ -325,7 +410,7 @@ extension DeviceSurfaceView: MenuShortcutYielding {
     }
 
     func menuWillPerformShortcut() {
-        releaseAndroidKeys()
+        releaseHeldKeys()
     }
 }
 
@@ -333,6 +418,21 @@ extension DeviceSurfaceView: NSUserInterfaceValidations {
     func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         guard item.action == #selector(paste(_:)) else { return true }
         return session?.isConnected == true && NSPasteboard.general.availableType(from: [.string]) != nil
+    }
+}
+
+private extension CALayer {
+    /// Core Animation's own way to redraw an IOSurface drawn into in place, as WebKit and Chromium
+    /// use it. It is private API, so a layer without it gets its contents set again instead.
+    func markContentsChanged() {
+        let selector = NSSelectorFromString("setContentsChanged")
+        if responds(to: selector) {
+            perform(selector)
+        } else {
+            let contents = self.contents
+            self.contents = nil
+            self.contents = contents
+        }
     }
 }
 

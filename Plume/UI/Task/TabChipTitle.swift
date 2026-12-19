@@ -18,6 +18,10 @@ extension TitleStore {
     /// names the tab, so a titled tab never observes the session managers.
     func chipTitle(for tab: TaskTab, hasConversation: @autoclosure () -> Bool) -> String {
         if let live = title(forTab: tab.id) { return live }
+        if tab.kind == .review, tab.title == nil, let reference = tab.reviewTarget.pullRequest,
+           let title = PullRequestTabTitles.shared.title(for: reference) {
+            return title
+        }
         return tab.kind == .agent && tab.title == nil && !hasConversation() ? "Chat" : tab.displayTitle
     }
 

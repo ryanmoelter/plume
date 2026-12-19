@@ -148,7 +148,8 @@ nonisolated struct PendingDevice: Codable, Equatable, Sendable {
 }
 
 /// `registry.json`. Only leased devices have entries: a device is free when adb lists it and this
-/// doesn't. Local leases are keyed by adb serial, remote ones by `remote:<reservationID>`.
+/// doesn't. An emulator lease is keyed by adb serial, a physical one by the phone's serial number
+/// (`phoneKey`), and a remote one by `remote:<reservationID>`.
 nonisolated struct DeviceRegistry: Codable, Equatable, Sendable {
     static let currentVersion = 1
     static let pendingAVDPrefix = "avd:"
@@ -165,10 +166,46 @@ nonisolated struct DeviceRegistry: Codable, Equatable, Sendable {
     static func pendingKey(claim: UUID) -> String { pendingClaimPrefix + claim.uuidString }
     static func remoteKey(reservationID: String) -> String { "remote:" + reservationID }
 
-    /// `key` itself when it names a lease, else the remote lease whose current adb serial it is.
+    /// The key of a physical device's lease. A USB serial is already the phone's `ro.serialno`.
+    /// A Wi-Fi serial is an address or mDNS name that changes between connections, so it keys by
+    /// `ro.serialno` once read, unless that is a placeholder many phones share.
+    static func phoneKey(adbSerial: String, hardwareSerial: String?) -> String {
+        guard ADBWireless.isNetworkSerial(adbSerial), let hardwareSerial,
+              !PhysicalDeviceIdentity.isPlaceholderSerial(hardwareSerial)
+        else { return adbSerial }
+        return hardwareSerial
+    }
+
+    /// `key` itself when it names a lease, else the remote or physical lease whose current adb
+    /// serial it is.
     func leaseKey(for serialOrKey: String) -> String? {
         if devices[serialOrKey] != nil { return serialOrKey }
-        return devices.first { $0.value.kind == .remote && $0.value.serial == serialOrKey }?.key
+        let bySerial = devices.filter { $0.value.kind != .emulator && $0.value.serial == serialOrKey }
+        return (bySerial.first { $0.value.kind == .remote } ?? bySerial.first)?.key
+    }
+
+    /// Moves each physical lease still keyed by a Wi-Fi serial, as older builds wrote them, to its
+    /// phone's key, and points a phone's lease at a ready connection when its own has gone.
+    /// `phoneKeys` maps each listed adb serial to its lease key, and `connections` each phone's
+    /// key to its ready serials, preferred first. Returns whether anything changed.
+    mutating func trackPhones(phoneKeys: [String: String], connections: [String: [String]]) -> Bool {
+        var changed = false
+        for (key, lease) in devices.sorted(by: { $0.key < $1.key }) where lease.kind == .physical {
+            // Two leases on one phone, from builds on either side of the key change, both stay:
+            // neither owner can be told the other's lease went.
+            guard let phone = phoneKeys[key], phone != key, devices[phone] == nil else { continue }
+            devices[key] = nil
+            devices[phone] = lease
+            changed = true
+        }
+        for (key, lease) in devices where lease.kind == .physical {
+            guard let ready = connections[key], let preferred = ready.first,
+                  !ready.contains(lease.serial ?? key)
+            else { continue }
+            devices[key]?.serial = preferred
+            changed = true
+        }
+        return changed
     }
 
     /// Remote leases by their current adb serial, which adb lists like any USB device.
@@ -186,14 +223,14 @@ nonisolated struct DeviceRegistry: Codable, Equatable, Sendable {
     }
 
     /// Drops what no longer holds a device, and returns a line for each. A local lease goes when
-    /// it expires, when its serial leaves `adb devices` (offline and unauthorized still count as
-    /// present), or when its emulator serial now belongs to another AVD. A remote lease goes only
+    /// it expires, when its key leaves `liveKeys`, the serials `adb devices` lists and their lease
+    /// keys (offline and unauthorized still count as present), or when its emulator serial now belongs to another AVD. A remote lease goes only
     /// on expiry, after `remoteReapGrace`: its adb port changes on every reconnect. An empty adb
     /// list proves nothing, since a restarting adb server briefly lists no devices, so it vanishes
     /// no lease; those wait for their expiry. adb was read at `readAt`, and a lease claimed since
     /// then is newer than that list, so only expiry reaps it.
     @discardableResult
-    mutating func reap(liveSerials: Set<String>, emulatorAVDs: [String: String], readAt: Date = .distantFuture, now: Date) -> [String] {
+    mutating func reap(liveKeys: Set<String>, emulatorAVDs: [String: String], readAt: Date = .distantFuture, now: Date) -> [String] {
         var messages: [String] = []
         for key in devices.keys.sorted() {
             guard let lease = devices[key] else { continue }
@@ -204,7 +241,7 @@ nonisolated struct DeviceRegistry: Codable, Equatable, Sendable {
                 messages.append("reaped expired lease on \(key) (\(lease.owner))")
             } else if lease.claimedAt >= readAt {
                 continue
-            } else if !liveSerials.isEmpty, !liveSerials.contains(key) {
+            } else if !liveKeys.isEmpty, !liveKeys.contains(key) {
                 messages.append("reaped lease on vanished device \(key) (\(lease.owner))")
             } else if lease.kind == .emulator, let leased = lease.avd, let running = emulatorAVDs[key], running != leased {
                 messages.append("reaped lease on \(key) (\(lease.owner)): it now runs \(running), not \(leased)")
@@ -267,7 +304,7 @@ nonisolated enum DeviceRegistryCodec {
         }
     }
 
-    private static func describe(_ error: any Error) -> String {
+    static func describe(_ error: any Error) -> String {
         switch error {
         case DecodingError.dataCorrupted(let context): context.debugDescription
         case DecodingError.keyNotFound(let key, _): "missing '\(key.stringValue)'"
@@ -317,19 +354,25 @@ nonisolated final class DeviceRegistryStore: Sendable {
     }
 
     func save(_ registry: DeviceRegistry) throws {
+        try writeAtomically(DeviceRegistryCodec.encode(registry), to: registryFile)
+    }
+
+    /// Writes `path`, a file in `directory`, through a temporary file and a rename, so a reader
+    /// never sees half of it.
+    func writeAtomically(_ data: Data, to path: String) throws {
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         var template = Array("\(directory)/.registry.XXXXXX".utf8CString)
         let descriptor = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
         guard descriptor >= 0 else {
-            throw CLIFailure("could not write \(registryFile): \(String(cString: strerror(errno)))")
+            throw CLIFailure("could not write \(path): \(String(cString: strerror(errno)))")
         }
         let temporary = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            try handle.write(contentsOf: DeviceRegistryCodec.encode(registry))
+            try handle.write(contentsOf: data)
             try handle.close()
-            guard rename(temporary, registryFile) == 0 else {
-                throw CLIFailure("could not write \(registryFile): \(String(cString: strerror(errno)))")
+            guard rename(temporary, path) == 0 else {
+                throw CLIFailure("could not write \(path): \(String(cString: strerror(errno)))")
             }
         } catch {
             unlink(temporary)

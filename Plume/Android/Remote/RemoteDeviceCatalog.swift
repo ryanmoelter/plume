@@ -188,7 +188,7 @@ final class RemoteDeviceCatalog {
     private func openCommandTask(title: String, command: String) -> (taskID: UUID, session: TerminalSession)? {
         guard let registration = CLICommandHandler.shared.frontmostWindow else { return nil }
         let context = registration.context
-        let ungrouped = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived && $0.group == nil }
+        let ungrouped = TaskStore.listed(((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived && $0.group == nil })
         let home = NSHomeDirectory()
         let (task, tab) = TaskStore.createTerminalTask(in: context, title: title, directory: home, siblings: ungrouped)
         // Created before the tab mounts, so the tab hosts this command instead of a bare shell.

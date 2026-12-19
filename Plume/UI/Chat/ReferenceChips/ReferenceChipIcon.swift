@@ -34,12 +34,22 @@ nonisolated struct ReferenceChipIcon: Hashable, Sendable {
         .linear(issue.stateType, progress: issue.startedProgress, colorHex: issue.stateColor)
     }
 
-    /// The pull request chip's own state mark: merged, closed, draft or open.
-    static func pullRequest(number: Int, state: PullRequestState, isDraft: Bool) -> ReferenceChipIcon {
-        let pullRequest = PullRequest(number: number, state: state, isDraft: isDraft)
-        let glyph = PullRequestChipContent.glyphs(for: .pullRequest(pullRequest), checkRollup: { _ in .none })
-            .last { $0.symbol != nil }
-        guard let glyph, let symbol = glyph.symbol else { return ReferenceChipIcon(symbol: "arrow.triangle.pull", tint: .neutral) }
+    /// The pull request chip's own state mark: merged, closed, draft, review
+    /// decision or open, in the Info Pane's single-icon priority
+    /// (`PullRequestRowContent.leadingWithoutChecks`) minus its merge-conflict
+    /// step — nothing on this path carries that signal.
+    static func pullRequest(
+        number: Int,
+        state: PullRequestState,
+        isDraft: Bool,
+        reviewDecision: ReviewDecision = .none,
+        hasReviewers: Bool = false
+    ) -> ReferenceChipIcon {
+        let glyph = PullRequestChipContent.finishedGlyph(state)
+            ?? (isDraft ? PullRequestChipContent.draft : nil)
+            ?? PullRequestChipContent.reviewGlyph(reviewDecision, hasReviewers: hasReviewers)
+            ?? PullRequestChipContent.open
+        guard let symbol = glyph.symbol else { return ReferenceChipIcon(symbol: "arrow.triangle.pull", tint: .neutral) }
         let tint: Tint = switch glyph.tint {
         case .success: .success
         case .danger: .danger
@@ -71,7 +81,8 @@ nonisolated extension ResolvedMention.State {
     nonisolated func chipIcon(number: Int?) -> ReferenceChipIcon {
         switch self {
         case let .linear(stateType, progress, colorHex): .linear(stateType, progress: progress, colorHex: colorHex)
-        case let .pullRequest(state, isDraft): .pullRequest(number: number ?? 0, state: state, isDraft: isDraft)
+        case let .pullRequest(state, isDraft, reviewDecision, hasReviewers):
+            .pullRequest(number: number ?? 0, state: state, isDraft: isDraft, reviewDecision: reviewDecision, hasReviewers: hasReviewers)
         case let .file(isDirectory): .file(isDirectory: isDirectory)
         }
     }

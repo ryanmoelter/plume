@@ -258,4 +258,34 @@ struct MarkdownHighlighterTests {
         #expect(spans.contains(MarkdownHighlighter.Span(range: NSRange(location: 0, length: 13), style: .link)))
         #expect(spans.contains(MarkdownHighlighter.Span(range: text.range(of: "!["), style: .delimiter)))
     }
+
+    // MARK: - Bare Linear mentions
+
+    @Test func bareLinearMentionIsFound() {
+        let text = "See PLUME-123 for details"
+        let mentions = MarkdownHighlighter.bareLinearMentionRanges(in: text)
+        #expect(mentions.map(\.identifier) == ["PLUME-123"])
+        #expect(mentions.map(\.range) == [text.range(of: "PLUME-123")])
+    }
+
+    @Test func lowercaseLooksLikeAnIdentifierIsIgnored() {
+        #expect(MarkdownHighlighter.bareLinearMentionRanges(in: "see utf-8 or step-1").isEmpty)
+    }
+
+    @Test func aMentionInsideCodeIsIgnored() {
+        #expect(MarkdownHighlighter.bareLinearMentionRanges(in: "`PLUME-123`").isEmpty)
+    }
+
+    @Test func aMentionInsideAnExistingLinkIsIgnored() {
+        #expect(MarkdownHighlighter.bareLinearMentionRanges(in: "[PLUME-123](https://linear.app/p/issue/PLUME-123)").isEmpty)
+    }
+
+    @Test func aMentionInsideABareLinkIsIgnored() {
+        #expect(MarkdownHighlighter.bareLinearMentionRanges(in: "https://linear.app/p/issue/PLUME-123").isEmpty)
+    }
+
+    @Test func multipleMentionsAreAllFound() {
+        let text = "PLUME-1 and PLUME-2"
+        #expect(MarkdownHighlighter.bareLinearMentionRanges(in: text).map(\.identifier) == ["PLUME-1", "PLUME-2"])
+    }
 }

@@ -169,6 +169,17 @@ nonisolated enum ClaudeUsageRequest {
         #"{"type":"control_request","request_id":"\#(requestID)","request":{"subtype":"get_usage","skip_behaviors":true}}"#,
     ]
 
+    /// Claude Code's own Remote Control default, from the `initialize` reply.
+    static func remoteControlAutoEnable(forLine line: String) -> Bool? {
+        guard line.contains("remote_control_auto_enable"),
+              let root = try? JSONDecoder().decode([String: JSONValue].self, from: Data(line.utf8)),
+              let response = root["response"]?.objectValue,
+              response["request_id"]?.stringValue == "initialize",
+              let body = response["response"]?.objectValue
+        else { return nil }
+        return ClaudeRemoteControlDefault.autoEnable(inInitializeReply: body)
+    }
+
     /// The result a stdout line carries, or nil for any other line.
     static func result(forLine line: String) -> ClaudeUsageFetchResult? {
         guard line.contains("control_response"),
@@ -225,6 +236,9 @@ nonisolated struct ClaudeUsageClient: Sendable {
             let process = AgentProcess(
                 label: "claude get_usage",
                 onLine: { line in
+                    if let autoEnable = ClaudeUsageRequest.remoteControlAutoEnable(forLine: line) {
+                        Task { @MainActor in ClaudeRemoteControlDefault.shared.record(autoEnable) }
+                    }
                     if let result = ClaudeUsageRequest.result(forLine: line) { probe.finish(result) }
                 },
                 onExit: { status, errorLine in

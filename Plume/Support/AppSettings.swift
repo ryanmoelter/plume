@@ -21,6 +21,7 @@ final class AppSettings {
         static let confirmSystemInitiatedQuit = "confirmSystemInitiatedQuit"
         static let composerSendKeyRaw = "composerSendKeyRaw"
         static let escapeInterruptsTurn = "escapeInterruptsTurn"
+        static let summarizesTaskTitles = "summarizesTaskTitles"
         static let keepsPlumeShortcutsOnMac = "keepsPlumeShortcutsOnMac"
         static let recentRemoteDeviceModels = "recentRemoteDeviceModels"
         static let queuedMessageDeliveryRaw = "queuedMessageDeliveryRaw"
@@ -33,6 +34,7 @@ final class AppSettings {
         /// only row heights, so an existing preference still reads.
         static let animateChatMotion = "animateRowHeight"
         static let animateCharacterReveal = "animateCharacterReveal"
+        static let collapsesFinishedTurns = "collapsesFinishedTurns"
         /// Written alongside `accentTintRaw` for older builds, which read only
         /// this key. It wins over `accentTintRaw` unless it still holds
         /// `extendedAccentSentinel`, since an older build may have changed it.
@@ -46,7 +48,9 @@ final class AppSettings {
         static let sidebarShowsTaskColorBar = "sidebarShowsTaskColorBar"
         static let sidebarColorsTaskNames = "sidebarColorsTaskNames"
         static let sidebarBoldTaskNames = "sidebarBoldTaskNames"
+        static let sidebarBoldsAgentsNeedingAttention = "sidebarBoldsAgentsNeedingAttention"
         static let alwaysShowsCreditAndFableQuota = "alwaysShowsCreditAndFableQuota"
+        static let newSessionRemoteControlRaw = "newSessionRemoteControlRaw"
         static let readsClaudeUsage = "checksClaudeUsage"
         /// Earlier builds of the usage reader wrote these; nothing reads them.
         static let retiredClaudeUsageKeys = ["readsClaudeUsage", "claudeUsageKeychainCancels", "dismissedClaudeUsageOffer"]
@@ -57,6 +61,7 @@ final class AppSettings {
         static let infoPaneStateRaw = "infoPaneStateRaw"
         static let infoPaneWidth = "infoPaneWidth"
         static let infoPaneSubagentsExpanded = "infoPaneSubagentsExpanded"
+        static let infoPaneWorkflowsExpanded = "infoPaneWorkflowsExpanded"
         static let infoPaneLinearExpanded = "infoPaneLinearExpanded"
         static let infoPaneBackgroundTasksExpanded = "infoPaneBackgroundTasksExpanded"
         static let infoPaneArtifactsExpanded = "infoPaneArtifactsExpanded"
@@ -64,14 +69,21 @@ final class AppSettings {
         static let infoPaneParentSessionExpanded = "infoPaneParentSessionExpanded"
         static let infoPaneLinkedPullRequestsExpanded = "infoPaneLinkedPullRequestsExpanded"
         static let infoPaneFoldersExpanded = "infoPaneFoldersExpanded"
+        static let infoPaneStackExpanded = "infoPaneStackExpanded"
+        static let openedStackFolds = "openedStackFolds"
         /// The retired Settings ▸ Integrations list, read only to migrate it.
         static let legacyIgnoredPendingChecks = "ignoredPendingChecks"
         static let notifiesOnTurnEnd = "notifiesOnTurnEnd"
         static let notifiesWhenNeeded = "notifiesWhenNeeded"
         static let keepAwakeModeRaw = "keepAwakeModeRaw"
+        static let reviewDiffLayoutRaw = "reviewDiffLayoutRaw"
+        static let reviewShowsFileList = "reviewShowsFileList"
         static let keepsAwakeOnBattery = "keepsAwakeOnBattery"
         static let keepAwakeBatteryCutoffPercent = "keepAwakeBatteryCutoffPercent"
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
+        static let labsVMsEnabled = "labsVMsEnabled"
+        static let labsReviewEnabled = "labsReviewEnabled"
+        static let turnSummaryMode = "PlumeTurnSummaryMode"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
         static let showsKeepAwakeDebugReadout = "showsKeepAwakeDebugReadout"
@@ -153,6 +165,9 @@ final class AppSettings {
         self.escapeInterruptsTurn = defaults.object(forKey: Key.escapeInterruptsTurn) == nil
             ? true
             : defaults.bool(forKey: Key.escapeInterruptsTurn)
+        self.summarizesTaskTitles = defaults.object(forKey: Key.summarizesTaskTitles) == nil
+            ? true
+            : defaults.bool(forKey: Key.summarizesTaskTitles)
         self.keepsPlumeShortcutsOnMac = defaults.object(forKey: Key.keepsPlumeShortcutsOnMac) == nil
             ? true
             : defaults.bool(forKey: Key.keepsPlumeShortcutsOnMac)
@@ -186,6 +201,9 @@ final class AppSettings {
         self.animateCharacterReveal = defaults.object(forKey: Key.animateCharacterReveal) == nil
             ? true
             : defaults.bool(forKey: Key.animateCharacterReveal)
+        self.collapsesFinishedTurns = defaults.object(forKey: Key.collapsesFinishedTurns) == nil
+            ? true
+            : defaults.bool(forKey: Key.collapsesFinishedTurns)
         let storedTint = defaults.string(forKey: Key.accentTintRaw).map(Self.accentTint(rawValue:))
         let storedSlot = defaults.object(forKey: Key.accentPaletteSlot) as? Int
         if let storedTint, storedTint?.isExtended == true, storedSlot == Self.extendedAccentSentinel {
@@ -219,7 +237,10 @@ final class AppSettings {
             : defaults.bool(forKey: Key.sidebarShowsTaskColorBar)
         self.sidebarColorsTaskNames = defaults.bool(forKey: Key.sidebarColorsTaskNames)
         self.sidebarBoldTaskNames = defaults.bool(forKey: Key.sidebarBoldTaskNames)
+        self.sidebarBoldsAgentsNeedingAttention = defaults.bool(forKey: Key.sidebarBoldsAgentsNeedingAttention)
         self.alwaysShowsCreditAndFableQuota = defaults.bool(forKey: Key.alwaysShowsCreditAndFableQuota)
+        self.newSessionRemoteControl = defaults.string(forKey: Key.newSessionRemoteControlRaw)
+            .flatMap(NewSessionRemoteControl.init(rawValue:)) ?? .followClaudeCode
         for key in Key.retiredClaudeUsageKeys { defaults.removeObject(forKey: key) }
         self.readsClaudeUsage = defaults.object(forKey: Key.readsClaudeUsage) == nil
             ? true
@@ -238,6 +259,9 @@ final class AppSettings {
         self.infoPaneSubagentsExpanded = defaults.object(forKey: Key.infoPaneSubagentsExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneSubagentsExpanded)
+        self.infoPaneWorkflowsExpanded = defaults.object(forKey: Key.infoPaneWorkflowsExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneWorkflowsExpanded)
         self.infoPaneLinearExpanded = defaults.object(forKey: Key.infoPaneLinearExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneLinearExpanded)
@@ -259,6 +283,11 @@ final class AppSettings {
         self.infoPaneFoldersExpanded = defaults.object(forKey: Key.infoPaneFoldersExpanded) == nil
             ? true
             : defaults.bool(forKey: Key.infoPaneFoldersExpanded)
+        self.infoPaneStackExpanded = defaults.object(forKey: Key.infoPaneStackExpanded) == nil
+            ? true
+            : defaults.bool(forKey: Key.infoPaneStackExpanded)
+        self.openedStackFolds = (defaults.array(forKey: Key.openedStackFolds) as? [[String: String]] ?? [])
+            .compactMap(OpenedStackFold.init(plist:))
 
         // Unset reads as false, which is the wanted default.
         self.notifiesOnTurnEnd = defaults.bool(forKey: Key.notifiesOnTurnEnd)
@@ -268,6 +297,9 @@ final class AppSettings {
 
         self.keepAwakeMode = defaults.string(forKey: Key.keepAwakeModeRaw)
             .flatMap(KeepAwakeMode.init(rawValue:)) ?? .auto
+        self.reviewDiffLayout = defaults.string(forKey: Key.reviewDiffLayoutRaw)
+            .flatMap(ReviewDiffLayout.init(rawValue:)) ?? .unified
+        self.reviewShowsFileList = defaults.object(forKey: Key.reviewShowsFileList) == nil || defaults.bool(forKey: Key.reviewShowsFileList)
 
         // Unset reads as false: holding a Mac awake on battery drains it,
         // so it is the direction to ask for rather than inherit.
@@ -282,6 +314,22 @@ final class AppSettings {
         // Unset reads as false: turning this on installs a privileged helper
         // and asks for admin approval, which has to be the user's move.
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
+        self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
+        self.labsReviewEnabled = defaults.bool(forKey: Key.labsReviewEnabled)
+        #if DEBUG
+        // Set in init, so the forced value never reaches the defaults.
+        if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
+        #endif
+        self.turnSummaryMode = defaults.string(forKey: Key.turnSummaryMode).flatMap(TurnSummaryMode.init(rawValue:)) ?? .oneLine
+        #if DEBUG
+        if let forced = ProcessInfo.processInfo.environment["PLUME_TURN_SUMMARY"].flatMap(TurnSummaryMode.init(rawValue:)) {
+            self.turnSummaryMode = forced
+        }
+        #endif
+        self.maxConcurrentSimulators = DeviceLimits.storedMaxSimulators(in: defaults)
+        self.maxConcurrentEmulators = DeviceLimits.storedMaxEmulators(in: defaults)
+        self.maxConcurrentVMs = DeviceLimits.storedMaxVMs(in: defaults)
+        self.maxBootedDevices = DeviceLimits.storedMaxBootedDevices(in: defaults)
 
         // Unset reads as on: a remotely driven session that sleeps mid-turn
         // strands whoever is driving it, with no way to wake it from away.
@@ -438,6 +486,14 @@ final class AppSettings {
         }
     }
 
+    /// Whether a task with several top-level chats takes a summary of their
+    /// titles as its title (`TaskTitleSummarizer`).
+    var summarizesTaskTitles: Bool {
+        didSet {
+            defaults.set(summarizesTaskTitles, forKey: Key.summarizesTaskTitles)
+        }
+    }
+
     /// Whether Plume's own shortcuts work while a physical device tab has focus. Off sends every ⌘
     /// chord to the device.
     var keepsPlumeShortcutsOnMac: Bool {
@@ -564,6 +620,15 @@ final class AppSettings {
         }
     }
 
+    /// Whether every turn, live or finished, starts with its work folded
+    /// behind its toggle row. Off, every turn starts expanded, and its row
+    /// still folds it by hand.
+    var collapsesFinishedTurns: Bool {
+        didSet {
+            defaults.set(collapsesFinishedTurns, forKey: Key.collapsesFinishedTurns)
+        }
+    }
+
     static let accentPaletteSlotRange = ThemeChrome.paletteSlots
     /// Stored for the system accent, so an absent key still means first launch.
     private static let systemAccentSentinel = -1
@@ -670,11 +735,27 @@ final class AppSettings {
         }
     }
 
+    /// Bolds an agent header's title in the sidebar while it needs the user.
+    var sidebarBoldsAgentsNeedingAttention: Bool {
+        didSet {
+            defaults.set(sidebarBoldsAgentsNeedingAttention, forKey: Key.sidebarBoldsAgentsNeedingAttention)
+        }
+    }
+
     /// Shows the sidebar's credit and Fable readings even while they have
     /// nothing to report.
     var alwaysShowsCreditAndFableQuota: Bool {
         didSet {
             defaults.set(alwaysShowsCreditAndFableQuota, forKey: Key.alwaysShowsCreditAndFableQuota)
+        }
+    }
+
+    /// Whether a Claude Code chat tab whose user never turned Remote Control
+    /// on or off turns it on when it starts a new conversation, a fork or a
+    /// child session included. A resume never takes it.
+    var newSessionRemoteControl: NewSessionRemoteControl {
+        didSet {
+            defaults.set(newSessionRemoteControl.rawValue, forKey: Key.newSessionRemoteControlRaw)
         }
     }
 
@@ -739,6 +820,14 @@ final class AppSettings {
         }
     }
 
+    /// Whether the info pane's Workflows section lists its runs, rather than
+    /// one status glyph per run.
+    var infoPaneWorkflowsExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneWorkflowsExpanded, forKey: Key.infoPaneWorkflowsExpanded)
+        }
+    }
+
     var infoPaneLinearExpanded: Bool {
         didSet {
             defaults.set(infoPaneLinearExpanded, forKey: Key.infoPaneLinearExpanded)
@@ -783,11 +872,57 @@ final class AppSettings {
         }
     }
 
+    var infoPaneStackExpanded: Bool {
+        didSet {
+            defaults.set(infoPaneStackExpanded, forKey: Key.infoPaneStackExpanded)
+        }
+    }
+
+    nonisolated static let openedStackFoldLimit = 200
+
+    /// Branches in stack folds the user opened, oldest first. One flat list,
+    /// so the oldest across every repository goes first past the limit.
+    private(set) var openedStackFolds: [OpenedStackFold] {
+        didSet {
+            defaults.set(openedStackFolds.map(\.plist), forKey: Key.openedStackFolds)
+        }
+    }
+
+    func openedStackBranches(in commonDirectory: String) -> Set<String> {
+        Set(openedStackFolds.filter { $0.commonDirectory == commonDirectory }.map(\.branch))
+    }
+
+    func openStackFold(_ branches: [String], in commonDirectory: String) {
+        let added = branches.map { OpenedStackFold(commonDirectory: commonDirectory, branch: $0) }
+        var folds = openedStackFolds.filter { !added.contains($0) } + added
+        folds.removeFirst(max(0, folds.count - Self.openedStackFoldLimit))
+        openedStackFolds = folds
+    }
+
+    func closeStackFold(_ branches: [String], in commonDirectory: String) {
+        let removed = Set(branches)
+        openedStackFolds.removeAll { $0.commonDirectory == commonDirectory && removed.contains($0.branch) }
+    }
+
     /// How much say Plume has over system sleep. `auto` holds the Mac awake
     /// only while `KeepAwakeCoordinator` finds a reason.
     var keepAwakeMode: KeepAwakeMode {
         didSet {
             defaults.set(keepAwakeMode.rawValue, forKey: Key.keepAwakeModeRaw)
+        }
+    }
+
+    /// Unified or side by side, for every review's diff.
+    var reviewDiffLayout: ReviewDiffLayout {
+        didSet {
+            defaults.set(reviewDiffLayout.rawValue, forKey: Key.reviewDiffLayoutRaw)
+        }
+    }
+
+    /// Whether every review shows its file list beside the diff.
+    var reviewShowsFileList: Bool {
+        didSet {
+            defaults.set(reviewShowsFileList, forKey: Key.reviewShowsFileList)
         }
     }
 
@@ -819,6 +954,62 @@ final class AppSettings {
     var keepsAwakeWithLidClosed: Bool {
         didSet {
             defaults.set(keepsAwakeWithLidClosed, forKey: Key.keepsAwakeWithLidClosed)
+        }
+    }
+
+    /// Labs: the macOS VM pool, in the device picker and over `plume devices --kind=vm`.
+    var labsVMsEnabled: Bool {
+        didSet {
+            defaults.set(labsVMsEnabled, forKey: Key.labsVMsEnabled)
+        }
+    }
+
+    /// Labs: review tabs, for a task's changes and GitHub pull requests.
+    var labsReviewEnabled: Bool {
+        didSet {
+            defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
+        }
+    }
+
+    /// What the on-device model says about a collapsed turn.
+    var turnSummaryMode: TurnSummaryMode {
+        didSet {
+            defaults.set(turnSummaryMode.rawValue, forKey: Key.turnSummaryMode)
+        }
+    }
+
+    /// The most iOS Simulators booted at once, hand-booted ones included. `plume devices` reads
+    /// it from this domain, so it applies with the app closed.
+    var maxConcurrentSimulators: Int {
+        didSet {
+            // Assigning inside didSet doesn't run didSet again, so the write below must use the clamped value.
+            let clamped = DeviceLimits.clampedMaxSimulators(maxConcurrentSimulators)
+            if clamped != maxConcurrentSimulators { maxConcurrentSimulators = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.maxSimulatorsKey)
+        }
+    }
+
+    var maxConcurrentEmulators: Int {
+        didSet {
+            let clamped = DeviceLimits.emulators.clamped(maxConcurrentEmulators)
+            if clamped != maxConcurrentEmulators { maxConcurrentEmulators = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.emulators.key)
+        }
+    }
+
+    var maxConcurrentVMs: Int {
+        didSet {
+            let clamped = DeviceLimits.vms.clamped(maxConcurrentVMs)
+            if clamped != maxConcurrentVMs { maxConcurrentVMs = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.vms.key)
+        }
+    }
+
+    var maxBootedDevices: Int {
+        didSet {
+            let clamped = DeviceLimits.total.clamped(maxBootedDevices)
+            if clamped != maxBootedDevices { maxBootedDevices = clamped }
+            defaults.set(clamped, forKey: DeviceLimits.total.key)
         }
     }
 
@@ -1070,6 +1261,14 @@ enum LinearStateColorStrategy: String, CaseIterable {
     }
 }
 
+enum NewSessionRemoteControl: String, CaseIterable {
+    /// Follows Claude Code's `remoteControlAtStartup`, which `claude -p`
+    /// reports but never acts on.
+    case followClaudeCode
+    case on
+    case off
+}
+
 enum QueuedMessageDelivery: String, CaseIterable {
     /// Plume holds the message and sends it as a new turn after `result`.
     case endOfTurn
@@ -1078,3 +1277,19 @@ enum QueuedMessageDelivery: String, CaseIterable {
     case afterToolCall
 }
 
+nonisolated struct OpenedStackFold: Equatable, Sendable {
+    let commonDirectory: String
+    let branch: String
+
+    var plist: [String: String] { ["commonDirectory": commonDirectory, "branch": branch] }
+
+    init(commonDirectory: String, branch: String) {
+        self.commonDirectory = commonDirectory
+        self.branch = branch
+    }
+
+    init?(plist: [String: String]) {
+        guard let commonDirectory = plist["commonDirectory"], let branch = plist["branch"] else { return nil }
+        self.init(commonDirectory: commonDirectory, branch: branch)
+    }
+}

@@ -39,7 +39,8 @@ final class WorkTask {
     /// archived at all; the archive list treats nil as oldest.
     var archivedAt: Date? = nil
 
-    /// Reserved for PR/Linear integration payloads.
+    /// Read only by `TaskIntegrationsMigration`, which moves it onto a tab,
+    /// and, for a task with no agent tab, as that task's links.
     var integrationsData: Data?
 
     /// The record this task was imported from, namespaced by source app
@@ -57,12 +58,21 @@ final class WorkTask {
     /// Which agent tab's title stands in for the task in the sidebar, so
     /// dipping into a terminal tab doesn't relabel the row.
     var lastFocusedAgentTabID: UUID?
+    /// The last summary of this task's chat titles (`TaskTitleSummarizer`)
+    /// and the sorted titles it was made from, so a relaunch shows it without
+    /// waiting on the model.
+    var summarizedTitle: String? = nil
+    var summarizedChatTitles: [String] = []
     /// Each pane's selected tab, left to right, as comma-separated UUIDs.
     /// `selectedTabID` is the focused pane's and wins over its entry here.
     /// Only `TaskStore` writes it.
     var paneSelectedTabIDsRaw: String = ""
     /// The leading pane's share of the detail width.
     var splitFraction: Double = 0.5
+    /// A `TaskSurfaceKind` raw value for a task that backs one of Plume's own
+    /// sidebar entries rather than standing for work. Every task list leaves
+    /// such a task out. Nil for an ordinary task.
+    var surfaceKindRaw: String? = nil
 
     init(title: String, orderIndex: Int, group: TaskGroup? = nil) {
         self.id = UUID()
@@ -81,6 +91,18 @@ final class WorkTask {
         get { permissionModeRaw.flatMap(PermissionMode.init(rawValue:)) }
         set { permissionModeRaw = newValue?.rawValue }
     }
+
+    var surfaceKind: TaskSurfaceKind? {
+        get { surfaceKindRaw.flatMap(TaskSurfaceKind.init(rawValue:)) }
+        set { surfaceKindRaw = newValue?.rawValue }
+    }
+
+    var isSurface: Bool { surfaceKindRaw != nil }
+
+    var isReviewsSurface: Bool { surfaceKind == .reviews }
+
+    /// The tasks the sidebar lists: not archived, and no surface.
+    nonisolated static let listedPredicate = #Predicate<WorkTask> { !$0.isArchived && $0.surfaceKindRaw == nil }
 
     var lastStatus: TaskStatus {
         get { TaskStatus(migratingRawValue: lastStatusRaw) }
@@ -169,9 +191,13 @@ final class WorkTask {
     /// `paneTabIDs` for `panes` already read from this task.
     func paneTabIDs(in panes: [[TaskTab]]) -> [UUID] {
         guard panes.count > 1 else { return selectedTabID.map { [$0] } ?? [] }
-        let remembered = paneSelectedTabIDs
-        return panes.enumerated().compactMap { index, tabs in
-            let ids = tabs.map(\.id)
+        return Self.paneTabIDs(in: panes.map { $0.map(\.id) }, selected: selectedTabID, remembered: paneSelectedTabIDs)
+    }
+
+    /// `paneTabIDs` for a given selection, with `panes` as tab IDs.
+    static func paneTabIDs(in panes: [[UUID]], selected selectedTabID: UUID?, remembered: [UUID?]) -> [UUID] {
+        guard panes.count > 1 else { return selectedTabID.map { [$0] } ?? [] }
+        return panes.enumerated().compactMap { index, ids in
             if let selectedTabID, ids.contains(selectedTabID) { return selectedTabID }
             if remembered.indices.contains(index), let id = remembered[index], ids.contains(id) { return id }
             return ids.first
@@ -187,4 +213,9 @@ final class WorkTask {
     var hasNeverStarted: Bool {
         !liveTabs.contains(where: \.hasAgentSession)
     }
+}
+
+/// Which sidebar entry a surface task backs.
+nonisolated enum TaskSurfaceKind: String {
+    case reviews
 }

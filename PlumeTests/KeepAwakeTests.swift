@@ -82,7 +82,7 @@ struct KeepAwakeTests {
     }
 
     private func makeSettings() -> AppSettings {
-        AppSettings(defaults: UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!)
+        AppSettings(defaults: ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!)
     }
 
     private func makeCoordinator(
@@ -220,7 +220,7 @@ struct KeepAwakeTests {
             backgroundTaskTabs: [BackgroundTaskTab(taskID: taskID, tabID: tabID, kind: .monitor, description: nil)],
             allowsRemoteControl: false
         )
-        #expect(reasons.map(\.kind) == [.backgroundTask(.monitor, description: nil)])
+        #expect(reasons.map(\.kind) == [.backgroundTask(.monitor, description: nil, tasks: 0, monitors: 1)])
     }
 
     /// The assertion type escalates for remote clients, so dropping the
@@ -255,7 +255,7 @@ struct KeepAwakeTests {
             backgroundTaskTabs: [BackgroundTaskTab(taskID: taskID, tabID: tabID, kind: .monitor, description: nil)]
         )
 
-        #expect(reasons.map(\.kind) == [.backgroundTask(.monitor, description: nil)])
+        #expect(reasons.map(\.kind) == [.backgroundTask(.monitor, description: nil, tasks: 0, monitors: 1)])
         #expect(KeepAwakeCoordinator.decide(
             reasons: reasons, mode: .auto, power: ac, allowsBattery: false, batteryCutoffPercent: 20
         ) == .hold(SleepAssertionRequest(
@@ -296,7 +296,33 @@ struct KeepAwakeTests {
         )])
         coordinator.refresh()
 
-        #expect(coordinator.tally == (working: 1, backgroundTasks: 1, remotelyControlled: false))
+        #expect(coordinator.tally == (working: 1, backgroundTasks: 0, monitors: 1, remotelyControlled: false))
+    }
+
+    @Test func detachedProcessesUseTheExistingStayAwakeSetting() {
+        let tracker = BackgroundTaskTracker()
+        let detached = CodexDetachedProcessTracker(backgroundTasks: tracker)
+        let engine = StatusEngine(backgroundTasks: tracker)
+        let (coordinator, assertion, settings) = makeCoordinator(engine: engine)
+        let tab = UUID()
+        engine.setStatus(.awaitingReply, taskID: UUID(), tabID: tab)
+        let generation = detached.begin(tabID: tab)
+        detached.replace(tabID: tab, generation: generation, processes: [
+            CodexDetachedProcess(id: "confirmed", startedAt: Date().addingTimeInterval(-7200))
+        ])
+        settings.keepAwakeMode = .auto
+        coordinator.refresh()
+        #expect(coordinator.tally == (working: 0, backgroundTasks: 1, monitors: 0, remotelyControlled: false))
+        #expect(assertion.held != nil)
+        settings.keepAwakeMode = .never
+        coordinator.refresh()
+        #expect(assertion.held == nil)
+        settings.keepAwakeMode = .auto
+        coordinator.refresh()
+        #expect(assertion.held != nil)
+        detached.replace(tabID: tab, generation: generation, processes: [])
+        coordinator.refresh()
+        #expect(assertion.held == nil)
     }
 
     /// The panel lists one reason per tab, but the footer counts tasks.
@@ -312,7 +338,68 @@ struct KeepAwakeTests {
         coordinator.refresh()
 
         #expect(coordinator.reasons.count == 1)
-        #expect(coordinator.tally == (working: 0, backgroundTasks: 3, remotelyControlled: false))
+        #expect(coordinator.tally == (working: 0, backgroundTasks: 3, monitors: 0, remotelyControlled: false))
+    }
+
+    /// A monitor still holds the Mac awake when it is all a tab runs, and
+    /// a tab that also runs other work reads as that work while its
+    /// monitors still count as monitors.
+    @Test func aMonitorOnlyTabKeepsTheMacAwakeAsAMonitor() {
+        let tracker = BackgroundTaskTracker()
+        let engine = StatusEngine(backgroundTasks: tracker)
+        let (coordinator, assertion, _) = makeCoordinator(engine: engine)
+        let tabID = UUID()
+        engine.setStatus(.awaitingReply, taskID: UUID(), tabID: tabID)
+        tracker.replaceLive(tabID: tabID, entries: [
+            BackgroundTaskTracker.Entry(id: "m1", kind: .monitor, description: "CI", startedAt: Date(), expiresAt: nil)
+        ])
+        coordinator.refresh()
+
+        #expect(coordinator.reasons.map(\.kind) == [.backgroundTask(.monitor, description: "CI", tasks: 0, monitors: 1)])
+        #expect(coordinator.tally == (working: 0, backgroundTasks: 0, monitors: 1, remotelyControlled: false))
+        #expect(assertion.held != nil)
+
+        tracker.replaceLive(tabID: tabID, entries: [
+            BackgroundTaskTracker.Entry(id: "m1", kind: .monitor, description: "CI", startedAt: Date(), expiresAt: nil),
+            BackgroundTaskTracker.Entry(id: "b1", kind: .backgroundCommand, description: "build", startedAt: Date(), expiresAt: nil),
+        ])
+        coordinator.refresh()
+
+        #expect(coordinator.reasons.map(\.kind) == [
+            .backgroundTask(.backgroundCommand, description: "build", tasks: 1, monitors: 1)
+        ])
+        #expect(coordinator.tally == (working: 0, backgroundTasks: 1, monitors: 1, remotelyControlled: false))
+        #expect(assertion.held != nil)
+    }
+
+    @Test func aMixedTabsSummaryCountsMonitorsApart() {
+        let tracker = BackgroundTaskTracker()
+        let engine = StatusEngine(backgroundTasks: tracker)
+        let (coordinator, _, _) = makeCoordinator(engine: engine)
+        let tabID = UUID()
+        engine.setStatus(.awaitingReply, taskID: UUID(), tabID: tabID)
+        tracker.replaceLive(tabID: tabID, entries: [
+            BackgroundTaskTracker.Entry(id: "b1", kind: .backgroundCommand, startedAt: Date(), expiresAt: nil),
+            BackgroundTaskTracker.Entry(id: "m1", kind: .monitor, startedAt: Date(), expiresAt: nil),
+            BackgroundTaskTracker.Entry(id: "m2", kind: .monitor, startedAt: Date(), expiresAt: nil),
+        ])
+        coordinator.refresh()
+
+        #expect(coordinator.tally == (working: 0, backgroundTasks: 1, monitors: 2, remotelyControlled: false))
+        #expect(KeepAwakeCoordinator.summary(reasons: coordinator.reasons, mode: .auto)
+            == "Plume: 1 background task, 2 monitors")
+    }
+
+    @Test func aCommandRunMergedIntoAMonitorReasonReadsAsTheCommand() {
+        let taskID = UUID()
+        let tabID = UUID()
+        let reasons = KeepAwakeCoordinator.deriveReasons(
+            activeTabs: [],
+            remoteControlledTabs: [],
+            backgroundTaskTabs: [BackgroundTaskTab(taskID: taskID, tabID: tabID, kind: .monitor, description: nil)],
+            commandTabs: [(taskID: taskID, tabID: tabID, command: "make")]
+        )
+        #expect(reasons.map(\.kind) == [.backgroundTask(.backgroundCommand, description: "make", tasks: 1, monitors: 1)])
     }
 
     /// `pmset -g assertions` mangles anything but ASCII, and the em dash in a
@@ -327,7 +414,7 @@ struct KeepAwakeTests {
             ),
             mode: .auto
         )
-        #expect(one == "Plume: 1 background task")
+        #expect(one == "Plume: 1 monitor")
         #expect(one.allSatisfy { $0.isASCII })
 
         let several = KeepAwakeCoordinator.summary(
@@ -341,7 +428,7 @@ struct KeepAwakeTests {
             ),
             mode: .auto
         )
-        #expect(several == "Plume: 1 tab working, 2 background tasks")
+        #expect(several == "Plume: 1 tab working, 1 background task, 1 monitor")
         #expect(several.allSatisfy { $0.isASCII })
     }
 
@@ -601,16 +688,16 @@ struct KeepAwakeTests {
     @Test func theSidebarTallyCountsWhatIsHolding() {
         let engine = StatusEngine()
         let (coordinator, _, _) = makeCoordinator(engine: engine)
-        #expect(coordinator.tally == (working: 0, backgroundTasks: 0, remotelyControlled: false))
+        #expect(coordinator.tally == (working: 0, backgroundTasks: 0, monitors: 0, remotelyControlled: false))
 
         let taskID = UUID()
         engine.setStatus(.working, taskID: taskID, tabID: UUID())
         coordinator.refresh()
-        #expect(coordinator.tally == (working: 1, backgroundTasks: 0, remotelyControlled: false))
+        #expect(coordinator.tally == (working: 1, backgroundTasks: 0, monitors: 0, remotelyControlled: false))
 
         engine.setStatus(.working, taskID: taskID, tabID: UUID())
         coordinator.refresh()
-        #expect(coordinator.tally == (working: 2, backgroundTasks: 0, remotelyControlled: false))
+        #expect(coordinator.tally == (working: 2, backgroundTasks: 0, monitors: 0, remotelyControlled: false))
     }
 
     // MARK: - The assertion itself
@@ -1051,7 +1138,7 @@ struct KeepAwakeTests {
     // MARK: - Settings
 
     @Test func modeDefaultsToAutoAndPersists() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         #expect(settings.keepAwakeMode == .auto)
         #expect(settings.keepsAwakeOnBattery == false)
@@ -1068,13 +1155,13 @@ struct KeepAwakeTests {
     }
 
     @Test func anUnrecognizedModeFallsBackToAuto() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         defaults.set("sometimes", forKey: "keepAwakeModeRaw")
         #expect(AppSettings(defaults: defaults).keepAwakeMode == .auto)
     }
 
     @Test func batteryCutoffDefaultsTo20AndPersists() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         #expect(settings.keepAwakeBatteryCutoffPercent == 20)
 
@@ -1084,7 +1171,7 @@ struct KeepAwakeTests {
     }
 
     @Test func lidClosedThermalCutoffDefaultsToSeriousAndPersists() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         #expect(settings.lidClosedThermalCutoff == .serious)
 
@@ -1094,7 +1181,7 @@ struct KeepAwakeTests {
     }
 
     @Test func anUnrecognizedThermalCutoffFallsBackToSerious() {
-        let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         defaults.set("scorching", forKey: "lidClosedThermalCutoffRaw")
         #expect(AppSettings(defaults: defaults).lidClosedThermalCutoff == .serious)
     }

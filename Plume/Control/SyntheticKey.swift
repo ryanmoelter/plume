@@ -1,8 +1,10 @@
 #if DEBUG
 import AppKit
 import Carbon.HIToolbox
+import os
+import Synchronization
 
-/// Posts a key press into a window from inside the process, without activating
+/// Sends a key press to a window from inside the process, without activating
 /// the app.
 ///
 /// This is the only way to test a keyboard shortcut for real. A menu item's
@@ -69,7 +71,8 @@ enum SyntheticKey {
     }
 
     /// Delivers `shortcut` as a down/up pair to `window`, and returns the key
-    /// code it pressed.
+    /// code it pressed once the press is handled, or once a modal it started
+    /// is running.
     ///
     /// The window is made key (not activated) first: a shortcut is dispatched
     /// relative to the key window, and a hidden scratch instance may have
@@ -87,26 +90,113 @@ enum SyntheticKey {
         // `charactersIgnoringModifiers` is what both the menu and
         // `TerminalShortcutMonitor` match on, so it carries the unmodified
         // character while `characters` carries what the chord composes to.
-        let bare = String(shortcut.key)
+        let isBacktab = shortcut.key == "\t" && flags.contains(.shift)
+        // AppKit reports Shift-Tab as backtab in both fields.
+        let bare = isBacktab ? "\u{19}" : String(shortcut.key)
+        let characters: String
+        if namedKey != nil || isBacktab {
+            characters = bare
+        } else {
+            characters = composed(code, flags: flags) ?? bare
+        }
         func event(_ type: NSEvent.EventType) -> NSEvent? {
             NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: flags,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, characters: namedKey != nil ? bare : (composed(code, flags: flags) ?? bare),
+                context: nil, characters: characters,
                 charactersIgnoringModifiers: bare, isARepeat: false, keyCode: UInt16(code)
             )
         }
         guard let down = event(.keyDown), let up = event(.keyUp) else {
             throw ControlError.unsupported("could not build a key event")
         }
-        window.makeKey()
-        NSApp.postEvent(down, atStart: false)
-        NSApp.postEvent(up, atStart: false)
-        // Two yields: the first lets AppKit pump the posted events, the second
-        // lets whatever they triggered settle before the caller reads state.
+        // Both are only touched on the main thread, inside the block below.
+        nonisolated(unsafe) let keyDown = down, keyUp = up
+        let delivery = Delivery()
+        Log.control.debug("key wait start: \(shortcut.displayName, privacy: .public)")
+        let outcome = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                delivery.attach(continuation)
+                // A run-loop block rather than main-actor work: a chord whose
+                // action runs a modal (⌘Q with an agent running) blocks inside
+                // `sendEvent`, and only work outside a main-queue block lets the
+                // modal's run loop drain the main queue, where this hop returns.
+                RunLoop.main.perform(inModes: [.common]) {
+                    MainActor.assumeIsolated {
+                        guard delivery.begin() else { return }
+                        DispatchQueue.main.async { delivery.resume(.delivered) }
+                        // Sent rather than posted: AppKit routes a key event to
+                        // whichever window is key when it is dequeued, and another
+                        // window can take key status before then.
+                        window.makeKey()
+                        NSApp.sendEvent(keyDown)
+                        NSApp.sendEvent(keyUp)
+                        UndoEventGrouping.endEventGroups()
+                        delivery.resume(.delivered)
+                    }
+                }
+            }
+        } onCancel: {
+            delivery.resume(.cancelled(started: false))
+        }
+        Log.control.debug("key wait end: \(String(describing: outcome), privacy: .public)")
+        switch outcome {
+        case .delivered: break
+        case .cancelled(started: false):
+            throw ControlError.unsupported("cancelled before the run loop ran the key press")
+        case .cancelled(started: true):
+            throw ControlError.unsupported("cancelled while the key press was being handled")
+        }
+        // Lets whatever the press triggered settle before the caller reads state.
         await Task.yield()
         await Task.yield()
         return code
+    }
+
+    /// Resumes the press's wait exactly once, whether the press is handled or
+    /// the task is cancelled first, and keeps a cancelled press from being sent.
+    private nonisolated final class Delivery: Sendable {
+        enum Outcome: Sendable {
+            case delivered
+            case cancelled(started: Bool)
+        }
+
+        private struct State {
+            var continuation: CheckedContinuation<Outcome, Never>?
+            var outcome: Outcome?
+            var hasStarted = false
+        }
+
+        private let state = Mutex(State())
+
+        func attach(_ continuation: CheckedContinuation<Outcome, Never>) {
+            let early = state.withLock { state -> Outcome? in
+                if state.outcome == nil { state.continuation = continuation }
+                return state.outcome
+            }
+            if let early { continuation.resume(returning: early) }
+        }
+
+        /// False once the wait has been cancelled, so the press is not sent.
+        func begin() -> Bool {
+            state.withLock { state in
+                guard state.outcome == nil else { return false }
+                state.hasStarted = true
+                return true
+            }
+        }
+
+        func resume(_ outcome: Outcome) {
+            let pending = state.withLock { state -> (CheckedContinuation<Outcome, Never>, Outcome)? in
+                guard state.outcome == nil else { return nil }
+                var resolved = outcome
+                if case .cancelled = outcome { resolved = .cancelled(started: state.hasStarted) }
+                state.outcome = resolved
+                defer { state.continuation = nil }
+                return state.continuation.map { ($0, resolved) }
+            }
+            if let (continuation, resolved) = pending { continuation.resume(returning: resolved) }
+        }
     }
 
     private static func composed(_ code: CGKeyCode, flags: NSEvent.ModifierFlags) -> String? {
@@ -139,6 +229,19 @@ enum SyntheticKey {
         }
         guard status == noErr, length > 0 else { return nil }
         return String(utf16CodeUnits: characters, count: length)
+    }
+}
+
+/// Closes every undo manager's per-event group. `NSApplication.run` does
+/// this after each event it dequeues, and an event handed straight to
+/// `sendEvent` skips it, so without this every synthetic key lands in one
+/// undo group and a single undo takes back all of them.
+@MainActor
+enum UndoEventGrouping {
+    static func endEventGroups() {
+        let selector = NSSelectorFromString("_endTopLevelGroupings")
+        guard UndoManager.responds(to: selector) else { return }
+        _ = (UndoManager.self as AnyObject).perform(selector)
     }
 }
 #endif

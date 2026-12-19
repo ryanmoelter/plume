@@ -257,18 +257,16 @@ struct SubagentStatusTests {
         #expect(SubagentStatusDeriver.derive(transcript: transcript(lines), parentSignal: .completed) == .done)
     }
 
-    /// A background agent's completion never touches the spawning call, so a
-    /// `task_status` attachment in the parent is the only record of it.
-    @Test func aTaskNotificationCompletesABackgroundAgent() {
+    @Test func aCompletedTaskStatusCompletesABackgroundAgent() {
         let parent = Data(#"{"type":"attachment","uuid":"p1","attachment":{"type":"task_status","taskId":"a1","taskType":"local_agent","status":"completed"}}"#.utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .completed)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .completed)
     }
 
     @Test func aCompletedSpawnResultIsAParentCompletion() {
         let parent = Data(#"{"type":"user","uuid":"p1","toolUseResult":{"status":"completed","agentId":"a1","content":"the report"}}"#.utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .completed)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .completed)
     }
 
     /// The status is read rather than the result text, so the launch ack needs
@@ -276,7 +274,7 @@ struct SubagentStatusTests {
     @Test func anAsyncLaunchIsOnlyALaunch() {
         let parent = Data(#"{"type":"user","uuid":"p1","toolUseResult":{"status":"async_launched","isAsync":true,"agentId":"a1"}}"#.utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .launched)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .launched)
     }
 
     /// An async agent's launch is recorded first and its report later, so the
@@ -287,7 +285,7 @@ struct SubagentStatusTests {
             #"{"type":"attachment","uuid":"p2","attachment":{"type":"task_status","taskId":"a1","status":"completed"}}"#,
         ].joined(separator: "\n").utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .completed)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .completed)
     }
 
     /// A `toolUseResult` is sometimes a bare string rather than an object, and
@@ -300,8 +298,8 @@ struct SubagentStatusTests {
 
         let results = SubagentSpawnResults(parentData: parent)
 
-        #expect(results.signal(forAgentID: "a1") == .completed)
-        #expect(results.signal(forAgentID: "missing") == nil)
+        #expect(results.signal(forAgentID: "a1", toolUseID: nil) == .completed)
+        #expect(results.signal(forAgentID: "missing", toolUseID: nil) == nil)
     }
 
     private func taskNotification(agentID: String, status: String = "completed") -> String {
@@ -320,7 +318,7 @@ struct SubagentStatusTests {
             resume(agentID: "a1"),
         ].joined(separator: "\n").utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .launched)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .launched)
     }
 
     @Test func aResumedAgentsNextNotificationCompletesItAgain() {
@@ -331,7 +329,7 @@ struct SubagentStatusTests {
             taskNotification(agentID: "a1"),
         ].joined(separator: "\n").utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .completed)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .completed)
     }
 
     /// The shape a blocking `TaskOutput` writes, which carries no notification.
@@ -346,7 +344,7 @@ struct SubagentStatusTests {
             taskOutput(agentID: "a1"),
         ].joined(separator: "\n").utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .completed)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .completed)
     }
 
     @Test func aTimedOutTaskOutputLeavesTheAgentLaunched() {
@@ -355,7 +353,7 @@ struct SubagentStatusTests {
             taskOutput(agentID: "a1", retrieval: "timeout", status: "running"),
         ].joined(separator: "\n").utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .launched)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .launched)
     }
 
     @Test func aResumedAgentThatIsKilledIsInterrupted() {
@@ -364,7 +362,7 @@ struct SubagentStatusTests {
             resume(agentID: "a1"),
             taskNotification(agentID: "a1", status: "killed"),
         ].joined(separator: "\n").utf8)
-        let signal = SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1")
+        let signal = SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil)
 
         #expect(signal == .stopped)
         #expect(SubagentStatusDeriver.derive(
@@ -379,7 +377,61 @@ struct SubagentStatusTests {
             resume(agentID: "a1"),
         ].joined(separator: "\n").utf8)
 
-        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1") == .launched)
+        #expect(SubagentSpawnResults(parentData: parent).signal(forAgentID: "a1", toolUseID: nil) == .launched)
+    }
+
+    private func taskStatus(agentID: String, status: String) -> String {
+        #"{"type":"attachment","uuid":"\#(UUID().uuidString)","attachment":{"type":"task_status","taskId":"\#(agentID)","taskType":"local_agent","status":"\#(status)"}}"#
+    }
+
+    private func signal(after lines: [String]) -> SubagentParentSignal? {
+        SubagentSpawnResults(parentData: Data(lines.joined(separator: "\n").utf8))
+            .signal(forAgentID: "a1", toolUseID: nil)
+    }
+
+    private let asyncLaunch = #"{"type":"user","uuid":"p1","toolUseResult":{"status":"async_launched","isAsync":true,"agentId":"a1"}}"#
+
+    /// A compaction writes a `running` snapshot for each background agent
+    /// still alive.
+    @Test func aRunningSnapshotLeavesTheAgentWorking() {
+        let signal = signal(after: [asyncLaunch, taskStatus(agentID: "a1", status: "running")])
+
+        #expect(signal == .launched)
+        #expect(SubagentStatusDeriver.derive(
+            transcript: transcript([toolUse(id: "t1", name: "Bash", stopReason: "tool_use")]),
+            parentSignal: signal
+        ) == .working)
+    }
+
+    @Test func aSnapshotWithAnUnknownStatusIsNoSignal() {
+        #expect(signal(after: [taskStatus(agentID: "a1", status: "pending")]) == nil)
+        #expect(signal(after: [asyncLaunch, taskStatus(agentID: "a1", status: "pending")]) == .launched)
+    }
+
+    @Test func aRunningSnapshotNeverReopensAFinishedAgent() {
+        #expect(signal(after: [
+            asyncLaunch, taskNotification(agentID: "a1"), taskStatus(agentID: "a1", status: "running"),
+        ]) == .completed)
+        #expect(signal(after: [
+            asyncLaunch, taskNotification(agentID: "a1", status: "killed"), taskStatus(agentID: "a1", status: "running"),
+        ]) == .stopped)
+    }
+
+    @Test func aCompletionAfterARunningSnapshotFinishesTheAgent() {
+        #expect(signal(after: [
+            asyncLaunch, taskStatus(agentID: "a1", status: "running"), taskNotification(agentID: "a1"),
+        ]) == .completed)
+    }
+
+    @Test func aResumedAgentStaysOpenThroughARunningSnapshot() {
+        #expect(signal(after: [
+            asyncLaunch, taskNotification(agentID: "a1"), resume(agentID: "a1"), taskStatus(agentID: "a1", status: "running"),
+        ]) == .launched)
+    }
+
+    @Test func aSnapshotReportsAFailedOrKilledAgent() {
+        #expect(signal(after: [asyncLaunch, taskStatus(agentID: "a1", status: "failed")]) == .failed)
+        #expect(signal(after: [asyncLaunch, taskStatus(agentID: "a1", status: "killed")]) == .stopped)
     }
 
     /// Between the resume and its first closed response, the previous run's

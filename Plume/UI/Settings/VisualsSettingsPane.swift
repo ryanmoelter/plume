@@ -3,6 +3,10 @@ import SwiftUI
 struct VisualsSettingsPane: View {
     @State private var settings = AppSettings.shared
 
+    /// Read in `body`, so the line follows Apple Intelligence turning on or
+    /// off while the pane is open.
+    private var turnSummaryAvailability: TurnSummaryAvailability { ChatTurnSummaries.defaultModel.availability }
+
     var body: some View {
         Form {
             ThemeSettingsSection()
@@ -45,6 +49,12 @@ struct VisualsSettingsPane: View {
                         value: settings.sidebarBoldTaskNames ? "on" : "off",
                         invoke: { settings.sidebarBoldTaskNames.toggle() }
                     )
+                Toggle("Bold agents that need attention", isOn: $settings.sidebarBoldsAgentsNeedingAttention)
+                    .plumeID(
+                        AccessibilityID.settingsSidebarBoldAgentAttentionToggle,
+                        value: settings.sidebarBoldsAgentsNeedingAttention ? "on" : "off",
+                        invoke: { settings.sidebarBoldsAgentsNeedingAttention.toggle() }
+                    )
             } header: {
                 Text("Sidebar")
             }
@@ -83,6 +93,32 @@ struct VisualsSettingsPane: View {
                     Text("Relative to text size")
                         .foregroundStyle(.secondary)
                 }
+
+                Toggle(isOn: $settings.collapsesFinishedTurns) {
+                    Text("Collapse each turn's work")
+                }
+                .plumeID(
+                    AccessibilityID.settingsCollapseFinishedTurnsToggle,
+                    value: settings.collapsesFinishedTurns ? "on" : "off",
+                    invoke: { settings.collapsesFinishedTurns.toggle() }
+                )
+
+                Picker(selection: $settings.turnSummaryMode) {
+                    ForEach(TurnSummaryMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                } label: {
+                    Text("Collapsed turn summaries")
+                    Text(turnSummaryAvailability.explanation)
+                        .foregroundStyle(.secondary)
+                        .plumeID("turn-summary-availability", value: turnSummaryAvailability.explanation)
+                }
+                .plumeID(
+                    AccessibilityID.turnSummaryPicker,
+                    value: settings.turnSummaryMode.rawValue,
+                    setValue: { raw in TurnSummaryMode(rawValue: raw).map { settings.turnSummaryMode = $0 } }
+                )
+                .disabled(!settings.collapsesFinishedTurns)
             } header: {
                 Text("Chat")
             }

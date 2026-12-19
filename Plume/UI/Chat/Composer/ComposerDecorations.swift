@@ -26,6 +26,8 @@ enum ComposerDecorations {
     }
 
     struct ReferenceChip: Equatable {
+        /// The token, trigger included.
+        var range: NSRange
         /// One per line the token occupies.
         var rects: [NSRect]
         var iconRect: NSRect
@@ -41,9 +43,14 @@ enum ComposerDecorations {
 
     /// A chip's title, drawn from the left end of its baseline.
     struct Title: Equatable {
+        /// What is drawn: the title, or its start and an ellipsis when it
+        /// is wider than `width`.
         var text: String
         var baselineOrigin: NSPoint
         var font: NSFont
+        /// The room the chip holds for it.
+        var width: CGFloat
+        var isCut: Bool
     }
 
     struct Decorations: Equatable {
@@ -219,8 +226,8 @@ enum ComposerDecorations {
         }
 
         var decorations = Decorations()
-        decorations.chips = chipRects(structure.inlineCode.filter(isShown), context)
-        let references = references ?? (textView as? ComposerNSTextView)?.referenceChips ?? []
+        decorations.chips = chipRects(structure.inlineCode(inLines: shown), context)
+        let references = references ?? (textView as? MarkdownTextView)?.referenceChips ?? []
         decorations.referenceChips = referenceChipRects(references.filter { isShown($0.range) }, context)
         decorations.codeBoxes = structure.codeRuns.filter { $0.overlaps(shown) }.compactMap { run in
             codeBoxRect(lines[run.lowerBound], lines[run.upperBound], context)
@@ -266,6 +273,16 @@ enum ComposerDecorations {
 
     // MARK: - Shared state
 
+    static func containerWidth(of textView: NSTextView) -> CGFloat {
+        let width = textView.textContainer?.size.width ?? textView.bounds.width
+        return width > 0 ? width : textView.bounds.width
+    }
+
+    /// The trailing edge of the visible text column, in view coordinates.
+    static func columnEnd(of textView: NSTextView) -> CGFloat {
+        textView.textContainerOrigin.x + containerWidth(of: textView) - (textView.textContainer?.lineFragmentPadding ?? 0)
+    }
+
     private struct Context {
         let textView: NSTextView
         let layoutManager: NSTextLayoutManager
@@ -279,14 +296,9 @@ enum ComposerDecorations {
             textView.textContainer?.lineFragmentPadding ?? 0
         }
 
-        private var containerWidth: CGFloat {
-            let width = textView.textContainer?.size.width ?? textView.bounds.width
-            return width > 0 ? width : textView.bounds.width
-        }
-
         /// The leading edge of the visible text column, in view coordinates.
         var columnStart: CGFloat { origin.x + lineFragmentPadding }
-        var columnEnd: CGFloat { origin.x + containerWidth - lineFragmentPadding }
+        var columnEnd: CGFloat { ComposerDecorations.columnEnd(of: textView) }
 
         /// The typographic bounds of the first line `line` lays out, in view
         /// coordinates. The empty line after a trailing newline has no
@@ -433,7 +445,8 @@ enum ComposerDecorations {
     }
 
     /// A code chip's rects around the token, the icon squares at its hidden
-    /// trigger's glyph, and any title after them.
+    /// trigger's glyph, and any title after them, none of them past the
+    /// column's end. An icon that would cross it isn't drawn.
     private static func referenceChipRects(_ chips: [ComposerReferenceChip], _ context: Context) -> [ReferenceChip] {
         let padding = context.metrics.chipPadding
         let chipMetrics = ReferenceChipMetrics(fontSize: context.metrics.fontSize)
@@ -449,33 +462,65 @@ enum ComposerDecorations {
             frames[frames.count - 1].size.width += padding - trailingKern / 2
             let rects = merged(frames.map { frame in
                 let minX = max(context.columnStart, frame.minX)
-                return NSRect(x: minX, y: frame.minY, width: frame.maxX - minX, height: frame.height)
+                return NSRect(x: minX, y: frame.minY, width: max(0, min(frame.maxX, context.columnEnd) - minX), height: frame.height)
             })
             guard let firstLine = rects.first else { return nil }
             let leadingX = max(context.columnStart, iconX)
             let icons = chipMetrics.iconRects(leadingX: leadingX, chipMidY: firstLine.midY, brand: chip.brand)
+            let columnEnd = context.columnEnd
+            func inColumn(_ icon: NSRect) -> NSRect {
+                icon.maxX <= columnEnd ? icon : NSRect(x: icon.minX, y: icon.minY, width: 0, height: icon.height)
+            }
             let title = chip.title.flatMap { text in
                 context.baseline(at: chip.range.location).map { baseline in
-                    Title(
-                        text: text,
-                        baselineOrigin: NSPoint(x: leadingX + chipMetrics.triggerKern(brand: chip.brand), y: baseline),
-                        font: context.font(at: NSMaxRange(chip.range) - 1) ?? context.metrics.body
+                    let font = context.font(at: NSMaxRange(chip.range) - 1) ?? context.metrics.body
+                    let x = leadingX + chipMetrics.triggerKern(brand: chip.brand)
+                    let natural = MarkdownComposerStyler.titleWidth(text, font: font)
+                    let width = max(0, min(chip.titleWidthLimit.map { min($0, natural) } ?? natural, columnEnd - x))
+                    let drawn = cutTitle(text, toWidth: width, font: font)
+                    return Title(
+                        text: drawn,
+                        baselineOrigin: NSPoint(x: x, y: baseline),
+                        font: font,
+                        width: width,
+                        isCut: drawn != text
                     )
                 }
             }
+            var toolTip = chip.toolTip
+            if let title, !title.isCut { toolTip?.shownTitle = chip.title }
             return ReferenceChip(
+                range: chip.range,
                 rects: rects,
-                iconRect: icons.status,
+                iconRect: inColumn(icons.status),
                 glyph: chip.glyph,
                 tint: chip.tint,
                 wash: chip.wash,
-                brandRect: icons.brand,
+                brandRect: icons.brand.map(inColumn),
                 brand: chip.brand,
                 textTint: chip.textTint,
                 title: title,
-                toolTip: chip.toolTip
+                toolTip: toolTip
             )
         }
+    }
+
+    private struct CutTitleKey: Hashable {
+        var title: String
+        var width: CGFloat
+        var font: NSFont
+    }
+
+    /// Every redraw asks again, so the cut is kept. Cleared when full.
+    private static var cutTitles: [CutTitleKey: String] = [:]
+
+    private static func cutTitle(_ title: String, toWidth width: CGFloat, font: NSFont) -> String {
+        let key = CutTitleKey(title: title, width: width, font: font)
+        if let cut = cutTitles[key] { return cut }
+        if cutTitles.count >= 256 { cutTitles.removeAll() }
+        let cut = ComposerReferenceTitleFit.cut(title, toWidth: width, font: font)
+        cutTitles[key] = cut
+        return cut
     }
 
     /// Unions rects that sit on the same line and touch, so one span never
@@ -499,7 +544,7 @@ enum ComposerDecorations {
     /// layout where things are.
     struct Structure {
         let lines: [MarkdownLine]
-        let inlineCode: [NSRange]
+        private let highlight: MarkdownHighlighter.Highlight
         /// Each fenced block's lines, from its opening fence through its
         /// closing one, or to the end of the text when it is unclosed.
         let codeRuns: [ClosedRange<Int>]
@@ -507,15 +552,16 @@ enum ComposerDecorations {
         let quoteRuns: [(level: Int, lines: ClosedRange<Int>)]
 
         init(text: String) {
-            lines = MarkdownLineStructure.lines(in: text)
-            inlineCode = MarkdownHighlighter.spans(in: text).filter { $0.style == .inlineCode }.map(\.range)
+            highlight = MarkdownHighlighter.highlight(in: text)
+            lines = highlight.parse.lines
 
             var codeRuns: [ClosedRange<Int>] = []
             var start: Int?
             var isOpen = false
             var quoteRuns: [(level: Int, lines: ClosedRange<Int>)] = []
             var quoteStarts: [Int] = []
-            for (index, line) in lines.enumerated() {
+            for index in lines.indices {
+                let line = lines[index]
                 while quoteStarts.count > line.quoteLevel, let open = quoteStarts.popLast() {
                     quoteRuns.append((quoteStarts.count, open...(index - 1)))
                 }
@@ -544,6 +590,10 @@ enum ComposerDecorations {
             }
             self.codeRuns = codeRuns
             self.quoteRuns = quoteRuns
+        }
+
+        func inlineCode(inLines indices: ClosedRange<Int>) -> [NSRange] {
+            highlight.spans(inLines: indices).filter { $0.style == .inlineCode }.map(\.range)
         }
     }
 

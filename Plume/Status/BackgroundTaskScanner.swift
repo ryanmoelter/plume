@@ -17,11 +17,15 @@ nonisolated enum BackgroundTaskResult {
         /// acknowledgement names one; Monitor and Bash announce the id alone,
         /// so for those the scanner reads the call's own `description`.
         let description: String?
+        /// Where the CLI writes the task's output. Only the Bash
+        /// acknowledgement names it.
+        let outputPath: String?
 
-        init(id: String, expiry: Duration?, description: String? = nil) {
+        init(id: String, expiry: Duration?, description: String? = nil, outputPath: String? = nil) {
             self.id = id
             self.expiry = expiry
             self.description = description
+            self.outputPath = outputPath
         }
     }
 
@@ -37,7 +41,7 @@ nonisolated enum BackgroundTaskResult {
         },
         Shape(prefix: "Command running in background with ID: ") { rest in
             guard let id = token(upTo: ".", in: rest) else { return nil }
-            return Started(id: id, expiry: nil)
+            return Started(id: id, expiry: nil, outputPath: outputPath(in: rest))
         },
         Shape(prefix: "agentId: ") { rest in
             let id = String(rest.prefix { !$0.isWhitespace })
@@ -87,6 +91,17 @@ nonisolated enum BackgroundTaskResult {
         return text
     }
 
+    /// The path runs to its `.output` extension; the sentence's own period
+    /// follows it.
+    private static func outputPath(in rest: Substring) -> String? {
+        guard let start = rest.range(of: "Output is being written to: "),
+              let end = rest[start.upperBound...].range(of: ".output")
+        else { return nil }
+        let path = rest[start.upperBound..<end.upperBound]
+        guard path.hasPrefix("/"), !path.contains(where: \.isNewline) else { return nil }
+        return String(path)
+    }
+
     private static func number(in text: Substring) -> Int? {
         let digits = text.prefix { $0.isNumber }
         return digits.isEmpty ? nil : Int(digits)
@@ -118,7 +133,7 @@ nonisolated enum BackgroundTaskScanner {
     /// tracking it here too would answer for the same work twice.
     private static let alwaysBackground: [String: BackgroundTaskTracker.Kind] = [
         "Monitor": .monitor,
-        "Workflow": .workflow,
+        WorkflowLaunch.toolName: .workflow,
     ]
     private static let backgroundWhenAsked: [String: BackgroundTaskTracker.Kind] = [
         "Bash": .backgroundCommand,
@@ -146,12 +161,39 @@ nonisolated enum BackgroundTaskScanner {
         return state.inFlight
     }
 
+    /// What each background task a subagent's own calls announced is, by
+    /// task id. Read from the parsed messages a subagent read already holds,
+    /// so the live list can name a subagent's `Monitor` without a second
+    /// parse of its file.
+    static func names(in messages: [ChatMessage]) -> [String: BackgroundTaskTracker.Name] {
+        var names: [String: BackgroundTaskTracker.Name] = [:]
+        for message in messages {
+            for block in message.blocks {
+                guard case .toolCall(let call) = block,
+                      let kind = alwaysBackground[call.name],
+                      let result = call.result,
+                      let started = BackgroundTaskResult.parse(result)
+                else { continue }
+                let summary = call.summary
+                names[started.id] = BackgroundTaskTracker.Name(
+                    kind: kind,
+                    description: summary.descriptionIsModelWritten ? summary.description : nil
+                )
+            }
+        }
+        return names
+    }
+
     /// The scan fed one line at a time, so a transcript that only grew needs
     /// only its new lines read.
     nonisolated struct State: Sendable {
         private var launchByToolUseID: [String: Launch] = [:]
         private var entries: [String: BackgroundTaskTracker.Entry] = [:]
         private var stopsAtFirstEvent: Set<String> = []
+        /// Each `tasks` folder the transcript names, by the session id in its
+        /// path, newest last. A Monitor writes there too, though its
+        /// acknowledgement names no path.
+        private(set) var tasksDirectories: [String: String] = [:]
 
         init() {}
 
@@ -192,8 +234,10 @@ nonisolated enum BackgroundTaskScanner {
                         kind: launch.kind,
                         description: started.description ?? launch.description,
                         startedAt: startedAt,
-                        expiresAt: started.expiry.map { startedAt.addingTimeInterval($0.seconds) }
+                        expiresAt: started.expiry.map { startedAt.addingTimeInterval($0.seconds) },
+                        outputPath: started.outputPath
                     )
+                    if let path = started.outputPath { learnTasksDirectory(from: path) }
                     // Only a persistent monitor declares no end, so an
                     // announcement naming none overrides the call's argument.
                     if launch.stopsAtFirstEvent, started.expiry != nil {
@@ -201,6 +245,12 @@ nonisolated enum BackgroundTaskScanner {
                     }
                 default:
                     continue
+                }
+            }
+
+            if entry.type == "queue-operation", let content = entry.systemContent {
+                for path in BackgroundTaskScanner.tagValues("output-file", in: content[...]) {
+                    learnTasksDirectory(from: path)
                 }
             }
 
@@ -212,6 +262,12 @@ nonisolated enum BackgroundTaskScanner {
 
         var inFlight: [BackgroundTaskTracker.Entry] {
             entries.values.sorted { $0.startedAt < $1.startedAt }
+        }
+
+        private mutating func learnTasksDirectory(from path: String) {
+            let directory = (path as NSString).deletingLastPathComponent
+            guard let sessionID = BackgroundTaskOutput.sessionID(ofTasksDirectory: directory) else { return }
+            tasksDirectories[sessionID] = directory
         }
     }
 

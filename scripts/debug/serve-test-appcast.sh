@@ -143,11 +143,14 @@ PUB_DATE="$(LC_ALL=C date -u +'%a, %d %b %Y %H:%M:%S %z')"
 ENCLOSURE_URL="http://localhost:$PORT/$(basename "$ZIP")"
 APPCAST="$TMP/appcast.xml"
 
-HOST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$SRC/Contents/Info.plist")"
-
-# A synthetic CHANGELOG.md, run through the same path a real release takes.
+# The repo's CHANGELOG.md under a synthetic section for this build, run
+# through the same path a real release takes. Sparkle hides the sections the
+# running build already has, so the window shows the test section plus every
+# stable release newer than the running build. A draft section renders like
+# any other, since testing mid-cycle is the usual case.
 CHANGELOG="$TMP/CHANGELOG.md"
-cat >"$CHANGELOG" <<NOTES
+{
+  cat <<NOTES
 # Changelog
 
 ## $VERSION ($BUILD)
@@ -156,15 +159,13 @@ This is **local test build $VERSION** served by \`scripts/debug/serve-test-appca
 - Not a real release — the version and build number are made up.
 - Confirms Sparkle can find, verify, and install an update end to end.
 
-### Recently
-
-- $HOST_VERSION: whatever the running build shipped.
-- Highlights from the few releases before this one, for anyone who skipped them.
 NOTES
+  sed -e '1,/^## /{/^## /!d;}' -e 's/^## Draft: /## /' "$(dirname "${BASH_SOURCE[0]}")/../../CHANGELOG.md"
+} >"$CHANGELOG"
 
-mkdir -p "$TMP/notes"
-changelog_split "$CHANGELOG" "$TMP/notes" >/dev/null || fail "could not read the test release notes"
-NOTES_FILE="$TMP/notes/1.md"
+NOTES_HTML="$TMP/notes.html"
+changelog_notes_html "$CHANGELOG" "" >"$NOTES_HTML" \
+  || fail "could not convert the release notes in CHANGELOG.md"
 
 echo "--- building appcast ---"
 {
@@ -178,8 +179,8 @@ echo "--- building appcast ---"
   printf '      <sparkle:version>%s</sparkle:version>\n' "$BUILD"
   printf '      <sparkle:shortVersionString>%s</sparkle:shortVersionString>\n' "$VERSION"
   printf '      <sparkle:minimumSystemVersion>%s</sparkle:minimumSystemVersion>\n' "$MIN_SYSTEM_VERSION"
-  printf '      <description sparkle:format="markdown"><![CDATA[\n'
-  cdata_escape <"$NOTES_FILE"
+  printf '      <description><![CDATA[\n'
+  cdata_escape <"$NOTES_HTML"
   printf '\n]]></description>\n'
   printf '      <enclosure url="%s" sparkle:edSignature="%s" length="%s" type="application/octet-stream" />\n' \
     "$(xml_escape <<<"$ENCLOSURE_URL")" "$ED_SIGNATURE" "$ZIP_LENGTH"

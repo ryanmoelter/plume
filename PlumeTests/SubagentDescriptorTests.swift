@@ -19,6 +19,16 @@ struct SubagentDescriptorTests {
         #expect(descriptor?.toolUseID == "toolu_1")
     }
 
+    @Test func aNestedSidecarNamesItsParentAgent() {
+        let nested = SubagentMetadataReader.decode(Data(#"""
+        {"agentType":"general-purpose","parentAgentId":"ac0af37afb04be7e1","spawnDepth":2,"requestShape":"foreground"}
+        """#.utf8))
+        let topLevel = SubagentMetadataReader.decode(Data(#"{"agentType":"general-purpose","spawnDepth":1}"#.utf8))
+
+        #expect(nested?.parentAgentID == "ac0af37afb04be7e1")
+        #expect(topLevel?.parentAgentID == nil)
+    }
+
     /// A stopped agent's sidecar can carry no description at all.
     @Test func aSidecarWithNoDescriptionStillNamesItsType() {
         let descriptor = SubagentMetadataReader.decode(Data(#"{"agentType":"Explore","stoppedByUser":true}"#.utf8))
@@ -67,6 +77,27 @@ struct SubagentDescriptorTests {
         #expect(descriptors["a807fe56"]?.toolUseID == "toolu_1")
     }
 
+    @Test func aForkedSkillIsNamedForTheSkill() {
+        let descriptors = SubagentSpawnScanner.descriptors(in: data([
+            #"""
+            {"type":"assistant","uuid":"a1","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"code-review","args":"high main...HEAD"}}]}}
+            """#,
+            #"""
+            {"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Skill completed (forked execution)."}]},"toolUseResult":{"success":true,"commandName":"code-review","status":"forked","agentId":"a5c8ad46fa6b6a3c2","result":"[]"}}
+            """#,
+        ]))
+
+        #expect(descriptors["a5c8ad46fa6b6a3c2"]?.description == "Code Review")
+        #expect(descriptors["a5c8ad46fa6b6a3c2"]?.agentType == nil)
+        #expect(descriptors["a5c8ad46fa6b6a3c2"]?.label(fallback: "x") == "Code Review")
+        #expect(descriptors["a5c8ad46fa6b6a3c2"]?.toolUseID == "toolu_9")
+    }
+
+    @Test func skillNamesReadAsTitles() {
+        #expect(SubagentSpawnScanner.skillDisplayName("code-review") == "Code Review")
+        #expect(SubagentSpawnScanner.skillDisplayName("plugin:simplify") == "Simplify")
+    }
+
     @Test func theOlderAgentToolNameIsScannedToo() {
         let descriptors = SubagentSpawnScanner.descriptors(in: data([
             #"""
@@ -112,7 +143,7 @@ struct SubagentDescriptorTests {
             """#,
         ]))
 
-        #expect(results.signal(forAgentID: "toolu_1") == nil)
+        #expect(results.signal(forAgentID: "toolu_1", toolUseID: nil) == nil)
     }
 
     /// Every line of a subagent's own transcript is marked `isSidechain`, so

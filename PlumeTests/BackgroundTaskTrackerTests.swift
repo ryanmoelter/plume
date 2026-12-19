@@ -137,6 +137,19 @@ struct BackgroundTaskTrackerTests {
         ]
     }
 
+    @Test func aSubagentsMessagesNameItsMonitor() {
+        let lines = [
+            toolUse(id: "toolu_1", name: "Monitor", description: "watch CI"),
+            toolResult(id: "toolu_1", text: "Monitor started (task b5vvlcw8f, timeout 1800000ms)."),
+            toolUse(id: "toolu_2", name: "Bash", background: true),
+            toolResult(id: "toolu_2", text: "Command running in background with ID: bq1. Output is being written to: /tmp/bq1.output"),
+        ]
+        let messages = TranscriptParser.parse(transcript(lines), includeSidechain: true).messages
+
+        let names = BackgroundTaskScanner.names(in: messages)
+        #expect(names == ["b5vvlcw8f": .init(kind: .monitor, description: "watch CI")])
+    }
+
     @Test func aStartedMonitorIsInFlight() throws {
         let entries = BackgroundTaskScanner.inFlight(parentData: transcript(monitorStart))
 

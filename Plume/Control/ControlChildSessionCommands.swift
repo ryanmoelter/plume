@@ -11,19 +11,38 @@ nonisolated struct ChildSessionStartParams: Decodable, Equatable {
     var name: String?
     var useWorktree: Bool?
     var context: String?
+    var provider: String?
+    var model: String?
+    var effort: String?
 
     private enum CodingKeys: String, CodingKey {
-        case parent, title, prompt, background, name, context
+        case parent, title, prompt, background, name, context, provider, model, effort
         case useWorktree = "use_worktree"
     }
 }
 
 /// `child` is a tab's UUID, or a substring of its title. `wakes` defaults to
-/// true; false reports an interrupted turn, which never wakes.
+/// true; false reports an interrupted turn, which never wakes. `kind`
+/// `message` sends `text` as the child's `send_message` to its parent
+/// instead, and ignores `wakes`.
 nonisolated struct ChildSessionReportParams: Decodable, Equatable {
+    enum Kind: String, Decodable {
+        case turn
+        case message
+    }
+
     var child: String?
     var text: String?
     var wakes: Bool?
+    var kind: Kind?
+    /// The child's chat message the turn report quotes, or `latest` for its
+    /// transcript's last reply.
+    var replyID: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case child, text, wakes, kind
+        case replyID = "reply_id"
+    }
 }
 
 /// `child-session.propose` and `child-session.offer`: the `start_session`
@@ -38,13 +57,14 @@ nonisolated struct ChildSessionProposeParams: Decodable, Equatable {
     var name: String?
     var useWorktree: Bool?
     var context: String?
+    var provider: String?
     var model: String?
     var effort: String?
     var permissionMode: String?
     var toolUseID: String?
 
     private enum CodingKeys: String, CodingKey {
-        case parent, title, prompt, background, name, context, model, effort
+        case parent, title, prompt, background, name, context, provider, model, effort
         case useWorktree = "use_worktree"
         case permissionMode = "permission_mode"
         case toolUseID = "tool_use_id"
@@ -60,6 +80,32 @@ nonisolated struct ChildSessionOfferAnswerParams: Decodable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case answer
         case toolUseID = "tool_use_id"
+    }
+}
+
+/// `child-session.close`: `close_session`'s arguments, from `parent`.
+nonisolated struct ChildSessionCloseParams: Decodable, Equatable {
+    var parent: String?
+    var sessionID: String?
+    var force: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case parent, force
+        case sessionID = "session_id"
+    }
+}
+
+/// `child-session.message`: `send_message`'s arguments, from `parent`, to the
+/// child `to`.
+nonisolated struct ChildSessionMessageParams: Decodable, Equatable {
+    var parent: String?
+    var to: String?
+    var message: String?
+    var sendNow: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case parent, to, message
+        case sendNow = "send_now"
     }
 }
 
@@ -132,7 +178,8 @@ enum ControlChildSessionCommands {
         var arguments: [String: JSONValue] = ["initiation": .string(StartSessionRequest.Initiation.userAsked.rawValue)]
         for (key, value) in [
             ("title", params.title), ("prompt", params.prompt), ("background", params.background),
-            ("name", params.name), ("context", params.context)
+            ("name", params.name), ("context", params.context), ("provider", params.provider),
+            ("model", params.model), ("effort", params.effort)
         ] {
             if let value { arguments[key] = .string(value) }
         }
@@ -153,14 +200,50 @@ enum ControlChildSessionCommands {
         }
     }
 
-    static func report(_ params: ChildSessionReportParams, in context: ModelContext) throws -> ChildSessionResult {
+    static func report(_ params: ChildSessionReportParams, in context: ModelContext) async throws -> ChildSessionResult {
         let child = try tab(params.child, in: context)
         guard let parent = ChildSessionCoordinator.shared.parent(of: child) else {
             throw ControlError.notFound("an open parent of tab \(child.id)")
         }
         guard let text = params.text else { throw ControlError.badParams("child-session.report needs text") }
-        ChildSessionCoordinator.shared.simulateTurnFinished(in: child, text: text, wakes: params.wakes ?? true)
-        return ChildSessionResult(parentTabID: parent.id, childTabID: child.id, message: "reported")
+        switch params.kind ?? .turn {
+        case .turn:
+            let replyID = try params.replyID.map { try resolvedReplyID($0, of: child) }
+            ChildSessionCoordinator.shared.simulateTurnFinished(
+                in: child, text: text, wakes: params.wakes ?? true, replyID: replyID
+            )
+            return ChildSessionResult(parentTabID: parent.id, childTabID: child.id, message: "reported")
+        case .message:
+            switch await ChildSessionCoordinator.shared.simulateMessageToParent(from: child, text: text) {
+            case .success(let message): return ChildSessionResult(parentTabID: parent.id, childTabID: child.id, message: message)
+            case .failure(let error): throw ControlError.badParams(error.message)
+            }
+        }
+    }
+
+    private static func resolvedReplyID(_ reference: String, of child: TaskTab) throws -> String {
+        guard reference == "latest" else { return reference }
+        let transcript = switch child.provider {
+        case .claudeCode: TranscriptStore.shared.transcript(forTab: child.id)
+        case .codex: CodexItemStore.shared.transcript(forTab: child.id)
+        }
+        let messages = transcript?.messages ?? []
+        let reply = messages.last { message in
+            message.role == .assistant && message.blocks.contains { if case .markdown = $0 { true } else { false } }
+        }
+        guard let reply else {
+            throw ControlError.notFound("a reply in tab \(child.id)'s transcript")
+        }
+        return reply.id
+    }
+
+    /// Stands in for the user sending a message in `parent`: the held notes
+    /// that message would carry in front are taken and count as sent, but
+    /// reach no CLI.
+    static func takeHeld(_ params: ChildSessionProposalsParams, in context: ModelContext) throws -> ChildSessionResult {
+        let parent = try tab(params.parent, in: context)
+        let taken = ChildSessionCoordinator.shared.simulateUserMessage(in: parent)
+        return ChildSessionResult(parentTabID: parent.id, childTabID: nil, message: taken ?? "")
     }
 
     static func propose(_ params: ChildSessionProposeParams, in context: ModelContext) throws -> ChildSessionResult {
@@ -264,13 +347,50 @@ enum ControlChildSessionCommands {
         return ChildSessionResult(parentTabID: offer.parentTabID, childTabID: nil, message: "answered", taskID: toolUseID)
     }
 
+    static func close(_ params: ChildSessionCloseParams, in context: ModelContext) async throws -> ChildSessionResult {
+        let parent = try tab(params.parent, in: context)
+        var arguments: [String: JSONValue] = [:]
+        if let sessionID = params.sessionID { arguments["session_id"] = .string(sessionID) }
+        if let force = params.force { arguments["force"] = .bool(force) }
+        let request: CloseSessionRequest
+        switch CloseSessionRequest.parse(arguments) {
+        case .success(let parsed): request = parsed
+        case .failure(let error): throw ControlError.badParams(error.message)
+        }
+        switch await ChildSessionCoordinator.shared.closeSession(request, from: parent) {
+        case .success(let message):
+            return ChildSessionResult(parentTabID: parent.id, childTabID: UUID(uuidString: request.sessionID), message: message)
+        case .failure(let error):
+            throw ControlError.badParams(error.message)
+        }
+    }
+
+    static func message(_ params: ChildSessionMessageParams, in context: ModelContext) async throws -> ChildSessionResult {
+        let parent = try tab(params.parent, in: context)
+        var arguments: [String: JSONValue] = [:]
+        if let to = params.to { arguments["to"] = .string(to) }
+        if let message = params.message { arguments["message"] = .string(message) }
+        if let sendNow = params.sendNow { arguments["send_now"] = .bool(sendNow) }
+        let request: SendMessageRequest
+        switch SendMessageRequest.parse(arguments) {
+        case .success(let parsed): request = parsed
+        case .failure(let error): throw ControlError.badParams(error.message)
+        }
+        switch await ChildSessionCoordinator.shared.simulateMessage(request, from: parent) {
+        case .success(let message):
+            return ChildSessionResult(parentTabID: parent.id, childTabID: UUID(uuidString: request.to), message: message)
+        case .failure(let error):
+            throw ControlError.badParams(error.message)
+        }
+    }
+
     private static func request(
         _ params: ChildSessionProposeParams, initiation: StartSessionRequest.Initiation
     ) throws -> StartSessionRequest {
         var arguments: [String: JSONValue] = ["initiation": .string(initiation.rawValue)]
         for (key, value) in [
             ("title", params.title), ("prompt", params.prompt), ("background", params.background),
-            ("name", params.name), ("context", params.context), ("model", params.model),
+            ("name", params.name), ("context", params.context), ("provider", params.provider), ("model", params.model),
             ("effort", params.effort), ("permission_mode", params.permissionMode)
         ] {
             if let value { arguments[key] = .string(value) }

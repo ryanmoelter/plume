@@ -1,10 +1,16 @@
 # Keyboard shortcuts
 
-Plume binds two kinds of chord. The fixed ones (⌘N, ⌘T, ⌘W, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. The four cycling commands — next/previous tab, next/previous task — plus Send Now, Home and the composer's four formatting keys are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob.
+Plume binds two kinds of chord. The fixed ones (⌘W, ⌘S, ⌘O, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. The rest are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob: the four new-item commands, the four cycling commands (next/previous tab, next/previous task), Send Now, Home and the composer's four formatting keys.
+
+The new-item commands pair agent with terminal by modifier. ⌘N (New Agent Task) selects Home and focuses its composer, filling the destination from the selected task. ⌥⌘N (New Terminal Task) creates a task at once with a terminal as its first tab. ⌘T (New Chat Tab) and ⌥⌘T (New Terminal Tab) add a tab to the selected task. ⇧⌘N stays unbound. A stored blob from before an action existed has no entry for it, so the action decodes onto its default.
 
 ## Home
 
 View ▸ Home selects Home, the overview. It ships on ⇧⌘H, since ⌘H is macOS's Hide and the system menu claims it (`TerminalShortcutMonitor.systemMenuShortcuts`). It works with no task selected, through the `showHomeAction` focused scene value `MainWindow` publishes.
+
+## Find in the chat
+
+Edit ▸ Find holds Find… (⌘F), Find Next (⌘G) and Find Previous (⇧⌘G), fixed chords on `PlumeShortcuts`. They act on the focused pane's chat tab through the `chatFindCommands` focused scene value, and read disabled anywhere else. They are not in `PlumeShortcuts.fixed`, so `TerminalShortcutMonitor` never claims them and a focused terminal keeps ⌘F and ⌘G. They are in `PlumeShortcuts.reserved` instead, which `ShortcutBindings.assign` refuses and `noTwoDefaultOrFixedChordsCollide` checks. When `assign` refuses a recorded chord, Settings ▸ Shortcuts beeps and notes under the action that the chord is reserved for Find. A binding stored before its chord was reserved is dropped when the bindings decode, so the action falls back to its default and the chord stays with find. `docs/chat-list.md` covers the find bar itself. Below them, Search All Conversations… (⇧⌘F) is a rebindable `ShortcutAction` that focuses the sidebar's search field (`docs/search.md`).
 
 ## An action can ship with no chord
 
@@ -25,6 +31,10 @@ Three layers have to agree for a chord to work.
 That shipped as a complete failure of the feature: every chord recorded in Settings did nothing, and the chord it replaced went on working. Holding `AppSettings` as `@State` on the `Commands` struct does not fix it — the body still is not re-evaluated.
 
 So `ShortcutMenuApplier` sets `keyEquivalent` and `keyEquivalentModifierMask` on the `NSMenuItem` directly. `AppDelegate` drives it from `AppSettings.shortcutBindingsStream`, once at launch and again on every change. Items are found by title, because a `Commands` `Button` carries no tag or identifier into AppKit — renaming a menu item means renaming `ShortcutAction.label` with it, and `apply` returns the actions it found so a drifted title is visible rather than silent.
+
+## Shift-Tab is backtab
+
+AppKit reports ⇧⇥ as backtab (U+0019) in both `characters` and `charactersIgnoringModifiers`, and a menu item whose key equivalent is a plain tab never matches it. A chord stores Tab as `\t` either way, and `MenuShortcut.menuItemKeyEquivalent` writes backtab onto the item when the chord has Shift. Next Provider (⌥⇧⇥) depends on it; `MenuKeyEquivalentTests` pins it.
 
 ## Composer formatting chords have no menu item
 

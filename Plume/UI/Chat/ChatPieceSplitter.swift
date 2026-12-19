@@ -14,6 +14,7 @@ enum ChatPieceSplitter {
         status: TaskStatus,
         hiddenToolUseIDs: Set<String>,
         expandedAgentMessages: Set<String> = [],
+        turns: ChatTurnCollapse.Plan = .empty,
         dimensions: Dimensions,
         parse: (String) -> [MarkdownBlock.Parsed] = MarkdownBlock.parseWithSources,
         memo: (any ChatPieceSplitMemo)? = nil
@@ -25,6 +26,8 @@ enum ChatPieceSplitter {
         // has emptied neither takes space nor spaces what follows it.
         var previousMessageKind: ChatBlockSpacing.Kind?
         var previousMessage: ChatMessage?
+        let activity = Self.activity(for: status)
+        let indicator = turns.suppressesWorkingIndicator ? nil : activity
 
         for message in messages {
             defer { previousMessage = message }
@@ -33,16 +36,28 @@ enum ChatPieceSplitter {
                 lastMessageID: lastMessageID
             )
             let messageHiddenToolUseIDs = isLast ? hiddenToolUseIDs : []
+            if let toggle = turns.toggle(before: message.id) {
+                result.append(turnTogglePiece(toggle, previous: previousMessageKind, dimensions: dimensions))
+                if let summary = ChatTurnSummaryPiece.piece(after: toggle, dimensions: dimensions) { result.append(summary) }
+                previousMessageKind = .toolCall
+            }
+            let member = turns.member(message.id)
+            // The working indicator attaches to the newest message, so that
+            // message is built even with every block of its own hidden.
+            if member?.isHidden == true, !(isLast && indicator != nil) { continue }
             let key = MessageSplitKey(
                 message: message,
                 needsInput: isLast && status.wantsAttention,
-                activity: isLast ? Self.activity(for: status) : nil,
+                activity: isLast ? activity : nil,
+                drawsIndicator: isLast && indicator != nil,
                 hiddenToolUseIDs: messageHiddenToolUseIDs,
                 previousMessageKind: previousMessageKind,
                 expandedAgentMessages: memo == nil
                     ? expandedAgentMessages
                     : Self.agentMessageKeys(of: message, in: expandedAgentMessages),
                 followsSlashCommand: previousMessage?.slashCommandText != nil,
+                turnKey: member?.turnKey,
+                hiddenBlocks: member?.hiddenBlocks ?? [],
                 dimensions: dimensions
             )
             if let reused = memo?.split(for: key) {
@@ -59,14 +74,14 @@ enum ChatPieceSplitter {
             // over draws nothing here and must not count as either.
             if !group.isEmpty {
                 previousMessageKind = ChatBlockSpacing.lastRenderedKind(
-                    message.blocks,
+                    key.shownBlocks,
                     hiddenToolUseIDs: messageHiddenToolUseIDs
                 ) ?? previousMessageKind
             }
             memo?.store(MessageSplit(pieces: finished, previousMessageKind: previousMessageKind), for: key)
         }
 
-        if !attachesToLastMessage, let activity = Self.activity(for: status) {
+        if !attachesToLastMessage, let indicator {
             // The indicator stands in for the assistant message the turn
             // will become, so it takes that message's gap rather than
             // belonging to the user's bubble above.
@@ -74,7 +89,7 @@ enum ChatPieceSplitter {
                 id: Self.workingID,
                 messageID: Self.workingID,
                 role: .assistant,
-                content: activity,
+                content: indicator,
                 wash: .none,
                 topInset: ChatBlockSpacing.rowTopInset(
                     previous: previousMessageKind,
@@ -92,16 +107,31 @@ enum ChatPieceSplitter {
     struct MessageSplitKey: Equatable {
         let message: ChatMessage
         let needsInput: Bool
-        /// The indicator closing the message, when it is the newest one and
-        /// the tab is active.
+        /// The turn's activity, when the message is the newest one and the
+        /// tab is active.
         let activity: ChatPiece.Content?
+        /// Whether the working indicator closes the message. Not while the
+        /// live turn's collapsed row stands in for it, though the message
+        /// is still in flight.
+        let drawsIndicator: Bool
         let hiddenToolUseIDs: Set<String>
         let previousMessageKind: ChatBlockSpacing.Kind?
         let expandedAgentMessages: Set<String>
         /// Whether the message above ran a slash command, whose expanded
         /// prompt this message may be.
         let followsSlashCommand: Bool
+        /// The turn whose work this message is, if any.
+        var turnKey: String?
+        /// The blocks a collapsed turn leaves out of this message.
+        var hiddenBlocks = IndexSet()
         let dimensions: Dimensions
+
+        /// The message's blocks less those its collapsed turn hides.
+        var shownBlocks: [ChatBlock] {
+            hiddenBlocks.isEmpty
+                ? message.blocks
+                : message.blocks.enumerated().filter { !hiddenBlocks.contains($0.offset) }.map(\.element)
+        }
     }
 
     /// One message's finished pieces, and the spacing kind it leaves for the
@@ -115,33 +145,35 @@ enum ChatPieceSplitter {
     /// expanding one message's agent reply leaves every other key unchanged.
     private static func agentMessageKeys(of message: ChatMessage, in expanded: Set<String>) -> Set<String> {
         guard !expanded.isEmpty else { return [] }
-        var keys: Set<String> = []
-        for (blockIndex, block) in message.blocks.enumerated() {
-            guard case .injected(.agentMessage, _) = block else { continue }
-            let key = "\(message.id)/\(blockIndex)"
-            if expanded.contains(key) { keys.insert(key) }
-        }
-        return keys
+        return Set(message.blocks.indices.lazy.map { "\(message.id)/\($0)" }.filter(expanded.contains))
     }
 
     private struct MessageContext {
         let message: ChatMessage
         let needsInput: Bool
         let activity: ChatPiece.Content?
+        let drawsIndicator: Bool
         let hiddenToolUseIDs: Set<String>
         let previousMessageKind: ChatBlockSpacing.Kind?
         let expandedAgentMessages: Set<String>
         let followsSlashCommand: Bool
+        let turnKey: String?
+        let hiddenBlocks: IndexSet
+        let shownBlocks: [ChatBlock]
         let dimensions: Dimensions
 
         init(_ key: MessageSplitKey) {
             message = key.message
             needsInput = key.needsInput
             activity = key.activity
+            drawsIndicator = key.drawsIndicator
             hiddenToolUseIDs = key.hiddenToolUseIDs
             previousMessageKind = key.previousMessageKind
             expandedAgentMessages = key.expandedAgentMessages
             followsSlashCommand = key.followsSlashCommand
+            turnKey = key.turnKey
+            hiddenBlocks = key.hiddenBlocks
+            shownBlocks = key.shownBlocks
             dimensions = key.dimensions
         }
 
@@ -151,6 +183,13 @@ enum ChatPieceSplitter {
             case .assistant: needsInput ? .attention : .none
             case .notice: .none
             }
+        }
+
+        /// A note from another session that rode in front of the user's
+        /// message, which draws apart from the user's bubble.
+        func isNote(_ block: ChatBlock) -> Bool {
+            guard message.role == .user, case .injected(let kind, _) = block else { return false }
+            return kind.isSideSessionEvent
         }
 
         /// An injected line is not the user speaking, so it skips the bubble
@@ -200,7 +239,7 @@ enum ChatPieceSplitter {
         /// not from whether either message is calls throughout.
         var leadingInset: CGFloat {
             let current = ChatBlockSpacing.firstRenderedKind(
-                message.blocks,
+                shownBlocks,
                 hiddenToolUseIDs: hiddenToolUseIDs
             ) ?? .other
             return ChatBlockSpacing.rowTopInset(
@@ -218,22 +257,35 @@ enum ChatPieceSplitter {
         let message = context.message
         var result: [ChatPiece] = []
         var previousBlockKind: ChatBlockSpacing.Kind?
+        var previousWasNote = false
         var lastMarkdownPieceIndex: Int?
 
         for (blockIndex, block) in message.blocks.enumerated() {
             // A block that draws nothing takes no item and does not space
             // what follows it — an empty lazy item is exactly the kind of
             // near-zero height the ceiling exists to keep away from.
-            guard ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs)
+            guard !context.hiddenBlocks.contains(blockIndex),
+                  ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs)
             else { continue }
-            let leading = result.isEmpty
-                ? context.leadingInset
-                : ChatBlockSpacing.blockTopInset(
+            let isNote = context.isNote(block)
+            let leading = if result.isEmpty {
+                context.leadingInset
+            } else if previousWasNote, !isNote {
+                // The user's own words after the notes open their own bubble.
+                ChatBlockSpacing.rowTopInset(
+                    previous: previousBlockKind,
+                    current: ChatBlockSpacing.kind(of: block),
+                    dimensions: context.dimensions
+                )
+            } else {
+                ChatBlockSpacing.blockTopInset(
                     previous: previousBlockKind,
                     current: ChatBlockSpacing.kind(of: block),
                     role: message.role,
                     dimensions: context.dimensions
                 )
+            }
+            previousWasNote = isNote
             let blockPieces = pieces(
                 of: block,
                 at: blockIndex,
@@ -248,14 +300,18 @@ enum ChatPieceSplitter {
             previousBlockKind = ChatBlockSpacing.kind(of: block)
         }
 
-        if let activity = context.activity, message.role == .assistant {
+        if context.drawsIndicator, let activity = context.activity, message.role == .assistant {
             result.append(ChatPiece(
                 id: Self.workingID,
                 messageID: message.id,
                 role: message.role,
                 content: activity,
                 wash: context.wash,
-                topInset: result.isEmpty ? context.leadingInset : context.dimensions.workingIndicatorSpacing
+                topInset: result.isEmpty
+                    ? context.leadingInset
+                    : previousBlockKind == .toolCall
+                        ? context.dimensions.messageBlockSpacing
+                        : context.dimensions.workingIndicatorSpacing
             ))
         }
 
@@ -268,6 +324,11 @@ enum ChatPieceSplitter {
             result[index].timestamp = message.timestamp
         }
 
+        if let turnKey = context.turnKey {
+            for index in result.indices where !result[index].content.isActivityIndicator {
+                result[index].turnKey = turnKey
+            }
+        }
         return result
     }
 
@@ -306,10 +367,13 @@ enum ChatPieceSplitter {
         case .thinking(let text):
             return single(.thinking(text))
         case .toolCall(let call):
-            // The positional guess, for the TUI transport. Headless, a
-            // stalled call is named exactly and the dock draws it instead.
-            let isPending = context.needsInput && blockIndex == message.blocks.count - 1
-            return single(.toolCall(call, isPending: isPending))
+            if let send = bubbleSend(call, at: blockIndex, in: context) {
+                return sentMessagePieces(send, at: blockIndex, in: context, leading: leading, parse: parse)
+            }
+            if let move = call.directoryMove {
+                return single(.notice(move.notice))
+            }
+            return single(.toolCall(call, isPending: isPending(blockIndex, in: context)))
         case .injected(let kind, let text):
             if let command = kind.slashCommandLine {
                 var line = markdownPieces(
@@ -329,58 +393,176 @@ enum ChatPieceSplitter {
                 prompt[0].topInset = context.dimensions.toolCallSpacing
                 return prompt
             }
-            guard case .agentMessage(let name, let subagentID) = kind else {
-                return single(.injected(kind, text: text))
+            guard let link = AgentPeerLink(receiving: kind) else {
+                var row = single(.injected(kind, text: text))
+                if context.isNote(block) { row[0].wash = .none }
+                return row
             }
-            var body = markdownPieces(
-                parse(kind.bodyText(text)),
-                idPrefix: base,
-                messageID: message.id,
-                role: message.role,
-                wash: .agentBubble,
-                leading: context.dimensions.messageBlockSpacing,
-                dimensions: context.dimensions
-            )
-            let width = context.dimensions.contentWidth
-            let lineCounts = body.map { AgentMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
-            let collapsible = AgentMessageCollapse.isCollapsible(lineCounts: lineCounts)
-            let isExpanded = collapsible && context.expandedAgentMessages.contains(base)
-            let title = ChatPiece(
-                id: base,
-                messageID: message.id,
-                role: message.role,
-                content: .agentMessageTitle(name: name, isSubagent: subagentID != nil, isExpanded: isExpanded),
-                wash: .agentBubble,
-                topInset: leading
-            )
-            guard collapsible else { return [title] + body }
-            if !isExpanded {
-                let cut = AgentMessageCollapse.cut(lineCounts: lineCounts)
-                body.removeSubrange(cut.count...)
-                var tailLineLimit = cut.tailLineLimit
-                if body.count > 1, body[body.count - 1].copySource?.hasPrefix("#") == true {
-                    body.removeLast()
-                    tailLineLimit = nil
-                }
-                body[body.count - 1].collapsedTail = ChatPiece.CollapsedTail(lineLimit: tailLineLimit)
-            }
-            let toggle = ChatPiece(
-                id: agentMessageToggleID(base),
-                messageID: message.id,
-                role: message.role,
-                content: .agentMessageToggle(isExpanded: isExpanded),
-                wash: .agentBubble,
-                topInset: context.dimensions.messageBlockSpacing
-            )
-            return ([title] + body + [toggle]).map { piece in
-                var piece = piece
-                piece.agentMessageKey = base
-                return piece
-            }
+            return receivedMessagePieces(link, text: ChatBlockProse.receivedText(of: kind, text), at: blockIndex, in: context, leading: leading, parse: parse)
         case .notice(let notice):
             return single(.notice(notice))
         case .image(let image):
             return single(.image(image))
+        }
+    }
+
+    /// Another agent's message: its bubble with the sender's row above or
+    /// below it (`AgentPeerLink.sitsAbove`).
+    private static func receivedMessagePieces(
+        _ link: AgentPeerLink,
+        text: String,
+        at blockIndex: Int,
+        in context: MessageContext,
+        leading: CGFloat,
+        parse: (String) -> [MarkdownBlock.Parsed]
+    ) -> [ChatPiece] {
+        let key = "\(context.message.id)/\(blockIndex)"
+        let bubble = link.joinsMessage
+            ? messageBubble(text, key: key, in: context, leading: link.sitsAbove ? 0 : leading, parse: parse)
+            : []
+        let rowFirst = link.sitsAbove || bubble.isEmpty
+        var link = link
+        link.joinsMessage = !bubble.isEmpty
+        let row = ChatPiece(
+            id: key,
+            messageID: context.message.id,
+            role: context.message.role,
+            content: .agentPeer(link),
+            wash: peerRowWash(in: context),
+            topInset: rowFirst ? leading : 0
+        )
+        return rowFirst ? [row] + bubble : bubble + [row]
+    }
+
+    /// A message this agent sent: its bubble with the recipient's row above
+    /// or below it (`AgentPeerLink.sitsAbove`). A run of messages to one
+    /// recipient shares one row, before the first of them or after the last.
+    private static func sentMessagePieces(
+        _ send: AgentMessageSend,
+        at blockIndex: Int,
+        in context: MessageContext,
+        leading: CGFloat,
+        parse: (String) -> [MarkdownBlock.Parsed]
+    ) -> [ChatPiece] {
+        let message = context.message
+        let link = AgentPeerLink(sending: send)
+        var runStart = blockIndex
+        while let previous = adjacentSend(to: runStart, step: -1, in: context), previous.send.sharesRecipient(with: send) {
+            runStart = previous.index
+        }
+        let endsRun = adjacentSend(to: blockIndex, step: 1, in: context).map { !$0.send.sharesRecipient(with: send) } ?? true
+        let rowFirst = link.sitsAbove && runStart == blockIndex
+        let bubble = messageBubble(
+            send.message,
+            key: "\(message.id)/\(blockIndex)",
+            in: context,
+            leading: rowFirst ? 0 : leading,
+            parse: parse
+        )
+        guard rowFirst || (!link.sitsAbove && endsRun) else { return bubble }
+        // Named by the run's first send, so a send joining the run moves
+        // the row rather than replacing it.
+        let row = ChatPiece(
+            id: recipientID("\(message.id)/\(runStart)"),
+            messageID: message.id,
+            role: message.role,
+            content: .agentPeer(link),
+            wash: peerRowWash(in: context),
+            topInset: rowFirst ? leading : 0
+        )
+        return rowFirst ? [row] + bubble : bubble + [row]
+    }
+
+    /// The positional guess, for the TUI transport. Headless, a stalled call
+    /// is named exactly and the dock draws it instead.
+    private static func isPending(_ blockIndex: Int, in context: MessageContext) -> Bool {
+        context.needsInput && blockIndex == context.message.blocks.count - 1
+    }
+
+    /// The send a call draws as a bubble: one delivered and not pending.
+    private static func bubbleSend(_ call: ToolCall, at blockIndex: Int, in context: MessageContext) -> AgentMessageSend? {
+        isPending(blockIndex, in: context) ? nil : call.deliveredSend
+    }
+
+    /// The nearest rendered block before or after `blockIndex`, when it is a
+    /// send that draws as a bubble.
+    private static func adjacentSend(
+        to blockIndex: Int,
+        step: Int,
+        in context: MessageContext
+    ) -> (index: Int, send: AgentMessageSend)? {
+        let blocks = context.message.blocks
+        var index = blockIndex + step
+        while blocks.indices.contains(index) {
+            let block = blocks[index]
+            if ChatBlockSpacing.isRendered(block, hiddenToolUseIDs: context.hiddenToolUseIDs) {
+                guard case .toolCall(let call) = block, let send = bubbleSend(call, at: index, in: context) else { return nil }
+                return (index, send)
+            }
+            index += step
+        }
+        return nil
+    }
+
+    /// A piece holds one wash, so a bubble can't nest inside an attention
+    /// box. In a message that needs attention, the bubble and its row take
+    /// the attention wash instead, and the box contains them rather than
+    /// breaking around them.
+    private static func bubbleWash(in context: MessageContext) -> ChatPiece.Wash {
+        context.wash == .attention ? .attention : .agentBubble
+    }
+
+    private static func peerRowWash(in context: MessageContext) -> ChatPiece.Wash {
+        context.wash == .attention ? .attention : .none
+    }
+
+    /// A message between agents as a bubble of markdown pieces. One longer
+    /// than `AgentMessageCollapse` allows collapses behind a toggle row, and
+    /// every piece then carries `key`.
+    private static func messageBubble(
+        _ markdown: String,
+        key: String,
+        in context: MessageContext,
+        leading: CGFloat,
+        parse: (String) -> [MarkdownBlock.Parsed]
+    ) -> [ChatPiece] {
+        let message = context.message
+        var body = markdownPieces(
+            parse(markdown),
+            idPrefix: key,
+            messageID: message.id,
+            role: message.role,
+            wash: bubbleWash(in: context),
+            leading: leading,
+            dimensions: context.dimensions
+        )
+        if !body.isEmpty, body[0].wash == .agentBubble { body[0].startsWashGroup = true }
+        let width = context.dimensions.contentWidth
+        let lineCounts = body.map { AgentMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
+        guard !body.isEmpty, AgentMessageCollapse.isCollapsible(lineCounts: lineCounts) else { return body }
+        let isExpanded = context.expandedAgentMessages.contains(key)
+        if !isExpanded {
+            let cut = AgentMessageCollapse.cut(lineCounts: lineCounts)
+            body.removeSubrange(cut.count...)
+            var tailLineLimit = cut.tailLineLimit
+            if body.count > 1, body[body.count - 1].copySource?.hasPrefix("#") == true {
+                body.removeLast()
+                tailLineLimit = nil
+            }
+            body[body.count - 1].collapsedTail = ChatPiece.CollapsedTail(lineLimit: tailLineLimit)
+        }
+        let toggle = ChatPiece(
+            id: agentMessageToggleID(key),
+            messageID: message.id,
+            role: message.role,
+            content: .agentMessageToggle(isExpanded: isExpanded),
+            wash: bubbleWash(in: context),
+            topInset: context.dimensions.messageBlockSpacing
+        )
+        return (body + [toggle]).map { piece in
+            var piece = piece
+            piece.agentMessageKey = key
+            return piece
         }
     }
 
@@ -515,6 +697,31 @@ enum ChatPieceSplitter {
     /// the list keeps one row and moves it rather than swapping two.
     static func agentMessageToggleID(_ key: String) -> String { "\(key)/toggle" }
 
+    /// The row opening a turn. It stands apart from the user's
+    /// message above and spaces what follows it like a tool row, so the
+    /// turn's calls pack under it when it opens.
+    private static func turnTogglePiece(
+        _ toggle: ChatTurnCollapse.Toggle,
+        previous: ChatBlockSpacing.Kind?,
+        dimensions: Dimensions
+    ) -> ChatPiece {
+        let id = ChatTurnCollapse.toggleID(toggle.turnKey)
+        var piece = ChatPiece(
+            id: id,
+            messageID: id,
+            role: .assistant,
+            content: .turnToggle(toggle),
+            wash: .none,
+            topInset: ChatBlockSpacing.rowTopInset(previous: previous, current: .toolCall, dimensions: dimensions)
+        )
+        piece.turnKey = toggle.turnKey
+        return piece
+    }
+
+    /// The recipient row closing a run of messages sent to one agent, named
+    /// by the run's first message.
+    static func recipientID(_ key: String) -> String { "\(key)/recipient" }
+
     /// One id for the working indicator wherever it sits, so the row that
     /// draws it survives the reply arriving below the prompt and its
     /// ellipsis keeps pulsing instead of restarting.
@@ -546,28 +753,25 @@ enum ChatPieceSplitter {
         }
     }
 
-    /// Assigns each piece its place in the message's wash group, and the
-    /// padding a notice message pays around its own.
+    /// Assigns each piece its place in its wash group — a run of pieces in
+    /// one wash, so a bubble inside a reply joins up on its own — and the
+    /// padding a notice message pays around its pieces.
     private static func grouped(_ pieces: [ChatPiece], role: ChatMessage.Role) -> [ChatPiece] {
-        guard pieces.count > 1 else {
-            return pieces.map { piece in
-                var piece = piece
-                if role == .notice {
-                    piece.topInset += ChatBlockSpacing.noticeVerticalPadding
-                    piece.bottomInset = ChatBlockSpacing.noticeVerticalPadding
-                }
-                return piece
+        var result = pieces
+        var start = result.startIndex
+        while start < result.endIndex {
+            var end = start + 1
+            while end < result.endIndex, result[end].wash == result[start].wash, !result[end].startsWashGroup { end += 1 }
+            for index in start..<end {
+                result[index].segment = place(index - start, of: end - start)
             }
+            start = end
         }
-        return pieces.enumerated().map { index, piece in
-            var piece = piece
-            piece.segment = place(index, of: pieces.count)
-            if role == .notice {
-                if piece.segment.isFirst { piece.topInset += ChatBlockSpacing.noticeVerticalPadding }
-                if piece.segment.isLast { piece.bottomInset = ChatBlockSpacing.noticeVerticalPadding }
-            }
-            return piece
+        if role == .notice, !result.isEmpty {
+            result[0].topInset += ChatBlockSpacing.noticeVerticalPadding
+            result[result.count - 1].bottomInset = ChatBlockSpacing.noticeVerticalPadding
         }
+        return result
     }
 
     private static func place(_ index: Int, of count: Int) -> ChatPiece.Segment {

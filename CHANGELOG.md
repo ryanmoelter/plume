@@ -1,8 +1,302 @@
 # Changelog
 
-## 0.20.0-beta.2 (42)
+## 0.22.0-beta.4 (52)
 
-### New
+- Search all your conversations from the sidebar
+- Move a chat to another folder with `/cd`
+- Show a background task's output
+- Make switching tabs and tasks faster
+- Cycle models with ⌥⇥ and providers with ⌥⇧⇥ before a chat starts (WIP, rough)
+- Let agents check your Claude usage with `plume quota`
+- Misc fixes
+  - Keep Home's draft project selection across relaunches
+  - Keep images and videos visible in a collapsed turn
+  - Close a device tab when its lease is released
+  - Name skill subagents after their skill (e.g. "Review"), instead of a string of digits
+  - Use more consistent language and title case in menus
+
+## 0.22.0-beta.3 (51)
+
+- Faster, smoother transitions between tasks and tabs
+- Highlight the selected agent in a task's sidebar row instead of the whole task
+- Better show subagent and monitor status
+  - Show tabs that only have monitors running as Monitoring
+  - Show what a running subagent is doing in its row
+  - Nest a subagent's background work under it in the info pane
+- Improve collapsed turns
+  - Close a turn when it ends, even while subagents or background work keep running
+  - Fold skills and messages between agents into the turn, but keep subagent rows visible
+  - Keep a slash command's skill text with the message that ran it
+- Undo in the markdown editor one word at a time, like the composer
+
+## 0.22.0-beta.2 (50)
+
+- Collapse turns into one row
+  - Show what the agent is doing in that row while it works
+  - Summarize a finished turn's work in one line or a few bullets, using Apple Intelligence on your Mac (Settings > Visuals > Collapsed turn summaries)
+  - Describe each tool call in plain words, like "Read ChatList.swift", with the command dimmed below
+- Open markdown files in their own tab, with the composer's live formatting
+  - Find, open, and create markdown files with the file palette with ⌘O
+  - Let agents open a file from CLI with `plume open <file.md>`
+  - Reload a file that changed on disk, or keep your edits
+- Find text in a chat with ⌘F
+- Show iOS Simulators in a device tab, similar to Android devices
+- Better child sessions
+  - Keep a child's Linear issues and PRs on the child, not its parent
+  - Turn Remote Control on or off for an agent and all its children at once
+- Better Remote Control
+  - Turn it on for new sessions in Settings > Agents
+  - Reconnect Remote Control when a chat that had it on resumes
+- Trust a folder for Claude Code right from the error screen
+- Show when an agent is waiting on background work, like a build or test run
+- Send plan feedback right away, instead of waiting for the next turn
+- Misc fixes
+  - Keep a draft's group, project and folder when you leave Home and come back
+  - Open Home from a group's + button, instead of creating an empty task
+  - Show artifact links as chips with their titles, and list them in the info pane
+  - Find conversations in folders whose path has a space or accent
+  - Ignore a blank worktree folder setting
+  - Match `@` file mentions fuzzily, so `@frst` finds `first.md`
+
+## 0.22.0-beta.1 (49)
+
+- Show branch/PR stacks in the info pane
+  - Show the stacked PRs related to the current branch
+  - Show which branches need a restack
+- Collapse finished turns behind a "Worked for" row, so a long conversation reads as its prompts and replies
+- Show images, videos and collapsible sections in pull requests
+  - GitHub images load on their own; ask before playing a large video
+  - Collapsible sections work in chat markdown too
+- Better size reference chips (e.g. PR or issue chip) in the composer and chat
+- Keep subagents working through a compaction
+- Support bare repositories under any name in `plume wt`
+- Misc fixes
+  - Show sent messages immediately
+  - Turn an accepted mention into a chip right away, without another keystroke
+  - Let a tool call's command fill its row, with "…" only where it runs out of room
+  - Show every tool call when an agent runs several at once
+  - Keep one `plume devices` lease per Android phone, whether it's on USB or Wi-Fi
+  - Show a count on every info pane section, the same way
+  - Put a nested child's bar above its parent's in the tab bar
+  - Keep a child's unread mark off its parent's row
+  - Match the dark background tint to light
+  - Keep plan feedback text when you switch tabs
+
+## 0.21.0 (48)
+
+- Better child sessions
+  - Collapse a parent's child tabs behind a chevron
+  - Hear from a child when it sends a note, instead of waiting for all children to finish
+  - Let a parent message a child mid-turn
+  - Let a parent close a child it started
+  - Start child sessions from Codex chats, and Codex child sessions from Claude chats
+- Show messages between agents as bubbles
+  - Name the other agent beside each message, with its live status, and open it from there
+  - Place a parent above the message, and a child or subagent below it
+- ⌘N now opens Home, ready to start a new task in the project you're on
+  - New Terminal Task is on ⌘⌥N, and in the sidebar's + menu
+  - New Task is now New Agent Task
+  - You can rebind both shortcuts in Settings > Shortcuts
+- Devices
+  - Let agents lease iOS Simulators with `plume devices claim --kind=simulator`
+  - Cap how many simulators, emulators, and VMs run at once in Settings > Integrations > Devices
+  - Shut down an idle device Plume booted at the cap or after 5 idle minutes (devices you started yourself are never stopped)
+- Summarize a task's multiple chats into a single task title using local Apple Intelligence
+  - Turn off in Settings > General
+- Drafts
+  - Show an unsent draft in the sidebar
+  - Keep drafts across restarts, including images
+- Show Workflow runs in the chat and in their own info pane section
+- Sort the info pane's pull requests and Linear issues by how the agent referenced them
+- Show a pull request's review state on its link chip
+- Animate status and title changes in the sidebar and info pane
+- Show every release's changelog since the current version in the update window, not just the newest
+- `plume stack undo`, `plume stack absorb` and `plume stack split --hunks`
+- Better Codex support
+  - Ask Codex a side question with `/btw`
+  - Answer MCP requests in Codex chats
+  - Switch between Code and Plan in the Codex composer
+  - Fill the model menu from the models the CLI offers, and honor the CLI's default model
+  - Show each chat's Claude or Codex icon when a task mixes the two
+- Support GitLab merge requests, through `glab` (like GitHub pull requests)
+  - See a merge request's status in the sidebar, Home, pins and chat links
+  - Mention your merge requests with `!` (alongside the usual `@`) in the composer
+  - Set up `glab` in Settings > Integrations > Code Hosting
+- Labs (turn on in Settings > Labs)
+  - Review GitHub pull requests in a Plume tab, a little rough for now
+  - Reviews in the sidebar: open GitHub pull requests from your projects that need your attention
+  - Run macOS VMs from a device tab
+- Misc fixes
+  - Turn bare Linear issue IDs like PLUME-123 into chips in the chat
+  - Fix the Working indicator sometimes staying after a turn ends
+  - Fix a crash when clicking a prompt in the minimap of a long chat
+  - Resize the window more smoothly with a long chat open
+  - Name the MCP tool in a permission prompt, not just "an MCP tool" (thanks Martin!)
+  - Keep Home and Reviews visible at the top of the sidebar while scrolling
+  - Show an I-beam over chat text
+  - Stop showing a subagent as working forever after its session was interrupted
+  - Show why an agent failed to start
+  - Open files an agent generates from links in the chat
+  - Keep a tab's chosen model alias, and give Haiku 5.5 its 1M context
+  - Keep the Mac awake for Codex background work started from a shell
+  - Collapse long messages between agents to about 3 lines
+
+## 0.21.0-beta.4 (47)
+
+- Labs: Reviews in the sidebar
+  - Turn on the Reviews lab in Settings > Labs
+  - See open GitHub pull requests from your projects that need your attention
+  - Drag a review into any task to keep it with your work
+- ⌘N now opens Home, ready to start a new task in the project you're on
+  - New Terminal Task is on ⌘⌥N, and in the sidebar's + menu
+  - New Task is now New Agent Task
+  - You can rebind both shortcuts in Settings > Shortcuts
+- Home and Reviews stay visible at the top of the sidebar even when scrolling
+- Misc fixes
+  - Name the MCP tool in a permission prompt, not just "an MCP tool" (thanks Martin!)
+  - Tag a child's reply when it reached the parent
+  - Show a child session's title more clearly on Home rows
+
+## 0.21.0-beta.3 (46)
+
+- Support GitLab merge requests, through `glab` (like GitHub pull requests)
+  - See a merge request's status in the sidebar, Home, pins and chat links
+  - Mention your merge requests with `!` (alongside the usual `@`) in the composer
+  - Set up `glab` in Settings > Integrations > Code Hosting
+- Labs: Review GitHub pull requests in a Plume tab
+  - Be warned, this is a little rough right now
+  - Turn on in Settings > Labs
+  - Read the description, reviews, and checks in Overview
+  - Comment on lines, reply to and resolve threads, and submit a review
+  - Show a diff side by side, and expand the hidden lines around a change
+  - Edit labels, reviewers and assignees, and merge, close or reopen the PR
+- Better child sessions
+  - Collapse a parent's child tabs behind a chevron
+  - Hear from a child when it sends a note, instead of waiting for all children to finish
+  - Let a parent message a child mid-turn
+  - Let a parent close a child it started
+- Show Workflow runs in their own info pane section
+- Let agents lease iOS Simulators with `plume devices claim --kind=simulator`
+- Cap number of device instances for agents
+  - Cap how many simulators, emulators, and VMs run at once, and how many in total, in Settings > Integrations > Devices
+  - Shut down an idle device Plume booted at the number cap or after 5 idle minutes
+    - Devices you started yourself are never stopped
+- Show each chat's Claude or Codex icon when a task mixes the two
+- Misc fixes
+  - Stop listing a Codex chat's own thread as a working subagent
+  - Collapse long messages between agents even more (~3 lines showing)
+  - Don't show "Searching..." over autocomplete suggestions with `@`, `#`, `!`, etc.
+  - Show a message Plume sends an agent mid-turn as an event, not as your text
+  - Highlight every `$skill` in the Codex composer
+
+## 0.21.0-beta.2 (45)
+
+- Show messages between agents as bubbles
+  - Name the other agent beside each message, with its live status, and open it from there
+  - Place a parent above the message, and a child or subagent below it
+- Show Workflow runs in the chat
+- Drafts
+  - Show an unsent draft in the sidebar
+  - Keep drafts across restarts, including images
+- Summarize a task's multiple chats into a single task title using local Apple intelligence
+  - Turn off in Settings > General
+- Sort the info pane's pull requests and Linear issues by how the agent touched them
+  - Linear issues: Pinned, Started, Created, Mentioned
+  - Pull requests: Pinned, Edited, Mentioned
+- Show a pull request's review state on its link chip
+- Turn bare Linear issue IDs like PLUME-123 into chips in the chat
+- Animate status and title changes in the sidebar and info pane
+- `plume stack undo`, `plume stack absorb` and `plume stack split --hunks`
+- Misc fixes
+  - Show an I-beam over chat text
+  - Resize the window more smoothly with a long chat open
+  - Fix a crash when clicking a prompt in the minimap of a long chat
+  - Stop showing a subagent as working forever after its session was interrupted
+  - Show a gray dot for awaiting reply in the info pane
+  - Show why an agent failed to start
+  - Show a tab's last known branch when its folder is missing
+  - Keep a tab's chosen model alias
+  - Give Haiku 5.5 its 1M context
+  - Warn about worktrees that overlap in `plume wt list`
+  - Describe the emulator toolbar buttons in tooltips
+
+## 0.21.0-beta.1 (44)
+
+- Labs: Run macOS VMs, from a device tab
+  - Turn on in Settings > Labs
+- Better Codex support
+  - Start child sessions from Codex chats, and Codex child sessions from Claude chats
+  - Ask Codex a side question with `/btw`
+  - Answer MCP requests in Codex chats
+  - Switch between Code and Plan in the Codex composer
+  - Fill the model menu from the models the CLI offers, and honor the CLI's default model
+- Misc fixes (Codex mostly)
+  - Open files an agent generates from links in the chat
+  - Support linked folders in Codex chats
+  - Detect Linear activity in Codex tabs
+  - Keep the Mac awake for Codex background work started from a shell
+  - Protect Codex resumes when another app opens the same thread
+  - Report a child session that fails to start back to its parent
+  - Keep symlinks in `plume tab new --directory`
+
+## 0.20.0 (43)
+
+- Let agents start child sessions in new tabs
+  - Accept or dismiss sessions an agent proposes, from a card in the chat
+  - Group a parent tab with its child sessions in the tab bar, and show them in the info pane
+- Show each agent in a task in the sidebar
+  - Jump directly to a tab from the sidebar
+- Show Fable quota and usage credits
+- Clean up the info pane
+  - Show sections more clearly
+  - Make it less overwhelming
+  - Sort pull requests and Linear issues by status
+  - Open a check's page when clicking it
+- Revamp the conversation minimap
+  - Move to the left side, to avoid conflicting with the info pane
+  - More focus on prompts
+  - Cleaner presentation
+  - Differentiate prompts from questions/plans
+  - Improve scrolling behavior on large conversations
+- Show a merge conflict indicator on PRs
+- Improve performance
+  - Improve scrolling performance in long chats
+  - Improve typing performance in the composer
+  - Switch to a task with a long conversation much faster
+  - Show a sent message much faster
+  - Use much less CPU when an agent runs many subagents
+- Show link chips for more links
+  - Bare GitHub PR and Linear links
+  - Linear Diffs PR links
+  - claude.ai artifact links
+- Let agents link a Linear issue to their task with `plume issue link`
+- Show images an agent sends
+- Compact a conversation from the context meter's popover
+- Choose to open PR links in GitHub or Linear Diffs, in Settings > Projects
+- Refresh a conversation's Claude process from its tab to update MCP/skills
+- Rebind the composer's formatting shortcuts (Bold, Italic, Code, Link) in Settings > Shortcuts
+- Page the transcript with Page Up and Page Down while typing
+- Misc fixes
+  - Animate text changes in the sidebar
+  - Place a device tab's toolbar on the side that leaves the device the most room
+  - Track folder, branch, and worktree at the tab level instead of task level
+  - Order Home's Idle section by most recently opened
+  - Link to the running version's release notes from Settings > About
+  - Fix starting a worktree session in a Git LFS repository failing with "git-lfs: command not found"
+  - A worktree that fails to create no longer leaves its new branch behind
+  - A child's finished turn reports to its parent only when the parent started that turn
+  - Show when plan mode runs a different model in the model chip, like when Haiku plans with Sonnet
+  - Double-click the sidebar's edge to restore its default width, and cap how wide it gets
+  - Group mentioned PRs in the info pane
+  - Show Manual in the permission picker when Claude Code reports its "default" mode (which is manual)
+  - Clear out stale window-size settings that piled up with each update
+  - Use more clear icons for Linear's in-progress states
+  - Click a subagent row in the chat to open its transcript
+  - Offer "Always allow" choices on permission requests
+  - Keep a task's branch row when another task in the same folder is deleted
+  - Stop child processes from outliving Plume through inherited pipes
+
+## 0.20.0-beta.2 (42)
 
 - Let agents start child sessions in new tabs
   - Accept or dismiss sessions an agent proposes, from a card in the chat
@@ -31,17 +325,7 @@
   - Show Manual in the permission picker when Claude Code reports its default mode
   - Clear out stale window-size settings that piled up with each update
 
-### Recently
-
-- Show files an agent sends: images inline, other files as cards
-- Show link chips for more links, including bare GitHub PR, Linear and artifact links
-- Clean up the info pane, sorting pull requests and Linear issues by status
-- Include agent skills for Plume's CLI tools
-- Get Beta updates through Settings > Updates > Update source
-
 ## 0.20.0-beta.1 (41)
-
-### New
 
 - Clean up the info pane
   - Show sections more clearly
@@ -69,66 +353,12 @@
   - Keep a task's branch row when another task in the same folder is deleted
   - Stop child processes from outliving Plume through inherited pipes
 
-### Recently
-
-- Include agent skills for Plume's CLI tools
-- Get Beta updates through Settings > Updates > Update source
-- Add Home page, to keep track of all your chats
-- Host Android emulators, physical devices, and remote devices in a tab
-- Mention Linear issues, pull requests, and files in the composer with `@` and `#`
-
 ## 0.19.1 (40)
-
-### Fixed
 
 - Fix Beta updates
 
-### 0.19.0
-
-- Bundle Plume's agent skills, and offer to install them from Home
-  - Teach agents to use `plume`, `plume devices`, `plume wt`, and `plume stack`
-- Get Beta updates through Settings > Updates > Update source
-- Update using the built-in updater, even when installed via Homebrew
-- See subagents and background work on Home, as chips on each item
-- Update rendering of plans and subagent transcripts to share the chat's renderer
-  - This means all improvement to the main chat like copy/paste across items, link chips for GitHub/Linear, etc. all work in plans and subagents
-- Improve Android device tabs
-  - Pair a phone over Wi-Fi with a QR code or pairing code
-  - Render emulators on the GPU, using about 95% less CPU
-  - Copy/paste with the Mac clipboard into any device tab
-  - Fold and unfold foldable emulators from the tab
-  - Lower a physical device's video quality on a slow connection
-  - Use less memory/CPU when streaming physical devices
-  - Allow agents to specify phone/tablet/foldable instead of a specific model when reserving remote devices
-- Make the info pane clearer
-  - Show all PRs in the same section
-  - List all check statuses for a given PR
-  - Copy a Linear issue's link from its row
-- Add the extended color palette, and match Home's sun and moon to your theme
-- Misc fixes
-  - Polish the composer
-    - Keep code blocks and text inside list items, indented like CommonMark
-    - Paste a URL over selected text to link it
-  - Show a tooltip on file chips with the file's full path
-  - Show new project/worktree/folder options at the top of their dropdowns
-  - ⌘⇧H opens Home
-  - On Home, choosing a group picks its project
-  - Mark a task unread when its terminal rings the bell
-  - Stop agents from outliving Plume after a crash
-  - Fix a rare transcript issue when an agent moves into a worktree
-
-### Recently
-
-- Add Home page, to keep track of all your chats
-- Add `plume devices`, to manage Android devices and emulators for agents
-- Host Android emulators, physical devices, and remote devices in a tab
-- Mention Linear issues, pull requests, and files in the composer with `@` and `#`
-- Add the `plume` command-line tool, with `plume wt` and `plume stack`
-
 ## 0.19.0 (39)
 
-### New
-
 - Bundle Plume's agent skills, and offer to install them from Home
   - Teach agents to use `plume`, `plume devices`, `plume wt`, and `plume stack`
 - Get Beta updates through Settings > Updates > Update source
@@ -161,17 +391,7 @@
   - Stop agents from outliving Plume after a crash
   - Fix a rare transcript issue when an agent moves into a worktree
 
-### Recently
-
-- Add Home page, to keep track of all your chats
-- Add `plume devices`, to manage Android devices and emulators for agents
-- Host Android emulators, physical devices, and remote devices in a tab
-- Mention Linear issues, pull requests, and files in the composer with `@` and `#`
-- Add the `plume` command-line tool, with `plume wt` and `plume stack`
-
 ## 0.18.0 (38)
-
-### New
 
 - Add Home page
   - Keep track of all your chats
@@ -204,17 +424,7 @@
   - Show interrupted tasks at full opacity in the sidebar
   - Show Plume's own slash commands with the feather icon
 
-### Recently
-
-- Host Android emulators, physical devices, and remote devices in a tab
-- Mention Linear issues, pull requests, and files in the composer with `@` and `#`
-- Add the `plume` command-line tool, with `plume wt` and `plume stack`
-- Select chat text across messages, and copy it as markdown
-- Connect Linear, in Settings > Integrations
-
 ## 0.17.0 (37)
-
-### New
 
 - Host Android emulators or mirror physical devices in a tab
   - Start, run, and control an Android emulator
@@ -236,17 +446,7 @@
   - Set up shell integration and Nerd Font icons in Settings > Command line
   - More to come! This will be expanded
 
-### Recently
-
-- Select chat text across messages, and copy it as markdown
-- Connect Linear, in Settings > Integrations
-- See formatting as you type in the composer
-- Import conversations from the Claude desktop app
-- Add colors and icons to groups and tasks
-
 ## 0.16.1 (36)
-
-### New
 
 - Fix a bug that broke text field focusing on macOS 27
 - Import conversations from the Claude desktop app
@@ -270,25 +470,7 @@
   - Fade in the group header buttons on hover
   - Reorder the task context menu, and add icons to it
 
-### 0.16.x recap
-
-- Select chat text across messages, and copy it as markdown
-- Connect Linear, in Settings > Integrations
-  - See the Linear issues a conversation is working on in the sidebar and info pane
-- See formatting as you type in the composer
-- Import tasks from Orca
-
-### Recently
-
-- Add colors and icons to groups and tasks
-- Show two tabs side by side in a split
-- Send a queued message immediately, without stopping the turn
-- Support `/btw` to have a side chat without interrupting the agent
-- Add an info pane beside the chat
-
 ## 0.16.0 (35)
-
-### New
 
 - Select chat text across messages, and copy it as markdown
 - Connect Linear, in Settings > Integrations
@@ -301,17 +483,7 @@
 - Misc fixes
   - Allow the composer to get bigger
 
-### Recently
-
-- Add colors and icons to groups and tasks
-- Show two tabs side by side in a split
-- Send a queued message immediately, without stopping the turn
-- Support `/btw` to have a side chat without interrupting the agent
-- Add an info pane beside the chat
-
 ## 0.15.0 (34)
-
-### New
 
 - Add colors and icons to groups and tasks
 - Show two tabs side by side in a split
@@ -334,14 +506,6 @@
   - Tweak subagent presentation in info panel
   - Shorten collapsed agent messages
 
-### Recently
-
-- Support `/btw` to have a side chat without interrupting the agent
-- Add an info pane beside the chat
-- Run Codex agents (beta)
-- Auto-update Plume via Homebrew or the DMG file
-- Run shell commands with a leading `!`
-
 ## 0.14.0 (33)
 
 - Support `/btw` to have a side chat without interrupting the agent
@@ -358,14 +522,6 @@
   - Remove extra space around skill and system note rows in the chat
   - Reduce sidebar redraws when a branch's git state updates
 
-### Recently
-
-- Run Codex agents (beta)
-- Auto-update Plume via Homebrew or the DMG file
-- Press Esc to interrupt the agent
-- Run shell commands with a leading `!`
-- Create and delete worktrees for tasks, and drag + drop tabs and tasks
-
 ## 0.13.4 (32)
 
 - Fix chat issues
@@ -381,24 +537,6 @@
   - Reflect refusals for permission mode changes in the dropdown
   - Hide empty thinking blocks
 
-### 0.13.x recap
-
-- Run Codex agents (beta)
-- Auto-update Plume via homebrew or the DMG file
-- Overhaul settings pages
-- Improve chat animations
-- Show a new "waiting" status when only subagents are working
-- Press Esc to interrupt the agent
-- Choose a default model for new Claude tabs
-
-### Recently
-
-- Run shell commands with a leading `!`
-- Create and delete worktrees for tasks, and drag + drop tabs and tasks
-- Install with Homebrew: `brew install ryanmoelter/tap/plume`
-- Send images in chat
-- Import your workspaces and tabs from cmux
-
 ## 0.13.3 (31)
 
 - Press Esc to interrupt the agent, like in Claude Code
@@ -411,44 +549,10 @@
 - Move the "Send message with" setting to Settings → Shortcuts
   - Change the default for new installs to send with return instead of cmd+return
 
-### 0.13.x recap
-
-- Run Codex agents (beta)
-- Auto-update Plume via homebrew or the DMG file
-- Overhaul settings pages
-- Improve chat animations
-- Show a new "waiting" status when only subagents are working
-- Polish the sidebar, plans, and composer
-
-### Recently
-
-- Run shell commands with a leading `!`
-- Create and delete worktrees for tasks, and drag + drop tabs and tasks
-- Install with Homebrew: `brew install ryanmoelter/tap/plume`
-- Send images in chat
-- Import your workspaces and tabs from cmux
-
 ## 0.13.2 (30)
 
 - Fix the sleep helper not coming back after a Homebrew upgrade, for real this time
   - If you upgraded to 0.13.1 with `brew`, reinstall the helper once from Settings → Keep Awake
-
-### 0.13.x recap
-
-- Run Codex agents (beta)
-- Auto-update Plume via homebrew or the DMG file
-- Overhaul settings pages
-- Improve chat animations
-- Show a new "waiting" status when only subagents are working
-- Polish the sidebar, plans, and composer
-
-### Recently
-
-- Run shell commands with a leading `!`
-- Create and delete worktrees for tasks, and drag + drop tabs and tasks
-- Install with Homebrew: `brew install ryanmoelter/tap/plume`
-- Send images in chat
-- Import your workspaces and tabs from cmux
 
 ## 0.13.1 (29)
 
@@ -478,24 +582,7 @@
   - Fix a slash command as the first message in a conversation
 - Keep ⌘, ⌘H, and ⌘Q working while a terminal has focus
 
-### 0.13.0 recap
-
-- Run Codex agents (beta)
-- Auto-update Plume via homebrew or the DMG file
-- Overhaul settings pages
-- Improve chat animations
-
-### Recently
-
-- Run shell commands with a leading `!`
-- Create and delete worktrees for tasks, and drag + drop tabs and tasks
-- Install with Homebrew: `brew install ryanmoelter/tap/plume`
-- Send images in chat
-- Import your workspaces and tabs from cmux
-
 ## 0.13.0 (28)
-
-### New
 
 - Run Codex agents (beta), eventually with full parity to Claude Code
   - This is beta because while a lot of the functionality is there, it hasn't been comprehensively tested yet
@@ -511,14 +598,6 @@
 - Polish
   - Improve response animation in the chat (it feels much nicer now)
   - Animate quota usage changes
-
-### Recently
-
-- Run shell commands with a leading `!`
-- Create and delete worktrees for tasks, and drag + drop tabs and tasks
-- Install with Homebrew: `brew install ryanmoelter/tap/plume`
-- Send images in chat
-- Import your workspaces and tabs from cmux
 
 ## 0.12.0 (27)
 

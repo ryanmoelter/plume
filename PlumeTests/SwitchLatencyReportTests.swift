@@ -51,6 +51,13 @@ struct SwitchLatencyReportTests {
         #expect(report.spans.last?.ms.count == 1)
     }
 
+    @Test func hitchesCountTurnsPastOneAndTwoFrames() {
+        var hitches = SwitchHitches()
+        for turn in [5.0, 16.6, 16.7, 20, 33.3, 33.4, 90] { hitches.count(turnMs: turn) }
+        #expect(hitches.over16 == 5)
+        #expect(hitches.over33 == 2)
+    }
+
     @Test func taskQueryPrefersIDThenExactTitleThenSubstring() throws {
         let a = UUID(), b = UUID(), c = UUID()
         let tasks = [(id: a, title: "Long chat"), (id: b, title: "Long chat 2"), (id: c, title: "Tiny")]
@@ -59,6 +66,33 @@ struct SwitchLatencyReportTests {
         #expect(try TaskQuery.match("tin", in: tasks) == c)
         #expect(throws: ControlError.self) { try TaskQuery.match("long", in: tasks) }
         #expect(throws: ControlError.self) { try TaskQuery.match("missing", in: tasks) }
+    }
+
+    @Test func reportSummarizesMarksInFirstSeenOrder() throws {
+        var first = measurement(visible: 100, rows: 90, spans: [])
+        first.marks = [
+            SwitchLatencyMark(name: "mouseDown", ms: 2, committedMs: 40),
+            SwitchLatencyMark(name: "selected", ms: 6, committedMs: 40),
+        ]
+        var second = measurement(visible: 100, rows: 90, spans: [])
+        second.marks = [
+            SwitchLatencyMark(name: "selected", ms: 8, committedMs: nil),
+            SwitchLatencyMark(name: "mouseDown", ms: 4, committedMs: 60),
+            SwitchLatencyMark(name: "frozen", ms: 9, committedMs: 50),
+        ]
+        var timedOut = measurement(visible: 100, rows: nil, timedOut: true, spans: [])
+        timedOut.marks = [SwitchLatencyMark(name: "mouseUp", ms: 90, committedMs: 95)]
+
+        let marks = try #require(SwitchLatencyReport(samples: [first, second, timedOut]).marks)
+
+        #expect(marks.map(\.name) == ["mouseDown", "selected", "frozen"])
+        #expect(marks[0].ms.median == 3)
+        #expect(marks[0].committedMs?.median == 50)
+        #expect(marks[1].committedMs?.count == 1)
+    }
+
+    @Test func reportWithoutMarksHasNone() {
+        #expect(SwitchLatencyReport(samples: [measurement(visible: 100, rows: 90, spans: [])]).marks == nil)
     }
 
     private func span(_ name: String, _ ms: Double, count: Int) -> SwitchLatencySpan {

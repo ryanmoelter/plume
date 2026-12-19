@@ -5,8 +5,8 @@ import SwiftUI
 ///
 /// Pure so the composition order and the suppression rules are testable
 /// without a view — `TaskRowDetails` is the same arrangement.
-nonisolated struct PullRequestGlyph: Equatable {
-    enum Tint: Equatable {
+nonisolated struct PullRequestGlyph: Hashable {
+    enum Tint: Hashable {
         case success
         case danger
         case attention
@@ -17,6 +17,12 @@ nonisolated struct PullRequestGlyph: Equatable {
         case neutral
     }
 
+    /// What the mark reports, unique within one chip or line, so a list of
+    /// marks keyed by it transitions only the mark whose own value changed.
+    enum Role: Hashable {
+        case number, status, conflict, draft, checks, review
+    }
+
     /// An SF Symbol name, or nil when the mark is literal text.
     let symbol: String?
     let text: String?
@@ -25,13 +31,15 @@ nonisolated struct PullRequestGlyph: Equatable {
     let label: String
     /// A neutral mark with less to say than the text beside it.
     let isDim: Bool
+    let role: Role
 
-    init(symbol: String? = nil, text: String? = nil, tint: Tint, label: String, isDim: Bool = false) {
+    init(symbol: String? = nil, text: String? = nil, tint: Tint, label: String, isDim: Bool = false, role: Role = .status) {
         self.symbol = symbol
         self.text = text
         self.tint = tint
         self.label = label
         self.isDim = isDim
+        self.role = role
     }
 }
 
@@ -43,8 +51,10 @@ nonisolated enum PullRequestChipContent {
     /// finished pull request are history, and a draft marker on one is noise.
     static func glyphs(
         for state: PullRequestFetchState,
+        forge: ForgeKind? = nil,
         checkRollup: (PullRequest) -> CheckRollup = { $0.checkRollup() }
     ) -> [PullRequestGlyph] {
+        let request = forge.map { $0 == .none ? "request" : $0.requestAbbreviation } ?? "PR"
         switch state {
         case .forgeUnsupported:
             return []
@@ -53,24 +63,27 @@ nonisolated enum PullRequestChipContent {
         case .timedOut:
             return [PullRequestGlyph(symbol: "clock", tint: .neutral, label: "timed out")]
         case .failed:
-            return [PullRequestGlyph(symbol: "wifi.exclamationmark", tint: .danger, label: "PR status unavailable")]
+            return [PullRequestGlyph(symbol: "wifi.exclamationmark", tint: .danger, label: "\(request) status unavailable")]
         case .localOnly:
             return [PullRequestGlyph(symbol: "network.slash", tint: .neutral, label: "local only")]
         case .noPR:
-            return [PullRequestGlyph(symbol: "minus", tint: .neutral, label: "no PR")]
+            return [PullRequestGlyph(symbol: "minus", tint: .neutral, label: "no \(request)")]
         case .pullRequest(let pullRequest):
-            return glyphs(for: pullRequest, checkRollup: checkRollup)
+            return glyphs(for: pullRequest, forge: forge ?? .forRequestURL(pullRequest.url), checkRollup: checkRollup)
         }
     }
 
     private static func glyphs(
         for pullRequest: PullRequest,
+        forge: ForgeKind,
         checkRollup: (PullRequest) -> CheckRollup
     ) -> [PullRequestGlyph] {
+        let numberLabel = forge.requestNumberLabel(pullRequest.number)
         let number = PullRequestGlyph(
-            text: "#\(pullRequest.number)",
+            text: numberLabel,
             tint: .neutral,
-            label: "PR #\(pullRequest.number)"
+            label: "\(forge.requestAbbreviation) \(numberLabel)",
+            role: .number
         )
         if let finished = finishedGlyph(pullRequest.state) { return [number, finished] }
 
@@ -87,9 +100,9 @@ nonisolated enum PullRequestChipContent {
         return glyphs
     }
 
-    static let draft = PullRequestGlyph(symbol: "circle.dashed", tint: .neutral, label: "draft")
+    static let draft = PullRequestGlyph(symbol: "circle.dashed", tint: .neutral, label: "draft", role: .draft)
     static let conflict = PullRequestGlyph(
-        symbol: "exclamationmark.triangle.fill", tint: .conflict, label: "merge conflict"
+        symbol: "exclamationmark.triangle.fill", tint: .conflict, label: "merge conflict", role: .conflict
     )
     static let open = PullRequestGlyph(symbol: "inset.filled.circle", tint: .neutral, label: "open")
 
@@ -104,35 +117,35 @@ nonisolated enum PullRequestChipContent {
 
     static func checkGlyph(_ rollup: CheckRollup) -> PullRequestGlyph? {
         switch rollup {
-        case .success: PullRequestGlyph(symbol: "checkmark.circle.fill", tint: .success, label: "checks pass")
-        case .failure: PullRequestGlyph(symbol: "xmark.circle.fill", tint: .danger, label: "checks fail")
-        case .pending: PullRequestGlyph(symbol: "circle.fill", tint: .attention, label: "checks pending")
+        case .success: PullRequestGlyph(symbol: "checkmark.circle.fill", tint: .success, label: "checks pass", role: .checks)
+        case .failure: PullRequestGlyph(symbol: "xmark.circle.fill", tint: .danger, label: "checks fail", role: .checks)
+        case .pending: PullRequestGlyph(symbol: "circle.fill", tint: .attention, label: "checks pending", role: .checks)
         case .none: nil
         }
     }
+
+    static let awaitingReviewSymbol = "person.badge.clock"
+    static let awaitingReview = PullRequestGlyph(
+        symbol: awaitingReviewSymbol, tint: .neutral, label: "awaiting review", role: .review
+    )
 
     /// A pull request with a reviewer but no decision is waiting on them, and
     /// says so; one nobody was asked to review shows nothing.
     static func reviewGlyph(_ decision: ReviewDecision, hasReviewers: Bool) -> PullRequestGlyph? {
         switch decision {
-        case .approved: PullRequestGlyph(symbol: "person.fill.checkmark", tint: .success, label: "approved")
-        case .changesRequested: PullRequestGlyph(symbol: "person.fill.xmark", tint: .danger, label: "changes requested")
+        case .approved: PullRequestGlyph(symbol: "person.fill.checkmark", tint: .success, label: "approved", role: .review)
+        case .changesRequested: PullRequestGlyph(symbol: "person.fill.xmark", tint: .danger, label: "changes requested", role: .review)
         case .none:
-            hasReviewers
-                ? PullRequestGlyph(symbol: "person.badge.clock", tint: .neutral, label: "awaiting review")
-                : nil
+            hasReviewers ? awaitingReview : nil
         }
-    }
-
-    static func accessibilityText(for state: PullRequestFetchState) -> String? {
-        accessibilityText(for: state) { $0.checkRollup() }
     }
 
     static func accessibilityText(
         for state: PullRequestFetchState,
-        checkRollup: (PullRequest) -> CheckRollup
+        forge: ForgeKind? = nil,
+        checkRollup: (PullRequest) -> CheckRollup = { $0.checkRollup() }
     ) -> String? {
-        let labels = glyphs(for: state, checkRollup: checkRollup).map(\.label)
+        let labels = glyphs(for: state, forge: forge, checkRollup: checkRollup).map(\.label)
         return labels.isEmpty ? nil : labels.joined(separator: " ")
     }
 }
@@ -156,9 +169,12 @@ struct PullRequestChip: View {
     var imageScale: Image.Scale = .small
     /// Symbols carry little ink at the sidebar's size, so it asks for bold.
     var symbolWeight: Font.Weight = .regular
+    /// What the chip belongs to, so another line taking its place changes
+    /// its glyphs without a transition.
+    var changeKey: AnyHashable? = nil
 
     var body: some View {
-        let glyphs = PullRequestChipContent.glyphs(for: state, checkRollup: checkRollup)
+        let glyphs = PullRequestChipContent.glyphs(for: state, forge: forge, checkRollup: checkRollup)
             .filter { showsNumber || $0.text == nil }
         HStack(spacing: 4) {
             if let forge, forge.markImageName != nil, !glyphs.isEmpty {
@@ -169,7 +185,7 @@ struct PullRequestChip: View {
                     .offset(y: -fontSize / 20)
             }
             HStack(spacing: 3) {
-                ForEach(Array(glyphs.enumerated()), id: \.offset) { _, glyph in
+                ForEach(glyphs, id: \.role) { glyph in
                     if let text = glyph.text {
                         // The number is digits and a pound sign, with
                         // nothing below the baseline, so it centers on its
@@ -180,7 +196,7 @@ struct PullRequestChip: View {
                             }
                             .foregroundStyle(emphasis.textHierarchy)
                     } else {
-                        PullRequestGlyphImage(glyph: glyph, emphasis: emphasis)
+                        PullRequestGlyphImage(glyph: glyph, emphasis: emphasis, changeKey: changeKey)
                             .fontWeight(symbolWeight)
                     }
                 }
@@ -201,18 +217,23 @@ struct PullRequestChip: View {
 struct PullRequestGlyphImage: View {
     let glyph: PullRequestGlyph
     var emphasis: Emphasis = .primary
+    /// What the glyph belongs to, so another pull request taking its place
+    /// changes it without a transition.
+    var changeKey: AnyHashable? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let symbol = glyph.symbol {
-            Image(systemName: symbol)
-                .foregroundStyle(color)
-                .help(glyph.label)
+        IconTransition(glyph, key: changeKey, isSymbol: { $0.symbol != nil }) { glyph in
+            if let symbol = glyph.symbol {
+                Image(systemName: symbol)
+                    .foregroundStyle(color(glyph))
+                    .help(glyph.label)
+            }
         }
     }
 
-    private var color: AnyShapeStyle {
+    private func color(_ glyph: PullRequestGlyph) -> AnyShapeStyle {
         switch glyph.tint {
         case .success: AnyShapeStyle(ChatRole.success(for: colorScheme))
         case .danger: AnyShapeStyle(ChatRole.danger(for: colorScheme))
@@ -248,7 +269,20 @@ struct ForgeMarkCell: View {
     }
 }
 
-extension ForgeKind {
+nonisolated extension ForgeKind {
+    static func forRequestURL(_ url: String?) -> ForgeKind {
+        if let url, let path = URL(string: url)?.path, path.contains("/-/merge_requests/") { return .gitlab }
+        return .github
+    }
+
+    var requestNoun: String { self == .gitlab ? "merge request" : "pull request" }
+
+    var requestAbbreviation: String { self == .gitlab ? "MR" : "PR" }
+
+    func requestNumberLabel(_ number: Int) -> String {
+        "\(self == .gitlab ? "!" : "#")\(number)"
+    }
+
     var markImageName: String? {
         switch self {
         case .github: "GitHubMark"

@@ -17,7 +17,7 @@ enum TaskStore {
     /// callers that just want a bare task shouldn't pay for.
     ///
     /// `inheritingFrom` seeds it instead from the workspace of another task's
-    /// `TabDirectoryStore.workspaceSource(in:)` — ⌘N's selected-task case —
+    /// `TabDirectoryStore.workspaceSource(in:)` — ⌥⌘N's selected-task case —
     /// and wins over `defaultsToRecentFolder` when both are given. A worktree
     /// is inherited as a plain directory: the new task gets the same folder,
     /// not a worktree of its own.
@@ -65,7 +65,7 @@ enum TaskStore {
     static func createTask(in context: ModelContext, groupID: UUID?) -> WorkTask {
         let groups = (try? context.fetch(FetchDescriptor<TaskGroup>())) ?? []
         let group = groups.first { $0.id == groupID }
-        let liveTasks = ((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived }
+        let liveTasks = listed(((try? context.fetch(FetchDescriptor<WorkTask>())) ?? []).filter { !$0.isArchived })
         let siblings = liveTasks.filter { $0.group?.id == group?.id }
         return createTask(in: context, group: group, siblings: siblings)
     }
@@ -129,19 +129,33 @@ enum TaskStore {
         }
         context.insert(tab)
         task.tabs.append(tab)
+        if kind == .agent { TaskIntegrationsMigration.migrate(task) }
         if selecting { selectTab(tab, in: task) }
         return tab
     }
 
-    /// A headless Claude tab for a session `parent`'s agent started, placed
+    /// A headless agent tab for a session `parent`'s agent started, placed
     /// at the end of the parent's run in its pane, so it starts attached, and
     /// left unselected, so the user stays where they are.
-    static func addChildTab(to task: WorkTask, parent: TaskTab, in context: ModelContext) -> TaskTab {
+    static func addChildTab(
+        to task: WorkTask, parent: TaskTab, provider: AgentProviderKind = .claudeCode, in context: ModelContext
+    ) -> TaskTab {
+        // `hasHadChildSession` defaults to false for a parent that already had
+        // children before this property existed, so its first post-migration
+        // child falls back to checking for those to avoid re-collapsing an
+        // already-expanded group.
+        let hadExistingChildren = task.tabs.contains { $0.parentTabID == parent.id }
         let tab = addTab(
-            to: task, kind: .agent, provider: .claudeCode, pane: parent.paneIndex, selecting: false, in: context
+            to: task, kind: .agent, provider: provider, pane: parent.paneIndex, selecting: false, in: context
         )
         tab.transport = .headless
         tab.parentTabID = parent.id
+        if !parent.hasHadChildSession {
+            if !hadExistingChildren {
+                parent.childrenCollapsed = true
+            }
+            parent.hasHadChildSession = true
+        }
         ChildSessionIndex.shared.record(child: tab, parent: parent)
         var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
         let index = childInsertionIndex(parentID: parent.id, in: pane.map { ($0.id, $0.parentTabID) })
@@ -187,13 +201,141 @@ enum TaskStore {
         return result
     }
 
+    /// The task's live agent tabs in strip order, each child session that is
+    /// attached to its parent's run right after its parent. A detached child
+    /// stays top-level where the strip puts it.
+    static func nestedAgentTabs(of task: WorkTask) -> [(item: TaskTab, depth: Int)] {
+        let agents = task.orderedLiveTabs.filter { $0.kind == .agent }
+        let attached = Set(agents.filter(isAttachedToParent).map(\.id))
+        return nestedByParent(agents, id: \.id, parentID: { attached.contains($0.id) ? $0.parentTabID : nil })
+    }
+
+    /// The agent tab a task's sidebar row stands for, when it has exactly one
+    /// with no parent in the task. A child whose parent is in another task
+    /// counts as top-level here.
+    static func soleTopLevelAgentTab(of task: WorkTask) -> TaskTab? {
+        soleTopLevelAgentTab(in: nestedAgentTabs(of: task))
+    }
+
+    static func soleTopLevelAgentTab(in nested: [(item: TaskTab, depth: Int)]) -> TaskTab? {
+        let topLevel = nested.filter { $0.depth == 0 }
+        return topLevel.count == 1 ? topLevel[0].item : nil
+    }
+
+    /// The tab a click on the task's own sidebar row selects, if it changes
+    /// one. With one top-level chat and its children, the row is that chat,
+    /// so it wins over a child. A selected terminal or device tab stays, as
+    /// it does in any other task.
+    static func rowClickTab(of task: WorkTask) -> TaskTab? {
+        let nested = nestedAgentTabs(of: task)
+        guard nested.count > 1, let parent = soleTopLevelAgentTab(in: nested), task.selectedTabID != parent.id else {
+            return nil
+        }
+        let selected = task.liveTabs.first { $0.id == task.selectedTabID }
+        guard selected == nil || selected?.kind == .agent else { return nil }
+        return parent
+    }
+
+    static func selectRowClickTab(of task: WorkTask) {
+        if let tab = rowClickTab(of: task) { selectTab(tab, in: task) }
+    }
+
+    // MARK: - Reviews surface
+
+    /// The one hidden task behind the sidebar's Reviews entry, created the
+    /// first time it is asked for, with its pinned queue tab first.
+    @discardableResult
+    static func reviewsSurface(in context: ModelContext) -> WorkTask {
+        let task = existingReviewsSurface(in: context) ?? {
+            let task = WorkTask(title: "Reviews", orderIndex: 0)
+            task.surfaceKind = .reviews
+            context.insert(task)
+            return task
+        }()
+        if task.isArchived {
+            task.isArchived = false
+            task.archivedAt = nil
+        }
+        if !task.liveTabs.contains(where: { $0.kind == .reviewQueue }) {
+            let queue = TaskTab(kind: .reviewQueue, orderIndex: 0, task: task)
+            context.insert(queue)
+            let strip = task.tabs(inPane: 0).filter { $0.id != queue.id }
+            task.tabs.append(queue)
+            reindex([queue] + strip)
+            if !task.liveTabs.contains(where: { $0.id == task.selectedTabID && $0.id != queue.id }) {
+                selectTab(queue, in: task)
+            }
+        }
+        return task
+    }
+
+    /// The pull request whose review the second pane shows, if any.
+    static func reviewBesideQueue(in surface: WorkTask) -> PullRequestReference? {
+        let panes = surface.panes
+        let shown = surface.paneTabIDs(in: panes)
+        guard panes.count > 1, shown.count > 1,
+              let tab = panes[1].first(where: { $0.id == shown[1] }), tab.kind == .review,
+              case .pullRequest(let reference) = tab.reviewTarget
+        else { return nil }
+        return reference
+    }
+
+    /// Shows `target` in the surface's second pane, beside the pinned queue:
+    /// its existing tab if the surface has one, else a new tab. A split this
+    /// creates takes every review out of the queue's pane and starts the
+    /// queue at its narrowest.
+    @discardableResult
+    static func openReviewBesideQueue(_ target: ReviewTarget, in surface: WorkTask, context: ModelContext) -> TaskTab {
+        let tab = surface.orderedLiveTabs.first { $0.kind == .review && $0.reviewTarget == target } ?? {
+            let tab = addTab(to: surface, kind: .review, pane: surface.paneCount - 1, selecting: false, in: context)
+            tab.reviewTarget = target
+            return tab
+        }()
+        var panes = paneStates(of: surface)
+        if panes.count < 2 {
+            let reviews = panes[0].tabs.filter { !$0.isPinned }
+            take(reviews.map(\.id), from: &panes[0])
+            panes.append(PaneState(tabs: reviews, shown: tab.id))
+            setSplitFraction(splitFractionRange.lowerBound, in: surface)
+        } else if let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }), source != panes.count - 1 {
+            panes[panes.count - 1].tabs += take([tab.id], from: &panes[source])
+        }
+        panes[panes.count - 1].shown = tab.id
+        commit(panes, to: surface, focusing: tab.id)
+        selectTab(tab, in: surface)
+        return tab
+    }
+
+    static func existingReviewsSurface(in context: ModelContext) -> WorkTask? {
+        let raw = TaskSurfaceKind.reviews.rawValue
+        let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.surfaceKindRaw == raw })
+        return ((try? context.fetch(descriptor)) ?? []).first { $0.isLive }
+    }
+
+    /// The Reviews surface holds its queue and the reviews opened from it.
+    static func canAddTab(_ kind: TabKind, to task: WorkTask) -> Bool {
+        !task.isSurface || kind == .review
+    }
+
+    /// The tasks a list of work shows: every one but a surface.
+    static func listed(_ tasks: [WorkTask]) -> [WorkTask] {
+        tasks.filter { !$0.isSurface }
+    }
+
     // MARK: - Selection
+
+    /// The tab `selectTab` is selecting while its writes land. Observation
+    /// reports a write before it lands, without the new value, so an observer
+    /// reads the destination here.
+    private(set) static var selectionInProgress: (task: ObjectIdentifier, tabID: UUID)?
 
     /// The one place selection changes, so `lastFocusedAgentTabID` and each
     /// pane's selected tab cannot drift out of step with it. Selecting a tab
     /// focuses its pane.
     static func selectTab(_ tab: TaskTab, in task: WorkTask) {
-        revealInStrip(tab, in: task)
+        let outer = selectionInProgress
+        selectionInProgress = (ObjectIdentifier(task), tab.id)
+        defer { selectionInProgress = outer }
         task.selectedTabID = tab.id
         if tab.kind == .agent {
             task.lastFocusedAgentTabID = tab.id
@@ -221,8 +363,19 @@ enum TaskStore {
 
     // MARK: - Child session groups
 
-    static func grouping(of tabs: [TaskTab]) -> TabStripGrouping {
-        TabStripGrouping(stripEntries(tabs))
+    static func grouping(of tabs: [TaskTab], shown: UUID? = nil) -> TabStripGrouping {
+        TabStripGrouping(stripEntries(tabs), shown: shown)
+    }
+
+    /// The grouping `tabs` would have with `parentID`'s children collapsed
+    /// or expanded, without changing the tab.
+    static func grouping(of tabs: [TaskTab], shown: UUID? = nil, settingChildrenCollapsed collapsed: Bool, of parentID: UUID) -> TabStripGrouping {
+        let entries = stripEntries(tabs).map { entry in
+            var entry = entry
+            if entry.id == parentID { entry.childrenCollapsed = collapsed }
+            return entry
+        }
+        return TabStripGrouping(entries, shown: shown)
     }
 
     private static func stripEntries(_ tabs: [TaskTab]) -> [TabStripGrouping.Entry] {
@@ -236,40 +389,18 @@ enum TaskStore {
     }
 
     static func visibleTabs(inPane pane: Int, of task: WorkTask) -> [TaskTab] {
-        let tabs = task.tabs(inPane: pane)
-        let hidden = grouping(of: tabs).hidden
+        let panes = task.panes
+        guard panes.indices.contains(pane) else { return [] }
+        let tabs = panes[pane]
+        let shownIDs = task.paneTabIDs(in: panes)
+        let shown = shownIDs.indices.contains(pane) ? shownIDs[pane] : nil
+        let hidden = grouping(of: tabs, shown: shown).hidden
         return tabs.filter { !hidden.contains($0.id) }
     }
 
-    /// Collapsing never leaves a pane showing a tab whose chip it hides: the
-    /// pane shows the parent instead.
-    static func setChildrenCollapsed(_ collapsed: Bool, of tab: TaskTab, in task: WorkTask) {
+    static func setChildrenCollapsed(_ collapsed: Bool, of tab: TaskTab) {
         guard tab.childrenCollapsed != collapsed else { return }
         tab.childrenCollapsed = collapsed
-        guard collapsed else { return }
-        let panes = task.panes
-        let pane = tab.paneIndex
-        let shownIDs = task.paneTabIDs(in: panes)
-        guard panes.indices.contains(pane), shownIDs.indices.contains(pane) else { return }
-        let shown = shownIDs[pane]
-        guard grouping(of: panes[pane]).shownAfterCollapsing(tab.id, shown: shown) != nil else { return }
-        if shown == task.selectedTabID {
-            selectTab(tab, in: task)
-        } else {
-            var remembered = shownIDs.map(Optional.some)
-            remembered[pane] = tab.id
-            task.paneSelectedTabIDs = remembered
-        }
-    }
-
-    /// Expands every collapsed group hiding `tab`'s chip.
-    private static func revealInStrip(_ tab: TaskTab, in task: WorkTask) {
-        guard tab.isChildSession else { return }
-        let tabs = task.tabs(inPane: tab.paneIndex)
-        let parents = Set(grouping(of: tabs).collapsedParentsHiding(tab.id))
-        for parent in tabs where parents.contains(parent.id) {
-            parent.childrenCollapsed = false
-        }
     }
 
     // MARK: - Split
@@ -282,22 +413,28 @@ enum TaskStore {
     /// Whether `tab` can move out into a new pane: only while unsplit, and
     /// never with every tab of the strip, which would leave it empty.
     static func canOpenInSplit(_ tab: TaskTab, in task: WorkTask) -> Bool {
-        guard !task.isSplit, task.tabs.contains(where: { $0.id == tab.id }) else { return false }
+        guard !tab.isPinned, !task.isSplit, task.tabs.contains(where: { $0.id == tab.id }) else { return false }
         let strip = task.tabs(inPane: tab.paneIndex)
         return subtree(of: tab, in: strip).count < strip.count
     }
 
+    /// A new left pane would push the pinned tab out of pane 0.
+    static func opensOnlyRight(_ task: WorkTask) -> Bool {
+        !task.isSplit && task.tabs.contains(where: \.isPinned)
+    }
+
     /// Whether `openInSplit(_:side:in:)` would do anything.
     static func canOpenInSplit(_ tab: TaskTab, side: SplitSide, in task: WorkTask) -> Bool {
-        task.isSplit || canOpenInSplit(tab, in: task)
+        if task.isSplit { return true }
+        return canOpenInSplit(tab, in: task) && !(side == .left && opensOnlyRight(task))
     }
 
     /// Moves `tab` and its attached children out of its strip into a new pane on `side`,
     /// and focuses it. Already split, `tab` moves onto the end of the pane on
     /// `side` instead, unless it is already there, where it only takes focus.
-    static func openInSplit(_ tab: TaskTab, side: SplitSide, in task: WorkTask) {
+    static func openInSplit(_ tab: TaskTab, side requestedSide: SplitSide, in task: WorkTask) {
         if task.isSplit {
-            let pane = side == .left ? 0 : task.paneCount - 1
+            let pane = requestedSide == .left ? 0 : task.paneCount - 1
             if tab.paneIndex == pane {
                 selectTab(tab, in: task)
             } else {
@@ -305,6 +442,7 @@ enum TaskStore {
             }
             return
         }
+        let side = opensOnlyRight(task) ? .right : requestedSide
         guard canOpenInSplit(tab, in: task) else { return }
         var panes = paneStates(of: task)
         guard let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }) else { return }
@@ -329,6 +467,15 @@ enum TaskStore {
         task.tabs.first { $0.id == task.selectedTabID }
     }
 
+    /// The tab `pane` shows, or the selected tab when `pane` is nil.
+    static func shownTab(inPane pane: Int?, of task: WorkTask) -> TaskTab? {
+        guard let pane else { return focusedTab(of: task) }
+        let panes = task.panes
+        guard panes.indices.contains(pane) else { return focusedTab(of: task) }
+        let ids = task.paneTabIDs(in: panes)
+        return panes[pane].first { ids.contains($0.id) }
+    }
+
     enum DeviceTabPlacement: Equatable {
         case newPane
         case pane(Int)
@@ -343,10 +490,15 @@ enum TaskStore {
         return .pane(occupied == 0 ? paneCount - 1 : 0)
     }
 
-    /// A new device tab, shown in the pane `deviceTabPlacement` picks, with
-    /// focus left where it was: the claiming agent is usually mid-turn.
+    /// A new device or VM tab, shown in the pane `deviceTabPlacement` picks,
+    /// with focus left where it was: the claiming agent is usually mid-turn.
     @discardableResult
-    static func addDeviceTab(to task: WorkTask, besideTab launchingTabID: UUID, in context: ModelContext) -> TaskTab {
+    static func addDeviceTab(
+        to task: WorkTask,
+        kind: TabKind = .device,
+        besideTab launchingTabID: UUID,
+        in context: ModelContext
+    ) -> TaskTab {
         let previous = focusedTab(of: task)
         let placement = deviceTabPlacement(
             launchingPane: task.tabs.first { $0.id == launchingTabID }?.paneIndex,
@@ -356,13 +508,96 @@ enum TaskStore {
         let tab: TaskTab
         switch placement {
         case .newPane:
-            tab = addTab(to: task, kind: .device, in: context)
+            tab = addTab(to: task, kind: kind, in: context)
             openInSplit(tab, side: .right, in: task)
         case .pane(let pane):
-            tab = addTab(to: task, kind: .device, pane: pane, in: context)
+            tab = addTab(to: task, kind: kind, pane: pane, in: context)
         }
         if let previous { selectTab(previous, in: task) }
         return tab
+    }
+
+    /// Selects the task's review tab for `target`, or adds one right after
+    /// the selected tab, in its pane, and selects that.
+    @discardableResult
+    static func openReviewTab(for target: ReviewTarget, in task: WorkTask, context: ModelContext) -> TaskTab {
+        if let existing = task.orderedLiveTabs.first(where: { $0.kind == .review && $0.reviewTarget == target }) {
+            selectTab(existing, in: task)
+            return existing
+        }
+        let previous = focusedTab(of: task)
+        let tab = addTab(to: task, kind: .review, pane: previous?.paneIndex, selecting: false, in: context)
+        tab.reviewTarget = target
+        if let previous {
+            var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
+            let index = pane.firstIndex { $0.id == previous.id }.map { $0 + 1 } ?? pane.count
+            pane.insert(tab, at: index)
+            reindex(pane)
+        }
+        selectTab(tab, in: task)
+        return tab
+    }
+
+    /// The task's markdown tab for `path`, wherever it is, or a new one in
+    /// `pane` (the selected tab's pane when nil), just past the child-session
+    /// group of the tab that pane shows. Selects it unless `selecting` is
+    /// false.
+    @discardableResult
+    static func openMarkdownTab(
+        path: String, in task: WorkTask, pane: Int? = nil, selecting: Bool = true, context: ModelContext
+    ) -> TaskTab {
+        let path = (path as NSString).standardizingPath
+        if let existing = markdownTab(path: path, in: task) {
+            if selecting { selectTab(existing, in: task) }
+            return existing
+        }
+        let previous = shownTab(inPane: pane, of: task)
+        let tab = addTab(to: task, kind: .markdown, pane: pane ?? previous?.paneIndex, selecting: false, in: context)
+        tab.markdownPath = path
+        if let previous {
+            var pane = task.tabs(inPane: tab.paneIndex).filter { $0.id != tab.id }
+            let grouping = TabStripGrouping(pane.map { TabStripGrouping.Entry(id: $0.id, parentID: $0.parentTabID) })
+            let index = pane.firstIndex { $0.id == previous.id }
+                .map { grouping.landingGap(forChildOf: nil, near: $0 + 1) } ?? pane.count
+            pane.insert(tab, at: index)
+            reindex(pane)
+        }
+        if selecting { selectTab(tab, in: task) }
+        return tab
+    }
+
+    /// Compares resolved paths, so a file reached through a symlink finds
+    /// the tab already open on it.
+    static func markdownTab(path: String, in task: WorkTask) -> TaskTab? {
+        let path = resolvedPath(path)
+        return task.orderedLiveTabs.first {
+            $0.kind == .markdown && $0.markdownPath.map(resolvedPath) == path
+        }
+    }
+
+    private static func resolvedPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
+    /// Turns a device tab, or a VM tab, into a VM tab showing `slot`. The tab keeps its place, and
+    /// any VM lease it owns stays its own.
+    static func showVM(slot: Int, in tab: TaskTab) {
+        if tab.kind == .device { DeviceSessionManager.shared.closeSession(for: tab.id) }
+        tab.kind = .vm
+        tab.vmSlot = slot
+    }
+
+    /// Turns a VM tab back into a device tab with no device, which shows the device picker.
+    static func showDevicePicker(in tab: TaskTab) {
+        tab.kind = .device
+        tab.vmSlot = 0
+    }
+
+    /// Read from the store rather than from open windows, so a lease outlives a closed window.
+    static func isLiveVMTab(_ id: UUID, in context: ModelContext) -> Bool {
+        let tabs = (try? context.fetch(FetchDescriptor<TaskTab>(predicate: #Predicate { $0.id == id }))) ?? []
+        guard let tab = tabs.first, let task = tab.task else { return false }
+        return tab.kind == .vm && !task.isArchived
     }
 
     /// Moves `tab` and its attached children into `pane`'s strip at the gap `position`
@@ -371,6 +606,7 @@ enum TaskStore {
     /// takes focus, and a pane left empty closes; a reorder within one strip
     /// leaves focus alone.
     static func moveTab(_ tab: TaskTab, toPane pane: Int, at position: Int? = nil, in task: WorkTask) {
+        guard !tab.isPinned else { return }
         var panes = paneStates(of: task)
         guard panes.indices.contains(pane),
               let source = panes.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }),
@@ -403,17 +639,26 @@ enum TaskStore {
         return move.gap <= first ? move.gap : move.gap + move.ids.count
     }
 
-    /// A reorder when `destination` is nil.
+    /// A reorder when `destination` is nil. Never moves a pinned tab, and
+    /// never lands anything before one.
     private static func plannedMove(
         of tab: TaskTab,
         from source: [TaskTab],
         to destination: [TaskTab]?,
         at position: Int?
     ) -> TabStripMove? {
-        guard let destination else {
-            return TabStripMove.reorder(tab.id, in: stripEntries(source), toward: position)
-        }
-        return TabStripMove.transfer(tab.id, from: stripEntries(source), to: stripEntries(destination), toward: position)
+        guard !tab.isPinned else { return nil }
+        let move = destination.map {
+            TabStripMove.transfer(tab.id, from: stripEntries(source), to: stripEntries($0), toward: position)
+        } ?? TabStripMove.reorder(tab.id, in: stripEntries(source), toward: position)
+        guard let move else { return nil }
+        let rest = destination ?? source.filter { !move.ids.contains($0.id) }
+        return keepingPinnedFirst(move, in: rest)
+    }
+
+    private static func keepingPinnedFirst(_ move: TabStripMove, in rest: [TaskTab]) -> TabStripMove {
+        guard move.gap == 0, rest.first?.isPinned == true else { return move }
+        return TabStripMove(ids: move.ids, gap: 1)
     }
 
     /// Every pane's tabs join the leftmost strip, in pane order. The focused
@@ -514,6 +759,7 @@ enum TaskStore {
     /// burn a process and a remote-control bridge the user can no longer see
     /// or reach. Teardown matches `delete`.
     static func archive(_ task: WorkTask) {
+        guard !task.isSurface else { return }
         task.isArchived = true
         task.archivedAt = Date()
         forgetTabs(of: task)
@@ -547,11 +793,16 @@ enum TaskStore {
     // MARK: - Start fresh
 
     /// Discards Plume's link to a tab's conversation, so a later relaunch or
-    /// resume starts clean. A live headless session keeps talking to the old
-    /// conversation regardless (tracked separately), so while one exists this
-    /// only drops `agentSessionID` and leaves the title and watches alone.
+    /// resume starts clean, its Remote Control following the new-session
+    /// setting. A live headless session keeps talking to the old conversation
+    /// regardless (tracked separately), so while one exists this leaves the
+    /// transcript path, title and watches alone.
     static func startFresh(_ tab: TaskTab) {
         PendingFirstMessageStore.shared.forget(tabID: tab.id)
+        tab.remoteControlIntent = nil
+        tab.remoteControlName = nil
+        (AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession)?
+            .onRemoteControlIntentChanged = nil
         guard AgentSessionManager.shared.existingSession(for: tab.id) == nil else {
             tab.agentSessionID = nil
             return
@@ -584,9 +835,8 @@ enum TaskStore {
             GitStateStore.shared.forget(directory: directory)
             PullRequestStore.shared.forget(directory: directory)
         }
-        LinearMentionTracker.shared.forget(taskID: task.id)
-        LinearStore.shared.forget(taskID: task.id)
-        LinkedPullRequestStore.shared.forget(taskID: task.id)
+        LinkedPullRequestStore.shared.release(owner: task.id)
+        LinearStore.shared.forgetLinks(ownerID: task.id)
         context.delete(task)
     }
 
@@ -674,6 +924,7 @@ enum TaskStore {
         AgentSessionManager.shared.closeSession(for: tabID)
         DeviceSessionManager.shared.closeSession(for: tabID)
         DeviceLeaseCoordinator.shared.tabForgotten(tabID)
+        VMManager.shared.tabForgotten(tabID)
         ChildSessionCoordinator.shared.tabForgotten(tabID)
         TitleStore.shared.forget(tabID: tabID)
         TabDirectoryStore.shared.forget(tabID: tabID)
@@ -689,6 +940,11 @@ enum TaskStore {
         PendingFirstMessageStore.shared.forget(tabID: tabID)
         TranscriptStore.shared.stopWatching(tabID: tabID)
         ChatPieceCache.forget(tabID: tabID)
+        ChatTurnExpansion.forget(tabID: tabID)
+        ChangeDirectoryCommand.forget(tabID: tabID)
+        ChatActivityPacing.forget(tabID: tabID)
+        ChatTurnSummaries.forget(tabID: tabID)
+        ChatFindModel.forget(tabID: tabID)
         ChatPanelHeights.forget(tabID: tabID)
         HomePreviewCache.shared.forget(tabID: tabID)
         MentionResolver.shared.forgetTab(tabID)
@@ -697,6 +953,10 @@ enum TaskStore {
         CodexItemStore.shared.forget(tabID: tabID)
         CodexCatalogStore.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)
+        LinearMentionTracker.shared.forget(tabID: tabID)
+        LinkedPullRequestStore.shared.release(owner: tabID)
+        LinearStore.shared.forgetLinks(ownerID: tabID)
+        MarkdownDocumentStore.shared.forget(tabID: tabID)
     }
 
     /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.
@@ -710,7 +970,9 @@ enum TaskStore {
         context.delete(group)
     }
 
+    /// A pinned tab refuses, and stays.
     static func closeTab(_ tab: TaskTab, in context: ModelContext) {
+        guard !tab.isPinned else { return }
         ChildSessionCoordinator.shared.childClosing(tab)
         forgetTab(tab)
         ChildSessionIndex.shared.forget(tab)
@@ -735,35 +997,93 @@ enum TaskStore {
 
     // MARK: - Linear links
 
-    static func linearLinks(for task: WorkTask) -> LinearTaskLinks {
-        TaskIntegrations.decode(task.integrationsData).linear ?? LinearTaskLinks()
+    /// The agent tabs whose parent is not an agent tab of the same task. A
+    /// child whose parent closed or moved to another task counts. A detached
+    /// child whose parent is still in the task does not, though the sidebar
+    /// draws it at depth 0. A parent cycle falls back to the tabs
+    /// `nestedByParent` puts at depth 0.
+    static func topLevelAgentTabs(of task: WorkTask) -> [TaskTab] {
+        let agents = task.orderedLiveTabs.filter { $0.kind == .agent }
+        let ids = Set(agents.map(\.id))
+        let topLevel = agents.filter { tab in
+            guard let parent = tab.parentTabID, parent != tab.id else { return true }
+            return !ids.contains(parent)
+        }
+        guard topLevel.isEmpty, let first = agents.first else { return topLevel }
+        let roots = nestedByParent(agents, id: \.id, parentID: \.parentTabID).filter { $0.depth == 0 }.map(\.item)
+        return roots.isEmpty ? [first] : roots
+    }
+
+    /// The tab a task-level link or pin lands on: the first top-level agent tab.
+    static func primaryAgentTab(of task: WorkTask) -> TaskTab? {
+        topLevelAgentTabs(of: task).first
+    }
+
+    static func linearLinks(for tab: TaskTab) -> LinearTaskLinks {
+        TaskIntegrations.decode(tab.integrationsData).linear ?? LinearTaskLinks()
     }
 
     /// Returns false for input that is not an identifier or issue URL.
     @discardableResult
-    static func linkLinearIssue(_ identifier: String, to task: WorkTask) -> Bool {
+    static func linkLinearIssue(_ identifier: String, to tab: TaskTab) -> Bool {
         guard let id = LinearIdentifier.normalize(identifier) else { return false }
-        updateLinearLinks(of: task) { $0.link(LinearIssueRef(identifier: id)) }
+        updateLinearLinks(of: tab) { $0.link(LinearIssueRef(identifier: id)) }
         return true
     }
 
-    static func promoteLinearIssue(_ identifier: String, in task: WorkTask) {
-        updateLinearLinks(of: task) { $0.promote(LinearIssueRef(identifier: identifier)) }
+    static func promoteLinearIssue(_ identifier: String, in tab: TaskTab) {
+        updateLinearLinks(of: tab) { $0.promote(LinearIssueRef(identifier: identifier)) }
     }
 
-    static func unlinkLinearIssue(_ identifier: String, from task: WorkTask) {
-        updateLinearLinks(of: task) { $0.unlink(identifier) }
+    static func unlinkLinearIssue(_ identifier: String, from tab: TaskTab) {
+        updateLinearLinks(of: tab) { $0.unlink(identifier) }
+    }
+
+    /// Links on the task itself, for a task with no agent tab.
+    @discardableResult
+    static func linkLegacyLinearIssue(_ identifier: String, to task: WorkTask) -> Bool {
+        guard let id = LinearIdentifier.normalize(identifier) else { return false }
+        updateLegacyIntegrations(of: task) { integrations in
+            var links = integrations.linear ?? LinearTaskLinks()
+            links.link(LinearIssueRef(identifier: id))
+            integrations.linear = links
+        }
+        return true
+    }
+
+    /// Unlinks the issue on every agent tab where it is working, child
+    /// sessions included, and writes nothing to any other tab. When no tab
+    /// has it working, the unlink lands on the primary agent tab so one sent
+    /// before evidence loads still sticks. A task with no agent tab records
+    /// the unlink in `WorkTask.integrationsData`.
+    static func unlinkLinearIssue(_ identifier: String, from task: WorkTask, linear: LinearStore = .shared) {
+        let id = identifier.uppercased()
+        let agents = task.orderedLiveTabs.filter { $0.kind == .agent }
+        guard !agents.isEmpty else {
+            updateLegacyIntegrations(of: task) { integrations in
+                var links = integrations.linear ?? LinearTaskLinks()
+                links.unlink(id)
+                integrations.linear = links
+            }
+            return
+        }
+        let working = agents.filter { linear.isWorking(id, on: $0, in: task) }
+        if working.isEmpty {
+            if let primary = primaryAgentTab(of: task) { unlinkLinearIssue(id, from: primary) }
+            return
+        }
+        for tab in working { unlinkLinearIssue(id, from: tab) }
     }
 
     /// Returns whether a task owns the tab.
     @discardableResult
     static func recordAgentStartedLinearIssues(
         _ identifiers: Set<String>,
-        inTaskOwningTab tabID: UUID,
+        inTab tabID: UUID,
         among tasks: [WorkTask]
     ) -> Bool {
-        guard let task = tasks.first(where: { $0.tabs.contains { $0.id == tabID } }) else { return false }
-        updateLinearLinks(of: task) { links in
+        guard let tab = tasks.lazy.flatMap(\.liveTabs).first(where: { $0.id == tabID }) else { return false }
+        updateLinearLinks(of: tab) { links in
             for identifier in identifiers.sorted() {
                 links.recordAgentStarted(LinearIssueRef(identifier: identifier))
             }
@@ -772,46 +1092,70 @@ enum TaskStore {
     }
 
     /// Writes only a changed value, so an idempotent call costs no save.
-    private static func updateLinearLinks(of task: WorkTask, _ change: (inout LinearTaskLinks) -> Void) {
-        var integrations = TaskIntegrations.decode(task.integrationsData)
+    private static func updateLinearLinks(of tab: TaskTab, _ change: (inout LinearTaskLinks) -> Void) {
+        var integrations = TaskIntegrations.decode(tab.integrationsData)
         let before = integrations.linear ?? LinearTaskLinks()
         var links = before
         change(&links)
         guard links != before else { return }
         integrations.linear = links.isEmpty ? nil : links
-        task.integrationsData = integrations.encoded()
+        tab.integrationsData = integrations.isEmpty ? nil : integrations.encoded()
     }
 
     // MARK: - Pinned pull requests
 
-    static func pinnedPullRequests(of task: WorkTask) -> [PullRequestReference] {
-        LinkedPullRequestStore.shared.pinned(of: task)
+    static func pinnedPullRequests(of tab: TaskTab) -> [PullRequestReference] {
+        LinkedPullRequestStore.shared.pinned(of: tab)
+    }
+
+    /// The pins left in `WorkTask.integrationsData` for a task with no agent
+    /// tab to take them.
+    static func legacyPinnedPullRequests(of task: WorkTask) -> [PullRequestReference] {
+        TaskIntegrations.decode(task.integrationsData).pullRequests?.pinned ?? []
+    }
+
+    static func unpinLegacyPullRequest(_ reference: PullRequestReference, from task: WorkTask) {
+        updateLegacyIntegrations(of: task) { integrations in
+            var links = integrations.pullRequests ?? PullRequestTaskLinks()
+            links.unpin(reference)
+            integrations.pullRequests = links
+        }
+    }
+
+    private static func updateLegacyIntegrations(of task: WorkTask, _ change: (inout TaskIntegrations) -> Void) {
+        let before = TaskIntegrations.decode(task.integrationsData)
+        var integrations = before
+        change(&integrations)
+        if integrations.linear?.isEmpty == true { integrations.linear = nil }
+        if integrations.pullRequests?.isEmpty == true { integrations.pullRequests = nil }
+        guard integrations != before else { return }
+        task.integrationsData = integrations.isEmpty ? nil : integrations.encoded()
     }
 
     /// Returns false for input that is not a pull request URL or `owner/repo#123`.
     @discardableResult
-    static func pinPullRequest(_ input: String, to task: WorkTask) -> Bool {
+    static func pinPullRequest(_ input: String, to tab: TaskTab) -> Bool {
         guard let reference = PullRequestReference.parse(input) else { return false }
-        pinPullRequest(reference, to: task)
+        pinPullRequest(reference, to: tab)
         return true
     }
 
-    static func pinPullRequest(_ reference: PullRequestReference, to task: WorkTask) {
-        updatePullRequestLinks(of: task) { $0.pin(reference) }
+    static func pinPullRequest(_ reference: PullRequestReference, to tab: TaskTab) {
+        updatePullRequestLinks(of: tab) { $0.pin(reference) }
     }
 
-    static func unpinPullRequest(_ reference: PullRequestReference, from task: WorkTask) {
-        updatePullRequestLinks(of: task) { $0.unpin(reference) }
+    static func unpinPullRequest(_ reference: PullRequestReference, from tab: TaskTab) {
+        updatePullRequestLinks(of: tab) { $0.unpin(reference) }
     }
 
-    private static func updatePullRequestLinks(of task: WorkTask, _ change: (inout PullRequestTaskLinks) -> Void) {
-        var integrations = TaskIntegrations.decode(task.integrationsData)
+    private static func updatePullRequestLinks(of tab: TaskTab, _ change: (inout PullRequestTaskLinks) -> Void) {
+        var integrations = TaskIntegrations.decode(tab.integrationsData)
         let before = integrations.pullRequests ?? PullRequestTaskLinks()
         var links = before
         change(&links)
         guard links != before else { return }
         integrations.pullRequests = links.isEmpty ? nil : links
-        task.integrationsData = integrations.encoded()
+        tab.integrationsData = integrations.isEmpty ? nil : integrations.encoded()
     }
 
     // MARK: - Reorder
@@ -837,7 +1181,7 @@ enum TaskStore {
 
     /// Whether Move to New Task would leave `tab`'s task with a tab of its own.
     static func canMoveToNewTask(_ tab: TaskTab) -> Bool {
-        guard let task = tab.task else { return false }
+        guard let task = tab.task, !tab.isPinned else { return false }
         return subtree(of: tab, in: task.tabs(inPane: tab.paneIndex)).count < task.liveTabs.count
     }
 
@@ -857,7 +1201,9 @@ enum TaskStore {
         at position: Int? = nil,
         selectAfterMove: Bool = true
     ) -> Bool {
-        guard let source = tab.task, source.id != destination.id else { return false }
+        guard let source = tab.task, source.id != destination.id,
+              canMove(tab, into: destination)
+        else { return false }
         let strip = source.tabs(inPane: tab.paneIndex)
         let paneIndex = min(max(pane, 0), destination.paneCount - 1)
         let target = destination.tabs(inPane: paneIndex)
@@ -883,10 +1229,17 @@ enum TaskStore {
         var ordered = target
         ordered.insert(contentsOf: moving, at: min(move.gap, ordered.count))
         reindex(ordered)
+        if moving.contains(where: { $0.kind == .agent }) { TaskIntegrationsMigration.migrate(destination) }
         if selectAfterMove {
             selectTab(tab, in: destination)
         }
         return true
+    }
+
+    /// A pinned tab never leaves its task, and a surface takes no tab
+    /// from elsewhere.
+    static func canMove(_ tab: TaskTab, into destination: WorkTask) -> Bool {
+        !tab.isPinned && !destination.isSurface
     }
 
     /// Moves `tab` and its attached children into a new task of their own.
@@ -942,6 +1295,14 @@ enum TaskStore {
 
     private static func isOpen(_ tab: TaskTab) -> Bool {
         tab.isLive && tab.task?.isArchived == false
+    }
+
+    /// The tabs whose unread mark a task's sidebar row shows. A child whose
+    /// parent is in the task keeps its mark on its own header.
+    static func unreadSourceTabIDs(of task: WorkTask) -> [UUID] {
+        let live = task.liveTabs
+        let ids = Set(live.map(\.id))
+        return live.filter { tab in tab.parentTabID.map { !ids.contains($0) } ?? true }.map(\.id)
     }
 
     /// Whether `tab` sits in its parent's run, in the same task and pane.

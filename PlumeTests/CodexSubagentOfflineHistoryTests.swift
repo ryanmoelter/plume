@@ -45,6 +45,32 @@ struct CodexSubagentOfflineHistoryTests {
         await store.flush(tabID: tabID)
     }
 
+    @Test func staleRootIsSkippedAndPrunedFromTheCache() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = CodexSubagentHistoryCache(directory: directory)
+        let tabID = UUID(), taskID = UUID()
+        var staleRoot = savedChild()
+        staleRoot.threadID = "parent"
+        let child = savedChild(status: "done")
+        await cache.schedule(tabID: tabID, parentThreadID: "parent", children: [staleRoot, child])
+        await cache.flush(tabID: tabID)
+
+        let engine = StatusEngine()
+        engine.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+        let store = CodexSubagentStore(statusEngine: engine, cache: cache)
+        await store.restore(tabID: tabID, taskID: taskID, parentThreadID: "parent")
+        let restored = store.subagents(forTab: tabID)
+        #expect(restored.map(\.id) == ["child"])
+        #expect(restored.first?.transcript.messages.map(\.id) == ["turn#one", "turn#two"])
+        #expect(engine.status(forTab: tabID) == .awaitingReply)
+        #expect(engine.activeTabs.isEmpty)
+        await store.flush(tabID: tabID)
+        let reread = await cache.load(tabID: tabID, parentThreadID: "parent")
+        #expect(reread?.map(\.threadID) == ["child"])
+        #expect(reread?.first?.entries.map(\.stableID) == ["turn#one", "turn#two"])
+    }
+
     @Test func liveStatusAndContentWinWhenRestoreStartsAfterNotifications() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -52,7 +78,7 @@ struct CodexSubagentOfflineHistoryTests {
         let tabID = UUID(), taskID = UUID()
         await seed(cache, tabID: tabID, child: savedChild(status: "done"))
         let store = CodexSubagentStore(cache: cache)
-        store.receiveParentItem(tabID: tabID, taskID: taskID, item: .object([
+        store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: .object([
             "type": .string("collabAgentToolCall"), "receiverThreadIds": .array([.string("child")]),
             "prompt": .string("Live assignment"), "model": .string("live-model")
         ]))

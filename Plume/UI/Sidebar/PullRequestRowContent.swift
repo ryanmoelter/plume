@@ -15,6 +15,10 @@ nonisolated struct PullRequestSummary: Equatable, Sendable {
     /// Checks the repository ignores while pending.
     var ignoredChecks: Set<String> = []
 
+    var forge: ForgeKind { .forRequestURL(url) }
+
+    var numberLabel: String { forge.requestNumberLabel(number) }
+
     var checkRollup: CheckRollup {
         CheckRollup.folding(checkContexts, ignoredWhenPending: ignoredChecks)
     }
@@ -98,22 +102,14 @@ nonisolated enum PullRequestRowContent {
     }
 
     /// The info pane's status glyph: checks have their own row there, so it
-    /// takes conflict, else draft, else review, else plain open. A draft reads
-    /// dim there, as inactive.
+    /// takes conflict, else draft, else review, else plain open.
     static func leadingWithoutChecks(_ pull: PullRequestSummary) -> PullRequestGlyph {
         if let finished = PullRequestChipContent.finishedGlyph(pull.state) { return finished }
         if pull.hasMergeConflict { return PullRequestChipContent.conflict }
-        if pull.isDraft { return dimDraft }
+        if pull.isDraft { return PullRequestChipContent.draft }
         return PullRequestChipContent.reviewGlyph(pull.reviewDecision, hasReviewers: pull.hasReviewers)
             ?? PullRequestChipContent.open
     }
-
-    private static let dimDraft = PullRequestGlyph(
-        symbol: PullRequestChipContent.draft.symbol,
-        tint: .neutral,
-        label: PullRequestChipContent.draft.label,
-        isDim: true
-    )
 
     /// Nil for a finished pull request, whose review no longer matters, and
     /// for one nobody was asked to review.
@@ -124,12 +120,13 @@ nonisolated enum PullRequestRowContent {
 
     /// `#123 · draft · awaiting review`.
     static func detail(_ pull: PullRequestSummary) -> String {
-        ["#\(pull.number)", stateWord(pull), reviewStatus(pull)].compactMap { $0 }.joined(separator: " · ")
+        [pull.numberLabel, stateWord(pull), reviewStatus(pull)].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// `PR #12 on GitHub, Make Sparkle the only updater. Draft, awaiting review`
     static func tooltip(_ pull: PullRequestSummary?, number: Int, forgeName: String) -> String {
-        let head = "PR #\(number) on \(forgeName)"
+        let forge: ForgeKind = forgeName == "GitLab" ? .gitlab : .github
+        let head = "\(forge.requestAbbreviation) \(forge.requestNumberLabel(number)) on \(forgeName)"
         guard let pull else { return head }
         var text = head
         if let title = pull.title, !title.isEmpty { text += ", \(title)." } else { text += "." }

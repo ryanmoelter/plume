@@ -15,6 +15,9 @@ struct ComposerReferenceChip: Equatable {
     /// chat shows a Linear issue's or a pull request's title. Nil shows the
     /// token's own text.
     var title: String?
+    /// The most the title may take, set once the chip's line is laid out.
+    /// Nil gives it its whole width.
+    var titleWidthLimit: CGFloat?
     var toolTip: ToolTip?
 
     /// What the chip's tooltip names. Its text is read when the tooltip
@@ -25,9 +28,20 @@ struct ComposerReferenceChip: Equatable {
         var fallback: ReferenceChipDetail?
         var title: String?
         var directory: String?
+        /// The title the chip draws whole, which the tooltip needn't repeat.
+        var shownTitle: String?
+
+        /// Starts a lookup for a pull request's details the stores don't
+        /// have yet, so they show from the next hover.
+        @MainActor
+        var text: String { text(looksUp: true) }
+
+        /// What the tooltip shows now, without starting a lookup.
+        @MainActor
+        var knownText: String { text(looksUp: false) }
 
         @MainActor
-        var text: String {
+        private func text(looksUp: Bool) -> String {
             var detail = fallback
             switch target {
             case .linear(let identifier):
@@ -35,13 +49,13 @@ struct ComposerReferenceChip: Equatable {
             case .pullRequest:
                 if let known = ReferenceChipStore.shared.detail(for: target) {
                     detail = known
-                } else {
+                } else if looksUp {
                     ReferenceChipStore.shared.lookUpDetail(of: target)
                 }
             case .artifact, .file:
                 break
             }
-            return ReferenceChipTooltip.text(for: target, detail: detail, title: title, directory: directory)
+            return ReferenceChipTooltip.text(for: target, detail: detail, title: title, directory: directory, shownTitle: shownTitle)
         }
     }
 }
@@ -55,7 +69,7 @@ struct ComposerReferenceResolver: Equatable {
     var resolver: MentionResolver = .shared
 
     func cached(_ kind: MentionReference.Kind) -> ResolvedMention? {
-        resolver.cachedResolution(of: kind, tabID: tabID)
+        resolver.cachedResolution(of: kind, tabID: tabID, directory: directory)
     }
 
     func resolve(_ kind: MentionReference.Kind) async -> ResolvedMention? {
@@ -109,7 +123,10 @@ extension ComposerReferenceChip {
                 misses.append(reference.kind)
                 continue
             }
-            let number: Int? = if case .pullRequest(let number) = reference.kind { number } else { nil }
+            let number: Int? = switch reference.kind {
+            case .pullRequest(let number), .mergeRequest(let number): number
+            default: nil
+            }
             let icon = resolved.state.chipIcon(number: number)
             chips.append(ComposerReferenceChip(
                 range: range,
@@ -126,10 +143,10 @@ extension ComposerReferenceChip {
     }
 
     /// A file keeps its name; an issue or a pull request shows its title in
-    /// place of its identifier, cut the way the chat cuts it.
+    /// place of its identifier.
     private static func title(of kind: MentionReference.Kind, _ resolved: ResolvedMention) -> String? {
         if case .file = kind { return nil }
-        guard let title = resolved.title.map(ReferenceChipText.truncatedTitle), !title.isEmpty else { return nil }
+        guard let title = resolved.title.map(ReferenceChipText.collapsedTitle), !title.isEmpty else { return nil }
         return title
     }
 
@@ -137,13 +154,15 @@ extension ComposerReferenceChip {
         switch kind {
         case .linear(let identifier):
             return ToolTip(target: .linear(identifier: identifier.uppercased()), title: resolved.title)
-        case .pullRequest(let number):
+        case .pullRequest(let number), .mergeRequest(let number):
             guard let url = URL(string: resolved.target),
                   let target = ReferenceTarget.classify(url, base: nil),
                   case .pullRequest = target else { return nil }
             var fallback: ReferenceChipDetail?
-            if case let .pullRequest(state, isDraft) = resolved.state {
-                fallback = .pullRequest(.init(number: number, title: resolved.title ?? "", state: state, isDraft: isDraft))
+            if case let .pullRequest(state, isDraft, reviewDecision, _) = resolved.state {
+                fallback = .pullRequest(.init(
+                    number: number, title: resolved.title ?? "", state: state, isDraft: isDraft, reviewDecision: reviewDecision
+                ))
             }
             return ToolTip(target: target, fallback: fallback, title: resolved.title)
         case .file:

@@ -108,7 +108,8 @@ private struct InfoPaneBracketStroke: View, Animatable {
 /// its title lines up with the rows' text.
 struct InfoPaneSectionHeader<Accessory: View>: View {
     let title: String
-    let icon: InfoPaneSectionIcon
+    /// Nil where the accessory draws the section's glyphs itself.
+    let icon: InfoPaneSectionIcon?
     let isExpanded: Bool
     let accessibilityID: String
     var accessibilityValue: String?
@@ -127,7 +128,9 @@ struct InfoPaneSectionHeader<Accessory: View>: View {
                 Text(title)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                icon
+                    .contentTransition(.opacity)
+                    .animation(IconTransition<String, EmptyView>.change, value: title)
+                if let icon { icon }
                 accessory
                 Spacer(minLength: 0)
                 if reservesTrailingControl { OverlaidControlSpace() }
@@ -170,7 +173,7 @@ extension InfoPaneSectionHeader where Accessory == InfoPaneHeaderCount {
 enum InfoPaneSectionIcon: View {
     case symbol(String)
     case linear
-    case gitHub
+    case brand(String)
 
     var body: some View {
         switch self {
@@ -178,8 +181,8 @@ enum InfoPaneSectionIcon: View {
             Image(systemName: name)
         case .linear:
             LinearLogo(size: InfoPaneLayout.headerLogoSize)
-        case .gitHub:
-            Image("GitHubMark")
+        case .brand(let imageName):
+            Image(imageName)
                 .resizable()
                 .scaledToFit()
                 .frame(width: InfoPaneLayout.headerLogoSize, height: InfoPaneLayout.headerLogoSize)
@@ -201,12 +204,22 @@ struct InfoPaneHeaderPlus: View {
 
 struct InfoPaneHeaderCount: View {
     let count: Int?
+    /// Lets a driver read the count, which no toggle's value carries.
+    var accessibilityID: String?
 
     var body: some View {
         if let count {
-            Text("\(count)")
-                .emphasis(.subtle)
+            if let accessibilityID {
+                text(count).plumeID(accessibilityID, value: "\(count)")
+            } else {
+                text(count)
+            }
         }
+    }
+
+    private func text(_ count: Int) -> some View {
+        Text("\(count)")
+            .emphasis(.subtle)
     }
 }
 
@@ -229,24 +242,37 @@ struct InfoPaneSubgroupHeader: View {
     let count: Int
     let isExpanded: Bool
     let accessibilityID: String
-    let action: () -> Void
+    var accessibilityLabel: String?
+    var emphasis: Emphasis = .subtle
+    /// Nil for a group that never collapses, whose header is a plain label.
+    let action: (() -> Void)?
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneHeaderIcon()
-                InfoPaneHeaderTitle(title: title, count: count)
-                Spacer(minLength: 0)
-            }
-            .emphasis(.subtle)
+        if let action {
+            Button(action: action) { content }
+                .buttonStyle(InfoPaneRowButtonStyle())
+                .plumeID(accessibilityID, label: accessibilityLabel, value: isExpanded ? "expanded" : "collapsed")
+        } else {
+            content
+                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                .plumeID(accessibilityID, label: accessibilityLabel)
         }
-        .buttonStyle(InfoPaneRowButtonStyle())
-        .plumeID(accessibilityID, value: isExpanded ? "expanded" : "collapsed")
+    }
+
+    private var content: some View {
+        HStack(spacing: InfoPaneLayout.columnSpacing) {
+            InfoPaneHeaderIcon()
+            InfoPaneHeaderTitle(title: title, count: count)
+            Spacer(minLength: 0)
+        }
+        .emphasis(emphasis)
     }
 }
 
 /// Room for the bracket's stub.
-private struct InfoPaneHeaderIcon: View {
+struct InfoPaneHeaderIcon: View {
     var body: some View {
         InfoPaneIcon { Color.clear.frame(height: 0) }
     }

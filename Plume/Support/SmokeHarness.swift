@@ -10,6 +10,15 @@ import SwiftUI
 /// `PLUME_SEED_TASKS=<n>` creates n tasks and selects the first.
 /// `PLUME_SEED_SIDEBAR_FIXTURES=1` seeds the sidebar fixture group; `linear`
 /// seeds only its Linear tasks.
+/// `PLUME_SEED_CHILD_SESSIONS=<cases>` seeds one task per comma-separated
+/// case of child sessions nested in the sidebar row, and selects the first:
+/// `nested`, `two-top`, `cap`, `detached`, or `all` for every case. Each row
+/// carries stubbed worktrees, branches, pull requests and Linear issues;
+/// `ChildSessionFixtures` lists what each case shows. It works with or
+/// without `PLUME_SEED_TASKS`.
+/// `PLUME_OPEN_PR=owner/repo#N` opens that pull request's review tab in the
+/// first seeded task; `PLUME_LABS_REVIEW=1` (read by `AppSettings`) turns the
+/// Review lab on for the launch without writing it.
 /// `PLUME_CYCLE_SELECTION=<seconds>` then rotates the selection on that
 /// interval, so surface survival across task switches is observable from
 /// outside the app by watching the child processes.
@@ -17,9 +26,14 @@ import SwiftUI
 enum SmokeHarness {
     static func runIfRequested(context: ModelContext, selection: Binding<UUID?>) async {
         let environment = ProcessInfo.processInfo.environment
+        CaptionWipeHarness.openIfRequested(environment: environment)
         if let fixtures = environment["PLUME_SEED_SIDEBAR_FIXTURES"], fixtures == "1" || fixtures == "linear" {
             let groups = (try? context.fetch(FetchDescriptor<TaskGroup>(sortBy: [SortDescriptor(\.orderIndex)]))) ?? []
             SidebarFixtures.seed(in: context, existingGroups: groups)
+        }
+        if let spec = environment["PLUME_SEED_CHILD_SESSIONS"],
+           let first = ChildSessionFixtures.seed(spec, in: context).first {
+            selection.wrappedValue = first.id
         }
         guard let countValue = environment["PLUME_SEED_TASKS"],
               let count = Int(countValue), count > 0
@@ -77,6 +91,17 @@ enum SmokeHarness {
             for tab in first.tabs { tab.workspace = .directory(cwd) }
         }
 
+        if let spec = environment["PLUME_OPEN_PR"], let first = tasks.first,
+           let reference = PullRequestReference(parsing: spec) {
+            ReviewNavigation.openPullRequest(reference, in: first, context: context)
+        }
+
+        // PLUME_SEED_BRANCH stores a branch on the first task's tabs, for
+        // checking what clears it.
+        if let branch = environment["PLUME_SEED_BRANCH"], let first = tasks.first {
+            for tab in first.tabs { tab.branchName = branch }
+        }
+
         // PLUME_SEED_AGENT_SESSION_ID stores a session ID on the first task's
         // agent tab without launching anything, so lazy auto-resume can be
         // observed on first selection instead of at seed time.
@@ -105,6 +130,21 @@ enum SmokeHarness {
                     TranscriptStore.shared.watch(tabID: agentTab.id, transcriptPath: path)
                 }
             }
+        }
+
+        // PLUME_SEED_CHILD_TRANSCRIPT_PATH adds a child session titled
+        // "Child" to the first task's agent tab, showing that transcript, so
+        // its replies can be reported to the parent with no `claude` process.
+        if let path = environment["PLUME_SEED_CHILD_TRANSCRIPT_PATH"], let first = tasks.first,
+           let parent = first.orderedTabs.first(where: { $0.kind == .agent }) {
+            let expanded = NSString(string: path).expandingTildeInPath
+            let child = TaskStore.addChildTab(to: first, parent: parent, in: context)
+            child.title = "Child"
+            child.titleSource = .custom
+            TitleStore.shared.setTitle("Child", forTab: child.id, source: .custom)
+            child.transport = .headless
+            child.sessionJSONLPath = expanded
+            TranscriptStore.shared.watch(tabID: child.id, transcriptPath: expanded)
         }
 
         // PLUME_SEED_PROVIDER puts newly seeded agent tabs on one CLI, so a seeded

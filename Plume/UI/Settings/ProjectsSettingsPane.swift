@@ -55,6 +55,13 @@ struct ProjectsSettingsPane: View {
         return scope.root == nil ? derived : configuration.defaults.overriding(derived)
     }
 
+    private var ownerPrefix: Binding<OwnerPrefixMode> {
+        Binding(
+            get: { configuration.reviewQueueOwnerPrefix ?? .auto },
+            set: { settings.projectsConfiguration.reviewQueueOwnerPrefix = $0 == .auto ? nil : $0 }
+        )
+    }
+
     private func update(_ change: (inout ProjectSettings) -> Void) {
         var configuration = settings.projectsConfiguration
         if let root = scope.root {
@@ -79,6 +86,28 @@ struct ProjectsSettingsPane: View {
                 ProjectSettingsFields(settings: current, inherited: inherited, isDefaults: scope == .defaults, update: update)
             } header: {
                 Text(scope.root.map { ($0 as NSString).lastPathComponent } ?? "Defaults")
+            }
+
+            // The review queue is part of the Review lab.
+            if settings.labsReviewEnabled {
+                Section {
+                    Picker("Owner in repository names", selection: ownerPrefix) {
+                        Text("Auto").tag(OwnerPrefixMode.auto)
+                        Text("Always").tag(OwnerPrefixMode.always)
+                        Text("Never").tag(OwnerPrefixMode.never)
+                    }
+                    .plumeID(
+                        AccessibilityID.settingsReviewQueueOwnerPrefixPicker,
+                        value: ownerPrefix.wrappedValue.rawValue,
+                        setValue: { value in
+                            if let mode = OwnerPrefixMode(rawValue: value) { ownerPrefix.wrappedValue = mode }
+                        }
+                    )
+                } header: {
+                    Text("Review queue")
+                } footer: {
+                    Text("Auto shows the owner, as in owner/repo, only when two repositories share a name.")
+                }
             }
         }
         .formStyle(.grouped)
@@ -249,10 +278,12 @@ private struct ProjectSettingsFields: View {
         }
         .plumeID(AccessibilityID.settingsProjectForgePicker, value: settings.forge?.rawValue ?? "auto")
 
-        Picker("Open pull requests in", selection: Binding(get: { settings.pullRequestDestination }, set: { value in update { $0.pullRequestDestination = value } })) {
-            Text(isDefaults ? "Automatic (\(PullRequestDestination.fallback.displayName))" : "Automatic (\((inherited.pullRequestDestination ?? .fallback).displayName))")
+        Picker("Open GitHub pull requests in", selection: Binding(get: { settings.pullRequestDestination }, set: { value in update { $0.pullRequestDestination = value } })) {
+            let labEnabled = AppSettings.shared.labsReviewEnabled
+            let automatic = PullRequestRouting.effectiveDestination(isDefaults ? nil : inherited.pullRequestDestination, labEnabled: labEnabled)
+            Text("Automatic (\(automatic.displayName))")
                 .tag(PullRequestDestination?.none)
-            ForEach(PullRequestDestination.allCases) { Text($0.displayName).tag(PullRequestDestination?.some($0)) }
+            ForEach(PullRequestDestination.allCases.filter { $0 != .plume || labEnabled || settings.pullRequestDestination == .plume }) { Text($0.displayName).tag(PullRequestDestination?.some($0)) }
         }
         .plumeID(
             AccessibilityID.pullRequestDestinationPicker,

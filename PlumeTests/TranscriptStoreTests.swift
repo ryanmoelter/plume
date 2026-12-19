@@ -62,6 +62,24 @@ struct TranscriptStoreTests {
         #expect(store.transcript(forTab: tab)?.messages.count == 1)
     }
 
+    @Test func aMissingFileIsReportedUntilItIsWritten() async {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appending(path: "\(UUID().uuidString).jsonl")
+        let store = TranscriptStore(debounce: .milliseconds(10), projectsDirectory: dir)
+        let tab = UUID()
+        store.watch(tabID: tab, transcriptPath: path.path)
+
+        await waitUntil(store) { store.missingTranscripts.contains(tab) }
+        #expect(store.transcript(forTab: tab) == nil)
+
+        store.stopWatching(tabID: tab)
+        write(userLine("Hello there"), to: path)
+        store.watch(tabID: tab, transcriptPath: path.path)
+        await waitUntil(store) { store.transcript(forTab: tab) != nil }
+        #expect(!store.missingTranscripts.contains(tab))
+    }
+
     @Test func linearToolCallsReachTheActivitySinkAndAreForgottenOnStop() async {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -97,11 +115,11 @@ struct TranscriptStoreTests {
 
         await waitUntil(store) { sink.mentions[taskTab.id] != nil }
         #expect(sink.mentions[taskTab.id] == ["PLUME-318"])
-        #expect(pulls.references(for: task) == [PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 7)])
+        #expect(pulls.references(for: taskTab) == [PullRequestReference(owner: "ryanmoelter", repo: "plume", number: 7)])
 
         store.stopWatching(tabID: taskTab.id)
         #expect(sink.mentions[taskTab.id] == nil)
-        #expect(pulls.references(for: task).isEmpty)
+        #expect(pulls.references(for: taskTab).isEmpty)
     }
 
     @Test func appendingALineUpdatesTheTranscriptAfterTheDebounce() async {
@@ -425,6 +443,55 @@ struct TranscriptStoreTests {
         #expect(store.subagents(forTab: tab).first?.status == .interrupted)
         #expect(engine.status(forTab: tab) == .awaitingReply)
     }
+
+    /// The shapes a real auto-compaction writes: the boundary restarts the
+    /// chain, and a `task_status` snapshot follows for each background agent
+    /// still running.
+    private func compaction(agentID: String) -> String {
+        [
+            #"{"type":"system","subtype":"compact_boundary","uuid":"c1","parentUuid":null,"logicalParentUuid":"p2","content":"Conversation compacted","compactMetadata":{"trigger":"auto","preTokens":266491}}"#,
+            #"{"type":"user","uuid":"c2","parentUuid":"c1","isCompactSummary":true,"message":{"role":"user","content":"Summary of the conversation so far."}}"#,
+            #"{"type":"attachment","uuid":"c3","parentUuid":"c2","attachment":{"type":"task_status","taskId":"\#(agentID)","taskType":"local_agent","description":"Fix","status":"running","deltaSummary":null}}"#,
+            #"{"type":"user","uuid":"c4","parentUuid":"c3","isSidechain":false,"message":{"role":"user","content":"Carry on."}}"#,
+        ].joined(separator: "\n") + "\n"
+    }
+
+    @Test func aBackgroundSubagentKeepsWorkingThroughACompaction() async {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appending(path: "session.jsonl")
+        let spawn = [
+            #"{"type":"assistant","uuid":"p1","parentUuid":null,"isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_X","name":"Agent","input":{"description":"Fix","run_in_background":true}}]}}"#,
+            #"{"type":"user","uuid":"p2","parentUuid":"p1","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_X","content":"Async agent launched successfully.\nagentId: aX"}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"aX"}}"#,
+        ].joined(separator: "\n") + "\n"
+        write(spawn, to: path)
+        write(
+            #"{"type":"assistant","uuid":"a1","isSidechain":true,"message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"# + "\n",
+            to: dir.appending(path: "session/subagents/agent-aX.jsonl")
+        )
+
+        let engine = StatusEngine()
+        let store = TranscriptStore(debounce: .milliseconds(10), statusEngine: engine, isTabLive: { _ in true })
+        let (task, tab) = (UUID(), UUID())
+        engine.setStatus(.working, taskID: task, tabID: tab)
+        store.watch(tabID: tab, transcriptPath: path.path)
+        await waitUntil(store) { store.subagents(forTab: tab).first?.status == .working }
+
+        append(compaction(agentID: "aX"), to: path)
+        await waitUntil(store) { store.transcript(forTab: tab)?.messages.last?.id == "c4" }
+
+        #expect(store.subagents(forTab: tab).first?.status == .working)
+        #expect(engine.hasWorkingSubagents(tabID: tab))
+
+        // A relaunch parses the compacted file from the top, not as an append.
+        let fresh = TranscriptStore(debounce: .milliseconds(10), statusEngine: engine, isTabLive: { _ in true })
+        let freshTab = UUID()
+        engine.setStatus(.working, taskID: UUID(), tabID: freshTab)
+        fresh.watch(tabID: freshTab, transcriptPath: path.path)
+        await waitUntil(fresh) { !fresh.subagents(forTab: freshTab).isEmpty }
+
+        #expect(fresh.subagents(forTab: freshTab).first?.status == .working)
+    }
 }
 
 /// The linger that hides a finished subagent is driven by the store, not by a
@@ -502,6 +569,34 @@ struct SubagentLingerIsDrivenByTheStoreTests {
         await waitUntil(store) { !store.subagents(forTab: tab).isEmpty }
 
         #expect(store.subagents(forTab: tab).first?.status == .working)
+    }
+
+    @Test func aSidecarToolUseIDJoinsTheParentsInterruptedResultToItsSubagent() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let path = dir.appending(path: "session.jsonl")
+        let subagents = dir.appending(path: "session/subagents")
+        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        let spawn = #"{"type":"assistant","uuid":"u1","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_X","name":"Agent","input":{"description":"Fix"}}]}}"#
+        let interrupted = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown.]","is_error":true,"tool_use_id":"toolu_X"}]},"toolUseResult":"[Tool call interrupted]","toolDenialKind":"interrupted","uuid":"u2","parentUuid":"u1","timestamp":"2026-11-24T02:24:32.035Z"}"#
+        try Data((spawn + "\n" + interrupted + "\n").utf8).write(to: path)
+        let midStep = #"{"type":"assistant","uuid":"a1","isSidechain":true,"message":{"role":"assistant","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"#
+        try Data((midStep + "\n").utf8).write(to: subagents.appending(path: "agent-aX.jsonl"))
+        let meta = #"{"agentType":"general-purpose","description":"Fix","toolUseId":"toolu_X","spawnDepth":1,"requestShape":"foreground"}"#
+        try Data(meta.utf8).write(to: subagents.appending(path: "agent-aX.meta.json"))
+
+        let engine = StatusEngine()
+        let store = TranscriptStore(
+            debounce: .milliseconds(10),
+            statusEngine: engine,
+            isTabLive: { _ in true }
+        )
+        let (task, tab) = (UUID(), UUID())
+        engine.setStatus(.working, taskID: task, tabID: tab)
+        store.watch(tabID: tab, transcriptPath: path.path)
+        await waitUntil(store) { !store.subagents(forTab: tab).isEmpty }
+
+        #expect(store.subagents(forTab: tab).first?.descriptor?.toolUseID == "toolu_X")
+        #expect(store.subagents(forTab: tab).first?.status == .interrupted)
     }
 
     /// The reported bug's actual trigger: a tab that ran this session (never

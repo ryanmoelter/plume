@@ -66,10 +66,14 @@ nonisolated struct PermissionSuggestion: Equatable, Identifiable {
     }
 
     /// The button title.
-    var label: String {
+    var label: String { label(mcpServerName: nil) }
+
+    /// The button title, naming an MCP tool by its server and readable name.
+    func label(mcpServerName: String?) -> String {
         switch kind {
         case .allowRules(let rules):
-            return "Always allow \(rules.map(Self.describe).joined(separator: ", "))\(scopeSuffix)"
+            let names = rules.map { Self.describe($0, mcpServerName: mcpServerName) }
+            return "Always allow \(names.joined(separator: ", "))\(scopeSuffix)"
         case .setMode(let mode):
             if mode == PermissionMode.acceptEdits.token, !persistsBeyondSession {
                 return "Allow all edits this session"
@@ -100,7 +104,11 @@ nonisolated struct PermissionSuggestion: Equatable, Identifiable {
         }
     }
 
-    private static func describe(_ rule: Rule) -> String {
+    private static func describe(_ rule: Rule, mcpServerName: String?) -> String {
+        if rule.ruleContent?.isEmpty ?? true,
+           let mcp = MCPToolLabel(toolName: rule.toolName, serverName: mcpServerName) {
+            return mcp.title
+        }
         guard let content = rule.ruleContent, !content.isEmpty else { return rule.toolName }
         return rule.toolName == "Bash" ? "“\(content)”" : "\(rule.toolName)(\(content))"
     }

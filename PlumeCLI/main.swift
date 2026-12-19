@@ -24,8 +24,12 @@ func run(_ invocation: CLIInvocation) -> Int32 {
         } else {
             print(report.state.rawValue)
         }
+    case .quota(let json):
+        return Quota.run(json: json)
     case .newTab(let directory, let taskID, let select):
         return NewTab.run(directory: directory, taskID: taskID, select: select)
+    case .open(let path, let taskID, let select):
+        return OpenMarkdown.run(path: path, taskID: taskID, select: select)
     case .issue(let action, let issue, let taskID):
         return IssueLink.run(action, issue: issue, taskID: taskID)
     case .shellInit(let aliasNames):
@@ -65,6 +69,34 @@ enum Notify {
     }
 }
 
+enum Quota {
+    static func run(json: Bool) -> Int32 {
+        guard let path = CLISocket.resolvedPath(environment: environment) else {
+            printError("plume: this tab's Plume exported no \(CLISocket.pathEnvironmentKey), so it can't be reached")
+            return CLIExitCode.failure
+        }
+        do {
+            let response = try CLISocket.send(.quota, to: path, replyTimeout: 30)
+            guard response.ok, let report = response.quota else {
+                printError("plume: \(response.error ?? "Plume returned no quota")")
+                return CLIExitCode.failure
+            }
+            if json {
+                FileHandle.standardOutput.write(try report.jsonData() + Data([0x0A]))
+            } else {
+                print(report.text())
+            }
+            return CLIExitCode.success
+        } catch CLISocket.ClientError.unreachable {
+            printError("plume: Plume isn't running")
+            return CLIExitCode.failure
+        } catch {
+            printError("plume: \(error.localizedDescription)")
+            return CLIExitCode.failure
+        }
+    }
+}
+
 enum NewTab {
     static func run(directory: String?, taskID: String?, select: Bool) -> Int32 {
         var target = CLIRequest.NewTab(select: select)
@@ -85,7 +117,7 @@ enum NewTab {
             return CLIExitCode.failure
         }
         if let directory {
-            let path = absolutePath(directory)
+            let path = CLIPath.absolute(directory)
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 printError("plume: no such directory: \(directory)")
@@ -115,11 +147,55 @@ enum NewTab {
             return CLIExitCode.failure
         }
     }
+}
 
-    private static func absolutePath(_ path: String) -> String {
-        let expanded = (path as NSString).expandingTildeInPath
-        let base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        return URL(fileURLWithPath: expanded, relativeTo: base).standardizedFileURL.path
+enum OpenMarkdown {
+    /// Prints the tab's ID.
+    static func run(path: String, taskID: String?, select: Bool) -> Int32 {
+        let absolute = CLIPath.absolute(path)
+        guard MarkdownFileKind.isMarkdown(path: absolute) else {
+            printError("plume: not a markdown file: \(path) (expected .md, .markdown, .mdown or .mkd)")
+            return CLIExitCode.failure
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: absolute, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            printError("plume: no such file: \(path)")
+            return CLIExitCode.failure
+        }
+        var params = CLIRequest.OpenMarkdown(path: absolute, select: select)
+        if let taskID {
+            guard let taskUUID = UUID(uuidString: taskID) else {
+                printError("plume: '\(taskID)' is not a task ID")
+                return CLIExitCode.usage
+            }
+            params.taskID = taskUUID
+        } else if let tabID = environment[CLISocket.tabIDEnvironmentKey].flatMap(UUID.init(uuidString:)) {
+            params.tabID = tabID
+        } else if let taskUUID = environment[CLISocket.taskIDEnvironmentKey].flatMap(UUID.init(uuidString:)) {
+            params.taskID = taskUUID
+        } else {
+            printError("plume: not inside a Plume task; pass --task ID")
+            return CLIExitCode.failure
+        }
+        guard let socket = CLISocket.resolvedPath(environment: environment) else {
+            printError("plume: this tab's Plume exported no \(CLISocket.pathEnvironmentKey), so it can't be reached")
+            return CLIExitCode.failure
+        }
+        do {
+            let response = try CLISocket.send(.openMarkdown(params), to: socket, replyTimeout: 30)
+            guard response.ok, let tabID = response.tabID else {
+                printError("plume: \(response.error ?? "Plume could not open the file")")
+                return CLIExitCode.failure
+            }
+            print(tabID.uuidString)
+            return CLIExitCode.success
+        } catch CLISocket.ClientError.unreachable {
+            printError("plume: Plume isn't running")
+            return CLIExitCode.failure
+        } catch {
+            printError("plume: \(error.localizedDescription)")
+            return CLIExitCode.failure
+        }
     }
 }
 

@@ -38,6 +38,10 @@ actor GitService {
         GitRunner.currentBranch(in: repository)
     }
 
+    func projectRepository(containing path: String) -> String? {
+        ProjectRootCache.shared.root(containing: path).map(ProjectRoot.repositoryDirectory(forRoot:))
+    }
+
     func repositoryFacts(in repository: String) -> RepositoryFacts {
         GitRunner.repositoryFacts(in: repository)
     }

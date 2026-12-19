@@ -38,6 +38,25 @@ struct WTGitIntegrationTests {
         #expect(ctx.listWorktreeNames() == ["repo", "a"])
     }
 
+    @Test func listMarksWorktreesThatChangeTheSameFile() throws {
+        let tmp = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: tmp) }
+        let repo = try makeScratchRepository(in: tmp)
+        for name in ["a", "b", "c"] {
+            try runGit(["worktree", "add", "-q", "-b", "ryanm/\(name)", "\(repo)/.plume/worktrees/\(name)"], in: repo)
+        }
+        for (name, file) in [("a", "README"), ("b", "README"), ("c", "other")] {
+            let dir = "\(repo)/.plume/worktrees/\(name)"
+            try "\(name)\n".write(toFile: "\(dir)/\(file)", atomically: true, encoding: .utf8)
+            try runGit(["add", file], in: dir)
+            try runGit(["commit", "-q", "-m", name], in: dir)
+        }
+        let rows = WT.buildRows(try detect(from: repo))
+        #expect(rows.map(\.overlaps.count) == [0, 1, 1, 0])
+        #expect(rows[1].overlaps.first?.name == "b")
+        #expect(rows[1].overlaps.first?.files == ["README"])
+    }
+
     @Test func detectFindsTheBareLayout() throws {
         let tmp = try makeScratchDirectory()
         defer { try? FileManager.default.removeItem(atPath: tmp) }
@@ -72,6 +91,33 @@ struct WTGitIntegrationTests {
 
         try WT.list(ctx, [])
         #expect((ctx.console as? BufferConsole)?.stdout.contains("main") == true)
+    }
+
+    /// A bare repository under another name is its own root, whether its
+    /// worktrees are its siblings or live elsewhere, and from the worktree or
+    /// the repository itself.
+    @Test(arguments: [("proj/repo.git", "proj/main"), ("repos/C.git", "elsewhere/main")])
+    func detectFindsABareRepositoryUnderAnyName(repository: String, worktree: String) throws {
+        let tmp = try makeScratchDirectory()
+        defer { try? FileManager.default.removeItem(atPath: tmp) }
+        let source = try makeScratchRepository(in: tmp, name: "source")
+        let bare = "\(tmp)/\(repository)"
+        try FileManager.default.createDirectory(
+            atPath: (bare as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+        )
+        try runGit(["clone", "-q", "--bare", source, bare], in: tmp)
+        try runGit(["worktree", "add", "-q", "\(tmp)/\(worktree)", "main"], in: bare)
+
+        for directory in ["\(tmp)/\(worktree)", bare] {
+            let ctx = try detect(from: directory)
+            #expect(ctx.layout == .bare)
+            #expect(ctx.root == bare)
+            #expect(ctx.repoDir == bare)
+            #expect(ctx.mainName == "")
+            #expect(ctx.newWorktreesDirectory == (bare as NSString).deletingLastPathComponent)
+            #expect(ctx.listWorktreeNames() == ["main"])
+            #expect(ctx.protected.isEmpty)
+        }
     }
 
     /// A submodule's common dir is `<super>/.git/modules/<name>`, whose

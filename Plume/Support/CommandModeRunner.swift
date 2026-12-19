@@ -74,6 +74,7 @@ nonisolated enum CommandModeRunner {
         in directory: String?,
         environment: [String: String] = LoginShellCommand.plumeEnvironment,
         timeout: Duration = timeout,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async -> CommandModeResult {
         let handle = ProcessGroupHandle()
@@ -86,6 +87,7 @@ nonisolated enum CommandModeRunner {
                             in: directory,
                             environment: environment,
                             timeout: timeout,
+                            scheduler: scheduler,
                             handle: handle,
                             onProgress: onProgress
                         )
@@ -102,6 +104,7 @@ nonisolated enum CommandModeRunner {
         in directory: String?,
         environment: [String: String],
         timeout: Duration,
+        scheduler: any TimeoutScheduler,
         handle: ProcessGroupHandle,
         onProgress: (@Sendable (String) -> Void)?
     ) -> CommandModeResult {
@@ -127,11 +130,23 @@ nonisolated enum CommandModeRunner {
             finished.leave()
         }
 
-        var ending = CommandModeResult.Ending.exited
-        if finished.wait(timeout: .now() + timeout.timeInterval) == .timedOut {
-            handle.terminate()
-            ending = .timedOut
+        let firstEnding = Mutex<CommandModeResult.Ending?>(nil)
+        let ended = DispatchSemaphore(value: 0)
+        let end: @Sendable (CommandModeResult.Ending) -> Void = { ending in
+            let isFirst = firstEnding.withLock { first in
+                guard first == nil else { return false }
+                first = ending
+                return true
+            }
+            if isFirst { ended.signal() }
         }
+        let cancelTimeout = scheduler.schedule(after: timeout) { end(.timedOut) }
+        finished.notify(queue: .global(qos: .userInitiated)) { end(.exited) }
+        ended.wait()
+        cancelTimeout()
+
+        var ending = firstEnding.withLock { $0 } ?? .exited
+        if ending == .timedOut { handle.terminate() }
         // Bounded: a descendant that left the process group can hold a pipe
         // open past every kill. Its output stops here rather than the run.
         _ = finished.wait(timeout: .now() + ProcessGroupHandle.killGrace + 1)

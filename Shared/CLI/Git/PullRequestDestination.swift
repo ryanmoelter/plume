@@ -3,6 +3,8 @@ import Foundation
 nonisolated enum PullRequestDestination: String, Codable, CaseIterable, Identifiable, Sendable {
     case linearDiffs
     case github
+    /// The in-app pull request tab. Outside the app it behaves as GitHub.
+    case plume
 
     /// What a link opens in when nothing sets it.
     static let fallback = PullRequestDestination.github
@@ -13,6 +15,7 @@ nonisolated enum PullRequestDestination: String, Codable, CaseIterable, Identifi
         switch self {
         case .linearDiffs: "Linear Diffs"
         case .github: "GitHub"
+        case .plume: "Plume"
         }
     }
 
@@ -22,7 +25,7 @@ nonisolated enum PullRequestDestination: String, Codable, CaseIterable, Identifi
     func openingURL(for url: URL) -> URL {
         let (from, to) = switch self {
         case .linearDiffs: ("github.com", "linear.review")
-        case .github: ("linear.review", "github.com")
+        case .github, .plume: ("linear.review", "github.com")
         }
         guard url.scheme?.lowercased() == "https",
               url.host?.lowercased() == from

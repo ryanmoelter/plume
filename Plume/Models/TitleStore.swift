@@ -44,7 +44,7 @@ enum TitleSource: String, Comparable {
 @MainActor
 @Observable
 final class TitleStore {
-    static let shared = TitleStore()
+    static let shared = TitleStore(summarizer: .shared)
 
     private(set) var titles: [UUID: String] = [:]
 
@@ -60,7 +60,13 @@ final class TitleStore {
     /// `TaskTab.titleSource`) can clear it the same way.
     @ObservationIgnored var onConversationReset: ((UUID) -> Void)?
 
-    init() {}
+    /// Titles a task with several top-level chats. Nil leaves every task on
+    /// its representative tab's title.
+    @ObservationIgnored private let summarizer: TaskTitleSummarizer?
+
+    init(summarizer: TaskTitleSummarizer? = nil) {
+        self.summarizer = summarizer
+    }
 
     func title(forTab id: UUID) -> String? {
         titles[id]
@@ -127,12 +133,20 @@ final class TitleStore {
         sources.removeAll()
     }
 
-    /// The tab whose title stands in for the task: the last agent tab the user
-    /// focused, else the selected tab, else the first.
+    /// The tab whose title stands in for the task: its one top-level agent
+    /// tab when it has exactly one, child sessions under it and a title
+    /// (`hasTitle`), else the last agent tab the user focused, else the
+    /// selected tab, else the first.
     ///
-    /// Preferring the last-focused *agent* tab keeps the sidebar showing what
-    /// the agent is doing when the user dips into a terminal tab.
-    static func representativeTab(of task: WorkTask) -> TaskTab? {
+    /// The sole top-level tab wins so opening one of its child sessions never
+    /// renames the task. Preferring the last-focused *agent* tab keeps the
+    /// sidebar showing what the agent is doing when the user dips into a
+    /// terminal tab.
+    static func representativeTab(of task: WorkTask, hasTitle: (TaskTab) -> Bool = { _ in true }) -> TaskTab? {
+        let nested = TaskStore.nestedAgentTabs(of: task)
+        if nested.count > 1, let topLevel = TaskStore.soleTopLevelAgentTab(in: nested), hasTitle(topLevel) {
+            return topLevel
+        }
         let tabs = task.orderedTabs
         if let id = task.lastFocusedAgentTabID, let tab = tabs.first(where: { $0.id == id }) {
             return tab
@@ -151,9 +165,26 @@ final class TitleStore {
         return generatedTitle(for: task) ?? "New task"
     }
 
-    /// The agent's title for a task, ignoring the name the user gave it.
+    /// The agent's title for a task, ignoring the name the user gave it: a
+    /// summary of its top-level chats when it has several, else the
+    /// representative tab's title.
     func generatedTitle(for task: WorkTask) -> String? {
-        Self.representativeTab(of: task).flatMap(displayTitle(forTab:))
+        if let summary = chatSummary(for: task) { return summary }
+        return Self.representativeTab(of: task, hasTitle: { displayTitle(forTab: $0) != nil }).flatMap(displayTitle(forTab:))
+    }
+
+    private func chatSummary(for task: WorkTask) -> String? {
+        guard let summarizer else { return nil }
+        let topLevel = TaskStore.nestedAgentTabs(of: task).filter { $0.depth == 0 }
+        guard topLevel.count > 1 else { return nil }
+        let stored = task.summarizedTitle.map {
+            TaskTitleSummarizer.StoredSummary(chatTitles: task.summarizedChatTitles, title: $0)
+        }
+        return summarizer.summary(
+            forTask: task.id,
+            chatTitles: topLevel.compactMap { displayTitle(forTab: $0.item) },
+            stored: stored
+        )
     }
 
     /// The tab's live title, else the snapshot saved from an earlier launch.

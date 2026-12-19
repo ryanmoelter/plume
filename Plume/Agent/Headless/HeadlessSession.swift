@@ -20,6 +20,9 @@ struct PendingPermission: Identifiable, Equatable {
     var decisions: [PermissionDecisionOption] = []
     /// Claude's "always allow" offers, each accepted on its own with an allow.
     var suggestions: [PermissionSuggestion] = []
+    var codexElicitation: CodexElicitationRequest? = nil
+    /// The raw configured name of the MCP server `toolName` belongs to.
+    var mcpServerName: String? = nil
 
     static func == (lhs: PendingPermission, rhs: PendingPermission) -> Bool { lhs.id == rhs.id }
 }
@@ -47,6 +50,18 @@ struct SideQuestion: Identifiable, Equatable {
     let askedAt: Date
     var state: State = .pending
     var answeredAt: Date?
+    var contextLabel: String?
+
+    var isInProgress: Bool {
+        state == .pending || state == .running
+    }
+}
+
+@MainActor
+protocol SideQuestionSession {
+    var sideQuestions: [SideQuestion] { get }
+    var chippedSideQuestion: SideQuestion? { get }
+    func dismissChippedSideQuestion()
 }
 
 /// One headless `claude` conversation, driving a tab.
@@ -57,7 +72,7 @@ struct SideQuestion: Identifiable, Equatable {
 /// streaming text, and quota pushed as events.
 @MainActor
 @Observable
-final class HeadlessSession: AgentSession {
+final class HeadlessSession: AgentSession, SideQuestionSession {
     let tabID: UUID
     var taskID: UUID
 
@@ -85,6 +100,14 @@ final class HeadlessSession: AgentSession {
     /// tab adopts as its own. The process already reaches them, so they join
     /// `launchAdditionalDirectories` too and need no restart.
     @ObservationIgnored var onAdoptDirectories: (([String]) -> Void)?
+    /// Fires when the user turns Remote Control on or off, when an enable
+    /// Plume sent on its own succeeds, or when it fails for good
+    /// (`policy_disabled`, or an error reply to the user's latest request),
+    /// with the name it was last asked for under while on. A transient
+    /// failure or a process exit records nothing, so a resume reconnects.
+    /// Cleared when the session closes, so a late event never writes to the
+    /// tab; a restart clears it when it hands the tab to the resumed session.
+    @ObservationIgnored var onRemoteControlIntentChanged: ((RemoteControlIntent, String?) -> Void)?
     /// Handed the folders an accepted `addDirectories` suggestion granted.
     /// They join `launchAdditionalDirectories` too, so they take no restart.
     @ObservationIgnored var onGrantDirectories: (([String]) -> Void)?
@@ -108,7 +131,12 @@ final class HeadlessSession: AgentSession {
     /// A fork's session has no transcript until its first turn ends, so
     /// resuming it before then fails.
     private var hasCompletedTurn = false
-    @ObservationIgnored private var remoteControlName: String?
+    @ObservationIgnored private(set) var remoteControlName: String?
+    /// Only the reply to this request may record an intent, so a late reply
+    /// to an older one never overwrites a newer choice.
+    @ObservationIgnored private var latestRemoteControlRequestID: String?
+    @ObservationIgnored private var enablesRemoteControlIfClaudeDefaultsOn = false
+    @ObservationIgnored private let claudeRemoteControlDefault: ClaudeRemoteControlDefault
 
     /// Requests waiting on the user. Never auto-answered: an unanswered
     /// request stalls its tool call indefinitely, which is the whole reason
@@ -129,9 +157,14 @@ final class HeadlessSession: AgentSession {
     private(set) var streamingThinking = ""
     /// The API id of the message `streamingText` belongs to.
     private(set) var streamingMessageID: String?
+    /// When the stream last wrote a block of `streamingMessageID`.
+    private(set) var streamingWrittenAt: Date?
     /// The API id of the turn's last main-thread message, which the
     /// transcript keys that message by.
     @ObservationIgnored private var lastAssistantMessageID: String?
+    /// The running turn's last assistant message with text: what its reply
+    /// quotes, which a later tool call or thinking-only message is not.
+    @ObservationIgnored private var lastReplyMessageID: String?
 
     /// `total_cost_usd` is a running total for the whole conversation, so
     /// each `result` replaces the prior value rather than adding to it —
@@ -180,7 +213,14 @@ final class HeadlessSession: AgentSession {
 
     @ObservationIgnored private var subagentWakeHold: Task<Void, Never>?
     @ObservationIgnored var subagentWakeGrace: Duration = .seconds(2)
-    private var backgroundTaskWakeHold: Task<Void, Never>?
+    /// Times the wake grace that follows the last background task.
+    @ObservationIgnored var wakeGraceScheduler: any TimeoutScheduler = DispatchTimeoutScheduler(clock: .wall)
+    private var backgroundTaskWakeHold: WakeHold?
+
+    private struct WakeHold {
+        let id: UUID
+        let cancel: @Sendable () -> Void
+    }
 
     /// A `result` that arrived while `deliveringMessages` was not empty. The
     /// CLI runs an undelivered message as its own turn about a tenth of a
@@ -246,6 +286,7 @@ final class HeadlessSession: AgentSession {
     /// `effort` is never corrected; it only ever reflects what this host sent.
     private(set) var permissionMode: PermissionMode?
     private(set) var model: AgentModel?
+    private(set) var modelCatalog: ClaudeModelCatalog?
     private(set) var effort: AgentEffort?
 
     /// False while `model`/`permissionMode` are still Plume's own guess —
@@ -264,12 +305,22 @@ final class HeadlessSession: AgentSession {
     private(set) var queue: [QueuedMessage] = []
 
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
 
     /// Messages written into the running turn that the CLI has not put in
     /// front of the model yet. It does that at the turn's next API request,
     /// so the transcript has no row for one until then — a tool call in
     /// flight can hold it back for minutes.
     private(set) var deliveringMessages: [DeliveringMessage] = []
+
+    private(set) var sentMessages: [OptimisticSentMessage] = []
+    /// How long after a turn ends its sent messages wait for the transcript
+    /// read that settles them. One still unsettled after that never will be:
+    /// its line is on disk in a form the match misses, or not at all, as for
+    /// some slash commands.
+    @ObservationIgnored var sentSettleGrace: Duration = .seconds(2)
+    @ObservationIgnored private var retiringSentIDs: Set<String> = []
+    @ObservationIgnored private(set) var sentRetirement: Task<Void, Never>?
 
     /// Claude Code proposes plans through `ExitPlanMode`.
     let supportsPlanApproval = true
@@ -324,12 +375,16 @@ final class HeadlessSession: AgentSession {
     /// Handed host messages the user took off the queue or withdrew, which
     /// never reach the composer.
     @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    /// Told when host messages, preambles included, are written to the CLI.
+    @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
+    /// Told when host messages go back to wait for a later write, whether or
+    /// not an earlier one reached the CLI.
+    @ObservationIgnored var onHostMessagesParked: (([HostMessage]) -> Void)?
     /// Host messages the running turn carries.
-    @ObservationIgnored private var turnHostMessageCount = 0
+    @ObservationIgnored private var turnHostMessages = HostMessageTally()
     /// Host messages still on their way in when a held turn end stopped
     /// waiting for them, so the turn the CLI begins next answers them.
-    @ObservationIgnored private var hostMessagesAwaitingTurn = 0
-    private var turnCarriesHostMessage: Bool { turnHostMessageCount > 0 }
+    @ObservationIgnored private var hostMessagesAwaitingTurn = HostMessageTally()
 
     @ObservationIgnored private let statusEngine: StatusEngine
     @ObservationIgnored private let quotaStore: QuotaStore
@@ -347,7 +402,8 @@ final class HeadlessSession: AgentSession {
         statusEngine: StatusEngine = .shared,
         quotaStore: QuotaStore = .shared,
         usagePoller: ClaudeUsagePoller = .shared,
-        backgroundTasks: BackgroundTaskTracker = .shared
+        backgroundTasks: BackgroundTaskTracker = .shared,
+        claudeRemoteControlDefault: ClaudeRemoteControlDefault = .shared
     ) {
         self.tabID = tabID
         self.taskID = taskID
@@ -356,6 +412,7 @@ final class HeadlessSession: AgentSession {
         self.quotaStore = quotaStore
         self.usagePoller = usagePoller
         self.backgroundTasks = backgroundTasks
+        self.claudeRemoteControlDefault = claudeRemoteControlDefault
     }
 
     #if DEBUG
@@ -366,6 +423,10 @@ final class HeadlessSession: AgentSession {
 
     func debugExit(status: Int32, errorLine: String?) {
         handleExit(status: status, errorLine: errorLine)
+    }
+
+    func debugSendInitialize() {
+        sendInitialize()
     }
 
     /// Feeds the live-text path without a process, so `SmokeHarness` can
@@ -381,6 +442,9 @@ final class HeadlessSession: AgentSession {
 
     // MARK: - Lifecycle
 
+    /// False when no new process started: one is already running, or the
+    /// spawn failed.
+    @discardableResult
     func start(
         workingDirectory: String?,
         permissionMode: PermissionMode?,
@@ -393,8 +457,8 @@ final class HeadlessSession: AgentSession {
         fork: HeadlessCommand.Fork? = nil,
         sessionID: String? = nil,
         addDirectories: [String] = []
-    ) {
-        guard process == nil else { return }
+    ) -> Bool {
+        guard process == nil else { return false }
         launchAdditionalDirectories = addDirectories
         didRequestFork = fork != nil
         launchCut = fork?.cutAfterMessageUUID
@@ -441,15 +505,20 @@ final class HeadlessSession: AgentSession {
             Log.agent.error("Headless launch failed: \(error.localizedDescription, privacy: .public)")
             lastError = error.localizedDescription
             hasExited = true
-            return
+            return false
         }
         process = handler
         // A new process runs nothing yet, whatever a resumed transcript says
         // the last one left running.
         backgroundTasks.replaceLive(tabID: tabID, entries: [])
         endSubagentWakeHold()
-        // Registers this host as a capable client, and returns the session's
-        // slash commands.
+        sendInitialize()
+        return true
+    }
+
+    /// Registers this host as a capable client, and returns the session's
+    /// slash commands.
+    private func sendInitialize() {
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .initialize
         send(StreamJSONEncoder.initialize(
@@ -471,27 +540,46 @@ final class HeadlessSession: AgentSession {
     /// The session stays live rather than exited, and stays registered until
     /// the new one replaces it: a send in the gap queues here for the new
     /// process instead of launching a second `--resume`. Messages the CLI had
-    /// not yet taken join the front of that queue.
+    /// not yet taken join the front of that queue. It keeps recording intent,
+    /// because a Remote Control toggle in the gap still targets it, but no
+    /// reply from the stopping process counts as an answer to the latest
+    /// request: a refusal may come from the shutdown itself.
     func stopForRestart() -> AgentProcess? {
         isRestarting = true
+        latestRemoteControlRequestID = nil
         requeue(delivering: deliveringMessages.filter { $0.state != .absorbed })
-        turnHostMessageCount = 0
-        hostMessagesAwaitingTurn = 0
-        let stopping = close(markingExited: false)
+        turnHostMessages = HostMessageTally()
+        hostMessagesAwaitingTurn = HostMessageTally()
+        let stopping = close(markingExited: false, detachingIntent: false)
         stopping?.terminate()
         return stopping
     }
 
-    private func close(markingExited: Bool = true) -> AgentProcess? {
+    private func failPendingWorkingDirectoryRequests() {
+        let completions = pendingControlRequests.values.compactMap { request -> ((ChangeDirectoryOutcome) -> Void)? in
+            if case .setWorkingDirectory(let completion) = request { completion } else { nil }
+        }
+        pendingControlRequests = pendingControlRequests.filter {
+            if case .setWorkingDirectory = $0.value { false } else { true }
+        }
+        for completion in completions {
+            completion(.failed("claude exited before changing the folder."))
+        }
+    }
+
+    private func close(markingExited: Bool = true, detachingIntent: Bool = true) -> AgentProcess? {
         endSubagentWakeHold()
         endBackgroundTaskWakeHold()
         isClosed = true
         clearPendingRestart()
         mcpServer?.cancelAllCalls()
+        if detachingIntent { onRemoteControlIntentChanged = nil }
         let closing = process
         process = nil
         processGeneration += 1
+        failPendingWorkingDirectoryRequests()
         if markingExited { hasExited = true }
+        dropSentMessages()
         // Forgotten rather than emptied, so a tab switched to the terminal
         // transport reads its tasks from the transcript again.
         backgroundTasks.forget(tabID: tabID)
@@ -587,7 +675,7 @@ final class HeadlessSession: AgentSession {
     /// Puts a turn the CLI never took back in the queue, as one message.
     /// Its host messages keep their wire form and marker, and the preamble
     /// waits for the next message the user sends.
-    private func requeue(_ turn: OutgoingTurn, atFront: Bool) {
+    private func requeue(_ turn: OutgoingTurn, atFront: Bool, wasAbsorbed: Bool = false) {
         let message = QueuedMessage(parts: turn.parts)
         if atFront {
             queue.insert(message, at: 0)
@@ -595,6 +683,8 @@ final class HeadlessSession: AgentSession {
             queue.append(message)
         }
         restorePreamble(of: turn)
+        // An absorbed message already reached the model.
+        if !wasAbsorbed { onHostMessagesParked?(turn.preamble + turn.hosts) }
     }
 
     private func restorePreamble(of turn: OutgoingTurn) {
@@ -615,6 +705,8 @@ final class HeadlessSession: AgentSession {
     /// merged, for a process that could not take the line.
     @discardableResult
     private func startTurn(carrying messages: [QueuedMessage], requeueAtFront: Bool = true) -> Bool {
+        // The previous turn's reply may still be unread, and `beginTurn` forgets it.
+        let liveMessageID = streamingMessageID
         beginTurn()
         let turn = outgoing(messages)
         // The CLI writes the prompt row under this uuid, which is how a fork learns it.
@@ -628,7 +720,9 @@ final class HeadlessSession: AgentSession {
         if !turn.wire.plainText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") {
             forkCutPoint.promptSent(uuid)
         }
-        turnHostMessageCount += turn.hosts.count
+        recordSent(turn, uuid: uuid, liveMessageID: liveMessageID)
+        turnHostMessages += HostMessageTally(turn.hosts)
+        onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
     }
 
@@ -672,6 +766,7 @@ final class HeadlessSession: AgentSession {
     func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
         guard queue.indices.contains(index) else { return nil }
         let removed = queue.remove(at: index)
+        withdrawnQueuedMessages.append(removed.display)
         returnToHost(removed.parts.hosts)
         return removed.parts.userBlocks
     }
@@ -708,19 +803,80 @@ final class HeadlessSession: AgentSession {
     private func sendQueueIntoRunningTurn() -> Bool {
         let messages = queue
         queue = []
+        return sendIntoRunningTurn(messages, requeueAtFront: true)
+    }
+
+    @discardableResult
+    private func sendIntoRunningTurn(_ messages: [QueuedMessage], requeueAtFront: Bool) -> Bool {
         let turn = outgoing(messages)
         let message = DeliveringMessage(id: UUID().uuidString.lowercased(), turn: turn)
         guard send(StreamJSONEncoder.userTurn(blocks: turn.wire, priority: .next, uuid: message.id)) else {
-            requeue(turn, atFront: true)
+            requeue(turn, atFront: requeueAtFront)
             return false
         }
-        turnHostMessageCount += turn.hosts.count
+        turnHostMessages += HostMessageTally(turn.hosts)
         deliveringMessages.append(message)
+        onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
     }
 
+    /// Only a turn carrying what the user wrote gets a row: a host message
+    /// alone renders as an event, which a prose row would only stand in for
+    /// badly.
+    private func recordSent(_ turn: OutgoingTurn, uuid: String, liveMessageID: String?) {
+        guard turn.userBlocks != nil else { return }
+        guard let sent = OptimisticSentMessage.recording(
+            turn.display, tabID: tabID, transcript: transcriptMessages, transcriptID: uuid,
+            liveMessageID: liveMessageID
+        ) else { return }
+        sentMessages.append(sent)
+    }
+
+    private var transcriptMessages: [ChatMessage] {
+        InheritedForkHistory.shared.messages(forTab: tabID)
+            + (TranscriptStore.shared.transcript(forTab: tabID)?.messages ?? [])
+    }
+
+    func settleSentMessages(against transcript: [ChatMessage]) {
+        let remaining = OptimisticSentMessage.unsettled(sentMessages, in: transcript)
+        if remaining != sentMessages { sentMessages = remaining }
+    }
+
+    /// Retires the messages the ended turn carried once the transcript has
+    /// had `sentSettleGrace` to show them. A message sent after this call
+    /// belongs to a later turn and waits for that one's end.
+    private func retireSentMessagesAfterGrace() {
+        retiringSentIDs.formUnion(sentMessages.map(\.id))
+        guard !retiringSentIDs.isEmpty else { return }
+        sentRetirement?.cancel()
+        sentRetirement = Task { [weak self, grace = sentSettleGrace] in
+            try? await Task.sleep(for: grace)
+            guard !Task.isCancelled, let self else { return }
+            self.sentRetirement = nil
+            self.settleSentMessages(against: self.transcriptMessages)
+            let retiring = self.retiringSentIDs
+            self.retiringSentIDs = []
+            if self.sentMessages.contains(where: { retiring.contains($0.id) }) {
+                self.sentMessages.removeAll { retiring.contains($0.id) }
+            }
+        }
+    }
+
+    /// Once no process holds them, a row would claim a delivery nothing can
+    /// confirm any more. Requeuing one instead could send it twice, since
+    /// the line may be on disk under a form a text match misses, so a
+    /// message the transcript never shows is simply gone.
+    private func dropSentMessages() {
+        sentRetirement?.cancel()
+        sentRetirement = nil
+        retiringSentIDs = []
+        if !sentMessages.isEmpty { sentMessages = [] }
+    }
+
     private func requeue(delivering messages: [DeliveringMessage]) {
-        for message in messages.reversed() { requeue(message.turn, atFront: true) }
+        for message in messages.reversed() {
+            requeue(message.turn, atFront: true, wasAbsorbed: message.state == .absorbed)
+        }
         deliveringMessages = []
     }
 
@@ -766,10 +922,12 @@ final class HeadlessSession: AgentSession {
             return
         }
         if let index { deliveringMessages.remove(at: index) }
-        let withdrawnHosts = message.turn.hosts.count
-        let awaiting = min(withdrawnHosts, hostMessagesAwaitingTurn)
+        // A request may have recorded it as sent before the reply arrived.
+        sentMessages.removeAll { $0.transcriptID == message.id }
+        let withdrawn = HostMessageTally(message.turn.hosts)
+        let awaiting = HostMessageTally.min(withdrawn, hostMessagesAwaitingTurn)
         hostMessagesAwaitingTurn -= awaiting
-        turnHostMessageCount = max(0, turnHostMessageCount - (withdrawnHosts - awaiting))
+        turnHostMessages -= withdrawn - awaiting
         returnToHost(message.turn.preamble + message.turn.hosts)
         completion(message.turn.userBlocks)
         // Nothing is left for the CLI to run after the `result` it already sent.
@@ -931,12 +1089,6 @@ final class HeadlessSession: AgentSession {
         sessionCostUSD = sessionCostUSD ?? previous.sessionCostUSD
         contextWindow = contextWindow ?? previous.contextWindow
         contextUsedTokens = contextUsedTokens ?? previous.contextUsedTokens
-        switch previous.remoteControl {
-        case .connected, .connecting:
-            setRemoteControl(enabled: true, name: previous.remoteControlName)
-        case .disconnected, .failed:
-            break
-        }
         if previous.restartedAtTurnEnd { requestTitleIfDue() }
     }
 
@@ -969,6 +1121,13 @@ final class HeadlessSession: AgentSession {
         send(StreamJSONEncoder.setModel(newModel.token, requestID: nextRequestID()))
     }
 
+    func setDefaultModel() {
+        let requestID = nextRequestID()
+        guard send(StreamJSONEncoder.setModel("default", requestID: requestID)) else { return }
+        requestedModelID = "default"
+        pendingControlRequests[requestID] = .setDefaultModel
+    }
+
     /// Asks the CLI to name the conversation.
     ///
     /// The reply is what delivers the title. The CLI may also write an
@@ -993,11 +1152,21 @@ final class HeadlessSession: AgentSession {
     /// way `model` and `permissionMode` are, and corrected by the reply — a
     /// disable is acknowledged with a bare success, so nothing corrects it
     /// and the optimistic value stands.
-    func setRemoteControl(enabled: Bool, name: String? = nil) {
+    ///
+    /// `userChosen` is false for an enable Plume sends on its own, at launch
+    /// or to follow Claude Code. The user's request records its intent when
+    /// sent, and off if it is refused. An automatic enable records on only
+    /// when it succeeds, so a tab nobody chose for never persists a bridge
+    /// that was refused. Its refusal records nothing, since it may be
+    /// transient: a tab already on keeps retrying on every resume.
+    func setRemoteControl(enabled: Bool, name: String? = nil, userChosen: Bool = true) {
+        enablesRemoteControlIfClaudeDefaultsOn = false
         if enabled { remoteControlName = name }
-        updateRemoteControl(enabled ? .connecting : .disconnected)
+        let chosen: RemoteControlIntent? = userChosen ? (enabled ? .on : .off) : nil
+        updateRemoteControl(enabled ? .connecting : .disconnected, chosen: chosen)
         let requestID = nextRequestID()
-        pendingControlRequests[requestID] = .remoteControl(enabled: enabled)
+        latestRemoteControlRequestID = requestID
+        pendingControlRequests[requestID] = .remoteControl(enabled: enabled, userChosen: userChosen)
         guard send(StreamJSONEncoder.remoteControl(
             enabled: enabled,
             name: name,
@@ -1007,6 +1176,12 @@ final class HeadlessSession: AgentSession {
             updateRemoteControl(enabled ? .failed("claude is not running.") : .disconnected)
             return
         }
+    }
+
+    /// Turns Remote Control on once the `initialize` reply says Claude Code's
+    /// own setting is on. The user turning it on or off first wins.
+    func enableRemoteControlIfClaudeDefaultsOn() {
+        enablesRemoteControlIfClaudeDefaultsOn = true
     }
 
     /// Asks a side question, answered from main context without disturbing
@@ -1047,6 +1222,24 @@ final class HeadlessSession: AgentSession {
         }
     }
 
+    func setWorkingDirectory(
+        _ path: String,
+        trustedDirectory: String? = nil,
+        completion: @escaping (ChangeDirectoryOutcome) -> Void
+    ) {
+        let requestID = nextRequestID()
+        pendingControlRequests[requestID] = .setWorkingDirectory(completion: completion)
+        guard send(StreamJSONEncoder.setWorkingDirectory(
+            path: path,
+            trustedDirectory: trustedDirectory,
+            requestID: requestID
+        )) else {
+            pendingControlRequests[requestID] = nil
+            completion(.failed("claude is not running."))
+            return
+        }
+    }
+
     func requestContextUsage() {
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .contextUsage
@@ -1080,11 +1273,13 @@ final class HeadlessSession: AgentSession {
         rewindFailure = nil
         rewoundBeforeMessageID = targetID
         hasUnsettledRewind = true
+        sentMessages = []
         // The retained reply is the newest one, which the cut just dropped;
         // the transcript will never carry it, so nothing else retires it.
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         // Straight into the draft rather than left for the view to consume:
         // the composer reads `DraftStore` for its text already, and a tab the
         // user has switched away from still gets its message back.
@@ -1130,12 +1325,28 @@ final class HeadlessSession: AgentSession {
         }
     }
 
+    private func applyClaudeRemoteControlDefault(in response: ControlResponse) {
+        let autoEnable = ClaudeRemoteControlDefault.autoEnable(inInitializeReply: response.payload)
+        if let autoEnable { claudeRemoteControlDefault.record(autoEnable) }
+        guard enablesRemoteControlIfClaudeDefaultsOn else { return }
+        enablesRemoteControlIfClaudeDefaultsOn = false
+        if autoEnable == true { setRemoteControl(enabled: true, userChosen: false) }
+    }
+
     /// The one way `remoteControl` moves, so every change raises its notice.
     ///
-    /// `notify` is false only when the process dies: the tab already reports
-    /// that, and a toast saying Remote Control turned off would blame the
-    /// wrong thing.
-    private func updateRemoteControl(_ new: RemoteControlState, notify: Bool = true) {
+    /// `chosen` is the intent to record, recorded even when the state
+    /// doesn't move. `notify` is false only when the process dies: the tab
+    /// already reports that, and a toast saying Remote Control turned off
+    /// would blame the wrong thing.
+    private func updateRemoteControl(
+        _ new: RemoteControlState,
+        chosen: RemoteControlIntent? = nil,
+        notify: Bool = true
+    ) {
+        if let intent = chosen {
+            onRemoteControlIntentChanged?(intent, intent == .on ? remoteControlName : nil)
+        }
         guard new != remoteControl else { return }
         remoteControl = new
         remoteControlNoticeDismissal?.cancel()
@@ -1190,11 +1401,6 @@ final class HeadlessSession: AgentSession {
         }
     }
 
-    /// Approves an `ExitPlanMode` call. Allowing the call only answers the
-    /// tool; the CLI has no field on that response for changing mode
-    /// (`docs/headless-protocol.md`), so leaving plan mode takes the separate
-    /// `set_permission_mode` request the TUI's Shift+Tab sends on this same
-    /// action. Without it the session stays in `plan` and never starts work.
     /// Whether the user allowed this `start_session` call from the
     /// permission prompt. Each approval answers once.
     func takeUserApproval(ofStart toolUseID: String?) -> Bool {
@@ -1202,6 +1408,11 @@ final class HeadlessSession: AgentSession {
         return userApprovedStarts.remove(toolUseID) != nil
     }
 
+    /// Approves an `ExitPlanMode` call. Allowing the call only answers the
+    /// tool; the CLI has no field on that response for changing mode
+    /// (`docs/headless-protocol.md`), so leaving plan mode takes the separate
+    /// `set_permission_mode` request the TUI's Shift+Tab sends on this same
+    /// action. Without it the session stays in `plan` and never starts work.
     func approvePlan(_ permission: PendingPermission) {
         resolve(permission, with: .allow(updatedInput: permission.input))
         setPermissionMode(.auto)
@@ -1213,13 +1424,21 @@ final class HeadlessSession: AgentSession {
     /// no input fields — it reads the plan from `planFilePath` — so an extra
     /// key on `updatedInput` is dropped without a diagnostic, and there is no
     /// allow-with-message on the wire (`docs/headless-protocol.md`). A user
-    /// turn is the only path that reliably reaches the model. It is queued
-    /// while the approved turn runs and flushed when that turn ends, whatever
-    /// `queuedMessageDelivery` says, because that is when the note is wanted:
-    /// it steers the next plan rather than interrupting the one being approved.
+    /// turn is the only path that reliably reaches the model. Mid-turn it goes
+    /// alone as a `next` line, whatever `queuedMessageDelivery` says, so the
+    /// main agent reads it as it starts on the plan. A subagent's plan never
+    /// sees it. Messages already queued stay queued, since the user approved
+    /// rather than sent them.
     func approvePlan(_ permission: PendingPermission, feedback: String) {
         approvePlan(permission)
-        submit(blocks: [.text(feedback)], midTurn: .endOfTurn)
+        let blocks = [UserContentBlock.text(feedback)].normalized
+        guard blocks.hasContent else { return }
+        let message = QueuedMessage(parts: [.user(blocks)])
+        guard isWorking, !isRestarting else {
+            submit(message, midTurn: .endOfTurn)
+            return
+        }
+        sendIntoRunningTurn([message], requeueAtFront: false)
     }
 
     /// Answers an `AskUserQuestion`, keyed by question text to chosen labels.
@@ -1257,12 +1476,20 @@ final class HeadlessSession: AgentSession {
             // for its subagent's finish to read as the task settling.
             guard status == "requesting", !hasExited else { break }
             // A request carries everything queued before it, so whatever
-            // `sendNow` wrote is in front of the model from here.
-            if !deliveringMessages.isEmpty { deliveringMessages = [] }
+            // `sendNow` wrote is in front of the model from here, and its
+            // chip becomes a row until the transcript writes the line.
+            if !deliveringMessages.isEmpty {
+                for message in deliveringMessages {
+                    recordSent(message.turn, uuid: message.id, liveMessageID: streamingMessageID)
+                }
+                deliveringMessages = []
+            }
             if !isWorking || heldResult != nil { beginUnpromptedTurn() }
 
         case .bridgeState(let bridge):
-            updateRemoteControl(remoteControl.applying(bridge))
+            let new = remoteControl.applying(bridge)
+            let recoverable = if case .failed = new { true } else { false }
+            updateRemoteControl(new, chosen: recoverable ? RemoteControlState.impliedIntent(for: bridge) : nil)
 
         case .controlRequestProgress(let requestID):
             updateSideQuestion(id: requestID) { $0.state = .running }
@@ -1278,8 +1505,10 @@ final class HeadlessSession: AgentSession {
                         id: task.id,
                         kind: $0,
                         description: task.description,
-                        startedAt: now,
-                        expiresAt: nil
+                        startedAt: task.startTime ?? now,
+                        expiresAt: nil,
+                        parentAgentID: task.parentTaskID,
+                        derivesOutputPath: task.derivesOutputPath
                     )
                 }
             })
@@ -1295,6 +1524,7 @@ final class HeadlessSession: AgentSession {
                 streamingText = ""
                 streamingThinking = ""
                 streamingMessageID = event.messageID
+                streamingWrittenAt = nil
             }
             if let delta = event.textDelta { streamingText += delta }
             if let delta = event.thinkingDelta { streamingThinking += delta }
@@ -1310,7 +1540,13 @@ final class HeadlessSession: AgentSession {
             guard envelope.parentToolUseID == nil else { break }
             forkCutPoint.assistant(envelope)
             if !isWorking, !hasExited { beginUnpromptedTurn() }
-            if let id = envelope.raw["id"]?.stringValue { lastAssistantMessageID = id }
+            if let id = envelope.raw["id"]?.stringValue {
+                if id == streamingMessageID { streamingWrittenAt = Date() }
+                lastAssistantMessageID = id
+                if envelope.raw["content"]?.arrayValue?.contains(where: { $0["type"]?.stringValue == "text" }) == true {
+                    lastReplyMessageID = id
+                }
+            }
             if permissionMode == .plan, let runs = model,
                let observation = PlanModeModel.observation(replyModel: envelope.raw["model"]?.stringValue, runs: runs) {
                 observedPlanModel = observation
@@ -1361,14 +1597,15 @@ final class HeadlessSession: AgentSession {
         pendingPermissions.append(PendingPermission(
             id: request.requestID,
             toolName: name,
-            displayName: request.displayName ?? name,
+            displayName: MCPToolLabel(toolName: name, serverName: request.mcpServerName)?.title ?? request.displayName ?? name,
             input: request.input,
             description: request.description,
             decisionReason: request.decisionReason,
             toolUseID: request.toolUseID,
             agentID: request.agentID,
             interactive: InteractiveToolPayload.decoding(name: name, input: request.input),
-            suggestions: request.permissionSuggestions
+            suggestions: request.permissionSuggestions,
+            mcpServerName: request.mcpServerName
         ))
         reportPendingPermissions()
     }
@@ -1441,12 +1678,28 @@ final class HeadlessSession: AgentSession {
         switch pending {
         case .initialize:
             applyReportedCommands(in: response)
-        case .remoteControl(let enabled):
+            modelCatalog = ClaudeModelCatalog(payload: response.payload)
+            applyClaudeRemoteControlDefault(in: response)
+        case .setDefaultModel:
+            if requestedModelID == "default", !response.isError,
+               let id = response.payload["model"]?.stringValue,
+               let reported = AgentModel.recognizing(id) {
+                model = reported
+            }
+        case .remoteControl(let enabled, let userChosen):
+            let isLatest = response.requestID == latestRemoteControlRequestID
+            let chosen: RemoteControlIntent? = if !isLatest {
+                nil
+            } else if userChosen {
+                response.isError ? .off : nil
+            } else {
+                !response.isError && enabled ? .on : nil
+            }
             updateRemoteControl(RemoteControlState.applying(
                 response: response,
                 enabled: enabled,
                 current: remoteControl
-            ))
+            ), chosen: chosen)
         case .generateSessionTitle:
             applyGeneratedTitle(in: response)
         case .setPermissionMode(let mode):
@@ -1457,6 +1710,8 @@ final class HeadlessSession: AgentSession {
             applyRewind(in: response, targetID: targetID)
         case .withdraw(let message, let completion):
             applyWithdrawal(response, of: message, completion: completion)
+        case .setWorkingDirectory(let completion):
+            completion(ChangeDirectoryOutcome(response: response))
         case .contextUsage:
             if response.isError {
                 Log.agent.error("Context usage request failed: \(response.errorMessage ?? "unknown", privacy: .public)")
@@ -1537,6 +1792,7 @@ final class HeadlessSession: AgentSession {
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         beginUnpromptedTurn()
     }
 
@@ -1545,8 +1801,9 @@ final class HeadlessSession: AgentSession {
     /// turn's reply before the transcript has caught up with it.
     private func beginUnpromptedTurn() {
         endDeliveryHold()
-        turnHostMessageCount += hostMessagesAwaitingTurn
-        hostMessagesAwaitingTurn = 0
+        lastReplyMessageID = nil
+        turnHostMessages += hostMessagesAwaitingTurn
+        hostMessagesAwaitingTurn = HostMessageTally()
         isWorking = true
         lastError = nil
         wasInterrupted = false
@@ -1595,11 +1852,14 @@ final class HeadlessSession: AgentSession {
     /// `subagentWakeGrace` covers for subagents.
     private func beginBackgroundTaskWakeHold() {
         backgroundTaskWakeHold?.cancel()
-        backgroundTaskWakeHold = Task { [weak self, grace = subagentWakeGrace] in
-            try? await Task.sleep(for: grace)
-            guard !Task.isCancelled else { return }
-            self?.backgroundTaskWakeHold = nil
+        let id = UUID()
+        let cancel = wakeGraceScheduler.schedule(after: subagentWakeGrace) { [weak self] in
+            Task { @MainActor in
+                guard let self, self.backgroundTaskWakeHold?.id == id else { return }
+                self.backgroundTaskWakeHold = nil
+            }
         }
+        backgroundTaskWakeHold = WakeHold(id: id, cancel: cancel)
     }
 
     private func endBackgroundTaskWakeHold() {
@@ -1676,21 +1936,25 @@ final class HeadlessSession: AgentSession {
             guard !Task.isCancelled, let self, let held = self.heldResult else { return }
             self.deliveryHold = nil
             self.heldResult = nil
-            let unread = self.deliveringMessages.reduce(0) { $0 + $1.turn.hosts.count }
-            self.turnHostMessageCount = max(0, self.turnHostMessageCount - unread)
+            let unread = HostMessageTally(self.deliveringMessages.flatMap(\.turn.hosts))
+            self.turnHostMessages -= unread
             self.hostMessagesAwaitingTurn += unread
             self.finishTurn(held)
         }
     }
 
     private func finishTurn(_ result: TurnResult) {
+        retireSentMessagesAfterGrace()
         var outcome = AgentTurnOutcome(
             text: result.text,
             isError: result.isError && !wasInterrupted,
             wasInterrupted: wasInterrupted,
-            isHostDriven: turnCarriesHostMessage
+            isHostDriven: turnHostMessages.all > 0,
+            isParentDriven: turnHostMessages.fromParent > 0,
+            replyID: (result.isError && !wasInterrupted) || (result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? nil : lastReplyMessageID
         )
-        turnHostMessageCount = 0
+        turnHostMessages = HostMessageTally()
         // Last, so a message the observer sends finds the queue already moved on.
         defer { onTurnFinished?(outcome) }
         isWorking = false
@@ -1775,18 +2039,20 @@ final class HeadlessSession: AgentSession {
     private func handleExit(status: Int32, errorLine: String?) {
         hasExited = true
         let unfinished = isWorking && !isClosed
-        let carriedHostMessage = turnCarriesHostMessage
-        turnHostMessageCount = 0
-        hostMessagesAwaitingTurn = 0
+        let carried = turnHostMessages
+        turnHostMessages = HostMessageTally()
+        hostMessagesAwaitingTurn = HostMessageTally()
         // The next launch reads the tab's list anyway.
         clearPendingRestart()
         isWorking = false
         endDeliveryHold()
         // Never delivered, so a reconnect still can.
         requeue(delivering: deliveringMessages)
+        dropSentMessages()
         streamingText = ""
         streamingThinking = ""
         streamingMessageID = nil
+        streamingWrittenAt = nil
         exitStatus = status
         process = nil
         if let errorLine, lastError == Self.unexplainedTurnFailure {
@@ -1801,6 +2067,7 @@ final class HeadlessSession: AgentSession {
         pendingPermissions.removeAll()
         failUnansweredSideQuestions()
         for case .withdraw(_, let completion) in pendingControlRequests.values { completion(nil) }
+        failPendingWorkingDirectoryRequests()
         pendingControlRequests.removeAll()
         // The CLI reports nothing on its way out, and a task it orphans is
         // beyond anything Plume can see.
@@ -1828,7 +2095,8 @@ final class HeadlessSession: AgentSession {
                 text: lastError ?? "claude exited with status \(status)",
                 isError: !wasInterrupted,
                 wasInterrupted: wasInterrupted,
-                isHostDriven: carriedHostMessage,
+                isHostDriven: carried.all > 0,
+                isParentDriven: carried.fromParent > 0,
                 exitedMidTurn: true
             ))
         }
@@ -1866,13 +2134,15 @@ final class HeadlessSession: AgentSession {
     /// id until it arrives. Replies to everything else are ignored.
     private enum PendingControlRequest {
         case initialize
-        case remoteControl(enabled: Bool)
+        case setDefaultModel
+        case remoteControl(enabled: Bool, userChosen: Bool)
         case generateSessionTitle
         case setPermissionMode(PermissionMode)
         case sideQuestion(id: String)
         case rewind(targetID: String)
         case contextUsage
         case withdraw(DeliveringMessage, completion: ([UserContentBlock]?) -> Void)
+        case setWorkingDirectory(completion: (ChangeDirectoryOutcome) -> Void)
     }
 }
 
@@ -1908,6 +2178,48 @@ struct HostMessage: Equatable {
     let display: [UserContentBlock]
     let wire: [UserContentBlock]
     var origin: HostMessageOrigin?
+
+    var isFromParent: Bool {
+        if case .fromParent = origin { true } else { false }
+    }
+}
+
+/// How many host messages a turn carries, and how many of them its parent
+/// session sent.
+struct HostMessageTally: Equatable {
+    var all = 0
+    var fromParent = 0
+
+    init() {}
+
+    init(_ messages: [HostMessage]) {
+        all = messages.count
+        fromParent = messages.count(where: \.isFromParent)
+    }
+
+    static func min(_ a: Self, _ b: Self) -> Self {
+        var tally = Self()
+        tally.all = Swift.min(a.all, b.all)
+        tally.fromParent = Swift.min(a.fromParent, b.fromParent)
+        return tally
+    }
+
+    static func += (lhs: inout Self, rhs: Self) {
+        lhs.all += rhs.all
+        lhs.fromParent += rhs.fromParent
+    }
+
+    /// Floors at zero.
+    static func - (lhs: Self, rhs: Self) -> Self {
+        var tally = Self()
+        tally.all = max(0, lhs.all - rhs.all)
+        tally.fromParent = max(0, lhs.fromParent - rhs.fromParent)
+        return tally
+    }
+
+    static func -= (lhs: inout Self, rhs: Self) {
+        lhs = lhs - rhs
+    }
 }
 
 /// One entry in the queue. A turn the CLI never took comes back as one
@@ -1981,9 +2293,15 @@ struct AgentTurnOutcome: Equatable {
     let wasInterrupted: Bool
     /// Whether a message from `submitFromHost` was part of the turn.
     let isHostDriven: Bool
+    /// Whether the turn carried the parent session's brief or a message it
+    /// sent, possibly merged with what the user wrote.
+    var isParentDriven = false
     /// The process exited with the turn still running; `text` is why.
     var exitedMidTurn = false
     /// A queued message the user wrote began the next turn before this
     /// outcome was reported.
     var userTurnFollows = false
+    /// The chat message that holds `text`, whenever `text` is a reply rather
+    /// than an error, interrupted turns included, since the report quotes it.
+    var replyID: String?
 }

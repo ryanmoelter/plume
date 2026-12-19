@@ -1,4 +1,6 @@
 import Foundation
+import SwiftData
+import os
 
 /// Where to reach a conversation that Remote Control has published.
 struct RemoteControlLink: Equatable {
@@ -42,10 +44,21 @@ struct RemoteControlLink: Equatable {
     }
 }
 
+/// Whether a tab's conversation should be published to claude.ai/code, as
+/// `TaskTab.remoteControlIntent` persists it. A tab with no intent never
+/// chose, so the new-session setting decides for it at a new session.
+enum RemoteControlIntent: String {
+    case on, off
+}
+
 /// Whether this conversation is published to claude.ai/code, and how to get there.
 ///
-/// Purely in-memory. A bridge belongs to the running `claude` process, so
-/// there is nothing here worth persisting — a relaunch starts disconnected.
+/// Purely in-memory. A bridge belongs to the running `claude` process, so a
+/// relaunch starts disconnected. Only the intent persists, as
+/// `TaskTab.remoteControlIntent`, and the launch turns the bridge back on from it.
+/// A failure never turns the intent off unless it is unrecoverable: a
+/// `policy_disabled` bridge or an error reply to the user's latest
+/// `remote_control` request.
 ///
 /// Transitions are pure functions so the wire vocabulary can be tested
 /// without a process. The vocabulary itself is undocumented and grows between
@@ -63,6 +76,23 @@ enum RemoteControlState: Equatable {
     }
 
     var isConnected: Bool { link != nil }
+
+    /// Whether Remote Control counts as on for a toggle: a bridge still
+    /// connecting was asked for, so toggling it turns it off.
+    var isOnOrConnecting: Bool {
+        switch self {
+        case .connecting, .connected: true
+        case .disconnected, .failed: false
+        }
+    }
+
+    /// The intent a `bridge_state` implies on its own, apart from the user
+    /// turning Remote Control on or off. Only `policy_disabled` records off,
+    /// since nothing recovers from it. A `failed` bridge may recover, and if
+    /// its process exits the resume retries, so it records nothing.
+    static func impliedIntent(for bridge: BridgeState) -> RemoteControlIntent? {
+        bridge.state == "policy_disabled" ? .off : nil
+    }
 
     /// Whether a notice about this state should time out. A failure should
     /// not: it is the only place the reason for it is ever shown.
@@ -109,5 +139,32 @@ enum RemoteControlState: Equatable {
         // A `ready` event usually lands before this reply and has already
         // moved the state to `connected` with no link on it.
         return .connected(link)
+    }
+}
+
+@MainActor
+extension TaskTab {
+    /// Whether this tab has no running Claude Code process and its next
+    /// launch turns Remote Control back on. Every control counts such a tab
+    /// as on, and turning it off there calls `cancelRemoteControlOnResume`.
+    func reconnectsRemoteControlOnResume(session: (any AgentSession)?) -> Bool {
+        guard session == nil || session?.hasExited == true else { return false }
+        return provider == .claudeCode && transport == .headless && remoteControlIntent == .on
+    }
+
+    func cancelRemoteControlOnResume() {
+        recordRemoteControlIntent(.off, name: nil)
+    }
+
+    /// Saves at once rather than waiting for autosave, so a quit or crash
+    /// right after the user turns Remote Control off can't reconnect it.
+    func recordRemoteControlIntent(_ intent: RemoteControlIntent, name: String?) {
+        remoteControlIntent = intent
+        remoteControlName = name
+        do {
+            try modelContext?.save()
+        } catch {
+            Log.agent.error("Could not save Remote Control intent: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }

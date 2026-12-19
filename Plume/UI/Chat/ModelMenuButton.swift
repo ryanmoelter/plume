@@ -23,11 +23,13 @@ struct ModelMenuButton: NSViewRepresentable {
         button.setAccessibilityLabel("Model")
         button.setAccessibilityValue(label)
         button.setAccessibilityIdentifier(AccessibilityID.composerModelControl)
+        button.prepareMenu = { installed in await state.refreshModels(installed: installed) }
         button.makeMenu = { installed in ModelMenu.make(state: state, installed: installed, onOpenSettings: { openSettings() }, onCustomModel: onCustomModel) }
     }
 }
 
 final class ModelPopupButton: NSButton {
+    var prepareMenu: ((Set<AgentProviderKind>) async -> Void)?
     var makeMenu: ((Set<AgentProviderKind>) -> NSMenu)?
     private var checking = false
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
@@ -36,14 +38,11 @@ final class ModelPopupButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {}
 
     @objc func showModels() {
-        if let installed = AgentCLIAvailability.shared.providers {
-            showMenu(installed: installed)
-            return
-        }
         guard !checking else { return }
         checking = true
         Task { [weak self] in
             let installed = await AgentCLIAvailability.shared.load()
+            await self?.prepareMenu?(installed)
             guard let self else { return }
             checking = false
             showMenu(installed: installed)
@@ -83,12 +82,12 @@ final class ModelPopupButton: NSButton {
             let defaultTitle = state.defaultModel(for: provider).map { "Default (\($0.label))" } ?? "Default"
             menu.addItem(ModelActionItem(title: defaultTitle) { state.clearModel(for: provider) })
             let models = state.models(for: provider)
-            for model in models.prefix(4) {
+            for model in ModelCycle.topLevel(models) {
                 menu.addItem(ModelActionItem(title: model.label) { state.setModel(model, provider: provider) })
             }
             let more = NSMenu(title: "More")
             more.autoenablesItems = false
-            for model in models.dropFirst(4) {
+            for model in models.dropFirst(ModelCycle.topLevelCount) {
                 more.addItem(ModelActionItem(title: model.label) { state.setModel(model, provider: provider) })
             }
             if !more.items.isEmpty { more.addItem(.separator()) }

@@ -49,6 +49,13 @@ final class TaskTab {
     /// An agent tab that has ever held a session; see `WorkTask.hasNeverStarted`.
     var hasAgentSession: Bool { kind == .agent && agentSessionID != nil }
     var sessionJSONLPath: String?
+    /// Where `/cd` last moved the session named by `movedDirectorySessionID`.
+    /// A resume doesn't restore the move, so the launch starts there instead.
+    var movedDirectoryPath: String? = nil
+    var movedDirectorySessionID: String? = nil
+    /// The session a fork's inherited move was recorded under, which the fork's
+    /// first launch resumes.
+    var movedDirectoryForkedFromSessionID: String? = nil
     /// The model's context window, as reported by the last completed turn.
     /// A resumed headless session has no window until it takes a turn in this
     /// process, so this snapshot covers the gap.
@@ -75,10 +82,19 @@ final class TaskTab {
     /// running session. Only a pick may pass `--model` to a resume, which
     /// would otherwise override the model the conversation restores.
     var isModelUserChosen: Bool = false
+    /// Whether Remote Control should be on, so a resume turns it back on.
+    /// Nil until the user turns it on or off, or the new-session setting
+    /// does, for a new session, fork or child. This is intent, not the bridge's live state: an exit or a
+    /// transient bridge failure leaves it alone, an unrecoverable failure
+    /// (`policy_disabled`, an error reply to the user's own request) records
+    /// off, and Start Fresh clears it.
+    var remoteControlIntentRaw: String? = nil
+    var remoteControlName: String? = nil
 
     var devicePlatformRaw: String? = nil
 
-    /// The AVD id of an emulator, the adb serial of a physical device, or a remote device's reservation id.
+    /// The AVD id of an emulator, the adb serial of a physical device, a remote device's reservation
+    /// id, or a simulator's UDID.
     var deviceIdentifier: String? = nil
 
     /// The Google Cloud project a remote device was reserved in.
@@ -86,6 +102,15 @@ final class TaskTab {
     /// `codename/api`, kept so an ended reservation can be reserved again.
     var remoteDeviceModel: String? = nil
     var remoteExpiresAt: Date? = nil
+
+    /// The `VMManager` slot a `.vm` tab shows, or 0 for none chosen yet.
+    var vmSlot: Int = 0
+
+    /// What a `.review` tab shows, read through `reviewTarget`.
+    var reviewTargetRaw: String? = nil
+
+    /// The file a `.markdown` tab edits.
+    var markdownPath: String? = nil
 
     /// A chat tab's unread mark: the ID of the conversation's latest message
     /// when the mark was set. Nil reads as read. `UnreadPersistence` owns it.
@@ -112,9 +137,18 @@ final class TaskTab {
     /// Hides the chips of the child sessions grouped after this tab in its
     /// strip. Their tabs stay open; see `TabStripGrouping`.
     var childrenCollapsed: Bool = false
+    /// Whether this tab has ever had a child session, so closing every
+    /// child and later starting a new one doesn't re-collapse a group the
+    /// user had explicitly expanded.
+    var hasHadChildSession: Bool = false
     /// JSON for the sessions this tab's agent proposed, read through
     /// `ChildSessionProposalStore`. Empty when it has proposed none.
     var childProposalsJSON: String = ""
+    /// A child session's replies that reached its parent, read through
+    /// `RepliesSentToParent`.
+    var repliesSentToParentRaw: String = ""
+    /// The tab's Linear issue links and pinned pull requests, as `TaskIntegrations`.
+    var integrationsData: Data? = nil
 
     init(kind: TabKind, orderIndex: Int, task: WorkTask? = nil) {
         self.id = UUID()
@@ -147,6 +181,12 @@ final class TaskTab {
         set { kindRaw = newValue.rawValue }
     }
 
+    /// The Reviews surface's queue tab, which stays first in its pane-0 strip
+    /// and is never closed, dragged or moved. `TaskStore` enforces it.
+    var isPinned: Bool {
+        kind == .reviewQueue && task?.isReviewsSurface == true
+    }
+
     var lastStatus: TaskStatus {
         get { TaskStatus(migratingRawValue: lastStatusRaw) }
         set { lastStatusRaw = newValue.rawValue }
@@ -162,7 +202,7 @@ final class TaskTab {
     }
 
     var isEmulatorTab: Bool {
-        kind == .device && deviceTarget?.isPhysical == false
+        kind == .device && deviceTarget?.isEmulator == true
     }
 
     var isRemoteDeviceTab: Bool {
@@ -222,6 +262,11 @@ final class TaskTab {
         set { permissionModeRaw = newValue?.rawValue }
     }
 
+    var remoteControlIntent: RemoteControlIntent? {
+        get { remoteControlIntentRaw.flatMap(RemoteControlIntent.init(rawValue:)) }
+        set { remoteControlIntentRaw = newValue?.rawValue }
+    }
+
     var effort: AgentEffort? {
         get {
             guard let raw = effortRaw, let effort = AgentEffort.recognizing(raw) else { return nil }
@@ -231,8 +276,19 @@ final class TaskTab {
     }
 
     var model: AgentModel? {
-        get { modelRaw.flatMap { AgentModel.recognizing($0, provider: provider) } }
+        get {
+            guard let modelRaw, let recognized = AgentModel.recognizing(modelRaw, provider: provider) else { return nil }
+            if provider == .claudeCode, isModelUserChosen, recognized.id != modelRaw {
+                return AgentModel(unrecognizedID: modelRaw)
+            }
+            return recognized
+        }
         set { modelRaw = newValue?.id }
+    }
+
+    var reviewTarget: ReviewTarget {
+        get { ReviewTarget(rawValue: reviewTargetRaw) }
+        set { reviewTargetRaw = newValue.rawValue }
     }
 
     var parentTabID: UUID? {
@@ -284,6 +340,12 @@ final class TaskTab {
         case .agent: return "Agent"
         case .terminal: return "Terminal"
         case .device: return "Device"
+        case .vm: return vmSlot == 0 ? "VM" : VMPaths.key(vmSlot)
+        case .review:
+            return reviewTarget.pullRequest.map { "#\($0.number)" } ?? "Review"
+        case .reviewQueue: return "Reviews"
+        case .markdown:
+            return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "Markdown"
         }
     }
 }

@@ -13,6 +13,7 @@ struct HomeFeedSource {
     var tabTitle: (TaskTab) -> String
     var context: (WorkTask, TaskTab) -> HomeRowContext = { _, _ in HomeRowContext() }
     var sideWork: (TaskTab) -> [HomeSideWork] = { _ in [] }
+    var lastOpened: (WorkTask) -> Date? = { $0.lastOpenedAt }
 
     static var live: HomeFeedSource {
         HomeFeedSource(
@@ -35,7 +36,8 @@ struct HomeFeedSource {
             taskTitle: { TitleStore.shared.displayTitle(for: $0) },
             tabTitle: { TitleStore.shared.title(forTab: $0.id) ?? $0.displayTitle },
             context: HomeRowContext.live(task:tab:),
-            sideWork: HomeSideWork.live(tab:)
+            sideWork: HomeSideWork.live(tab:),
+            lastOpened: { TaskOpenStamps.shared.lastOpened($0) }
         )
     }
 }
@@ -60,19 +62,20 @@ extension HomeRowContext {
                 directories.removeAll { $0 == directory }
                 directories.insert(directory, at: 0)
             }
-            var seen: Set<Int> = []
+            var seen: Set<String> = []
             for directory in directories {
-                guard case .pullRequest(let pullRequest) = PullRequestStore.shared.state(for: directory),
-                      seen.insert(pullRequest.number).inserted
-                else { continue }
+                guard case .pullRequest(let pullRequest) = PullRequestStore.shared.state(for: directory) else { continue }
+                let forge = PullRequestStore.shared.forge(for: directory) ?? .github
+                let label = forge.requestNumberLabel(pullRequest.number)
+                guard seen.insert(pullRequest.url ?? label).inserted else { continue }
                 context.pullRequests.append(Reference(
-                    id: "#\(pullRequest.number)",
+                    id: label,
                     icon: .pullRequest(number: pullRequest.number, state: pullRequest.state, isDraft: pullRequest.isDraft)
                 ))
             }
         }
         if AppSettings.shared.showsLinearIssues, LinearStore.shared.isConfigured {
-            context.issues = LinearStore.shared.links(for: task, branches: task.linearBranches)
+            context.issues = LinearStore.shared.links(for: task)
                 .filter { $0.role == .working }
                 .map { link in
                     Reference(
@@ -97,7 +100,10 @@ extension HomeSideWork {
         return items(
             subagents: subagents,
             hasSettled: { SubagentCompletionTracker.shared.hasSettled($0, tabID: tab.id) },
-            backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id)
+            backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id),
+            workflowRuns: tab.provider == .claudeCode
+                ? Array(TranscriptStore.shared.workflowRuns(forTab: tab.id).values)
+                : []
         )
     }
 }
@@ -137,7 +143,7 @@ extension HomeFeed {
                 isUnread: isUnread,
                 hasSession: tab.hasAgentSession,
                 isDormant: source.isDormant(tab.id),
-                lastOpenedAt: task.lastOpenedAt ?? task.createdAt,
+                lastOpenedAt: source.lastOpened(task) ?? task.createdAt,
                 permissionToolName: source.permissionToolName(tab.id),
                 workStartedAt: source.workStarted(tab.id),
                 preview: isUnread ? source.preview(tab) : nil,

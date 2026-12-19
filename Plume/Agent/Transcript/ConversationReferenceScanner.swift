@@ -1,28 +1,5 @@
 import Foundation
 
-/// A GitHub pull request a conversation links to. Owner and repository are
-/// lowercased, since GitHub matches them case-insensitively.
-nonisolated struct PullRequestReference: Hashable, Sendable, Identifiable {
-    let owner: String
-    let repo: String
-    let number: Int
-
-    init(owner: String, repo: String, number: Int) {
-        self.owner = owner.lowercased()
-        self.repo = repo.lowercased()
-        self.number = number
-    }
-
-    var url: String { "https://github.com/\(owner)/\(repo)/pull/\(number)" }
-    var id: String { url }
-
-    /// Whether `url` names this pull request, in any case and with any suffix.
-    func matches(url: String?) -> Bool {
-        guard let url, let found = ConversationReferenceScanner.references(in: url).pullRequests.first else { return false }
-        return found == self
-    }
-}
-
 /// What a conversation's prose names.
 nonisolated struct ConversationReferences: Equatable, Sendable {
     /// Uppercased and unfiltered: a bare `KEY-123` only counts once a
@@ -133,12 +110,7 @@ nonisolated enum ConversationReferenceScanner {
             if !result.linearIdentifiers.contains(id) { result.linearIdentifiers.append(id) }
         }
         for match in pullRequestPattern.matches(in: text, range: whole) {
-            guard let number = PullRequestMentionSource.number(in: ns.substring(with: match.range(at: 3))) else { continue }
-            let pull = PullRequestReference(
-                owner: ns.substring(with: match.range(at: 1)),
-                repo: ns.substring(with: match.range(at: 2)),
-                number: number
-            )
+            guard let pull = PullRequestReference.parse(ns.substring(with: match.range)) else { continue }
             if !result.pullRequests.contains(pull) { result.pullRequests.append(pull) }
         }
         return result
@@ -155,13 +127,15 @@ nonisolated enum ConversationReferenceScanner {
     )
 
     /// Uppercase only, as Linear writes them, so prose like `step-1` never
-    /// reads as an issue of a team keyed `STEP`.
-    private static let identifierPattern = try! NSRegularExpression(
+    /// reads as an issue of a team keyed `STEP`. Shared with
+    /// `MarkdownHighlighter.bareLinearMentionRanges`, which turns the same
+    /// shape into a reference chip.
+    static let identifierPattern = try! NSRegularExpression(
         pattern: #"(?<![A-Za-z0-9_])[A-Z][A-Z0-9]{0,6}-[0-9]+(?![A-Za-z0-9_])"#
     )
 
     private static let pullRequestPattern = try! NSRegularExpression(
-        pattern: #"github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]+)(?![0-9])"#,
+        pattern: #"(?<![A-Za-z0-9_./-])(?:https?://)?(?:(?:www\.)?github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/pull|\#(PullRequestReference.gitLabAuthorityPattern)/(?:[A-Za-z0-9_.-]+/){2,}-/merge_requests)/[0-9]{1,9}(?![A-Za-z0-9_])"#,
         options: .caseInsensitive
     )
 }

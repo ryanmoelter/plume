@@ -22,12 +22,22 @@ nonisolated struct CodexSkill: Identifiable, Equatable, Sendable {
             }.sorted { $0.name < $1.name }
     }
 
+    static func references(in text: String, names: Set<String>) -> [(name: String, range: Range<String.Index>)] {
+        guard !names.isEmpty else { return [] }
+        return text.split(whereSeparator: \.isWhitespace).compactMap { token in
+            guard token.unicodeScalars.first == "$" else { return nil }
+            let name = String(token.unicodeScalars.dropFirst())
+            guard names.contains(name) else { return nil }
+            return (name, token.startIndex..<token.endIndex)
+        }
+    }
+
     /// Attach only explicitly named, discovered skills. Arbitrary draft text
     /// cannot supply a filesystem path to the protocol.
     static func input(text: String, skills: [Self]) -> [JSONValue] {
-        let tokens = Set(text.split(whereSeparator: { $0.isWhitespace }).map(String.init))
+        let referencedNames = Set(references(in: text, names: Set(skills.map(\.name))).map { $0.name })
         return [.object(["type": .string("text"), "text": .string(text)])] + skills
-            .filter { tokens.contains("$" + $0.name) }
+            .filter { referencedNames.contains($0.name) }
             .map { .object(["type": .string("skill"), "name": .string($0.name), "path": .string($0.path)]) }
     }
 }

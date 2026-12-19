@@ -59,6 +59,8 @@ nonisolated enum ImportRejection: Sendable, Hashable {
     case directoryMissing(String)
     case unresolvableSession(String)
     case nothingToImport
+    /// Replacing the task already imported would lose a markdown tab's edits.
+    case unsavedMarkdown
 
     var reason: String {
         switch self {
@@ -72,6 +74,8 @@ nonisolated enum ImportRejection: Sendable, Hashable {
             "No transcript found for session \(id.prefix(8))"
         case .nothingToImport:
             "No importable tabs"
+        case .unsavedMarkdown:
+            "Has unsaved markdown changes. Save or close them to replace this task"
         }
     }
 

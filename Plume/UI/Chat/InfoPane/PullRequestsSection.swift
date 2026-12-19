@@ -6,7 +6,6 @@ import SwiftUI
 struct InfoPanePullRequestActions {
     let pin: (PullRequestReference) -> Void
     let unpin: (PullRequestReference) -> Void
-    /// False when the text is not a pull request URL or `owner/repo#123`.
     let pinInput: (String) -> Bool
 
     static let none = InfoPanePullRequestActions(pin: { _ in }, unpin: { _ in }, pinInput: { _ in false })
@@ -35,6 +34,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     let placeholderTitle: String
 
     var title: String { summary?.title ?? placeholderTitle }
+    var numberLabel: String { (forge ?? .github).requestNumberLabel(number) }
 
     /// The branch's own first, then pinned, then mentioned.
     static func items(
@@ -51,7 +51,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                 url: branch.url,
                 reference: nil,
                 forge: branch.forge,
-                placeholderTitle: "#\(summary.number)"
+                placeholderTitle: (branch.forge ?? summary.forge).requestNumberLabel(summary.number)
             ))
         }
         for role in [Role.pinned, .mentioned] {
@@ -66,7 +66,7 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
                     summary: summary,
                     url: URL(string: reference.url),
                     reference: reference,
-                    forge: .github,
+                    forge: reference.forge,
                     placeholderTitle: "\(reference.owner)/\(reference.repo)"
                 ))
             }
@@ -75,20 +75,51 @@ struct InfoPanePullRequestItem: Equatable, Identifiable {
     }
 }
 
-/// The section's rows split into the branch's and pinned pull requests, and
-/// the mentioned ones under their own subsection.
+/// The section's rows split into Stack, Pinned, Edited (the branch's own),
+/// and Mentioned, each its own labeled subsection. A branch in a stack shows
+/// its own pull request as the stack's current row, so Stack replaces Edited.
 struct InfoPanePullRequestGroups: Equatable {
-    let main: [InfoPanePullRequestItem]
+    let stack: InfoPaneFacts.StackFacts?
+    /// The branch's own, whose checks follow its row wherever it is drawn.
+    let branch: InfoPanePullRequestItem?
+    let pinned: [InfoPanePullRequestItem]
+    let edited: [InfoPanePullRequestItem]
+    /// Leaves out any the stack already shows.
     let mentioned: [InfoPanePullRequestItem]
 
-    init(_ items: [InfoPanePullRequestItem]) {
-        main = items.filter { $0.role != .mentioned }
-        mentioned = items.filter { $0.role == .mentioned }
+    init(_ items: [InfoPanePullRequestItem], stack: InfoPaneFacts.StackFacts? = nil) {
+        self.stack = stack
+        let stackURLs = stack?.pullRequestURLs ?? []
+        func inStack(_ item: InfoPanePullRequestItem) -> Bool {
+            guard let reference = item.reference else { return false }
+            return stackURLs.contains { reference.matches(url: $0) }
+        }
+        branch = items.first { $0.role == .branch }
+        pinned = items.filter { $0.role == .pinned }
+        edited = stack == nil ? items.filter { $0.role == .branch } : []
+        mentioned = items.filter { $0.role == .mentioned && !inStack($0) }
+        pinnedOutsideStackCount = pinned.count { !inStack($0) }
     }
 
-    /// A lone row has no header to hold a Mentioned subsection, so a single
-    /// mentioned pull request still forms a group.
-    var isGrouped: Bool { main.count + mentioned.count > 1 || !mentioned.isEmpty }
+    private let pinnedOutsideStackCount: Int
+
+    /// A lone row has no header to hold a subsection label, for either
+    /// pinned or edited. A lone mentioned pull request still forms its own
+    /// labeled group, the precedent this keeps, and so does a stack.
+    var isGrouped: Bool {
+        let total = pinned.count + edited.count + mentioned.count
+        return stack != nil || total > 1 || (total == 1 && mentioned.count == 1)
+    }
+
+    /// What the tab owns or the user added: each pull request in the stack,
+    /// or the branch's own, plus pinned ones. Mentioned ones never count.
+    /// Nil rather than zero, so an empty count draws nothing.
+    var headerCount: Int? {
+        let owned = stack.map { $0.pullRequestURLs.count + pinnedOutsideStackCount } ?? edited.count + pinned.count
+        return owned > 0 ? owned : nil
+    }
+
+    var isEmpty: Bool { stack == nil && pinned.isEmpty && edited.isEmpty && mentioned.isEmpty }
 }
 
 /// Open, then draft, then unknown, then closed, then merged.
@@ -119,13 +150,20 @@ private extension InfoPanePullRequestItem.Role {
     }
 }
 
-/// The branch's pull request, then pull requests pinned to the task, then
-/// ones the conversation names.
+/// The branch's stack or its own pull request, then pull requests pinned to
+/// the task, then ones the conversation names.
 struct PullRequestsSection: View, ThemedView {
     @Environment(\.theme) var theme
 
     let items: [InfoPanePullRequestItem]
+    var branchForge: ForgeKind? = nil
+    var stack: InfoPaneFacts.StackFacts? = nil
+    /// False while PR status is off, which shows a stack but no pins.
+    var canPin = true
+    let tabID: UUID
     let actions: InfoPanePullRequestActions
+    @Binding var showsPinned: Bool
+    @Binding var showsEdited: Bool
     @Binding var showsMentioned: Bool
 
     @Environment(\.infoPaneIsOpen) private var isPaneOpen
@@ -135,19 +173,37 @@ struct PullRequestsSection: View, ThemedView {
     /// The item whose check list popover is showing.
     @State private var checksPopoverItemID: String?
 
-    private static let title = "Pull Requests"
+    private var sectionForge: ForgeKind? {
+        Self.sectionForge(itemForges: items.compactMap(\.forge), branchForge: branchForge, stackForge: stack?.forge)
+    }
+
+    /// Nil, for the neutral title, when the rows span more than one forge.
+    static func sectionForge(itemForges: [ForgeKind], branchForge: ForgeKind?, stackForge: ForgeKind?) -> ForgeKind? {
+        let forges = Set(itemForges + [stackForge].compactMap(\.self))
+        return forges.isEmpty ? branchForge : forges.count == 1 ? forges.first : nil
+    }
+
+    private var sectionTitle: String {
+        switch sectionForge {
+        case .github: "Pull requests"
+        case .gitlab: "Merge requests"
+        default: "Pull/Merge requests"
+        }
+    }
 
     private var linkedReferences: [PullRequestReference] { items.compactMap(\.reference) }
 
+    private var groups: InfoPanePullRequestGroups { InfoPanePullRequestGroups(items, stack: stack) }
+
     var body: some View {
         InfoPaneGroup(
-            isGrouped: InfoPanePullRequestGroups(items).isGrouped,
+            isGrouped: groups.isGrouped,
             expand: { settings.infoPaneLinkedPullRequestsExpanded = true }
         ) {
             if let only = items.first {
                 row(only, isLone: true)
             } else {
-                header(count: nil, isExpanded: false) { showsPinPopover = true }
+                header(groups, isExpanded: false) { showsPinPopover = true }
             }
         } grouped: {
             grouped
@@ -169,17 +225,68 @@ struct PullRequestsSection: View, ThemedView {
 
     private var grouped: some View {
         let isExpanded = settings.infoPaneLinkedPullRequestsExpanded
-        let groups = InfoPanePullRequestGroups(items)
+        let groups = self.groups
         return InfoPaneBracketedSection(isExpanded: isExpanded) {
-            header(count: items.count, isExpanded: isExpanded) {
+            header(groups, isExpanded: isExpanded) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneLinkedPullRequestsExpanded.toggle() }
             }
         } rows: {
             if isExpanded {
-                ForEach(groups.main) { row($0) }
-                if !groups.mentioned.isEmpty {
-                    mentionedGroup(groups.mentioned)
+                if let stack = groups.stack {
+                    PullRequestStackGroup(
+                        stack: stack,
+                        branchItem: groups.branch,
+                        checksPopoverItemID: $checksPopoverItemID
+                    )
                 }
+                if !groups.pinned.isEmpty {
+                    collapsibleGroup(
+                        title: "Pinned",
+                        groups.pinned,
+                        isExpanded: $showsPinned,
+                        accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsPinnedToggle
+                    )
+                }
+                if !groups.edited.isEmpty {
+                    collapsibleGroup(
+                        title: "Edited",
+                        groups.edited,
+                        isExpanded: $showsEdited,
+                        accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsEditedToggle
+                    )
+                }
+                if !groups.mentioned.isEmpty {
+                    collapsibleGroup(
+                        title: "Mentioned",
+                        groups.mentioned,
+                        isExpanded: $showsMentioned,
+                        accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsMentionedToggle
+                    )
+                }
+            }
+        }
+    }
+
+    /// A labeled subsection anyone can collapse — Pinned, Edited, and
+    /// Mentioned all share this.
+    private func collapsibleGroup(
+        title: String,
+        _ items: [InfoPanePullRequestItem],
+        isExpanded: Binding<Bool>,
+        accessibilityID: String
+    ) -> some View {
+        InfoPaneBracketedSection(isExpanded: isExpanded.wrappedValue, level: .nested) {
+            InfoPaneSubgroupHeader(
+                title: title,
+                count: items.count,
+                isExpanded: isExpanded.wrappedValue,
+                accessibilityID: accessibilityID
+            ) {
+                withAnimation(InfoPaneLayout.sectionAnimation) { isExpanded.wrappedValue.toggle() }
+            }
+        } rows: {
+            if isExpanded.wrappedValue {
+                ForEach(items) { row($0) }
             }
         }
     }
@@ -205,19 +312,30 @@ struct PullRequestsSection: View, ThemedView {
         }
     }
 
-    private func header(count: Int?, isExpanded: Bool, action: @escaping () -> Void) -> some View {
-        InfoPaneSectionHeader(
-            title: Self.title,
-            icon: .gitHub,
-            count: count,
+    private func header(_ groups: InfoPanePullRequestGroups, isExpanded: Bool, action: @escaping () -> Void) -> some View {
+        let restackCount = groups.stack?.needsRestackCount ?? 0
+        return InfoPaneSectionHeader(
+            title: sectionTitle,
+            icon: sectionForge.flatMap(\.markImageName).map(InfoPaneSectionIcon.brand) ?? .symbol("arrow.triangle.pull"),
             isExpanded: isExpanded,
             accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsToggle,
-            accessibilityValue: count == nil ? "empty" : nil,
+            accessibilityValue: groups.isEmpty ? "empty" : nil,
             suppressesWash: isHoveringAdd,
-            reservesTrailingControl: true,
+            reservesTrailingControl: canPin,
             action: action
-        )
-        .overlay(alignment: .trailing) { addButton }
+        ) {
+            if groups.isGrouped {
+                InfoPaneHeaderCount(count: groups.headerCount, accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsCount)
+            }
+            if !isExpanded, restackCount > 0 {
+                Image(systemName: StackGraphLayout.restackSymbol)
+                    .emphasis(.subtle)
+                    .help(StackGraphLayout.restackHelp(count: restackCount))
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if canPin { addButton }
+        }
     }
 
     private var addButton: some View {
@@ -227,26 +345,57 @@ struct PullRequestsSection: View, ThemedView {
         .buttonStyle(.plain)
         .foregroundStyle(colors.selection)
         .plumeHover { isHoveringAdd = $0 }
-        .help("Pin a pull request to this conversation")
+        .help("Pin a pull or merge request")
         .plumeID(AccessibilityID.infoPaneLinkedPullRequestAddButton)
         .padding(-OverlaidControlWash.inset)
     }
 
-    private func mentionedGroup(_ mentioned: [InfoPanePullRequestItem]) -> some View {
-        InfoPaneBracketedSection(isExpanded: showsMentioned, level: .nested) {
-            InfoPaneSubgroupHeader(
-                title: "Mentioned",
-                count: mentioned.count,
-                isExpanded: showsMentioned,
-                accessibilityID: AccessibilityID.infoPaneLinkedPullRequestsMentionedToggle
-            ) {
-                withAnimation(InfoPaneLayout.sectionAnimation) { showsMentioned.toggle() }
-            }
-        } rows: {
-            if showsMentioned {
-                ForEach(mentioned) { row($0) }
-            }
+}
+
+/// The open and copy actions every pull request row's menu offers.
+enum PullRequestMenuEntries {
+    static func forgeName(_ forge: ForgeKind?) -> String {
+        forge == .gitlab ? "GitLab" : "GitHub"
+    }
+
+    /// Plume's review opens GitHub pull requests only. A row with no
+    /// reference, such as the branch's own, is parsed from its URL.
+    static func plumeReference(url: URL?, reference: PullRequestReference?, forge: ForgeKind?) -> PullRequestReference? {
+        guard forge != .gitlab else { return nil }
+        if let reference { return reference.forge == .github ? reference : nil }
+        return url.flatMap { PullRequestReference(parsing: $0.absoluteString) }
+    }
+
+    static func opening(
+        url: URL?,
+        reference: PullRequestReference?,
+        forge: ForgeKind?,
+        directory: URL?,
+        openSettings: OpenSettingsAction
+    ) -> [RowMenu.Entry] {
+        let plumeReference = plumeReference(url: url, reference: reference, forge: forge)
+        let showsPlume = plumeReference != nil && AppSettings.shared.labsReviewEnabled
+        var entries: [RowMenu.Entry] = []
+        if let plumeReference, showsPlume {
+            entries.append(.action("Open in Plume", AccessibilityID.infoPaneLinkedPullRequestOpenInPlumeButton, isEnabled: PullRequestOpening.shared.isAvailable) {
+                PullRequestOpening.shared.open(plumeReference)
+            })
         }
+        entries.append(.action("Open on \(forgeName(forge))", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: url != nil) {
+            if let url { ChatLinkOpener.open(.web(url), directory: directory, allowsPlume: false) }
+        })
+        entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: url != nil) {
+            guard let url else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        })
+        if showsPlume {
+            entries.append(.action("Always Open PRs In…", AccessibilityID.infoPaneLinkedPullRequestAlwaysOpenInButton, isEnabled: true) {
+                UserDefaults.standard.set(SettingsPane.projects.rawValue, forKey: SettingsPane.selectionKey)
+                openSettings()
+            })
+        }
+        return entries
     }
 }
 
@@ -257,6 +406,7 @@ struct PullRequestsSection: View, ThemedView {
 private struct PullRequestRow: View, ThemedView {
     @Environment(\.theme) var theme
     @Environment(\.chatLinkDirectory) private var linkDirectory
+    @Environment(\.openSettings) private var openSettings
 
     let item: InfoPanePullRequestItem
     /// A row with no header above it, which names its forge in the icon
@@ -269,7 +419,7 @@ private struct PullRequestRow: View, ThemedView {
     @State private var isHoveringMenu = false
     @State private var titleHeight: CGFloat?
 
-    private var label: String { "#\(item.number)" }
+    private var label: String { item.numberLabel }
 
     private var menuIsPrimary: Bool { item.role == .mentioned }
 
@@ -282,10 +432,12 @@ private struct PullRequestRow: View, ThemedView {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         if isLone { leadingGlyph }
-                        Text(item.title)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .emphasis(titleEmphasis)
+                        FadeWipeText(item.title) {
+                            Text($0)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .emphasis(titleEmphasis)
+                        }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     Text(item.summary.map(PullRequestRowContent.detail) ?? label)
@@ -347,11 +499,7 @@ private struct PullRequestRow: View, ThemedView {
     private var titleEmphasis: Emphasis { item.role == .mentioned ? .secondary : .primary }
 
     private var help: String {
-        PullRequestRowContent.tooltip(item.summary, number: item.number, forgeName: forgeName)
-    }
-
-    private var forgeName: String {
-        item.forge == .gitlab ? "GitLab" : "GitHub"
+        PullRequestRowContent.tooltip(item.summary, number: item.number, forgeName: PullRequestMenuEntries.forgeName(item.forge))
     }
 
     private func open() {
@@ -371,15 +519,9 @@ private struct PullRequestRow: View, ThemedView {
         .plumeHover { isHoveringMenu = $0 }
         .padding(-OverlaidControlWash.inset)
         .padding(menuIsPrimary ? .top : .bottom, InfoPaneLayout.rowVerticalPadding)
-        .help("Pull request actions")
+        .help("\((item.forge ?? .github).requestNoun.capitalized) Actions")
         .plumeID(AccessibilityID.infoPaneLinkedPullRequestRowMenu, label: label)
         .background { RowMenuItemRegistrations(entries: menuEntries, label: label) }
-    }
-
-    private func copyURL() {
-        guard let url = item.url else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 
     private var menuItems: some View { RowMenuItems(entries: menuEntries) }
@@ -388,7 +530,6 @@ private struct PullRequestRow: View, ThemedView {
     /// greyed out since the branch, not a pin, puts it here.
     private var menuEntries: [RowMenu.Entry] {
         let reference = item.reference
-        let hasURL = item.url != nil
         var entries: [RowMenu.Entry] = []
         if item.role == .mentioned, let reference {
             entries.append(.action("Pin to Conversation", AccessibilityID.infoPaneLinkedPullRequestPinButton, isEnabled: true) {
@@ -396,8 +537,13 @@ private struct PullRequestRow: View, ThemedView {
             })
             entries.append(.divider)
         }
-        entries.append(.action("Open on \(forgeName)", AccessibilityID.infoPaneLinkedPullRequestOpenButton, isEnabled: hasURL, perform: open))
-        entries.append(.action("Copy URL", AccessibilityID.infoPaneLinkedPullRequestCopyButton, isEnabled: hasURL, perform: copyURL))
+        entries += PullRequestMenuEntries.opening(
+            url: item.url,
+            reference: reference,
+            forge: item.forge,
+            directory: linkDirectory,
+            openSettings: openSettings
+        )
         if item.role != .mentioned {
             entries.append(.divider)
             entries.append(.action("Unpin from Conversation", AccessibilityID.infoPaneLinkedPullRequestUnpinButton, isEnabled: reference != nil) {
@@ -406,7 +552,7 @@ private struct PullRequestRow: View, ThemedView {
         }
         if let pinAnother {
             entries.append(.divider)
-            entries.append(.action("Pin Another Pull Request…", AccessibilityID.infoPaneLinkedPullRequestPinAnotherButton, isEnabled: true) {
+            entries.append(.action("Pin Another Request…", AccessibilityID.infoPaneLinkedPullRequestPinAnotherButton, isEnabled: true) {
                 // After the menu closes, so the popover has an anchor to present from.
                 Task { @MainActor in pinAnother() }
             })
@@ -417,14 +563,14 @@ private struct PullRequestRow: View, ThemedView {
 
 /// A pull request's checks under its row, folded to the rollup. Clicking
 /// lists them one per line in a popover.
-private struct PullRequestChecksRow: View, ThemedView {
+struct PullRequestChecksRow: View, ThemedView {
     @Environment(\.theme) var theme
 
     let item: InfoPanePullRequestItem
     let summary: PullRequestSummary
     @Binding var showsPopover: Bool
 
-    private var label: String { "#\(item.number)" }
+    private var label: String { item.numberLabel }
 
     var body: some View {
         let entries = CheckListContent.entries(summary.checkContexts, ignored: summary.ignoredChecks)
@@ -542,7 +688,7 @@ private struct PinPullRequestPopover: View, ThemedView {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                TextField("Pull request URL or owner/repo#123", text: $text)
+                TextField("Pull or merge request URL", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .focused($fieldFocused)
                     .onSubmit(pin)
@@ -554,7 +700,7 @@ private struct PinPullRequestPopover: View, ThemedView {
                     .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             if showsError {
-                Text("Not a GitHub pull request")
+                Text("Enter a request URL, owner/repo#123, or group/project!123.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

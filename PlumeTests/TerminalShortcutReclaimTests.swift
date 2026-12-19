@@ -18,7 +18,7 @@ import Testing
 /// Needs a real GUI session for the same reason `SurfaceCommandTests` does —
 /// it builds real `NSWindow`s and surfaces.
 @MainActor
-@Suite struct TerminalShortcutReclaimTests {
+@Suite(.serialized) struct TerminalShortcutReclaimTests {
     /// A live terminal surface hosted in a real window, focused, under a
     /// Ghostty config the test pins rather than the developer's own.
     ///
@@ -49,6 +49,7 @@ import Testing
                 backing: .buffered,
                 defer: false
             )
+            window.isReleasedWhenClosed = false
             window.contentView = host
             window.orderFrontRegardless()
             window.makeKey()

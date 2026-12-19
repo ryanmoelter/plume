@@ -7,6 +7,8 @@ set -uo pipefail
 
 # shellcheck source=lib/appcast.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/appcast.sh"
+# shellcheck source=lib/changelog.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/changelog.sh"
 
 SHOW=false
 [ "${1:-}" = "--show" ] && SHOW=true
@@ -101,6 +103,74 @@ check "the newest version ignores notes" test "$(appcast_newest_version "$TMP/tr
 compose base-for-tricky "$(item beta 0.20.0-beta.1 41)" "$TMP/tricky.xml"
 check "a published item with tricky notes survives a merge" \
   expect_items "$TMP/base-for-tricky.xml" "beta:41 stable:40"
+
+# notes_of <appcast> <build>: prints the notes inside that item's CDATA.
+notes_of() {
+  awk -v want="$2" "$_APPCAST_AWK_NOTES"'
+    structural && /<item>/ { buf = ""; v = "" }
+    structural && /<sparkle:version>/ { v = $0; gsub(/[^0-9]/, "", v) }
+    in_notes && !/<description/ { buf = buf $0 "\n" }
+    structural && /<\/item>/ && v == want { printf "%s", buf }
+  ' "$1" | sed '$d'
+}
+
+CHANGELOG_FIXTURE="$TMP/CHANGELOG.md"
+printf '%s\n' '# Changelog' '' '## 0.21.0 (48)' '' '- Stable notes' '' \
+  '## 0.21.0-beta.1 (44)' '' '- Beta notes' '' '## 0.20.0 (43)' '' '- Older notes' >"$CHANGELOG_FIXTURE"
+NOTES_HTML="$TMP/notes-48.html"
+changelog_notes_html "$CHANGELOG_FIXTURE" "" >"$NOTES_HTML"
+HTML_ITEM="$TMP/item-html-48.xml"
+appcast_item "" "Plume 0.21.0" "Tue, 10 Nov 2026 12:00:00 +0000" 48 0.21.0 26.2 \
+  "https://github.com/ryanmoelter/plume/releases/tag/v0.21.0" "$NOTES_HTML" \
+  "https://github.com/ryanmoelter/plume/releases/download/v0.21.0/Plume-0.21.0.dmg" SIG48 100048 \
+  >"$HTML_ITEM"
+
+# What 0.21.0-beta.4 published: markdown notes.
+MARKDOWN_PUBLISHED="$TMP/markdown-published.xml"
+cat >"$MARKDOWN_PUBLISHED" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Plume</title>
+    <item>
+      <title>Plume 0.21.0-beta.4</title>
+      <pubDate>Tue, 10 Nov 2026 12:00:00 +0000</pubDate>
+      <sparkle:channel>beta</sparkle:channel>
+      <sparkle:version>47</sparkle:version>
+      <sparkle:shortVersionString>0.21.0-beta.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[
+- Beta 4 notes
+]]></description>
+      <enclosure url="https://example.invalid/b4.dmg" sparkle:edSignature="SIG47" length="100047" type="application/octet-stream" />
+    </item>
+    <item>
+      <title>Plume 0.20.0</title>
+      <pubDate>Tue, 10 Nov 2026 12:00:00 +0000</pubDate>
+      <sparkle:version>43</sparkle:version>
+      <sparkle:shortVersionString>0.20.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
+      <description sparkle:format="markdown"><![CDATA[
+- 0.20.0 notes
+]]></description>
+      <enclosure url="https://example.invalid/s.dmg" sparkle:edSignature="SIG43" length="100043" type="application/octet-stream" />
+    </item>
+  </channel>
+</rss>
+XML
+
+compose html-notes "$HTML_ITEM" "$MARKDOWN_PUBLISHED"
+check "an HTML-notes stable replaces published markdown items" expect_items "$TMP/html-notes.xml" "stable:48"
+check "the HTML-notes appcast is well-formed" well_formed "$TMP/html-notes.xml"
+check "an item's description carries no sparkle:format, so Sparkle reads HTML" \
+  grep -q '^      <description><!\[CDATA\[$' "$HTML_ITEM"
+check "the item's notes are the HTML page byte for byte" \
+  eval 'diff <(notes_of "$TMP/html-notes.xml" 48) "$NOTES_HTML" >/dev/null'
+
+compose html-beta "$(item beta 0.22.0-beta.1 49)" "$TMP/html-notes.xml"
+check "a published HTML-notes item survives a merge" expect_items "$TMP/html-beta.xml" "beta:49 stable:48"
+check "its notes survive the merge unchanged" \
+  eval 'diff <(notes_of "$TMP/html-beta.xml" 48) "$NOTES_HTML" >/dev/null'
 
 check "the newest version spans channels" test "$(appcast_newest_version "$TMP/first-beta.xml")" = 40
 check "the newest version of a missing file is empty" test -z "$(appcast_newest_version "$TMP/missing.xml")"

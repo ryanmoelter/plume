@@ -34,27 +34,45 @@ struct SidebarKeyboardNavigationTests {
     }
 
     @Test func upFromTheFirstTaskLandsOnHome() {
-        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered)
+        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: false)
         #expect(SidebarKeyboardNavigation.destination(from: .task(a), in: entries, offset: -1) == .home)
     }
 
     @Test func upFromHomeStaysPut() {
-        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered)
+        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: false)
         #expect(SidebarKeyboardNavigation.destination(from: .home, in: entries, offset: -1) == nil)
     }
 
     @Test func downFromHomeLandsOnTheFirstTask() {
-        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered)
+        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: false)
         #expect(SidebarKeyboardNavigation.destination(from: .home, in: entries, offset: 1) == .task(a))
     }
 
     @Test func nothingSelectedSelectsHome() {
-        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered)
+        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: false)
         #expect(SidebarKeyboardNavigation.destination(from: nil, in: entries, offset: 1) == .home)
     }
 
+    @Test func reviewsSitsBetweenHomeAndTheFirstTaskWhileItShows() {
+        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: true)
+        #expect(entries == [.home, .reviews, .task(a), .task(b), .task(c)])
+        #expect(SidebarKeyboardNavigation.destination(from: .home, in: entries, offset: 1) == .reviews)
+        #expect(SidebarKeyboardNavigation.destination(from: .task(a), in: entries, offset: -1) == .reviews)
+    }
+
+    @Test func aHiddenReviewsEntryIsSkipped() {
+        let entries = SidebarKeyboardNavigation.entries(taskIDs: ordered, showsReviews: false)
+        #expect(!entries.contains(.reviews))
+    }
+
+    @Test func reviewsFallsBackToHomeWhileTheLabIsOff() {
+        #expect(SidebarSelection.reviews.available(reviewsEnabled: false) == .home)
+        #expect(SidebarSelection.reviews.available(reviewsEnabled: true) == .reviews)
+        #expect(SidebarSelection.task(a).available(reviewsEnabled: false) == .task(a))
+    }
+
     @Test func homeLeadsEvenWithNoTasks() {
-        #expect(SidebarKeyboardNavigation.entries(taskIDs: []) == [.home])
+        #expect(SidebarKeyboardNavigation.entries(taskIDs: [], showsReviews: false) == [.home])
     }
 
     @Test func anEmptySidebarHasNowhereToGo() {

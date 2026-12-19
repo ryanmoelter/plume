@@ -46,6 +46,10 @@ nonisolated enum EmulatorDiscoveryFile {
 }
 
 nonisolated enum EmulatorScanner {
+    static func instanceID(of emulator: RunningEmulator) -> String? {
+        modificationDate(of: emulator).map { "\(emulator.pid):\($0.timeIntervalSince1970)" }
+    }
+
     static func runningDirectories(environment: [String: String] = ProcessInfo.processInfo.environment) -> [URL] {
         var paths = [NSHomeDirectory() + "/Library/Caches/TemporaryItems/avd/running"]
         if let xdg = environment["XDG_RUNTIME_DIR"], !xdg.isEmpty { paths.append(xdg + "/avd/running") }

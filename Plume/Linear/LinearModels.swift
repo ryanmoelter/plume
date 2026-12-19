@@ -306,6 +306,9 @@ nonisolated struct LinearEvidence: Sendable, Equatable, Hashable {
     let requestedState: String?
     let subagent: LinearSubagentRef?
     let outcome: LinearCallOutcome
+    /// A `save_issue` call whose input named no existing issue, so it created
+    /// one rather than updating it.
+    var isCreate: Bool = false
 
     var isWrite: Bool { tool == "save_issue" || tool == "update_issue" }
 }
@@ -336,6 +339,9 @@ nonisolated struct LinkedLinearIssue: Sendable, Equatable, Identifiable {
     /// Subagents that touched the issue, in first-seen order.
     let subagents: [LinearSubagentRef]
     let touchedByMainAgent: Bool
+    /// True when an agent's own `save_issue` call created this issue during
+    /// the conversation, rather than it already existing.
+    var createdByAgent: Bool = false
 
     var id: String { identifier }
 }

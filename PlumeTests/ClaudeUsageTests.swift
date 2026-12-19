@@ -159,8 +159,8 @@ struct ClaudeUsageTests {
 
     @Test func readingUsageIsOnByDefaultWhateverTheOptInStored() async throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         defaults.set(false, forKey: "readsClaudeUsage")
         let settings = AppSettings(defaults: defaults, domainName: suite)
         #expect(settings.readsClaudeUsage)
@@ -493,8 +493,8 @@ struct ClaudeUsageTests {
 
     @Test func injectedReadingsNeverReachDisk() throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let store = QuotaStore(defaults: defaults)
         let realCredit = UsageCredit(usedCents: 100, limitCents: 500)
         store.record(ClaudeUsageReading(fable: window(0.1), credit: realCredit), at: start)
@@ -513,8 +513,8 @@ struct ClaudeUsageTests {
 
     @Test func forgettingEndpointReadingsDuringAnInjectionKeepsThemOffDisk() throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let store = QuotaStore(defaults: defaults)
         store.record(streamInfo(fable: nil), at: start)
         store.record(ClaudeUsageReading(fable: window(0.1), credit: UsageCredit(usedCents: 100, limitCents: 500)), at: start)
@@ -654,6 +654,20 @@ struct ClaudeUsageTests {
         #expect(UsageCreditFormat.detailLines(nil) == ["No reading yet"])
     }
 
+    @Test func creditPacingFollowsTheBillingMonth() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let resetsAt = try #require(utc.date(from: DateComponents(year: 2026, month: 12, day: 1)))
+        // November has 30 days, so the 16th at midnight is half way through.
+        let midMonth = try #require(utc.date(from: DateComponents(year: 2026, month: 11, day: 16)))
+        let limited = UsageCredit(usedCents: 1240, limitCents: 5000, resetsAt: resetsAt)
+
+        #expect(UsageCreditFormat.pacing(limited, now: midMonth, calendar: utc) == 0.5)
+        #expect(UsageCreditFormat.pacing(UsageCredit(usedCents: 1240, resetsAt: resetsAt), now: midMonth, calendar: utc) == nil)
+        #expect(UsageCreditFormat.pacing(UsageCredit(usedCents: 1240, limitCents: 5000), now: midMonth, calendar: utc) == nil)
+        #expect(UsageCreditFormat.pacing(limited, now: resetsAt.addingTimeInterval(60), calendar: utc) == nil)
+    }
+
     @Test func placeholdersAreNotAReading() {
         #expect(!QuotaSnapshot.empty(at: start).hasReading)
         var credit = QuotaSnapshot.empty(at: start)
@@ -667,8 +681,8 @@ struct ClaudeUsageTests {
 #if DEBUG
     @Test func clearedWindowsAreInjectedOnly() throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let store = QuotaStore(defaults: defaults)
         store.record(streamInfo(fable: nil), at: start)
 
@@ -722,15 +736,6 @@ struct ClaudeUsageTests {
             Issue.record("not scrollTo"); return
         }
         #expect(byEdge.edge == "bottom")
-    }
-
-    @Test func scrollToNamesWhatIsWrongWithItsParams() {
-        func message(_ params: ScrollToParams) -> String? {
-            do { try params.validate(); return nil } catch { return error.localizedDescription }
-        }
-        #expect(message(ScrollToParams())?.contains("needs a target or an edge") == true)
-        #expect(message(ScrollToParams(target: .control(id: "x", index: nil, label: nil), edge: "top"))?.contains("not both") == true)
-        #expect(message(ScrollToParams(edge: "top")) == nil)
     }
 
     @Test func injectUsageRejectsOutOfRangeParams() throws {
@@ -792,8 +797,8 @@ struct ClaudeUsageTests {
 
     @Test func turningPollingOffForgetsOnlyTheEndpointsReadings() throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let store = QuotaStore(defaults: defaults)
         store.record(ClaudeUsageReading(fable: window(0.3), credit: UsageCredit(usedCents: 1240)), at: start)
         store.forgetEndpointReadings()
@@ -837,10 +842,10 @@ struct ClaudeUsageTests {
 
     private func scratchSettings() throws -> (AppSettings, () -> Void) {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
         let settings = AppSettings(defaults: defaults, domainName: suite)
         settings.readsClaudeUsage = true
-        return (settings, { defaults.removePersistentDomain(forName: suite) })
+        return (settings, { ScratchDefaults.remove(suite) })
     }
 
     // MARK: Sidebar

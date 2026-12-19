@@ -10,6 +10,7 @@ nonisolated struct MentionReference: Hashable, Sendable {
         /// Uppercased.
         case linear(identifier: String)
         case pullRequest(number: Int)
+        case mergeRequest(number: Int)
         /// Relative to the tab directory, or absolute as typed (`~/…`,
         /// `/…`). A folder's path has no trailing `/`, except `/` itself.
         case file(path: String, isDirectory: Bool)
@@ -20,7 +21,7 @@ nonisolated struct MentionReference: Hashable, Sendable {
     let kind: Kind
 
     static func references(in text: String) -> [MentionReference] {
-        guard text.contains(where: { $0 == "@" || $0 == "#" }) else { return [] }
+        guard text.contains(where: { $0 == "@" || $0 == "#" || $0 == "!" }) else { return [] }
         return references(in: text, markup: .whole(text))
     }
 
@@ -30,8 +31,8 @@ nonisolated struct MentionReference: Hashable, Sendable {
         var index = 0
         while index < ns.length {
             let character = ns.character(at: index)
-            guard character == atSign || character == hashSign, MentionQuery.isBoundary(before: index, in: ns),
-                  let reference = character == hashSign ? pullRequest(at: index, in: ns) : mention(at: index, in: ns)
+            guard character == atSign || character == hashSign || (index > 0 && character == bangSign), MentionQuery.isBoundary(before: index, in: ns),
+                  let reference = character == atSign ? mention(at: index, in: ns) : numbered(at: index, in: ns)
             else {
                 index += 1
                 continue
@@ -46,6 +47,7 @@ nonisolated struct MentionReference: Hashable, Sendable {
     static func token(for kind: Kind) -> String {
         switch kind {
         case .linear(let identifier): "@" + identifier
+        case .mergeRequest(let number): "!\(number)"
         case .pullRequest(let number): "#\(number)"
         case .file(let path, let isDirectory): "@" + quotedIfNeeded(displayPath(path, isDirectory: isDirectory))
         }
@@ -99,7 +101,7 @@ nonisolated struct MentionReference: Hashable, Sendable {
     static func isCompleteToken(_ word: String, trigger: MentionQuery.Trigger) -> Bool {
         let token = trimmingClosers(word)
         switch trigger {
-        case .hash:
+        case .hash, .bang:
             return PullRequestMentionSource.number(in: token) != nil
         case .at:
             return LinearIdentifierShape.isComplete(token) || token.contains("/") || token.contains(".")
@@ -109,6 +111,7 @@ nonisolated struct MentionReference: Hashable, Sendable {
     // MARK: - Scanning
 
     private static let atSign = "@".utf16.first!
+    private static let bangSign = "!".utf16.first!
     private static let hashSign = "#".utf16.first!
     private static let quote = "\"".utf16.first!
     private static let backslash = "\\".utf16.first!
@@ -116,13 +119,16 @@ nonisolated struct MentionReference: Hashable, Sendable {
     private static let closers = Set(")]},;:!?\"'".utf16)
     private static let quotedCharacters = Set("\"'()[]{}<>,;:!?`\\")
 
-    private static func pullRequest(at index: Int, in ns: NSString) -> MentionReference? {
-        var end = index + 1
+    private static func numbered(at index: Int, in ns: NSString) -> MentionReference? {
+        let mergeRequest = ns.character(at: index) != hashSign
+        let start = ns.character(at: index) == atSign ? index + MentionQuery.Filter.mr.token.utf16.count : index + 1
+        var end = start
         while end < ns.length, isASCIIDigit(ns.character(at: end)) { end += 1 }
-        guard end > index + 1, endsToken(at: end, in: ns) else { return nil }
-        let digits = ns.substring(with: NSRange(location: index + 1, length: end - index - 1))
+        guard end > start, endsToken(at: end, in: ns) else { return nil }
+        let digits = ns.substring(with: NSRange(location: start, length: end - start))
         guard let number = Int(digits) else { return nil }
-        return MentionReference(range: NSRange(location: index, length: end - index), kind: .pullRequest(number: number))
+        let kind: Kind = mergeRequest ? .mergeRequest(number: number) : .pullRequest(number: number)
+        return MentionReference(range: NSRange(location: index, length: end - index), kind: kind)
     }
 
     private static func mention(at index: Int, in ns: NSString) -> MentionReference? {
@@ -133,6 +139,7 @@ nonisolated struct MentionReference: Hashable, Sendable {
         var end = start
         while end < ns.length, !isWhitespace(ns.character(at: end)) { end += 1 }
         let word = ns.substring(with: NSRange(location: start, length: end - start)).lowercased()
+        if word.hasPrefix("mr:") { return numbered(at: index, in: ns) }
         if MentionQuery.Filter.allCases.contains(where: { word.hasPrefix($0.rawValue + ":") }) { return nil }
         while end > start, closers.contains(ns.character(at: end - 1)) || ns.character(at: end - 1) == period {
             end -= 1

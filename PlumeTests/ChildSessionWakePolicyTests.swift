@@ -3,7 +3,9 @@ import Testing
 @testable import Plume
 
 /// Notes that wake reach the parent once it is idle and none of its children
-/// is working, and batch until then. Reports that don't wake are held, the
+/// is working, and batch until then. A child's message doesn't wait for
+/// working children: it wakes an idle parent 2 s after it arrived, with every
+/// note waiting then. Reports that don't wake are held, the
 /// latest per child, until the parent's next turn; a message is never dropped
 /// or replaced. After the user interrupts the parent, everything waits for
 /// the user's next message.
@@ -207,5 +209,76 @@ struct ChildSessionWakePolicyTests {
 
         _ = policy.parentTurnFinished(interrupted: true, idle)
         #expect(policy.waitsForUser(message(childA, "batched")))
+    }
+
+    // MARK: - Messages while children work
+
+    private let start = Date(timeIntervalSince1970: 1_000_000)
+
+    private func working(after seconds: TimeInterval) -> ChildSessionWakePolicy.Activity {
+        .init(childIsWorking: true, now: start.addingTimeInterval(seconds))
+    }
+
+    @Test func aMessageWakesWhileASiblingWorksOnceTheDebounceEnds() {
+        var policy = ChildSessionWakePolicy()
+        #expect(policy.noteArrived(message(childA, "ready"), wakes: true, working(after: 0)) == nil)
+        #expect(policy.messageWakeDeadline == start.addingTimeInterval(ChildSessionWakePolicy.messageDebounce))
+        #expect(policy.childrenChanged(working(after: 1.9)) == nil)
+        #expect(policy.childrenChanged(working(after: 2)) == [message(childA, "ready")])
+        #expect(policy.messageWakeDeadline == nil)
+    }
+
+    @Test func aBurstOfMessagesMakesOneWake() {
+        var policy = ChildSessionWakePolicy()
+        _ = policy.noteArrived(message(childA, "one"), wakes: true, working(after: 0))
+        #expect(policy.noteArrived(message(childB, "two"), wakes: true, working(after: 1)) == nil)
+        #expect(policy.noteArrived(message(childA, "three"), wakes: true, working(after: 1.5)) == nil)
+        #expect(policy.childrenChanged(working(after: 2))
+            == [message(childA, "one"), message(childB, "two"), message(childA, "three")])
+    }
+
+    @Test func aTurnReportStillWaitsForWorkingChildren() {
+        var policy = ChildSessionWakePolicy()
+        #expect(policy.noteArrived(note(childA, "done"), wakes: true, working(after: 0)) == nil)
+        #expect(policy.messageWakeDeadline == nil)
+        #expect(policy.childrenChanged(working(after: 600)) == nil)
+        #expect(policy.childrenChanged(idle) == [note(childA, "done")])
+    }
+
+    @Test func waitingReportsRideAMessagesWake() {
+        var policy = ChildSessionWakePolicy()
+        _ = policy.noteArrived(note(childA, "done"), wakes: true, working(after: 0))
+        _ = policy.noteArrived(note(childB, "held"), wakes: false, working(after: 1))
+        _ = policy.noteArrived(message(childB, "ready"), wakes: true, working(after: 10))
+        #expect(policy.childrenChanged(working(after: 12))
+            == [note(childB, "held"), note(childA, "done"), message(childB, "ready")])
+    }
+
+    @Test func aWorkingParentHoldsAMessageUntilItsTurnEnds() {
+        var policy = ChildSessionWakePolicy()
+        let parentAndChild = { (seconds: TimeInterval) in
+            ChildSessionWakePolicy.Activity(parentIsWorking: true, childIsWorking: true, now: self.start.addingTimeInterval(seconds))
+        }
+        #expect(policy.noteArrived(message(childA, "ready"), wakes: true, parentAndChild(0)) == nil)
+        #expect(policy.childrenChanged(parentAndChild(30)) == nil)
+        #expect(policy.parentTurnFinished(interrupted: false, working(after: 30)) == [message(childA, "ready")])
+    }
+
+    @Test func anInterruptedParentHoldsAMessageForTheUser() {
+        var policy = ChildSessionWakePolicy()
+        _ = policy.parentTurnFinished(interrupted: true, idle)
+        _ = policy.noteArrived(message(childA, "ready"), wakes: true, working(after: 0))
+        #expect(policy.childrenChanged(working(after: 5)) == nil)
+        #expect(policy.waitsForUser(message(childA, "ready")))
+        #expect(policy.userWillSend().all == [message(childA, "ready")])
+    }
+
+    @Test func aWithdrawnMessageWaitsAFreshDebounce() {
+        var policy = ChildSessionWakePolicy()
+        _ = policy.noteArrived(message(childA, "ready"), wakes: true, .init(parentIsWorking: true, now: start))
+        let taken = policy.userWillSend()
+        #expect(policy.userMessageWithdrawn(taken, working(after: 60)) == nil)
+        #expect(policy.childrenChanged(working(after: 61)) == nil)
+        #expect(policy.childrenChanged(working(after: 62)) == [message(childA, "ready")])
     }
 }

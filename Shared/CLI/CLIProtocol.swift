@@ -7,16 +7,27 @@ import Foundation
 /// One request line from `plume` to the running app.
 nonisolated enum CLIRequest: Equatable, Sendable {
     case ping
+    case quota
     case notify(Notify)
     case newTab(NewTab)
+    case openMarkdown(OpenMarkdown)
     case newTask(NewTask)
     case openSettings(OpenSettings)
     case showDevice(ShowDevice)
+    case closeClaimedDeviceTab(ShowDevice)
     case reserveDevice(ReserveDevice)
     case releaseDevice(ReleaseDevice)
     case extendDevice(ExtendDevice)
     case linkIssue(LinkIssue)
     case unlinkIssue(LinkIssue)
+    case claimVM(ClaimVM)
+    case vmStatus(VMKey)
+    case releaseVM(ReleaseVM)
+    case evictIdleVM(VMKey)
+    case renewVM(RenewVM)
+    case listVMs
+    case resetVM(VMKey)
+    case vmInstalled(VMInstalled)
 
     struct Notify: Codable, Equatable, Sendable {
         var tabID: UUID
@@ -34,6 +45,16 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         /// As on `NewTask`: what `wt` created at `directory`.
         var createdWorktree: Bool? = nil
         var createdBranch: Bool? = nil
+    }
+
+    /// Opens the markdown file at `path`, an absolute path, in a tab of the
+    /// task `taskID` names, or the task holding `tabID`, or selects the tab
+    /// already open on it. `select` also selects the tab and shows its task.
+    struct OpenMarkdown: Codable, Equatable, Sendable {
+        var path: String
+        var taskID: UUID?
+        var tabID: UUID?
+        var select: Bool
     }
 
     /// A task for the worktree at `worktreePath`, beside the caller's task
@@ -58,14 +79,31 @@ nonisolated enum CLIRequest: Equatable, Sendable {
 
     /// Shows a leased device in a device tab of the task holding `tabID`, the
     /// lease's owner. An emulator is named by `avdID`, a physical device by
-    /// `serial` and a remote one by `reservationID`.
+    /// `serial`, a remote one by `reservationID` and a simulator by `udid`.
     struct ShowDevice: Codable, Equatable, Sendable {
         var tabID: UUID
-        var kind: DeviceKind
+        var kind: ShownDeviceKind
         var serial: String?
         var avdID: String?
         var reservationID: String?
         var displayName: String?
+        var udid: String?
+    }
+
+    /// `DeviceKind` plus simulators, which `registry.json` never holds.
+    enum ShownDeviceKind: String, Codable, Sendable {
+        case emulator
+        case physical
+        case remote
+        case simulator
+
+        init(_ kind: DeviceKind) {
+            switch kind {
+            case .emulator: self = .emulator
+            case .physical: self = .physical
+            case .remote: self = .remote
+            }
+        }
     }
 
     /// Reserves a remote device for `tabID` in a device tab of its task. The app answers once the
@@ -101,6 +139,39 @@ nonisolated enum CLIRequest: Equatable, Sendable {
         var taskID: UUID?
         var tabID: UUID?
     }
+
+    /// Leases a VM slot for `owner`, booting it in the background. The app answers with the slot at
+    /// once; the claimant polls `vms.status` until it is ready. `worktree` is shared read-only into
+    /// the guest, and is fixed for as long as the VM runs.
+    struct ClaimVM: Codable, Equatable, Sendable {
+        var owner: DeviceLeaseOwner
+        var worktree: String?
+        var branch: String?
+        var ttl: TimeInterval?
+    }
+
+    struct VMKey: Codable, Equatable, Sendable {
+        var key: String
+    }
+
+    /// Another owner's lease needs `force`.
+    struct ReleaseVM: Codable, Equatable, Sendable {
+        var key: String
+        var owner: DeviceLeaseOwner
+        var force: Bool = false
+    }
+
+    struct RenewVM: Codable, Equatable, Sendable {
+        var key: String
+        var owner: DeviceLeaseOwner
+        var ttl: TimeInterval
+    }
+
+    struct VMInstalled: Codable, Equatable, Sendable {
+        var key: String
+        var branch: String
+        var worktree: String?
+    }
 }
 
 nonisolated extension CLIRequest: Codable {
@@ -109,16 +180,26 @@ nonisolated extension CLIRequest: Codable {
     }
 
     private enum Command: String, Codable {
-        case ping, notify
+        case ping, notify, quota
         case newTab = "tab.new"
+        case openMarkdown = "markdown.open"
         case newTask = "task.new"
         case openSettings = "settings.open"
         case showDevice = "devices.show"
+        case closeClaimedDeviceTab = "devices.closeClaimedTab"
         case reserveDevice = "devices.reserve"
         case releaseDevice = "devices.release"
         case extendDevice = "devices.extend"
         case linkIssue = "issue.link"
         case unlinkIssue = "issue.unlink"
+        case claimVM = "vms.claim"
+        case vmStatus = "vms.status"
+        case releaseVM = "vms.release"
+        case evictIdleVM = "vms.evictIdle"
+        case renewVM = "vms.renew"
+        case listVMs = "vms.list"
+        case resetVM = "vms.reset"
+        case vmInstalled = "vms.installed"
     }
 
     init(from decoder: any Decoder) throws {
@@ -131,16 +212,27 @@ nonisolated extension CLIRequest: Codable {
         }
         switch command {
         case .ping: self = .ping
+        case .quota: self = .quota
         case .notify: self = .notify(try container.decode(Notify.self, forKey: .params))
         case .newTab: self = .newTab(try container.decode(NewTab.self, forKey: .params))
+        case .openMarkdown: self = .openMarkdown(try container.decode(OpenMarkdown.self, forKey: .params))
         case .newTask: self = .newTask(try container.decode(NewTask.self, forKey: .params))
         case .openSettings: self = .openSettings(try container.decode(OpenSettings.self, forKey: .params))
         case .showDevice: self = .showDevice(try container.decode(ShowDevice.self, forKey: .params))
+        case .closeClaimedDeviceTab: self = .closeClaimedDeviceTab(try container.decode(ShowDevice.self, forKey: .params))
         case .reserveDevice: self = .reserveDevice(try container.decode(ReserveDevice.self, forKey: .params))
         case .releaseDevice: self = .releaseDevice(try container.decode(ReleaseDevice.self, forKey: .params))
         case .extendDevice: self = .extendDevice(try container.decode(ExtendDevice.self, forKey: .params))
         case .linkIssue: self = .linkIssue(try container.decode(LinkIssue.self, forKey: .params))
         case .unlinkIssue: self = .unlinkIssue(try container.decode(LinkIssue.self, forKey: .params))
+        case .claimVM: self = .claimVM(try container.decode(ClaimVM.self, forKey: .params))
+        case .vmStatus: self = .vmStatus(try container.decode(VMKey.self, forKey: .params))
+        case .releaseVM: self = .releaseVM(try container.decode(ReleaseVM.self, forKey: .params))
+        case .evictIdleVM: self = .evictIdleVM(try container.decode(VMKey.self, forKey: .params))
+        case .renewVM: self = .renewVM(try container.decode(RenewVM.self, forKey: .params))
+        case .listVMs: self = .listVMs
+        case .resetVM: self = .resetVM(try container.decode(VMKey.self, forKey: .params))
+        case .vmInstalled: self = .vmInstalled(try container.decode(VMInstalled.self, forKey: .params))
         }
     }
 
@@ -149,11 +241,16 @@ nonisolated extension CLIRequest: Codable {
         switch self {
         case .ping:
             try container.encode(Command.ping, forKey: .command)
+        case .quota:
+            try container.encode(Command.quota, forKey: .command)
         case .notify(let params):
             try container.encode(Command.notify, forKey: .command)
             try container.encode(params, forKey: .params)
         case .newTab(let params):
             try container.encode(Command.newTab, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .openMarkdown(let params):
+            try container.encode(Command.openMarkdown, forKey: .command)
             try container.encode(params, forKey: .params)
         case .newTask(let params):
             try container.encode(Command.newTask, forKey: .command)
@@ -163,6 +260,9 @@ nonisolated extension CLIRequest: Codable {
             try container.encode(params, forKey: .params)
         case .showDevice(let params):
             try container.encode(Command.showDevice, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .closeClaimedDeviceTab(let params):
+            try container.encode(Command.closeClaimedDeviceTab, forKey: .command)
             try container.encode(params, forKey: .params)
         case .reserveDevice(let params):
             try container.encode(Command.reserveDevice, forKey: .command)
@@ -179,6 +279,29 @@ nonisolated extension CLIRequest: Codable {
         case .unlinkIssue(let params):
             try container.encode(Command.unlinkIssue, forKey: .command)
             try container.encode(params, forKey: .params)
+        case .claimVM(let params):
+            try container.encode(Command.claimVM, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .vmStatus(let params):
+            try container.encode(Command.vmStatus, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .releaseVM(let params):
+            try container.encode(Command.releaseVM, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .evictIdleVM(let params):
+            try container.encode(Command.evictIdleVM, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .renewVM(let params):
+            try container.encode(Command.renewVM, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .listVMs:
+            try container.encode(Command.listVMs, forKey: .command)
+        case .resetVM(let params):
+            try container.encode(Command.resetVM, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .vmInstalled(let params):
+            try container.encode(Command.vmInstalled, forKey: .command)
+            try container.encode(params, forKey: .params)
         }
     }
 }
@@ -191,12 +314,22 @@ nonisolated struct CLIResponse: Codable, Equatable, Sendable {
     var tabID: UUID?
     var taskID: UUID?
     var version: String?
+    /// The account's quota reading, from `quota`.
+    var quota: QuotaReport?
     /// Whether the request made the tab it names, as `devices.show` reports.
     var created: Bool?
     /// The pending claim `devices.reserve` recorded, which names the lease once it connects.
     var claimID: UUID?
     /// The Linear identifier `issue.link` or `issue.unlink` acted on, uppercased.
     var issue: String?
+    /// The slot a `vms.*` command acted on.
+    var vm: VMLeaseInfo?
+    /// Every slot, from `vms.list`, and with a pool-full refusal.
+    var vms: [VMLeaseInfo]?
+    /// A `vms.claim` refused because every slot is in use.
+    var poolFull: Bool?
+    /// A `vms.*` command refused because another owner holds the lease.
+    var conflict: Bool?
 
     static let success = CLIResponse(ok: true)
 

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// This app's device leases, by the tab that owns them, for the sidebar.
 @MainActor
@@ -36,7 +37,32 @@ final class DeviceLeaseStore {
 /// lock may be waiting on adb. `docs/device-leases.md` is the reference.
 @MainActor
 final class DeviceLeaseCoordinator {
-    static let shared = DeviceLeaseCoordinator()
+    static let shared = DeviceLeaseCoordinator(
+        simulators: liveSimulatorPool(), simulatorBootTrackers: liveSimulatorBootTrackers, tracksEmulators: true
+    )
+
+    /// Sweeps, renews and releases, so the cap it carries is never read; a claim builds its own
+    /// pool with the caps from Settings. The grace is always the default: the app shares the
+    /// registry with every build, so a debug app's override would shut down simulators another
+    /// app's agents just released.
+    nonisolated static func liveSimulatorPool() -> SimulatorPool {
+        SimulatorPool(
+            store: DeviceRegistryStore(),
+            environment: LiveSimulatorEnvironment(),
+            limits: DeviceLimits(),
+            warn: { EmulatorLog.error("simulator leases: \($0)") },
+            log: { EmulatorLog.info("simulator leases: \($0)") },
+            onFreshGuest: { SimulatorGuestCapsLock.shared.reset(udid: $0) }
+        )
+    }
+
+    /// The other kinds a simulator boot counts against the total cap.
+    nonisolated static func liveSimulatorBootTrackers(store: DeviceRegistryStore, app: String) -> [any BootTracker] {
+        [
+            EmulatorBootTracker(store: store, environment: LiveDeviceEnvironment(environment: ProcessInfo.processInfo.environment)),
+            VMBootTracker(app: SocketDeviceAppClient(), socket: app),
+        ]
+    }
 
     static let reapInterval: Duration = .seconds(60)
     /// How long a quit waits for the registry lock.
@@ -65,10 +91,19 @@ final class DeviceLeaseCoordinator {
     let store: DeviceRegistryStore
     let leases: DeviceLeaseStore
     var effects: Effects
+    /// Nil leaves simulators alone, as tests that don't fake simctl must.
+    private let simulators: SimulatorPool?
+    private let simulatorBootTrackers: @Sendable (DeviceRegistryStore, _ app: String) -> [any BootTracker]
+    private let tracksEmulators: Bool
     /// The socket this app serves. Nil until `start`, and until then every call is a no-op.
     private(set) var appSocket: String?
     private let now: @Sendable () -> Date
     private let queue = DispatchQueue(label: "com.ryanmoelter.Plume.device-leases", qos: .utility)
+    private let simulatorQueue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-leases", qos: .utility)
+    /// A queue per device tab for its simulator claims and releases, so a release can't land after
+    /// the tab's next claim, and a boot holds up only its own tab.
+    private var tabSimulatorQueues: [UUID: DispatchQueue] = [:]
+    private let bootQueue = DispatchQueue(label: "com.ryanmoelter.Plume.device-boots", qos: .utility)
     private var watcher: FileWatcher?
     private var reapTask: Task<Void, Never>?
     /// Claims whose device hasn't connected yet, by device tab. In memory only: a quit ends
@@ -77,26 +112,41 @@ final class DeviceLeaseCoordinator {
     /// Tabs forgotten this run. Effects never touch one, and a lease that appears for one later,
     /// from a `plume` that was booting an emulator when its tab closed, is dropped.
     private var forgottenTabs: Set<UUID> = []
+    /// Each device tab's latest simulator boot. A boot that finishes after its tab moved on starts
+    /// the simulator's grace rather than marking it shown.
+    private var simulatorBoots: [UUID: SimulatorBootAttempt] = [:]
+    /// Nil reads the caps from Settings.
+    private let limitsOverride: DeviceLimits?
+    /// Covers only the moment between a tab's boot finishing and its lease ending.
+    nonisolated static let simulatorBootLeaseTTL: TimeInterval = 600
 
     init(
         store: DeviceRegistryStore = DeviceRegistryStore(),
         leases: DeviceLeaseStore = .shared,
         effects: Effects = Effects(),
         appSocket: String? = nil,
+        simulators: SimulatorPool? = nil,
+        simulatorBootTrackers: @escaping @Sendable (DeviceRegistryStore, _ app: String) -> [any BootTracker] = { _, _ in [] },
+        tracksEmulators: Bool = false,
+        bootLimits: DeviceLimits? = nil,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.store = store
         self.leases = leases
         self.effects = effects
+        self.simulators = simulators
+        self.simulatorBootTrackers = simulatorBootTrackers
+        self.tracksEmulators = tracksEmulators
         self.appSocket = appSocket
+        self.limitsOverride = bootLimits
         self.now = now
     }
 
     /// Clears what an earlier run left, then follows the registry and reaps on a timer.
-    func start(appSocket: String, liveTabIDs: Set<UUID>) {
+    func start(appSocket: String, liveTabIDs: Set<UUID>, deviceTabIDs: Set<UUID>) {
         guard self.appSocket == nil else { return }
         self.appSocket = appSocket
-        sweepAtLaunch(liveTabIDs: liveTabIDs)
+        sweepAtLaunch(liveTabIDs: liveTabIDs, deviceTabIDs: deviceTabIDs)
         // An empty file reads as an empty registry, and owning it avoids polling for it.
         let watcher = FileWatcher(url: URL(fileURLWithPath: store.registryFile), createsFile: true) { [weak self] in
             self?.refresh()
@@ -157,6 +207,11 @@ final class DeviceLeaseCoordinator {
             }
         }
         mutate { registry, app, _ in registry.forget(tabID: tabID, app: app) }
+        abandonSimulatorBoot(tabID: tabID)
+        tabSimulatorQueues[tabID] = nil
+        onSimulators { pool, app in
+            try pool.releaseLeases { $0.owner == .tab(id: tabID, app: app) }
+        }
     }
 
     /// Records a pending claim before its reservation starts, so the claimant has something to
@@ -265,16 +320,286 @@ final class DeviceLeaseCoordinator {
     }
 
     /// A previous run's tabs are gone or dormant, and its reservations ended at quit or are
-    /// swept by the ledger.
-    func sweepAtLaunch(liveTabIDs: Set<UUID>) {
+    /// swept by the ledger. A device tab holds a simulator lease only while its Boot runs, so one
+    /// left by a crash mid-boot goes too.
+    func sweepAtLaunch(liveTabIDs: Set<UUID>, deviceTabIDs: Set<UUID> = []) {
         mutate { registry, app, _ in
             registry.sweepAtLaunch(app: app, liveTabIDs: liveTabIDs)
             return []
         }
+        onSimulators { pool, app in
+            try pool.releaseLeases { lease in
+                guard lease.owner.app == app else { return false }
+                guard let tabID = lease.owner.tabID else { return true }
+                return !liveTabIDs.contains(tabID) || deviceTabIDs.contains(tabID)
+            }
+        }
     }
 
+    /// Also sweeps simulators, so one Plume booted shuts down on time after its grace period.
     func reapExpired() {
         mutate { registry, app, now in registry.dropExpired(app: app, now: now) }
+        let shown = CLICommandHandler.shared.shownDevices()
+        if tracksEmulators, appSocket != nil {
+            let store = store
+            let shownEmulators = shown.emulatorAVDs
+            let limits = bootLimits
+            bootQueue.async {
+                let pool = Self.emulatorPool(store: store, limits: limits)
+                guard pool.hasTrackedBoots() else { return }
+                do { try pool.sweepBoots(showing: shownEmulators) }
+                catch { EmulatorLog.error("emulator leases: \(error)") }
+            }
+        }
+        // A claim mid-boot when its tab closed writes its lease after `tabForgotten` ran.
+        let forgotten = forgottenTabs.filter(isForgotten)
+        let shownSimulators = shown.simulatorUDIDs
+        onSimulators { pool, app in
+            if !forgotten.isEmpty {
+                try pool.releaseLeases { lease in lease.owner.app == app && (lease.owner.tabID.map(forgotten.contains) ?? false) }
+            }
+            // The sweep runs simctl, which an idle Mac with nothing tracked never needs.
+            guard pool.hasTrackedState() else { return }
+            for message in try pool.sweep(onlyApp: app, showing: shownSimulators) { EmulatorLog.info("simulator leases: \(message)") }
+        }
+    }
+
+    private var bootLimits: DeviceLimits {
+        limitsOverride ?? DeviceLimits(
+            maxSimulators: AppSettings.shared.maxConcurrentSimulators,
+            maxEmulators: AppSettings.shared.maxConcurrentEmulators,
+            maxVMs: AppSettings.shared.maxConcurrentVMs,
+            maxBootedDevices: AppSettings.shared.maxBootedDevices
+        )
+    }
+
+    private nonisolated static func emulatorPool(
+        store: DeviceRegistryStore, limits: DeviceLimits, app: String? = nil
+    ) -> DevicePool {
+        DevicePool(
+            store: store,
+            environment: LiveDeviceEnvironment(environment: ProcessInfo.processInfo.environment),
+            limits: limits,
+            otherKinds: [
+                SimulatorBootTracker(store: store, environment: LiveSimulatorEnvironment(), onFreshGuest: { SimulatorGuestCapsLock.shared.reset(udid: $0) }),
+                VMBootTracker(app: SocketDeviceAppClient(), socket: app),
+            ],
+            warn: { EmulatorLog.error("emulator leases: \($0)") },
+            log: { EmulatorLog.info("emulator leases: \($0)") }
+        )
+    }
+
+    func admitEmulatorBoot(avd: String, tabID: UUID) async throws -> UUID? {
+        guard let app = appSocket else { return nil }
+        let (store, limits) = (store, bootLimits)
+        let shown = CLICommandHandler.shared.shownDevices().emulatorAVDs
+        return try await withCheckedThrowingContinuation { continuation in
+            bootQueue.async {
+                continuation.resume(with: Result {
+                    let pool = Self.emulatorPool(store: store, limits: limits, app: app)
+                    try pool.sweepBoots(showing: shown)
+                    return try pool.beginTabBoot(avd: avd, owner: .tab(id: tabID, app: app))
+                })
+            }
+        }
+    }
+
+    func trackEmulatorBoot(
+        avd: String, claimID: UUID?,
+        discover: @escaping @MainActor () async -> (serial: String, id: String)?
+    ) -> Task<Void, Never> {
+        Task {
+            let instance = await discover()
+            await finishEmulatorBoot(avd: avd, claimID: claimID, instance: instance)
+        }
+    }
+
+    func finishEmulatorBoot(avd: String, claimID: UUID?, instance: (serial: String, id: String)?) async {
+        guard appSocket != nil, let claimID else { return }
+        let (store, limits) = (store, bootLimits)
+        await withCheckedContinuation { continuation in
+            bootQueue.async {
+                Self.emulatorPool(store: store, limits: limits).finishTabBoot(avd: avd, claimID: claimID, instance: instance)
+                continuation.resume()
+            }
+        }
+    }
+
+    func admitVMBoot(key: String, claimID: UUID, slots: [VMLeaseInfo]) async throws {
+        guard appSocket != nil else { return }
+        let (store, limits) = (store, bootLimits)
+        let own = VMBootTracker.devices(slots).map { device in
+            var device = device
+            device.inUse = true
+            return device
+        }
+        let shown = CLICommandHandler.shared.shownDevices().emulatorAVDs
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            bootQueue.async {
+                continuation.resume(with: Result {
+                    let environment = LiveDeviceEnvironment(environment: ProcessInfo.processInfo.environment)
+                    let pool = Self.emulatorPool(store: store, limits: limits)
+                    if pool.hasTrackedBoots() { try pool.sweepBoots(showing: shown) }
+                    let evictions = try BootCensus.admit(
+                        .vm, reservationID: key, claimID: claimID, own: own,
+                        trackers: [
+                            SimulatorBootTracker(store: store, environment: LiveSimulatorEnvironment(), onFreshGuest: { SimulatorGuestCapsLock.shared.reset(udid: $0) }),
+                            EmulatorBootTracker(store: store, environment: environment),
+                        ],
+                        store: store, budget: limits.budget, now: Date.init
+                    )
+                    let failed = evictions.shutDown()
+                    if !failed.isEmpty {
+                        try Self.removeVMBoot(key: key, claimID: claimID, store: store)
+                        throw CLIFailure("couldn't shut down \(failed.joined(separator: ", ")) to stay under the device caps")
+                    }
+                })
+            }
+        }
+    }
+
+    func finishVMBoot(key: String, claimID: UUID) async {
+        guard appSocket != nil else { return }
+        let store = store
+        await withCheckedContinuation { continuation in
+            queue.async {
+                do { try Self.removeVMBoot(key: key, claimID: claimID, store: store) }
+                catch { EmulatorLog.error("VM boot tracking: \(error)") }
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Boots `udid` for a device tab through the pool, so the caps, eviction and boot tracking
+    /// apply as for any claim. The tab holds a lease only until the boot finishes; then it holds
+    /// the simulator through the shown hold, so an agent can claim it. Another owner's lease
+    /// refuses the boot.
+    ///
+    /// The boot and the lease's hand-off run as one block on the tab's queue, so a tab's next boot
+    /// never runs while this one still holds its lease. A boot ended while still queued never
+    /// starts, and throws `CancellationError`.
+    func bootSimulator(_ udid: String, tabID: UUID) async throws {
+        guard let simulators, let app = appSocket else {
+            throw CLIFailure("Plume's command-line server isn't running, so it can't boot a simulator within the device caps.")
+        }
+        let attempt = SimulatorBootAttempt()
+        simulatorBoots[tabID]?.end()
+        simulatorBoots[tabID] = attempt
+        defer { if simulatorBoots[tabID] === attempt { simulatorBoots[tabID] = nil } }
+        let (limits, trackers) = (bootLimits, simulatorBootTrackers)
+        let owner = DeviceLeaseOwner.tab(id: tabID, app: app)
+        let queue = simulatorQueue(for: tabID)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                queue.async {
+                    continuation.resume(with: Result {
+                        guard attempt.isActive else { throw CancellationError() }
+                        let pool = SimulatorPool(
+                            store: simulators.store,
+                            environment: simulators.environment,
+                            limits: limits,
+                            otherKinds: trackers(simulators.store, app),
+                            warn: simulators.warn,
+                            log: simulators.log,
+                            onFreshGuest: simulators.onFreshGuest
+                        )
+                        _ = try pool.acquire(
+                            claimant: DeviceClaimant(owner: owner),
+                            ttl: Self.simulatorBootLeaseTTL,
+                            udid: udid,
+                            filter: SimulatorFilter(),
+                            onlyApp: app
+                        )
+                        // The boot succeeded, so a failed write only logs; the lease then lapses with its TTL.
+                        do { try simulators.endBootLease(udid, owner: owner, showing: attempt.isActive) }
+                        catch { EmulatorLog.error("simulator leases: couldn't end \(udid)'s boot lease: \(error)") }
+                    })
+                }
+            }
+        } onCancel: {
+            attempt.end()
+        }
+    }
+
+    /// Change Device mid-boot: a boot still queued never starts, and one already running finishes
+    /// but starts the simulator's grace.
+    func abandonSimulatorBoot(tabID: UUID) {
+        simulatorBoots.removeValue(forKey: tabID)?.end()
+    }
+
+    /// Whether a boot from `tabID` is queued or running.
+    func isBootingSimulator(tabID: UUID) -> Bool { simulatorBoots[tabID] != nil }
+
+    func showSimulator(_ udid: String) async {
+        guard let simulators, appSocket != nil else { return }
+        await withCheckedContinuation { continuation in
+            queue.async {
+                do { try simulators.markShown(udid) }
+                catch { EmulatorLog.error("simulator tab hold: \(error)") }
+                continuation.resume()
+            }
+        }
+    }
+
+    /// A forgotten tab gets the shared queue, so its queue isn't recreated after `tabForgotten`
+    /// dropped it.
+    private func simulatorQueue(for tabID: UUID) -> DispatchQueue {
+        if isForgotten(tabID) { return simulatorQueue }
+        if let queue = tabSimulatorQueues[tabID] { return queue }
+        let queue = DispatchQueue(label: "com.ryanmoelter.Plume.simulator-tab", qos: .utility)
+        tabSimulatorQueues[tabID] = queue
+        return queue
+    }
+
+    nonisolated static func describe(_ error: any Error) -> String {
+        switch error {
+        case SimulatorPoolError.conflict(let udid, let lease): "\(udid) is leased by \(SimulatorPool.holder(lease))."
+        case SimulatorPoolError.busy(let udid, let pending): "\(udid) is \(pending.action == .boot ? "booting" : "shutting down") for another claim."
+        case SimulatorPoolError.exhausted: "No simulator is free."
+        default: Devices.describe(error)
+        }
+    }
+
+    func showEmulator(_ avd: String) async {
+        guard appSocket != nil else { return }
+        let store = store
+        await withCheckedContinuation { continuation in
+            queue.async {
+                do {
+                    try store.withLock {
+                        var boots = try store.loadBoots()
+                        if boots[.emulator, avd] != nil {
+                            boots[.emulator, avd]?.shownUntil = Date().addingTimeInterval(DevicePool.shownHold)
+                            boots[.emulator, avd]?.idleSince = nil
+                            try store.saveBoots(boots)
+                        }
+                    }
+                } catch { EmulatorLog.error("emulator tab hold: \(error)") }
+                continuation.resume()
+            }
+        }
+    }
+
+    private nonisolated static func removeVMBoot(key: String, claimID: UUID, store: DeviceRegistryStore) throws {
+        try store.withLock {
+            var boots = try store.loadBoots()
+            guard boots[.vm, key]?.claimID == claimID else { return }
+            boots[.vm, key] = nil
+            try store.saveBoots(boots)
+        }
+    }
+
+    /// Runs `work` off the main actor, on the simulators' own queue: it takes the lock and may wait
+    /// on simctl, which mustn't hold up the registry work.
+    private func onSimulators(_ work: @escaping @Sendable (SimulatorPool, _ app: String) throws -> Void) {
+        guard let simulators, let app = appSocket else { return }
+        simulatorQueue.async {
+            do {
+                try work(simulators, app)
+            } catch {
+                EmulatorLog.error("simulator leases: \(error)")
+            }
+        }
     }
 
     /// Blocks briefly; a lease left behind is dropped by the next launch's sweep.
@@ -294,9 +619,15 @@ final class DeviceLeaseCoordinator {
 
     /// Resumes once every operation queued so far has finished, its effects included.
     func settle() async {
-        let queue = queue
+        let queues = [queue] + tabSimulatorQueues.values + [simulatorQueue, bootQueue]
         await withCheckedContinuation { continuation in
-            queue.async { DispatchQueue.main.async { continuation.resume() } }
+            let resume: @Sendable () -> Void = { DispatchQueue.main.async { continuation.resume() } }
+            var step = resume
+            for queue in queues.reversed() {
+                let next = step
+                step = { queue.async(execute: next) }
+            }
+            step()
         }
     }
 
@@ -518,4 +849,14 @@ nonisolated extension DeviceRegistry {
         pending = pending.filter { !(isMine($0.value.owner, app) && $0.key.hasPrefix(Self.pendingClaimPrefix)) }
         return self != before
     }
+}
+
+/// One device tab's boot of a simulator. A later boot on the tab, Change Device, the tab closing
+/// or the boot's task being cancelled ends it, which its worker reads once the boot finishes.
+private nonisolated final class SimulatorBootAttempt: Sendable {
+    private let active = OSAllocatedUnfairLock(initialState: true)
+
+    var isActive: Bool { active.withLock { $0 } }
+
+    func end() { active.withLock { $0 = false } }
 }

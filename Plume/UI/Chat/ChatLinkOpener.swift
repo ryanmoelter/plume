@@ -81,25 +81,63 @@ enum ChatLinkOpener {
         return .file(url)
     }
 
+    private nonisolated static let documentExtensions: Set<String> = [
+        "html", "htm", "pdf", "md", "txt", "rtf", "doc", "docx",
+        "xls", "xlsx", "ppt", "pptx", "csv", "tsv", "png", "jpg", "jpeg",
+        "gif", "webp", "heic", "svg", "mp3", "m4a", "wav", "mp4", "mov",
+    ]
+
+    nonisolated static func documentURL(for url: URL, relativeTo base: URL?) -> URL? {
+        guard let file = resolvedFileURL(for: url, relativeTo: base)?.resolvingSymlinksInPath(),
+              documentExtensions.contains(file.pathExtension.lowercased()),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              !FileManager.default.isExecutableFile(atPath: file.path) else { return nil }
+        return file
+    }
+
+    static func openDocument(_ url: URL) {
+        Task.detached(priority: .userInitiated) {
+            guard let file = documentURL(for: url, relativeTo: nil) else { return }
+            NSWorkspace.shared.open(file)
+        }
+    }
+
     /// Hands the target to the system off the main thread — `NSWorkspace`
     /// blocks its caller while Launch Services starts the handler.
     ///
     /// `directory` is the task's folder, which picks its project's pull
-    /// request destination. Nil takes the defaults row's.
+    /// request destination. Nil takes the defaults row's. A pull request
+    /// link opens in Plume when that is the destination and a task is on
+    /// screen; `allowsPlume` false, or holding ⌘, sends it to the browser.
+    /// A markdown file opens as a tab of that task the same way, and is
+    /// revealed in Finder otherwise.
     @MainActor
-    static func open(_ target: Target, directory: URL? = nil) {
+    static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true) {
         switch target {
         case .web(let rawURL):
             let configuration = AppSettings.shared.projectsConfiguration
+            let labEnabled = AppSettings.shared.labsReviewEnabled
+            let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
             let path = directory?.path
             Task.detached(priority: .userInitiated) {
                 // Finding the project root runs git.
                 let root = path.flatMap(ProjectRoot.containing)
-                let destination = configuration.pullRequestDestination(forRoot: root)
+                let destination = configuration.resolvedPullRequestDestination(forRoot: root, labEnabled: labEnabled)
+                if routesToPlume,
+                   let reference = PullRequestRouting.reference(for: rawURL, labEnabled: labEnabled, destination: destination),
+                   await MainActor.run(body: { PullRequestOpening.shared.open(reference) }) {
+                    return
+                }
                 NSWorkspace.shared.open(destination.openingURL(for: rawURL))
             }
         case .file(let url):
+            let routesToPlume = allowsPlume && !NSEvent.modifierFlags.contains(.command)
             Task.detached(priority: .userInitiated) {
+                if routesToPlume, MarkdownFileKind.opensAsTab(path: url.path),
+                   await MainActor.run(body: { MarkdownTabOpening.shared.open(path: url.path) }) {
+                    return
+                }
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         case .unopenable:

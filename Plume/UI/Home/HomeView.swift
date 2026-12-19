@@ -22,15 +22,18 @@ struct HomeView: View {
             open: open,
             composer: HomeComposer(model: composer, onSend: start)
         )
-            .task(id: HomeComposerInputs(tasks: tasks, groups: groups)) {
+            .task(id: RefreshTrigger(inputs: HomeComposerInputs(tasks: tasks, groups: groups), groupRequests: composer.groupRequests)) {
                 let picksDefaults = !hasRefreshed
                 hasRefreshed = true
                 await composer.refresh(
                     HomeComposerInputs(tasks: tasks, groups: groups),
                     recentTaskID: LastOpenTask.shared.lastTask,
-                    picksDefaults: picksDefaults
+                    picksDefaults: picksDefaults,
+                    keepsDraftDestination: HomeComposerTab.shared.hasDraft
                 )
             }
+            .onAppear { composer.beginEntry() }
+            .onDisappear { composer.discardPrefill() }
             .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
             .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
             .foregroundStyle(ThemeChrome.foreground(for: colorScheme) ?? .primary)
@@ -47,6 +50,11 @@ struct HomeView: View {
         select(task.id)
         return true
     }
+}
+
+private struct RefreshTrigger: Hashable {
+    let inputs: HomeComposerInputs
+    let groupRequests: Int
 }
 
 private struct HomeContent: View, ThemedView {
@@ -223,7 +231,7 @@ private struct HomeContent: View, ThemedView {
     }
 }
 
-private struct HomeSectionCollapse {
+struct HomeSectionCollapse {
     let id: String
     let isExpanded: Binding<Bool>
     let emphasis: Emphasis
@@ -232,12 +240,12 @@ private struct HomeSectionCollapse {
     var marksUnread = false
 }
 
-private enum HomeSectionHeader {
+enum HomeSectionHeader {
     case plain(emphasis: Emphasis)
     case collapsible(HomeSectionCollapse)
 }
 
-private struct HomeSectionStyle {
+struct HomeSectionStyle {
     let bleed: CGFloat
     /// Scrolls just far enough to show a section that has opened, given its
     /// frame in `HomeScrollGeometry.contentSpace`, on the animation its height
@@ -263,7 +271,7 @@ private final class HomeScrollGeometry {
 /// A header over rows that, when the header collapses, open and close as
 /// `HomeSectionReveal` describes. `rows` gives each row the transition for
 /// its index.
-private struct HomeSection<Rows: View>: View, ThemedView {
+struct HomeSection<Rows: View>: View, ThemedView {
     let title: String
     let header: HomeSectionHeader
     let style: HomeSectionStyle
@@ -483,7 +491,7 @@ private struct HomeGreetingHeader: View, ThemedView {
     }
 }
 
-private struct HomeRow: View, ThemedView {
+struct HomeRow: View, ThemedView {
     static let horizontalPadding: CGFloat = 10
     private nonisolated static let markerWidth: CGFloat = 18
     private nonisolated static let markerSpacing: CGFloat = 8
@@ -605,13 +613,18 @@ private struct HomeRow: View, ThemedView {
             if let iconName = item.iconName {
                 taskIcon(iconName)
             }
-            Text(item.taskTitle)
-                .font(isProminent ? typography.body.semibold : typography.caption.font)
-                .emphasis(titleEmphasis)
             if let tabTitle = item.tabTitle {
                 Text(tabTitle)
+                    .font(isProminent ? typography.body.semibold : typography.caption.font)
+                    .emphasis(titleEmphasis)
+                    .layoutPriority(1)
+                Text(item.taskTitle)
                     .font(typography.caption.font)
-                    .emphasis(.subtle)
+                    .emphasis(item.isInactive ? .subtle : .secondary)
+            } else {
+                Text(item.taskTitle)
+                    .font(isProminent ? typography.body.semibold : typography.caption.font)
+                    .emphasis(titleEmphasis)
             }
         }
         .lineLimit(1)

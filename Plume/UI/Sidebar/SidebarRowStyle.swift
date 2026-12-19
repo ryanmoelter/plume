@@ -10,6 +10,12 @@ enum SidebarMetrics {
     static let rowHorizontalPadding: CGFloat = 12
     /// Above and below a row's content, inside its fill.
     static let rowVerticalPadding: CGFloat = 6
+    /// Above and below the Home and Reviews rows' content, inside their
+    /// `rowVerticalPadding`.
+    static let pinnedRowContentPadding: CGFloat = 2
+    /// Below the pinned rows, so the last one's content sits as far from the
+    /// bar's edge as it does from the row above it.
+    static let pinnedBarBottomPadding: CGFloat = rowVerticalPadding
     static let selectionCornerRadius: CGFloat = 10
     /// From the selection fill's edge to a task's color bar.
     static let tintBarInset: CGFloat = 3
@@ -32,15 +38,16 @@ enum SidebarMetrics {
 extension View {
     /// Lays this view out as a selectable sidebar row, with the selection
     /// fill behind it and, given a `tintBar` color, a bar at its leading edge.
-    /// A `washTint` replaces the accent in the selection fill.
-    func sidebarRow(isSelected: Bool, tintBar: Color? = nil, washTint: Color? = nil) -> some View {
+    /// A `washTint` replaces the accent in the selection fill. A row with a
+    /// `washID` hands its wash to the container's `sidebarSelectionWashHost`.
+    func sidebarRow(isSelected: Bool, tintBar: Color? = nil, washTint: Color? = nil, washID: AnyHashable? = nil) -> some View {
         padding(.horizontal, SidebarMetrics.rowHorizontalPadding)
             .padding(.vertical, SidebarMetrics.rowVerticalPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                SidebarSelectionFill(isSelected: isSelected, tint: washTint)
                 if let tintBar { SidebarTintBar(color: tintBar) }
             }
+            .modifier(SidebarSelectionBackground(isSelected: isSelected, tint: washTint, washID: washID))
             .contentShape(.rect)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
@@ -55,6 +62,28 @@ extension View {
             .frame(maxWidth: .infinity, minHeight: SidebarMetrics.headerMinHeight, alignment: .leading)
             .contentShape(.rect)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct SidebarSelectionBackground: ViewModifier {
+    let isSelected: Bool
+    let tint: Color?
+    let washID: AnyHashable?
+
+    func body(content: Content) -> some View {
+        if let washID {
+            content.transformAnchorPreference(key: SidebarWashPreference.self, value: .bounds) { source, row in
+                source = isSelected
+                    ? SidebarWashSource(lines: source.lines, group: source.group, row: row, rowID: washID, tint: tint)
+                    : SidebarWashSource()
+            }
+        } else {
+            content
+                .backgroundPreferenceValue(SidebarWashPreference.self) { source in
+                    SidebarSelectionFill(isSelected: isSelected, tint: tint, lines: source.lines)
+                }
+                .transformPreference(SidebarWashPreference.self) { $0 = SidebarWashSource() }
+        }
     }
 }
 

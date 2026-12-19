@@ -37,6 +37,9 @@ struct ToolCallRow: View, ThemedView {
                 board: proposalBoard,
                 fallback: { ChildSessionFormats.proposalFallback(of: call) }
             )
+        } else if let subagentOpener, let runID = call.workflowLaunch?.runID,
+                  let run = subagentOpener.workflowRun(forRunID: runID) {
+            WorkflowRunRow(run: run, opener: subagentOpener)
         } else if let subagentOpener, let subagent = spawnedSubagent(opener: subagentOpener) {
             SubagentRow(
                 subagent: subagent,
@@ -81,27 +84,44 @@ struct ToolCallRow: View, ThemedView {
             }
             .padding(.top, 4)
         } label: {
-            HStack(spacing: 4) {
-                Label {
-                    Text(summaryText)
-                } icon: {
-                    icon
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: Self.iconSpacing) {
+                        icon.frame(width: Self.iconWidth)
+                        Text(summaryText)
+                    }
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if isAwaitingResult {
-                    WorkingEllipsis(color: colors.activity)
+                    if isAwaitingResult {
+                        WorkingEllipsis(color: colors.activity)
+                            .fixedSize()
+                    }
+                }
+                if let specifics = specificsLine {
+                    Text(specifics)
+                        .font(call.summary.specificsStyle == .code ? typography.caption.mono : typography.caption.font)
+                        .emphasis(.subtle)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.leading, Self.iconWidth + Self.iconSpacing)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .font(typography.caption.font)
             .emphasis(.secondary)
         }
+        .disclosureGroupStyle(FirstLineChevronStyle(callID: call.id, accessibilityLabel: summaryText))
         .listItemPadding(vertical: false)
     }
 
-    /// The one-liner: the tool's name in prose, then the detail it carries in
-    /// whichever face suits it.
+    /// The description alone, or for a tool with none, its name and the detail
+    /// it carries in whichever face suits it.
     private var summaryText: AttributedString {
+        if let description = call.summary.description {
+            var text = AttributedString(description)
+            if call.summary.descriptionStyle == .code { text.font = typography.caption.mono }
+            return text
+        }
         var text = AttributedString(call.summary.name)
         guard let detail = call.summary.detail else { return text }
         text.append(AttributedString(": "))
@@ -112,6 +132,23 @@ struct ToolCallRow: View, ThemedView {
         text.append(tail)
         return text
     }
+
+    /// The specifics under the description. The
+    /// expanded body repeats them, except a multi-file change, whose diff
+    /// carries no single path.
+    private var specificsLine: String? {
+        guard call.summary.description != nil,
+              !expanded || !expandedBodyRepeatsSpecifics else { return nil }
+        return call.summary.specifics
+    }
+
+    private var expandedBodyRepeatsSpecifics: Bool {
+        if case .diff(let diff) = call.input { return diff.path != nil }
+        return true
+    }
+
+    private static let iconWidth: CGFloat = 16
+    private static let iconSpacing: CGFloat = 4
 
     /// Whether the call has been sent and nothing has come back, which the
     /// collapsed line says with a working indicator so a slow command reads
@@ -246,12 +283,70 @@ struct ToolCallRow: View, ThemedView {
         case "Read": "doc.text"
         case "Write", "Edit": "pencil"
         case "Grep", "Glob": "magnifyingglass"
-        case "Agent": StatusSymbol.subagents.name
+        case "Agent", WorkflowLaunch.toolName: StatusSymbol.subagents.name
         case "Skill": "sparkles"
         case "WebFetch", "WebSearch": "globe"
         default: "wrench.and.screwdriver"
         }
     }
+}
+
+/// A disclosure whose chevron sits on the label's first line, so a label
+/// with a second line beneath it keeps the chevron beside the icon.
+private struct FirstLineChevronStyle: DisclosureGroupStyle {
+    let callID: String
+    let accessibilityLabel: AttributedString
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .frame(width: 12)
+                    configuration.label
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(accessibilityLabel))
+            .accessibilityValue(configuration.isExpanded ? "expanded" : "collapsed")
+            .accessibilityHint("Shows or hides the call's input and result")
+            .accessibilityAddTraits(.isButton)
+            .plumeID(
+                AccessibilityID.toolCallRow,
+                label: callID,
+                value: configuration.isExpanded ? "expanded" : "collapsed",
+                invoke: { configuration.isExpanded.toggle() }
+            )
+            if configuration.isExpanded {
+                configuration.content
+                    .padding(.leading, 16)
+            }
+        }
+    }
+}
+
+#Preview("Tool descriptions") {
+    let call = ToolCall(
+        id: "d1",
+        name: "Bash",
+        summary: ToolCallSummary(
+            name: "Bash", detail: "xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests",
+            description: "Run the unit tests",
+            specifics: "xcodebuild -scheme Plume -destination 'platform=macOS' test -only-testing:PlumeTests"
+        ),
+        input: .code(language: "sh", text: "xcodebuild -scheme Plume test"),
+        result: "Test run passed"
+    )
+    return VStack(alignment: .leading, spacing: 16) {
+        ToolCallRow(call: call)
+    }
+    .padding()
 }
 
 #Preview {

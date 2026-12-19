@@ -52,6 +52,13 @@ protocol AgentSession: AnyObject, Observable {
     var hasReportedModeAndModel: Bool { get }
 
     var queuedMessages: [[UserContentBlock]] { get }
+    /// Every message `removeQueuedMessage` took off the queue, oldest first,
+    /// so whoever queued one can tell it never went to the agent.
+    var withdrawnQueuedMessages: [[UserContentBlock]] { get }
+    /// Messages written to the CLI that its transcript does not carry yet.
+    var sentMessages: [OptimisticSentMessage] { get }
+    /// Releases the sent messages `transcript` now carries.
+    func settleSentMessages(against transcript: [ChatMessage])
 
     /// Whether the CLI can propose a plan for approval. False hides the plan
     /// dock outright — a CLI without the concept never produces one, and an
@@ -92,10 +99,7 @@ extension AgentSession {
 
     var isRemotelyControlled: Bool {
         guard !hasExited, let session = self as? HeadlessSession else { return false }
-        switch session.remoteControl {
-        case .connected, .connecting: return true
-        case .disconnected, .failed: return false
-        }
+        return session.remoteControl.isOnOrConnecting
     }
     var supportsSteering: Bool { false }
     var canSteer: Bool { false }

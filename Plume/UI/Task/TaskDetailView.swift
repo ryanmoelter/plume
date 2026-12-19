@@ -3,52 +3,176 @@ import SwiftData
 
 struct TaskDetailView: View {
     @Bindable var task: WorkTask
+    let showsAgentProviders: Bool
+    @Environment(\.modelContext) private var context
+    @Environment(\.openTaskTab) private var openTaskTab
 
     /// Where the divider is while it is being dragged, written to the task
     /// once on release rather than on every pointer move. Held here so the
     /// strips follow the drag along with the content.
     @State private var draggedFraction: Double?
+    @State private var openingOwner = UUID()
+    /// The task whose tab content is mounted. A switch changes the strip
+    /// first, then unmounts the old content in the next turn and mounts the
+    /// new content in the one after, so no turn does two of the three.
+    @State private var contentTask: WorkTask?
+    @State private var contentRequest = ContentMountRequest()
+    @State private var readinessOwner = UUID()
 
     var body: some View {
+        HStack(spacing: 0) {
+            tabs
+            // A file clicked in the pane would open a local-diff tab in the surface.
+            if ReviewPaneVisibility.shared.isShown && AppSettings.shared.labsReviewEnabled && !task.isSurface {
+                Divider()
+                ReviewDetailPane(task: task)
+                    .frame(width: 300)
+            }
+        }
+        .background(WindowProbe { window in
+            PullRequestOpening.shared.setWindow(window, for: openingOwner)
+            MarkdownTabOpening.shared.setWindow(window, for: openingOwner)
+            ContentReadiness.shared.setWindow(window.map(ObjectIdentifier.init), for: readinessOwner)
+        })
+        .onChange(of: task.id, initial: true) { old, _ in
+            registerPullRequestOpening()
+            if old != task.id, MarkdownOpenPrompt.shared.request?.taskID == old { MarkdownOpenPrompt.shared.dismiss() }
+        }
+        .onAppear { registerPullRequestOpening() }
+        .onChange(of: task.id, initial: true) { old, new in
+            if old != new { ContentReadiness.shared.setContent(nil, mountedBy: readinessOwner) }
+            mountContent(of: task)
+        }
+        .onAppear { if contentTask == nil { mountContent(of: task) } }
+        .onDisappear {
+            ContentReadiness.shared.setContent(nil, mountedBy: readinessOwner)
+            ContentReadiness.shared.setWindow(nil, for: readinessOwner)
+            contentRequest.taskID = nil
+            contentTask = nil
+            PullRequestOpening.shared.unregister(owner: openingOwner)
+            MarkdownTabOpening.shared.unregister(owner: openingOwner)
+        }
+        .navigationTitle(TitleStore.shared.displayTitle(for: task))
+        .sheet(isPresented: openPullRequestPromptShown) {
+            OpenPullRequestSheet(task: task)
+        }
+    }
+
+    private func registerPullRequestOpening() {
+        if task.isSurface {
+            MarkdownTabOpening.shared.suspend(owner: openingOwner)
+        } else {
+            MarkdownTabOpening.shared.register(owner: openingOwner) { [task, context] path in
+                TaskStore.openMarkdownTab(path: path, in: task, context: context)
+            }
+        }
+        PullRequestOpening.shared.register(owner: openingOwner) { [task, context, openTaskTab] reference in
+            guard task.isReviewsSurface else {
+                ReviewNavigation.openPullRequest(reference, in: task, context: context)
+                return
+            }
+            let opened = ReviewQueueOpening.open(
+                reference, root: ReviewQueueStore.shared.root(for: reference), in: context
+            )
+            if opened.task.id != task.id { openTaskTab?(opened.task.id, opened.tab.id) }
+        }
+    }
+
+    private var openPullRequestPromptShown: Binding<Bool> {
+        Binding(
+            get: { OpenPullRequestPrompt.shared.taskID == task.id },
+            set: { if !$0 { OpenPullRequestPrompt.shared.taskID = nil } }
+        )
+    }
+
+    private var tabs: some View {
         GeometryReader { proxy in
             let panes = task.panes
             let shown = task.paneTabIDs(in: panes)
             let committed = layout(panes: panes.count, fraction: task.splitFraction, width: proxy.size.width)
             let live = draggedFraction.map { layout(panes: panes.count, fraction: $0, width: proxy.size.width) } ?? committed
             VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(live.panes.indices, id: \.self) { pane in
-                        if pane > 0 {
-                            Rectangle()
-                                .fill(.separator)
-                                .frame(width: SplitLayout.dividerWidth)
+                SwitchStripHost {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            ForEach(live.panes.indices, id: \.self) { pane in
+                                if pane > 0 {
+                                    Rectangle()
+                                        .fill(.separator)
+                                        .frame(width: SplitLayout.dividerWidth)
+                                }
+                                TabStripView(
+                                    task: task,
+                                    pane: pane,
+                                    paneCount: panes.count,
+                                    tabs: panes.indices.contains(pane) ? panes[pane] : [],
+                                    shown: Set(shown),
+                                    showsAgentProviders: showsAgentProviders
+                                )
+                                .frame(width: live.panes[pane].width)
+                            }
                         }
-                        TabStripView(
-                            task: task,
-                            pane: pane,
-                            paneCount: panes.count,
-                            tabs: panes.indices.contains(pane) ? panes[pane] : [],
-                            shown: Set(shown)
-                        )
-                        .frame(width: live.panes[pane].width)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Divider()
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                Divider()
-                TabContentView(
-                    task: task,
-                    panes: panes,
-                    shown: shown,
-                    layout: live,
-                    committedLayout: committed,
-                    draggedFraction: $draggedFraction
-                )
+                Group {
+                    if let contentTask, !contentTask.isDeleted {
+                        // One call for both tasks, so the outgoing content
+                        // keeps its identity through the strip's turn.
+                        let isOutgoing = contentTask !== task
+                        let outgoing = isOutgoing ? outgoingLayout(of: contentTask, width: proxy.size.width) : nil
+                        TabContentView(
+                            task: contentTask,
+                            panes: outgoing?.panes ?? panes,
+                            shown: outgoing?.shown ?? TabContentHold.shared.shown(for: task.id) ?? shown,
+                            layout: outgoing?.layout ?? live,
+                            committedLayout: outgoing?.layout ?? committed,
+                            draggedFraction: isOutgoing ? .constant(nil) : $draggedFraction
+                        )
+                        .environment(\.contentReadinessOwner, readinessOwner)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .background { TabSwitchTransitionAnchor(task: task, layout: live) }
+                .overlay { MarkdownOpenPaletteHost(task: task) }
             }
         }
-        .navigationTitle(TitleStore.shared.displayTitle(for: task))
+    }
+
+    /// The task being left, as it was, for the turn that changes the strip.
+    private func outgoingLayout(of outgoing: WorkTask, width: CGFloat) -> (panes: [[TaskTab]], shown: [UUID], layout: SplitLayout) {
+        let panes = outgoing.panes
+        return (panes, outgoing.paneTabIDs(in: panes), layout(panes: panes.count, fraction: outgoing.splitFraction, width: width))
+    }
+
+    private func mountContent(of incoming: WorkTask) {
+        let taskID = incoming.id
+        guard contentRequest.taskID != taskID else { return }
+        contentRequest.taskID = taskID
+        let request = contentRequest
+        let mount: @MainActor () -> Void = {
+            guard request.taskID == taskID else { return }
+            contentTask = incoming
+            ContentReadiness.shared.setContent(taskID, mountedBy: readinessOwner)
+        }
+        AfterCommit.perform {
+            guard request.taskID == taskID else { return }
+            guard contentTask != nil else { return mount() }
+            contentTask = nil
+            AfterCommit.perform(mount)
+        }
     }
 
     private func layout(panes: Int, fraction: Double, width: CGFloat) -> SplitLayout {
         SplitLayout(paneCount: panes, fraction: fraction, width: width, minimumPaneWidth: WindowMetrics.paneMinimumWidth)
     }
+}
+
+/// The task the latest switch asked to mount, so a mount a newer switch
+/// overtook does nothing.
+@MainActor
+private final class ContentMountRequest {
+    var taskID: UUID?
 }

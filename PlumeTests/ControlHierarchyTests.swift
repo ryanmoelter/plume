@@ -7,18 +7,18 @@ import Testing
 /// Hosts real views in an `NSWindow` and checks what the control server sees:
 /// `plumeID` registers a hosted SwiftUI control with a real frame, the text
 /// dump names text and disabled controls and skips hidden views, a
-/// substring resolves to a rect inside its text view, and a synthetic hover
+/// substring resolves to a rect inside its text view, a synthetic click fires
+/// a SwiftUI tap gesture, and a synthetic hover
 /// reaches a `plumeHover` region and draws the overlay cursor. None of it
-/// changes the frontmost application.
+/// activates the app.
 ///
 /// Needs a GUI session, like `SurfaceCommandTests`; from a headless shell the
 /// windows never lay out.
 @MainActor
+@Suite(.serialized)
 struct ControlHierarchyTests {
     @Test func plumeIDRegistersAHostedControlWithItsFrame() async throws {
-        // No `removeAll()`: tests in this suite run in parallel, and emptying
-        // the shared registry would drop another test's live entries, which
-        // are never registered again. Every lookup is scoped to this window.
+        // Other suites register controls in parallel, so scope lookups to this window.
         let registry = ControlRegistry.shared
         let host = NSHostingView(rootView:
             VStack {
@@ -32,7 +32,7 @@ struct ControlHierarchyTests {
         func mine(_ id: String) -> [ControlEntry] {
             registry.entries(id: id, windowNumber: window.windowNumber).map(\.entry)
         }
-        try await settle {
+        try await settle(window) {
             ["probe-text", "probe-button"].allSatisfy { id in
                 mine(id).count == 1 && mine(id).allSatisfy { $0.frame.width > 0 }
             }
@@ -62,10 +62,10 @@ struct ControlHierarchyTests {
         let host = NSHostingView(rootView: InvokeProbe(model: model).frame(width: 100, height: 40))
         let window = makeWindow(content: host, size: CGSize(width: 100, height: 40))
         defer { window.close() }
-        try await settle { registry.entries(id: "probe-latest-invoke").contains { $0.entry.window === window } }
+        try await settle(window) { registry.entries(id: "probe-latest-invoke").contains { $0.entry.window === window } }
 
         model.target = "B"
-        try await settle()
+        try await settle(window)
         _ = try await InProcessControlBackend(registry: registry).invoke(.control(id: "probe-latest-invoke", index: nil, label: nil))
         #expect(model.hits == ["B"])
     }
@@ -115,12 +115,12 @@ struct ControlHierarchyTests {
     }
 
     @Test func aSubstringResolvesToARectInsideItsTextView() async throws {
-        let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let textView = NSTextView(frame: CGRect(x: 0, y: 0, width: 300, height: 60))
         textView.string = "hello world, hello again"
         let window = makeWindow(content: textView, size: CGSize(width: 300, height: 60))
         defer { window.close() }
-        try await settle()
+        try await settle(window)
+        let wasActive = NSApp.isActive
 
         let first = try #require(TextSpanLocator.locate("hello", occurrence: 0, in: [textView]))
         let second = try #require(TextSpanLocator.locate("hello", occurrence: 1, in: [textView]))
@@ -131,13 +131,28 @@ struct ControlHierarchyTests {
         #expect(TextSpanLocator.locate("absent", occurrence: 0, in: [textView]) == nil)
 
         await SyntheticClick.perform(at: CGPoint(x: first.rectInWindow.midX, y: first.rectInWindow.midY), in: window)
-        #expect(NSWorkspace.shared.frontmostApplication?.processIdentifier == before)
+        #expect(wasActive || !NSApp.isActive)
+    }
+
+    @Test func aClickFiresATapGestureInAHostedView() async throws {
+        let taps = Hovered()
+        let host = NSHostingView(rootView:
+            VStack(spacing: 0) {
+                Color.red.frame(width: 200, height: 50).onTapGesture { taps.log.append("top") }
+                Color.blue.frame(width: 200, height: 50).onTapGesture { taps.log.append("bottom") }
+            }
+        )
+        let window = makeWindow(content: host, size: CGSize(width: 200, height: 100))
+        defer { window.close() }
+        try await settle(window)
+        let wasActive = NSApp.isActive
+
+        await SyntheticClick.perform(at: CGPoint(x: 100, y: 25), in: window)
+        #expect(taps.log == ["bottom"])
+        #expect(wasActive || !NSApp.isActive)
     }
 
     @Test func syntheticHoverReachesAPlumeHoverRegionAndShowsTheOverlay() async throws {
-        let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        // No `removeAll()`, for the same reason as the control registry: the
-        // regions are filtered to this window below.
         let registry = HoverRegistry.shared
         let hovered = Hovered()
         let host = NSHostingView(rootView:
@@ -148,10 +163,11 @@ struct ControlHierarchyTests {
         )
         let window = makeWindow(content: host, size: CGSize(width: 200, height: 100))
         defer { window.close() }
-        try await settle {
+        try await settle(window) {
             let mine = registry.all.filter { $0.window === window }
             return mine.count == 2 && mine.allSatisfy { $0.frame.width > 0 }
         }
+        let wasActive = NSApp.isActive
 
         SyntheticHover.move(to: CGPoint(x: 100, y: 75), in: window)
         #expect(hovered.top == true && hovered.bottom == false, "\(hovered.log)")
@@ -167,7 +183,7 @@ struct ControlHierarchyTests {
         overlay.remove()
         #expect(window.childWindows?.isEmpty ?? true)
         #expect(ControlOverlay.existing(for: window) == nil)
-        #expect(NSWorkspace.shared.frontmostApplication?.processIdentifier == before)
+        #expect(wasActive || !NSApp.isActive)
     }
 
     @MainActor @Observable
@@ -199,19 +215,32 @@ struct ControlHierarchyTests {
         // release it a second time and crash inside a pending window animation.
         window.isReleasedWhenClosed = false
         window.contentView = content
+        window.setFrameOrigin(Self.originAwayFromPointer(for: window.frame.size))
         window.orderFrontRegardless()
         return window
     }
 
-    /// Registration lands a few run-loop turns after the window shows, and
-    /// later still when the whole test target runs alongside; poll for the
-    /// registered state rather than sleeping a fixed time.
-    private func settle(until ready: () -> Bool = { true }, deadline: Duration = .seconds(10)) async throws {
-        let start = ContinuousClock.now
-        repeat {
+    /// `plumeHover` forwards the real pointer's hover too, so a window under
+    /// the real pointer would hear hovers the test never sent.
+    private static func originAwayFromPointer(for size: CGSize) -> CGPoint {
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return .zero }
+        return CGPoint(
+            x: pointer.x < visible.midX ? visible.maxX - size.width : visible.minX,
+            y: pointer.y < visible.midY ? visible.maxY - size.height : visible.minY
+        )
+    }
+
+    /// Lays the window out on every turn, so registration never waits for a
+    /// display cycle, and counts turns rather than wall time: a full run can
+    /// hold the main actor for most of a minute between two turns.
+    private func settle(_ window: NSWindow, until ready: () -> Bool = { true }, turns: Int = 200) async throws {
+        for turn in 1...turns {
+            window.contentView?.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(50))
-            if ready() && ContinuousClock.now - start > .milliseconds(100) { return }
-        } while ContinuousClock.now - start < deadline
-        Issue.record("registration did not settle in \(deadline): controls=\(ControlRegistry.shared.entries().map { "\($0.entry.id) \($0.entry.frame) w=\($0.entry.window?.windowNumber ?? -1)" }) hovers=\(HoverRegistry.shared.all.map { "\($0.frame) w=\($0.window?.windowNumber ?? -1)" })")
+            if turn >= 2, ready() { return }
+        }
+        Issue.record("registration did not settle in \(turns) turns: controls=\(ControlRegistry.shared.entries().map { "\($0.entry.id) \($0.entry.frame) w=\($0.entry.window?.windowNumber ?? -1)" }) hovers=\(HoverRegistry.shared.all.map { "\($0.frame) w=\($0.window?.windowNumber ?? -1)" })")
     }
 }

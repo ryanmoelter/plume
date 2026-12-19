@@ -15,6 +15,126 @@ enum ChatListMotion {
         return Set(current).subtracting(previous)
     }
 
+    /// The pieces of a transcript row that just replaced an optimistic row,
+    /// each keyed to the optimistic piece it takes over from. The list
+    /// treats each pair as one row changing hands: no grow-in for the new
+    /// piece, and the old one's height and anchors carry over.
+    ///
+    /// `rows` looks up the messages behind both builds' user pieces. A
+    /// departed optimistic row pairs first with the new row its `sentID`
+    /// names, then with the earliest new row carrying its text, and only
+    /// ever with a row the user sent: a task notification arriving in the
+    /// same build grows in on its own. The pieces of a pair match by
+    /// position within the row, and a new piece past the old row's last
+    /// grows in like any arrival. The toggle row of the turn the old row
+    /// opened hands off to the new row's, since the turn's key is the id of
+    /// the message that opened it.
+    ///
+    /// The working indicator also hands off to the collapsed live turn's
+    /// row when the row replaces it, so the line stays put rather than
+    /// fading out while the row grows in beside it.
+    static func handoffs(
+        previous: [ChatPiece],
+        current: [ChatPiece],
+        rows: (String) -> ChatMessage?
+    ) -> [String: String] {
+        let currentIDs = Set(current.map(\.id))
+        let previousIDs = Set(previous.map(\.id))
+        var handoffs = indicatorHandoff(previous: previous, current: current, previousIDs: previousIDs, currentIDs: currentIDs)
+        let currentMessageIDs = Set(current.map(\.messageID))
+        let departed = orderedMessageIDs(of: previous) {
+            $0.role == .user && OptimisticRow.isOptimistic(messageID: $0.messageID)
+                && !currentIDs.contains($0.id) && !currentMessageIDs.contains($0.messageID)
+        }.compactMap(rows)
+        guard !departed.isEmpty else { return handoffs }
+        let previousMessageIDs = Set(previous.map(\.messageID))
+        let arrived = orderedMessageIDs(of: current) {
+            $0.role == .user && !OptimisticRow.isOptimistic(messageID: $0.messageID)
+                && !previousMessageIDs.contains($0.messageID)
+        }.compactMap(rows)
+
+        for (old, new) in pairs(departed: departed, arrived: arrived) {
+            let oldPieces = previous.filter { $0.messageID == old }.map(\.id)
+            let newPieces = current.filter { $0.messageID == new }.map(\.id)
+            for (id, oldID) in zip(newPieces, oldPieces) {
+                handoffs[id] = oldID
+            }
+            let oldToggle = ChatTurnCollapse.toggleID(old)
+            let newToggle = ChatTurnCollapse.toggleID(new)
+            if previousIDs.contains(oldToggle), currentIDs.contains(newToggle) {
+                handoffs[newToggle] = oldToggle
+            }
+            let oldSummary = ChatTurnSummaryPiece.id(old)
+            let newSummary = ChatTurnSummaryPiece.id(new)
+            if previousIDs.contains(oldSummary), currentIDs.contains(newSummary) {
+                handoffs[newSummary] = oldSummary
+            }
+        }
+        return handoffs
+    }
+
+    private static func indicatorHandoff(
+        previous: [ChatPiece],
+        current: [ChatPiece],
+        previousIDs: Set<String>,
+        currentIDs: Set<String>
+    ) -> [String: String] {
+        guard let indicator = previous.first(where: { $0.content == .working }), !currentIDs.contains(indicator.id) else {
+            return [:]
+        }
+        let row = current.first { piece in
+            guard !previousIDs.contains(piece.id), case .turnToggle(let toggle) = piece.content else { return false }
+            return toggle.activity != nil && !toggle.isExpanded
+        }
+        return row.map { [$0.id: indicator.id] } ?? [:]
+    }
+
+    /// Each departed optimistic row paired with the arrived row that is its
+    /// transcript copy: first the row its `sentID` names, then the earliest
+    /// carrying its text, and only ever a row the user sent.
+    static func pairs(departed: [ChatMessage], arrived: [ChatMessage]) -> [(old: String, new: String)] {
+        var arrived = arrived.filter(\.isSentByUser)
+        var pairs: [(old: String, new: String)] = []
+        var unnamed: [ChatMessage] = []
+        for row in departed {
+            if let sentID = row.sentID,
+               let index = arrived.firstIndex(where: { $0.id == sentID || $0.sentID == sentID }) {
+                pairs.append((row.id, arrived.remove(at: index).id))
+            } else {
+                unnamed.append(row)
+            }
+        }
+        for row in unnamed {
+            let text = OptimisticRow.text(of: row)
+            guard let index = arrived.firstIndex(where: { OptimisticRow.carries($0, text: text) }) else { continue }
+            pairs.append((row.id, arrived.remove(at: index).id))
+        }
+        return pairs
+    }
+
+    /// `new`, plus the pairs of `carried` whose new piece is still in
+    /// `current`. A second rebuild before the list updates finds nothing
+    /// departing, so it would otherwise drop the first rebuild's pairs. The
+    /// list ignores a pair whose old piece it no longer holds.
+    ///
+    /// The working indicator's pair is never carried: its id comes back
+    /// every turn, so a carried pair would hand a later turn's indicator,
+    /// and any anchor on it, to an old turn's row.
+    static func handoffs(_ new: [String: String], carrying carried: [String: String], current: [String]) -> [String: String] {
+        guard !carried.isEmpty else { return new }
+        let currentIDs = Set(current)
+        let kept = carried.filter { currentIDs.contains($0.key) && $0.value != ChatPieceSplitter.workingID }
+        return new.merging(kept) { new, _ in new }
+    }
+
+    private static func orderedMessageIDs(of pieces: [ChatPiece], where include: (ChatPiece) -> Bool) -> [String] {
+        var seen: Set<String> = []
+        return pieces.compactMap { piece in
+            guard include(piece), seen.insert(piece.messageID).inserted else { return nil }
+            return piece.messageID
+        }
+    }
+
     /// A change under a point is invisible, but easing it would re-lay out
     /// the list on every frame of the ease, and realizing a row often
     /// measures it a fraction of a point off its last measurement.

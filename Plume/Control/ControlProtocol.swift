@@ -29,6 +29,7 @@ nonisolated struct ControlServerRequest: Decodable {
         case "clickSpan": command = .clickSpan(try ClickSpanParams(from: decoder))
         case "click": command = .click(try ClickParams(from: decoder))
         case "pointerDrag": command = .pointerDrag(try PointerDragParams(from: decoder))
+        case "scroll": command = .scroll(try ScrollParams(from: decoder))
         case "screenshot": command = .screenshot(try ScreenshotParams(from: decoder))
         case "recordStart": command = .recordStart(try RecordStartParams(from: decoder))
         case "recordStop": command = .recordStop
@@ -50,6 +51,8 @@ nonisolated struct ControlServerRequest: Decodable {
         case "tab.split": command = .splitTab(try TabMoveParams(from: decoder))
         case "sidebar.reveal": command = .revealInSidebar(try SidebarRevealParams(from: decoder))
         case "tab.status": command = .setTabStatus(try TabStatusParams(from: decoder))
+        case "tab.title": command = .setTabTitle(try TabTitleParams(from: decoder))
+        case "task.rename": command = .renameTask(try TaskRenameParams(from: decoder))
         case "child-session.start": command = .startChildSession(try ChildSessionStartParams(from: decoder))
         case "child-session.report": command = .reportChildSession(try ChildSessionReportParams(from: decoder))
         case "child-session.propose": command = .proposeChildSession(try ChildSessionProposeParams(from: decoder))
@@ -59,8 +62,25 @@ nonisolated struct ControlServerRequest: Decodable {
         case "child-session.offer": command = .offerChildSession(try ChildSessionProposeParams(from: decoder))
         case "child-session.offers": command = .listChildSessionOffers(try ChildSessionProposalsParams(from: decoder))
         case "child-session.offer.answer": command = .answerChildSessionOffer(try ChildSessionOfferAnswerParams(from: decoder))
+        case "child-session.close": command = .closeChildSession(try ChildSessionCloseParams(from: decoder))
+        case "child-session.message": command = .messageChildSession(try ChildSessionMessageParams(from: decoder))
+        case "child-session.take-held": command = .takeHeldChildSessionNotes(try ChildSessionProposalsParams(from: decoder))
         case "injectUsage": command = .injectUsage(try InjectUsageParams(from: decoder))
         case "scrollTo": command = .scrollTo(try ScrollToParams(from: decoder))
+        case "sidebar.width": command = .sidebarWidth(try SidebarWidthParams(from: decoder))
+        case "appearance": command = .appearance(try AppearanceParams(from: decoder))
+        case "activate": command = .activate(try ActivateParams(from: decoder))
+        case "menu.open": command = .openMenu(try MenuOpenParams(from: decoder))
+        case "menu.items": command = .menuItems
+        case "menu.pick": command = .pickMenuItem(try MenuPickParams(from: decoder))
+        case "menu.close": command = .closeMenus
+        case "menu.screenshot": command = .menuScreenshot(try MenuScreenshotParams(from: decoder))
+        case "markdown.open": command = .openMarkdown(try MarkdownOpenParams(from: decoder))
+        case "markdown.state": command = .markdownState(try MarkdownTabParams(from: decoder))
+        case "markdown.save": command = .saveMarkdown(try MarkdownTabParams(from: decoder))
+        case "markdown.alert": command = .markdownAlert(try MarkdownAlertParams(from: decoder))
+        case "markdown.undo": command = .undoMarkdown(try MarkdownTabParams(from: decoder))
+        case "markdown.redo": command = .redoMarkdown(try MarkdownTabParams(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .command, in: container, debugDescription: "unknown command \"\(name)\""
@@ -78,6 +98,7 @@ nonisolated enum ControlCommand {
     case clickSpan(ClickSpanParams)
     case click(ClickParams)
     case pointerDrag(PointerDragParams)
+    case scroll(ScrollParams)
     case screenshot(ScreenshotParams)
     case recordStart(RecordStartParams)
     case recordStop
@@ -99,6 +120,8 @@ nonisolated enum ControlCommand {
     case splitTab(TabMoveParams)
     case revealInSidebar(SidebarRevealParams)
     case setTabStatus(TabStatusParams)
+    case setTabTitle(TabTitleParams)
+    case renameTask(TaskRenameParams)
     case startChildSession(ChildSessionStartParams)
     case reportChildSession(ChildSessionReportParams)
     case proposeChildSession(ChildSessionProposeParams)
@@ -108,25 +131,94 @@ nonisolated enum ControlCommand {
     case offerChildSession(ChildSessionProposeParams)
     case listChildSessionOffers(ChildSessionProposalsParams)
     case answerChildSessionOffer(ChildSessionOfferAnswerParams)
+    case closeChildSession(ChildSessionCloseParams)
+    case messageChildSession(ChildSessionMessageParams)
+    case takeHeldChildSessionNotes(ChildSessionProposalsParams)
     case injectUsage(InjectUsageParams)
     case scrollTo(ScrollToParams)
+    case sidebarWidth(SidebarWidthParams)
+    case appearance(AppearanceParams)
+    case activate(ActivateParams)
+    case openMenu(MenuOpenParams)
+    case menuItems
+    case pickMenuItem(MenuPickParams)
+    case closeMenus
+    case menuScreenshot(MenuScreenshotParams)
+    case openMarkdown(MarkdownOpenParams)
+    case markdownState(MarkdownTabParams)
+    case saveMarkdown(MarkdownTabParams)
+    case markdownAlert(MarkdownAlertParams)
+    case undoMarkdown(MarkdownTabParams)
+    case redoMarkdown(MarkdownTabParams)
 }
 
 /// Scrolls the scroll view under `target` until the control is visible, or
-/// the largest one in the window to an `edge` (`top` or `bottom`) — for rows
-/// a lazy container hasn't mounted, which have no registered control yet.
+/// scrolls one scroll view to an `edge` (`top` or `bottom`), to an `offset`
+/// from its top, or `by` a signed distance (positive is down). `within` names
+/// a control inside the scroll view to use; without it, the window's largest
+/// scroll view.
 nonisolated struct ScrollToParams: Decodable, Equatable {
     var target: ControlTarget?
     var edge: String?
+    var offset: Double?
+    var by: Double?
+    var within: ControlTarget?
     var windowNumber: Int?
 
-    func validate() throws {
-        switch (target, edge) {
-        case (nil, nil): throw ControlError.badParams("scrollTo needs a target or an edge")
-        case (.some, .some): throw ControlError.badParams("scrollTo takes target or edge, not both")
-        default: break
+    enum Destination: Equatable {
+        case control(ControlTarget)
+        case top
+        case bottom
+        case offset(Double)
+        case by(Double)
+    }
+
+    func destination() throws -> Destination {
+        let given = [target != nil, edge != nil, offset != nil, by != nil].filter { $0 }.count
+        guard given == 1 else {
+            throw ControlError.badParams(given == 0
+                ? "scrollTo needs a target, an edge, an offset or by"
+                : "scrollTo takes one of target, edge, offset and by")
+        }
+        if let target {
+            guard within == nil else { throw ControlError.badParams("scrollTo finds a target's own scroll view; within goes with edge, offset or by") }
+            return .control(target)
+        }
+        if let offset { return .offset(offset) }
+        if let by { return .by(by) }
+        switch edge {
+        case "top": return .top
+        case "bottom": return .bottom
+        default: throw ControlError.badParams("edge is top or bottom")
         }
     }
+}
+
+/// The scroll view's position after a `scrollTo`, in points from the top of
+/// its document.
+nonisolated struct ScrollToResult: Codable, Equatable {
+    var offset: Double
+    var maxOffset: Double
+    var visibleHeight: Double
+    var documentHeight: Double
+    var frame: Rect
+}
+
+/// Sets the sidebar's width, clamped to its range. Without `width`, reads it.
+nonisolated struct SidebarWidthParams: Decodable, Equatable {
+    var width: Double?
+    /// Expands a collapsed sidebar before `width` applies.
+    var expand: Bool?
+    var windowNumber: Int?
+}
+
+/// `width` is 0 while `isCollapsed`.
+nonisolated struct SidebarWidthResult: Codable, Equatable {
+    var width: Double
+    var isCollapsed: Bool
+    var requested: Double?
+    var minimum: Double
+    var maximum: Double
 }
 
 /// Sets the window's content size, in points. With `live`, the size steps
@@ -177,6 +269,42 @@ nonisolated struct ResizeResult: Codable, Equatable {
     /// Every content size set along the way; one entry unless `live`.
     var sizes: [Size]
     var live: Bool
+    var timing: ResizeTiming?
+}
+
+/// Milliseconds per resize step; `ResizeStepTimer` says what each measures.
+nonisolated struct ResizeTiming: Codable, Equatable {
+    var forcedMs: [Double]
+    var busyMs: [Double]
+    var cpuMs: [Double]
+    var forced: Summary
+    var busy: Summary
+    var cpu: Summary
+
+    nonisolated struct Summary: Codable, Equatable {
+        var median: Double
+        var p90: Double
+        var max: Double
+
+        init(_ values: [Double]) {
+            let sorted = values.sorted()
+            func at(_ fraction: Double) -> Double {
+                sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int((Double(sorted.count - 1) * fraction).rounded()))]
+            }
+            median = at(0.5)
+            p90 = at(0.9)
+            max = sorted.last ?? 0
+        }
+    }
+
+    init(forcedMs: [Double], busyMs: [Double], cpuMs: [Double]) {
+        self.forcedMs = forcedMs.map { ($0 * 100).rounded() / 100 }
+        self.busyMs = busyMs.map { ($0 * 100).rounded() / 100 }
+        self.cpuMs = cpuMs.map { ($0 * 100).rounded() / 100 }
+        forced = Summary(self.forcedMs)
+        busy = Summary(self.busyMs)
+        cpu = Summary(self.cpuMs)
+    }
 }
 
 /// Selects `task` and measures the switch with `SwitchLatencyProbe`,
@@ -194,13 +322,26 @@ nonisolated struct SelectTaskParams: Decodable, Equatable {
     /// Seconds to wait after each switch, so work it deferred doesn't land
     /// in the next one's measurement.
     var settle: Double = 0.3
+    var via: Via = .selection
+    /// With `via: click`, milliseconds between the mouse-down and the mouse-up.
+    var holdMs: Double?
+
+    nonisolated enum Via: String, Decodable, Equatable {
+        /// Sets the selection directly; the clock starts at the change.
+        case selection
+        /// Posts a click on the task's sidebar row; the clock starts at the
+        /// mouse-down.
+        case click
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case task, from, timeout, settle
+        case task, from, timeout, settle, via, holdMs
         case repeatCount = "repeat"
     }
 
-    init(task: String, from: String? = nil, repeatCount: Int = 1, timeout: Double = 5, settle: Double = 0.3) {
+    init(task: String, from: String? = nil, repeatCount: Int = 1, timeout: Double = 5, settle: Double = 0.3, via: Via = .selection, holdMs: Double? = nil) {
+        self.via = via
+        self.holdMs = holdMs.map { max($0, 0) }
         self.task = task
         self.from = from
         self.repeatCount = min(max(repeatCount, 1), Self.repeatLimit)
@@ -215,7 +356,9 @@ nonisolated struct SelectTaskParams: Decodable, Equatable {
             from: try c.decodeIfPresent(String.self, forKey: .from),
             repeatCount: try c.decodeIfPresent(Int.self, forKey: .repeatCount) ?? 1,
             timeout: try c.decodeIfPresent(Double.self, forKey: .timeout) ?? 5,
-            settle: try c.decodeIfPresent(Double.self, forKey: .settle) ?? 0.3
+            settle: try c.decodeIfPresent(Double.self, forKey: .settle) ?? 0.3,
+            via: try c.decodeIfPresent(Via.self, forKey: .via) ?? .selection,
+            holdMs: try c.decodeIfPresent(Double.self, forKey: .holdMs)
         )
     }
 }
@@ -340,10 +483,23 @@ nonisolated struct TaskDescription: Codable, Equatable {
     /// Whether the focused tab has a transcript, so a switch to it waits for
     /// chat rows rather than ending with its first turn.
     var expectsRows: Bool
+    /// Pane by pane, in strip order, so a driver can name a tab for
+    /// `drag text=plume-tab:<id>` or `tab.move`.
+    var tabs: [TabDescription] = []
+}
+
+nonisolated struct TabDescription: Codable, Equatable {
+    var id: String
+    var title: String
+    var kind: String
+    var paneIndex: Int
 }
 
 nonisolated struct TaskListResult: Codable, Equatable {
     var tasks: [TaskDescription]
+    /// The hidden task behind the sidebar's Reviews row, which `tasks`
+    /// leaves out. Nil until something first opens it.
+    var reviewsSurface: TaskDescription?
 }
 
 /// Resolves a `selectTask` query against the window's tasks.
@@ -372,6 +528,7 @@ nonisolated struct InjectUsageParams: Decodable, Equatable {
     var creditUsed: Double?
     var creditLimit: Double?
     var creditBalance: Double?
+    var creditResetsInDays: Double?
     var isUsingOverage: Bool?
     /// Sets the persisted "Always show credit and Fable quota" setting.
     var alwaysShow: Bool?
@@ -391,6 +548,14 @@ nonisolated struct InjectUsageParams: Decodable, Equatable {
         }
         if fableResetsInHours != nil, fable == nil {
             throw ControlError.badParams("fableResetsInHours needs fable")
+        }
+        if let creditResetsInDays {
+            guard creditUsed != nil || creditLimit != nil || creditBalance != nil else {
+                throw ControlError.badParams("creditResetsInDays needs a credit reading")
+            }
+            guard creditResetsInDays > 0 else {
+                throw ControlError.badParams("creditResetsInDays must be positive")
+            }
         }
     }
 
@@ -506,14 +671,22 @@ nonisolated struct ClickParams: Decodable {
     var y: Double
     var windowNumber: Int?
     var clickCount: Int = 1
+    /// Milliseconds between the mouse-down and the mouse-up.
+    var holdMs: Double?
+    /// Times the click with `SwitchLatencyProbe`, from the mouse-down.
+    var measure = false
+    var timeout: Double = 5
 
-    private enum CodingKeys: String, CodingKey { case x, y, windowNumber, clickCount }
+    private enum CodingKeys: String, CodingKey { case x, y, windowNumber, clickCount, holdMs, measure, timeout }
 
-    init(x: Double, y: Double, windowNumber: Int? = nil, clickCount: Int = 1) {
+    init(x: Double, y: Double, windowNumber: Int? = nil, clickCount: Int = 1, holdMs: Double? = nil, measure: Bool = false, timeout: Double = 5) {
         self.x = x
         self.y = y
         self.windowNumber = windowNumber
         self.clickCount = clickCount
+        self.holdMs = holdMs.map { max($0, 0) }
+        self.measure = measure
+        self.timeout = max(timeout, 0.1)
     }
 
     init(from decoder: Decoder) throws {
@@ -522,6 +695,9 @@ nonisolated struct ClickParams: Decodable {
         y = try c.decode(Double.self, forKey: .y)
         windowNumber = try c.decodeIfPresent(Int.self, forKey: .windowNumber)
         clickCount = try c.decodeIfPresent(Int.self, forKey: .clickCount) ?? 1
+        holdMs = try c.decodeIfPresent(Double.self, forKey: .holdMs).map { max($0, 0) }
+        measure = try c.decodeIfPresent(Bool.self, forKey: .measure) ?? false
+        timeout = max(try c.decodeIfPresent(Double.self, forKey: .timeout) ?? 5, 0.1)
     }
 }
 
@@ -556,6 +732,92 @@ nonisolated struct PointerDragParams: Decodable {
         windowNumber = try c.decodeIfPresent(Int.self, forKey: .windowNumber)
         clickCount = try c.decodeIfPresent(Int.self, forKey: .clickCount) ?? 1
         steps = try c.decodeIfPresent(Int.self, forKey: .steps) ?? 10
+    }
+}
+
+/// `dx` and `dy` are the whole gesture's `scrollingDeltaX`/`scrollingDeltaY`:
+/// whole points for `trackpad`, whole notches for `wheel`. A positive `dy`
+/// moves the fingers down.
+nonisolated struct ScrollParams: Decodable, Equatable {
+    static let stepLimit = 100
+    static let pointLimit = 10_000.0
+
+    var target: ControlTarget?
+    var x: Double?
+    var y: Double?
+    var dx: Double = 0
+    var dy: Double = 0
+    var windowNumber: Int?
+    var kind: String = "trackpad"
+    var steps: Int = 10
+
+    private enum CodingKeys: String, CodingKey { case target, x, y, dx, dy, windowNumber, kind, steps }
+
+    init(
+        target: ControlTarget? = nil, x: Double? = nil, y: Double? = nil, dx: Double = 0, dy: Double = 0,
+        windowNumber: Int? = nil, kind: String = "trackpad", steps: Int = 10
+    ) {
+        self.target = target
+        self.x = x
+        self.y = y
+        self.dx = dx
+        self.dy = dy
+        self.windowNumber = windowNumber
+        self.kind = kind
+        self.steps = steps
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            target: try c.decodeIfPresent(ControlTarget.self, forKey: .target),
+            x: try c.decodeIfPresent(Double.self, forKey: .x),
+            y: try c.decodeIfPresent(Double.self, forKey: .y),
+            dx: try c.decodeIfPresent(Double.self, forKey: .dx) ?? 0,
+            dy: try c.decodeIfPresent(Double.self, forKey: .dy) ?? 0,
+            windowNumber: try c.decodeIfPresent(Int.self, forKey: .windowNumber),
+            kind: try c.decodeIfPresent(String.self, forKey: .kind) ?? "trackpad",
+            steps: try c.decodeIfPresent(Int.self, forKey: .steps) ?? 10
+        )
+    }
+
+    enum Aim: Equatable {
+        case target(ControlTarget)
+        case point(x: Double, y: Double)
+    }
+
+    func aim() throws -> Aim {
+        switch (target, x, y) {
+        case (let target?, nil, nil): return .target(target)
+        case (nil, let x?, let y?):
+            guard x.isFinite, y.isFinite else { throw ControlError.badParams("x and y must be finite") }
+            return .point(x: x, y: y)
+        case (_?, _, _): throw ControlError.badParams("scroll takes target or x and y, not both")
+        default: throw ControlError.badParams("scroll needs a target, or x and y")
+        }
+    }
+
+    func gesture() throws -> [SyntheticScroll.Event] {
+        guard dx.isFinite, dy.isFinite else { throw ControlError.badParams("dx and dy must be finite") }
+        switch kind {
+        case "trackpad":
+            guard (1...Self.stepLimit).contains(steps) else { throw ControlError.badParams("steps must be 1–\(Self.stepLimit)") }
+            guard abs(dx) <= Self.pointLimit, abs(dy) <= Self.pointLimit else {
+                throw ControlError.badParams("dx and dy are at most \(Int(Self.pointLimit)) points")
+            }
+            let (pointsX, pointsY) = (Int(dx.rounded()), Int(dy.rounded()))
+            guard pointsX != 0 || pointsY != 0 else { throw ControlError.badParams("scroll needs a dx or dy of at least one point") }
+            return SyntheticScroll.trackpad(dx: pointsX, dy: pointsY, steps: steps)
+        case "wheel":
+            guard dx == dx.rounded(), dy == dy.rounded() else { throw ControlError.badParams("a wheel scrolls whole notches") }
+            guard abs(dx) <= Double(Self.stepLimit), abs(dy) <= Double(Self.stepLimit) else {
+                throw ControlError.badParams("dx and dy are at most \(Self.stepLimit) notches")
+            }
+            guard dx != 0 || dy != 0 else { throw ControlError.badParams("scroll needs a dx or dy") }
+            return SyntheticScroll.wheel(dx: Int(dx), dy: Int(dy))
+        default:
+            throw ControlError.badParams("kind must be \"trackpad\" or \"wheel\", not \"\(kind)\"")
+        }
     }
 }
 
@@ -793,13 +1055,37 @@ nonisolated struct TextResult: Codable, Equatable {
     /// The composer's checkboxes in its visible area, where a `click`
     /// toggles them.
     var checkboxes: [CheckboxDescription]?
+    /// The composer's reference chips in its visible area.
+    var referenceChips: [ReferenceChipDescription]?
 
-    init(text: String, rows: [TextRow]?, selection: TextRange? = nil, checkboxes: [CheckboxDescription]? = nil) {
+    init(
+        text: String,
+        rows: [TextRow]?,
+        selection: TextRange? = nil,
+        checkboxes: [CheckboxDescription]? = nil,
+        referenceChips: [ReferenceChipDescription]? = nil
+    ) {
         self.text = text
         self.rows = rows
         self.selection = selection
         self.checkboxes = checkboxes
+        self.referenceChips = referenceChips
     }
+}
+
+nonisolated struct ReferenceChipDescription: Codable, Equatable {
+    /// The token, trigger included, in UTF-16 offsets into the text.
+    var range: TextRange
+    /// The title as drawn, ending in an ellipsis when cut. Nil for a chip
+    /// that shows its token.
+    var title: String?
+    var fullTitle: String?
+    var isCut: Bool
+    /// One per line the token takes, so more than one means it broke.
+    var rects: [Rect]
+    /// Where the text column ends, which no rect passes.
+    var columnMaxX: Double
+    var toolTip: String?
 }
 
 nonisolated struct CheckboxDescription: Codable, Equatable {
@@ -834,6 +1120,8 @@ nonisolated struct ClickResult: Codable, Equatable {
     /// The class of the view the mouse-down hit-tested to, which is the view
     /// AppKit sends it to.
     var view: String?
+    /// The click's timing, when `measure` asked for it.
+    var latency: SwitchLatencyMeasurement?
 
     init(rect: Rect, windowNumber: Int, view: String? = nil) {
         self.rect = rect
@@ -847,6 +1135,13 @@ nonisolated struct HoverResult: Codable, Equatable {
     var windowNumber: Int
     /// How many `plumeHover` regions the pointer now rests in.
     var regions: Int
+    /// The cursor set before this hover ran, which only a real pointer, or
+    /// an earlier hover, could have set: `iBeam`, `pointingHand`, `arrow` or
+    /// `other`.
+    var cursor: String? = nil
+    /// Over a chat list: the cursor its pointer update left set, `iBeam`,
+    /// `pointingHand`, `arrow` or `other`.
+    var chatCursor: String? = nil
 }
 
 nonisolated struct ScreenshotResult: Codable, Equatable {
@@ -974,10 +1269,18 @@ nonisolated enum ControlResult: Encodable {
     case tab(TabTaskResult)
     case sidebarReveal(SidebarRevealResult)
     case tabStatus(TabStatusResult)
+    case title(TitleResult)
     case childSession(ChildSessionResult)
     case childSessionProposals(ChildSessionProposalsResult)
     case childSessionOffers(ChildSessionOffersResult)
     case injectUsage(InjectUsageResult)
+    case scrollTo(ScrollToResult)
+    case sidebarWidth(SidebarWidthResult)
+    case appearance(AppearanceResult)
+    case activate(ActivateResult)
+    case popupMenu(PopupMenuResult)
+    case markdown(MarkdownStateResult)
+    case markdownAlert(MarkdownAlertResult)
 
     func encode(to encoder: Encoder) throws {
         switch self {
@@ -1004,10 +1307,18 @@ nonisolated enum ControlResult: Encodable {
         case .tab(let v): try v.encode(to: encoder)
         case .sidebarReveal(let v): try v.encode(to: encoder)
         case .tabStatus(let v): try v.encode(to: encoder)
+        case .title(let v): try v.encode(to: encoder)
         case .childSession(let v): try v.encode(to: encoder)
         case .childSessionProposals(let v): try v.encode(to: encoder)
         case .childSessionOffers(let v): try v.encode(to: encoder)
         case .injectUsage(let v): try v.encode(to: encoder)
+        case .scrollTo(let v): try v.encode(to: encoder)
+        case .sidebarWidth(let v): try v.encode(to: encoder)
+        case .appearance(let v): try v.encode(to: encoder)
+        case .activate(let v): try v.encode(to: encoder)
+        case .popupMenu(let v): try v.encode(to: encoder)
+        case .markdown(let v): try v.encode(to: encoder)
+        case .markdownAlert(let v): try v.encode(to: encoder)
         }
     }
 }

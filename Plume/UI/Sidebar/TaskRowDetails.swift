@@ -6,6 +6,11 @@ import Foundation
 /// collapsing the row to a single joined line later is a different join of the
 /// same array.
 enum TaskRowDetails {
+    static func titleProvider(in nestedAgentTabs: [(item: TaskTab, depth: Int)]) -> AgentProviderKind? {
+        let providers = Set(nestedAgentTabs.lazy.filter { $0.depth == 0 }.map(\.item.provider))
+        return providers.count == 1 ? providers.first : nil
+    }
+
     /// One line, either words or the pull request chip's own drawing.
     enum Line: Equatable {
         case text(String)
@@ -28,7 +33,9 @@ enum TaskRowDetails {
         /// not answered yet.
         case pinnedPullRequest(PullRequestReference, detail: LinkedPullRequestStore.Detail?)
         /// How many pinned pull requests the cap left out.
-        case pinnedPullRequestOverflow(Int)
+        case pinnedPullRequestOverflow(Int, forge: ForgeKind? = .github)
+        /// An agent tab's subagents and background tasks, inside its group.
+        case activity(tabID: UUID)
     }
 
     /// One open directory of a task: where it is, what it is on, and its pull
@@ -58,6 +65,7 @@ enum TaskRowDetails {
     struct AgentHeader: Equatable {
         var tabID: UUID
         var title: String
+        var provider: AgentProviderKind?
         /// The title, numbered when another agent of the task shares it, so a
         /// driver can tell the headers apart.
         var label: String
@@ -68,29 +76,52 @@ enum TaskRowDetails {
         var isRemotelyControlled: Bool
         /// A child session outside its parent's run in the strip.
         var isDetachedChild: Bool
+        /// The session that started a detached child.
+        var starter: Starter?
         /// The devices the tab holds, as `DeviceLeaseStore.summary` words them.
         var heldDevices: String?
+        /// The label of the agent this one nests under, set by
+        /// `lines(agents:taskLines:activity:)`. Nil for a top-level agent.
+        var parentLabel: String?
+        /// The task's title and badge speak for this agent, so its header
+        /// draws nothing and only opens its group.
+        var standsForTask = false
 
         init(
             tabID: UUID,
             title: String,
             label: String? = nil,
+            provider: AgentProviderKind? = nil,
             status: TaskStatus,
             isUnread: Bool = false,
             depth: Int = 0,
             isRemotelyControlled: Bool = false,
             isDetachedChild: Bool = false,
-            heldDevices: String? = nil
+            starter: Starter? = nil,
+            heldDevices: String? = nil,
+            parentLabel: String? = nil
         ) {
             self.tabID = tabID
             self.title = title
             self.label = label ?? title
+            self.provider = provider
             self.status = status
             self.isUnread = isUnread
             self.depth = depth
             self.isRemotelyControlled = isRemotelyControlled
             self.isDetachedChild = isDetachedChild
+            self.starter = starter
             self.heldDevices = heldDevices
+            self.parentLabel = parentLabel
+        }
+
+        /// The agent has stopped for the user, or has a reply they have not read.
+        var needsAttention: Bool {
+            status.wantsAttention || isUnread
+        }
+
+        func drawsBold(boldsAttention: Bool) -> Bool {
+            boldsAttention && needsAttention
         }
 
         var statusText: String {
@@ -101,12 +132,83 @@ enum TaskRowDetails {
         /// group holds the task's focused tab, is hovered and is pressed.
         func controlValue(isFocused: Bool, isHovered: Bool, isPressed: Bool = false) -> String {
             ([statusText]
+                + (needsAttention ? ["attention"] : [])
+                + (parentLabel.map { ["child of \($0)"] } ?? [])
                 + (isDetachedChild ? ["detached child"] : [])
                 + (isFocused ? ["focused"] : [])
                 + (isHovered ? ["hovered"] : [])
                 + (isPressed ? ["pressed"] : []))
                 .joined(separator: "; ")
         }
+    }
+
+    /// The open session that started a detached child, named as the sidebar
+    /// names its tab.
+    struct Starter: Equatable {
+        var title: String
+        /// The parent's task, when it is not the child's own.
+        var taskTitle: String?
+
+        /// The task's name joins only when it says something the title doesn't.
+        var text: String {
+            guard let taskTitle, taskTitle != title else { return title }
+            return "\(title) · \(taskTitle)"
+        }
+
+        var help: String {
+            taskTitle.map { "Started by \(title) in \($0)" } ?? "Started by \(title)"
+        }
+
+        var accessibilityText: String {
+            "started by \(text)"
+        }
+    }
+
+    /// How a child session's row line marks its parent.
+    struct ChildMark: Equatable {
+        /// Outside its parent's run in the strip.
+        var isDetached = false
+        var starter: Starter?
+    }
+
+    /// The tab the task's title stands for: the header standing for the
+    /// task, or, in a row with no headers, its only agent.
+    static func titleTabID(_ lines: [Line], soleAgent: UUID?) -> UUID? {
+        if let header = headerStandingForTask(lines) { return header.tabID }
+        return lines.contains { if case .agentHeader = $0 { true } else { false } } ? nil : soleAgent
+    }
+
+    /// An attached child nests under its parent's header, so only a
+    /// detached one names its parent.
+    static func childMark(of tab: TaskTab, titles: TitleStore = .shared) -> ChildMark {
+        guard let parent = TaskStore.openParent(of: tab), !TaskStore.isAttachedToParent(tab),
+              let parentTask = parent.task
+        else { return ChildMark() }
+        let isSameTask = parentTask.id == tab.task?.id
+        return ChildMark(
+            isDetached: true,
+            starter: Starter(
+                title: label(of: parent, in: parentTask, titles: titles),
+                taskTitle: isSameTask ? nil : titles.displayTitle(for: parentTask)
+            )
+        )
+    }
+
+    /// The label the parent's own row gives it, numbered when another agent
+    /// there shares its title.
+    private static func label(of tab: TaskTab, in task: WorkTask, titles: TitleStore) -> String {
+        let agents = TaskStore.nestedAgentTabs(of: task).map(\.item)
+        let labels = distinctLabels(agents.map { titles.chipTitle(for: $0) })
+        return agents.firstIndex { $0.id == tab.id }.map { labels[$0] } ?? titles.chipTitle(for: tab)
+    }
+
+    /// The mark the task's title carries: the header it stands for, or, in a
+    /// row with no headers, its only agent's.
+    static func titleChildMark(_ lines: [Line], soleAgent: ChildMark?) -> ChildMark? {
+        if let header = headerStandingForTask(lines) {
+            return ChildMark(isDetached: header.isDetachedChild, starter: header.starter)
+        }
+        return lines.contains { if case .agentHeader = $0 { true } else { false } } ? nil : soleAgent
     }
 
     /// A title that appears once stays bare; one that repeats is numbered on
@@ -128,6 +230,76 @@ enum TaskRowDetails {
     struct AgentGroup: Equatable {
         var header: AgentHeader
         var workspace: DirectoryGroup
+        /// The agent's own Linear and pinned pull request lines, shown after
+        /// its workspace lines.
+        var linkLines: [Line] = []
+    }
+
+    /// What the sidebar can show for one agent tab: its working Linear
+    /// issues and its pinned pull requests.
+    struct LinkSet: Equatable {
+        var issues: [LinkedLinearIssue] = []
+        var pinned: [PullRequestReference] = []
+
+        var isEmpty: Bool { issues.isEmpty && pinned.isEmpty }
+
+        fileprivate var issueKeys: Set<String> { Set(issues.map { $0.identifier.uppercased() }) }
+
+        fileprivate func hasSameItems(as other: LinkSet) -> Bool {
+            issueKeys == other.issueKeys && Set(pinned) == Set(other.pinned)
+        }
+
+        fileprivate func subtracting(_ other: LinkSet) -> LinkSet {
+            let keys = other.issueKeys
+            return LinkSet(
+                issues: issues.filter { !keys.contains($0.identifier.uppercased()) },
+                pinned: pinned.filter { !other.pinned.contains($0) }
+            )
+        }
+    }
+
+    /// Each agent's parent index within `tabs`, nil for the tabs in `topLevel`.
+    static func parentIndices(of tabs: [TaskTab], topLevel: [TaskTab]) -> [Int?] {
+        let topLevelIDs = Set(topLevel.map(\.id))
+        let ids = tabs.map(\.id)
+        return tabs.map { tab in
+            guard !topLevelIDs.contains(tab.id), let parent = tab.parentTabID else { return nil }
+            return ids.firstIndex(of: parent)
+        }
+    }
+
+    /// Where each agent's links show. `parents` holds each agent's parent index
+    /// within `sets`, or nil for a top-level agent as `TaskStore.topLevelAgentTabs`
+    /// defines it, so a detached child follows its parent like an attached one.
+    ///
+    /// The task level shows what every top-level agent has, which for a sole
+    /// top-level agent is all of its links. With several, each also shows
+    /// the links the others lack. A child session shows nothing when its
+    /// links match its parent's, and its whole set otherwise. Child sessions
+    /// never count toward what the top-level agents share.
+    ///
+    /// `depths` are the rows' header depths. A sole top-level agent whose row
+    /// draws other depth-0 headers, as a detached child makes it, does not
+    /// stand for the task, so its links stay under its own header.
+    static func linkPlacement(
+        _ sets: [LinkSet],
+        parents: [Int?],
+        depths: [Int] = []
+    ) -> (task: LinkSet, agents: [LinkSet]) {
+        let topLevel = sets.indices.filter { parents[$0] == nil }
+        guard let first = topLevel.first else { return (LinkSet(), sets.map { _ in LinkSet() }) }
+        var shared = sets[first]
+        if topLevel.count == 1, depths.count(where: { $0 == 0 }) > 1 { shared = LinkSet() }
+        for index in topLevel.dropFirst() {
+            let keys = sets[index].issueKeys
+            shared.issues.removeAll { !keys.contains($0.identifier.uppercased()) }
+            shared.pinned.removeAll { !sets[index].pinned.contains($0) }
+        }
+        let agents = sets.indices.map { index -> LinkSet in
+            guard let parent = parents[index] else { return sets[index].subtracting(shared) }
+            return sets[index].hasSameItems(as: sets[parent]) ? LinkSet() : sets[index]
+        }
+        return (shared, agents)
     }
 
     /// The agent's status is the trailing badge's job, so it takes no line of
@@ -150,36 +322,145 @@ enum TaskRowDetails {
         }
     }
 
-    /// A shared attribute, absence included, shows once at the task level,
-    /// where a one-agent row shows it; the rest show under each agent's
-    /// header. The project is shared when every agent's reads the same. A
-    /// branch or pull request is shared only when every agent is also in the
-    /// same folder: two clones on one branch are still two checkouts, and a
-    /// shared branch above per-agent projects would sit outside its header.
-    /// `taskLines` follow the shared lines, before the first header.
-    static func lines(agents: [AgentGroup], taskLines: [Line] = []) -> [Line] {
+    /// `agents` come in `TaskStore.nestedByParent` order, each header's
+    /// `depth` saying how far it nests.
+    ///
+    /// With several top-level agents, each takes a header, and a shared
+    /// attribute, absence included, shows once at the task level, where a
+    /// one-agent row shows it; the rest show under each agent's header. A
+    /// sole top-level agent with children is the task, so its header
+    /// `standsForTask`: its group opens straight onto its lines, and its
+    /// children nest inside it as they would under a drawn header. The
+    /// project is shared when every top-level agent's reads the same. A branch or pull request is shared only when
+    /// every one is also in the same folder: two clones on one branch are
+    /// still two checkouts, and a shared branch above per-agent projects
+    /// would sit outside its header. `taskLines` follow the shared lines,
+    /// before the first header, except under a sole top-level agent: the task
+    /// is that agent, so they follow its own lines inside its group.
+    ///
+    /// A child session shows only the lines that differ from its parent's,
+    /// by `lines(of:differingFrom:)`. A tab in `activity` gets an
+    /// `.activity` line after its header's own lines.
+    static func lines(agents: [AgentGroup], taskLines: [Line] = [], activity: Set<UUID> = []) -> [Line] {
         let perAgent = agents.map { lines(for: $0.workspace) }
+        let parents = parentIndices(depths: agents.map(\.header.depth))
+        let topLevel = agents.indices.filter { parents[$0] == nil }
+        let shared = topLevel.count > 1
+            ? sharedAttributes(topLevel.map { (agents[$0].workspace, perAgent[$0]) }) : []
+        func isShared(_ line: Line) -> Bool {
+            attribute(of: line).map(shared.contains) ?? false
+        }
+        let parentTakesTaskLines = topLevel.count == 1 && agents.count > 1
+        var lines = (topLevel.first.map { perAgent[$0] } ?? []).filter(isShared)
+            + (parentTakesTaskLines ? [] : taskLines)
+        for index in agents.indices {
+            var header = agents[index].header
+            let shown: [Line]
+            if let parent = parents[index] {
+                header.parentLabel = agents[parent].header.label
+                shown = Self.lines(of: agents[index].workspace, differingFrom: agents[parent].workspace)
+            } else {
+                header.standsForTask = parentTakesTaskLines
+                shown = perAgent[index].filter { !isShared($0) }
+            }
+            lines.append(.agentHeader(header))
+            lines.append(contentsOf: shown)
+            if parentTakesTaskLines, parents[index] == nil { lines.append(contentsOf: taskLines) }
+            lines.append(contentsOf: agents[index].linkLines)
+            if activity.contains(header.tabID) { lines.append(.activity(tabID: header.tabID)) }
+        }
+        return lines
+    }
+
+    /// For each depth, the index of the nearest earlier one a level up.
+    private static func parentIndices(depths: [Int]) -> [Int?] {
+        var open: [(index: Int, depth: Int)] = []
+        return depths.indices.map { index in
+            open.removeAll { $0.depth >= depths[index] }
+            let parent = open.last { $0.depth == depths[index] - 1 }?.index
+            open.append((index, depths[index]))
+            return parent
+        }
+    }
+
+    private static func sharedAttributes(_ agents: [(workspace: DirectoryGroup, lines: [Line])]) -> Set<Attribute> {
         func readsTheSameEverywhere(_ attribute: Attribute) -> Bool {
-            let values = perAgent.map { $0.first { self.attribute(of: $0) == attribute } }
+            let values = agents.map { $0.lines.first { self.attribute(of: $0) == attribute } }
             return values.allSatisfy { $0 == values.first }
         }
         let sharesProject = readsTheSameEverywhere(.project)
         let sharesFolder = sharesProject && Set(agents.map(\.workspace.directory)).count <= 1
-        let shared = Set(Attribute.allCases.filter { attribute in
+        return Set(Attribute.allCases.filter { attribute in
             switch attribute {
             case .project: sharesProject
             case .branch, .pullRequest: sharesFolder && readsTheSameEverywhere(attribute)
             }
         })
-        func isShared(_ line: Line) -> Bool {
-            attribute(of: line).map(shared.contains) ?? false
+    }
+
+    /// A child's lines, less the ones its parent already shows: the project
+    /// when it reads the same, and the branch and pull request when they also
+    /// sit in the same folder.
+    static func lines(of child: DirectoryGroup, differingFrom parent: DirectoryGroup) -> [Line] {
+        let parentLines = lines(for: parent)
+        let sameFolder = child.directory == parent.directory
+        return lines(for: child).filter { line in
+            switch attribute(of: line) {
+            case .project: !parentLines.contains(line)
+            case .branch, .pullRequest: !(sameFolder && parentLines.contains(line))
+            case nil: true
+            }
         }
-        var lines = (perAgent.first ?? []).filter(isShared) + taskLines
-        for (agent, agentLines) in zip(agents, perAgent) {
-            lines.append(.agentHeader(agent.header))
-            lines.append(contentsOf: agentLines.filter { !isShared($0) })
+    }
+
+    /// `lines` keeping the first `count` drawn headers, plus the header of
+    /// `keptTabID` and every header above it, so a kept child never loses
+    /// its parent. A header's own lines travel with it, and a header that
+    /// `standsForTask` is always kept.
+    static func lines(
+        _ lines: [Line],
+        keepingHeaders count: Int,
+        alsoKeeping keptTabID: UUID? = nil
+    ) -> (lines: [Line], hiddenTabIDs: [UUID]) {
+        let starts = lines.indices.filter { if case .agentHeader = lines[$0] { true } else { false } }
+        guard let first = starts.first else { return (lines, []) }
+        let headers = starts.map { index -> AgentHeader in
+            guard case .agentHeader(let header) = lines[index] else { preconditionFailure() }
+            return header
         }
-        return lines
+        let drawn = headers.indices.filter { !headers[$0].standsForTask }
+        var kept = Set(headers.indices.filter { headers[$0].standsForTask } + drawn.prefix(count))
+        if let keptIndex = headers.firstIndex(where: { $0.tabID == keptTabID }), !kept.contains(keptIndex) {
+            kept.insert(keptIndex)
+            var depth = headers[keptIndex].depth
+            for index in headers.indices[..<keptIndex].reversed() where headers[index].depth < depth {
+                kept.insert(index)
+                depth = headers[index].depth
+            }
+        }
+        var result = Array(lines[..<first])
+        for (group, start) in starts.enumerated() where kept.contains(group) {
+            let end = group + 1 < starts.count ? starts[group + 1] : lines.endIndex
+            result.append(contentsOf: lines[start..<end])
+        }
+        return (result, headers.indices.filter { !kept.contains($0) }.map { headers[$0].tabID })
+    }
+
+    /// Only the headers a row draws.
+    static func headerCount(_ lines: [Line]) -> Int {
+        lines.count { if case .agentHeader(let header) = $0 { !header.standsForTask } else { false } }
+    }
+
+    static func isDrawn(_ line: Line) -> Bool {
+        if case .agentHeader(let header) = line { !header.standsForTask } else { true }
+    }
+
+    /// The header the task's title stands in for, which the row never draws.
+    static func headerStandingForTask(_ lines: [Line]) -> AgentHeader? {
+        for line in lines {
+            if case .agentHeader(let header) = line, header.standsForTask { return header }
+        }
+        return nil
     }
 
     /// Project first: it is the header the branch and pull request under it
@@ -200,7 +481,7 @@ enum TaskRowDetails {
         return lines
     }
 
-    static let pinnedLineCap = 2
+    static let pinnedLineCap = 3
 
     /// One line per item up to `cap`, then a count of the rest.
     static func cappedLines<Item>(
@@ -214,23 +495,43 @@ enum TaskRowDetails {
         return lines
     }
 
-    /// Mentioned issues never take a line.
+    /// Mentioned issues never take a line. Ranked by `LinearIssueOrder` before
+    /// capping, so an open issue never hides behind a done one pinned earlier.
     static func linearLines(
         _ issues: [LinkedLinearIssue],
         states: (String) -> LinearIssueFetchState?,
         cap: Int = pinnedLineCap
     ) -> [Line] {
-        cappedLines(
+        let ranked = rankedByLinearType(
             issues.filter { $0.role == .working },
+            stateType: { states($0.identifier)?.issue?.stateType }
+        )
+        return cappedLines(
+            ranked,
             cap: cap,
             line: { .linearIssue(identifier: $0.identifier, state: states($0.identifier)) },
             overflow: Line.linearOverflow
         )
     }
 
+    /// Stable sort by `LinearIssueOrder.typeRank`, open issues first. Mirrors
+    /// `PullRequestStatusOrder.sorted`, which operates on a different element
+    /// type.
+    private static func rankedByLinearType<Element>(
+        _ elements: [Element],
+        stateType: (Element) -> LinearStateType?
+    ) -> [Element] {
+        elements.enumerated()
+            .map { (offset: $0.offset, element: $0.element, rank: LinearIssueOrder.typeRank(stateType($0.element))) }
+            .sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.offset < $1.offset }
+            .map(\.element)
+    }
+
     /// Leaves out a pull request a directory group already shows as its
     /// branch's. Until every group's pull request has loaded, that is not
-    /// known, so no pinned line shows rather than one that may vanish.
+    /// known, so no pinned line shows rather than one that may vanish. Ranked
+    /// by `PullRequestStatusOrder` before capping, so a merged or closed pull
+    /// request never hides an open one pinned later.
     static func pinnedPullRequestLines(
         _ pinned: [PullRequestReference],
         groups: [DirectoryGroup],
@@ -246,11 +547,21 @@ enum TaskRowDetails {
             guard case .pullRequest(let pullRequest) = group.pullRequest, let url = pullRequest.url else { return nil }
             return ConversationReferenceScanner.references(in: url).pullRequests.first
         })
-        return cappedLines(
+        let ranked = PullRequestStatusOrder.sorted(
             pinned.filter { !branchPullRequests.contains($0) },
+            summary: { reference in
+                guard case .pullRequest(let pull) = details(reference) else { return nil }
+                return PullRequestSummary(pull)
+            }
+        )
+        return cappedLines(
+            ranked,
             cap: cap,
             line: { .pinnedPullRequest($0, detail: details($0)) },
-            overflow: Line.pinnedPullRequestOverflow
+            overflow: { count in
+                let forges = Set(ranked.suffix(count).map(\.forge))
+                return .pinnedPullRequestOverflow(count, forge: forges.count == 1 ? forges.first : nil)
+            }
         )
     }
 
@@ -339,8 +650,8 @@ enum TaskRowDetails {
         return name.isEmpty ? nil : name
     }
 
-    /// For each line, the label of the agent header it sits under. Only a
-    /// directory's own lines have one; the rest belong to the task.
+    /// For each line, the label of the agent header it sits under. Lines
+    /// that belong to the task, not to a header, have none.
     static func owningAgentLabels(_ lines: [Line]) -> [String?] {
         var owner: String?
         return lines.map { line in
@@ -348,7 +659,7 @@ enum TaskRowDetails {
             case .agentHeader(let header):
                 owner = header.label
                 return nil
-            case .project, .branch, .pullRequest:
+            case .project, .branch, .pullRequest, .linearIssue, .pinnedPullRequest:
                 return owner
             default:
                 return nil
@@ -356,9 +667,43 @@ enum TaskRowDetails {
         }
     }
 
+    /// For each line, what its text belongs to, so a line that shifts into
+    /// another's place changes its text without a wipe. A header is its tab,
+    /// an issue its identifier and a pull request itself; any other line is
+    /// the agent above it, its kind, and how many of that kind came before it
+    /// in that agent's group.
+    static func wipeKeys(_ lines: [Line]) -> [String] {
+        var owner = "task"
+        var seen: [String: Int] = [:]
+        return lines.map { line in
+            let kind: String
+            switch line {
+            case .agentHeader(let header):
+                owner = header.tabID.uuidString
+                return "agent \(owner)"
+            case .linearIssue(let identifier, _):
+                return owner == "task" ? "linear \(identifier)" : "linear \(owner) \(identifier)"
+            case .pinnedPullRequest(let reference, _):
+                return owner == "task" ? "pinned \(reference.id)" : "pinned \(owner) \(reference.id)"
+            case .pullRequest(_, .pullRequest(let pullRequest)):
+                return "pullRequest \(pullRequest.url ?? "#\(pullRequest.number)")"
+            case .text: kind = "text"
+            case .project: kind = "project"
+            case .branch: kind = "branch"
+            case .pullRequest: kind = "pullRequest"
+            case .linearOverflow, .pinnedPullRequestOverflow, .activity: kind = "other"
+            }
+            let slot = "\(owner) \(kind)"
+            let ordinal = seen[slot, default: 0]
+            seen[slot] = ordinal + 1
+            return "\(slot) \(ordinal)"
+        }
+    }
+
     /// For each line, the agent groups it sits in, outermost first, each named
     /// by its header's index. A child's group sits inside its parent's, so the
-    /// parent's group runs on past its children. Task-level lines sit in none.
+    /// parent's group runs on past its children. Lines above the first header
+    /// sit in none.
     static func agentGroupNesting(_ lines: [Line]) -> [[Int]] {
         var open: [(index: Int, depth: Int)] = []
         return lines.indices.map { index in
@@ -366,7 +711,8 @@ enum TaskRowDetails {
             case .agentHeader(let header):
                 open.removeAll { $0.depth >= header.depth }
                 open.append((index, header.depth))
-            case .project, .branch, .pullRequest:
+            case .project, .branch, .pullRequest, .activity,
+                 .linearIssue, .linearOverflow, .pinnedPullRequest, .pinnedPullRequestOverflow:
                 break
             default:
                 open = []
@@ -387,6 +733,15 @@ enum TaskRowDetails {
         return lines.indices.first { agentTabID(ofGroup: $0, in: lines) == focusedTabID }
     }
 
+    /// A selected agent with a header of its own takes the wash; one whose
+    /// header stands for the task leaves it on the whole row.
+    static func washedAgentGroup(_ lines: [Line], focused: Int?) -> Int? {
+        guard let focused, lines.indices.contains(focused),
+              case .agentHeader(let header) = lines[focused], !header.standsForTask
+        else { return nil }
+        return focused
+    }
+
     /// The innermost group under the pointer. Moving between two lines can
     /// briefly hover both; the deeper group wins, then the later one.
     static func hoveredAgentGroup(hoveredLines: Set<Int>, nesting: [[Int]]) -> Int? {
@@ -403,11 +758,11 @@ enum TaskRowDetails {
     }
 
     /// The control-server label for a directory line: the text it shows.
-    static func controlLabel(_ line: Line) -> String? {
+    static func controlLabel(_ line: Line, forge: ForgeKind? = nil) -> String? {
         switch line {
         case .project(let name): name
         case .branch(let branch, _, _): branch
-        case .pullRequest(_, let state): PullRequestChipContent.accessibilityText(for: state)
+        case .pullRequest(_, let state): PullRequestChipContent.accessibilityText(for: state, forge: forge)
         default: nil
         }
     }
@@ -419,7 +774,7 @@ enum TaskRowDetails {
         switch line {
         case .branch(_, let isWorktree, let companion):
             parts.append(isWorktree ? "worktree" : nil)
-            parts.append(companion.flatMap(PullRequestChipContent.accessibilityText(for:)))
+            parts.append(companion.flatMap { PullRequestChipContent.accessibilityText(for: $0, forge: ForgeKind.none) })
         case .pullRequest(let directory, _):
             parts.append(directory.map { "directory: \($0)" })
         default:
@@ -429,16 +784,31 @@ enum TaskRowDetails {
         return value.isEmpty ? nil : value
     }
 
-    static func accessibilityText(_ line: Line) -> String? {
+    private static func pinnedRequestAccessibilityText(
+        _ reference: PullRequestReference,
+        detail: LinkedPullRequestStore.Detail?
+    ) -> String {
+        let kind = reference.forge == .gitlab ? "Merge request" : "Pull request"
+        let label = "\(kind) \(reference.number)"
+        if case .pullRequest(let pull) = detail { return "\(label), \(pull.title)" }
+        return label
+    }
+
+    static func accessibilityText(_ line: Line, forgeForDirectory: (String?) -> ForgeKind? = { _ in nil }) -> String? {
         switch line {
         case .text(let text): text
-        case .agentHeader(let header): "\(header.title), \(header.statusText)"
+        case .agentHeader(let header):
+            // The row's own label names the starter of a header it stands for.
+            header.standsForTask ? nil : ([header.provider?.displayName, header.title, header.starter?.accessibilityText, header.statusText])
+                .compactMap { $0 }
+                .joined(separator: ", ")
         case .project(let name): name
         case .branch(let branch, let isWorktree, let companion):
             [isWorktree ? "worktree" : nil, branch,
-             companion.flatMap(PullRequestChipContent.accessibilityText(for:))]
+             companion.flatMap { PullRequestChipContent.accessibilityText(for: $0, forge: ForgeKind.none) }]
                 .compactMap { $0 }.joined(separator: " ")
-        case .pullRequest(_, let state): PullRequestChipContent.accessibilityText(for: state)
+        case .pullRequest(let directory, let state):
+            PullRequestChipContent.accessibilityText(for: state, forge: forgeForDirectory(directory))
         case .linearIssue(let identifier, let state):
             if let issue = state?.issue {
                 "Linear \(identifier), \(issue.stateName), \(issue.title)"
@@ -449,12 +819,11 @@ enum TaskRowDetails {
             }
         case .linearOverflow(let count): "\(count) more Linear issues"
         case .pinnedPullRequest(let reference, let detail):
-            if case .pullRequest(let pull) = detail {
-                "Pull request \(reference.number), \(pull.title)"
-            } else {
-                "Pull request \(reference.number)"
-            }
-        case .pinnedPullRequestOverflow(let count): "\(count) more pull requests"
+            pinnedRequestAccessibilityText(reference, detail: detail)
+        case .pinnedPullRequestOverflow(let count, let forge):
+            "\(count) more \(forge?.requestNoun ?? "request")\(count == 1 ? "" : "s")"
+        // The row's label speaks for every tab's activity at once.
+        case .activity: nil
         }
     }
 }

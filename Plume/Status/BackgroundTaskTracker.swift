@@ -8,7 +8,7 @@ import Observation
 /// the agent's turn ends. The tab drops to `awaitingReply` at that point, and
 /// without this the Mac would sleep before the task ever fires.
 ///
-/// Each tab has one of two sources, and both replace their entries wholesale
+/// Each source replaces its entries wholesale
 /// rather than counting up and down — a counter kept in step by hand would
 /// eventually miss a release, which here means the Mac never sleeps again.
 ///
@@ -20,8 +20,14 @@ import Observation
 ///   terminal tab or from a Codex inventory. They name an end only when the
 ///   task announced one, so `hardCap` bounds them.
 ///
+/// Kernel-confirmed detached processes add independent membership without an
+/// expiry. Closing their inventory or observing process exit clears them.
+///
 /// A live tab's inferred entries still supply what the list lacks — the
-/// list reports a `Monitor` as a plain command and gives no start time.
+/// list reports a `Monitor` as a plain command and gives no start time. The
+/// scan reads only the main transcript, so a task a subagent started is named
+/// from that subagent's transcript instead (`replaceSubagentTaskNames`), which
+/// never adds membership.
 @MainActor
 @Observable
 final class BackgroundTaskTracker {
@@ -51,14 +57,44 @@ final class BackgroundTaskTracker {
         let startedAt: Date
         /// When the tool said it would stop, or nil when it declared no end.
         let expiresAt: Date?
+        /// The `SubagentTranscript.id` of the subagent that started the task.
+        /// Only a live list names one; nil means the main agent or unknown.
+        let parentAgentID: String?
+        /// The file the task's own acknowledgement says it writes to.
+        let outputPath: String?
+        /// False for a task type whose output file nobody has measured, such
+        /// as an MCP monitor, so only an explicit `outputPath` names one.
+        let derivesOutputPath: Bool
+        /// Where the output may be, best first: `outputPath`, then the file
+        /// named for the id in each of the tab's tasks folders. Filled by
+        /// `inFlight`; the reader opens the first that exists.
+        private(set) var outputPaths: [String] = []
 
-        init(id: String, kind: Kind, description: String? = nil, startedAt: Date, expiresAt: Date?) {
+        init(
+            id: String,
+            kind: Kind,
+            description: String? = nil,
+            startedAt: Date,
+            expiresAt: Date?,
+            parentAgentID: String? = nil,
+            outputPath: String? = nil,
+            derivesOutputPath: Bool = true
+        ) {
             self.id = id
             self.kind = kind
             self.description = description
             self.startedAt = startedAt
             self.expiresAt = expiresAt
+            self.parentAgentID = parentAgentID
+            self.outputPath = outputPath
+            self.derivesOutputPath = derivesOutputPath
         }
+    }
+
+    /// What a subagent's transcript says one of its tasks is.
+    nonisolated struct Name: Equatable, Sendable {
+        let kind: Kind
+        let description: String?
     }
 
     /// No inferred entry may hold the Mac awake longer than this, whatever a
@@ -72,6 +108,15 @@ final class BackgroundTaskTracker {
     /// A tab present here, even with an empty list, ignores its inferred
     /// entries for membership.
     private var liveEntriesByTab: [UUID: [Entry]] = [:]
+    private struct DetachedInventory {
+        let generation: UUID
+        var entries: [Entry]
+    }
+    private var detachedInventories: [UUID: DetachedInventory] = [:]
+    /// Keyed by tab, then subagent id, then task id.
+    private var subagentTaskNamesByTab: [UUID: [String: [String: Name]]] = [:]
+    /// Each Claude Code tab's candidate `tasks` folders, best first.
+    private var tasksDirectoriesByTab: [UUID: [String]] = [:]
 
     /// Bumped when an expiry passes, so a derived reason set recomputes
     /// without anything having written to the transcript.
@@ -81,7 +126,9 @@ final class BackgroundTaskTracker {
 
     init() {}
 
-    func replace(tabID: UUID, entries: [Entry]) {
+    func replace(tabID: UUID, entries: [Entry], tasksDirectories: [String] = []) {
+        let directories = tasksDirectories.isEmpty ? nil : tasksDirectories
+        if tasksDirectoriesByTab[tabID] != directories { tasksDirectoriesByTab[tabID] = directories }
         if entries.isEmpty {
             guard entriesByTab[tabID] != nil else { return }
             entriesByTab.removeValue(forKey: tabID)
@@ -107,7 +154,10 @@ final class BackgroundTaskTracker {
                 kind: entry.kind,
                 description: entry.description,
                 startedAt: startedAt,
-                expiresAt: entry.expiresAt
+                expiresAt: entry.expiresAt,
+                parentAgentID: entry.parentAgentID,
+                outputPath: entry.outputPath,
+                derivesOutputPath: entry.derivesOutputPath
             )
         }
         guard liveEntriesByTab[tabID] != carried else { return }
@@ -115,45 +165,109 @@ final class BackgroundTaskTracker {
         armExpiryTimer()
     }
 
+    /// Names the live entries each subagent started. The subagents in
+    /// `carrying` were not read this time, so they keep their names.
+    func replaceSubagentTaskNames(tabID: UUID, names: [String: [String: Name]], carrying: Set<String> = []) {
+        var merged = names
+        for id in carrying where merged[id] == nil {
+            merged[id] = subagentTaskNamesByTab[tabID]?[id]
+        }
+        let updated = merged.isEmpty ? nil : merged
+        guard subagentTaskNamesByTab[tabID] != updated else { return }
+        subagentTaskNamesByTab[tabID] = updated
+    }
+
+    func beginDetached(tabID: UUID) -> UUID {
+        let generation = UUID()
+        detachedInventories[tabID] = DetachedInventory(generation: generation, entries: [])
+        return generation
+    }
+
+    func replaceDetached(tabID: UUID, generation: UUID, entries: [Entry]) {
+        guard let inventory = detachedInventories[tabID], inventory.generation == generation else { return }
+        let previous = Dictionary(inventory.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var unique: [String: Entry] = [:]
+        for entry in entries {
+            unique[entry.id] = Entry(
+                id: entry.id, kind: entry.kind, description: entry.description,
+                startedAt: previous[entry.id]?.startedAt ?? min(unique[entry.id]?.startedAt ?? entry.startedAt, entry.startedAt),
+                expiresAt: nil
+            )
+        }
+        let carried = unique.values.sorted {
+            $0.startedAt == $1.startedAt ? $0.id < $1.id : $0.startedAt < $1.startedAt
+        }
+        guard inventory.entries != carried else { return }
+        detachedInventories[tabID] = DetachedInventory(generation: generation, entries: carried)
+    }
+
+    func endDetached(tabID: UUID, generation: UUID) {
+        guard detachedInventories[tabID]?.generation == generation else { return }
+        detachedInventories.removeValue(forKey: tabID)
+    }
+
     func forget(tabID: UUID) {
         let removedInferred = entriesByTab.removeValue(forKey: tabID) != nil
         let removedLive = liveEntriesByTab.removeValue(forKey: tabID) != nil
-        guard removedInferred || removedLive else { return }
+        let removedDetached = detachedInventories.removeValue(forKey: tabID) != nil
+        subagentTaskNamesByTab.removeValue(forKey: tabID)
+        tasksDirectoriesByTab.removeValue(forKey: tabID)
+        guard removedInferred || removedLive || removedDetached else { return }
         armExpiryTimer()
     }
 
     func reset() {
         entriesByTab.removeAll()
         liveEntriesByTab.removeAll()
+        detachedInventories.removeAll()
+        subagentTaskNamesByTab.removeAll()
+        tasksDirectoriesByTab.removeAll()
         armExpiryTimer()
+    }
+
+    /// The ids in the tab's live list, nil when it has none.
+    func liveTaskIDs(tabID: UUID) -> Set<String>? {
+        liveEntriesByTab[tabID].map { Set($0.map(\.id)) }
     }
 
     func inFlight(tabID: UUID, now: Date = Date()) -> [Entry] {
         _ = revision
-        guard let live = liveEntriesByTab[tabID] else {
-            return (entriesByTab[tabID] ?? []).filter { $0.isRunning(at: now) }
+        let primary: [Entry]
+        if let live = liveEntriesByTab[tabID] {
+            let inferred = Dictionary(
+                (entriesByTab[tabID] ?? []).map { ($0.id, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let subagentNames = subagentTaskNamesByTab[tabID] ?? [:]
+            primary = live.map { entry in
+                if let inferred = inferred[entry.id] { return entry.enriched(by: inferred) }
+                return entry.named(by: entry.parentAgentID.flatMap { subagentNames[$0]?[entry.id] })
+            }
+        } else {
+            primary = (entriesByTab[tabID] ?? []).filter { $0.isRunning(at: now) }
         }
-        let inferred = Dictionary(
-            (entriesByTab[tabID] ?? []).map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return live
-            .map { $0.enriched(by: inferred[$0.id]) }
-            .sorted { $0.startedAt < $1.startedAt }
+        let tasksDirectories = tasksDirectoriesByTab[tabID] ?? []
+        var seen = Set<String>()
+        return (primary.map { $0.locatingOutput(in: tasksDirectories) } + (detachedInventories[tabID]?.entries ?? []))
+            .filter { seen.insert($0.id).inserted }
+            .sorted { $0.startedAt == $1.startedAt ? $0.id < $1.id : $0.startedAt < $1.startedAt }
     }
 
     /// Every tab with something still running, for the keep-awake reason set.
     ///
-    /// One row per tab however many tasks it runs, so the description is the
-    /// oldest running task's — the one the tab has been held awake for
-    /// longest. `count` is how many are running.
-    var tabsWithBackgroundTasks: [(tabID: UUID, kind: Kind, description: String?, count: Int)] {
+    /// One row per tab however many tasks it runs, so the kind and
+    /// description are the oldest running task's — the one the tab has been
+    /// held awake for longest — except that a tab running anything besides
+    /// monitors names its oldest such task, so the row reads as a monitor
+    /// only when monitors are all the tab runs. `count` is how many are
+    /// running, `monitors` how many of those are monitors.
+    var tabsWithBackgroundTasks: [(tabID: UUID, kind: Kind, description: String?, count: Int, monitors: Int)] {
         _ = revision
         let now = Date()
-        return Set(entriesByTab.keys).union(liveEntriesByTab.keys).compactMap { tabID in
+        return Set(entriesByTab.keys).union(liveEntriesByTab.keys).union(detachedInventories.keys).compactMap { tabID in
             let running = inFlight(tabID: tabID, now: now)
-            guard let first = running.first else { return nil }
-            return (tabID, first.kind, first.description, running.count)
+            guard let first = running.first(where: { $0.kind != .monitor }) ?? running.first else { return nil }
+            return (tabID, first.kind, first.description, running.count, running.count { $0.kind == .monitor })
         }
     }
 
@@ -201,7 +315,35 @@ private extension BackgroundTaskTracker.Entry {
             kind: inferred.kind,
             description: description ?? inferred.description,
             startedAt: min(startedAt, inferred.startedAt),
-            expiresAt: inferred.expiresAt
+            expiresAt: inferred.expiresAt,
+            parentAgentID: parentAgentID ?? inferred.parentAgentID,
+            outputPath: outputPath ?? inferred.outputPath,
+            derivesOutputPath: derivesOutputPath
         )
+    }
+
+    func named(by name: BackgroundTaskTracker.Name?) -> Self {
+        guard let name else { return self }
+        return Self(
+            id: id,
+            kind: name.kind,
+            description: description ?? name.description,
+            startedAt: startedAt,
+            expiresAt: expiresAt,
+            parentAgentID: parentAgentID,
+            outputPath: outputPath,
+            derivesOutputPath: derivesOutputPath
+        )
+    }
+
+    /// A workflow writes no output file of its own.
+    func locatingOutput(in tasksDirectories: [String]) -> Self {
+        var located = self
+        let derived = kind != .workflow && derivesOutputPath
+            ? tasksDirectories.map { ($0 as NSString).appendingPathComponent("\(id).output") }
+            : []
+        var seen = Set<String>()
+        located.outputPaths = ([outputPath].compactMap { $0 } + derived).filter { seen.insert($0).inserted }
+        return located
     }
 }

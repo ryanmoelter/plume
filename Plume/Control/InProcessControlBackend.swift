@@ -76,7 +76,8 @@ final class InProcessControlBackend: ControlBackend {
             return TextResult(
                 text: composer.string, rows: nil,
                 selection: TextRange(location: selected.location, length: selected.length),
-                checkboxes: try checkboxes(in: composer)
+                checkboxes: try checkboxes(in: composer),
+                referenceChips: try referenceChips(in: composer)
             )
         case .chatList:
             let rows = try textItems(in: try chatListDocumentView()).map(\.text).filter { !$0.isEmpty }
@@ -94,7 +95,7 @@ final class InProcessControlBackend: ControlBackend {
         }
     }
 
-    private func checkboxes(in composer: ComposerNSTextView) throws -> [CheckboxDescription] {
+    private func checkboxes(in composer: MarkdownTextView) throws -> [CheckboxDescription] {
         let window = try window(for: nil)
         let height = contentHeight(of: window)
         let text = composer.string as NSString
@@ -102,6 +103,22 @@ final class InProcessControlBackend: ControlBackend {
             let prefix = text.substring(to: box.box.location)
             let rect = WindowGeometry.topLeftRect(fromAppKit: composer.convert(box.rect, to: nil), contentHeight: height)
             return CheckboxDescription(line: prefix.reduce(0) { $1 == "\n" ? $0 + 1 : $0 }, isChecked: box.isChecked, rect: Rect(rect))
+        }
+    }
+
+    private func referenceChips(in composer: MarkdownTextView) throws -> [ReferenceChipDescription] {
+        let height = contentHeight(of: try window(for: nil))
+        let columnMaxX = composer.convert(NSPoint(x: ComposerDecorations.columnEnd(of: composer), y: 0), to: nil).x
+        return composer.visibleReferenceChips.map { chip in
+            ReferenceChipDescription(
+                range: TextRange(location: chip.range.location, length: chip.range.length),
+                title: chip.title?.text,
+                fullTitle: composer.referenceChips.first { $0.range == chip.range }?.title,
+                isCut: chip.title?.isCut ?? false,
+                rects: chip.rects.map { Rect(WindowGeometry.topLeftRect(fromAppKit: composer.convert($0, to: nil), contentHeight: height)) },
+                columnMaxX: columnMaxX,
+                toolTip: chip.toolTip?.knownText
+            )
         }
     }
 
@@ -127,11 +144,23 @@ final class InProcessControlBackend: ControlBackend {
         let window = try window(for: params.windowNumber)
         let point = WindowGeometry.appKitPoint(fromTopLeft: CGPoint(x: params.x, y: params.y), contentHeight: contentHeight(of: window))
         let view = SyntheticClick.hitView(at: point, in: window)
-        await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount)
-        return ClickResult(
+        let hold = params.holdMs.map { Duration.milliseconds($0) } ?? SyntheticClick.releaseDelay
+        var latency: SwitchLatencyMeasurement?
+        if params.measure {
+            let activity = ControlActivity.begin(reason: "Measuring a click")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            latency = await SwitchLatencyProbe.measureClick(timeout: params.timeout) {
+                await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
+            }
+        } else {
+            await SyntheticClick.perform(at: point, in: window, clickCount: params.clickCount, hold: hold)
+        }
+        var result = ClickResult(
             rect: Rect(CGRect(x: params.x, y: params.y, width: 0, height: 0)), windowNumber: window.windowNumber,
             view: view.map { String(describing: type(of: $0)) }
         )
+        result.latency = latency
+        return result
     }
 
     func pointerDrag(_ params: PointerDragParams) async throws -> ClickResult {
@@ -145,6 +174,25 @@ final class InProcessControlBackend: ControlBackend {
             rect: Rect(CGRect(x: params.toX, y: params.toY, width: 0, height: 0)), windowNumber: window.windowNumber,
             view: view.map { String(describing: type(of: $0)) }
         )
+    }
+
+    func scroll(_ params: ScrollParams) async throws -> ClickResult {
+        let events = try params.gesture()
+        let rect: CGRect
+        let window: NSWindow
+        switch try params.aim() {
+        case .point(let x, let y):
+            window = try self.window(for: params.windowNumber)
+            rect = CGRect(x: x, y: y, width: 0, height: 0)
+        case .target(let target):
+            window = try self.window(for: params.windowNumber, target: target)
+            guard let frame = try frame(of: target) else { throw ControlError.badParams("scroll needs a control, or x and y") }
+            rect = frame
+        }
+        let point = WindowGeometry.appKitPoint(fromTopLeft: CGPoint(x: rect.midX, y: rect.midY), contentHeight: contentHeight(of: window))
+        let view = SyntheticClick.hitView(at: point, in: window)
+        try await SyntheticScroll.perform(events, at: point, in: window)
+        return ClickResult(rect: Rect(rect), windowNumber: window.windowNumber, view: view.map { String(describing: type(of: $0)) })
     }
 
     // MARK: Pointer
@@ -162,8 +210,33 @@ final class InProcessControlBackend: ControlBackend {
             throw ControlError.badParams("hover needs a target, or x and y")
         }
         let point = WindowGeometry.appKitPoint(fromTopLeft: CGPoint(x: rect.midX, y: rect.midY), contentHeight: height)
+        let cursor = Self.cursorName(NSCursor.current)
         SyntheticHover.move(to: point, in: window)
-        return HoverResult(rect: Rect(rect), windowNumber: window.windowNumber, regions: HoverRegistry.shared.hoveredCount)
+        return HoverResult(
+            rect: Rect(rect), windowNumber: window.windowNumber, regions: HoverRegistry.shared.hoveredCount,
+            cursor: cursor, chatCursor: chatCursor(at: point, in: window)
+        )
+    }
+
+    /// Runs the chat list's own pointer update, which the synthetic pointer
+    /// never triggers, and names the cursor it left set.
+    private func chatCursor(at point: NSPoint, in window: NSWindow) -> String? {
+        guard let content = window.contentView,
+              let list = ViewFinder.all(ChatListDocumentView.self, in: content).first(where: {
+                  $0.visibleRect.contains($0.convert(point, from: nil))
+              }),
+              let controller = list.controller else { return nil }
+        controller.updatePointer(at: point)
+        return Self.cursorName(NSCursor.current)
+    }
+
+    private static func cursorName(_ cursor: NSCursor) -> String {
+        switch cursor {
+        case .iBeam: "iBeam"
+        case .pointingHand: "pointingHand"
+        case .arrow: "arrow"
+        default: "other"
+        }
     }
 
     func clear(_ params: ClearParams) async throws {
@@ -289,6 +362,30 @@ final class InProcessControlBackend: ControlBackend {
         return WindowSizeResult(windowNumber: window.windowNumber, width: size.width, height: size.height)
     }
 
+    func sidebarWidth(_ params: SidebarWidthParams) throws -> SidebarWidthResult {
+        let window = try window(for: params.windowNumber)
+        guard var state = SidebarSplit.width(in: window) else { throw ControlError.notFound("a sidebar in window \(window.windowNumber)") }
+        if params.expand == true, state.isCollapsed {
+            SidebarSplit.expand(in: window)
+            window.contentView?.layoutSubtreeIfNeeded()
+            state = SidebarSplit.width(in: window) ?? state
+        }
+        let maximum = WindowMetrics.sidebarMaximumWidth(
+            windowWidth: window.contentView?.bounds.width ?? window.frame.width,
+            paneCount: (try? selectedTaskPaneCount()) ?? 1,
+            sidebarWidth: state.width
+        )
+        if let requested = params.width, !state.isCollapsed {
+            SidebarSplit.setWidth(min(CGFloat(requested), maximum), in: window)
+            window.contentView?.layoutSubtreeIfNeeded()
+            state = SidebarSplit.width(in: window) ?? state
+        }
+        return SidebarWidthResult(
+            width: state.width, isCollapsed: state.isCollapsed, requested: params.width,
+            minimum: WindowMetrics.sidebarMinimumWidth, maximum: maximum
+        )
+    }
+
     func menu() throws -> MenuResult {
         guard let main = NSApp.mainMenu else { throw ControlError.notFound("main menu") }
         var items: [MenuItemDescription] = []
@@ -350,7 +447,7 @@ final class InProcessControlBackend: ControlBackend {
         func search(_ menu: NSMenu) -> NSMenuItem? {
             menu.update()
             for item in menu.items {
-                if item.keyEquivalent.lowercased() == String(shortcut.key).lowercased(),
+                if item.keyEquivalent.lowercased() == shortcut.menuItemKeyEquivalent.lowercased(),
                    MenuShortcut.deviceIndependentFlags(item.keyEquivalentModifierMask) == wanted {
                     return item
                 }
@@ -389,28 +486,37 @@ final class InProcessControlBackend: ControlBackend {
         let target = CGSize(width: params.width, height: params.height)
         guard target.width > 0, target.height > 0 else { throw ControlError.badParams("width and height must be positive") }
         var sizes: [Size] = []
+        let timer = ResizeStepTimer()
         func setContentSize(_ size: CGSize) {
-            window.setContentSize(size)
+            timer.step(window) { window.setContentSize(size) }
             sizes.append(Size(contentSize(of: window)))
         }
         if params.live {
-            try await WindowLiveResize.run(window) {
-                let start = contentSize(of: window)
-                for step in 1...params.steps {
-                    let fraction = CGFloat(step) / CGFloat(params.steps)
-                    setContentSize(CGSize(
-                        width: (start.width + (target.width - start.width) * fraction).rounded(),
-                        height: (start.height + (target.height - start.height) * fraction).rounded()
-                    ))
-                    try? await Task.sleep(for: .seconds(params.stepDelay))
+            do {
+                try await WindowLiveResize.run(window) {
+                    let start = contentSize(of: window)
+                    for step in 1...params.steps {
+                        let fraction = CGFloat(step) / CGFloat(params.steps)
+                        setContentSize(CGSize(
+                            width: (start.width + (target.width - start.width) * fraction).rounded(),
+                            height: (start.height + (target.height - start.height) * fraction).rounded()
+                        ))
+                        try? await Task.sleep(for: .seconds(params.stepDelay))
+                    }
                 }
+            } catch {
+                _ = timer.finish()
+                throw error
             }
         } else {
             setContentSize(target)
         }
         await Task.yield()
+        let timing = timer.finish()
         let final = contentSize(of: window)
-        return ResizeResult(windowNumber: window.windowNumber, width: final.width, height: final.height, sizes: sizes, live: params.live)
+        return ResizeResult(
+            windowNumber: window.windowNumber, width: final.width, height: final.height, sizes: sizes, live: params.live, timing: timing
+        )
     }
 
     private func contentSize(of window: NSWindow) -> CGSize {
@@ -557,16 +663,16 @@ final class InProcessControlBackend: ControlBackend {
         window.contentView?.bounds.height ?? window.frame.height
     }
 
-    private func composerTextView() throws -> ComposerNSTextView {
-        let window = try window(for: nil)
+    private func composerTextView(in requested: NSWindow? = nil) throws -> ComposerNSTextView {
+        let window = try requested ?? window(for: nil)
         guard let content = window.contentView,
               let composer = inFocusedPane(ViewFinder.all(ComposerNSTextView.self, in: content), of: window)
         else { throw ControlError.noComposer }
         return composer
     }
 
-    private func chatListDocumentView() throws -> ChatListDocumentView {
-        let window = try window(for: nil)
+    private func chatListDocumentView(in requested: NSWindow? = nil) throws -> ChatListDocumentView {
+        let window = try requested ?? window(for: nil)
         guard let content = window.contentView,
               let list = inFocusedPane(ViewFinder.all(ChatListDocumentView.self, in: content), of: window)
         else { throw ControlError.notFound("chat list") }
@@ -662,9 +768,10 @@ final class InProcessControlBackend: ControlBackend {
 
     // MARK: Scrolling
 
-    func scrollTo(_ params: ScrollToParams) throws {
-        try params.validate()
-        let window = try window(for: params.windowNumber, target: params.target)
+    func scrollTo(_ params: ScrollToParams) throws -> ScrollToResult {
+        let destination = try params.destination()
+        let anchor: ControlTarget? = if case .control(let target) = destination { target } else { params.within }
+        let window = try window(for: params.windowNumber, target: anchor)
         guard let content = window.contentView else { throw ControlError.noWindow }
         let scrollable = ViewFinder.all(NSScrollView.self, in: content).filter { scrollView in
             guard !scrollView.isHiddenOrHasHiddenAncestor, let document = scrollView.documentView else { return false }
@@ -674,56 +781,76 @@ final class InProcessControlBackend: ControlBackend {
         let topLeftFrame = { (view: NSView) in
             WindowGeometry.topLeftRect(fromAppKit: view.convert(view.bounds, to: nil), contentHeight: height)
         }
+        let area = { (view: NSView) in view.frame.width * view.frame.height }
 
-        if let edge = params.edge {
-            guard edge == "top" || edge == "bottom" else { throw ControlError.badParams("edge is top or bottom") }
-            guard let scrollView = scrollable.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
-            else { throw ControlError.notFound("a scrollable view") }
-            scroll(scrollView, toBottom: edge == "bottom")
-            return
+        let scrollView: NSScrollView
+        switch anchor {
+        case .chatList?:
+            guard let list = try chatListDocumentView(in: window).enclosingScrollView else { throw ControlError.notFound("the chat list's scroll view") }
+            scrollView = list
+        case .composer?:
+            guard let composer = try composerTextView(in: window).enclosingScrollView else { throw ControlError.notFound("the composer's scroll view") }
+            scrollView = composer
+        case .control?:
+            let control = anchor!
+            let entry = try registry.resolve(control)
+            // The innermost scroll view whose column holds the control.
+            guard let containing = scrollable
+                .filter({ let frame = topLeftFrame($0); return frame.minX <= entry.frame.midX && entry.frame.midX <= frame.maxX })
+                .min(by: { area($0) < area($1) })
+            else { throw ControlError.notFound("a scrollable view around \(control)") }
+            scrollView = containing
+        case .window?, nil:
+            guard let largest = scrollable.max(by: { area($0) < area($1) }) else { throw ControlError.notFound("a scrollable view") }
+            scrollView = largest
         }
 
-        let entry = try registry.resolve(params.target!)
-        // The innermost scroll view whose column holds the control.
-        let containing = scrollable
-            .filter { let frame = topLeftFrame($0); return frame.minX <= entry.frame.midX && entry.frame.midX <= frame.maxX }
-            .min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
-        guard let scrollView = containing else { throw ControlError.notFound("a scroll view around \(params.target!)") }
-        let visible = topLeftFrame(scrollView.contentView)
-        let margin: CGFloat = 12
-        let delta: CGFloat
-        if entry.frame.minY < visible.minY {
-            delta = entry.frame.minY - visible.minY - margin
-        } else if entry.frame.maxY > visible.maxY {
-            delta = min(entry.frame.maxY - visible.maxY + margin, entry.frame.minY - visible.minY - margin)
-        } else {
-            return
+        switch destination {
+        case .control(let target):
+            let entry = try registry.resolve(target)
+            let visible = topLeftFrame(scrollView.contentView)
+            let margin: CGFloat = 12
+            if entry.frame.minY < visible.minY {
+                scroll(scrollView, by: entry.frame.minY - visible.minY - margin)
+            } else if entry.frame.maxY > visible.maxY {
+                scroll(scrollView, by: min(entry.frame.maxY - visible.maxY + margin, entry.frame.minY - visible.minY - margin))
+            }
+        case .top: setTopOffset(0, of: scrollView)
+        case .bottom: setTopOffset(.greatestFiniteMagnitude, of: scrollView)
+        case .offset(let offset): setTopOffset(offset, of: scrollView)
+        case .by(let delta): scroll(scrollView, by: delta)
         }
-        scroll(scrollView, by: delta)
+        return ScrollToResult(
+            offset: topOffset(of: scrollView), maxOffset: maxTopOffset(of: scrollView),
+            visibleHeight: scrollView.contentView.bounds.height,
+            documentHeight: Double(scrollView.documentView?.frame.height ?? 0),
+            frame: Rect(topLeftFrame(scrollView))
+        )
     }
 
     /// `delta` is in screen direction: positive moves the content up, the
     /// way scrolling down does.
     private func scroll(_ scrollView: NSScrollView, by delta: CGFloat) {
-        let clip = scrollView.contentView
-        let flipped = scrollView.documentView?.isFlipped ?? true
-        var origin = clip.bounds.origin
-        origin.y += flipped ? delta : -delta
-        setOrigin(origin, of: scrollView)
+        setTopOffset(topOffset(of: scrollView) + delta, of: scrollView)
     }
 
-    private func scroll(_ scrollView: NSScrollView, toBottom: Bool) {
-        let flipped = scrollView.documentView?.isFlipped ?? true
-        let maxY = (scrollView.documentView?.frame.height ?? 0) - scrollView.contentView.bounds.height
-        var origin = scrollView.contentView.bounds.origin
-        origin.y = toBottom == flipped ? maxY : 0
-        setOrigin(origin, of: scrollView)
+    private func maxTopOffset(of scrollView: NSScrollView) -> CGFloat {
+        max((scrollView.documentView?.frame.height ?? 0) - scrollView.contentView.bounds.height, 0)
     }
 
-    private func setOrigin(_ origin: CGPoint, of scrollView: NSScrollView) {
+    /// The clip's distance from the document's top, whichever way the
+    /// document is flipped.
+    private func topOffset(of scrollView: NSScrollView) -> CGFloat {
+        let y = scrollView.contentView.bounds.origin.y
+        return (scrollView.documentView?.isFlipped ?? true) ? y : maxTopOffset(of: scrollView) - y
+    }
+
+    private func setTopOffset(_ offset: CGFloat, of scrollView: NSScrollView) {
         let clip = scrollView.contentView
-        let maxY = max((scrollView.documentView?.frame.height ?? 0) - clip.bounds.height, 0)
-        clip.scroll(to: CGPoint(x: origin.x, y: min(max(origin.y, 0), maxY)))
+        let maxOffset = maxTopOffset(of: scrollView)
+        let clamped = min(max(offset, 0), maxOffset)
+        let y = (scrollView.documentView?.isFlipped ?? true) ? clamped : maxOffset - clamped
+        clip.scroll(to: CGPoint(x: clip.bounds.origin.x, y: y))
         scrollView.reflectScrolledClipView(clip)
     }
 

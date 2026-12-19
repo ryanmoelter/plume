@@ -11,6 +11,9 @@ import Foundation
 /// restores no added folder on a resume, so one added inside the session
 /// would vanish at the next relaunch.
 ///
+/// `/cd` is one because headless Claude Code serves the move only as the
+/// `set_cwd` control request, and an untrusted folder needs Plume to ask.
+///
 /// Kept out of `HeadlessSession.slashCommands`, which stays exactly what the
 /// CLI reported.
 enum PlumeSlashCommand {
@@ -32,6 +35,12 @@ enum PlumeSlashCommand {
             description: "Let this conversation reach another folder",
             argumentHint: "[path]",
             isPlumeProvided: true
+        ),
+        SlashCommand(
+            name: "cd",
+            description: "Move this conversation to another folder",
+            argumentHint: "<path>",
+            isPlumeProvided: true
         )
     ]
 
@@ -40,6 +49,8 @@ enum PlumeSlashCommand {
         case sideQuestion(question: String)
         /// An empty path asks for a folder picker.
         case addDirectory(path: String)
+        /// An empty path is reported to the user, not sent.
+        case changeDirectory(path: String)
     }
 
     /// Recognizes a message that is *entirely* one of Plume's commands.
@@ -47,7 +58,7 @@ enum PlumeSlashCommand {
     /// Deliberately stricter than `SlashCommandMatcher`, which matches a
     /// leading token with prose after it. Anything longer than a command and
     /// one argument is an ordinary message, so it falls through and is sent
-    /// rather than silently swallowed. `/btw` and `/add-dir` are the
+    /// rather than silently swallowed. `/btw`, `/add-dir` and `/cd` are the
     /// exceptions: a question or a path is not a single token, so everything
     /// after the command name is the argument.
     static func parse(_ text: String) -> Parsed? {
@@ -61,12 +72,12 @@ enum PlumeSlashCommand {
             guard !question.isEmpty else { return nil }
             return .sideQuestion(question: question)
         }
-        if first == "/add-dir" {
+        if first == "/add-dir" || first == "/cd" {
             let path = trimmed
                 .dropFirst(first.count)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !path.contains(where: \.isNewline) else { return nil }
-            return .addDirectory(path: unquoted(path))
+            return first == "/cd" ? .changeDirectory(path: unquoted(path)) : .addDirectory(path: unquoted(path))
         }
         guard (1...2).contains(tokens.count), first == "/rc" else { return nil }
         return .remoteControl(name: tokens.count == 2 ? String(tokens[1]) : nil)

@@ -3,17 +3,25 @@ import SwiftUI
 
 /// A menu command whose chord the user can reassign.
 ///
-/// The four cycling commands, Send Now, Home and the composer's formatting
-/// keys are rebindable. Every other chord
+/// The four new-item commands, the four cycling commands, Send Now, Home,
+/// Search All Conversations and the composer's formatting keys are
+/// rebindable. Every other chord
 /// `PlumeCommands` binds stays fixed, because it either matches a macOS-wide
-/// convention (⌘N, ⌘T, ⌘W) or is positional (⌘1…⌘9).
+/// convention (⌘W) or is positional (⌘1…⌘9).
 nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
+    case newTask
+    case newTerminalTask
+    case newAgentTab
+    case newTerminalTab
     case nextTab
     case previousTab
     case nextTask
     case previousTask
     case sendNow
+    case nextModel
+    case nextProvider
     case showHome
+    case searchConversations
     case formatBold
     case formatItalic
     case formatCode
@@ -23,12 +31,19 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
 
     var label: String {
         switch self {
+        case .newTask: "New Agent Task"
+        case .newTerminalTask: "New Terminal Task"
+        case .newAgentTab: "New Chat Tab"
+        case .newTerminalTab: "New Terminal Tab"
         case .nextTab: "Next Tab"
         case .previousTab: "Previous Tab"
         case .nextTask: "Next Task"
         case .previousTask: "Previous Task"
         case .sendNow: "Send Now"
+        case .nextModel: "Next Model"
+        case .nextProvider: "Next Provider"
         case .showHome: "Home"
+        case .searchConversations: "Search All Conversations…"
         case .formatBold: "Bold"
         case .formatItalic: "Italic"
         case .formatCode: "Code"
@@ -57,12 +72,19 @@ nonisolated enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     /// user records one.
     var defaultShortcut: MenuShortcut? {
         switch self {
+        case .newTask: MenuShortcut("n")
+        case .newTerminalTask: MenuShortcut("n", modifiers: [.command, .option])
+        case .newAgentTab: MenuShortcut("t")
+        case .newTerminalTab: MenuShortcut("t", modifiers: [.command, .option])
         case .nextTab: MenuShortcut("]", modifiers: [.command, .shift])
         case .previousTab: MenuShortcut("[", modifiers: [.command, .shift])
         case .nextTask: MenuShortcut("]")
         case .previousTask: MenuShortcut("[")
         case .sendNow: nil
+        case .nextModel: MenuShortcut("\t", modifiers: .option)
+        case .nextProvider: MenuShortcut("\t", modifiers: [.option, .shift])
         case .showHome: MenuShortcut("h", modifiers: [.command, .shift])
+        case .searchConversations: MenuShortcut("f", modifiers: [.command, .shift])
         case .formatBold: MenuShortcut("b")
         case .formatItalic: MenuShortcut("i")
         case .formatCode: MenuShortcut("e")
@@ -102,12 +124,16 @@ nonisolated struct ShortcutBindings: Equatable, Codable {
 
     /// Assigns `shortcut` to `action`, unbinding any other action that already
     /// held it. Two menu items sharing a chord leaves AppKit to pick one, so
-    /// the loser would silently stop working.
-    mutating func assign(_ shortcut: MenuShortcut, to action: ShortcutAction) {
+    /// the loser would silently stop working. Returns false, changing
+    /// nothing, for a chord in `PlumeShortcuts.reserved`.
+    @discardableResult
+    mutating func assign(_ shortcut: MenuShortcut, to action: ShortcutAction) -> Bool {
+        guard !PlumeShortcuts.reserved.contains(shortcut) else { return false }
         for other in ShortcutAction.allCases where other != action && self[other] == shortcut {
             overrides[other] = .some(nil)
         }
         overrides[action] = shortcut
+        return true
     }
 
     mutating func reset(_ action: ShortcutAction) {
@@ -143,7 +169,17 @@ nonisolated extension ShortcutBindings {
         for action in ShortcutAction.allCases {
             let key = ActionKey(action)
             guard container.contains(key) else { continue }
-            overrides[action] = try container.decodeIfPresent(MenuShortcut.self, forKey: key)
+            let shortcut = try container.decodeIfPresent(MenuShortcut.self, forKey: key)
+            // Recorded before the chord was reserved; the action falls back
+            // to its default.
+            if let shortcut, PlumeShortcuts.reserved.contains(shortcut) { continue }
+            overrides[action] = shortcut
+        }
+        let held = overrides.values.compactMap { $0 }
+        for action in ShortcutAction.allCases where overrides[action] == nil {
+            if let shortcut = action.defaultShortcut, held.contains(shortcut) {
+                overrides[action] = .some(nil)
+            }
         }
         self.init(overrides: overrides)
     }

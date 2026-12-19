@@ -38,7 +38,7 @@ struct SidebarHomeRow: View {
                     .help(Self.countDescription(count))
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, SidebarMetrics.pinnedRowContentPadding)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(count > 0 ? "Home, \(Self.countDescription(count))" : "Home")
         .plumeID(AccessibilityID.sidebarHomeRow, value: isSelected ? "selected" : nil, invoke: onSelect)

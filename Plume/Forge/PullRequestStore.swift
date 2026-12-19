@@ -32,6 +32,9 @@ final class PullRequestStore {
     @ObservationIgnored private var watches: [String: Watch] = [:]
     /// What the rows read, written only when the answer actually changes.
     private var states: [String: PullRequestFetchState] = [:]
+    /// What each published pull request was looked up for. A branch switch
+    /// or a new origin keeps the old answer until the new lookup lands.
+    private var pullRequestSources: [String: PullRequestSource] = [:]
     /// Every resolution and fetch in flight, so a test can await the work a
     /// synchronous call kicked off.
     private var work: [Int: Task<Void, Never>] = [:]
@@ -43,7 +46,8 @@ final class PullRequestStore {
     private var scheduled: Set<String> = []
     private var pollTimer: Timer?
 
-    private let client: ForgeClient
+    private let client: ForgeClient?
+    var forgeOverride: (String) -> ForgeKind? = { _ in nil }
     /// The repository root and its origin/trunk facts for a directory.
     /// Injectable so tests need no repository on disk.
     private let resolve: @Sendable (String) async -> (repository: String, facts: RepositoryFacts)?
@@ -55,7 +59,7 @@ final class PullRequestStore {
     @ObservationIgnored private var ignoredPendingChecks: [String: Set<String>] = [:]
 
     init(
-        client: ForgeClient = GitHubForgeClient.shared,
+        client: ForgeClient? = nil,
         resolve: @escaping @Sendable (String) async -> (repository: String, facts: RepositoryFacts)? = PullRequestStore.resolveWithGit
     ) {
         self.client = client
@@ -63,7 +67,7 @@ final class PullRequestStore {
     }
 
     nonisolated static let resolveWithGit: @Sendable (String) async -> (repository: String, facts: RepositoryFacts)? = { directory in
-        guard let root = await GitService.shared.repositoryRoot(containing: directory) else { return nil }
+        guard let root = await GitService.shared.projectRepository(containing: directory) else { return nil }
         return (root, await GitService.shared.repositoryFacts(in: root))
     }
 
@@ -72,12 +76,21 @@ final class PullRequestStore {
         return states[directory]
     }
 
+    func pullRequestSource(for directory: String?) -> PullRequestSource? {
+        directory.flatMap { pullRequestSources[$0] }
+    }
+
     /// Which forge the directory's origin points at, once its repository has
     /// resolved.
     func forge(for directory: String?) -> ForgeKind? {
+#if DEBUG
+        if let directory, fixtureDirectories.contains(directory), case .pullRequest(let pullRequest) = states[directory] {
+            return ForgeKind.sniffing(originURL: pullRequest.url)
+        }
+#endif
         guard let repository = directory.flatMap({ watches[$0]?.repository }),
               let facts = facts[repository] else { return nil }
-        return ForgeKind.sniffing(originURL: facts.originURL)
+        return ForgeKind.resolving(originURL: facts.originURL, override: forgeOverride(repository))
     }
 
     /// The rollup a row should draw, with this repository's ignored checks
@@ -125,6 +138,7 @@ final class PullRequestStore {
 #else
             states.removeValue(forKey: directory)
 #endif
+            pullRequestSources.removeValue(forKey: directory)
         } else {
             watches[directory] = existing
         }
@@ -213,10 +227,13 @@ final class PullRequestStore {
         let directories = watches.filter { $0.value.repository == repository }
         guard !directories.isEmpty else { return }
 
-        guard ForgeKind.sniffing(originURL: facts[repository]?.originURL) == .github else {
+        let origin = facts[repository]?.originURL
+        let kind = ForgeKind.resolving(originURL: origin, override: forgeOverride(repository))
+        guard let forgeClient = Self.forgeClient(kind: kind, originURL: origin) else {
             for directory in directories.keys { publish(.forgeUnsupported, for: directory) }
             return
         }
+        let selectedClient: ForgeClient = client ?? forgeClient
 
         let trunk = facts[repository]?.defaultBranch
         var fetchable: [String: String] = [:]
@@ -241,7 +258,7 @@ final class PullRequestStore {
         track { [self] in
             let result: Result<[String: PullRequest?], Error>
             do {
-                result = .success(try await client.fetchPullRequests(forBranches: branches, in: repository))
+                result = .success(try await selectedClient.fetchPullRequests(forBranches: branches, in: repository))
             } catch {
                 result = .failure(error)
             }
@@ -252,6 +269,8 @@ final class PullRequestStore {
                 case .success(let byBranch):
                     if let pullRequest = byBranch[branch] ?? nil {
                         publish(.pullRequest(pullRequest), for: directory)
+                        let source = PullRequestSource(branch: branch, repository: ForgeIdentity(originURL: origin, forge: kind))
+                        if pullRequestSources[directory] != source { pullRequestSources[directory] = source }
                     } else {
                         publish(.noPR, for: directory)
                     }
@@ -294,6 +313,7 @@ final class PullRequestStore {
     func forget(directory: String) {
         watches.removeValue(forKey: directory)
         states.removeValue(forKey: directory)
+        pullRequestSources.removeValue(forKey: directory)
         if watches.isEmpty {
             pollTimer?.invalidate()
             pollTimer = nil
@@ -307,6 +327,7 @@ final class PullRequestStore {
         scheduled.removeAll()
         watches.removeAll()
         states.removeAll()
+        pullRequestSources.removeAll()
         facts.removeAll()
         inFlight.removeAll()
 #if DEBUG
@@ -330,4 +351,34 @@ final class PullRequestStore {
         states[directory] = state
     }
 #endif
+}
+
+extension PullRequestStore {
+    /// The client for a repository's forge, or nil when it has none, or a
+    /// GitLab origin names no host and project.
+    static func forgeClient(kind: ForgeKind, originURL: String?) -> (any ForgeClient)? {
+        switch kind {
+        case .github:
+            return GitHubForgeClient.shared
+        case .gitlab:
+            guard let host = GitLabQuery.hostname(originURL: originURL),
+                  let project = GitLabQuery.fullPath(originURL: originURL)
+            else { return nil }
+            return GitLabForgeClient(host: host, project: project)
+        case .none:
+            return nil
+        }
+    }
+}
+
+/// The repository a pull request lookup asked.
+nonisolated struct ForgeIdentity: Equatable, Sendable {
+    var originURL: String?
+    var forge: ForgeKind
+}
+
+/// The branch and repository a pull request was looked up for.
+nonisolated struct PullRequestSource: Equatable, Sendable {
+    var branch: String
+    var repository: ForgeIdentity
 }

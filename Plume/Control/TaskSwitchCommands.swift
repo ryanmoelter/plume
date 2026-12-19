@@ -4,17 +4,27 @@ import SwiftData
 
 extension InProcessControlBackend {
     func tasks() throws -> TaskListResult {
-        let selected = CLICommandHandler.shared.frontmostWindow?.selectedTaskID()
-        return TaskListResult(tasks: try windowTasks().map { task in
-            let tab = focusedTab(of: task)
+        guard let window = CLICommandHandler.shared.frontmostWindow else { throw ControlError.noWindow }
+        let selected = window.selectedTaskID()
+        let describe = { (task: WorkTask) -> TaskDescription in
+            let tab = self.focusedTab(of: task)
             return TaskDescription(
                 id: task.id.uuidString,
                 title: TitleStore.shared.displayTitle(for: task),
                 isSelected: task.id == selected,
                 tabKind: tab?.kind.rawValue,
-                expectsRows: tab.map(expectsRows) ?? false
+                expectsRows: tab.map(self.expectsRows) ?? false,
+                tabs: task.orderedLiveTabs.map { tab in
+                    TabDescription(
+                        id: tab.id.uuidString, title: tab.displayTitle, kind: tab.kind.rawValue, paneIndex: tab.paneIndex
+                    )
+                }
             )
-        })
+        }
+        return TaskListResult(
+            tasks: try windowTasks().map(describe),
+            reviewsSurface: TaskStore.existingReviewsSurface(in: window.context).map(describe)
+        )
     }
 
     func selectTask(_ params: SelectTaskParams) async throws -> SwitchLatencyReport {
@@ -43,30 +53,63 @@ extension InProcessControlBackend {
                 _ = await measureSwitch(to: source, in: window, timeout: params.timeout)
                 try await Task.sleep(for: .seconds(params.settle))
             }
-            samples.append(await measureSwitch(to: target, in: window, timeout: params.timeout))
+            samples.append(await measureSwitch(to: target, in: window, timeout: params.timeout, via: params.via, holdMs: params.holdMs))
             try await Task.sleep(for: .seconds(params.settle))
         }
         return SwitchLatencyReport(samples: samples)
     }
 
     private func measureSwitch(
-        to task: WorkTask, in window: CLICommandHandler.WindowRegistration, timeout: Double
+        to task: WorkTask, in window: CLICommandHandler.WindowRegistration, timeout: Double,
+        via: SelectTaskParams.Via = .selection, holdMs: Double? = nil
     ) async -> SwitchLatencyMeasurement {
         let tab = focusedTab(of: task)
+        let target = tab.flatMap(ContentReadiness.Target.init)
+        let title = TitleStore.shared.displayTitle(for: task)
+        let awaitReady = {
+            if let target {
+                ContentReadiness.shared.whenReady([target], timeout: timeout) { outcome in
+                    if outcome == .ready { SwitchLatencyProbe.noteReady() }
+                }
+            }
+        }
+        if via == .click, let row = ControlRegistry.shared.entries(id: AccessibilityID.taskRow, label: title).first?.entry,
+           let hostWindow = row.window {
+            // The title line, clear of the nested agent lines.
+            let point = WindowGeometry.appKitPoint(
+                fromTopLeft: CGPoint(x: row.frame.midX, y: row.frame.minY + min(10, row.frame.height / 2)),
+                contentHeight: hostWindow.contentView?.bounds.height ?? 0
+            )
+            let hold = holdMs.map { Duration.milliseconds($0) } ?? SyntheticClick.releaseDelay
+            let measured = await SwitchLatencyProbe.measureClick(
+                title, timeout: timeout, tabID: tab?.id, expectsRows: tab.map(expectsRows) ?? false,
+                awaitsReady: target != nil, beforeClick: awaitReady
+            ) {
+                await SyntheticClick.perform(at: point, in: hostWindow, hold: hold)
+            }
+            if let measured { return measured }
+        }
         return await withCheckedContinuation { continuation in
             SwitchLatencyProbe.begin(
-                TitleStore.shared.displayTitle(for: task),
+                title,
                 tabID: tab?.id,
                 expectsRows: tab.map(expectsRows) ?? false,
-                timeout: timeout
+                timeout: timeout,
+                awaitsReady: target != nil
             ) { continuation.resume(returning: $0) }
+            awaitReady()
             SwitchLatencyProbe.time("reveal") { window.reveal(task.id) }
         }
     }
 
+    func selectedTaskPaneCount() throws -> Int {
+        let selected = CLICommandHandler.shared.frontmostWindow?.selectedTaskID()
+        return try windowTasks().first { $0.id == selected }?.paneCount ?? 1
+    }
+
     private func windowTasks() throws -> [WorkTask] {
         guard let window = CLICommandHandler.shared.frontmostWindow else { throw ControlError.noWindow }
-        let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { !$0.isArchived })
+        let descriptor = FetchDescriptor<WorkTask>(predicate: WorkTask.listedPredicate)
         // The sidebar's order: groups by `orderIndex`, then ungrouped, each
         // section's tasks by `orderIndex`.
         return try window.context.fetch(descriptor).sorted { lhs, rhs in

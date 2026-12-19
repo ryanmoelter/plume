@@ -19,25 +19,20 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
     var isBottomOfPanel = false
     /// A caption under the rows, set off by a divider.
     var footer: String?
-    /// A passing state, such as a search still running. Over rows it draws
-    /// across their bottom rather than adding height, so the panel doesn't
-    /// jump each time it comes and goes.
+    /// An indeterminate progress caption on the edge away from the composer.
     var status: String?
     @ViewBuilder let row: (Int, Item) -> Row
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if items.isEmpty, let status {
-                caption(status)
-            } else {
+            if !isBottomOfPanel {
+                statusCaption
+            }
+            if !items.isEmpty {
                 list
-                    .overlay(alignment: .bottom) {
-                        if let status {
-                            statusOverlay(status)
-                                .transition(.opacity)
-                        }
-                    }
-                    .animation(.easeOut(duration: 0.15), value: status)
+            }
+            if isBottomOfPanel {
+                statusCaption
             }
             if let footer {
                 Divider()
@@ -52,26 +47,43 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
         .padding(.bottom, isBottomOfPanel ? -textInset : 0)
     }
 
-    private func caption(_ text: String) -> some View {
-        Text(text)
-            .font(typography.caption.font)
-            .emphasis(.subtle)
-            .padding(.horizontal, textInset)
-            .padding(.vertical, 5)
+    @ViewBuilder private var statusCaption: some View {
+        if let status {
+            if isBottomOfPanel && !items.isEmpty {
+                statusDivider
+            }
+            caption(status, showsProgress: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !isBottomOfPanel && !items.isEmpty {
+                statusDivider
+            }
+        }
     }
 
-    /// Rows scrolling under it fade into the panel's own fill.
-    private func statusOverlay(_ text: String) -> some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(washColor)
-                .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
-                .frame(height: 8)
-            caption(text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(washColor)
-        }
-        .allowsHitTesting(false)
+    private var statusDivider: some View {
+        // The list inset already supplies part of the gap on the result side.
+        Divider()
+            .padding(isBottomOfPanel ? .top : .bottom, verticalPadding - rowInset)
+            .padding(isBottomOfPanel ? .bottom : .top, verticalPadding)
+    }
+
+    private func caption(_ text: String, showsProgress: Bool = false) -> some View {
+        let spinnerWidth: CGFloat = 12
+        return Text(text)
+            .font(typography.caption.font)
+            .emphasis(.subtle)
+            .padding(.leading, showsProgress ? spinnerWidth + 6 : 0)
+            .overlay(alignment: .leading) {
+                if showsProgress {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .controlSize(.mini)
+                        .frame(width: spinnerWidth, height: spinnerWidth)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, textInset)
+            .padding(.vertical, verticalPadding)
     }
 
     private var list: some View {
@@ -108,16 +120,20 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
         )
     }
 
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: boxCornerRadius, style: .continuous)
+    private var shape: ComposerSuggestionShape {
+        ComposerSuggestionShape(
+            radius: boxCornerRadius,
+            outerEdge: isBottomOfPanel ? .bottom : isTopOfPanel ? .top : nil
+        )
     }
 
     private var rowInset: CGFloat { ComposerPanelMetrics.suggestionRowInset }
+    private var verticalPadding: CGFloat { 5 }
 
     private func rowChrome(_ item: Item, at index: Int, isSelected: Bool) -> some View {
         row(index, item)
             .padding(.horizontal, dimensions.panelContentInset)
-            .padding(.vertical, 5)
+            .padding(.vertical, verticalPadding)
             .background(
                 isSelected ? colors.selection.emphasized(.divider, in: colors) : .clear,
                 in: .rect(
@@ -133,5 +149,45 @@ struct ComposerSuggestionPanel<Item: Identifiable, Row: View>: View, ThemedView 
 
     private var washColor: AnyShapeStyle {
         colors.background.map(AnyShapeStyle.init) ?? AnyShapeStyle(.regularMaterial)
+    }
+}
+
+nonisolated struct ComposerSuggestionShape: InsettableShape {
+    let radius: CGFloat
+    let outerEdge: VerticalEdge?
+    private var insetAmount: CGFloat = 0
+
+    init(radius: CGFloat, outerEdge: VerticalEdge?) {
+        self.radius = radius
+        self.outerEdge = outerEdge
+    }
+
+    func path(in rect: CGRect) -> Path {
+        guard let outerEdge, rect.height < 2 * radius else {
+            return RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .inset(by: insetAmount)
+                .path(in: rect)
+        }
+
+        // Keep the corners next to the glass when both radii cannot fit.
+        let outerRadius = min(radius, rect.height)
+        let innerRadius = rect.height - outerRadius
+        let topRadius = outerEdge == .top ? outerRadius : innerRadius
+        let bottomRadius = outerEdge == .bottom ? outerRadius : innerRadius
+        return UnevenRoundedRectangle(
+            topLeadingRadius: topRadius,
+            bottomLeadingRadius: bottomRadius,
+            bottomTrailingRadius: bottomRadius,
+            topTrailingRadius: topRadius,
+            style: .continuous
+        )
+        .inset(by: insetAmount)
+        .path(in: rect)
+    }
+
+    func inset(by amount: CGFloat) -> Self {
+        var shape = self
+        shape.insetAmount += amount
+        return shape
     }
 }

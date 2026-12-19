@@ -221,8 +221,8 @@ final class ReferenceChipStore {
             pendingPullRequests = []
             var keys: [PullRequestLinkSource.Key: ReferenceTarget] = [:]
             for target in targets {
-                if case let .pullRequest(owner, repo, number) = target {
-                    keys[PullRequestLinkSource.Key(owner: owner, repo: repo, number: number)] = target
+                if case let .pullRequest(owner, repo, number, host) = target {
+                    keys[PullRequestLinkSource.Key(owner: owner, repo: repo, number: number, host: host)] = target
                 }
             }
             let answers = await dependencies.pullRequests(Set(keys.keys))
@@ -235,7 +235,7 @@ final class ReferenceChipStore {
                     nextLookups[target] = now.addingTimeInterval(lifetime)
                     publish(Resolution(
                         title: entry.title,
-                        icon: .pullRequest(number: entry.number, state: entry.state, isDraft: entry.isDraft),
+                        icon: .pullRequest(number: entry.number, state: entry.state, isDraft: entry.isDraft, reviewDecision: entry.reviewDecision),
                         detail: .pullRequest(entry)
                     ), for: target)
                 case .missing:

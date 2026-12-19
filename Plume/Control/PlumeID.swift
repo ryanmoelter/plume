@@ -25,10 +25,11 @@ extension View {
         #endif
     }
 
-    /// Registers an item of the `Menu` this modifies. A menu mounts its items only while it is open, so a `plumeID` inside one never registers. The entry has the menu's frame, so it answers `invoke` and not `click`. Pass the condition the menu builds the item under as `isPresent`.
+    /// Registers an item of the `Menu` this modifies. A menu mounts its items only while it is open, so a `plumeID` inside one never registers. The entry has the menu's frame, so it answers `invoke` and not `click`. Pass the condition the menu builds the item under as `isPresent`, and a title that changes with state as `value`.
     func plumeMenuItem(
         _ id: String,
         label: String? = nil,
+        value: String? = nil,
         isPresent: Bool = true,
         isEnabled: Bool = true,
         invoke: @escaping () -> Void
@@ -36,7 +37,7 @@ extension View {
         #if DEBUG
         background {
             if isPresent {
-                Color.clear.plumeID(id, label: label, invoke: invoke).disabled(!isEnabled)
+                Color.clear.plumeID(id, label: label, value: value, invoke: invoke).disabled(!isEnabled)
             }
         }
         #else
@@ -64,9 +65,10 @@ extension View {
     }
 
     /// Marks a subtree as off screen for the control server, for a container
-    /// that hides content by opacity rather than unmounting it.
+    /// that hides content by opacity rather than unmounting it. A hidden
+    /// ancestor keeps the subtree hidden whatever it passes.
     func plumeControlsHidden(_ hidden: Bool) -> some View {
-        environment(\.plumeControlsHidden, hidden)
+        transformEnvironment(\.plumeControlsHidden) { $0 = $0 || hidden }
     }
 }
 

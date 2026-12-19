@@ -6,6 +6,20 @@ import Foundation
 /// directory names: the anonymized sample in `Fixtures/Corpus`, and this
 /// machine's own where Claude Code has run in this checkout.
 struct SessionJSONLReaderTests {
+    @Test func activeWorktreeFollowsEnterAndExitAndIgnoresOtherLines() throws {
+        let enter = #"{"toolUseResult":{"worktreePath":"/r/.plume/worktrees/a"}}"#
+        let exit = #"{"toolUseResult":{"restoredCwd":"/r"}}"#
+        let noise = #"{"type":"user","message":"not json-decodable as an entry"#
+        let path = NSTemporaryDirectory() + "worktree-\(UUID().uuidString).jsonl"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        try [noise, enter, noise].joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        #expect(SessionJSONLReader.activeWorktree(atPath: path) == "/r/.plume/worktrees/a")
+
+        try [enter, noise, exit].joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        #expect(SessionJSONLReader.activeWorktree(atPath: path) == nil)
+    }
+
     @Test func slashesBecomeDashes() {
         #expect(SessionJSONLReader.encodedProjectDirectory(for: "/Users/me/dev")
             == "-Users-me-dev")
@@ -22,6 +36,19 @@ struct SessionJSONLReaderTests {
         let repo = SessionJSONLReader.encodedProjectDirectory(for: "/Users/me/Repo")
         let worktree = SessionJSONLReader.encodedProjectDirectory(for: "/Users/me/Repo/.plume/worktrees/x")
         #expect(repo != worktree)
+    }
+
+    /// Matches the folders `claude -p` 2.1.348 created for paths holding
+    /// these characters.
+    @Test(arguments: [
+        ("/Users/me/Plume/ /ryanm-x", "-Users-me-Plume---ryanm-x"),
+        ("/Users/me/enc a_b+c~d@e(f)g,h'i#j", "-Users-me-enc-a-b-c-d-e-f-g-h-i-j"),
+        ("/Users/me/MixedCase09", "-Users-me-MixedCase09"),
+        ("/Users/me/j=é🙂k", "-Users-me-j----k"),
+        ("/Users/me/j=e\u{301}🙂k", "-Users-me-j----k"),
+    ])
+    func everyCharacterButAnASCIILetterOrDigitBecomesADash(path: String, encoded: String) {
+        #expect(SessionJSONLReader.encodedProjectDirectory(for: path) == encoded)
     }
 
     @Test func trailingSlashesAreIgnored() {

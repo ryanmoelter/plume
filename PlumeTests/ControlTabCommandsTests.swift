@@ -197,6 +197,15 @@ struct ControlStatusCommandsTests {
         #expect(engine.status(forTab: tab.id) == .notStarted)
     }
 
+    @Test func refusesDrafted() throws {
+        let task = TaskStore.createTask(in: context, title: "Driven", siblings: [])
+        let tab = TaskStore.addTab(to: task, kind: .agent, in: context)
+        try context.save()
+
+        #expect(throws: ControlError.self) { try setStatus(.init(tabID: tab.id, status: "drafted")) }
+        #expect(engine.ownStatus(forTab: tab.id) == .notStarted)
+    }
+
     @Test func theWireNamesTheCommand() throws {
         let request = try JSONDecoder().decode(
             ControlServerRequest.self,

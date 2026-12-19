@@ -23,9 +23,19 @@ struct ChildSessionFormatsTests {
         let request = try parse(minimal()).get()
         #expect(request.title == "Fix login")
         #expect(request.context == .fresh)
+        #expect(request.provider == .claudeCode)
         #expect(request.useWorktree == nil)
         #expect(request.wakeWhenDone)
         #expect(request.displayName == "Fix login")
+    }
+
+    @Test func codexRequestsUseCodexModelAndEffort() throws {
+        let request = try parse(minimal([
+            "provider": .string("codex"), "model": .string("gpt-5.6-luna"), "effort": .string("ultra")
+        ])).get()
+        #expect(request.provider == .codex)
+        #expect(request.model?.id == "gpt-5.6-luna")
+        #expect(request.effort == .ultra)
     }
 
     @Test func everyOptionalArgumentIsRead() throws {
@@ -54,7 +64,10 @@ struct ChildSessionFormatsTests {
         ["context": .string("clone")],
         ["initiation": .string("whenever")],
         ["effort": .string("ludicrous")],
-        ["prompt": .string("  ")]
+        ["prompt": .string("  ")],
+        ["provider": .string("unknown")],
+        ["provider": .string("codex"), "context": .string("fork")],
+        ["provider": .string("codex"), "permission_mode": .string("bypassPermissions")]
     ])
     func badArgumentsAreRefused(_ bad: [String: JSONValue]) {
         guard case .failure(.invalid) = parse(minimal(bad)) else {
@@ -190,6 +203,23 @@ struct ChildSessionFormatsTests {
         #expect(event.kind == .other)
         #expect(event.text.hasPrefix("None of the sessions you started is working now; their notes are above."))
         #expect(event.text.hasSuffix("Start nothing the user did not ask for."))
+    }
+
+    @Test func theWakeFooterSaysWhetherSessionsStillWork() {
+        #expect(ChildSessionFormats.wakeFooter(sessionsStillWorking: false) == ChildSessionFormats.wakeFooter)
+        let working = ChildSessionFormats.wakeFooter(sessionsStillWorking: true)
+        guard case .sideSessionEvent(let event) = InjectedContent.classify(text: working, isMeta: false) else {
+            Issue.record("the footer is not a side-sessions event")
+            return
+        }
+        #expect(event.kind == .other)
+        #expect(event.text.hasPrefix("Some of the sessions you started are still working; the notes so far are above, and theirs follow when they arrive."))
+        #expect(event.text.hasSuffix("Start nothing the user did not ask for."))
+    }
+
+    @Test func aChildsMessageSaysItWakesTheParentShortly() {
+        #expect(ChildSessionFormats.delivered(to: "Lead", .wakingShortly)
+            == "Sent to \"Lead\"; it reads the message in a few seconds, with any other notes that arrive by then.")
     }
 
     @Test func aNoteIsClassifiedAsAnEventNotProse() {

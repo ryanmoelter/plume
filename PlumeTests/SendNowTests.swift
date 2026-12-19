@@ -274,20 +274,51 @@ struct HeadlessSendNowTests {
         #expect(session.deliveringMessages.isEmpty)
     }
 
-    /// Plan feedback steers the next plan, so it never joins the turn the
-    /// approval resumes.
-    @Test func afterTheToolCallPlanFeedbackStillWaitsForTheTurnToEnd() throws {
-        let (session, _, recorder) = makeSession(delivery: .afterToolCall)
+    private static let plan = PendingPermission(
+        id: "req-1", toolName: "ExitPlanMode", displayName: "ExitPlanMode", input: [:],
+        description: nil, decisionReason: nil, toolUseID: "toolu_1", agentID: nil, interactive: nil
+    )
+
+    @Test func planFeedbackAloneJoinsTheApprovedTurnEvenWhenSendsWaitForTheTurnToEnd() throws {
+        let (session, _, recorder) = makeSession(delivery: .endOfTurn)
         try startTurn(session)
-        let plan = PendingPermission(
-            id: "req-1", toolName: "ExitPlanMode", displayName: "ExitPlanMode", input: [:],
-            description: nil, decisionReason: nil, toolUseID: "toolu_1", agentID: nil, interactive: nil
-        )
+        session.submit(text: "queued earlier")
 
-        session.approvePlan(plan, feedback: "Keep it small")
+        session.approvePlan(Self.plan, feedback: "Keep it small")
 
-        #expect(session.queuedMessages.map(\.plainText) == ["Keep it small"])
-        #expect(!recorder.lines.contains { $0.contains("Keep it small") })
+        let feedbackIndex = try #require(recorder.lines.lastIndex { $0.contains("Keep it small") })
+        let approvalIndex = try #require(recorder.lines.firstIndex { $0.contains(#""behavior":"allow""#) })
+        let modeIndex = try #require(recorder.lines.firstIndex { $0.contains("set_permission_mode") })
+        #expect(approvalIndex < modeIndex && modeIndex < feedbackIndex)
+        let line = try json(recorder.lines[feedbackIndex])
+        #expect(line["priority"]?.stringValue == "next")
+        #expect(line["message"]?["content"]?.arrayValue?.first?["text"]?.stringValue == "Keep it small")
+        #expect(!recorder.lines.contains { $0.contains("queued earlier") })
+        #expect(session.queuedMessages.map(\.plainText) == ["queued earlier"])
+        #expect(session.deliveringMessages.map(\.blocks) == [[.text("Keep it small")]])
+    }
+
+    @Test func blankPlanFeedbackMidTurnWritesNothingAndLeavesTheQueue() throws {
+        let (session, _, recorder) = makeSession(delivery: .endOfTurn)
+        try startTurn(session)
+        session.submit(text: "queued earlier")
+
+        session.approvePlan(Self.plan, feedback: "   ")
+
+        #expect(!recorder.lines.contains { $0.contains(#""type":"user""#) })
+        #expect(session.queuedMessages.map(\.plainText) == ["queued earlier"])
+        #expect(session.deliveringMessages.isEmpty)
+    }
+
+    @Test func planFeedbackThatCannotBeSentWaitsBehindTheQueue() throws {
+        let (session, _, _) = makeSession(recordsLines: false, delivery: .endOfTurn)
+        try startTurn(session)
+        session.submit(text: "queued earlier")
+
+        session.approvePlan(Self.plan, feedback: "Keep it small")
+
+        #expect(session.queuedMessages.map(\.plainText) == ["queued earlier", "Keep it small"])
+        #expect(session.deliveringMessages.isEmpty)
     }
 }
 

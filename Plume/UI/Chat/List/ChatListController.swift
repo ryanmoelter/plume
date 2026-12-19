@@ -7,6 +7,7 @@ import SwiftUI
 struct ChatListInputs: Equatable {
     var pieces: [ChatPiece] = []
     var tabID: UUID?
+    var readinessOwner: UUID?
     /// Room above the first message for whatever floats over the list's top
     /// edge.
     var leadingInset: CGFloat = 0
@@ -22,6 +23,9 @@ struct ChatListInputs: Equatable {
     /// Resolves relative paths in a clicked link.
     var linkDirectory: URL?
     var arrivals: Set<String> = []
+    /// New piece ids keyed to the optimistic pieces they take over from
+    /// (`ChatListMotion.handoffs`), for this update only.
+    var handoffs: [String: String] = [:]
 }
 
 /// The handle `ChatMessageList` keeps to ask the custom list for a scroll.
@@ -30,7 +34,88 @@ struct ChatListInputs: Equatable {
 /// hold it in `@State` before the view exists.
 @MainActor
 final class ChatListCommands {
-    weak var controller: ChatListController?
+    weak var controller: ChatListController? {
+        didSet { controller?.selection.setFindMatches(findHighlights.byPiece, current: findHighlights.current) }
+    }
+
+    /// Kept here as well as in the controller's store, so a list mounted
+    /// while find is open draws them too.
+    private(set) var findHighlights = ChatFindHighlights()
+
+    func setFindHighlights(_ highlights: ChatFindHighlights) {
+        findHighlights = highlights
+        controller?.selection.setFindMatches(highlights.byPiece, current: highlights.current)
+    }
+
+    func setCurrentFindMatch(_ current: ChatFindMatch?) {
+        findHighlights.current = current
+        controller?.selection.setFindMatches(findHighlights.byPiece, current: current)
+    }
+
+    /// Expands a collapsed turn for find without scrolling. Returns whether
+    /// it expanded the turn.
+    func expandTurnForFind(_ turnKey: String) -> Bool {
+        expandForFindIfCollapsed(turnKey)
+    }
+
+    /// Scrolls a find match clear of the find bar, expanding the collapsed
+    /// turn that hides it first. Returns whether it expanded the turn.
+    ///
+    /// `reopening` expands a turn find folded whose rebuild may not have
+    /// reached the list yet, so its pieces would still read as shown.
+    @discardableResult
+    func revealMatch(
+        _ match: ChatFindMatch,
+        turnKey: String?,
+        reopening: Bool = false,
+        direction: ChatTextRevealDirection? = nil,
+        obstructedTop: CGFloat
+    ) -> Bool {
+        let expanded = reopening ? reopenForFind(turnKey) : expandForFindIfCollapsed(turnKey)
+        controller?.revealText(match.range, in: match.pieceID, obstructedTop: obstructedTop, direction: direction)
+        return expanded
+    }
+
+    /// Folds the turns find opened back to the overrides they had, holding
+    /// `pieceID` where it is on screen through the rebuild. Returns the turns
+    /// it folded: a turn the reader has toggled since is theirs, and stays.
+    @discardableResult
+    func foldFindTurns(_ keys: Set<String>, holding pieceID: String?) -> Set<String> {
+        guard !keys.isEmpty, let controller, let tabID = controller.inputs.tabID else { return [] }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        let folding = keys.filter(expansion.isOpenedByFind(turn:))
+        guard !folding.isEmpty else { return [] }
+        if let pieceID { controller.hold(pieceID: pieceID, overridingFollow: true) }
+        for key in folding { _ = expansion.foldForFind(turn: key) }
+        return folding
+    }
+
+    /// Leaves the turns find opened open, as the reader's own.
+    func releaseFindTurns(_ keys: Set<String>) {
+        guard let tabID = controller?.inputs.tabID else { return }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        for key in keys { expansion.releaseFromFind(turn: key) }
+    }
+
+    /// The `keys` find still holds open. With no list to ask, all of them.
+    func turnsOpenedByFind(among keys: Set<String>) -> Set<String> {
+        guard let tabID = controller?.inputs.tabID else { return keys }
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        return keys.filter(expansion.isOpenedByFind(turn:))
+    }
+
+    /// Drops a match reveal still waiting for its piece or its layout.
+    func cancelTextReveal() {
+        controller?.cancelTextReveal()
+    }
+
+    /// The first piece at or below what floats over the list's top edge.
+    var topPieceID: String? { controller?.topPieceID }
+    var shownPieceIDs: [String] { controller?.inputs.pieces.map(\.id) ?? [] }
+
+    func focusComposer() {
+        controller?.focusComposer()
+    }
 
     func jump(to pieceID: String) {
         controller?.scroll(to: .item(pieceID), animated: true)
@@ -55,6 +140,33 @@ final class ChatListCommands {
     func hold(pieceID: String, overridingFollow: Bool) {
         controller?.hold(pieceID: pieceID, overridingFollow: overridingFollow)
     }
+
+    /// Scrolls to a piece that a collapsed turn may be hiding: expands the
+    /// turn, then jumps once the piece is in the list. `turnKey` comes from
+    /// `ChatTurnCollapse.turnKey(containing:in:)`.
+    ///
+    /// Only a collapsed turn gets an override: an open turn needs none, and
+    /// one on a turn with no row yet would open it once it gains one.
+    func reveal(pieceID: String, turnKey: String?) {
+        expandIfCollapsed(turnKey)
+        controller?.scrollWhenPresent(to: pieceID)
+    }
+
+    private func expandIfCollapsed(_ turnKey: String?) {
+        guard let turnKey, let controller, let tabID = controller.inputs.tabID,
+              controller.isCollapsed(turn: turnKey) else { return }
+        ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
+    }
+
+    private func expandForFindIfCollapsed(_ turnKey: String?) -> Bool {
+        guard let turnKey, controller?.isCollapsed(turn: turnKey) == true else { return false }
+        return reopenForFind(turnKey)
+    }
+
+    private func reopenForFind(_ turnKey: String?) -> Bool {
+        guard let turnKey, let tabID = controller?.inputs.tabID else { return false }
+        return ChatTurnExpansion.forTab(tabID).expandForFind(turn: turnKey)
+    }
 }
 
 /// Owns the custom chat list: the scroll view, the document view, the layout
@@ -70,6 +182,7 @@ final class ChatListController: NSObject {
     let documentView = ChatListDocumentView()
 
     var onToggleAgentMessage: (String) -> Void = { _ in }
+    var onToggleTurn: (String) -> Void = { _ in }
     /// Nil makes plan rows non-clickable. It sits outside the `inputs` diff,
     /// so a change between nil and non-nil refreshes mounted rows itself.
     var onOpenPlan: (() -> Void)? {
@@ -88,11 +201,24 @@ final class ChatListController: NSObject {
             documentView.needsLayout = true
         }
     }
+    var sessionDirectory: ChatSessionDirectory? {
+        didSet {
+            guard (oldValue == nil) != (sessionDirectory == nil) else { return }
+            refreshRoots(Set(hosts.keys))
+            documentView.needsLayout = true
+        }
+    }
     var proposalBoard: ChatProposalBoard? {
         didSet {
             guard oldValue?.tabID != proposalBoard?.tabID else { return }
             refreshRoots(Set(hosts.keys))
             documentView.needsLayout = true
+        }
+    }
+    var repliesSentToParent: Set<String> = [] {
+        didSet {
+            guard oldValue != repliesSentToParent else { return }
+            refreshRoots(Set(hosts.keys))
         }
     }
     var onVisiblePieceIDs: (Set<String>) -> Void = { _ in }
@@ -112,6 +238,10 @@ final class ChatListController: NSObject {
 
     let selection = ChatSelectionStore()
     private var selectionTracker: ChatSelectionTracker?
+    private var pointerCursor = ChatPointerCursor()
+    /// The last piece the pointer was over, so a move doesn't reparse its
+    /// markdown to look for a link.
+    private var pointerText: (id: String, text: ChatSelectableText)?
 
     private(set) var inputs = ChatListInputs()
     private var model = ChatLayoutModel()
@@ -140,6 +270,14 @@ final class ChatListController: NSObject {
     private var easedOffset: CGFloat?
     private var isOwnScroll = false
     private var isLayingOut = false
+    /// AppKit throws once a window needs more constraint passes in one display
+    /// cycle than it has views. A pass that re-dirties the list — a realized
+    /// range measurements keep moving — would spin until it does, so passes
+    /// past this budget wait for the next run-loop turn instead.
+    static let passBudgetPerTurn = 64
+    private(set) var passesThisTurn = 0
+    private(set) var passesRun = 0
+    private var followUpPassScheduled = false
     /// The offset the policy last asked for. A pass writes the offset only
     /// when its policy asks for a different one, so a reader mid-gesture —
     /// rubber-banding past the end included — is left where they are.
@@ -158,6 +296,24 @@ final class ChatListController: NSObject {
     private var departing: [String: Departure] = [:]
     private var publishedVisibleIDs: Set<String> = []
     private var pendingPin: String?
+    /// A piece to jump to once a rebuild brings it, from `scrollWhenPresent`.
+    private var pendingJump: String?
+    /// A find match to scroll to once a rebuild brings its piece, or once
+    /// a scroll to the piece realizes it and its text lays out.
+    private var pendingText: TextTarget?
+
+    private struct TextTarget: Equatable {
+        let pieceID: String
+        let range: Range<Int>
+        let obstructedTop: CGFloat
+        var direction: ChatTextRevealDirection?
+        /// Whether the scroll already went to the piece's top for want of
+        /// the match's line, and now waits for that line to lay out.
+        var isRefining = false
+        /// When the scroll to the piece's top landed. A layout reported
+        /// mid-scroll would place the line against a moving viewport.
+        var landedAt: CFTimeInterval?
+    }
 
     private static let leadingInsetID = "plume.leading.inset"
     private static let dockID = "plume.trailing.dock"
@@ -179,6 +335,8 @@ final class ChatListController: NSObject {
         let view: NSHostingView<AnyView>
         let state: ChatListItemState
         let generation: Int
+        /// The row width its content was laid out and measured at.
+        var width: CGFloat
     }
 
     private struct Departure {
@@ -222,6 +380,7 @@ final class ChatListController: NSObject {
             self?.routeWheel(event) ?? event
         }
         selectionTracker = ChatSelectionTracker(controller: self)
+        selection.layouts.didRecordLayout = { [weak self] pieceID in self?.textDidLayOut(in: pieceID) }
     }
 
     /// Breaks the display link's hold on the animator; nothing else keeps
@@ -296,6 +455,7 @@ final class ChatListController: NSObject {
         var stale: Set<String> = []
 
         if new.pieces != old.pieces || new.tabID != old.tabID {
+            pointerText = nil
             selection.update(pieces: new.pieces, previousIDs: new.tabID == old.tabID ? old.pieces.map(\.id) : [])
             if selection.selection == nil {
                 // Out of SwiftUI's update pass before moving first responder.
@@ -305,6 +465,14 @@ final class ChatListController: NSObject {
         if new.pieces != old.pieces || new.tabID != old.tabID
             || (new.leadingInset == 0) != (old.leadingInset == 0) {
             stale.formUnion(rebuildItems(previous: old.pieces, allowsDepartures: new.tabID == old.tabID))
+            if let id = pendingJump, items[id] != nil {
+                pendingJump = nil
+                scroll(to: .item(id), animated: true)
+            }
+            if let target = pendingText, !target.isRefining, items[target.pieceID] != nil {
+                pendingText = nil
+                revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop, direction: target.direction)
+            }
         }
         restorePendingPosition()
         if new.trailingInset != old.trailingInset {
@@ -378,11 +546,13 @@ final class ChatListController: NSObject {
             }
         }
         for piece in inputs.pieces {
+            let predecessor = inputs.handoffs[piece.id].flatMap { items[$0] == nil ? nil : $0 }
             layoutItems.append(ChatLayoutItem(
                 id: piece.id,
                 topInset: piece.paysInsetOutside ? piece.topInset : 0,
                 bottomInset: piece.bottomInset,
-                estimatedHeight: ChatPieceEstimate.height(of: piece, width: width)
+                estimatedHeight: predecessor.map { model.targetHeight(of: $0) }
+                    ?? ChatPieceEstimate.height(of: piece, width: width)
             ))
             appendDepartures(after: piece.id)
         }
@@ -391,6 +561,7 @@ final class ChatListController: NSObject {
             next[Self.dockID] = .dock
             layoutItems.append(ChatLayoutItem(id: Self.dockID, estimatedHeight: 0))
         }
+        handAnchorsOver(among: next)
         items = next
         keepReaderAnchor(among: next)
         model.setItems(layoutItems)
@@ -406,6 +577,24 @@ final class ChatListController: NSObject {
         var before: [String: ChatPiece] = [:]
         for piece in previous { before[piece.id] = piece }
         return Set(inputs.pieces.filter { self.hosts[$0.id] != nil && before[$0.id] != $0 }.map(\.id))
+    }
+
+    /// Moves the pin, a pending jump and the reader's anchor from an
+    /// optimistic piece onto the transcript's piece that replaces it, so the
+    /// swap moves nothing.
+    private func handAnchorsOver(among next: [String: Item]) {
+        guard !inputs.handoffs.isEmpty else { return }
+        var successors: [String: String] = [:]
+        for piece in inputs.pieces {
+            guard let old = inputs.handoffs[piece.id], next[old] == nil, successors[old] == nil else { continue }
+            successors[old] = piece.id
+        }
+        if let pin = model.anchorID, let successor = successors[pin] { model.moveAnchor(to: successor) }
+        if let pin = pendingPin, let successor = successors[pin] { pendingPin = successor }
+        if let jump = pendingJump, let successor = successors[jump] { pendingJump = successor }
+        if let anchor = readerAnchor, let successor = successors[anchor.id] {
+            readerAnchor = (id: successor, distance: anchor.distance)
+        }
     }
 
     /// Moves the reader's anchor off a piece that is leaving, onto the
@@ -430,6 +619,10 @@ final class ChatListController: NSObject {
     private func refreshRoots(_ ids: Set<String>) {
         for id in ids {
             guard let host = hosts[id], let item = items[id] else { continue }
+            if host.width != model.measurementWidth, departing[id] == nil {
+                remeasure(id: id, item: item, host: host)
+                continue
+            }
             host.view.rootView = makeRoot(for: item, id: id, state: host.state, generation: host.generation)
             applyClipping(for: item, view: host.view, state: host.state)
         }
@@ -454,6 +647,7 @@ final class ChatListController: NSObject {
             switch target {
             case .bottom: return .bottom
             case let .item(id): return .anchor(id: id, distance: -inputs.leadingInset)
+            case let .itemOffset(id, distance): return .anchor(id: id, distance: distance)
             case .offset:
                 let destination = resolve(target)
                 guard destination < model.maxOffset, let anchor = model.readerAnchor(offset: destination) else { return .bottom }
@@ -499,6 +693,8 @@ final class ChatListController: NSObject {
 
     func scroll(to target: ChatListScrollTarget, animated: Bool) {
         pendingRestore = nil
+        pendingJump = nil
+        if case .itemOffset = target {} else { pendingText = nil }
         animator.cancelScroll()
         easedOffset = nil
         let clip = scrollView.contentView
@@ -523,6 +719,133 @@ final class ChatListController: NSObject {
     }
 
     private static let pageOverlap: CGFloat = 20
+
+    /// Jumps to the piece now if the list holds it, or after the rebuild
+    /// that brings it. A scroll by the reader drops the wait.
+    func scrollWhenPresent(to pieceID: String) {
+        if items[pieceID] != nil {
+            pendingJump = nil
+            scroll(to: .item(pieceID), animated: true)
+        } else {
+            pendingJump = pieceID
+        }
+    }
+
+    /// Scrolls the line holding `range` into the middle third of the band
+    /// between `obstructedTop` and the floating composer, by the shortest
+    /// way (`ChatTextRevealPlacement`). A piece not realized yet goes to the
+    /// band's top first, and its line is placed once it lays out, by
+    /// `direction` when one is given.
+    func revealText(
+        _ range: Range<Int>, in pieceID: String, obstructedTop: CGFloat, direction: ChatTextRevealDirection? = nil
+    ) {
+        guard items[pieceID] != nil else {
+            pendingText = TextTarget(pieceID: pieceID, range: range, obstructedTop: obstructedTop, direction: direction)
+            return
+        }
+        let top = max(inputs.leadingInset, obstructedTop)
+        let refining = pendingText.flatMap { $0.pieceID == pieceID && $0.isRefining ? $0 : nil }
+        pendingText = nil
+        guard let line = lineRect(of: range, in: pieceID) else {
+            if let refining {
+                // Keep waiting for the line's `Text` to report a layout,
+                // until `textRefineWindow` runs out. A piece can hold any
+                // number of `Text`s, each reporting its own layout first.
+                pendingText = refining
+                return
+            }
+            // Set first: an unanimated scroll lands, and schedules the retry,
+            // before `scroll(to:)` returns.
+            pendingText = TextTarget(
+                pieceID: pieceID, range: range, obstructedTop: obstructedTop, direction: direction, isRefining: true
+            )
+            scroll(to: .itemOffset(pieceID, distance: -top), animated: true)
+            return
+        }
+        let offset = animator.scroll.map { resolve($0.target) } ?? scrollView.contentView.bounds.origin.y
+        let placement = ChatTextRevealPlacement(viewportHeight: model.viewportHeight, top: top, bottom: model.trailingInset)
+        // Refining, the viewport sits where the scroll to the piece put it,
+        // which says nothing about where the line came from.
+        let destination: CGFloat? = if refining != nil, let direction {
+            placement.offset(placing: line.minY, line.maxY, stepping: direction)
+        } else {
+            placement.offset(placing: line.minY, line.maxY, from: offset)
+        }
+        // A scroll in flight is retargeted at the piece even when it already
+        // ends well placed, so it lands anchored there.
+        guard let destination = destination ?? (animator.scroll == nil ? nil : offset) else { return }
+        scroll(to: .itemOffset(pieceID, distance: destination - model.slotTop(of: pieceID)), animated: true)
+    }
+
+    /// A layout reported later than this is the text changing, not the row
+    /// arriving, and must not move a reader who has settled.
+    private static let textRefineWindow: CFTimeInterval = 1
+
+    func cancelTextReveal() {
+        pendingText = nil
+    }
+
+    /// Places a landed reveal's line once its `Text` has laid out, out of
+    /// the SwiftUI update that reported it.
+    private func textDidLayOut(in pieceID: String) {
+        guard let target = pendingText, target.pieceID == pieceID, let landedAt = target.landedAt else { return }
+        guard CACurrentMediaTime() - landedAt < Self.textRefineWindow else {
+            pendingText = nil
+            return
+        }
+        DispatchQueue.main.async { [weak self] in self?.refineTextReveal(target) }
+    }
+
+    /// Only for the reveal that scheduled it: a reader's scroll or a newer
+    /// reveal has replaced or dropped it otherwise.
+    private func refineTextReveal(_ target: TextTarget) {
+        guard pendingText == target else { return }
+        revealText(target.range, in: target.pieceID, obstructedTop: target.obstructedTop, direction: target.direction)
+    }
+
+    /// The first line `range` reaches, in document coordinates. Nil until
+    /// the piece is realized and the `Text` holding `range` has laid out.
+    private func lineRect(of range: Range<Int>, in pieceID: String) -> CGRect? {
+        guard let host = hosts[pieceID] else { return nil }
+        let entry = selection.layouts.sortedEntries(of: pieceID).last {
+            $0.offset <= range.lowerBound && $0.layout != nil && !$0.frame.isEmpty
+        }
+        guard let entry, let layout = entry.layout, let origin = ChatTextGeometry.origin(of: layout),
+              range.lowerBound < entry.offset + max(entry.text.utf16.count, 1) else { return nil }
+        let local = range.lowerBound - entry.offset
+        let lineStarts = WordReveal.lineStarts(
+            of: layout, from: origin, paragraphStarts: WordReveal.paragraphStarts(in: entry.text)
+        )
+        for (textLine, lineStart) in zip(layout, lineStarts) {
+            let reaches = textLine.contains { run in
+                run.contains { slice in
+                    guard let index = slice.characterIndices.first else { return false }
+                    return lineStart + origin.distance(to: index) >= local
+                }
+            }
+            guard reaches else { continue }
+            let rect = textLine.typographicBounds.rect.offsetBy(dx: entry.frame.minX, dy: entry.frame.minY)
+            return host.view.convert(rect, to: documentView)
+        }
+        return nil
+    }
+
+    /// The first piece whose slot reaches below the list's leading inset.
+    var topPieceID: String? {
+        let offset = scrollView.contentView.bounds.origin.y + inputs.leadingInset
+        guard let anchor = model.readerAnchor(offset: offset) else { return nil }
+        if case .piece? = items[anchor.id] { return anchor.id }
+        let anchorTop = model.slotTop(of: anchor.id)
+        return inputs.pieces.first { model.slotTop(of: $0.id) >= anchorTop }?.id
+    }
+
+    func isCollapsed(turn key: String) -> Bool {
+        let id = ChatTurnCollapse.toggleID(key)
+        return inputs.pieces.contains { piece in
+            guard piece.id == id, case .turnToggle(let toggle) = piece.content else { return false }
+            return !toggle.isExpanded
+        }
+    }
 
     func pin(pieceID: String) {
         pendingPin = pieceID
@@ -561,6 +884,21 @@ final class ChatListController: NSObject {
             isFollowing = false
             // Lands below whatever floats over the list's top edge.
             readerAnchor = (id: id, distance: -inputs.leadingInset)
+        case let .itemOffset(id, distance):
+            if var target = pendingText, target.pieceID == id, target.isRefining {
+                target.landedAt = CACurrentMediaTime()
+                pendingText = target
+                // For a `Text` that laid out before the scroll landed, which
+                // reports nothing new.
+                AfterCommit.perform { [weak self] in self?.refineTextReveal(target) }
+            }
+            if resolve(target) >= model.maxOffset {
+                land(.bottom)
+                return
+            }
+            isFollowing = false
+            followDistance = 0
+            readerAnchor = (id: id, distance: distance)
         case .offset:
             let destination = resolve(target)
             if destination >= model.maxOffset {
@@ -582,6 +920,7 @@ final class ChatListController: NSObject {
         #else
         clipBoundsChangedNow()
         #endif
+        updatePointerAfterScroll()
     }
 
     private func clipBoundsChangedNow() {
@@ -606,6 +945,8 @@ final class ChatListController: NSObject {
         animator.cancelScroll()
         easedOffset = nil
         pendingPin = nil
+        pendingJump = nil
+        pendingText = nil
         pendingRestore = nil
         lastPlacedOffset = offset
         let distance = max(0, model.maxOffset - offset)
@@ -709,9 +1050,14 @@ final class ChatListController: NSObject {
     }
 
     var realizedIDs: Set<String> { Set(hosts.keys) }
+    func hostFrame(of id: String) -> CGRect? { hosts[id]?.view.frame }
     func displayHeight(of id: String) -> CGFloat { model.displayHeight(of: id) }
     func containerHeight(of id: String) -> CGFloat? { hosts[id]?.state.containerHeight }
     func heightEase(of id: String) -> ChatListAnimator.Ease? { animator.eases[id] }
+    var pinnedID: String? { model.anchorID }
+    var slack: CGFloat { model.slack }
+    var awaitedJump: String? { pendingJump }
+    var awaitedTextReveal: String? { pendingText?.pieceID }
 
     /// Feeds a measurement in as if the row reported it.
     func reportMeasurement(_ height: CGFloat, for id: String) {
@@ -723,17 +1069,19 @@ final class ChatListController: NSObject {
 
     /// A working indicator that leaves while showing fades and collapses
     /// rather than vanishing, which would jump everything below it. So do
-    /// the rows of an agent message collapsing, whose title stays.
+    /// the rows of an agent message collapsing, whose toggle row stays.
     private func startDepartures(from previous: [ChatPiece], staying next: [String: Item]) {
         guard inputs.animate, model.viewportHeight > 0, documentView.window != nil else { return }
+        let handedOver = Set(inputs.handoffs.values)
         var survivor: String?
         for (index, piece) in previous.enumerated() {
             if next[piece.id] != nil {
                 survivor = piece.id
                 continue
             }
-            let departs = piece.content.isActivityIndicator
-                || piece.agentMessageKey.map { next[$0] != nil } == true
+            let departs = !handedOver.contains(piece.id) && piece.content.isActivityIndicator
+                || piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
+                || piece.turnKey.map { next[ChatTurnCollapse.toggleID($0)] != nil } == true
             guard departs, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
             departing[piece.id] = Departure(piece: piece, after: survivor, order: index)
         }
@@ -769,11 +1117,31 @@ final class ChatListController: NSObject {
         switch target {
         case .bottom: model.maxOffset
         case let .item(id): max(0, min(model.slotTop(of: id) - inputs.leadingInset, model.maxOffset))
+        case let .itemOffset(id, distance): max(0, min(model.slotTop(of: id) + distance, model.maxOffset))
         case let .offset(value): max(0, min(value, model.maxOffset))
         }
     }
 
+    /// The width rows lay out at, so a resize past `bleedRowWidth` moves
+    /// rows without measuring them again.
+    /// A request made from inside `layout()` can land in the same display
+    /// cycle, so a follow-up pass is asked for on the next run-loop turn.
+    private func requestFollowUpPass() {
+        guard !followUpPassScheduled else { return }
+        followUpPassScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            followUpPassScheduled = false
+            documentView.needsLayout = true
+        }
+    }
+
     private func rowWidth(in clip: NSClipView) -> CGFloat {
+        min(columnWidth(in: clip), Dimensions(bodySize: inputs.chatFontSize).bleedRowWidth)
+    }
+
+    /// What the side reserve leaves of the clip view. Rows center in it.
+    private func columnWidth(in clip: NSClipView) -> CGFloat {
         max(0, clip.bounds.width - inputs.sideReserve)
     }
 
@@ -791,6 +1159,15 @@ final class ChatListController: NSObject {
 
     private func layoutPassNow() {
         guard !isLayingOut else { return }
+        passesThisTurn += 1
+        if passesThisTurn == 1 {
+            DispatchQueue.main.async { [weak self] in self?.passesThisTurn = 0 }
+        }
+        guard passesThisTurn <= Self.passBudgetPerTurn else {
+            requestFollowUpPass()
+            return
+        }
+        passesRun += 1
         isLayingOut = true
         defer { isLayingOut = false }
 
@@ -802,13 +1179,8 @@ final class ChatListController: NSObject {
         model.viewportHeight = viewport
 
         applyPendingMeasurements()
-        if widthChanged, width > 0 {
-            reestimateUnmeasured()
-            for (id, host) in hosts where departing[id] == nil {
-                guard let item = items[id] else { continue }
-                remeasure(id: id, item: item, host: host)
-            }
-        }
+        if widthChanged, width > 0 { reestimateUnmeasured() }
+        if width > 0 { remeasureStaleHosts(offset: clip.bounds.origin.y) }
 
         let actual = clip.bounds.origin.y
         if width > 0, viewport > 0 {
@@ -831,8 +1203,11 @@ final class ChatListController: NSObject {
             realizeWindow(around: offset)
             offset = commitOffset(in: clip, viewport: viewport)
         }
+        if width > 0, remeasureStaleHosts(offset: offset) {
+            offset = commitOffset(in: clip, viewport: viewport)
+        }
         if width > 0, viewport > 0, model.realizedRange(offset: offset) != lastRealizedRange {
-            documentView.needsLayout = true
+            requestFollowUpPass()
         }
         lastPlacedOffset = clip.bounds.origin.y
         if !isFollowing, easedOffset == nil {
@@ -840,13 +1215,15 @@ final class ChatListController: NSObject {
             setDetached(ChatScrollAnchor.isDetached(distanceFromBottom: distance, wasDetached: isDetached))
         }
 
+        let column = columnWidth(in: clip)
         #if DEBUG
-        SwitchLatencyProbe.time("placeHosts") { placeHosts(width: width) }
+        SwitchLatencyProbe.time("placeHosts") { placeHosts(column: column) }
         #else
-        placeHosts(width: width)
+        placeHosts(column: column)
         #endif
         publishVisibleIDs(offset: offset)
         logPass(offset: offset, viewport: viewport)
+        if hasRealizedRows, let tabID = inputs.tabID { ContentReadiness.shared.noteRowsPlaced(tabID: tabID, owner: inputs.readinessOwner) }
         #if DEBUG
         if hasRealizedRows {
             SwitchLatencyProbe.noteRowsPlaced(tabID: inputs.tabID) { messageID in
@@ -859,11 +1236,12 @@ final class ChatListController: NSObject {
         #endif
     }
 
-    private func placeHosts(width: CGFloat) {
+    private func placeHosts(column: CGFloat) {
         for (id, host) in hosts {
             guard let frame = model.frame(of: id) else { continue }
             let overhang = ChatListItemState.overhang
-            host.view.frame = NSRect(x: 0, y: frame.minY - overhang, width: width, height: frame.height + 2 * overhang)
+            let x = ((column - host.width) / 2).rounded(.down)
+            host.view.frame = NSRect(x: x, y: frame.minY - overhang, width: host.width, height: frame.height + 2 * overhang)
         }
     }
 
@@ -983,7 +1361,7 @@ final class ChatListController: NSObject {
         let view = dequeueHost()
         view.rootView = makeRoot(for: item, id: id, state: state, generation: generation)
         applyClipping(for: item, view: view, state: state)
-        let host = Host(view: view, state: state, generation: generation)
+        let host = Host(view: view, state: state, generation: generation, width: model.measurementWidth)
         hosts[id] = host
         let hadMeasurement = model.hasMeasurement(id)
         let before = model.displayHeight(of: id)
@@ -1013,12 +1391,38 @@ final class ChatListController: NSObject {
         view.isHidden = false
     }
 
+    /// Lays out again every host measured at another width. During a live
+    /// resize only the ones on screen do: the rest keep their old size until
+    /// it ends, so each step of a drag pays only for the rows the reader sees.
+    /// Returns whether any host was measured.
+    @discardableResult
+    private func remeasureStaleHosts(offset: CGFloat) -> Bool {
+        let width = model.measurementWidth
+        let stale = hosts.filter { id, host in host.width != width && departing[id] == nil }
+        guard !stale.isEmpty else { return false }
+        let onScreen: Set<String>? = isInLiveResize
+            ? Set(model.realizedRange(offset: offset, overscan: 0).map { model.id(at: $0) })
+            : nil
+        var measured = false
+        for (id, host) in stale where onScreen?.contains(id) ?? true {
+            guard let item = items[id] else { continue }
+            remeasure(id: id, item: item, host: host)
+            measured = true
+        }
+        return measured
+    }
+
+    var isInLiveResize: Bool { liveResizeOverride ?? documentView.inLiveResize }
+    /// Stands in for the window's live resize in a test.
+    var liveResizeOverride: Bool?
+
     private func remeasure(id: String, item: Item, host: Host) {
         // Measured at its natural height: with a container height still
         // applied, `fittingSize` would report the frame, not the content.
         host.state.containerHeight = nil
         host.view.rootView = makeRoot(for: item, id: id, state: host.state, generation: host.generation)
         applyClipping(for: item, view: host.view, state: host.state)
+        hosts[id]?.width = model.measurementWidth
         let measured = naturalHeight(of: host.view)
         model.setTargetHeight(measured, for: id, width: model.measurementWidth, generation: host.generation)
         // A width change re-wraps everything at once; easing every row would
@@ -1111,7 +1515,9 @@ final class ChatListController: NSObject {
             linkDirectory: inputs.linkDirectory,
             redoContext: redoContext,
             subagentOpener: subagentOpener,
+            sessionDirectory: sessionDirectory,
             proposalBoard: proposalBoard,
+            repliesSentToParent: repliesSentToParent,
             selectionSpan: selection.isSelectable(id)
                 ? ChatSelectionSpan(store: selection, pieceID: id, piece: selection.box(for: id))
                 : nil
@@ -1129,13 +1535,15 @@ final class ChatListController: NSObject {
             // Through the controller rather than captured, so a mounted row
             // calls whichever closure the list holds now.
             let onToggleAgentMessage: (String) -> Void = { [weak self] key in self?.onToggleAgentMessage(key) }
+            let onToggleTurn: (String) -> Void = { [weak self] key in self?.onToggleTurn(key) }
             return AnyView(ChatListItemRoot(state: state, width: width, environment: environment) { state in
                 ChatPieceView(
                     piece: piece,
                     containerState: state,
                     onNaturalHeight: onMeasure,
                     onOpenPlan: onOpenPlan,
-                    onToggleAgentMessage: onToggleAgentMessage
+                    onToggleAgentMessage: onToggleAgentMessage,
+                    onToggleTurn: onToggleTurn
                 )
                 .listItemPadding(bleed: true, vertical: false)
             }.id(id))
@@ -1185,9 +1593,50 @@ final class ChatListDocumentView: NSView {
 
     override var isFlipped: Bool { true }
 
+    private var pointerArea: NSTrackingArea?
+
     override func layout() {
         super.layout()
         controller?.layoutPass()
+    }
+
+    /// Rows a live resize left at their old width catch up.
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        needsLayout = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        controller?.updatePointer(at: event.locationInWindow)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        controller?.updatePointer(at: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        controller?.pointerLeft()
+    }
+
+    /// A row's hosting view answers the cursor update when the pointer
+    /// enters it, so the transcript sets its own cursor here as well.
+    override func cursorUpdate(with event: NSEvent) {
+        if controller?.updatePointer(at: event.locationInWindow) == .unowned {
+            super.cursorUpdate(with: event)
+        }
     }
 
     /// Only while a selection exists, collapsed at the start of a drag
@@ -1249,10 +1698,21 @@ extension ChatListDocumentView: NSMenuItemValidation {
         }
     }
 
-    func selectionMenu() -> NSMenu {
+    @objc func openLinkedDocument(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        ChatLinkOpener.openDocument(url)
+    }
+
+    func selectionMenu(fileURL: URL? = nil) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Copy as Plain Text", action: #selector(copyAsPlainText(_:)), keyEquivalent: "").target = self
+        if let fileURL {
+            menu.addItem(.separator())
+            let item = menu.addItem(withTitle: "Open File", action: #selector(openLinkedDocument(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = fileURL
+        }
         return menu
     }
 }
@@ -1300,6 +1760,47 @@ extension ChatListController {
         }
     }
 
+    /// Sets the cursor for the pointer at `windowPoint`: the I-beam over
+    /// selectable text, the pointing hand over a link in it.
+    @discardableResult
+    func updatePointer(at windowPoint: NSPoint) -> ChatPointerKind {
+        let kind = pointerKind(at: windowPoint)
+        pointerCursor.move(to: kind)?.set()
+        return kind
+    }
+
+    func pointerLeft() {
+        pointerCursor.move(to: .unowned)?.set()
+    }
+
+    /// Content scrolls under a pointer that stays put.
+    func updatePointerAfterScroll() {
+        guard let window = documentView.window, window.isKeyWindow,
+              NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
+        else { return }
+        let point = window.mouseLocationOutsideOfEventStream
+        guard documentView.visibleRect.contains(documentView.convert(point, from: nil)) else { return }
+        updatePointer(at: point)
+    }
+
+    func pointerKind(at windowPoint: NSPoint) -> ChatPointerKind {
+        guard let hit = scrollView.window?.contentView?.hitTest(windowPoint), hit.isDescendant(of: documentView) else {
+            return .unowned
+        }
+        if let position = selectionPosition(onTextAt: windowPoint, character: true) {
+            return pointerSelectableText(of: position.pieceID)?.link(at: position.offset) == nil ? .text : .link
+        }
+        guard let row = hosts.first(where: { hit.isDescendant(of: $0.value.view) }) else { return .plain }
+        return selection.isSelectable(row.key) ? .plain : .unowned
+    }
+
+    private func pointerSelectableText(of pieceID: String) -> ChatSelectableText? {
+        if let pointerText, pointerText.id == pieceID { return pointerText.text }
+        let text = selectableText(of: pieceID)
+        pointerText = text.map { (pieceID, $0) }
+        return text
+    }
+
     /// The realized piece under a point, or the nearest one above or below
     /// it when the point falls between rows.
     private func host(at windowPoint: NSPoint) -> (String, Host)? {
@@ -1337,8 +1838,12 @@ extension ChatListController {
     /// Panes share one hosting view, so the composer is found by place: the
     /// visible one nearest below the transcript and overlapping it.
     func returnFocusToComposer() {
-        guard let window = documentView.window, window.firstResponder === documentView,
-              let content = window.contentView else { return }
+        guard documentView.window?.firstResponder === documentView else { return }
+        focusComposer()
+    }
+
+    func focusComposer() {
+        guard let window = documentView.window, let content = window.contentView else { return }
         let transcript = scrollView.convert(scrollView.bounds, to: nil)
         var composers: [ComposerNSTextView] = []
         Self.collectComposers(in: content, into: &composers)
@@ -1545,9 +2050,14 @@ struct ChatListItemEnvironment {
     /// has no live session to rewind.
     var redoContext: MessageRedoContext?
     var subagentOpener: ChatSubagentOpener?
+    var sessionDirectory: ChatSessionDirectory?
     var proposalBoard: ChatProposalBoard?
+    var repliesSentToParent: Set<String> = []
     /// Set only on a piece whose text joins the transcript's selection.
     var selectionSpan: ChatSelectionSpan?
+    /// A transcript is the user's own conversation, so its media may load
+    /// local files.
+    var sourceTrust: MarkdownSourceTrust = .local
 }
 
 struct ChatListItemRoot<Content: View>: View {
@@ -1566,8 +2076,12 @@ struct ChatListItemRoot<Content: View>: View {
             .environment(\.workStartedAt, environment.workStartedAt)
             .environment(\.messageRedoContext, environment.redoContext)
             .environment(\.chatSubagentOpener, environment.subagentOpener)
+            .environment(\.chatSessionDirectory, environment.sessionDirectory)
             .environment(\.chatProposalBoard, environment.proposalBoard)
+            .environment(\.chatRepliesSentToParent, environment.repliesSentToParent)
             .environment(\.chatSelectionSpan, environment.selectionSpan)
+            .environment(\.markdownSourceTrust, environment.sourceTrust)
+            .environment(\.markdownIsInTranscript, true)
             .chatLinkHandling(directory: environment.linkDirectory)
             .plumeTheme(bodySize: environment.chatFontSize)
             .coordinateSpace(.named(ChatSelectionGeometry.rowSpace))

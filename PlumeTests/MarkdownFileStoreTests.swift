@@ -52,6 +52,7 @@ struct MarkdownFileStoreTests {
         let store = MarkdownFileStore(debounce: .milliseconds(10))
         store.watch(path: path.path)
 
+        await waitUntil(store) { store.content == "# First plan" }
         #expect(store.content == "# First plan")
     }
 
@@ -63,7 +64,7 @@ struct MarkdownFileStoreTests {
 
         let store = MarkdownFileStore(debounce: .milliseconds(10))
         store.watch(path: path.path)
-        #expect(store.content == "# First plan")
+        await waitUntil(store) { store.content == "# First plan" }
 
         append("\n\nMore detail.", to: path)
 
@@ -71,7 +72,7 @@ struct MarkdownFileStoreTests {
         #expect(store.content == "# First plan\n\nMore detail.")
     }
 
-    @Test func stoppingClearsTheContent() {
+    @Test func stoppingClearsTheContent() async {
         let dir = makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let path = dir.appending(path: "plan.md")
@@ -79,16 +80,35 @@ struct MarkdownFileStoreTests {
 
         let store = MarkdownFileStore(debounce: .milliseconds(10))
         store.watch(path: path.path)
-        #expect(store.content != nil)
+        await waitUntil(store) { store.content != nil }
 
         store.stop()
         #expect(store.content == nil)
     }
 
-    @Test func aMissingFileHasNilContent() {
+    @Test func aMissingFileHasNilContent() async {
         let store = MarkdownFileStore(debounce: .milliseconds(10))
-        store.watch(path: "/nonexistent/plan-\(UUID().uuidString).md")
+        await withCheckedContinuation { continuation in
+            store.didRead = { continuation.resume() }
+            store.watch(path: "/nonexistent/plan-\(UUID().uuidString).md")
+        }
+        #expect(store.content == nil)
+    }
+
+    @Test func aReadFinishingAfterStopPublishesNothing() async throws {
+        let dir = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appending(path: "plan.md")
+        write("# First plan", to: path)
+
+        let store = MarkdownFileStore(debounce: .milliseconds(10))
+        var reads = 0
+        store.didRead = { reads += 1 }
+        store.watch(path: path.path)
+        store.stop()
+        try await Task.sleep(for: .milliseconds(200))
 
         #expect(store.content == nil)
+        #expect(reads == 0)
     }
 }

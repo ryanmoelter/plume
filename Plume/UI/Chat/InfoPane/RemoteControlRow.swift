@@ -1,9 +1,12 @@
 import AppKit
+import SwiftData
 import SwiftUI
 
 /// Remote Control as the info pane shows it, from either CLI.
 enum RemoteControlStatus: Equatable {
-    case off, connecting, on, failed(String)
+    /// `reconnectsOnResume` is an exited Claude Code session whose tab will
+    /// turn Remote Control back on when it relaunches.
+    case off, connecting, on, reconnectsOnResume, failed(String)
 
     init(claude state: RemoteControlState) {
         switch state {
@@ -42,10 +45,11 @@ enum RemoteControlStatus: Equatable {
 
     var title: String {
         switch self {
-        case .off: "Remote control is off"
-        case .connecting: "Remote control is connecting…"
-        case .on: "Remote control is on"
-        case .failed: "Remote control failed"
+        case .off: "Remote Control is off"
+        case .connecting: "Remote Control is connecting…"
+        case .on: "Remote Control is on"
+        case .reconnectsOnResume: "Remote Control reconnects on resume"
+        case .failed: "Remote Control failed"
         }
     }
 
@@ -54,13 +58,14 @@ enum RemoteControlStatus: Equatable {
         case .off: "Off"
         case .connecting: "Connecting"
         case .on: "On"
+        case .reconnectsOnResume: "Reconnects on resume"
         case .failed(let message): "Failed: \(message)"
         }
     }
 
     var symbol: String {
         switch self {
-        case .on, .connecting: StatusSymbol.remoteControl.name
+        case .on, .connecting, .reconnectsOnResume: StatusSymbol.remoteControl.name
         case .off, .failed: "\(StatusSymbol.remoteControl.name).slash"
         }
     }
@@ -70,26 +75,61 @@ enum RemoteControlStatus: Equatable {
 /// the typed `/rc` does.
 struct RemoteControlRow: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.modelContext) private var context
     let session: any AgentSession
+    var childTabIDs: [UUID] = []
     @State private var showsCodexDetails = false
 
     private var codexRemote: CodexRemoteControl? {
         (session as? CodexSession)?.effectiveRemoteControl
     }
 
-    private var status: RemoteControlStatus { RemoteControlStatus(session: session) ?? .off }
+    /// The tab of an exited Claude Code session whose next launch turns
+    /// Remote Control back on.
+    private var tabReconnectingOnResume: TaskTab? {
+        guard let claude = session as? HeadlessSession,
+              let tab = TaskStore.openTab(claude.tabID, in: context),
+              tab.reconnectsRemoteControlOnResume(session: claude)
+        else { return nil }
+        return tab
+    }
+
+    private var status: RemoteControlStatus {
+        if tabReconnectingOnResume != nil { return .reconnectsOnResume }
+        return RemoteControlStatus(session: session) ?? .off
+    }
 
     private var isEnabled: Bool {
         if let remote = codexRemote { return remote.isAvailableForRemoteAccess }
         switch status {
-        case .on, .connecting: return true
+        case .on, .connecting, .reconnectsOnResume: return true
         case .off, .failed: return false
         }
+    }
+
+    private var childEndpoints: [RemoteControlEndpoint] {
+        childTabIDs.compactMap { RemoteControlEndpoint(tabID: $0, in: context) }
+    }
+
+    private var childrenTitle: String {
+        "\(isEnabled ? "Disconnect" : "Connect") Remote Control + Children"
+    }
+
+    private func toggleChildren() {
+        let enabled = RemoteControlBulkTarget.negated(isEnabled)
+        childEndpoints.forEach { $0.setEnabledIfNeeded(enabled) }
+        toggle(to: enabled)
     }
 
     var body: some View {
         menu
             .help(helpText)
+            .plumeMenuItem(
+                AccessibilityID.infoPaneRemoteControlChildrenItem,
+                value: childrenTitle,
+                isPresent: !childEndpoints.isEmpty,
+                invoke: toggleChildren
+            )
             .sheet(isPresented: $showsCodexDetails) {
             if let remote = codexRemote { CodexRemoteControlPanel(remote: remote) }
         }
@@ -99,6 +139,12 @@ struct RemoteControlRow: View, ThemedView {
         Menu {
             Button(isEnabled ? "Disconnect Remote Control" : "Connect Remote Control", action: toggle)
                 .disabled(codexRemote?.operation == .disabling)
+            if !childEndpoints.isEmpty {
+                Button(action: toggleChildren) {
+                    Text(childrenTitle)
+                    Text("For this agent and its children")
+                }
+            }
             if codexRemote != nil {
                 Button("Pair and Manage Devices…") { showsCodexDetails = true }
             } else if let claude = session as? HeadlessSession,
@@ -111,11 +157,17 @@ struct RemoteControlRow: View, ThemedView {
             }
         } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Image(systemName: status.symbol) }
+                InfoPaneIcon {
+                    IconTransition(symbol: status.symbol) {
+                        Image(systemName: $0)
+                    }
+                }
                     .foregroundStyle(tint)
-                Text(status.title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                FadeWipeText(status.title) {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 Spacer(minLength: 4)
                 Image(systemName: "ellipsis")
                     .foregroundStyle(colors.selection)
@@ -131,9 +183,12 @@ struct RemoteControlRow: View, ThemedView {
                  invoke: codexRemote == nil ? nil : { showsCodexDetails = true })
     }
 
-    private func toggle() {
-        let enabled = !isEnabled
-        if let remote = codexRemote {
+    private func toggle() { toggle(to: !isEnabled) }
+
+    private func toggle(to enabled: Bool) {
+        if let tab = tabReconnectingOnResume {
+            if !enabled { tab.cancelRemoteControlOnResume() }
+        } else if let remote = codexRemote {
             if enabled { showsCodexDetails = true }
             Task { await remote.setEnabled(enabled) }
         } else if let claude = session as? HeadlessSession {
@@ -145,7 +200,7 @@ struct RemoteControlRow: View, ThemedView {
         switch status {
         case .on: AnyShapeStyle(colors.attention)
         case .failed: AnyShapeStyle(colors.danger)
-        case .connecting, .off: AnyShapeStyle(Emphasis.primary.textHierarchy)
+        case .connecting, .reconnectsOnResume, .off: AnyShapeStyle(Emphasis.primary.textHierarchy)
         }
     }
 
@@ -156,6 +211,7 @@ struct RemoteControlRow: View, ThemedView {
                 ? "Remote Control is on — manage this Codex host and paired devices"
                 : "Remote Control is on — this session is on claude.ai/code"
         case .connecting: "Connecting to Remote Control…"
+        case .reconnectsOnResume: "Remote Control turns back on with this session's next message"
         case .failed(let message): "Remote Control failed: \(message)"
         case .off:
             codexRemote != nil

@@ -7,7 +7,7 @@ A device tab (`TabKind.device`, platform `androidEmulator`) shows a live Android
 - `Packages/EmulatorControl/` holds all gRPC and protobuf code. It is a local package rather than part of the app target because the app's `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` breaks generated protobuf code. Its public facade (`EmulatorConnection` and value types) is the only API the app sees.
 - `Packages/EmulatorControl/Sources/EmulatorControl/Generated/` is generated. Never edit it by hand; run `scripts/android/generate-emulator-grpc.sh`. `--update-proto` first copies the proto from the SDK into `Packages/EmulatorControl/Protos/`; `--check` diffs a fresh generation against the checked-in files.
 - `Plume/Android/` holds SDK discovery, the AVD catalog, the running-emulator discovery, the launcher, the input mappers and the per-tab `DeviceSession`. `EmulatorDeviceConnection` adapts `EmulatorConnection` to `DeviceConnecting`, the protocol the session talks to.
-- `Plume/UI/Device/` holds the tab host, the picker (physical devices, running emulators and AVDs in one list) and the device view.
+- `Plume/UI/Device/` holds the tab host, the picker (physical devices, running emulators, AVDs, iOS Simulators, macOS VM slots and remote devices in one list) and the device view. The same tab shows an iOS Simulator; `docs/ios-simulator.md` covers that path.
 
 ## Finding the SDK
 
@@ -29,7 +29,7 @@ Every emulator writes `grpc.token`, whether or not it was started with `-grpc-us
 
 ## Booting
 
-`EmulatorLauncher` runs `emulator -avd <id> -qt-hide-window -grpc-use-token -no-boot-anim` in its own session (`POSIX_SPAWN_SETSID`), with stdin from `/dev/null` and output to `Emulators/<id>.log` in the data directory (the installed app's, for `plume devices`). It strips every `PLUME_*` variable from the emulator's environment, so nothing the emulator spawns looks like it belongs to a tab. The emulator must outlive the tab and Plume: closing a tab only stops streaming, and quitting Plume leaves every emulator running. Shut one down from the tab's menu, which calls `setVmState(SHUTDOWN)`.
+`EmulatorLauncher` runs `emulator -avd <id> -qt-hide-window -grpc-use-token -no-boot-anim` in its own session (`POSIX_SPAWN_SETSID`), with stdin from `/dev/null` and output to `Emulators/<id>.log` in the data directory (the installed app's, for `plume devices`). It strips every `PLUME_*` variable from the emulator's environment, so nothing the emulator spawns looks like it belongs to a tab. Closing a tab stops streaming. An emulator Plume booted remains available until it has been idle for five minutes, or a claim reclaims it at a boot cap. A lease, pending boot or device tab keeps it in use. Quitting Plume leaves emulators running; the next pool sweep applies the same idle policy. An emulator started by hand is never reclaimed. `docs/device-leases.md` covers the caps and grace period. Shut one down from the tab's menu, which calls `setVmState(SHUTDOWN)`.
 
 `-qt-hide-window` runs the full `qemu-system-aarch64` with its window hidden, so it shows no window or Dock icon, and `streamScreenshot` and input work as usual. `-no-window` forces `qemu-system-aarch64-headless`, which renders in software with SwiftShader (`gles_mode_selected:swangle` in the log). The full binary selects `gles_mode_selected:host`: ANGLE on Metal on the Mac's GPU, with Vulkan still on lavapipe. Adding `-gpu host` moves Vulkan to the GPU too, but doesn't change CPU measurably, so Plume leaves it off.
 

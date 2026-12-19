@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// One line for a note another session sent this one: "fix-login finished
-/// a turn: Tests pass". Clicking it selects that session's tab; the note's
-/// full text stays out of the chat, since the model already has it.
+/// One line for a `.other` note, such as Plume's wake footer or Desktop's
+/// prose: its first line, which selects the session it names. The rest stays
+/// out of the chat, since it is written for the model.
 struct SideSessionEventRow: View, ThemedView {
     @Environment(\.theme) var theme
 

@@ -124,7 +124,7 @@ nonisolated struct PullRequest: Sendable, Equatable {
     /// waiting rather than nobody asked.
     let hasReviewers: Bool
     let checkContexts: [CheckContext]
-    /// The head conflicts with its base. Always false off GitHub.
+    /// The head conflicts with its base.
     let hasMergeConflict: Bool
     /// Nil off GitHub, outside a stack, or when the query didn't ask.
     let githubStack: GitHubStackMembership?

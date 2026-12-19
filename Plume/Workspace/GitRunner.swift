@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 nonisolated struct GitError: LocalizedError {
     let command: String
@@ -17,51 +18,117 @@ nonisolated struct GitError: LocalizedError {
 /// Every call blocks its thread until `git` exits. Reach it through
 /// `GitService`, never directly — the actor is what keeps that wait off the
 /// main thread. Tests call it synchronously, which is fine; they have no
-/// window to freeze. `FileMentionIndex` calls it from a detached task, so a
-/// file listing never queues behind the serial `GitService`.
+/// window to freeze. `FileMentionIndex` and the review (`GitDiffEngine`)
+/// call it from detached tasks, so their listings never queue behind the
+/// serial `GitService`.
 nonisolated enum GitRunner {
-    /// `git` leads its own process group, so a `timeout` reaches everything
-    /// it started, not just `/usr/bin/git`, which on a machine without a
-    /// Homebrew git is an `xcrun` shim whose real `git` child would otherwise
-    /// outlive the kill. The run ends when `git` exits, even if something it
-    /// started still holds its pipes.
     @discardableResult
     static func run(
         _ arguments: [String],
         in directory: String? = nil,
         timeout: Duration? = nil,
-        trimsOutput: Bool = true
+        trimsOutput: Bool = true,
+        environment: [String: String] = [:],
+        successStatuses: Set<Int32> = [0],
+        input: Data? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
     ) throws -> String {
+        let outputData = try runData(
+            arguments,
+            in: directory,
+            timeout: timeout,
+            environment: environment,
+            successStatuses: successStatuses,
+            input: input,
+            scheduler: scheduler
+        )
+        let rawOutput = String(decoding: outputData, as: UTF8.self)
+        return trimsOutput ? rawOutput.trimmingCharacters(in: .whitespacesAndNewlines) : rawOutput
+    }
+
+    /// `run`, returning stdout's bytes undecoded.
+    static func runData(
+        _ arguments: [String],
+        in directory: String? = nil,
+        timeout: Duration? = nil,
+        environment: [String: String] = [:],
+        successStatuses: Set<Int32> = [0],
+        input: Data? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler()
+    ) throws -> Data {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git"] + arguments
+        if let directory {
+            process.currentDirectoryURL = URL(fileURLWithPath: directory)
+        }
         // Never take the optional index lock: `status` would otherwise rewrite
         // `.git/index` and re-fire the `.git` watcher that asked for it.
-        let environment = ProcessInfo.processInfo.environment
+        process.environment = ProcessInfo.processInfo.environment
             .merging(["GIT_OPTIONAL_LOCKS": "0"]) { _, override in override }
-        let command = "git " + arguments.joined(separator: " ")
+            .merging(environment) { _, override in override }
 
-        let result: ChildProcessResult
-        do {
-            result = try ChildProcess.run(
-                executable: "/usr/bin/env",
-                arguments: ["git"] + arguments,
-                environment: environment,
-                workingDirectory: directory,
-                timeout: timeout
-            )
-        } catch {
-            throw GitError(command: command, status: -1, stderr: error.localizedDescription)
+        let output = Pipe.closeOnExec()
+        let error = Pipe.closeOnExec()
+        process.standardOutput = output
+        process.standardError = error
+        let inputPipe = input.map { _ in Pipe.closeOnExec() }
+        if let inputPipe {
+            process.standardInput = inputPipe
+            // A git that exits without reading would otherwise kill this
+            // process with SIGPIPE.
+            _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         }
 
-        if result.timedOut {
-            throw GitError(command: command, status: result.status, stderr: "", timedOut: true)
+        try process.run()
+
+        if let input, let inputPipe {
+            // Written from its own thread: git may fill stdout before it has
+            // read all of stdin.
+            Thread {
+                try? inputPipe.fileHandleForWriting.write(contentsOf: input)
+                try? inputPipe.fileHandleForWriting.close()
+            }.start()
         }
-        guard result.status == 0 else {
+
+        let timedOut = Mutex(false)
+        let cancelTimeout = timeout.map { timeout in
+            scheduler.schedule(after: timeout) { [processIdentifier = process.processIdentifier] in
+                timedOut.withLock { $0 = true }
+                // A git shim can leave its child holding both pipes open.
+                if kill(-processIdentifier, SIGKILL) == -1 {
+                    kill(processIdentifier, SIGKILL)
+                }
+            }
+        }
+        defer { cancelTimeout?() }
+
+        // Read before waiting: a pipe that fills up would deadlock the child.
+        // stderr drains on its own thread, since git blocks on whichever pipe
+        // fills first while this one waits for the other's EOF.
+        let errorReader = PipeDrain(error.fileHandleForReading)
+        let outputData = output.fileHandleForReading.readDataToEndOfFile()
+        let errorData = errorReader.wait()
+        process.waitUntilExit()
+
+        if timedOut.withLock({ $0 }) {
             throw GitError(
-                command: command,
-                status: result.status,
-                stderr: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                command: "git " + arguments.joined(separator: " "),
+                status: process.terminationStatus,
+                stderr: "",
+                timedOut: true
             )
         }
-        return trimsOutput ? result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) : result.stdout
+
+        guard successStatuses.contains(process.terminationStatus) else {
+            throw GitError(
+                command: "git " + arguments.joined(separator: " "),
+                status: process.terminationStatus,
+                stderr: String(decoding: errorData, as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+        return outputData
     }
 
     /// Absolute path of the repository containing `path`, or nil if untracked.
@@ -81,6 +148,26 @@ nonisolated enum GitRunner {
     }
 }
 
+/// Reads a pipe to EOF on a thread of its own. Not a dispatch queue: callers
+/// already block pool threads, and enough of them would starve the reader.
+private nonisolated final class PipeDrain: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    // Written once before `done` signals, read only after `wait()`.
+    private var data = Data()
+
+    init(_ handle: FileHandle) {
+        Thread { [self] in
+            data = handle.readDataToEndOfFile()
+            done.signal()
+        }.start()
+    }
+
+    func wait() -> Data {
+        done.wait()
+        return data
+    }
+}
+
 /// One entry from `git worktree list` — the repository's own checkout plus
 /// every worktree added to it.
 /// Which project a checkout belongs to, and whether it is a linked worktree
@@ -91,12 +178,19 @@ nonisolated enum GitRunner {
 /// showing those names says nothing about which project the task is in.
 nonisolated struct CheckoutFacts: Sendable, Equatable {
     /// The original clone's working directory — the same value for every
-    /// worktree of a repository.
+    /// worktree of a repository. For a bare repository, `BareRepository`'s
+    /// project root.
     let projectRoot: String
     /// This checkout's own directory.
     let checkoutRoot: String
+    /// Nil unless the repository is bare.
+    var bareRepository: String? = nil
 
     var isWorktree: Bool { projectRoot != checkoutRoot }
+
+    /// Where git runs repository-wide commands: what a tab records as its
+    /// `repoPath`.
+    var repositoryDirectory: String { bareRepository ?? projectRoot }
 
     var projectName: String? {
         let name = URL(fileURLWithPath: projectRoot).lastPathComponent
@@ -107,12 +201,19 @@ nonisolated struct CheckoutFacts: Sendable, Equatable {
     ///
     /// `--git-common-dir` is the original clone's `.git` from inside any
     /// worktree, which is what makes one call answer both questions. A bare
-    /// repository has no toplevel and yields nothing.
+    /// repository has no toplevel and yields nothing, though its worktrees do.
     static func parsing(_ output: String) -> CheckoutFacts? {
         let lines = output.split(separator: "\n").map(String.init)
         guard lines.count >= 2 else { return nil }
         let commonDirectory = URL(fileURLWithPath: lines[0]).standardizedFileURL
         let checkoutRoot = URL(fileURLWithPath: lines[1]).standardizedFileURL
+        if BareRepository.isBareLayout(commonDirectory.path) {
+            return CheckoutFacts(
+                projectRoot: BareRepository.projectRoot(of: commonDirectory.path),
+                checkoutRoot: checkoutRoot.path,
+                bareRepository: commonDirectory.path
+            )
+        }
         return CheckoutFacts(
             projectRoot: commonDirectory.deletingLastPathComponent().path,
             checkoutRoot: checkoutRoot.path
@@ -134,7 +235,8 @@ nonisolated struct GitWorktree: Hashable, Sendable {
     let path: String
     /// nil when the worktree has a detached HEAD.
     let branch: String?
-    /// The repository's own checkout, which `git` always lists first.
+    /// The repository's own checkout, which `git` always lists first. A bare
+    /// repository has none, so none of its worktrees is main.
     let isMain: Bool
 }
 
@@ -143,7 +245,14 @@ nonisolated extension GitRunner {
         guard let output = try? run(["worktree", "list", "--porcelain"], in: repository) else {
             return []
         }
-        return output.components(separatedBy: "\n\n").enumerated().compactMap { index, record in
+        return parseWorktreeList(output)
+    }
+
+    /// Parses `git worktree list --porcelain`. The first record is main
+    /// unless it is bare; a bare record has no files to work in, so it is
+    /// dropped.
+    static func parseWorktreeList(_ output: String) -> [GitWorktree] {
+        output.components(separatedBy: "\n\n").enumerated().compactMap { index, record in
             var path: String?
             var branch: String?
             var isBare = false
@@ -156,7 +265,6 @@ nonisolated extension GitRunner {
                     isBare = true
                 }
             }
-            // A bare repository lists itself first, but has no files to work in.
             guard let path, !isBare else { return nil }
             return GitWorktree(path: path, branch: branch, isMain: index == 0)
         }

@@ -127,6 +127,18 @@ nonisolated enum SidebarFixtureCatalog {
         addPullRequest("draft", isDraft: true)
         addPullRequest("merged", state: .merged)
         addPullRequest("closed", state: .closed)
+        cases.append(SidebarFixtureCase(
+            name: "gitlab-merge-request",
+            status: .awaitingReply,
+            directory: "fixture-gitlab",
+            branch: "feature/gitlab",
+            pullRequestState: .pullRequest(PullRequest(
+                number: 42, state: .open, isDraft: false,
+                url: "https://gitlab.com/example/subgroup/project/-/merge_requests/42",
+                title: "Add GitLab support", baseRefName: "main",
+                checkContexts: passingChecks
+            ))
+        ))
 
         // Every other `PullRequestFetchState` case. `.noPR` and `.localOnly`
         // and `.loading` render no row today — seeded anyway, so "renders

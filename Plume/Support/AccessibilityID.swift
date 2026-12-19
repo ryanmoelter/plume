@@ -7,7 +7,9 @@ enum AccessibilityID {
     // MARK: Sidebar
 
     static let taskRow = "task-row"
+    static let taskStatusBadge = "task-status-badge"
     static let sidebarHomeRow = "sidebar-home-row"
+    static let sidebarReviewsRow = "sidebar-reviews-row"
     static let groupHeader = "group-header"
     static let groupHeaderNewTaskButton = "group-header-new-task-button"
     static let groupHeaderDisclosureButton = "group-header-disclosure-button"
@@ -17,10 +19,15 @@ enum AccessibilityID {
     static let taskArchiveButton = "task-archive-button"
     static let taskDeleteButton = "task-delete-button"
     static let taskRemoteControlToggle = "task-remote-control-toggle"
+    static let taskRemoteControlAllButton = "task-remote-control-all-button"
     static let taskDeviceLeaseBadge = "task-device-lease-badge"
     static let taskDescription = "task-description"
     static let taskAgentGroup = "task-agent-group"
+    static let taskProviderIcon = "task-provider-icon"
+    static let taskAgentProviderIcon = "task-agent-provider-icon"
+    static let taskAgentCapToggle = "task-agent-cap-toggle"
     static let taskEditButton = "task-edit-button"
+    static let groupNewTaskMenuItem = "group-new-task-menu-item"
     static let groupEditButton = "group-edit-button"
     static let groupHeaderEditButton = "group-header-edit-button"
     static let sidebarNameField = "sidebar-name-field"
@@ -52,9 +59,6 @@ enum AccessibilityID {
     static let taskPRLine = "task-pr-line"
     static let taskLinearIssueLine = "task-linear-issue-line"
     static let taskPinnedPullRequestLine = "task-pinned-pull-request-line"
-    static let taskLinkLinearIssueMenuItem = "task-link-linear-issue-menu-item"
-    static let linkLinearIssueField = "link-linear-issue-field"
-    static let linkLinearIssueConfirmButton = "link-linear-issue-confirm-button"
     static let keepAwakeLidApprovalButton = "keep-awake-lid-approval-button"
     static let keepAwakeLidInstallButton = "keep-awake-lid-install-button"
     static let keepAwakeLidUninstallButton = "keep-awake-lid-uninstall-button"
@@ -74,6 +78,21 @@ enum AccessibilityID {
     static let homeIdleHeader = "home-idle-header"
     static let homeFromLastTimeHeader = "home-from-last-time-header"
     static let homeNotStartedHeader = "home-not-started-header"
+    static let homeReviewsGroupHeader = "home-reviews-group-header"
+    static let homeReviewsGroupTitle = "home-reviews-group-title"
+    static let homeReviewRow = "home-review-row"
+    /// A row's open mark, labelled like `homeReviewRow`.
+    static let homeReviewRowOpen = "home-review-row-open"
+    /// A row's `…` menu, labelled like `homeReviewRow`; its items are below.
+    static let homeReviewRowMenu = "home-review-row-menu"
+    static let homeReviewRowOpenInPlume = "home-review-row-open-in-plume-menu-item"
+    static let homeReviewRowOpenOnGitHub = "home-review-row-open-on-github-menu-item"
+    static let homeReviewRowCopyURL = "home-review-row-copy-url-menu-item"
+    static let homeReviewRowAlwaysOpenIn = "home-review-row-always-open-in-menu-item"
+    static let settingsReviewQueueOwnerPrefixPicker = "settings-review-queue-owner-prefix-picker"
+    static let homeReviewsEmptyState = "home-reviews-empty-state"
+    static let homeReviewsError = "home-reviews-error"
+    static let homeReviewsLoading = "home-reviews-loading"
     static let homeComposerError = "home-composer-error"
     static let homeSkillsInstallButton = "home-skills-install-button"
     static let homeSkillsNotNowButton = "home-skills-not-now-button"
@@ -107,10 +126,13 @@ enum AccessibilityID {
     static let settingsExtendedPaletteToggle = "settings-extended-palette-toggle"
     static let settingsOtherPaletteButton = "settings-other-palette-button"
     static let settingsSidebarShowsTaskColorBarToggle = "settings-sidebar-shows-task-color-bar-toggle"
+    static let settingsCollapseFinishedTurnsToggle = "settings-collapse-finished-turns-toggle"
     static let settingsSidebarColorsTaskNamesToggle = "settings-sidebar-colors-task-names-toggle"
     static let settingsSidebarBoldTaskNamesToggle = "settings-sidebar-bold-task-names-toggle"
+    static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
     static let settingsAlwaysShowsCreditAndFableQuotaToggle = "settings-always-shows-credit-and-fable-quota-toggle"
     static let settingsReadsClaudeUsageToggle = "settings-reads-claude-usage-toggle"
+    static let settingsRemoteControlForNewSessionsPicker = "settings-remote-control-for-new-sessions-picker"
     static let settingsSidebarColorsTaskIconsToggle = "settings-sidebar-colors-task-icons-toggle"
     static let settingsSidebarTwoToneIconsToggle = "settings-sidebar-two-tone-icons-toggle"
     static let settingsSidebarPreview = "settings-sidebar-preview"
@@ -144,6 +166,8 @@ enum AccessibilityID {
     static let settingsProjectListAddButton = "settings-project-list-add-button"
     static let settingsProjectListRemoveButton = "settings-project-list-remove-button"
     static let settingsProjectListUseDefaultButton = "settings-project-list-use-default-button"
+    static let settingsSummarizeTaskTitlesToggle = "settings-summarize-task-titles-toggle"
+    static let settingsTaskTitlesCaption = "settings-task-titles-caption"
     static let settingsImportCmuxButton = "settings-import-cmux-button"
     static let settingsImportOrcaButton = "settings-import-orca-button"
     static let settingsImportClaudeDesktopButton = "settings-import-claude-desktop-button"
@@ -173,6 +197,7 @@ enum AccessibilityID {
     static let debugUpdatesFeedURLField = "debug-updates-feed-url-field"
     static let debugUpdatesCheckBackgroundButton = "debug-updates-check-background-button"
     static let debugUpdatesResetStateButton = "debug-updates-reset-state-button"
+    static let debugSwitchSlowMotionPicker = "debug-switch-slow-motion-picker"
     static let debugThemeOverridePicker = "debug-theme-override-picker"
     static let debugGreetingOverridePicker = "debug-greeting-override-picker"
 
@@ -182,9 +207,16 @@ enum AccessibilityID {
     static let tabStrip = "tab-strip"
     static let tabChip = "tab-chip"
     static let tabChipClose = "tab-chip-close"
+    static let tabChipProviderIcon = "tab-chip-provider-icon"
+    /// Present on an agent chip only while its tab waits on background tasks;
+    /// its value is the status's raw value.
+    static let tabChipStatus = "tab-chip-status"
     /// The arrow in front of a child session's title.
     static let tabChipChildMarker = "tab-chip-child-marker"
     static let tabChildrenToggle = "tab-children-toggle"
+    /// The bar under a parent tab and its attached children, labelled like
+    /// the parent's chip.
+    static let tabGroupBar = "tab-group-bar"
     /// The chip's context menu, each labelled like its `tabChip`.
     static let tabMoveToOtherPaneMenuItem = "tab-move-to-other-pane-menu-item"
     static let tabCloseSplitMenuItem = "tab-close-split-menu-item"
@@ -194,7 +226,9 @@ enum AccessibilityID {
     static let tabMoveToNewTaskMenuItem = "tab-move-to-new-task-menu-item"
     static let tabMoveNextToParentMenuItem = "tab-move-next-to-parent-menu-item"
     static let taskAgentChildMarker = "task-agent-child-marker"
-    /// A note from another session in the chat, which selects its tab.
+    /// The starter's name above a detached child; `value` is the name shown.
+    static let taskAgentStarter = "task-agent-starter"
+    /// A `.other` note from another session in the chat, which selects its tab.
     static let sideSessionEventRow = "side-session-event-row"
     /// A proposed session's whole card and its buttons; `label` is the
     /// proposal's task_id.
@@ -230,8 +264,74 @@ enum AccessibilityID {
     static let splitToggle = "split-toggle"
     static let newChatTabMenuItem = "new-chat-tab-menu-item"
     static let newTerminalTabMenuItem = "new-terminal-tab-menu-item"
+    static let newTaskCommand = "new-task-command"
+    static let newTerminalTaskCommand = "new-terminal-task-command"
+    /// Run File > New Agent Task and New Terminal Task; the menu items read
+    /// disabled in a scratch instance, so drivers invoke these.
+    static let newTaskInvoke = "new-task-invoke"
+    static let newTerminalTaskInvoke = "new-terminal-task-invoke"
     static let newAndroidDeviceTabMenuItem = "new-android-device-tab-menu-item"
+    /// Both show the markdown open palette.
+    static let newMarkdownTabMenuItem = "new-markdown-tab-menu-item"
+    static let openMarkdownCommand = "open-markdown-command"
+    /// `label` is the project root; `value` is "searching" or "ready".
+    static let markdownOpenPalette = "markdown-open-palette"
+    static let markdownOpenField = "markdown-open-field"
+    /// Labelled with the file's path relative to the project root.
+    static let markdownOpenRow = "markdown-open-row"
+    /// Labelled with the path it creates; `value` starts "refused:" when the name can't be created.
+    static let markdownOpenCreate = "markdown-open-create"
+    /// Shows the modal open panel, which drivers can't reach.
+    static let markdownOpenFolder = "markdown-open-folder"
+    static let markdownOpenError = "markdown-open-error"
+    static let saveCommand = "save-command"
+    /// A markdown tab's text view; `value` is "dirty" while it has unsaved changes.
+    static let markdownEditor = "markdown-editor"
+    /// The banner over a markdown tab whose file changed or vanished; `value` is the `diskState`.
+    static let markdownDiskBanner = "markdown-disk-banner"
+    static let markdownReloadButton = "markdown-reload-button"
+    static let markdownKeepMineButton = "markdown-keep-mine-button"
+    static let markdownRevealButton = "markdown-reveal-button"
+    static let markdownShowHereButton = "markdown-show-here-button"
+    static let markdownSaveMenuItem = "markdown-save-menu-item"
+    static let markdownRevealMenuItem = "markdown-reveal-menu-item"
+    /// The dot on a markdown tab's chip while it has unsaved changes.
+    static let tabChipUnsaved = "tab-chip-unsaved"
+    /// A review queue tab's content; `value` counts the rows per group.
+    static let reviewQueueTab = "review-queue-tab"
     static let newAndroidDeviceTabCommand = "new-android-device-tab-command"
+    /// A VM tab's whole content; `value` is its `VMTabPhase.label`.
+    static let vmTab = "vm-tab"
+    static let vmSurface = "vm-surface"
+    static let vmToolbarSlot = "vm-toolbar-slot"
+    static let vmToolbarState = "vm-toolbar-state"
+    static let vmToolbarIP = "vm-toolbar-ip"
+    static let vmToolbarHolder = "vm-toolbar-holder"
+    static let vmToolbarExpiry = "vm-toolbar-expiry"
+    static let vmCaptureKeysToggle = "vm-capture-keys-toggle"
+    static let vmReleaseButton = "vm-release-button"
+    static let vmForceReleaseConfirmButton = "vm-force-release-confirm-button"
+    static let vmForceReleaseCancelButton = "vm-force-release-cancel-button"
+    static let vmResetButton = "vm-reset-button"
+    static let vmChangeSlotButton = "vm-change-slot-button"
+    static let vmStartButton = "vm-start-button"
+    static let vmRetryButton = "vm-retry-button"
+    static let vmBootProgress = "vm-boot-progress"
+    static let vmErrorText = "vm-error-text"
+    static let vmActionError = "vm-action-error"
+    /// Labelled with the slot's key, `vm:1`.
+    static let vmPickerRow = "vm-picker-row"
+    static let vmPickerClaimButton = "vm-picker-claim-button"
+    static let vmPickerShowButton = "vm-picker-show-button"
+    static let vmPickerError = "vm-picker-error"
+    static let vmPickerUnsupported = "vm-picker-unsupported"
+    /// A VM tab whose slot is free while Labs has VMs off.
+    static let vmLabsOff = "vm-labs-off"
+    static let labsVMsToggle = "labs-vms-toggle"
+    static let labsReviewToggle = "labs-review-toggle"
+    /// The turn summary picker. `value` is the mode's raw value (`off`,
+    /// `oneLine`, `bullets`); setting it picks one.
+    static let turnSummaryPicker = "turn-summary-picker"
     static let shutDownEmulatorMenuItem = "shut-down-emulator-menu-item"
     static let deviceSurface = "device-surface"
     static let deviceBackButton = "device-back-button"
@@ -254,6 +354,9 @@ enum AccessibilityID {
     static let devicePickerPhysicalRow = "device-picker-physical-row"
     static let devicePickerRunningRow = "device-picker-running-row"
     static let devicePickerAvailableRow = "device-picker-available-row"
+    /// Labelled with the simulator's UDID.
+    static let devicePickerSimulatorRow = "device-picker-simulator-row"
+    static let simulatorBootButton = "simulator-boot-button"
     static let devicePickerRetryButton = "device-picker-retry-button"
     static let devicePickerPairWifiButton = "device-picker-pair-wifi-button"
     static let wirelessPairingModePicker = "wireless-pairing-mode-picker"
@@ -316,7 +419,13 @@ enum AccessibilityID {
     // The workspace segment keeps its `composer-` string, which external
     // drivers already query.
     static let composerWorkspacePicker = "composer-workspace-picker"
+    static let composerSideQuestionError = "composer-side-question-error"
     static let composerAddDirectoryError = "composer-add-directory-error"
+    static let composerChangeDirectoryError = "composer-change-directory-error"
+    static let composerChangeDirectoryTrustQuestion = "composer-change-directory-trust-question"
+    static let composerChangeDirectoryTrust = "composer-change-directory-trust"
+    static let composerChangeDirectoryCancel = "composer-change-directory-cancel"
+    static let composerChangeDirectoryOpenTerminal = "composer-change-directory-open-terminal"
     static let emptyStateAddFolderMenu = "empty-state-add-folder-menu"
     static let addFolderMenuRecentFolder = "add-folder-menu-recent-folder"
     static let addFolderMenuRecentProject = "add-folder-menu-recent-project"
@@ -341,6 +450,7 @@ enum AccessibilityID {
 
     static let chatStartFailureRetry = "chat-start-failure-retry"
     static let chatTrustOpenTerminal = "chat-trust-open-terminal"
+    static let chatTrustFolder = "chat-trust-folder"
 
     static let workspaceWorktreeMenu = "workspace-worktree-menu"
     static let workspaceSubfolderMenu = "workspace-subfolder-menu"
@@ -348,6 +458,7 @@ enum AccessibilityID {
     static let workspaceNewWorktreeItem = "workspace-new-worktree-item"
     static let workspaceWorktreeItem = "workspace-worktree-item"
     static let workspaceSubfolderItem = "workspace-subfolder-item"
+    static let workspaceChooseFolderItem = "workspace-choose-folder-item"
 
     // MARK: Worktree removal dialog
 
@@ -383,10 +494,18 @@ enum AccessibilityID {
 
     static let questionOption = "question-option"
     static let questionFreeTextField = "question-free-text-field"
+    static let interactiveToolSubmit = "interactive-tool-submit"
 
     // MARK: Permission request
 
     static let permissionDenialReasonField = "permission-denial-reason-field"
+    static let elicitationAccept = "elicitation-accept"
+    static let elicitationDecline = "elicitation-decline"
+    static let elicitationCancel = "elicitation-cancel"
+    static let elicitationOpenURL = "elicitation-open-url"
+    static let elicitationField = "elicitation-field"
+    static let elicitationIncludeField = "elicitation-include-field"
+    static let elicitationOption = "elicitation-option"
     static let permissionAllowButton = "permission-allow-button"
     static let permissionDenyButton = "permission-deny-button"
     static let permissionSuggestionButton = "permission-suggestion-button"
@@ -398,9 +517,17 @@ enum AccessibilityID {
 
     static let mermaidExpandButton = "mermaid-expand-button"
     static let mermaidFullScreenClose = "mermaid-full-screen-close"
+    /// A `<details>` section's disclosure, labeled with its summary. Value
+    /// `expanded` or `collapsed`.
+    static let markdownDetailsToggle = "markdown-details-toggle"
+    /// An image or video, labeled with its alt text or the URL's last path
+    /// component. Value `loading`, `loaded`, `failed` or `video`.
+    static let markdownMedia = "markdown-media"
+    static let markdownMediaOpenInBrowser = "markdown-media-open-in-browser"
 
     // MARK: Tool calls
 
+    static let toolCallRow = "tool-call-row"
     static let toolCallArtifactLink = "tool-call-artifact-link"
     static let toolCallSubagentRow = "tool-call-subagent-row"
     static let sentFileImage = "sent-file-image"
@@ -410,10 +537,24 @@ enum AccessibilityID {
     // MARK: Subagents
 
     static let subagentRow = "subagent-row"
+    /// A running subagent's activity line, under the row whose id it extends.
+    static func subagentActivityLine(ofRow rowID: String) -> String { "\(rowID)-activity" }
     static let subagentMarkDone = "subagent-mark-done"
     static let subagentMarkInterrupted = "subagent-mark-interrupted"
     static let subagentClearOverride = "subagent-clear-override"
     static let subagentTranscriptClose = "subagent-transcript-close"
+
+    // MARK: Background task output
+
+    static let backgroundTaskOutput = "background-task-output"
+    static let backgroundTaskOutputText = "background-task-output-text"
+    static let backgroundTaskOutputClose = "background-task-output-close"
+    static let backgroundTaskOutputOpenInTerminal = "background-task-output-open-in-terminal"
+
+    // MARK: Workflow runs
+
+    static let workflowRunToggle = "workflow-run-toggle"
+    static let workflowAgentRow = "workflow-agent-row"
 
     // MARK: Sidebar
 
@@ -428,8 +569,13 @@ enum AccessibilityID {
     static let infoPaneResizeHandle = "info-pane-resize-handle"
     static let infoPaneSubagentsToggle = "info-pane-subagents-toggle"
     static let infoPaneCompletedToggle = "info-pane-completed-toggle"
+    static let infoPaneWorkflowsToggle = "info-pane-workflows-toggle"
     static let infoPaneBackgroundTasksToggle = "info-pane-background-tasks-toggle"
     static let infoPaneBackgroundTask = "info-pane-background-task"
+    static let infoPaneBackgroundTaskCounts = "info-pane-background-task-counts"
+    static let infoPaneCollapsedBackgroundTaskCounts = "info-pane-collapsed-background-task-counts"
+    static let infoPaneSubagentChildren = "info-pane-subagent-children"
+    static let infoPaneNestedTaskGlyphs = "info-pane-nested-task-glyphs"
     static let infoPaneSessionsToggle = "info-pane-sessions-toggle"
     static let infoPaneChildSessionRow = "info-pane-child-session-row"
     static let infoPaneParentSessionRow = "info-pane-parent-session-row"
@@ -437,15 +583,24 @@ enum AccessibilityID {
     static let infoPanePlanRow = "info-pane-plan-row"
     static let infoPaneSideChatRow = "info-pane-side-chat-row"
     static let infoPaneRemoteControlMenu = "info-pane-remote-control-menu"
+    static let infoPaneRemoteControlChildrenItem = "info-pane-remote-control-children-item"
     static let infoPanePullRequestRow = "info-pane-pull-request-row"
     static let infoPanePullRequestChecksToggle = "info-pane-pull-request-checks-toggle"
     static let infoPanePullRequestCheck = "info-pane-pull-request-check"
     static let infoPaneLinkedPullRequestRow = "info-pane-linked-pull-request-row"
     static let infoPaneLinkedPullRequestsToggle = "info-pane-linked-pull-requests-toggle"
+    static let infoPaneLinkedPullRequestsCount = "info-pane-linked-pull-requests-count"
     static let infoPaneLinkedPullRequestsMentionedToggle = "info-pane-linked-pull-requests-mentioned-toggle"
+    static let infoPaneLinkedPullRequestsPinnedToggle = "info-pane-linked-pull-requests-pinned-toggle"
+    static let infoPaneLinkedPullRequestsEditedToggle = "info-pane-linked-pull-requests-edited-toggle"
     static let infoPaneLinkedPullRequestRowMenu = "info-pane-linked-pull-request-row-menu"
     static let infoPaneLinkedPullRequestPinButton = "info-pane-linked-pull-request-pin-button"
     static let infoPaneLinkedPullRequestUnpinButton = "info-pane-linked-pull-request-unpin-button"
+    static let infoPaneLinkedPullRequestOpenInPlumeButton = "info-pane-linked-pull-request-open-in-plume-button"
+    static let infoPaneLinkedPullRequestAlwaysOpenInButton = "info-pane-linked-pull-request-always-open-in-button"
+    static let prShowOverviewCommand = "pr-show-overview-command"
+    static let prShowFilesCommand = "pr-show-files-command"
+    static let prRefreshFailureStrip = "pr-refresh-failure-strip"
     static let infoPaneLinkedPullRequestOpenButton = "info-pane-linked-pull-request-open-button"
     static let infoPaneLinkedPullRequestCopyButton = "info-pane-linked-pull-request-copy-button"
     static let infoPaneLinkedPullRequestPinAnotherButton = "info-pane-linked-pull-request-pin-another-button"
@@ -453,8 +608,12 @@ enum AccessibilityID {
     static let infoPaneLinkedPullRequestPinField = "info-pane-linked-pull-request-pin-field"
     static let infoPaneLinkedPullRequestPinSubmit = "info-pane-linked-pull-request-pin-submit"
     static let infoPaneLinearToggle = "info-pane-linear-toggle"
+    static let infoPaneLinearCount = "info-pane-linear-count"
     static let infoPaneLinearCapToggle = "info-pane-linear-cap-toggle"
     static let infoPaneLinearMentionedToggle = "info-pane-linear-mentioned-toggle"
+    static let infoPaneLinearPinnedToggle = "info-pane-linear-pinned-toggle"
+    static let infoPaneLinearStartedToggle = "info-pane-linear-started-toggle"
+    static let infoPaneLinearCreatedToggle = "info-pane-linear-created-toggle"
     static let infoPaneLinearIssueRow = "info-pane-linear-issue-row"
     static let infoPaneLinearCopyButton = "info-pane-linear-copy-button"
     static let infoPaneLinearCopyLinkButton = "info-pane-linear-copy-link-button"
@@ -468,6 +627,11 @@ enum AccessibilityID {
     static let infoPaneLinearLinkButton = "info-pane-linear-link-button"
     static let infoPaneArtifactsToggle = "info-pane-artifacts-toggle"
     static let infoPaneArtifactRow = "info-pane-artifact-row"
+    static let infoPaneStackToggle = "info-pane-stack-toggle"
+    static let infoPaneStackRow = "info-pane-stack-row"
+    static let infoPaneStackRowMenu = "info-pane-stack-row-menu"
+    static let infoPaneStackFoldRow = "info-pane-stack-fold-row"
+    static let infoPaneStackTrunkRow = "info-pane-stack-trunk-row"
     static let infoPaneFoldersToggle = "info-pane-folders-toggle"
     static let infoPaneFoldersAddMenu = "info-pane-folders-add-menu"
     static let infoPaneToolsToggle = "info-pane-tools-toggle"
@@ -483,19 +647,56 @@ enum AccessibilityID {
 
     static let sideQuestionsClose = "side-questions-close"
     static let sideQuestionChip = "side-question-chip"
+    static let sideQuestionCancel = "side-question-cancel"
     static let sideQuestionChipDismiss = "side-question-chip-dismiss"
     static let messageRollbackButton = "message-rollback-button"
     static let messageForkButton = "message-fork-button"
     static let rewindFailureToast = "rewind-failure-toast"
     static let messageForkMarker = "message-fork-marker"
+    /// A child session's reply that reached its parent, labelled with the message id.
+    static let messageSentToParentTag = "message-sent-to-parent-tag"
     static let chatForkFailureCloseTab = "chat-fork-failure-close-tab"
-    /// The title of a collapsible agent message, labelled with the message's
-    /// key; clicking it collapses or expands the message.
-    static let agentMessageToggle = "agent-message-toggle"
     /// The disclosure under a slash command, labelled with its piece id.
     static let slashCommandPrompt = "slash-command-prompt"
     static let agentMessageShowMore = "agent-message-show-more"
     static let agentMessageHide = "agent-message-hide"
+    /// A turn's row, labelled with its turn key: the id of the message that
+    /// opened it, which the user sent or, after the agent paused, any other
+    /// user-role input such as a task notification. A finished turn's
+    /// `value` reads `collapsed: Worked for 1m 34s` or `expanded: …`; a live
+    /// one's reads `collapsed, live: <activity>`, with ` | latest: <activity>`
+    /// while the paced label catches up. A one-line turn summary adds
+    /// `, summary: <text>`. Invoking toggles it.
+    /// A "Moved to" notice from `/cd`; `value` is its title, which names the path.
+    static let chatDirectoryMove = "chat-directory-move"
+    /// Any other transcript notice; `value` is its title.
+    static let chatNotice = "chat-notice"
+    static let chatTurnToggle = "chat-turn-toggle"
+    /// A collapsed turn's bulleted summary, labelled with its turn key.
+    /// `value` is the bullets, one per line.
+    static let chatTurnSummary = "chat-turn-summary"
+    /// Always registered; `value` reads `shown` or `hidden`.
+    static let chatJumpToBottomButton = "chat-jump-to-bottom-button"
+    /// The find bar's field; `value` is the query and `setValue` types one.
+    static let chatFindField = "chat-find-field"
+    /// `value` reads `3 of 17`, `No results`, or empty with no query or
+    /// while the query's search is still running.
+    static let chatFindCount = "chat-find-count"
+    static let chatFindPreviousButton = "chat-find-previous-button"
+    static let chatFindNextButton = "chat-find-next-button"
+    static let chatFindCloseButton = "chat-find-close-button"
+    /// Debug only. `value` names the current match: `2 of 5: <piece id> 10..<14`, or `none`.
+    static let chatFindCurrent = "chat-find-current"
+    /// Twins of Edit ▸ Find's items, registered by the focused pane's chat.
+    static let chatFindOpenInvoke = "chat-find-open-invoke"
+    static let chatFindNextInvoke = "chat-find-next-invoke"
+    static let chatFindPreviousInvoke = "chat-find-previous-invoke"
+    /// The other agent's row beside a message between agents, labelled
+    /// with its title. `value` is its status once it is found, or the
+    /// relation ("To subagent") when it can't be; invoking it opens the
+    /// subagent or selects the session.
+    static let agentMessageRecipientRow = "agent-message-recipient-row"
+    static let agentMessageSenderRow = "agent-message-sender-row"
 
     // MARK: Minimap
 
@@ -511,4 +712,141 @@ enum AccessibilityID {
     static let queuedMessageEditButton = "queued-message-edit-button"
     static let queuedMessageRemoveButton = "queued-message-remove-button"
     static let deliveringMessage = "delivering-message"
+    /// A sent message the transcript does not carry yet, labelled with its
+    /// row's message id.
+    static let optimisticMessage = "optimistic-message"
+
+    // MARK: Review
+
+    static let newReviewTabCommand = "new-review-tab-command"
+    static let nextModelCommand = "next-model-command"
+    static let nextProviderCommand = "next-provider-command"
+    static let toggleReviewPaneCommand = "toggle-review-pane-command"
+    static let reviewTab = "review-tab"
+    static let reviewFileList = "review-file-list"
+    static let reviewFileRow = "review-file-row"
+    static let reviewRefreshButton = "review-refresh-button"
+    static let reviewDiffBody = "review-diff-body"
+    static let reviewLoadAnywayButton = "review-load-anyway-button"
+    static let reviewDetailPane = "review-detail-pane"
+    static let reviewChangedOnlyToggle = "review-changed-only-toggle"
+    static let reviewTreeRow = "review-tree-row"
+    static let reviewBasePicker = "review-base-picker"
+    static let reviewCommentCount = "review-comment-count"
+    static let reviewCommentSendButton = "review-comment-send-button"
+    static let reviewCommentCancelButton = "review-comment-cancel-button"
+    static let reviewCommentDeleteButton = "review-comment-delete-button"
+    static let reviewCommentField = "review-comment-field"
+    static let reviewDiffGutter = "review-diff-gutter"
+    static let reviewFileHeader = "review-file-header"
+    static let reviewFileListToggle = "review-file-list-toggle"
+    static let reviewLabOffPlaceholder = "review-lab-off-placeholder"
+    static let reviewCommentEditButton = "review-comment-edit-button"
+    static let reviewCommentDiscardButton = "review-comment-discard-button"
+    static let reviewCommentSaveButton = "review-comment-save-button"
+    static let reviewLayoutSwitch = "review-layout-switch"
+    static let reviewExpander = "review-expander"
+    static let reviewExpandUp = "review-expand-up"
+    static let reviewExpandDown = "review-expand-down"
+    static let reviewExpandAll = "review-expand-all"
+    static let reviewCopyPathButton = "review-copy-path-button"
+    static let reviewThread = "review-thread"
+
+    // MARK: Pull request review
+
+    static let prTabTitle = "pr-tab-title"
+    static let prModeSwitch = "pr-mode-switch"
+    static let prRefreshButton = "pr-refresh-button"
+    static let prMoreMenu = "pr-more-menu"
+    static let prOpenOnGitHub = "pr-open-on-github"
+    static let prAlwaysOpenIn = "pr-always-open-in"
+    static let prFakePush = "pr-fake-push"
+    static let prFakeIncomingComment = "pr-fake-incoming-comment"
+    static let prFakeIncomingReview = "pr-fake-incoming-review"
+    static let prFakeFailNextWrite = "pr-fake-fail-next-write"
+    static let prRetryButton = "pr-retry-button"
+    static let prOverview = "pr-overview"
+    static let prDescription = "pr-description"
+    static let prTimelineItem = "pr-timeline-item"
+    static let prTimelineTruncated = "pr-timeline-truncated"
+    static let prReviewCard = "pr-review-card"
+    static let prThread = "pr-thread"
+    static let prThreadToggle = "pr-thread-toggle"
+    static let prThreadOpen = "pr-thread-open"
+    static let prThreadReplyField = "pr-thread-reply-field"
+    static let prThreadReplySend = "pr-thread-reply-send"
+    static let prThreadResolve = "pr-thread-resolve"
+    static let prCommentField = "pr-comment-field"
+    static let prCommentSend = "pr-comment-send"
+    static let prLabelsEdit = "pr-labels-edit"
+    static let prLabelRow = "pr-label-row"
+    static let prLabelSearch = "pr-label-search"
+    static let prLabelPill = "pr-label-pill"
+    static let prLabelsApply = "pr-labels-apply"
+    static let prReviewersEdit = "pr-reviewers-edit"
+    static let prAssigneesEdit = "pr-assignees-edit"
+    static let prPersonSearch = "pr-person-search"
+    static let prPersonRow = "pr-person-row"
+    static let prReviewerRow = "pr-reviewer-row"
+    static let prAssigneeRow = "pr-assignee-row"
+    static let prPickerError = "pr-picker-error"
+    static let prPeopleApply = "pr-people-apply"
+    static let prMergeButton = "pr-merge-button"
+    static let prMergeMethod = "pr-merge-method"
+    static let prMergeConfirm = "pr-merge-confirm"
+    static let prMergeCancel = "pr-merge-cancel"
+    static let prCloseButton = "pr-close-button"
+    static let prReopenButton = "pr-reopen-button"
+    static let prChecksSummary = "pr-checks-summary"
+    static let prCheckRow = "pr-check-row"
+    static let prErrorBanner = "pr-error-banner"
+    static let prErrorDismiss = "pr-error-dismiss"
+    static let prCopyBranch = "pr-copy-branch"
+    static let prShowFiles = "pr-show-files"
+    static let prFiles = "pr-files"
+    static let prFilesState = "pr-files-state"
+    static let prFilesSummary = "pr-files-summary"
+    static let prFilesRetry = "pr-files-retry"
+    static let prFilesOpenOnGitHub = "pr-files-open-on-github"
+    static let prHideResolvedToggle = "pr-hide-resolved-toggle"
+    static let prNewCommitsReload = "pr-new-commits-reload"
+    static let prSubmitReviewButton = "pr-submit-review-button"
+    static let prReviewForm = "pr-review-form"
+    static let prReviewSummaryField = "pr-review-summary-field"
+    static let prReviewEvent = "pr-review-event"
+    static let prReviewSubmitConfirm = "pr-review-submit-confirm"
+    static let prReviewError = "pr-review-error"
+    static let prStaleDrafts = "pr-stale-drafts"
+    static let prStaleDraftsReveal = "pr-stale-drafts-reveal"
+    static let prStaleDraft = "pr-stale-draft"
+    static let prStaleDraftDelete = "pr-stale-draft-delete"
+    static let prStaleDraftCopy = "pr-stale-draft-copy"
+    static let prStaleDraftPost = "pr-stale-draft-post"
+    static let prStaleDraftError = "pr-stale-draft-error"
+    static let prNewCommitsError = "pr-new-commits-error"
+    static let openPRCommand = "open-pr-command"
+    static let openPRField = "open-pr-field"
+    static let openPRConfirm = "open-pr-confirm"
+
+    // MARK: Composer attachments
+
+    static let composerAttachmentRemoveButton = "composer-attachment-remove-button"
+
+    // MARK: Conversation search
+
+    /// The sidebar's search field; `value` is the query and `setValue` types one.
+    static let sidebarSearchField = "sidebar-search-field"
+    /// What the results area says instead of, or above, results: `value`
+    /// reads `indexing 12 of 300` or `no results`.
+    static let sidebarSearchStatus = "sidebar-search-status"
+    /// A task's header in the results, labelled with its title; `value` is
+    /// `live` or `archived`.
+    static let sidebarSearchGroupHeader = "sidebar-search-group-header"
+    /// A hit, labelled `<task title>: <snippet>`; `value` is the message id,
+    /// then `; selected`. Invoking opens it.
+    static let sidebarSearchResultRow = "sidebar-search-result-row"
+    /// A task's "N more" row, labelled with the task's title.
+    static let sidebarSearchMoreRow = "sidebar-search-more-row"
+    /// Twin of Edit ▸ Find ▸ Search All Conversations….
+    static let searchConversationsInvoke = "search-conversations-invoke"
 }

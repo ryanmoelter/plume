@@ -14,9 +14,11 @@ struct ChatPiece: Identifiable, Equatable {
     /// kind: `<message>/<block>` for a whole block, one component deeper for a
     /// markdown block within it, one deeper again for a segment of a split
     /// one. Every component is an `Int`, so no shorter path can collide with a
-    /// longer one — except a collapsible agent message's `<message>/<block>/toggle`,
-    /// whose last component no index can equal. A duplicate here is a hang
-    /// rather than a visible glitch, so `ChatPieceSplitterTests` asserts it.
+    /// longer one — except a collapsible agent message's
+    /// `<message>/<block>/toggle`, a sent message's
+    /// `<message>/<block>/recipient` and a turn's `<message>/turn`, whose last
+    /// components no index can equal. A duplicate here is a hang rather than
+    /// a visible glitch, so `ChatPieceSplitterTests` asserts it.
     var id: String
     var messageID: String
     var role: ChatMessage.Role
@@ -24,6 +26,9 @@ struct ChatPiece: Identifiable, Equatable {
     var wash: Wash
     /// Where this piece sits in its message's wash group.
     var segment: Segment = .single
+    /// Opens a new wash group even when the piece before it has the same
+    /// wash, so back-to-back bubbles stay separate.
+    var startsWashGroup = false
     var topInset: CGFloat = 0
     var bottomInset: CGFloat = 0
     /// Whether the stream is still writing this piece's message.
@@ -51,6 +56,9 @@ struct ChatPiece: Identifiable, Equatable {
     var agentMessageKey: String?
     /// Set on the last piece a collapsed agent message shows.
     var collapsedTail: CollapsedTail?
+    /// Set on every piece of a turn's work and on its toggle row: the key
+    /// `ChatTurnCollapse` keeps the turn's state under.
+    var turnKey: String?
     /// How many leading characters draw in the accent color: a slash
     /// command's name.
     var accentedPrefix = 0
@@ -71,12 +79,16 @@ struct ChatPiece: Identifiable, Equatable {
         /// The prompt a slash command expanded into, behind a disclosure
         /// under the command.
         case slashCommandPrompt(InjectedContent, text: String)
-        /// Names the agent whose message the pieces below it are.
-        /// `isExpanded` is set only on a message that can collapse and
-        /// currently doesn't.
-        case agentMessageTitle(name: String?, isSubagent: Bool = false, isExpanded: Bool = false)
+        /// The other agent in a message between agents: the sender above
+        /// the bubble, or the recipient below it.
+        case agentPeer(AgentPeerLink)
         /// "Show more" or "Hide message", closing a collapsible agent message.
         case agentMessageToggle(isExpanded: Bool)
+        /// The row opening a turn whose work it folds: what the live turn is
+        /// doing, then "Worked for 1m 34s".
+        case turnToggle(ChatTurnCollapse.Toggle)
+        /// The turn summary's bullets under a collapsed turn's toggle row.
+        case turnSummary([String])
         case notice(ChatNotice)
         case image(ChatImage)
         case working
@@ -130,8 +142,10 @@ struct ChatPiece: Identifiable, Equatable {
         case .toolCall: "toolCall"
         case .injected: "injected"
         case .slashCommandPrompt: "slashCommandPrompt"
-        case .agentMessageTitle: "agentMessageTitle"
+        case .agentPeer: "agentPeer"
         case .agentMessageToggle: "agentMessageToggle"
+        case .turnToggle: "turnToggle"
+        case .turnSummary: "turnSummary"
         case .notice: "notice"
         case .image: "image"
         case .working: "working"

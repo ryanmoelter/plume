@@ -15,6 +15,7 @@ struct ChatComposer: View, ThemedView {
     @Bindable var task: WorkTask
     let tab: TaskTab
     var isVisible = true
+    var focusRequests = 0
     /// Whether this composer's tab takes first responder: false for the
     /// other pane of a split.
     var isFocused = true
@@ -61,7 +62,10 @@ struct ChatComposer: View, ThemedView {
     @State private var closingSuggestionPanel: SuggestionPanel?
     @State private var textAreaTop: CGFloat = 0
     /// Kept until the draft that caused it is edited.
+    @State private var sideQuestionError: String?
     @State private var addDirectoryError: (message: String, draft: String)?
+
+    private var changeDirectory: ChangeDirectoryCommand { .forTab(tab.id) }
 
     private var headlessSession: (any AgentSession)? {
         guard tab.transport == .headless else { return nil }
@@ -103,11 +107,39 @@ struct ChatComposer: View, ThemedView {
 
     /// What the Send Now menu command runs. Only the visible composer of the
     /// focused pane publishes one, so the command never acts on a hidden tab.
+    /// Home's composer publishes it too, and sends through its hand-off.
     private var sendNowCommand: (() -> Void)? {
-        guard isVisible, isFocused, handOff == nil, tab.transport == .headless else { return nil }
+        guard isVisible, isFocused, tab.transport == .headless else { return nil }
         let hasQueue = !(headlessSession?.queuedMessages.isEmpty ?? true)
         guard canSend || hasQueue else { return nil }
         return sendNow
+    }
+
+    /// What the model cycling commands run. As with Send Now, only the visible
+    /// composer of the focused pane publishes them.
+    private var modelCycleCommands: ModelCycleCommands? {
+        guard isVisible, isFocused, !isCommandMode else { return nil }
+        let state = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+        let installed = AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? [])
+        let hasOtherProvider = installed.contains { $0 != state.provider }
+        return ModelCycleCommands(
+            nextModel: { cycleModel() },
+            nextProvider: state.canChangeProvider && hasOtherProvider ? { cycleProvider(installed: installed) } : nil
+        )
+    }
+
+    private func cycleModel() {
+        let state = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+        if state.cycleModel() { return }
+        Task {
+            await state.refreshModels(installed: AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? []))
+            state.cycleModel()
+        }
+    }
+
+    private func cycleProvider(installed: Set<AgentProviderKind>) {
+        ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+            .cycleProvider(installed: installed)
     }
 
     /// Images ride only on the headless transport. A terminal tab's input is
@@ -131,7 +163,15 @@ struct ChatComposer: View, ThemedView {
         tab.provider == .codex && tab.transport == .headless ? tabDirectories.directory(for: tab) : nil
     }
 
-    private var completionPrefix: String { tab.provider == .codex ? "$" : "/" }
+    private var availableSkills: [CodexSkill] {
+        CodexSkillStore.shared.skills(in: skillDirectory)
+    }
+
+    private var completionPrefix: String { completionPrefix(in: drafts.draft(forTab: tab.id)) }
+
+    private func completionPrefix(in text: String) -> String {
+        tab.provider == .codex && !text.trimmingCharacters(in: .whitespaces).hasPrefix("/") ? "$" : "/"
+    }
 
     /// The CLI's commands, from this session when it has reported and from
     /// the last one to report in this tab's directory until then, so a cold
@@ -140,12 +180,20 @@ struct ChatComposer: View, ThemedView {
     /// Plume's own join them only once there is something to run them
     /// against. `/rc` drives a control request, which needs a live process.
     /// `/btw` needs a conversation instead, and resumes one that has no
-    /// process. `/add-dir` changes the tab's own list, so it needs neither.
+    /// process. `/add-dir` changes the tab's own list, so it needs neither,
+    /// and so does `/cd`, which moves only the tab until a conversation exists.
     /// They never shadow a name the CLI reports: if a later CLI serves `/rc`
     /// headlessly, its version wins.
-    private var availableSlashCommands: [SlashCommand] {
+    private var availableSlashCommands: [SlashCommand] { availableSlashCommands(prefix: completionPrefix) }
+
+    private func availableSlashCommands(prefix: String) -> [SlashCommand] {
         if tab.provider == .codex, tab.transport == .headless {
-            return CodexSkillStore.shared.skills(in: skillDirectory).map(\.command)
+            if prefix == "/" {
+                return PlumeSlashCommand.all.filter { $0.name == "add-dir" }
+                    + [SlashCommand(name: "btw", description: "Ask about completed turns in a side chat",
+                                    argumentHint: "<question>", isPlumeProvided: true)]
+            }
+            return availableSkills.map(\.command)
         }
         guard tab.provider == .claudeCode, tab.transport == .headless else { return [] }
         let remembered = commandMemory.commands(inDirectory: tabDirectories.directory(for: tab))
@@ -155,7 +203,7 @@ struct ChatComposer: View, ThemedView {
             guard !reportedNames.contains(command.name) else { return false }
             switch command.name {
             case "btw": return hasConversation
-            case "add-dir": return true
+            case "add-dir", "cd": return true
             default: return headlessSession != nil
             }
         }
@@ -215,7 +263,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func updateMentions(text: String, caretLocation: Int) {
-        autocomplete.mention.update(
+        autocomplete.mention.updateCheckingGitLab(
             text: text,
             caretLocation: caretLocation,
             directory: tabDirectories.directory(for: tab),
@@ -237,8 +285,12 @@ struct ChatComposer: View, ThemedView {
         pendingCaretLocation = caret
         caretLocation = caret
         updateMentions(text: newText, caretLocation: caret)
-        // Only a change to true claims focus, so a stale true has to drop
-        // for one update first.
+        claimInputFocus()
+    }
+
+    /// Only a change to true claims focus, so a stale true has to drop for
+    /// one update first.
+    private func claimInputFocus() {
         if inputFocused {
             inputFocused = false
             DispatchQueue.main.async { inputFocused = true }
@@ -365,7 +417,14 @@ struct ChatComposer: View, ThemedView {
                     .padding(.bottom, dimensions.panelContentInset)
                 }
                 if let addDirectoryError {
-                    addDirectoryErrorRow(addDirectoryError.message)
+                    composerErrorRow(addDirectoryError.message, id: AccessibilityID.composerAddDirectoryError)
+                }
+                if let sideQuestionError {
+                    composerErrorRow(sideQuestionError, id: AccessibilityID.composerSideQuestionError)
+                }
+                if changeDirectory.prompt != nil {
+                    ChangeDirectoryPromptRow(command: changeDirectory)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
                 if isCommandMode {
                     commandModeChip
@@ -379,11 +438,16 @@ struct ChatComposer: View, ThemedView {
                     sendKey: settings.composerSendKey,
                     onSend: send,
                     onTextChange: { text in
+                        ConversationSearchService.shared.composerDidEdit(tabID: tab.id)
                         let sendable = sendableText(text)
                         if sendable != hasSendableText { hasSendableText = sendable }
                         if let error = addDirectoryError, error.draft != text { addDirectoryError = nil }
+                        changeDirectory.draftChanged(text)
+                        sideQuestionError = nil
                         updateCommandMode(for: text)
-                        autocomplete.slash.update(text: text, caretLocation: caretLocation, commands: availableSlashCommands, prefix: completionPrefix)
+                        let prefix = completionPrefix(in: text)
+                        autocomplete.slash.update(text: text, caretLocation: caretLocation,
+                                                  commands: availableSlashCommands(prefix: prefix), prefix: prefix)
                     },
                     onCaretChange: { location in
                         caretLocation = location
@@ -395,9 +459,10 @@ struct ChatComposer: View, ThemedView {
                     autocompleteHandler: autocomplete,
                     onEditQueuedMessage: editQueuedHandler,
                     onPageScroll: pageScrollHandler,
-                    onEscape: interruptOnEscape,
+                    onEscape: handleEscape,
                     onTogglePlanMode: togglePlanModeHandler,
-                    recognizedSlashCommandNames: Set(availableSlashCommands.map(\.name)),
+                    recognizedSlashCommandNames: Set(availableSlashCommands(prefix: "/").map(\.name)),
+                    recognizedSkillNames: Set(availableSkills.map(\.name)),
                     onAttachImages: attachHandler,
                     isCommandMode: isCommandMode,
                     onDeleteBackwardWhenEmpty: isCommandMode
@@ -405,7 +470,8 @@ struct ChatComposer: View, ThemedView {
                         : nil,
                     referenceResolver: ComposerReferenceResolver(tabID: tab.id, directory: tabDirectories.directory(for: tab)),
                     referencePalette: ReferenceChipPalette(colors: colors, colorScheme: colorScheme),
-                    activeMention: autocomplete.mention.isPresented ? autocomplete.mention.query?.range : nil
+                    activeMention: autocomplete.mention.isPresented ? autocomplete.mention.query?.range : nil,
+                    accessibilityIdentifier: AccessibilityID.composerField
                 )
                 // Its own line-fragment padding already covers part of the
                 // composer's inset, so the first glyph lands over the control
@@ -435,6 +501,7 @@ struct ChatComposer: View, ThemedView {
                 .padding(.top, dimensions.panelContentInset)
             }
             .animation(.snappy(duration: 0.2), value: isCommandMode)
+            .animation(.snappy(duration: 0.2), value: changeDirectory.prompt)
             .onGeometryChange(for: CGFloat.self) {
                 $0.frame(in: .named(Self.rootSpace)).minY
             } action: { top in
@@ -494,6 +561,7 @@ struct ChatComposer: View, ThemedView {
         .claimsPaneFocus(isVisible: isVisible, isFocused: isFocused) {
             inputFocused = true
         }
+        .onChange(of: focusRequests) { claimInputFocus() }
         .onChange(of: editQueuedMessageIndex.wrappedValue) { _, index in
             guard let index else { return }
             editQueuedMessage(at: index)
@@ -510,11 +578,19 @@ struct ChatComposer: View, ThemedView {
             sendNowRequested.wrappedValue = false
         }
         .focusedSceneValue(\.sendNowAction, sendNowCommand)
+        .focusedSceneValue(\.modelCycleCommands, modelCycleCommands)
         .task(id: skillDirectory) {
             if let directory = skillDirectory { await CodexSkillStore.shared.refresh(directory: directory) }
         }
         .onChange(of: availableSlashCommands) { _, commands in
             autocomplete.slash.update(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation, commands: commands, prefix: completionPrefix)
+        }
+        // The text view reports only the user's edits, so a draft written from
+        // elsewhere — the file load, a prefill, a launch — catches up here.
+        // Keyed on sendability, which flips only when the text turns blank or
+        // not, so an attached image doesn't mask it and typing doesn't fire it.
+        .onChange(of: sendableText(drafts.draft(forTab: tab.id))) {
+            hasSendableText = sendableText(drafts.draft(forTab: tab.id))
         }
         .onChange(of: isCommandMode) {
             updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
@@ -527,7 +603,7 @@ struct ChatComposer: View, ThemedView {
             autocomplete.mention.onAccept = acceptMention
             let tabID = tab.id
             autocomplete.mention.onResolve = { kind, resolution in
-                MentionResolver.shared.remember(resolution, for: kind, tabID: tabID)
+                MentionResolver.shared.remember(resolution, for: kind, tabID: tabID, directory: tabDirectories.directory(for: tab))
             }
             let draft = drafts.draft(forTab: tab.id)
             hasSendableText = sendableText(draft)
@@ -560,7 +636,7 @@ struct ChatComposer: View, ThemedView {
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.circle)
-        .help("Mention a file, issue or pull request")
+        .help(autocomplete.mention.gitLabDirectory == nil ? "Mention a file, issue or pull request" : "Mention a file, issue or merge request")
         .accessibilityLabel("Mention")
         .plumeID(AccessibilityID.composerMentionButton, invoke: insertMentionTrigger)
     }
@@ -603,6 +679,16 @@ struct ChatComposer: View, ThemedView {
         .plumeID(AccessibilityID.composerStopButton)
     }
 
+    /// Esc after Return opened this tab from the sidebar search goes back
+    /// to the search, ahead of interrupting.
+    private func handleEscape(_ modifiers: NSEvent.ModifierFlags) -> Bool {
+        if modifiers.isDisjoint(with: [.command, .option, .control, .shift]),
+           ConversationSearchService.shared.returnToSearch(fromTab: tab.id) {
+            return true
+        }
+        return interruptOnEscape(modifiers)
+    }
+
     /// Unlike the stop button, never stops subagents outside a turn: Esc is
     /// too easy to press by accident to kill background work with.
     private func interruptOnEscape(_ modifiers: NSEvent.ModifierFlags) -> Bool {
@@ -631,6 +717,10 @@ struct ChatComposer: View, ThemedView {
 
     private func togglePlanMode() {
         let state = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+        if state.provider == .codex {
+            state.setCollaborationMode(state.collaborationMode == .plan ? .default : .plan)
+            return
+        }
         let memory = LastNonPlanModeStore.shared
         if let current = state.permissionPreset { memory.remember(current, forTab: tab.id) }
         guard let next = ComposerShiftTab.togglePlan(
@@ -681,6 +771,10 @@ struct ChatComposer: View, ThemedView {
     private func steer() {
         guard canSend, !isCommandMode, let headlessSession else { return }
         let text = drafts.draft(forTab: tab.id)
+        if isCodexSideQuestion(text) {
+            send()
+            return
+        }
         let images = attachedImages
         let blocks: [UserContentBlock] = [.text(expandingMentions(in: text))] + images.map { .image($0) }
         Task {
@@ -696,12 +790,17 @@ struct ChatComposer: View, ThemedView {
 
     private func send() {
         guard canSend, headlessSession?.isSteering != true else { return }
+        ConversationSearchService.shared.composerDidEdit(tabID: tab.id)
         let text = drafts.draft(forTab: tab.id)
         // Plume's own commands act on a session, which a hand-off has none
         // of, so they stay in the draft rather than reaching a new agent as
         // prose.
         if handOff != nil, PlumeSlashCommand.parse(text) != nil {
             NSSound.beep()
+            return
+        }
+        if !isCommandMode, isCodexSideQuestion(text) {
+            sendCodexSideQuestion(text)
             return
         }
         let images = attachedImages
@@ -712,6 +811,11 @@ struct ChatComposer: View, ThemedView {
         // real TUI, where `/rc` already works. And only with a session live —
         // the launch path below is a tab's first message, which has no bridge
         // to attach to, so the command is dropped rather than sent as prose.
+        if !isCommandMode, images.isEmpty, tab.transport == .headless,
+           case .addDirectory(let path)? = PlumeSlashCommand.parse(text) {
+            addDirectory(path, typed: text)
+            return
+        }
         if !isCommandMode, images.isEmpty, tab.provider == .codex, tab.transport == .headless,
            case .remoteControl? = PlumeSlashCommand.parse(text) {
             guard let codex = headlessSession as? CodexSession else { return }
@@ -723,10 +827,23 @@ struct ChatComposer: View, ThemedView {
             switch command {
             case .addDirectory(let path):
                 addDirectory(path, typed: text)
+            case .changeDirectory(let path):
+                let tabID = tab.id
+                changeDirectory.run(path, typed: text, tab: tab, task: tab.task ?? task) { typed in
+                    // Never over text typed while the move was in flight.
+                    guard drafts.draft(forTab: tabID).isEmpty, drafts.attachments(forTab: tabID).isEmpty else { return }
+                    drafts.setDraft(typed, forTab: tabID)
+                    hasSendableText = true
+                    autocomplete.slash.dismiss()
+                }
             case .remoteControl(let name):
+                if tab.reconnectsRemoteControlOnResume(session: headlessSession) {
+                    tab.cancelRemoteControlOnResume()
+                    return
+                }
                 guard let headlessSession = liveClaudeSession(for: command) else { return }
                 headlessSession.setRemoteControl(
-                    enabled: !headlessSession.remoteControl.isConnected,
+                    enabled: !headlessSession.remoteControl.isOnOrConnecting,
                     name: name
                 )
             case .sideQuestion(let question):
@@ -775,7 +892,7 @@ struct ChatComposer: View, ThemedView {
     }
 
     private func expandingMentions(in text: String) -> String {
-        MentionResolver.shared.expandingReferences(in: text, tabID: tab.id)
+        MentionResolver.shared.expandingReferences(in: text, tabID: tab.id, directory: tabDirectories.directory(for: tab))
     }
 
     /// Sends the queue, then the draft, as one message, without waiting for
@@ -791,7 +908,7 @@ struct ChatComposer: View, ThemedView {
         }
         let text = drafts.draft(forTab: tab.id)
         var draftBlocks: [UserContentBlock] = []
-        if canSend, !isCommandMode, PlumeSlashCommand.parse(text) == nil {
+        if canSend, !isCommandMode, !isCodexSideQuestion(text), PlumeSlashCommand.parse(text) == nil {
             draftBlocks = [.text(CommandModeMatcher.unescaped(expandingMentions(in: text)))]
                 + attachedImages.map { .image($0) }
             drafts.setDraft("", forTab: tab.id)
@@ -856,7 +973,7 @@ struct ChatComposer: View, ThemedView {
         }
     }
 
-    private func addDirectoryErrorRow(_ error: String) -> some View {
+    private func composerErrorRow(_ error: String, id: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "exclamationmark.triangle")
                 .font(typography.caption.font)
@@ -868,7 +985,37 @@ struct ChatComposer: View, ThemedView {
         .foregroundStyle(colors.danger)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, dimensions.panelContentInset)
-        .plumeID(AccessibilityID.composerAddDirectoryError, value: error)
+        .plumeID(id, value: error)
+    }
+
+    private func isCodexSideQuestion(_ text: String) -> Bool {
+        tab.provider == .codex && tab.transport == .headless
+            && text.split(whereSeparator: \.isWhitespace).first == "/btw"
+    }
+
+    private func sendCodexSideQuestion(_ text: String) {
+        guard case .sideQuestion(let question)? = PlumeSlashCommand.parse(text) else {
+            sideQuestionError = "Enter a question after /btw."
+            return
+        }
+        guard question.utf8.count <= CodexSideQuestion.questionBytes else {
+            sideQuestionError = "Shorten the side question to 4,000 bytes."
+            return
+        }
+        guard attachedImages.isEmpty else {
+            sideQuestionError = "Remove the attachments to ask a side question."
+            return
+        }
+        guard let codex = headlessSession as? CodexSession, !codex.hasExited else {
+            sideQuestionError = hasConversation
+                ? "Reconnect this chat before asking a side question."
+                : "Complete a turn in this chat before asking a side question."
+            return
+        }
+        drafts.setDraft("", forTab: tab.id)
+        hasSendableText = false
+        sideQuestionError = nil
+        codex.askSideQuestion(question)
     }
 
     /// The session a Plume command runs against. A side question needs a
@@ -919,7 +1066,7 @@ struct ChatComposer: View, ThemedView {
 }
 
 
-/// A faint icon for the permission mode, behind the text. It hangs from the
+/// A faint icon for the composer mode, behind the text. It hangs from the
 /// text area's top rather than the composer's, so an autocomplete panel
 /// growing above never moves it.
 private struct ComposerModeBackdrop: View {
@@ -932,12 +1079,13 @@ private struct ComposerModeBackdrop: View {
     let tint: Color
 
     var body: some View {
-        let preset = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task)).permissionPreset
+        let state = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
+        let symbol = state.provider == .codex ? state.collaborationMode.symbol : state.permissionPreset?.symbol
         // An overlay, so the icon never grows the frame the caller clips to.
         Color.clear.overlay(alignment: .topTrailing) {
-            if let preset {
-                Image(systemName: preset.symbol)
-                    .id(preset.id)
+            if let symbol {
+                Image(systemName: symbol)
+                    .id(symbol)
                     .font(.system(size: 88))
                     .foregroundStyle(tint.opacity(0.07))
                     .padding(.top, textAreaTop)
@@ -945,7 +1093,7 @@ private struct ComposerModeBackdrop: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: preset?.id)
+        .animation(.easeInOut(duration: 0.2), value: symbol)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

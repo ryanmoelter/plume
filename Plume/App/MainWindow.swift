@@ -23,6 +23,7 @@ struct MainWindow: View {
     /// Read only by the column-width modifiers, so a resize re-runs them
     /// rather than this whole view.
     @State private var columnWidths = WindowColumnWidths()
+    @State private var search = ConversationSearchModel()
 
     @Query(filter: #Predicate<WorkTask> { !$0.isArchived }, sort: \WorkTask.orderIndex)
     private var tasks: [WorkTask]
@@ -30,8 +31,9 @@ struct MainWindow: View {
     private var groups: [TaskGroup]
 
     var body: some View {
+        let showsAgentProviders = AgentProviderIcon.hasMixedProviders(in: tasks)
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            sidebar
+            sidebar(showsAgentProviders: showsAgentProviders)
             // Chrome, not chat: the fixed default rather than the user's chat
             // font size, so enlarging the conversation's type leaves the
             // sidebar's own scale where it is.
@@ -40,19 +42,10 @@ struct MainWindow: View {
                 setsAmbientFont: false
             )
         } detail: {
-            if let task = selectedTask {
-                TaskDetailView(task: task)
-            } else if selection == .home {
-                HomeView(tasks: navigableTasks, open: open(taskID:tabID:), select: selectStartedFromHome)
-            } else {
-                ContentUnavailableView(
-                    "No Task Selected",
-                    systemImage: "sidebar.left",
-                    description: Text("Select a task, or press ⌘N to create one.")
-                )
-                .themeTint(colorScheme: colorScheme)
-            }
+            detail(showsAgentProviders: showsAgentProviders)
+                .background { SwitchTransitionDetailAnchor() }
         }
+        .environment(\.openTaskTab) { open(taskID: $0, tabID: $1) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
             columnWidths.window = newWidth
         }
@@ -79,10 +72,6 @@ struct MainWindow: View {
             AppSettings.shared.hasPromptedForFullDiskAccess = true
             fullDiskAccessShown = !FullDiskAccess.isGranted
         }
-        .focusedSceneValue(\.showArchiveAction) { archiveShown = true }
-        .focusedSceneValue(\.showImportAction) { source in
-            if importSource == nil { importSource = source }
-        }
         .background {
             WindowProbe { window in
                 guard hostWindow !== window else { return }
@@ -105,9 +94,13 @@ struct MainWindow: View {
         .onChange(of: tasks.map(\.id)) { _, ids in
             if let id = selection?.taskID, !ids.contains(id) { selection = .home }
         }
+        .onChange(of: AppSettings.shared.labsReviewEnabled) { _, isEnabled in
+            if let selection, selection.available(reviewsEnabled: isEnabled) != selection { choose(.home) }
+        }
         .onChange(of: selection) { old, new in
-            for id in [old?.taskID, new?.taskID].compactMap({ $0 }) {
-                tasks.first { $0.id == id }?.lastOpenedAt = Date()
+            TaskOpenStamps.shared.record([old?.taskID, new?.taskID].compactMap { $0 }) { [context] id, date in
+                let task = try? context.fetch(FetchDescriptor<WorkTask>(predicate: #Predicate { $0.id == id })).first
+                task?.lastOpenedAt = date
             }
         }
         .clearsUnreadOnView(of: selectedTask)
@@ -179,10 +172,14 @@ struct MainWindow: View {
     /// Home row click. A task or tab deleted since then doesn't match, and
     /// the click does nothing.
     private func open(taskID: UUID, tabID: UUID) {
-        guard let task = tasks.first(where: { $0.id == taskID }) else { return }
-        choose(.task(task.id))
-        guard let tab = task.orderedTabs.first(where: { $0.id == tabID }) else { return }
-        TaskStore.selectTab(tab, in: task)
+        guard let task = liveTask(id: taskID) else { return }
+        // Selecting the tab would mark it seen while nothing shows it.
+        if task.isReviewsSurface, !AppSettings.shared.labsReviewEnabled { return }
+        let tab = task.orderedTabs.first { $0.id == tabID }
+        // Selected before the switch begins, so it waits on the tab it reveals.
+        if let tab { TaskStore.selectTab(tab, in: task) }
+        choose(task.isReviewsSurface ? .reviews : .task(task.id))
+        guard let tab else { return }
         BellStore.shared.markSeen(tabID: tab.id)
         Notifier.shared.dismiss(tabID: tab.id)
     }
@@ -195,8 +192,19 @@ struct MainWindow: View {
     }
 
     private var selectedTask: WorkTask? {
-        guard let taskID = selection?.taskID else { return nil }
-        return tasks.first { $0.id == taskID }
+        switch selection {
+        case .task(let taskID): tasks.first { $0.id == taskID }
+        case .reviews: tasks.first(where: \.isReviewsSurface) ?? TaskStore.existingReviewsSurface(in: context)
+        case .home, nil: nil
+        }
+    }
+
+    /// The `@Query` lags a task inserted this turn, such as the Reviews
+    /// surface a row's first click creates.
+    private func liveTask(id: UUID) -> WorkTask? {
+        if let task = tasks.first(where: { $0.id == id }) { return task }
+        let descriptor = FetchDescriptor<WorkTask>(predicate: #Predicate { $0.id == id })
+        return ((try? context.fetch(descriptor)) ?? []).first { !$0.isArchived }
     }
 
     private var selectedTaskID: Binding<UUID?> {
@@ -206,22 +214,81 @@ struct MainWindow: View {
         )
     }
 
+    /// The selected task when it stands for work, which a new task can
+    /// start from. The Reviews surface's folders are only its reviews'.
+    private var selectedWorkTask: WorkTask? {
+        selectedTask.flatMap { $0.isSurface ? nil : $0 }
+    }
+
+    fileprivate func searchConversations() {
+        if columnVisibility == .detailOnly { columnVisibility = .all }
+        search.requestFocus()
+    }
+
+    fileprivate func newAgentTask() {
+        HomeComposerTab.shared.compose(from: selectedWorkTask)
+        choose(.home)
+    }
+
+    fileprivate func newTerminalTask() {
+        let group = selectedWorkTask?.group
+        let siblings = TaskStore.listed(tasks).filter { $0.group?.id == group?.id }
+        let task = TaskStore.createTask(
+            in: context,
+            group: group,
+            siblings: siblings,
+            defaultsToRecentFolder: true,
+            inheritingFrom: selectedWorkTask,
+            firstTab: .terminal
+        )
+        choose(.task(task.id))
+    }
+
+    @ViewBuilder
+    private func detail(showsAgentProviders: Bool) -> some View {
+        if let task = selectedTask {
+            TaskDetailView(task: task, showsAgentProviders: showsAgentProviders)
+        } else if selection == .home {
+            HomeView(tasks: navigableTasks, open: open(taskID:tabID:), select: selectStartedFromHome)
+        } else {
+            ContentUnavailableView(
+                "No Task Selected",
+                systemImage: "sidebar.left",
+                description: Text(AppSettings.shared.shortcutBindings[.newTask].map { "Select a task, or press \($0.displayName) to start one." }
+                    ?? "Select a task, or click + to start one.")
+            )
+            .themeTint(colorScheme: colorScheme)
+        }
+    }
+
     /// Broken out of `body` because the full `SidebarView(...)` initializer
     /// call inline there defeats the type checker's time budget.
-    private var sidebar: some View {
+    private func sidebar(showsAgentProviders: Bool) -> some View {
         SidebarView(
             selection: Binding(get: { selection }, set: { choose($0) }),
             archiveShown: $archiveShown,
+            showsAgentProviders: showsAgentProviders,
             requestArchive: { requestRemoval(of: $0, verb: .archive) },
-            requestDelete: { requestRemoval(of: $0, verb: .delete) }
+            requestDelete: { requestRemoval(of: $0, verb: .delete) },
+            newAgentTask: newAgentTask,
+            newTerminalTask: newTerminalTask,
+            search: search
         )
         .modifier(SidebarColumnWidth(task: selectedTask, widths: columnWidths))
+        .plumeControlsHidden(columnVisibility == .detailOnly)
     }
 
     /// Its own `ViewModifier` so `body`'s modifier chain stays within a
     /// Release build's type-checking budget.
+    ///
+    /// The window's focused scene values are published here, and republished
+    /// when the window becomes key or the app becomes active. SwiftUI hands
+    /// the menu bar only values published while the scene is active, so values
+    /// from a launch that rendered before activation would stay nil until
+    /// something else re-rendered this view.
     private struct SceneCommands: ViewModifier {
         let window: MainWindow
+        @State private var activations = 0
 
         private var splitToggle: (() -> Void)? {
             guard let task = window.selectedTask else { return nil }
@@ -230,7 +297,18 @@ struct MainWindow: View {
         }
 
         func body(content: Content) -> some View {
+            let _ = activations
             content
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    activations += 1
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                    if let hostWindow = window.hostWindow, note.object as? NSWindow === hostWindow { activations += 1 }
+                }
+                .focusedSceneValue(\.showArchiveAction) { window.archiveShown = true }
+                .focusedSceneValue(\.showImportAction) { source in
+                    if window.importSource == nil { window.importSource = source }
+                }
                 .plumeMenuItem(
                     AccessibilityID.splitToggle,
                     label: window.selectedTask?.isSplit == true ? "close split" : "split right",
@@ -238,42 +316,46 @@ struct MainWindow: View {
                     isEnabled: splitToggle != nil
                 ) { splitToggle?() }
                 .focusedSceneValue(\.showHomeAction) { window.choose(.home) }
+                .focusedSceneValue(\.searchConversationsAction, window.searchConversations)
+                .plumeMenuItem(AccessibilityID.searchConversationsInvoke, invoke: window.searchConversations)
                 .focusedSceneValue(\.selectAdjacentTask) { offset in
                     let destination = SidebarKeyboardNavigation.destination(
                         from: window.selection,
-                        in: SidebarKeyboardNavigation.entries(taskIDs: window.navigableTasks.map(\.id)),
+                        in: SidebarKeyboardNavigation.entries(
+                            taskIDs: window.navigableTasks.map(\.id),
+                            showsReviews: AppSettings.shared.labsReviewEnabled
+                        ),
                         offset: offset
                     )
                     if let destination { window.choose(destination) }
                 }
-                .focusedSceneValue(\.newTaskAction) {
-                    let group = window.selectedTask?.group
-                    let siblings = window.tasks.filter { $0.group?.id == group?.id }
-                    let task = TaskStore.createTask(
-                        in: window.context,
-                        group: group,
-                        siblings: siblings,
-                        defaultsToRecentFolder: true,
-                        inheritingFrom: window.selectedTask
-                    )
-                    window.choose(.task(task.id))
-                }
+                .focusedSceneValue(\.newTaskAction, window.newAgentTask)
+                .plumeMenuItem(AccessibilityID.newTaskInvoke, label: "new task", invoke: window.newAgentTask)
+                .focusedSceneValue(\.newTerminalTaskAction, window.newTerminalTask)
+                .plumeMenuItem(AccessibilityID.newTerminalTaskInvoke, label: "new terminal task", invoke: window.newTerminalTask)
                 .focusedSceneValue(\.taskCommands, window.selectedTask.map { task in
                     TaskCommands(
-                        addTab: { kind in TaskStore.addTab(to: task, kind: kind, in: window.context) },
+                        addTab: task.isSurface ? nil : { kind in
+                            TaskStore.addTab(to: task, kind: kind, in: window.context)
+                        },
                         selectTab: { index in TaskStore.selectTab(atIndex: index, in: task) },
                         cycleTab: { offset in TaskStore.cycleTab(by: offset, in: task) },
                         closeSelectedTab: {
-                            if KeyboardRemoval.deletesTaskOnClose(tabCount: task.tabs.count) {
+                            if !task.isSurface, KeyboardRemoval.deletesTaskOnClose(tabCount: task.tabs.count) {
                                 window.requestRemoval(of: task, verb: .delete)
                                 return true
                             }
                             guard let tab = task.orderedTabs.first(where: { $0.id == task.selectedTabID })
                             else { return false }
-                            TaskStore.closeTab(tab, in: window.context)
+                            // Handled, so ⌘W never falls through to closing the window.
+                            guard !tab.isPinned else {
+                                NSSound.beep()
+                                return true
+                            }
+                            MarkdownUnsavedChanges.confirmClose(tab) { TaskStore.closeTab(tab, in: window.context) }
                             return true
                         },
-                        archiveSelectedTask: {
+                        archiveSelectedTask: task.isSurface ? nil : {
                             window.requestRemoval(of: task, verb: .archive)
                         },
                         startFreshSelectedTab: window.tabWithResumableSession(in: task).map { tab in
@@ -281,7 +363,22 @@ struct MainWindow: View {
                         },
                         isSplit: task.isSplit,
                         toggleSplit: splitToggle,
-                        focusOtherPane: task.isSplit ? { TaskStore.focusOtherPane(in: task) } : nil
+                        focusOtherPane: task.isSplit ? { TaskStore.focusOtherPane(in: task) } : nil,
+                        isReviewEnabled: AppSettings.shared.labsReviewEnabled,
+                        promptOpenPullRequest: { OpenPullRequestPrompt.shared.taskID = task.id },
+                        showPullRequestMode: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
+                            guard AppSettings.shared.labsReviewEnabled, tab.kind == .review, case .pullRequest = tab.reviewTarget else { return nil }
+                            return { mode in ReviewModeStore.shared.setMode(mode, for: tab.id) }
+                        },
+                        openMarkdownFile: task.isSurface ? nil : {
+                            MarkdownOpenPrompt.shared.show(for: task)
+                        },
+                        saveSelectedTab: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
+                            guard tab.kind == .markdown,
+                                  MarkdownDocumentStore.shared.existingDocument(for: tab.id)?.canSave == true
+                            else { return nil }
+                            return { MarkdownTabActions.save(tab) }
+                        }
                     )
                 })
         }
@@ -309,8 +406,9 @@ struct MainWindow: View {
     /// `SidebarView.navigableTasks` so ⌘] / ⌘[ walk the same order as the
     /// arrow keys do inside the sidebar, and Home lists them in that order.
     private var navigableTasks: [WorkTask] {
-        groups.flatMap { group in tasks.filter { $0.group?.id == group.id } }
-            + tasks.filter { $0.group == nil }
+        let listed = TaskStore.listed(tasks)
+        return groups.flatMap { group in listed.filter { $0.group?.id == group.id } }
+            + listed.filter { $0.group == nil }
     }
 
     /// Launch opens Home, the overview of every task, rather than the middle
@@ -324,8 +422,23 @@ struct MainWindow: View {
     /// A selection the user or a route chose, which Home's composer starts
     /// from. Writing `selection` directly leaves the remembered task alone.
     private func choose(_ newSelection: SidebarSelection?) {
-        selection = newSelection
-        LastOpenTask.shared.record(newSelection)
+        #if DEBUG
+        SwitchLatencyProbe.mark("selected")
+        #endif
+        let surfaceID = newSelection?.taskID.flatMap { _ in TaskStore.existingReviewsSurface(in: context)?.id }
+        let available = newSelection?
+            .normalized(reviewsSurfaceID: surfaceID)
+            .available(reviewsEnabled: AppSettings.shared.labsReviewEnabled)
+        if available == .reviews { TaskStore.reviewsSurface(in: context) }
+        if available != selection {
+            if let hostWindow { SwitchKeyGuard.begin(in: hostWindow) }
+            let incoming = available == .reviews ? TaskStore.existingReviewsSurface(in: context) : available?.taskID.flatMap(liveTask(id:))
+            SwitchTransitionController.controller(for: hostWindow)?.beginTaskSwitch(
+                revealing: SwitchTransitionController.readinessTargets(of: incoming)
+            )
+        }
+        selection = available
+        LastOpenTask.shared.record(available)
     }
 
     /// Entry point for both the sidebar's context menu and ⌘⌃A. A task with an
@@ -334,6 +447,13 @@ struct MainWindow: View {
     /// once that risk (if any) is cleared, since removing the worktree is a
     /// second, separate risk.
     private func requestRemoval(of task: WorkTask, verb: WorktreeRemovalVerb) {
+        guard !task.isSurface else { return NSSound.beep() }
+        MarkdownUnsavedChanges.confirmRemoval(of: task, verb: verb.title) {
+            requestRemovalOfSavedTask(task, verb: verb)
+        }
+    }
+
+    private func requestRemovalOfSavedTask(_ task: WorkTask, verb: WorktreeRemovalVerb) {
         guard !TaskRemovalSafety.hasActiveAgent(task) else {
             pendingLiveAgentRemoval = .init(task: task, verb: verb)
             return
@@ -415,7 +535,7 @@ struct MainWindow: View {
             await CodexRemoteThreadAdopter.adopt(thread: thread, in: context)
         }
         LinearStore.shared.onAgentStarted = { tabID, identifiers in
-            TaskStore.recordAgentStartedLinearIssues(identifiers, inTaskOwningTab: tabID, among: tasks)
+            TaskStore.recordAgentStartedLinearIssues(identifiers, inTab: tabID, among: tasks)
         }
         AgentEventMonitor.shared.onSessionIDDiscovered = { tabID, sessionID in
             guard let tab = tasks.lazy.flatMap(\.tabs).first(where: { $0.id == tabID }),
@@ -471,6 +591,11 @@ struct MainWindow: View {
             guard tab.title != title else { return }
             tab.title = title
         }
+        TaskTitleSummarizer.shared.onSummaryMade = { taskID, summary in
+            guard let task = tasks.first(where: { $0.id == taskID }) else { return }
+            if task.summarizedChatTitles != summary.chatTitles { task.summarizedChatTitles = summary.chatTitles }
+            if task.summarizedTitle != summary.title { task.summarizedTitle = summary.title }
+        }
         TitleStore.shared.onConversationReset = { tabID in
             guard let tab = tasks.lazy.flatMap(\.tabs).first(where: { $0.id == tabID }) else { return }
             tab.title = nil
@@ -499,5 +624,6 @@ struct MainWindow: View {
             }
         }
         UnreadPersistence().restore(tasks.flatMap(\.tabs))
+        DraftStore.shared.pruneRestored(keeping: Set(tasks.flatMap(\.tabs).map(\.id) + [HomeComposerTab.tabID]))
     }
 }

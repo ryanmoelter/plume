@@ -97,7 +97,9 @@ nonisolated enum StreamJSONDecoder {
         return LiveBackgroundTask(
             id: id,
             taskType: object["task_type"]?.stringValue ?? "",
-            description: description?.isEmpty == false ? description : nil
+            description: description?.isEmpty == false ? description : nil,
+            parentTaskID: object["parent_task_id"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 },
+            startTime: object["start_time"]?.doubleValue.map { Date(timeIntervalSince1970: $0 / 1000) }
         )
     }
 
@@ -185,6 +187,7 @@ nonisolated enum StreamJSONDecoder {
                 suppressingRules: body["suppress_always_allow_rule"]?.boolValue ?? false
             ),
             serverName: body["server_name"]?.stringValue,
+            mcpServerName: body["mcp_server"]?.objectValue?["name"]?.stringValue,
             message: body["message"]
         )
     }

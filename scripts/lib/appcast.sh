@@ -55,8 +55,9 @@ appcast_newest_version() {
 #   <minimum-system-version> <notes-link> <notes-file> <enclosure-url>
 #   <ed-signature> <length>
 # Prints one <item>. An empty <channel> posts it to the default channel.
-# The notes go in as plain CDATA, not XML-escaped, so the markdown reaches
-# Sparkle unchanged.
+# <notes-file> is HTML (changelog_notes_html). It goes in as plain CDATA, not
+# XML-escaped, so it reaches Sparkle unchanged, and the description carries
+# no sparkle:format, which makes Sparkle render it as HTML.
 appcast_item() {
   local channel="$1" title="$2" pub_date="$3" version="$4" short_version="$5" \
     min_system="$6" notes_link="$7" notes_file="$8" enclosure_url="$9" \
@@ -70,7 +71,7 @@ appcast_item() {
   printf '      <sparkle:minimumSystemVersion>%s</sparkle:minimumSystemVersion>\n' "$min_system"
   printf '      <sparkle:fullReleaseNotesLink>%s</sparkle:fullReleaseNotesLink>\n' \
     "$(appcast_xml_escape <<<"$notes_link")"
-  printf '      <description sparkle:format="markdown"><![CDATA[\n'
+  printf '      <description><![CDATA[\n'
   appcast_cdata_escape <"$notes_file"
   printf '\n]]></description>\n'
   printf '      <enclosure url="%s" sparkle:edSignature="%s" length="%s" type="application/octet-stream" />\n' \

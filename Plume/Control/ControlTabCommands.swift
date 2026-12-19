@@ -25,14 +25,18 @@ enum ControlTabCommands {
         guard let toTask = params.toTask else { throw ControlError.badParams("tab.move needs toTask") }
         let destination = try task(toTask, among: tasks)
         guard tab.task?.id != destination.id else { throw ControlError.badParams("the tab is already in that task") }
-        TaskStore.moveTab(tab, to: destination)
+        guard TaskStore.moveTab(tab, to: destination) else {
+            throw ControlError.badParams("tab \(tab.id) can't move into that task")
+        }
         return TabTaskResult(tabID: tab.id, taskID: destination.id)
     }
 
     static func split(_ params: TabMoveParams, in context: ModelContext) throws -> TabTaskResult {
         let tasks = try liveTasks(in: context)
         let tab = try tab(params, among: tasks)
-        guard let task = TaskStore.splitTabIntoNewTask(tab, in: context, siblings: tasks.filter { $0.group == nil }) else {
+        guard TaskStore.canMoveToNewTask(tab) else { throw ControlError.badParams("tab \(tab.id) can't move to a new task") }
+        let siblings = TaskStore.listed(tasks).filter { $0.group == nil }
+        guard let task = TaskStore.splitTabIntoNewTask(tab, in: context, siblings: siblings) else {
             throw ControlError.notFound("tab \(tab.id)'s task")
         }
         return TabTaskResult(tabID: tab.id, taskID: task.id)

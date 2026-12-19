@@ -167,7 +167,7 @@ struct CLICommandHandlerTests {
 
     // MARK: issue.link
 
-    @Test func linkingAnIssueFromATabLinksItToThatTabsCurrentTask() async throws {
+    @Test func linkingAnIssueFromATerminalLinksItToItsCurrentTasksAgent() async throws {
         let original = TaskStore.createTask(in: context, siblings: [])
         let destination = TaskStore.createTask(in: context, siblings: [original])
         let caller = TaskStore.addTab(to: original, kind: .terminal, in: context)
@@ -184,21 +184,52 @@ struct CLICommandHandlerTests {
 
         #expect(response.ok)
         #expect(response.issue == "PLUME-287")
+        let agent = try #require(TaskStore.primaryAgentTab(of: destination))
         #expect(response.taskID == destination.id)
-        #expect(TaskStore.linearLinks(for: destination).manual.map(\.identifier) == ["PLUME-287"])
-        #expect(TaskStore.linearLinks(for: original).isEmpty)
+        #expect(response.tabID == agent.id)
+        #expect(TaskStore.linearLinks(for: agent).manual.map(\.identifier) == ["PLUME-287"])
+        #expect(original.tabs.allSatisfy { TaskStore.linearLinks(for: $0).isEmpty })
         #expect(refreshed == ["PLUME"])
+    }
+
+    @Test func linkingAnIssueFromAChildSessionLinksItToTheChild() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let parent = try #require(task.tabs.first)
+        let child = TaskStore.addChildTab(to: task, parent: parent, in: context)
+        let handler = makeHandler(task: task)
+        handler.refreshLinearTeam = { _ in }
+
+        let response = await handler.handle(.linkIssue(.init(issue: "PLUME-288", tabID: child.id)))
+
+        #expect(response.tabID == child.id)
+        #expect(TaskStore.linearLinks(for: child).manual.map(\.identifier) == ["PLUME-288"])
+        #expect(TaskStore.linearLinks(for: parent).isEmpty)
+    }
+
+    @Test func linkingToATaskWithNoAgentTabLinksInItsOwnData() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let agent = try #require(task.tabs.first)
+        TaskStore.addTab(to: task, kind: .terminal, in: context)
+        TaskStore.closeTab(agent, in: context)
+        let handler = makeHandler(task: task)
+        handler.refreshLinearTeam = { _ in }
+
+        let response = await handler.handle(.linkIssue(.init(issue: "PLUME-289", taskID: task.id)))
+
+        #expect(response.ok)
+        #expect(TaskIntegrations.decode(task.integrationsData).linear?.manual.map(\.identifier) == ["PLUME-289"])
     }
 
     @Test func unlinkingAnIssueDemotesIt() async throws {
         let task = TaskStore.createTask(in: context, siblings: [])
-        TaskStore.linkLinearIssue("PLUME-287", to: task)
+        let tab = try #require(task.tabs.first)
+        TaskStore.linkLinearIssue("PLUME-287", to: tab)
         let handler = makeHandler(task: task)
 
         let response = await handler.handle(.unlinkIssue(.init(issue: "plume-287", taskID: task.id)))
 
         #expect(response.ok)
-        let links = TaskStore.linearLinks(for: task)
+        let links = TaskStore.linearLinks(for: tab)
         #expect(links.manual.isEmpty)
         #expect(links.unlinked == ["PLUME-287"])
     }
@@ -212,7 +243,7 @@ struct CLICommandHandlerTests {
         #expect(await !handler.handle(.linkIssue(.init(issue: "A-1", taskID: UUID()))).ok)
         #expect(await !handler.handle(.linkIssue(.init(issue: "A-1", tabID: UUID()))).ok)
         #expect(await !handler.handle(.linkIssue(.init(issue: "A-1"))).ok)
-        #expect(TaskStore.linearLinks(for: task).isEmpty)
+        #expect(task.tabs.allSatisfy { TaskStore.linearLinks(for: $0).isEmpty })
     }
 
     // MARK: devices.show
@@ -374,6 +405,79 @@ struct CLICommandHandlerTests {
 
         #expect(destination.tabs.contains { $0.id == response.tabID })
         #expect(!original.tabs.contains { $0.kind == .device })
+    }
+
+    @Test func showingASimulatorATabCantDriveOpensNoTab() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let handler = makeHandler(task: task)
+        let tv = Simulator(udid: "TV", name: "Apple TV", runtime: "tvOS 26.0", state: "Booted")
+        let phone = Simulator(udid: "PHONE", name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        handler.simulatorCatalog = { .listed(developerDirectory: "/Xcode", simulators: [tv, phone]) }
+
+        let refused = await handler.handle(.showDevice(.init(tabID: caller.id, kind: .simulator, udid: "TV")))
+        #expect(!refused.ok)
+        #expect(task.tabs.count == 1)
+
+        let shown = await handler.handle(.showDevice(.init(tabID: caller.id, kind: .simulator, displayName: "iPhone 17", udid: "PHONE")))
+        #expect(shown.ok)
+        #expect(task.tabs.contains { $0.deviceTarget == .simulator(udid: "PHONE") })
+    }
+
+    // MARK: devices.closeClaimedTab
+
+    private func closeClaimed(_ handler: CLICommandHandler, caller: TaskTab, avd: String = "Pixel_8") async -> CLIResponse {
+        await handler.handle(.closeClaimedDeviceTab(.init(tabID: caller.id, kind: .emulator, avdID: avd)))
+    }
+
+    @Test func releasingClosesTheTabAClaimOpened() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let handler = makeHandler(task: task)
+        let shown = await show(handler, caller: caller)
+        let opened = try #require(shown.tabID)
+
+        #expect(await closeClaimed(handler, caller: caller).ok)
+
+        #expect(!task.liveTabs.contains { $0.id == opened })
+    }
+
+    @Test func releasingLeavesATabTheUserOpened() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let own = TaskStore.addDeviceTab(to: task, besideTab: caller.id, in: context)
+        own.setDevice(.emulator(avdID: "Pixel_8"), displayName: "Pixel 8")
+        let handler = makeHandler(task: task)
+
+        _ = await closeClaimed(handler, caller: caller)
+
+        #expect(task.liveTabs.contains { $0.id == own.id })
+    }
+
+    @Test func releasingLeavesATabTheUserChanged() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let handler = makeHandler(task: task)
+        let opened = try #require(await show(handler, caller: caller).tabID)
+        let tab = try #require(task.tabs.first { $0.id == opened })
+        tab.setDevice(.emulator(avdID: "Other"), displayName: "Other")
+
+        _ = await closeClaimed(handler, caller: caller)
+
+        #expect(task.liveTabs.contains { $0.id == opened })
+    }
+
+    @Test func releasingASimulatorClosesTheTabItsClaimOpened() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let caller = try #require(task.tabs.first)
+        let handler = makeHandler(task: task)
+        let phone = Simulator(udid: "PHONE", name: "iPhone 17", runtime: "iOS 27.0", state: "Booted")
+        handler.simulatorCatalog = { .listed(developerDirectory: "/Xcode", simulators: [phone]) }
+        let opened = try #require(await handler.handle(.showDevice(.init(tabID: caller.id, kind: .simulator, udid: "PHONE"))).tabID)
+
+        _ = await handler.handle(.closeClaimedDeviceTab(.init(tabID: caller.id, kind: .simulator, udid: "PHONE")))
+
+        #expect(!task.liveTabs.contains { $0.id == opened })
     }
 
     @Test func showingNeedsAKnownCallerAndATarget() async throws {

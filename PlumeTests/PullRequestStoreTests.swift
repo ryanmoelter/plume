@@ -91,7 +91,7 @@ struct PullRequestStoreTests {
         #expect(await client.calls.isEmpty)
     }
 
-    @Test func aGitLabOriginCostsNoNetworkCall() async {
+    @Test func aGitLabOriginFetchesTheBranch() async {
         let client = FakeForgeClient()
         let store = Self.store(
             client: client,
@@ -101,8 +101,9 @@ struct PullRequestStoreTests {
         store.apply(gitState: Self.pushed("ryanm/branch"), for: "/repo/wt")
         await store.settle()
 
-        #expect(store.state(for: "/repo/wt") == .forgeUnsupported)
-        #expect(await client.calls.isEmpty)
+        #expect(store.state(for: "/repo/wt") == .noPR)
+        #expect(store.forge(for: "/repo/wt") == .gitlab)
+        #expect(await client.calls.count == 1)
     }
 
     /// A thrown error must not read as "your PR does not exist".

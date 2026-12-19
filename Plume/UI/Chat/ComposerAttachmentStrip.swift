@@ -53,6 +53,7 @@ struct ComposerAttachmentStrip: View, ThemedView {
             .padding(2)
             .help("Remove")
             .accessibilityLabel("Remove image")
+            .plumeID(AccessibilityID.composerAttachmentRemoveButton, label: "\(index + 1)", invoke: { onRemove(index) })
         }
     }
 }

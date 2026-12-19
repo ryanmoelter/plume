@@ -20,6 +20,9 @@ nonisolated enum ShellIntegration {
               '(--body)--message[Notification body]:body:' \\
               '1:title:' '2:body:'
             """),
+        Command(name: "quota", summary: "Print the Claude 5h and 7d quota Plume last heard", completion: """
+            _arguments '--json[Print JSON]'
+            """),
         Command(name: "presence", summary: "Print whether the Mac is awake, asleep or locked", completion: """
             _arguments '--json[Print JSON]'
             """),
@@ -35,6 +38,12 @@ nonisolated enum ShellIntegration {
                 '--task[Task ID]:task ID:' \\
                 '--select[Select the new tab]'
             fi
+            """),
+        Command(name: "open", summary: "Open a markdown file in an editor tab", completion: """
+            _arguments \\
+              '--task[Task ID]:task ID:' \\
+              '--select[Select the new tab]' \\
+              '1:markdown file:_files -g "*.(md|markdown|mdown|mkd)"'
             """),
         Command(name: "issue", summary: "Link a Linear issue to this task", completion: """
             if (( CURRENT == 2 )); then
@@ -124,22 +133,25 @@ nonisolated enum ShellIntegration {
             'installed:record which branch is installed on a device'
             'list:show devices and their leases'
             'ls:show devices and their leases'
+            'reset:delete a free VM clone'
             'prune:drop stale leases now'
             'help:show usage'
           )
           _describe -t commands 'devices command' devices_commands
         else
           local -a serials
-          serials=("${(@f)$(command adb devices 2>/dev/null | awk 'NR > 1 && NF >= 2 { print $1 }')}")
+          serials=("${(@f)$(command adb devices 2>/dev/null | awk 'NR > 1 && NF >= 2 { print $1 }')}" vm:1 vm:2)
           local subcommand=$words[2]
           shift words
           (( CURRENT-- ))
           case $subcommand in
             claim)
               _arguments \\
-                '--kind=[Device kind]:kind:(emulator physical any remote)' \\
-                '--form=[Form factor]:form:(phone tablet foldable)' \\
+                '--kind=[Device kind]:kind:(emulator physical any remote vm simulator)' \\
+                '--worktree=[Worktree to share into the VM]:worktree:_files -/' \\
+                '--form=[Form factor]:form:(phone tablet foldable watch)' \\
                 '--model=[Remote device model]:codename/api:' \\
+                '--runtime=[Simulator runtime]:version:' \\
                 '--owner=[Lease owner]:owner:' \\
                 '--ttl=[Lease length in seconds]:seconds:' \\
                 '--json[Print JSON]' \\
@@ -156,7 +168,10 @@ nonisolated enum ShellIntegration {
               _arguments '1:serial:compadd -a serials' '2:branch:'
               ;;
             list|ls)
-              _arguments '--json[Print JSON]'
+              _arguments '--json[Print JSON]' '--kind=[Only that kind]:kind:(vm simulator)'
+              ;;
+            reset)
+              _arguments '1:vm:(vm:1 vm:2)'
               ;;
           esac
         fi
@@ -180,8 +195,10 @@ nonisolated enum ShellIntegration {
             'first:switch to the stack root'
             'last:switch to the stack tip'
             'restack:rebase each branch onto its parent'
+            'absorb:fold staged hunks into the stack commits they fix'
             'submit:push + create/retarget draft PRs'
             'sync:fetch, absorb merged PRs, restack'
+            'undo:restore the branches from before the last stack command'
             'setup:open Settings, Projects in Plume'
             'help:show usage'
           )

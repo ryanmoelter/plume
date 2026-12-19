@@ -14,6 +14,8 @@ struct InfoPaneContent: View, ThemedView {
     let facts: InfoPaneFacts
     let headerButton: InfoPaneHeaderButton?
     let onOpenSubagent: (SubagentTranscript) -> Void
+    /// Nil where a task's output can't be shown, as on a Codex tab.
+    var onOpenBackgroundTask: ((BackgroundTaskOutputTarget) -> Void)?
     let onOpenPlan: () -> Void
     let onOpenSideChat: () -> Void
     let remoteControlSession: (any AgentSession)?
@@ -24,7 +26,12 @@ struct InfoPaneContent: View, ThemedView {
     /// Held by the presentation, which outlives this view as the side pane
     /// opens and closes.
     @Binding var showsCompleted: Bool
+    @Binding var showsPinnedLinearIssues: Bool
+    @Binding var showsStartedLinearIssues: Bool
+    @Binding var showsCreatedLinearIssues: Bool
     @Binding var showsMentionedLinearIssues: Bool
+    @Binding var showsPinnedPullRequests: Bool
+    @Binding var showsEditedPullRequests: Bool
     @Binding var showsMentionedPullRequests: Bool
 
     @State private var settings = AppSettings.shared
@@ -47,6 +54,9 @@ struct InfoPaneContent: View, ThemedView {
             }
             #endif
         }
+        // A subagent that stops working drops its activity line, so the rows
+        // below move with that row as it closes up.
+        .animation(InfoPaneLayout.sectionAnimation, value: facts.workingSubagentIDs)
         .font(typography.caption.font)
         .environment(\.infoPaneRowWash, .paneWidth)
         .overlay {
@@ -72,12 +82,13 @@ struct InfoPaneContent: View, ThemedView {
         case .parentSession: parentSession
         case .childSessions: childSessions
         case .subagents: subagents
+        case .workflows: workflows
         case .backgroundTasks: backgroundTasks
         case .plan: plan
         case .artifacts: artifacts
         case .sideChat: sideChat
         case .remoteControl:
-            if let remoteControlSession { RemoteControlRow(session: remoteControlSession) }
+            if let remoteControlSession { RemoteControlRow(session: remoteControlSession, childTabIDs: facts.childSessions.map(\.id)) }
         case .folder:
             FoldersSection(
                 workingDirectoryName: facts.folder,
@@ -90,11 +101,24 @@ struct InfoPaneContent: View, ThemedView {
         case .pullRequests:
             PullRequestsSection(
                 items: InfoPanePullRequestItem.items(branch: facts.pullRequest, linked: facts.linkedPullRequests),
+                branchForge: facts.pullRequest?.forge,
+                stack: facts.stack,
+                canPin: facts.canPinPullRequests,
+                tabID: facts.tabID,
                 actions: pullRequestActions,
+                showsPinned: $showsPinnedPullRequests,
+                showsEdited: $showsEditedPullRequests,
                 showsMentioned: $showsMentionedPullRequests
             )
         case .linearIssues:
-            LinearIssuesSection(linear: facts.linear, actions: linearActions, showsMentioned: $showsMentionedLinearIssues)
+            LinearIssuesSection(
+                linear: facts.linear,
+                actions: linearActions,
+                showsPinned: $showsPinnedLinearIssues,
+                showsStarted: $showsStartedLinearIssues,
+                showsCreated: $showsCreatedLinearIssues,
+                showsMentioned: $showsMentionedLinearIssues
+            )
         }
     }
 
@@ -113,6 +137,7 @@ struct InfoPaneContent: View, ThemedView {
                 ) {
                     withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneParentSessionExpanded.toggle() }
                 } accessory: {
+                    InfoPaneHeaderCount(count: 1)
                     if !isExpanded {
                         StatusGlyphs(glyphs: [StatusGlyphs.Glyph(parent)])
                             .layoutPriority(1)
@@ -143,6 +168,7 @@ struct InfoPaneContent: View, ThemedView {
             ) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneSessionsExpanded.toggle() }
             } accessory: {
+                InfoPaneHeaderCount(count: facts.childSessions.count)
                 if !isExpanded, !facts.childSessions.isEmpty {
                     StatusGlyphs(glyphs: facts.childSessions.map(StatusGlyphs.Glyph.init))
                         .layoutPriority(1)
@@ -174,9 +200,13 @@ struct InfoPaneContent: View, ThemedView {
             ) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneSubagentsExpanded.toggle() }
             } accessory: {
+                InfoPaneHeaderCount(count: facts.subagentCount)
                 if !isExpanded, !facts.liveSubagents.isEmpty {
-                    StatusGlyphs(glyphs: facts.liveSubagents.map(StatusGlyphs.Glyph.init))
-                        .layoutPriority(1)
+                    HStack(spacing: 4) {
+                        StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
+                        NestedTaskGlyphs(tasks: facts.allNestedBackgroundTasks, countEmphasis: .subtle)
+                    }
+                    .layoutPriority(1)
                 }
             }
         } rows: {
@@ -206,9 +236,60 @@ struct InfoPaneContent: View, ThemedView {
         }
     }
 
-    private func subagentRow(_ subagent: SubagentTranscript) -> some View {
-        InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID) { onOpenSubagent(subagent) }
+    private func subagentRow(_ subagent: SubagentTranscript) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                InfoPaneSubagentRow(subagent: subagent, tabID: facts.tabID) { onOpenSubagent(subagent) }
+                if let children = facts.subagentChildren[subagent.id] {
+                    subagentChildren(children, of: subagent)
+                }
+            }
             .id(subagent.id)
+        )
+    }
+
+    /// Indented so each child's icon sits under its parent's title.
+    private func subagentChildren(_ children: InfoPaneFacts.SubagentChildren, of parent: SubagentTranscript) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(children.liveSubagents) { subagentRow($0) }
+            ForEach(children.backgroundTasks) { entry in
+                backgroundTaskRow(entry, parent: parent)
+            }
+            ForEach(children.completedSubagents) { subagentRow($0) }
+        }
+        .padding(.leading, InfoPaneLayout.iconColumnWidth + InfoPaneLayout.columnSpacing)
+        .plumeID(AccessibilityID.infoPaneSubagentChildren, label: parent.title)
+    }
+
+    // MARK: Workflows
+
+    private var workflows: some View {
+        let isExpanded = settings.infoPaneWorkflowsExpanded
+        return InfoPaneBracketedSection(isExpanded: isExpanded) {
+            InfoPaneSectionHeader(
+                title: "Workflows",
+                icon: .symbol(StatusSymbol.workflow.name),
+                isExpanded: isExpanded,
+                accessibilityID: AccessibilityID.infoPaneWorkflowsToggle
+            ) {
+                withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneWorkflowsExpanded.toggle() }
+            } accessory: {
+                InfoPaneHeaderCount(count: facts.workflows.count)
+                if !isExpanded {
+                    StatusGlyphs(glyphs: facts.workflows.map(StatusGlyphs.Glyph.init))
+                        .layoutPriority(1)
+                }
+            }
+        } rows: {
+            if isExpanded {
+                ForEach(facts.workflows) { workflowRow($0) }
+            }
+        }
+    }
+
+    private func workflowRow(_ run: WorkflowRun) -> some View {
+        InfoPaneWorkflowRunRow(run: run, onOpenAgent: onOpenSubagent, tabID: facts.tabID)
+            .id(run.id)
     }
 
     // MARK: Background tasks
@@ -217,11 +298,7 @@ struct InfoPaneContent: View, ThemedView {
         let isGrouped = facts.backgroundTasks.count > 1
         return Group {
             if !isGrouped, let entry = facts.backgroundTasks.first {
-                HStack(spacing: InfoPaneLayout.columnSpacing) {
-                    InfoPaneIcon { Image(systemName: StatusSymbol.backgroundTasks.name) }
-                    backgroundTaskRow(entry)
-                }
-                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                backgroundTaskRow(entry)
             } else {
                 backgroundTaskSection
             }
@@ -236,40 +313,67 @@ struct InfoPaneContent: View, ThemedView {
 
     private var backgroundTaskSection: some View {
         let isExpanded = settings.infoPaneBackgroundTasksExpanded
+        let count = BackgroundWorkCount(facts.backgroundTasks)
         return InfoPaneBracketedSection(isExpanded: isExpanded) {
             InfoPaneSectionHeader(
-                title: "Background Tasks",
-                icon: .symbol(StatusSymbol.backgroundTasks.name),
-                count: facts.backgroundTasks.count,
+                title: facts.isMonitorsOnly ? "Monitors" : "Background Tasks",
+                icon: nil,
                 isExpanded: isExpanded,
                 accessibilityID: AccessibilityID.infoPaneBackgroundTasksToggle
             ) {
                 withAnimation(InfoPaneLayout.sectionAnimation) { settings.infoPaneBackgroundTasksExpanded.toggle() }
+            } accessory: {
+                BackgroundWorkCountGlyphs(count: count, countEmphasis: .subtle)
+                    .plumeID(AccessibilityID.infoPaneBackgroundTaskCounts, value: count.text)
             }
         } rows: {
             if isExpanded {
                 ForEach(facts.backgroundTasks) { entry in
-                    HStack(spacing: InfoPaneLayout.columnSpacing) {
-                        InfoPaneIcon { Image(systemName: StatusSymbol.backgroundTasks.name).hidden() }
-                        backgroundTaskRow(entry)
-                    }
-                    .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                    backgroundTaskRow(entry)
                 }
             }
         }
     }
 
-    private func backgroundTaskRow(_ entry: BackgroundTaskTracker.Entry) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
-            Text(entry.description ?? entry.kind.label)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
-            ElapsedLabel(since: entry.startedAt)
-                .emphasis(.subtle)
+    /// Opens the task's output when its file is known; otherwise a plain row.
+    @ViewBuilder
+    private func backgroundTaskRow(_ entry: BackgroundTaskTracker.Entry, parent: SubagentTranscript? = nil) -> some View {
+        let open = onOpenBackgroundTask.flatMap { open in
+            BackgroundTaskOutputTarget(entry).map { target in { open(target) } }
         }
-        .help(entry.kind.label)
-        .plumeID(AccessibilityID.infoPaneBackgroundTask, label: entry.description ?? entry.kind.label)
+        let row = HStack(spacing: InfoPaneLayout.columnSpacing) {
+            InfoPaneIcon {
+                IconTransition(entry.kind.symbol.name, isSymbol: { _ in true }) {
+                    Image(systemName: $0)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
+                Text(entry.description ?? entry.kind.label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .emphasis(parent == nil ? .primary : .secondary)
+                Spacer(minLength: 4)
+                ElapsedLabel(since: entry.startedAt)
+                    .emphasis(.subtle)
+            }
+        }
+        Group {
+            if let open {
+                Button(action: open) { row }
+                    .buttonStyle(InfoPaneRowButtonStyle())
+                    .help("Show this \(entry.kind == .monitor ? "monitor" : "task")’s output")
+            } else {
+                row
+                    .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                    .help(entry.kind.label)
+            }
+        }
+        .plumeID(
+            AccessibilityID.infoPaneBackgroundTask,
+            label: entry.description ?? entry.kind.label,
+            value: parent.map { "under \($0.title)" },
+            invoke: open
+        )
     }
 
     // MARK: Plan
@@ -278,9 +382,11 @@ struct InfoPaneContent: View, ThemedView {
         Button(action: onOpenPlan) {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { Image(systemName: StatusSymbol.plan.name) }
-                Text(facts.planTitle ?? "Plan")
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                FadeWipeText(facts.planTitle ?? "Plan") {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
                     .foregroundStyle(colors.selection)
@@ -366,10 +472,16 @@ struct InfoPaneContent: View, ThemedView {
     private var branch: some View {
         if let branch = facts.branch {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
-                InfoPaneIcon { Image(systemName: branch.isWorktree ? "tree" : "arrow.triangle.branch") }
-                Text(branch.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                InfoPaneIcon {
+                    IconTransition(symbol: branch.isWorktree ? "tree" : "arrow.triangle.branch") {
+                        Image(systemName: $0)
+                    }
+                }
+                FadeWipeText(branch.name) {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 Spacer(minLength: 4)
                 Group {
                     if let ahead = branch.ahead, ahead > 0 { Text("↑\(ahead)") }
@@ -458,14 +570,20 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             HStack(spacing: 4) {
                 Image(systemName: StatusSymbol.subagents.name)
                     .emphasis(.secondary)
-                StatusGlyphs(glyphs: facts.liveSubagents.map(StatusGlyphs.Glyph.init))
+                StatusGlyphs(glyphs: facts.allLiveSubagents.map(StatusGlyphs.Glyph.init))
+                NestedTaskGlyphs(tasks: facts.allNestedBackgroundTasks)
+            }
+        case .workflows:
+            HStack(spacing: 4) {
+                Image(systemName: StatusSymbol.workflow.name)
+                    .emphasis(.secondary)
+                StatusGlyphs(glyphs: facts.workflows.filter { !$0.isFinished }.map(StatusGlyphs.Glyph.init))
             }
         case .backgroundTasks:
-            HStack(spacing: 2) {
-                Image(systemName: StatusSymbol.backgroundTasks.name)
-                Text("\(facts.backgroundTasks.count)")
-            }
-            .emphasis(.secondary)
+            let count = BackgroundWorkCount(facts.backgroundTasks)
+            BackgroundWorkCountGlyphs(count: count)
+                .emphasis(.secondary)
+                .plumeID(AccessibilityID.infoPaneCollapsedBackgroundTaskCounts, value: count.text)
         case .plan:
             Image(systemName: StatusSymbol.plan.name)
                 .emphasis(.secondary)
@@ -476,7 +594,7 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             }
             .emphasis(.secondary)
         case .pullRequests:
-            if let pullRequest = facts.pullRequest {
+            if let pullRequest = facts.collapsedPullRequest, pullRequest.hasPullRequest {
                 PullRequestChip(
                     state: pullRequest.state,
                     emphasis: .secondary,
@@ -487,6 +605,10 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
                     fontSize: typography.caption.size,
                     imageScale: .medium
                 )
+            } else if facts.stack != nil {
+                Image(systemName: StackGraphLayout.symbol)
+                    .emphasis(.secondary)
+                    .help("This branch is in a stack")
             }
         case .branch:
             Image(systemName: "tree")
@@ -533,6 +655,12 @@ private struct StatusGlyphs: View, ThemedView {
             showsRestingGlyph = true
             title = session.title
         }
+
+        init(_ run: WorkflowRun) {
+            id = run.id
+            status = run.status
+            title = run.title
+        }
     }
 
     let glyphs: [Glyph]
@@ -542,7 +670,7 @@ private struct StatusGlyphs: View, ThemedView {
     var body: some View {
         HStack(spacing: 4) {
             ForEach(glyphs.prefix(Self.limit)) { glyph in
-                StatusBadge(status: glyph.status, isUnread: glyph.isUnread, showsRestingGlyph: glyph.showsRestingGlyph)
+                StatusBadge(status: glyph.status, isUnread: glyph.isUnread, scalesDotWithFont: true, showsRestingGlyph: glyph.showsRestingGlyph)
                     .imageScale(.small)
                     .help(glyph.title)
             }
@@ -554,6 +682,23 @@ private struct StatusGlyphs: View, ThemedView {
     }
 }
 
+/// Counts of the tasks nested under subagents, by kind, so a folded
+/// Subagents section still shows them.
+private struct NestedTaskGlyphs: View {
+    let tasks: [BackgroundTaskTracker.Entry]
+    var countEmphasis: Emphasis?
+
+    var body: some View {
+        let count = BackgroundWorkCount(tasks)
+        if !count.isEmpty {
+            BackgroundWorkCountGlyphs(count: count, countEmphasis: countEmphasis)
+                .imageScale(.small)
+                .emphasis(.secondary)
+                .plumeID(AccessibilityID.infoPaneNestedTaskGlyphs, value: count.text)
+        }
+    }
+}
+
 /// A clickable pane row: insets that give its hover wash and click target
 /// room, pulled back out so the row's icon and text stay on the pane's
 /// columns.
@@ -561,26 +706,34 @@ struct InfoPaneRowButtonStyle: ButtonStyle {
     /// True while a control laid over the row is hovered and shows its own
     /// wash instead.
     var suppressesWash = false
+    /// Draws the sidebar's selection fill, for the row whose item is open.
+    var isSelected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        RowBody(configuration: configuration, suppressesWash: suppressesWash)
+        RowBody(configuration: configuration, suppressesWash: suppressesWash, isSelected: isSelected)
     }
 
     private struct RowBody: View, ThemedView {
         @Environment(\.theme) var theme
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.infoPaneRowWash) private var wash
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.appearsActive) private var appearsActive
         @State private var isHovering = false
         let configuration: ButtonStyleConfiguration
         let suppressesWash: Bool
+        let isSelected: Bool
 
         var body: some View {
             let showsWash = isEnabled && !suppressesWash && (isHovering || configuration.isPressed)
+            let fill = isSelected
+                ? SidebarSelectionFill.wash(for: colorScheme, isActive: appearsActive)
+                : showsWash ? colors.surfaceTint : Color.clear
             configuration.label
                 .padding(.horizontal, wash.inset)
                 .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
                 .contentShape(.rect(cornerRadius: wash.cornerRadius))
-                .background(showsWash ? colors.surfaceTint : Color.clear, in: .rect(cornerRadius: wash.cornerRadius))
+                .background(fill, in: .rect(cornerRadius: wash.cornerRadius))
                 .plumeHover { isHovering = $0 }
                 .padding(.horizontal, -wash.inset)
         }
@@ -597,8 +750,33 @@ private struct InfoPaneSubagentRow: View {
     let onOpen: () -> Void
 
     var body: some View {
-        SubagentRow(subagent: subagent, tabID: tabID, columns: .infoPane(wash: wash), onOpen: onOpen)
-            .padding(.horizontal, -wash.inset)
+        SubagentRow(
+            subagent: subagent,
+            tabID: tabID,
+            columns: .infoPane(wash: wash),
+            lineAnimation: InfoPaneLayout.sectionAnimation,
+            onOpen: onOpen
+        )
+        .padding(.horizontal, -wash.inset)
+    }
+}
+
+/// A `Workflow` run on the pane's columns, opening each of its agents the way
+/// a subagent row does.
+private struct InfoPaneWorkflowRunRow: View {
+    @Environment(\.infoPaneRowWash) private var wash
+
+    let run: WorkflowRun
+    let onOpenAgent: (SubagentTranscript) -> Void
+    let tabID: UUID
+
+    var body: some View {
+        WorkflowRunRow(
+            run: run,
+            opener: ChatSubagentOpener(tabID: tabID, subagents: { [] }, open: onOpenAgent),
+            columns: .infoPane(wash: wash),
+            appliesListPadding: false
+        )
     }
 }
 
@@ -616,9 +794,17 @@ private struct InfoPaneSessionRow: View {
             title: session.title,
             caption: Text(caption),
             columns: .infoPane(wash: wash),
+            changeKey: session.id,
             onOpen: onSelect
         ) {
-            StatusBadge(status: session.status, isUnread: session.isUnread, showsElapsed: false, showsRestingGlyph: true)
+            StatusBadge(
+                status: session.status,
+                isUnread: session.isUnread,
+                showsElapsed: false,
+                scalesDotWithFont: true,
+                showsRestingGlyph: true,
+                changeKey: session.id
+            )
         }
         .padding(.horizontal, -wash.inset)
         .help(session.title)
@@ -667,5 +853,15 @@ struct DisclosureChevron: View {
     var body: some View {
         Image(systemName: "chevron.down")
             .rotationEffect(.degrees(isExpanded ? 0 : 90))
+    }
+}
+
+extension InfoPaneFacts {
+    var isMonitorsOnly: Bool {
+        backgroundTasks.allSatisfy { $0.kind == .monitor }
+    }
+
+    var workingSubagentIDs: Set<String> {
+        Set(allLiveSubagents.filter { $0.status == .working }.map(\.id))
     }
 }

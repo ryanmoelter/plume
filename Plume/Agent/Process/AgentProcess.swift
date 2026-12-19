@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Synchronization
 
 /// Owns one agent subprocess and frames NDJSON in both directions.
 ///
@@ -38,7 +39,9 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     private var hasProcessExited = false
     private var didLaunch = false
     private var hasOutputEnded = false
-    /// Held until stdout reaches end of file, so `onExit` follows every line.
+    private var hasErrorOutputEnded = false
+    /// Held until stdout and stderr reach end of file, so `onExit` follows
+    /// every line and carries stderr's last one.
     private var pendingExitStatus: Int32?
     private var exitWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -48,15 +51,25 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     private let onExit: @Sendable (Int32, String?) -> Void
     private let ledger: AgentProcessLedger?
     private var launchedPID: pid_t?
+    /// Times the output drain and the termination grace periods.
+    private let scheduler: any TimeoutScheduler
+    private var cancelDrainTimeout: (@Sendable () -> Void)?
+    /// A multiple of each termination grace after which the escalation goes
+    /// on without the scheduler. Nil waits on the scheduler alone.
+    private let backstopFactor: Double?
 
     init(
         label: String,
         ledger: AgentProcessLedger? = nil,
+        scheduler: any TimeoutScheduler = DispatchTimeoutScheduler(),
+        backstopFactor: Double? = 10,
         onLine: @escaping @Sendable (String) -> Void,
         onExit: @escaping @Sendable (Int32, String?) -> Void
     ) {
         self.label = label
         self.ledger = ledger
+        self.scheduler = scheduler
+        self.backstopFactor = backstopFactor
         self.onLine = onLine
         self.onExit = onExit
     }
@@ -65,7 +78,8 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         arguments: [String],
         workingDirectory: String?,
         environment: [String: String],
-        removingEnvironment: [String] = []
+        removingEnvironment: [String] = [],
+        standardInput: FileHandle? = nil
     ) throws {
         // The agent reaches PATH only through the user's shell profile, which a
         // GUI-launched app does not inherit, so the command runs inside a
@@ -84,7 +98,11 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         }
         process.environment = LoginShellCommand.childEnvironment(overrides: environment, removing: removingEnvironment)
 
-        process.standardInput = inPipe
+        if let standardInput {
+            process.standardInput = standardInput
+        } else {
+            process.standardInput = inPipe
+        }
         process.standardOutput = outPipe
         process.standardError = errPipe
 
@@ -103,6 +121,7 @@ nonisolated final class AgentProcess: @unchecked Sendable {
             let data = handle.availableData
             guard !data.isEmpty else {
                 handle.readabilityHandler = nil
+                self?.errorOutputEnded()
                 return
             }
             let text = String(decoding: data, as: UTF8.self)
@@ -245,8 +264,13 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     }
 
     private func waitForExit(within timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        let expired = Mutex(false)
+        let cancel = scheduler.schedule(after: .seconds(timeout)) { expired.withLock { $0 = true } }
+        defer { cancel() }
+        // A starved queue can deliver the scheduler's expiry late, or never;
+        // the escalation must still finish.
+        let backstop = backstopFactor.map { ContinuousClock.now + .seconds(timeout * $0) }
+        while !expired.withLock({ $0 }), backstop.map({ ContinuousClock.now < $0 }) ?? true {
             if !process.isRunning { return true }
             Thread.sleep(forTimeInterval: 0.05)
         }
@@ -269,20 +293,23 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         }
     }
 
-    /// How long an exit waits for stdout to close. A grandchild that keeps
-    /// the pipe open would otherwise hold `onExit` back for its whole life.
+    /// How long an exit waits for its pipes to close. A grandchild that keeps
+    /// one open would otherwise hold `onExit` back for its whole life.
     private static let outputDrainGrace: TimeInterval = 1
 
     /// The child can exit before the last of its output is read, so the exit
-    /// waits for stdout to end and every line reaches `onLine` first.
+    /// waits for both pipes to end: every line reaches `onLine` first, and a
+    /// failed launch's stderr reaches `onExit`.
     private func finish(status: Int32) {
         queue.async { [weak self] in
             guard let self else { return }
             self.pendingExitStatus = status
-            if self.hasOutputEnded {
+            if self.hasOutputEnded && self.hasErrorOutputEnded {
                 self.deliverExit()
             } else {
-                self.queue.asyncAfter(deadline: .now() + Self.outputDrainGrace) { self.deliverExit() }
+                self.cancelDrainTimeout = self.scheduler.schedule(after: .seconds(Self.outputDrainGrace)) {
+                    self.queue.async { self.deliverExit() }
+                }
             }
         }
     }
@@ -292,13 +319,24 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self else { return }
             self.hasOutputEnded = true
-            self.deliverExit()
+            if self.hasErrorOutputEnded { self.deliverExit() }
+        }
+    }
+
+    /// Enqueued after the handler's last `lastErrorLine` write, so it runs after it.
+    private func errorOutputEnded() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.hasErrorOutputEnded = true
+            if self.hasOutputEnded { self.deliverExit() }
         }
     }
 
     private func deliverExit() {
         guard let status = pendingExitStatus else { return }
         pendingExitStatus = nil
+        cancelDrainTimeout?()
+        cancelDrainTimeout = nil
         guard isRunning else { return }
         isRunning = false
         hasDeliveredExit = true

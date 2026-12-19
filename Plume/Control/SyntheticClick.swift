@@ -20,14 +20,14 @@ enum SyntheticClick {
 
     /// `point` is in the window's AppKit coordinates. The window is made key
     /// (not activated) first, so a first mouse-down is not swallowed.
-    static func perform(at point: NSPoint, in window: NSWindow, clickCount: Int = 1) async {
+    static func perform(at point: NSPoint, in window: NSWindow, clickCount: Int = 1, hold: Duration = releaseDelay) async {
         guard let down = event(.leftMouseDown, at: point, in: window, clickCount: clickCount),
               let up = event(.leftMouseUp, at: point, in: window, clickCount: clickCount)
         else { return }
         SyntheticHover.move(to: point, in: window)
         ControlOverlay.overlay(for: window).flashClick(at: point)
         window.makeKey()
-        await deliver(down, at: point, in: window, then: [FollowUp(delay: releaseDelay) { NSApp.postEvent(up, atStart: false) }])
+        await deliver(down, at: point, in: window, then: [FollowUp(delay: hold) { NSApp.postEvent(up, atStart: false) }])
     }
 
     /// Down at `start`, `steps` drag events along the line, up at `end`.
@@ -60,8 +60,8 @@ enum SyntheticClick {
         return root.hitTest(root.superview.map { $0.convert(point, from: nil) } ?? point)
     }
 
-    /// The view a mouse-down at `point` must be handed to directly, or nil
-    /// when posting it reaches the view.
+    /// The view that must be made to accept first mouse for a mouse-down at
+    /// `point` to reach it, or nil when posting it reaches the view.
     ///
     /// A driven instance is never active, so its window is never key, and
     /// `NSWindow` spends the first click on a non-key window making it key
@@ -78,14 +78,22 @@ enum SyntheticClick {
             // The view's tracking loop runs the run loop in event-tracking
             // mode until the mouse-up, so the follow-ups ride timers in the
             // common modes; a sleeping task would never resume to post them.
+            installWindowHook()
             let runner = FollowUpRunner(followUps)
+            directDelivery = DirectDelivery(eventNumber: down.eventNumber, view: view)
             runner.schedule()
             let start = ContinuousClock.now
-            if view.acceptsFirstResponder, window.firstResponder !== view { window.makeFirstResponder(view) }
-            view.mouseDown(with: down)
+            NSApp.postEvent(down, atStart: false)
             let remaining = total - (ContinuousClock.now - start)
             if remaining > .zero { try? await Task.sleep(for: remaining) }
+            // A busy run loop can dequeue the mouse-down late; returning first
+            // would let it land after the caller's next step.
+            let deadline = ContinuousClock.now + .seconds(2)
+            while directDelivery != nil, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
             runner.flush()
+            directDelivery = nil
         } else {
             NSApp.postEvent(down, atStart: false)
             for followUp in followUps {
@@ -96,11 +104,95 @@ enum SyntheticClick {
         await Task.yield()
     }
 
+    /// A posted mouse-down whose `view` must accept first mouse while its
+    /// window handles it. Posting it first runs every local `NSEvent`
+    /// monitor, as a real click does; only the window's own first-click
+    /// handling is skipped.
+    private struct DirectDelivery {
+        let eventNumber: Int
+        let view: NSView
+    }
+
+    private static var directDelivery: DirectDelivery?
+    private static var nextEventNumber = 4242
+
+    /// The view that accepts first mouse for the mouse-down being handled.
+    private static var firstMouseView: NSView?
+    private static var classesAcceptingFirstMouse: Set<ObjectIdentifier> = []
+
+    /// Called from `NSWindow.sendEvent(_:)` before the window handles
+    /// `event`. True when the event is the pending mouse-down, whose view now
+    /// accepts first mouse until `finishDelivery()`.
+    fileprivate static func beginDelivery(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard event.type == .leftMouseDown, let pending = directDelivery,
+              event.eventNumber == pending.eventNumber, pending.view.window === window
+        else { return false }
+        directDelivery = nil
+        let view = pending.view
+        if view.acceptsFirstResponder, window.firstResponder !== view { window.makeFirstResponder(view) }
+        acceptFirstMouse(in: view)
+        firstMouseView = view
+        return true
+    }
+
+    fileprivate static func finishDelivery() {
+        firstMouseView = nil
+    }
+
+    /// Overrides `acceptsFirstMouse(for:)` on the view's class to answer true
+    /// for `firstMouseView`. The window then hands the click to the view
+    /// itself, the way it hands a real one, so gesture recognizers see it
+    /// too; calling `mouseDown(with:)` directly skips them, and a SwiftUI
+    /// `onTapGesture` never fires.
+    private static func acceptFirstMouse(in view: NSView) {
+        guard let viewClass = object_getClass(view),
+              classesAcceptingFirstMouse.insert(ObjectIdentifier(viewClass)).inserted
+        else { return }
+        let selector = #selector(NSView.acceptsFirstMouse(for:))
+        guard let method = class_getInstanceMethod(viewClass, selector) else { return }
+        typealias AcceptsFirstMouse = @convention(c) (NSView, Selector, NSEvent?) -> Bool
+        let inherited = unsafeBitCast(method_getImplementation(method), to: AcceptsFirstMouse.self)
+        let replacement: @convention(block) (NSView, NSEvent?) -> Bool = { view, event in
+            MainActor.assumeIsolated { firstMouseView === view } || inherited(view, selector, event)
+        }
+        let implementation = imp_implementationWithBlock(replacement)
+        // Adds an override when the class inherits the method, so its
+        // superclass and siblings keep their own answer.
+        if !class_addMethod(viewClass, selector, implementation, method_getTypeEncoding(method)) {
+            method_setImplementation(method, implementation)
+        }
+    }
+
+    /// Routes `NSWindow.sendEvent(_:)` through `beginDelivery` first. A
+    /// window spends a mouse-down on a view that refuses first mouse making
+    /// itself key, which a never-active instance's window never becomes.
+    static func installWindowHook() {
+        guard !isHookInstalled else { return }
+        isHookInstalled = true
+        let selector = #selector(NSWindow.sendEvent(_:))
+        guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return }
+        typealias SendEvent = @convention(c) (NSWindow, Selector, NSEvent) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: SendEvent.self)
+        let replacement: @convention(block) (NSWindow, NSEvent) -> Void = { window, event in
+            let delivering = MainActor.assumeIsolated { beginDelivery(event, in: window) }
+            original(window, selector, event)
+            if delivering { MainActor.assumeIsolated { finishDelivery() } }
+        }
+        method_setImplementation(method, imp_implementationWithBlock(replacement))
+    }
+
+    private static var isHookInstalled = false
+
+    private static func takeEventNumber() -> Int {
+        nextEventNumber += 1
+        return nextEventNumber
+    }
+
     private static func event(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, clickCount: Int) -> NSEvent? {
         NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, eventNumber: 4242, clickCount: clickCount, pressure: type == .leftMouseUp ? 0 : 1
+            context: nil, eventNumber: takeEventNumber(), clickCount: clickCount, pressure: type == .leftMouseUp ? 0 : 1
         )
     }
 }

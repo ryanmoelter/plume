@@ -1,5 +1,11 @@
 import SwiftUI
 
+enum FolderEditingPolicy {
+    static func canEdit(provider: AgentProviderKind, transport: AgentTransport) -> Bool {
+        provider == .claudeCode || transport == .headless
+    }
+}
+
 /// What the Folders section does to the tab's `--add-dir` list.
 struct InfoPaneFolderActions {
     let add: ([String]) -> Void
@@ -19,9 +25,11 @@ struct FolderRestartFacts: Equatable {
     var canRestartNow: Bool
     /// The last attempt could not relaunch, so the next idle moment retries.
     var hasFailed = false
+    var appliesOnNextTurn = false
 
     var note: String {
-        switch blockers.first {
+        if appliesOnNextTurn { return "Applies to the next turn" }
+        return switch blockers.first {
         case .turn: "Applies after this turn"
         case .unstartedFork: "Applies after this fork's first turn"
         case .unsettledRewind: "Applies after the next turn"
@@ -88,9 +96,11 @@ struct FoldersSection: View, ThemedView {
         let name = workingDirectoryName ?? workingDirectory?.name ?? ""
         let label = HStack(spacing: InfoPaneLayout.columnSpacing) {
             InfoPaneIcon { Image(systemName: "folder") }
-            Text(name)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            FadeWipeText(name) {
+                Text($0)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
             Spacer(minLength: 4)
             if canEdit { addCue }
         }
@@ -230,9 +240,11 @@ private struct FolderRowView: View, ThemedView {
         Menu { menuItems } label: {
             HStack(spacing: InfoPaneLayout.columnSpacing) {
                 InfoPaneIcon { Image(systemName: "folder").hidden() }
-                Text(displayName)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                FadeWipeText(displayName) {
+                    Text($0)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 if let note {
                     Text(note)
                         .lineLimit(1)

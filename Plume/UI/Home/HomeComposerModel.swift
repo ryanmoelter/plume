@@ -24,13 +24,39 @@ final class HomeComposerModel {
     /// Maps each folder to its project, or to nil for a folder that no longer
     /// exists. Blocks on `git`, so it runs off the main actor.
     typealias Resolver = @Sendable ([String]) -> [String: HomeProject?]
+    typealias WorktreeLister = @Sendable (String) async -> (worktrees: [GitWorktree], branch: String?)
 
     private(set) var catalog = HomeDestinationCatalog()
-    var destination = HomeDestination(groupID: nil, projectPath: nil, workspace: .projectFolder)
+    var destination = HomeDestination(groupID: nil, projectPath: nil, workspace: .projectFolder) {
+        didSet { if hasDefaulted { saveDestination(destination) } }
+    }
     private(set) var isStarting = false
     var errorMessage: String?
+    private(set) var focusRequests = 0
+    /// Bumps when a refresh applies a prefill or group request, so a mounted
+    /// picker reloads the worktrees even when the project is unchanged.
+    private(set) var listingReloads = 0
+    /// False from Home's entry until its first refresh has chosen a
+    /// destination, so the picker titles settle instead of animating.
+    private(set) var isDestinationResolved = false
 
+    private struct PrefillRequest {
+        let taskID: UUID
+        let directory: String?
+    }
+
+    @ObservationIgnored private var pendingPrefill: PrefillRequest?
+    @ObservationIgnored private var pendingGroup: UUID?
+    /// Set when the entry's refresh applied a request that the worktree
+    /// reload still has to finish, so the destination reveals after it.
+    @ObservationIgnored private var awaitsEntryListing = false
+    /// Bumps on every `startInGroup`, so a mounted Home refreshes at once.
+    private(set) var groupRequests = 0
+    @ObservationIgnored private var pendingCheckoutDirectory: String?
     @ObservationIgnored private var hasDefaulted = false
+    /// Every refresh awaits it, so none picks defaults before it lands.
+    @ObservationIgnored private var restoring: Task<Void, Never>?
+    @ObservationIgnored private var restoredDestination: HomeDestination?
     @ObservationIgnored private var lastInputs: HomeComposerInputs?
     /// Only the latest refresh publishes; an older one finishing late would
     /// put back what a newer one already replaced.
@@ -39,15 +65,27 @@ final class HomeComposerModel {
     @ObservationIgnored private var addedFolders: [String] = []
     @ObservationIgnored private let resolve: Resolver
     @ObservationIgnored private let configuredFolders: @MainActor () -> [String]
+    @ObservationIgnored private let listWorktrees: WorktreeLister
+    @ObservationIgnored private let restore: @MainActor () async -> HomeDestination?
+    @ObservationIgnored private let saveDestination: @MainActor (HomeDestination) -> Void
 
+    /// `restore` answers the destination a draft saved before the last quit,
+    /// or nil when there is no draft to keep one for; the first default pick
+    /// takes it. `saveDestination` sees every destination from then on.
     init(
         resolve: @escaping Resolver = HomeComposerModel.resolveWithGit,
         configuredFolders: @escaping @MainActor () -> [String] = {
             Array(AppSettings.shared.projectsConfiguration.repositories.keys) + RecentFolders.load()
-        }
+        },
+        listWorktrees: @escaping WorktreeLister = { await GitService.shared.worktreeListing(in: $0) },
+        restore: @escaping @MainActor () async -> HomeDestination? = { nil },
+        saveDestination: @escaping @MainActor (HomeDestination) -> Void = { _ in }
     ) {
         self.resolve = resolve
         self.configuredFolders = configuredFolders
+        self.listWorktrees = listWorktrees
+        self.restore = restore
+        self.saveDestination = saveDestination
     }
 
     var canStart: Bool {
@@ -124,6 +162,7 @@ final class HomeComposerModel {
 
     func chooseSubfolder(_ subfolder: String?) {
         guard offersSubfolders else { return }
+        pendingCheckoutDirectory = nil
         destination.subfolder = subfolder.flatMap { $0.isEmpty ? nil : $0 }
     }
 
@@ -143,19 +182,72 @@ final class HomeComposerModel {
         return currentListing?.choices ?? [.projectFolder, .newWorktree]
     }
 
+    func requestFocus() {
+        focusRequests += 1
+    }
+
+    /// The next refresh starts from this task's group and project, and
+    /// selects the worktree containing `directory`. Drops the cached listing
+    /// so the reload that follows the refresh applies the directory to a
+    /// fresh one.
+    func prefill(fromTaskID taskID: UUID, directory: String?) {
+        pendingPrefill = PrefillRequest(taskID: taskID, directory: directory)
+        pendingGroup = nil
+        worktreeListing = nil
+    }
+
+    /// The next refresh selects `groupID` and its plurality project, whatever
+    /// the destination was before.
+    func startInGroup(_ groupID: UUID) {
+        pendingGroup = groupID
+        groupRequests += 1
+        pendingPrefill = nil
+    }
+
+    func beginEntry() {
+        isDestinationResolved = false
+        awaitsEntryListing = false
+    }
+
+    func discardPrefill() {
+        pendingPrefill = nil
+        pendingGroup = nil
+        pendingCheckoutDirectory = nil
+    }
+
     /// Lists the chosen project's worktrees, and drops a chosen one that has
     /// since gone.
     func loadWorktrees() async {
-        guard let project = catalog.project(at: destination.projectPath), project.isRepository else { return }
-        let listing = await GitService.shared.worktreeListing(
-            in: ProjectRoot.repositoryDirectory(forRoot: project.path)
-        )
+        defer {
+            if !Task.isCancelled { revealEntryDestination() }
+        }
+        guard let project = catalog.project(at: destination.projectPath), project.isRepository else {
+            pendingCheckoutDirectory = nil
+            return
+        }
+        let listing = await listWorktrees(ProjectRoot.repositoryDirectory(forRoot: project.path))
         guard !Task.isCancelled, destination.projectPath == project.path else { return }
         let loaded = HomeWorktreeListing(projectPath: project.path, worktrees: listing.worktrees, branch: listing.branch)
         worktreeListing = loaded
+        if applyPendingCheckoutDirectory() != nil { return }
         destination.workspace = loaded.validated(
             destination.workspace, fallback: catalog.defaultWorkspace(forProject: project.path)
         )
+    }
+
+    private func revealEntryDestination() {
+        guard awaitsEntryListing else { return }
+        awaitsEntryListing = false
+        isDestinationResolved = true
+    }
+
+    @discardableResult
+    private func applyPendingCheckoutDirectory() -> HomeWorkspaceChoice? {
+        guard let directory = pendingCheckoutDirectory, let listing = currentListing else { return nil }
+        pendingCheckoutDirectory = nil
+        guard let choice = listing.choice(containing: directory) else { return nil }
+        destination.workspace = choice
+        return choice
     }
 
     func chooseGroup(_ id: UUID?) {
@@ -166,11 +258,13 @@ final class HomeComposerModel {
     }
 
     func chooseProject(_ path: String) {
+        pendingCheckoutDirectory = nil
         destination = catalog.choosingProject(path, in: destination)
     }
 
     func chooseWorkspace(_ choice: HomeWorkspaceChoice) {
         guard workspaceChoices.contains(choice) else { return }
+        pendingCheckoutDirectory = nil
         destination.workspace = choice
     }
 
@@ -178,23 +272,69 @@ final class HomeComposerModel {
     /// the catalog. Every refresh resolves again, so a folder deleted or made
     /// a repository since the last one is seen; until it finishes, the last
     /// catalog stays up. The first load, and one that `picksDefaults`, picks
-    /// the defaults; others only keep the current choice valid.
-    func refresh(_ inputs: HomeComposerInputs, recentTaskID: UUID?, picksDefaults: Bool = false) async {
-        if picksDefaults { hasDefaulted = false }
+    /// the defaults; others only keep the current choice valid. A draft
+    /// (`keepsDraftDestination`) keeps the destination it was written for,
+    /// unless nothing has chosen one yet; then the first pick takes the one
+    /// `restore` saved for it, checked like any other.
+    func refresh(
+        _ inputs: HomeComposerInputs,
+        recentTaskID: UUID?,
+        picksDefaults: Bool = false,
+        keepsDraftDestination: Bool = false
+    ) async {
+        if picksDefaults, !(keepsDraftDestination && hasDefaulted) { hasDefaulted = false }
+        if restoring == nil {
+            let restore = restore
+            restoring = Task { [weak self] in
+                let restored = await restore()
+                guard let self else { return }
+                restoredDestination = restored
+                // A folder added from the open panel is in no task, so the
+                // catalog lists it only if it is resolved again.
+                if let path = restored?.projectPath, !addedFolders.contains(path) {
+                    addedFolders.append(path)
+                }
+            }
+        }
+        await restoring?.value
         lastInputs = inputs
         refreshCount += 1
         let thisRefresh = refreshCount
         let paths = Set(inputs.tasks.compactMap(\.path) + configuredFolders() + addedFolders)
         let resolve = resolve
         let resolved = await Task.detached { resolve(Array(paths)) }.value
-        guard !Task.isCancelled, thisRefresh == refreshCount else { return }
+        guard !Task.isCancelled else { return }
+        guard thisRefresh == refreshCount else { return }
+        let prefill = pendingPrefill
+        let groupRequest = pendingGroup
+        pendingPrefill = nil
+        pendingGroup = nil
         resolvedProjects = resolved
         catalog = catalog(inputs: inputs)
-        if hasDefaulted {
+        let restored = restoredDestination
+        restoredDestination = nil
+        if let groupRequest {
+            pendingCheckoutDirectory = nil
+            hasDefaulted = true
+            destination = catalog.destination(inGroup: groupRequest, recentTaskID: recentTaskID)
+        } else if let request = prefill {
+            pendingCheckoutDirectory = request.directory
+            hasDefaulted = true
+            destination = catalog.defaultDestination(recentTaskID: request.taskID)
+            applyPendingCheckoutDirectory()
+        } else if hasDefaulted {
             destination = catalog.validated(destination)
         } else {
-            destination = catalog.defaultDestination(recentTaskID: recentTaskID)
+            pendingCheckoutDirectory = nil
             hasDefaulted = true
+            destination = restored.map(catalog.validated) ?? catalog.defaultDestination(recentTaskID: recentTaskID)
+        }
+        let appliedRequest = prefill != nil || groupRequest != nil
+        if appliedRequest { listingReloads += 1 }
+        if appliedRequest, !isDestinationResolved {
+            awaitsEntryListing = true
+        } else {
+            isDestinationResolved = true
         }
     }
 
@@ -202,7 +342,13 @@ final class HomeComposerModel {
     func addFolder(_ path: String) async {
         addedFolders.append(path)
         guard let inputs = lastInputs else { return }
+        let reloads = listingReloads
+        let expectedCount = refreshCount + 1
         await refresh(inputs, recentTaskID: nil)
+        if refreshCount != expectedCount {
+            await refresh(lastInputs ?? inputs, recentTaskID: nil)
+        }
+        guard listingReloads == reloads else { return }
         guard let project = resolvedProjects[path] ?? nil else { return }
         chooseProject(project.path)
     }

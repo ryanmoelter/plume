@@ -51,6 +51,7 @@ struct ChatPageList: View, ThemedView {
         .onChange(of: dimensions.contentWidth) { rebuildPieces() }
         .onChange(of: referenceRevision) { rebuildPieces() }
         .onChange(of: linkDirectory) { rebuildPieces() }
+        .onChange(of: linearTeamKeys) { rebuildPieces() }
         // A fresh owner every mount, so nothing reads its revision again.
         .onDisappear { ReferenceChipStore.shared.forget(owner: chipOwner) }
     }
@@ -59,9 +60,16 @@ struct ChatPageList: View, ThemedView {
         ReferenceChipStore.shared.revision(for: chipOwner)
     }
 
+    /// Read here, not just inside `rebuildPieces()`, so SwiftUI tracks it and
+    /// rebuilds once Linear's team catalog finishes loading.
+    private var linearTeamKeys: Set<String> {
+        LinearStore.shared.teamKeys
+    }
+
     private func rebuildPieces() {
         let store = ReferenceChipStore.shared
         let revision = referenceRevision
+        let teamKeys = linearTeamKeys
         let rebuilt = cache.pieces(
             for: messages,
             status: status,
@@ -70,7 +78,12 @@ struct ChatPageList: View, ThemedView {
             dimensions: dimensions,
             referenceRevision: revision,
             linkBase: linkDirectory,
-            referenceTitle: { store.title(for: $0) }
+            teamKeys: teamKeys,
+            referenceTitle: { store.title(for: $0) },
+            linearIssueURL: { identifier in
+                guard case .linear(let issue) = store.detail(for: .linear(identifier: identifier)) else { return nil }
+                return URL(string: issue.url)
+            }
         )
         store.want(cache.referenceTargets, owner: chipOwner)
         let ids = rebuilt.map(\.id)

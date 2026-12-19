@@ -72,6 +72,19 @@ struct AgentsSettingsPane: View {
                             settings.queuedMessageDelivery = delivery
                         }
                     )
+                    Picker("Remote Control for new sessions", selection: $settings.newSessionRemoteControl) {
+                        Text(followClaudeCodeRemoteControlLabel).tag(NewSessionRemoteControl.followClaudeCode)
+                        Text("On").tag(NewSessionRemoteControl.on)
+                        Text("Off").tag(NewSessionRemoteControl.off)
+                    }
+                    .plumeID(
+                        AccessibilityID.settingsRemoteControlForNewSessionsPicker,
+                        value: settings.newSessionRemoteControl.rawValue,
+                        setValue: { raw in
+                            guard let choice = NewSessionRemoteControl(rawValue: raw) else { return }
+                            settings.newSessionRemoteControl = choice
+                        }
+                    )
                     Toggle("Always show credit and Fable quota", isOn: $settings.alwaysShowsCreditAndFableQuota)
                         .plumeID(
                             AccessibilityID.settingsAlwaysShowsCreditAndFableQuotaToggle,
@@ -148,6 +161,14 @@ struct AgentsSettingsPane: View {
                 .map { "Follow Claude Code (\($0.label))" } ?? "Follow Claude Code"
         case .model(let model):
             return model.label
+        }
+    }
+
+    private var followClaudeCodeRemoteControlLabel: String {
+        switch ClaudeRemoteControlDefault.shared.autoEnable {
+        case true?: "Follow Claude Code (On)"
+        case false?: "Follow Claude Code (Off)"
+        case nil: "Follow Claude Code"
         }
     }
 

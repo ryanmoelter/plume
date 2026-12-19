@@ -11,19 +11,35 @@ import Foundation
 /// come from.
 @MainActor
 final class HomeComposerTab {
-    static let shared = HomeComposerTab(id: UUID())
+    /// Fixed, so the draft `DraftStore` keeps for Home survives a relaunch.
+    static let tabID = UUID(uuidString: "5C1E8D7A-0B4F-4E2A-9C3D-6F1A2B3C4D5E")!
+    static let shared = HomeComposerTab(id: tabID, model: HomeComposerModel(
+        restore: { await restoredDestination(forTab: tabID, drafts: .shared, destinations: .shared) },
+        saveDestination: { HomeDestinationStore.shared.save($0) }
+    ))
+
+    /// Only a draft keeps the destination it was written for; with none,
+    /// Home picks its defaults.
+    static func restoredDestination(
+        forTab id: UUID, drafts: DraftStore, destinations: HomeDestinationStore
+    ) async -> HomeDestination? {
+        await drafts.waitForLoad()
+        guard drafts.hasDraft(forTab: id) else { return nil }
+        return await destinations.restored()
+    }
 
     let task: WorkTask
     let tab: TaskTab
     /// Lives as long as the tab, so a start still in flight when Home
     /// unmounts reports its failure to the composer Home shows next.
-    let model = HomeComposerModel()
+    let model: HomeComposerModel
 
     /// The settings' defaults the tab last took, which tell a choice the user
     /// made in the composer apart from one the settings made.
     private var followedDefaults: LaunchDefaults
 
-    init(id: UUID, settings: AppSettings = .shared) {
+    init(id: UUID, settings: AppSettings = .shared, model: HomeComposerModel = HomeComposerModel()) {
+        self.model = model
         task = WorkTask(title: "Home", orderIndex: 0)
         tab = TaskTab(kind: .agent, orderIndex: 0, task: task)
         tab.id = id
@@ -42,15 +58,43 @@ final class HomeComposerTab {
         followedDefaults = defaults
     }
 
+    /// Fills Home's destination from `task`, when there is one, and focuses
+    /// the composer.
+    func compose(from task: WorkTask?) {
+        if let task {
+            let directories = TabDirectoryStore.shared
+            let folder = directories.workspaceSource(in: task)
+                .flatMap { directories.currentWorkspace(of: $0).directory }
+            model.prefill(fromTaskID: task.id, directory: folder)
+        }
+        model.requestFocus()
+    }
+
+    /// Queues `groupID` and its usual project for Home's next refresh, which
+    /// keeps any draft text, and asks the composer for focus.
+    func compose(inGroup groupID: UUID) {
+        model.startInGroup(groupID)
+        model.requestFocus()
+    }
+
+    var hasDraft: Bool { DraftStore.shared.hasDraft(forTab: tab.id) }
+
     func setDirectory(_ path: String?) {
         guard tab.workingDirectoryPath != path else { return }
         tab.workingDirectoryPath = path
     }
 
     /// The draft is already cleared by the composer; its mentions were only
-    /// needed to expand it.
+    /// needed to expand it. The model, effort and permission choices go back
+    /// to a fresh tab's, so the next start doesn't inherit them; the
+    /// provider, transport and Codex collaboration mode stay.
     func didStartTask() {
         MentionResolver.shared.forgetTab(tab.id)
+        tab.model = nil
+        tab.isModelUserChosen = false
+        tab.effort = nil
+        tab.isEffortUserChosen = false
+        tab.permissionModeRaw = nil
     }
 }
 

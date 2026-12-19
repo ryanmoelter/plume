@@ -15,7 +15,7 @@ nonisolated enum PullRequestFetchState: Sendable, Equatable {
     case loading
     case timedOut
     case failed(String)
-    /// The origin is neither GitHub nor GitLab, or its client isn't built yet.
+    /// The repository has no supported forge or project path.
     case forgeUnsupported
 }
 
@@ -42,10 +42,14 @@ nonisolated struct ForgeError: LocalizedError, Equatable {
 
     let message: String
     let kind: Kind
+    /// What the failed command printed to stdout, where `gh api` puts the
+    /// response body even when it exits non-zero.
+    let output: Data
 
-    init(message: String, kind: Kind = .failed) {
+    init(message: String, kind: Kind = .failed, output: Data = Data()) {
         self.message = message
         self.kind = kind
+        self.output = output
     }
 
     var errorDescription: String? { message }

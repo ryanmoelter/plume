@@ -8,7 +8,7 @@ struct CodexSubagentStoreTests {
     @Test func historicalStartDoesNotAssertActivityUntilLiveStatusConfirmsIt() {
         let store = CodexSubagentStore()
         let tabID = UUID()
-        store.receiveParentItem(tabID: tabID, taskID: UUID(), item: .object([
+        store.receiveParentItem(tabID: tabID, taskID: UUID(), parentThreadID: "parent", item: .object([
             "type": .string("subAgentActivity"), "agentThreadId": .string("child"),
             "kind": .string("started")
         ]), historical: true)
@@ -26,7 +26,7 @@ struct CodexSubagentStoreTests {
         let tabID = UUID()
         let taskID = UUID()
 
-        let discovered = store.receiveParentItem(tabID: tabID, taskID: taskID, item: .object([
+        let discovered = store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: .object([
             "id": .string("activity-1"), "type": .string("subAgentActivity"),
             "agentThreadId": .string("child-1"), "agentPath": .string("reviewer"),
             "kind": .string("started")
@@ -39,7 +39,7 @@ struct CodexSubagentStoreTests {
         #expect(child.status == .working)
         #expect(child.provider == .codex)
 
-        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, item: .object([
+        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: .object([
             "id": .string("activity-2"), "type": .string("subAgentActivity"),
             "agentThreadId": .string("child-1"), "agentPath": .string("reviewer"),
             "kind": .string("completed")
@@ -51,7 +51,7 @@ struct CodexSubagentStoreTests {
     @Test func legacyCollaborationItemSuppliesPromptModelAndStatus() throws {
         let store = CodexSubagentStore()
         let tabID = UUID()
-        _ = store.receiveParentItem(tabID: tabID, taskID: UUID(), item: .object([
+        _ = store.receiveParentItem(tabID: tabID, taskID: UUID(), parentThreadID: "parent", item: .object([
             "id": .string("spawn-1"), "type": .string("collabAgentToolCall"),
             "receiverThreadIds": .array([.string("child-2")]),
             "prompt": .string("Inspect the parser"), "model": .string("gpt-6-astra"),
@@ -115,7 +115,7 @@ struct CodexSubagentStoreTests {
         let store = CodexSubagentStore()
         let tabID = UUID()
         let taskID = UUID()
-        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, item: .object([
+        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: .object([
             "type": .string("subAgentActivity"), "id": .string("start"),
             "agentThreadId": .string("child"), "agentPath": .string("worker"), "kind": .string("started")
         ]))
@@ -126,7 +126,7 @@ struct CodexSubagentStoreTests {
         store.receiveThreadMetadata(tabID: tabID, threadID: "child", thread: .object([
             "status": .object(["type": .string("active")])
         ]), since: revision)
-        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, item: .object([
+        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: .object([
             "type": .string("subAgentActivity"), "id": .string("old"),
             "agentThreadId": .string("child"), "agentPath": .string("worker"), "kind": .string("started")
         ]), historical: true)
@@ -144,8 +144,8 @@ struct CodexSubagentStoreTests {
             "kind": .string("completed")
         ])
 
-        #expect(store.receiveParentItem(tabID: tabID, taskID: taskID, item: item) == ["child"])
-        #expect(store.receiveParentItem(tabID: tabID, taskID: taskID, item: item, historical: true) == ["child"])
+        #expect(store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: item) == ["child"])
+        #expect(store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: item, historical: true) == ["child"])
     }
 
     @Test func recoveredWaitCompletionSurvivesUnloadedThreadMetadata() throws {
@@ -160,8 +160,8 @@ struct CodexSubagentStoreTests {
             ])
         }
 
-        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, item: call("running"), historical: true)
-        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, item: call("completed"), historical: true)
+        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: call("running"), historical: true)
+        _ = store.receiveParentItem(tabID: tabID, taskID: taskID, parentThreadID: "parent", item: call("completed"), historical: true)
         store.receiveThreadMetadata(tabID: tabID, threadID: "child", thread: .object([
             "status": .object(["type": .string("notLoaded")])
         ]), since: store.lifecycleRevision(tabID: tabID, threadID: "child"))

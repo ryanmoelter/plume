@@ -87,14 +87,14 @@ struct PermissionRequestRow: View, ThemedView {
             VStack(alignment: .trailing, spacing: DecisionCard.rowSpacing) {
                 ForEach(permission.suggestions) { suggestion in
                     Button { accept(suggestion) } label: {
-                        Text(suggestion.label)
+                        Text(suggestion.label(mcpServerName: permission.mcpServerName))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
                     .help(suggestion.detail)
                     .plumeID(
                         AccessibilityID.permissionSuggestionButton,
-                        label: suggestion.label,
+                        label: suggestion.label(mcpServerName: permission.mcpServerName),
                         invoke: { accept(suggestion) }
                     )
                 }

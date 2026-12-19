@@ -37,6 +37,6 @@ Each skill is written for any Plume user, so it names no personal setup. Check a
 
 ## The formatting rule
 
-`Plume/Resources/Skills/plume-formatting-rule.md` tells the agent how Plume renders its replies: Linear and GitHub pull request links become chips, file links become file chips, `mermaid` fences become diagrams, and tables and code fences have limits. Keep it short and accurate to the renderer: A path with spaces needs angle brackets, `[name](</path/with space>)`. `ReferenceTarget.classify` decides which links chip, and `MermaidDocument` which fences draw.
+`Plume/Resources/Skills/plume-formatting-rule.md` tells the agent how Plume renders its replies: Linear issue, GitHub pull request and GitLab merge request links become chips, file links become file chips, `mermaid` fences become diagrams, and tables and code fences have limits. Keep it short and accurate to the renderer: A path with spaces needs angle brackets, `[name](</path/with space>)`. `ReferenceTarget.classify` decides which links chip, and `MermaidDocument` which fences draw.
 
 Only the headless transport passes it, as `--append-system-prompt-file <path>` (`AgentPromptRule`). The terminal transport doesn't. A file path rather than `--append-system-prompt <text>`, so no multi-line argument has to be quoted. `claude --help` names the flag only in passing, but the CLI reads it in every mode, merges it with any `--append-system-prompt`, and refuses to start if it can't read the file. So `AgentPromptRule.formattingPath` is nil when the resource is missing, and the launch drops the flag.

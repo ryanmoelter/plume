@@ -94,8 +94,8 @@ struct AdditionalDirectoriesTests {
 
     private func withScratchDefaults<T>(_ body: (UserDefaults) async -> T) async -> T {
         let name = "plume-linked-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = ScratchDefaults.make(suiteName: name)!
+        defer { ScratchDefaults.remove(name) }
         return await body(defaults)
     }
 
@@ -419,9 +419,12 @@ struct AdditionalDirectoriesTests {
     private static let backgroundTaskRunning = #"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","run_id":"r1","task_type":"local_bash","description":"clock"}],"session_id":"s"}"#
     private static let backgroundTasksDone = #"{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"s"}"#
 
-    private func waitForBackgroundTasksToFinish(grace: Duration) throws -> (HeadlessSession, () -> Int) {
+    private func waitForBackgroundTasksToFinish(
+        scheduler: ManualTimeoutScheduler
+    ) throws -> (HeadlessSession, () -> Int) {
         let (session, _) = makeSession(backgroundTasks: BackgroundTaskTracker())
-        session.subagentWakeGrace = grace
+        session.subagentWakeGrace = .seconds(2)
+        session.wakeGraceScheduler = scheduler
         session.handle(try decode(Self.backgroundTaskRunning))
         var restarts = 0
         session.restartWhenIdle { restarts += 1; return true }
@@ -430,18 +433,22 @@ struct AdditionalDirectoriesTests {
     }
 
     @Test func aRestartWaitsOutTheWakeGraceAfterTheLastBackgroundTask() async throws {
-        let (session, restarts) = try waitForBackgroundTasksToFinish(grace: .seconds(60))
+        let scheduler = ManualTimeoutScheduler()
+        let (session, restarts) = try waitForBackgroundTasksToFinish(scheduler: scheduler)
+        scheduler.advance(by: .seconds(2) - .milliseconds(1))
         await settle()
         #expect(restarts() == 0)
         #expect(session.restartBlockers == [.backgroundTasks])
     }
 
-    /// The grace is a wall-clock wait by design, standing in for the
-    /// `<task-notification>` turn the CLI may start, so this polls.
-    @Test func aRestartFiresOnceTheWakeGraceEnds() async throws {
-        let (session, restarts) = try waitForBackgroundTasksToFinish(grace: .milliseconds(50))
-        for _ in 0..<100 where restarts() == 0 {
-            try await Task.sleep(for: .milliseconds(50))
+    /// The grace ends on a main-actor hop after the scheduler fires, so this
+    /// waits for the restart rather than counting hops.
+    @Test(.hangGuard) func aRestartFiresOnceTheWakeGraceEnds() async throws {
+        let scheduler = ManualTimeoutScheduler()
+        let (session, restarts) = try waitForBackgroundTasksToFinish(scheduler: scheduler)
+        scheduler.advance(by: .seconds(2))
+        while restarts() == 0, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(restarts() == 1)
         #expect(!session.isRestartPending)

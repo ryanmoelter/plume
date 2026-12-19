@@ -93,8 +93,9 @@ The default is a separate value again: a *fresh* run with no `--model` reported 
 Three things follow.
 
 - **The `[1m]` suffix is redundant for Opus and Sonnet, and unusable for Haiku on this subscription.** `init` echoes the ID it was handed, suffix included, but for Opus/Sonnet the window is the same either way, and for Haiku the `[1m]` form 400s outright. So "More" offers every preset bare — `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5` and `claude-haiku-4-5-20251001` — with no `[1m]` sibling, and `recognizing(_:)` strips a `[1m]` suffix before matching so a suffixed ID from an older release, or a stored `haiku[1m]` from before this subscription's beta status was known, lands on the same bare entry. `nominalContextWindow` reads 200K for Haiku and 1M for every other preset.
-- **The top-level picker sends `alias[1m]` for Opus and Sonnet** — `opus[1m]`/`sonnet[1m]` — and plain `fable`/`haiku`, and shows the bare family name until a session reports the resolved model. The CLI resolves the alias to its current model, so Plume never has to track a version for the default path.
-- **`init` echoes whatever ID it was handed**, including one the backend does not know, and it never lists the models on offer — `capabilities` names protocol features (`interrupt_receipt_v1` and friends). So there is no live model list to read, and `AgentModel.more` is maintained by hand. An ID with no preset round-trips as itself so the composer displays what the session actually runs on.
+- **The fallback picker sends `alias[1m]` for Opus and Sonnet** and plain `fable`/`haiku`. Its rows show the bare family name until a session reports the resolved model. The live catalog supplies both the selection token and the resolved version.
+- **`system/init` reports the current model.** The reply to the `initialize` control request carries the model catalog under `models`. Claude Code 2.1.325 also returned the same catalog from `list_models`. Each entry carries a `value` to send as the selection, a `displayName`, and an optional `resolvedModel` that names the version behind an alias. For example, `claude-fable-5-2[1m]` resolves to `claude-fable-5-2`. The picker loads the catalog in the tab's trusted working directory before the first turn, without session persistence, hooks, or configured MCP servers. A running session uses its own initialize reply. Keep the static presets for missing catalogs.
+- **The catalog's `default` entry names the CLI default.** When Plume follows Claude Code, the picker shows that entry's resolved model. Choosing Default in a running chat sends `set_model` with `model: "default"`. A successful reply carries the actual model ID in `model`.
 
 ### Plan mode swaps some aliases
 
@@ -161,6 +162,8 @@ Whenever a tool needs approval the CLI sends:
 ```
 
 Optional fields seen in the schema: `agent_id` (set when the call came from a subagent), `matched_ask_rule`, `classifier_approvable`, `blocked_path`, `suppress_always_allow_rule`, `default_to_no`.
+
+For an MCP tool, `display_name` is only the last `__` segment in title case (`List Teams` for `mcp__claude_ai_Linear__list_teams`), with no server. The request also carries `"mcp_server":{"name":…,"source":…}`, where `name` is the raw configured name (`claude.ai CircleCI`, `plume-linear`). Plume builds its "Server · Tool name" label from that name.
 
 Answer it:
 
@@ -258,7 +261,7 @@ What a `next` message looks like on each side:
 
 **Background subagents survive it.** A turn launched a background `Agent` (a `sleep` that then replied `BGDONE`) and went on with four `sleep 3` calls. A `next` message joined that turn. No `task_updated` reported `killed`. The subagent replied `BGDONE` and ended with `task_updated` `completed` and a `task_notification` `completed`, and its wake turn followed as usual. Written between turns while a subagent ran, the message started a turn of its own (`init`, reply, `result`), and the subagent completed about 22 s later in the same way.
 
-**What Plume does with this.** Send-now (a queued row's Send now, or the Send Now menu command) writes every queued message, then the composer's text, as one `priority: "next"` line, and never sends an interrupt. With no turn running, it writes an ordinary turn. The "Deliver queued messages" setting (`QueuedMessageDelivery`) picks what an ordinary send does mid-turn: hold it until `result` (the default), or write it at once the way send-now does. Plan feedback always waits for the turn to end. `HeadlessSession.deliveringMessages` holds a sent message until the next `requesting`, so the chat can show it as sending and withdraw it (see below). A `result` that arrives while that list is not empty means the CLI is about to run the message as its own turn. The session holds that turn's end for `deliveryGrace` rather than announcing it, and the following `requesting` continues the turn. `TranscriptAttachment.userPrompt` renders a human `queued_command` as the user's message, between the replies it split.
+**What Plume does with this.** Send-now (a queued row's Send now, or the Send Now menu command) writes every queued message, then the composer's text, as one `priority: "next"` line, and never sends an interrupt. With no turn running, it writes an ordinary turn. A parent's `send_message` with `send_now: true` to a working child queues its note there and then sends now the same way, so it carries the child's whole queue (see `docs/child-sessions.md`). The "Deliver queued messages" setting (`QueuedMessageDelivery`) picks what an ordinary send does mid-turn: hold it until `result` (the default), or write it at once the way send-now does. Plan feedback always goes at once, on its own, and leaves the queue in place. `HeadlessSession.deliveringMessages` holds a sent message until the next `requesting`, so the chat can show it as sending and withdraw it (see below). That `requesting` moves it to `sentMessages`, which draws it as a row until the transcript's attachment arrives (`docs/chat-list.md`, Sent messages). A `result` that arrives while that list is not empty means the CLI is about to run the message as its own turn. The session holds that turn's end for `deliveryGrace` rather than announcing it, and the following `requesting` continues the turn. `TranscriptAttachment.userPrompt` renders a human `queued_command` as the user's message, between the replies it split.
 
 ### Withdrawing a mid-turn message — `cancel_async_message`
 
@@ -290,10 +293,10 @@ Plume sends the approval unchanged and follows it with an ordinary user turn:
 {"type":"control_response","response":{"subtype":"success","request_id":"<id>",
  "response":{"behavior":"allow","updatedInput":{ …the request's own input, unchanged… }}}}
 {"type":"control_request","request_id":"<n>","request":{"subtype":"set_permission_mode","mode":"auto"}}
-{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<the typed feedback>"}]}}
+{"type":"user","uuid":"…","message":{"role":"user","content":[{"type":"text","text":"<the typed feedback>"}]},"priority":"next"}
 ```
 
-The user turn is queued while the approved turn runs and is sent when that turn's `result` arrives, so the note steers the next plan instead of interrupting the one being approved. Blank feedback sends no third line.
+While a turn runs, the user line goes out at once as a `next` line, whatever "Deliver queued messages" says. It carries only the feedback: messages already queued stay queued and follow the setting. The main agent reads the note just after the `ExitPlanMode` result, as it starts on the plan; a subagent's plan never sees it. Blank feedback sends no third line.
 
 ## Interrupt
 
@@ -344,7 +347,33 @@ Every event also carries `uuid` and `session_id`. What the run showed:
 
 `HeadlessSession` therefore treats the list as the source of truth for its tab's background tasks, and clears them when its process exits.
 
+**The list names no output file, but every `Bash` and `Monitor` task has one.** The CLI writes a task's output to `<tmp>/claude-<uid>/<project key>/<session id>/tasks/<task id>.output`, where `<tmp>` is `/private/tmp` unless `CLAUDE_CODE_TMPDIR` moves it and the project key is the transcript's folder name. A subagent's tasks write to the main session's folder too. The `Bash` acknowledgement names the path (`Output is being written to: …/tasks/b5b6p3ipm.output.`), and so do a `task_notification`'s `output_file` and a transcript `<task-notification>`'s `<output-file>`, but the `Monitor` acknowledgement and a stopped monitor's notification name none. Checked on **2.1.352** against real transcripts: each `Monitor` whose session folder still held that run's files had its `.output` there. The system's `/tmp` cleanup removes old files later, so a path can name a file that is gone. `BackgroundTaskScanner` keeps, per session id, the newest folder a transcript names, so a fork never borrows its parent's folder. `BackgroundTaskOutput.tasksDirectories` lists the candidate folders: that named folder, then the default folder for the transcript's current key and session, computed whether or not it exists yet. `BackgroundTaskTracker.inFlight` gives each entry its candidate files, best first: the path its own acknowledgement named, then `<folder>/<id>.output` for each folder. A workflow gets no derived path, and nor does a `monitor_mcp` task, whose output location is unmeasured, so it is reachable only through a path the transcript names. The info pane opens the entry in `BackgroundTaskOutputOverlay`, whose store picks the first candidate that exists, off the main actor, and checks again on each read until one does. Its "Open in Terminal Tab" runs `tail -F` on the file the store found, or else the first candidate. `-F` waits for a file that isn't there yet and follows one that is replaced.
+
+**An entry names the subagent that launched it.** Measured on **2.1.349**, a foreground subagent ran a backgrounded `Bash` and a `Monitor`, and both entries carried two fields the earlier run lacked:
+
+```
+{"task_id":"bqkainu9p","run_id":"…","task_type":"local_bash","description":"probe sleep","start_time":1797445400095,"parent_task_id":"a2092756af6ecac4b"}
+```
+
+- `start_time` is milliseconds since the epoch.
+- `parent_task_id` is the launching subagent's `task_id`, which is also its `agentId` and the `<id>` of its `subagents/agent-<id>.jsonl`. It is absent when the main thread launched the task. The CLI's own schema says the parent may be a foreground or already-ended agent, which never appears in the list, so treat an id that names no known subagent as no parent. `HeadlessSession` carries it onto `BackgroundTaskTracker.Entry.parentAgentID`, and the info pane nests the task under that subagent's row.
+- The main transcript never records a subagent's calls, so a subagent's `Monitor` is named from its own `subagents/agent-<id>.jsonl`: `TranscriptStore` reads the subagent's `Monitor` call whose `tool_result` announces the entry's `task_id`, and `BackgroundTaskTracker` takes the kind and description from it. This names a listed entry only; it never adds one.
+- When a foreground subagent ends, the CLI kills the background tasks it started, and the list drops them.
+
 A background `Agent` appears in the list as `local_agent`, before the `result` of the turn that launched it. Measured on **2.1.296** with Plume's flags: the list named the agent 1.0 s before the `result`, and the subagent's first envelope came 1.3 s *after* it. The transcript scan cannot be relied on to see the subagent by then, so `HeadlessSession` reports the list's subagents to `StatusEngine.setLiveSubagentActivity`, and a turn ending with one listed reads `waitingOnSubagents` rather than `awaitingReply`. When the subagent finishes, the list drops it 0.06 s before the woken turn's `status` `requesting`. The session holds that drop for a short grace between turns, so the gap never reads as a finished turn.
+
+## Workflow runs on disk
+
+A `Workflow` call launches a run in the background. Its files sit beside the session transcript, in a layout nothing documents. This is how it looked on **2.1.325**, from a two-phase, three-agent run:
+
+- **The call's line names the run.** The tool_result text says `Workflow launched in background. Task ID: wij583rwd …`, and the line's structured `toolUseResult` carries `{"status":"async_launched","taskId":"wij583rwd","taskType":"local_workflow","workflowName":"fixture-demo","runId":"wf_2ee2eca6-562","summary":"…","transcriptDir":"…","scriptPath":"…"}`. The call's own `input` carries `script`, `scriptPath` or `name`.
+- **`<session>/subagents/workflows/<runId>/`** holds an `agent-<id>.jsonl` and an `agent-<id>.meta.json` per agent. The sidecar's `agentType` is always `workflow-subagent`, `description` is the agent's label, and `workflowPhase` its phase.
+- **`journal.jsonl` in the same directory is the live record.** It holds `{"type":"launched"}`, then `{"type":"started","agentId","label","phase","key"}` as each agent starts and `{"type":"result","agentId","result",…}` as each returns.
+- **`<session>/workflows/<runId>.json` appears when the run ends.** It holds `status` (`completed`), `workflowName`, `summary`, `taskId`, `agentCount`, `phases` (`[{title, detail}]`) and a `workflowProgress` per agent.
+- **`<session>/workflows/scripts/<name>-<runId>.js` is the script.** It opens with `export const meta = { name, description, phases: [{ title, detail }] }`.
+- **The end also reaches the parent** as a `<task-notification>` naming the run's `taskId`, with `<status>completed</status>`.
+
+`WorkflowRunReader` reads this layout, and `TranscriptStore` publishes each run apart from the tab's subagents. Phase order comes from the run record, then the script's `meta`, then the order the journal first names each phase. An agent the journal started before its file exists shows as working. If a run's directory is missing, the reader shows nothing extra and the call renders as a plain tool row; on a live tab, a watch on the run's journal path reads it once the directory appears. Only a known record status settles a run (`completed`, a failure, or a stop). An unknown one leaves the run going, so a changed layout keeps it watched. A run that neither a notification nor a run record settles reads as interrupted 30 minutes after its last write to the journal, the directory or an agent file, since a CLI killed mid-run writes neither. On a headless tab, that cap does not apply while the CLI's live task list names the run's `taskId`, because one agent's long tool call writes nothing for as long as it runs. `WorkflowRunCache` keeps each tab's reads. For a minute after a run settles, it still watches and stamps each agent's transcript and sidecar, since an agent's last write can land after the record. After that, only the run's directory, journal, record and notification are checked.
 
 ## Other host-to-CLI control requests
 
@@ -356,7 +385,7 @@ Read from the CLI's own dispatcher; `interrupt`, `set_permission_mode` and `set_
 | `set_model` | `model` | Switches model mid-session |
 | `remote_control` | `enabled`, `name` | Publishes the conversation to claude.ai/code — see below |
 | `set_max_thinking_tokens` | | Thinking budget |
-| `set_cwd` | | Moves the working directory |
+| `set_cwd` | `path`, `trust_accepted`, `trusted_directory` | Moves the working directory — see below |
 | `get_settings` / `update_settings` | | Read and write session settings |
 | `rewind_files` | `dry_run` | Undo file changes |
 | `generate_session_title` | `description` | Ask the CLI to title the session — see below |
@@ -368,7 +397,7 @@ Read from the CLI's own dispatcher; `interrupt`, `set_permission_mode` and `set_
 
 **Probe an untried request against the real binary before designing around it.** A short Python harness spawns `claude -p --output-format stream-json --input-format stream-json --verbose`, sends `initialize`, then the request under test. Probe the failure modes too, not only the happy path, and record what you find here with the CLI version. `generate_session_title` below came out of one such probe.
 
-**Every message id sent to the CLI comes from the transcript.** The chat's optimistic first message carries Plume's own id, `plume.optimistic.first-message`, which the CLI has never seen. Sent as `last_seen_user_message_uuid`, it gets `rewind_conversation` refused as `stale_target`. Gate any id-taking action on `Transcript.messages` containing the id, and log the CLI's own refusal reason.
+**Every message id sent to the CLI comes from the transcript.** The chat's optimistic rows carry Plume's own ids, such as `plume.optimistic.first-message`, which the CLI has never seen. Sent as `last_seen_user_message_uuid`, it gets `rewind_conversation` refused as `stale_target`. Gate any id-taking action on `Transcript.messages` containing the id, and log the CLI's own refusal reason.
 
 Two more were measured against 2.1.280 and are used by Plume: `side_question` and `rewind_conversation`.
 
@@ -468,12 +497,23 @@ The CLI then speaks JSON-RPC to it, one message per control request:
   ```
 
   A notification has no id and takes no JSON-RPC reply, but the control request still needs an answer: send `"response":{}`.
+- **Plume serves `start_session`, `send_message`, `dismiss_task` and `close_session`** to a parent, and only `send_message` to a child. `docs/child-sessions.md` documents each one.
 - **In `tools/call`, `params.name` is the bare tool name** (`start_session`), and `params._meta["claudecode/toolUseId"]` carries the call's `tool_use` id. A tool's failure is a `result` with `isError: true`, not a JSON-RPC `error`, so the model reads the message.
 - **The model knows the tool as `mcp__<server>__<tool>`**, and so does `can_use_tool`, which also carries `"mcp_server":{"name":"plume","source":"sdk"}`. Without a rule allowing it, every call asks like any other tool. Plume allows its own tools in the `can_use_tool` handler, except a `start_session` that starts a session in manual mode, or that would start one in bypass from a parent not in bypass, which it lets ask.
 - **Plan mode does not stop an MCP call.** Probed against 2.1.321 in `--permission-mode plan`: `can_use_tool` still arrived for `mcp__plume__start_session`, and an `allow` ran it. Plume denies a `start_session` that starts a session or offers one there instead, with a message telling the model to exit plan mode (`PlumeMCPServer.decision`). A proposal (`own_initiative` without `proposal_id`) starts nothing without the user's click, so it is allowed.
 - **The server's `instructions` reach the model**, but the tools themselves are deferred and load through ToolSearch, so the instructions must name each tool in full for the model to find it.
 - **A `tools/call` may wait as long as the host likes.** Probed against 2.1.323 with a call left unanswered: the CLI sent no timeout and no cancel in 65 minutes of waiting. It emits a `tool_progress` event every 30 s while the call is pending. Plume's offer card relies on this to wait for the user.
 - **An interrupt cancels the pending call with a JSON-RPC notification.** The CLI sends `mcp_message` with `{"method":"notifications/cancelled","params":{"requestId":<the tools/call id>,"reason":"AbortError: remote-cancel"}}`, answers the interrupt with `{"still_queued":[]}`, and writes its own `tool_result` ("The user doesn't want to proceed with this tool use. …") followed by `[Request interrupted by user for tool use]`. A late answer to the cancelled `mcp_message` is ignored without error. `PlumeMCPServer` cancels the matching call's task.
+
+## MCP servers on the first turn
+
+Measured against 2.1.325 on Haiku, with the user's own MCP servers and claude.ai connectors configured. **The first turn's `init` lists no MCP tools, but the connectors still work on that turn.** A message that arrives with the launch gets an `init` within about 0.25 s, before any server connects: `mcp_servers` reports every configured server as `pending`, and the claude.ai connectors are not listed at all. `tools` held 28 names and no `mcp__` entry. The next turn's `init` listed 282 tools, 251 of them `mcp__`, with 14 servers `connected` or `failed`.
+
+The connectors reach the model through `ToolSearch` as they connect. On a turn-1 `init` with no MCP tools, "Search the Raindrop.io help docs …" called `ToolSearch` and then `mcp__claude_ai_Raindrop_io__search_help_docs`. "What is PLUME-454 about?", which names no service, called `ToolSearch` and then three `mcp__linear__*` tools. So the short list is a snapshot taken before the servers connect, not a missing capability.
+
+The CLI's bundle names this behavior. A launch with streaming input, `ToolSearch` available and no `--mcp-config` gets the first-turn hold `lifted`, which does not wait for deferrable servers. **`CLAUDE_CODE_MCP_STARTUP_WAIT_MS` overrides it.** A positive value makes the first turn wait for the servers, up to that many milliseconds (`host_wait`), and `0` keeps the turn from waiting (`host_no_wait`). Set to 15000 or 3000, the first `init` arrived after about 2.7 s and listed all 282 tools. A message sent 15 s after the launch, with no variable set, also got the full list on turn 1.
+
+Plume sets neither, since the tools work without the wait and the wait delays every first reply. The info pane's Tools section therefore shows the short list until the second turn.
 
 ## Context usage — `get_context_usage`
 
@@ -593,6 +633,7 @@ The reply carries the bridge:
 - **`session_url` is the link that works.** `connect_url` names an environment, which a session hosted on this Mac does not have — it arrives as a bare `https://claude.ai/code?environment=`. `bridge_session_id` is the same id as `session_url`'s with `cse_` in place of `session_`.
 - `work_secret` and `reattach_session_id` select the worker-credential path, where a host that already owns a cloud session attaches this process to it as a worker. Omitting them authenticates the bridge as the user's own account, which is what the TUI's `/rc` does. Sending a secret with nothing to reattach to is refused.
 - `bridge_epoch` increments per connect, so it tells a stale event from a live one.
+- Since 2.1.348 the reply also carries `keeps_session_on_exit`, observed `false`. Plume ignores it.
 
 Live state arrives on the **conversation** plane, not the control plane:
 
@@ -605,7 +646,21 @@ Order on connect is `ready` (**carrying no `bridge_epoch`**), then the control r
 
 **Disconnecting emits no `bridge_state` at all** — `{"subtype":"remote_control","enabled":false}` is answered with a bare success carrying no `response` object, so the request itself is the only record of what happened. Re-enabling while already connected is idempotent and returns the live bridge.
 
+**`claude -p` never starts a bridge on its own.** Claude Code has a user-scope setting, `remoteControlAtStartup`, set through `/config`; a repository's settings cannot turn it on. With it on, a stream-json process still waits for the host to send `remote_control`. Measured against 2.1.348.
+
+The `initialize` reply reports the setting, with four related fields. Measured against 2.1.348, with the setting on:
+
+```json
+"remote_control_available":true,"remote_control_auto_enable":true,
+"remote_control_auto_connect_default":false,"remote_control_auto_on_by_default":false,
+"ide_rc_auto_enable_gate":true
+```
+
+With the setting off, only `remote_control_auto_enable` changes, to `false`. Plume reads that one field (`ClaudeRemoteControlDefault`). The other four stayed the same across both runs, and Plume ignores them.
+
 `remote_control_work_secret` is a CLI-originated request for a fresher worker credential. It never fires when the host sends no `work_secret`; Plume answers it with a bare success regardless, since dropping a control request leaves the CLI waiting on its timeout.
+
+A bridge dies with its process, so Plume persists an intent instead: `TaskTab.remoteControlIntent` (`on`, `off`, or nil when nobody has chosen) and `remoteControlName`. Turning Remote Control on or off records the choice. Only an unrecoverable failure records `off`, so a resume doesn't retry it: a `bridge_state` of `policy_disabled`, or an error reply to the user's own `remote_control` request. An error reply records `off` only if it answers the latest `remote_control` request the session sent, so a late reply never overwrites a newer choice. An enable Plume sends on its own, at launch or to follow Claude Code, records nothing when sent. A success reply to it records `on`, if it answers the latest `remote_control` request, so a user's later choice wins. An error reply to it records nothing, because the failure may be transient: a tab with no intent stays without one, and a tab already `on` retries on the next resume. A `bridge_state` of `failed` records nothing, because the CLI may recover and a resume retries if the process exits. A process exit records nothing, and Start Fresh clears both. A closed session, or one replaced by Start Fresh, no longer writes the intent. A session stopped for a restart keeps writing it until the resumed session takes over, so a toggle in that gap is kept, but no reply from the stopping process counts as an answer to the latest request. Every headless launch sends `remote_control` right after `initialize` when the intent is `on`. When it is nil, Settings ▸ Agents ▸ "Remote Control for new sessions" decides for a new conversation, a fork and an agent-started child session included. "On" sends `remote_control` right after `initialize`. "Off" never does. "Follow Claude Code", the default, waits for the `initialize` reply and sends `remote_control` only if `remote_control_auto_enable` is `true`. If the user turns Remote Control on or off before that reply, the user's choice wins. A bulk toggle's off counts too: it reaches every live Claude Code session, even one that reads off. A reply that says `false`, or lacks the field, leaves the intent nil. The last value any reply reported, the usage poller's own `claude -p` included, is kept in user defaults so Settings can show it beside "Follow Claude Code". A resume never takes the setting, and an `off` intent always wins. A fork or child tab starts with no intent, so it takes the setting. While the process is exited, the info pane row and the task context menu show an `on` intent as on, and turning it off there writes `off` to the tab. The bulk toggles, for every agent in a task or for an agent and its children, count such a tab as on, and turning them off writes `off` to it too. `/rc` on such a tab writes `off` the same way. Only a headless tab counts; a terminal tab's TUI owns its own Remote Control. A restart or relaunch of a session whose bridge is on, on a tab with no intent (after Start Fresh, say), writes `on` to the tab first, so the resume reconnects.
 
 ## Additional directories — `--add-dir`
 
@@ -631,6 +686,33 @@ Probed against 2.1.304 unless marked *(binary)*, which means read from the embed
 
 A `remote_control` request written before the `initialize` reply is accepted: a probe that wrote it ahead of `initialize` itself got `success` for both. A restarted session can therefore re-enable Remote Control right after launch.
 
+## Moving the session — `set_cwd`
+
+Serves `/cd`, which Plume supplies and intercepts like `/btw` (`ChangeDirectoryCommand`). Measured against 2.1.348.
+
+```json
+{"type":"control_request","request_id":"c1",
+ "request":{"subtype":"set_cwd","path":"../other"}}
+```
+
+**Send the path as typed.** The CLI expands `~`, resolves a relative path against its current folder, and follows symlinks. Every reply is `subtype: "success"` with a `status`, except a malformed request:
+
+| `status` | payload | meaning |
+|---|---|---|
+| `ok` | `cwd`, `changed`, `transcript_relocated` | Moved. `cwd` is the realpath (`/tmp` becomes `/private/tmp`); `changed` is false when already there |
+| `needs_trust` | `directory`, `trust_root` | The folder is untrusted. `directory` is its realpath. For a linked worktree, CLI 2.1.352 adds `trust_root`, the main checkout |
+| `rejected` | `reason`, `message` | `not_found`, `not_a_directory`, `busy` (a turn is running), and others. `message` is a sentence for a person |
+
+An empty `path` is an error-shaped response: `set_cwd: invalid request — path must be a non-empty string`.
+
+**Accepting trust needs the directory echoed back.** Resend with `"trust_accepted": true, "trusted_directory": "<directory from needs_trust>"`. `trust_accepted` alone is an error-shaped response. On acceptance the CLI writes `hasTrustDialogAccepted` for the realpath into `~/.claude.json` itself, or for `trust_root` when the reply named one. Plume records the trust with `ClaudeTrustStore.grantTrust(to:)` first anyway, on the user's click, and the prompt names the folder that gets trusted: `trust_root` when there is one. A session started in a worktree can move to a sibling worktree or the main checkout this way; nothing about worktrees refuses a `set_cwd`.
+
+A move emits `system/ui_invalidate` before the reply and `system/commands_changed` after it. If a turn has already run, a fresh `system/init` carrying the new `cwd` arrives before the reply.
+
+**The transcript moves with the session.** The `.jsonl` relocates into the new folder's project directory and gains `{"type":"relocated","relocatedCwd":…,"sessionId":…}` rows, with no `uuid`. Later rows carry the new `cwd`. `EnterWorktree` and `ExitWorktree` write `relocated` rows too, and every kind repeats once per turn with the same path, so the chat draws a "Moved to" row only for one naming a folder the session isn't already in (`TranscriptParser`'s `applyRelocation`).
+
+**A resume does not restore the move.** Resumed from the folder it was launched in, the CLI finds the session but starts there, and appends rows with the old `cwd`. Resumed from the moved-to folder, it starts there. Plume records the move on the tab (`TaskTab.movedDirectoryPath`, keyed by `movedDirectorySessionID`), and `AgentLauncher.claudeLaunchDirectory` resumes that session from the moved-to folder while it exists.
+
 ## Error-shaped control responses
 
 A refused request comes back with `subtype: "error"` and a bare `error` string beside `request_id` — there is no `response` object:
@@ -648,7 +730,7 @@ Observed in order, from a real run:
 
 1. **`rate_limit_event`** — arrives **before** `system/init`, so quota can land before its session is known. `rate_limit_info` carries `unifiedWindows.five_hour` / `.seven_day`, each `{utilization, resetsAt}`, plus `overageStatus`, `overageResetsAt`, `isUsingOverage`. On a Fable turn only, `unifiedWindows` also carries `seven_day_overage_included`, the same shape: it is the Fable weekly window. It names no model, so nothing in the event says it is Fable's; that was verified against `/usage` on CLI 2.1.328, where it read 0.20 beside "Current week (Fable): 21%" with the same reset as `seven_day`. A turn on another model omits it, which never means the Fable window emptied. **`utilization` is 0–1**, where the statusline payload's `used_percentage` was 0–100.
 2. **`system` / `init`** — `session_id`, `cwd`, `model`, `permissionMode`, `tools`, `slash_commands`, `agents`, `skills`, `mcp_servers` (each `{name, status}`), `memory_paths`, `plugins`, `output_style`, `claude_code_version`, `apiKeySource`.
-   `tools` is a flat list of names with no deferred marker. `HeadlessSession.toolNames` keeps the latest one in memory and logs it when it changes. In a Debug build the info pane's Tools section shows it, and the control server's `list` with `plumeID: "info-pane-tools-toggle"` returns the names, comma-joined, as `value`.
+   `tools` is a flat list of names with no deferred marker. On the first turn it is taken before MCP servers connect (see MCP servers on the first turn). `HeadlessSession.toolNames` keeps the latest one in memory and logs it when it changes. In a Debug build the info pane's Tools section shows it, and the control server's `list` with `plumeID: "info-pane-tools-toggle"` returns the names, comma-joined, as `value`.
 3. **`system` / `status`** — coarse activity (`"requesting"`).
 4. **`stream_event`** — raw Anthropic streaming events under `.event` (`message_start`, `content_block_start`, `content_block_delta`, `content_block_stop`, `message_delta`, `message_stop`). Only with `--include-partial-messages`. This is the live token feed.
 5. **`assistant`** / **`user`** — complete message envelopes, content blocks identical to the transcript's. `parent_tool_use_id` attributes a message to a subagent. Tool results arrive as `user` messages carrying `tool_result` blocks.

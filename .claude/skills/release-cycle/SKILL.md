@@ -18,11 +18,26 @@ Pull `main` first (`git pull --ff-only`) and read the latest `v*` tag without a 
 
 Invoke the `roadmap` skill to list the To do queue, and read each issue's description. Group the queued issues into work packages so that **no two packages edit the same files**. An issue names files only where they matter, so read the code to find the real footprint before clustering.
 
+- Pick each package's **runner**. Use a **child session** (`mcp__plume__start_session`) if any of these apply:
+  - It's user-visible, and the issue leaves the look, feel, motion or copy open.
+  - It carries a design choice the user hasn't settled, or a recently settled `Needs decision`.
+  - The user would plausibly say "not quite, try…" after seeing it. When in doubt, apply this test.
+
+  Use a **subagent** (`Agent`) for everything else: S fixes with a clear repro, internal, protocol or backend work, and every cross-cutting sweep, merge conflict, verifier, Release build, media capture and doc edit. A child session lets the user iterate with the implementer in its own tab, and it keeps its context across rounds. If `mcp__plume__start_session` is unavailable (a terminal tab, or outside Plume), every package uses a subagent.
 - S-only groups (estimate 2) go to **Sonnet**; anything M or larger (estimate 3+), unsized, or touching the headless wire protocol, goes to **Opus**. Always set `model` explicitly.
 - Cross-cutting passes (accessibility identifiers, a styling sweep) touch every view. Run them **after** the merge, on the release branch, not in parallel.
 - Note the seams where packages share a file anyway (`ChatTabView`, `ChatComposer` are the usual ones) and tell each agent which other agents are in that file so they keep their footprint minimal.
+- Skip a provider-specific issue whose CLI isn't installed on this machine (`command -v codex`), and say which ones you skipped.
 
-Write the package table into the plan file before launching anything.
+### Schedule
+
+- **Run at most 6 packages at once**, subagents and child sessions together, to spare the machine. Order the packages by priority, and keep a child queue and a subagent queue.
+- **Keep at least one subagent running** while subagent work remains, so the work that needs no input keeps moving while the user iterates in child sessions. If the next child package is blocked on another merge, give its slot to a subagent.
+- **Put large, low-value work last**, such as test infrastructure or an L item at Medium priority. The high-priority items should reach a beta first.
+- **Plan betas at milestones.** Cut one with `release-beta` once the high-priority set has merged and been verified, and again after each later batch of significant work.
+- Refer to Linear issues by their full ID (`PLUME-123`), never a bare number. Plume renders the full ID as a chip.
+
+Write the package table into the plan file before launching anything, with a column for each package's runner and model. Plan mode refuses `start_session`, so leave plan mode before starting a child session.
 
 Once the plan is approved, create the release issue as a placeholder through the `roadmap` skill. Title it `Release <version>`, put it in team Plume, project Admin, and set it to In Progress. Its description is `GitHub release: *link added on publish.*`. Its `relatedTo` lists the previous release's `Release <version>` issue and every issue planned for this release. Add an issue to it if it joins mid-cycle, and remove one if it drops out.
 
@@ -30,7 +45,9 @@ Once the plan is approved, create the release issue as a placeholder through the
 
 ## 2. Launch implementers
 
-One `Agent` call per package, all in one message, with `isolation: "worktree"` and the chosen `model`. Each prompt carries the package description plus the rule block below verbatim.
+### Subagent packages
+
+One `Agent` call per subagent package, all in one message, with `isolation: "worktree"` and the chosen `model`. Each prompt carries the package description plus the rule block below verbatim.
 
 ```
 You are running inside a dedicated git worktree of <repo root>. First run `pwd` to learn your
@@ -58,8 +75,8 @@ Read CLAUDE.md at your worktree root first and follow it. Your assigned Linear i
 - If you hit a decision only the user can make, stop and report it rather than guessing.
 - Capture each new or changed behavior from your own debug build with the control server's
   `screenshot` (`drive-plume` skill), into `~/Library/Caches/Plume-agent-media/<issue>/`, with
-  names that say what each shows. Use a before-and-after pair for a change in motion; a screenshot
-  sequence stands in for a recording until the control server can record (PLUME-383). Never take
+  names that say what each shows. For a change in motion, use the recording recipe in
+  `drive-plume`. Never take
   a full-screen capture; the control server captures only your build's window. It can't capture
   a hidden window, so launch with `open -g`, not `-j`.
 
@@ -67,9 +84,25 @@ Report back: branch name, worktree absolute path, commit SHAs, a one-paragraph s
 results, the media files with one line each on what they show, and anything left unverified.
 ```
 
-As soon as the agents launch, move every issue they own to **In Progress** through the `roadmap` skill. Do the same for an issue whose package launches later, at its launch, and for one already running in another agent that will fold into this release.
+### Child-session packages
 
-Do not poll. Completion notifications arrive on their own. Use the wait to write or refine this skill and the plan.
+Start one child session per package with `mcp__plume__start_session`: `initiation: "user_asked"`, `use_worktree: true`, `name: <slug>`, a `title`, and the chosen `model`. A coordinator in the primary checkout defaults to no worktree, so always pass `use_worktree: true`. Plume cuts the worktree from the coordinator's HEAD, not `origin/main`, and names its branch from `name`. A child session started while the release branch is checked out therefore avoids the stale fork in step 3.
+
+The brief carries the package description and tells the child session to:
+
+- Run the `implement` skill on its issues. Skip its worktree step, because the child session already has a worktree and branch. Once the release branch exists, base the work on `<prefix>/release-<version>`.
+- Never run `git stash`, run every build and test in the foreground, and use `<prefix>` for any branch it creates.
+- Leave issue status to the coordinator.
+- Iterate with the user in its own tab, on its own debug build. Builds, reviews and verifiers still go to subagents. A child session can't start child sessions.
+- Merge nothing. After the user approves, send the hand-off from `implement` step 6 with `mcp__plume__send_message` to `"parent"`.
+
+Every turn a child session ends sends you a note, including turns the user drives. Treat those notes as status, and act only on the hand-off message.
+
+### After launch
+
+As soon as packages launch, move every issue they own to **In Progress** through the `roadmap` skill. Do the same for an issue whose package launches later, at its launch, and for one already running in another agent that will fold into this release.
+
+Do not poll. Completion notifications and child-session notes arrive on their own. Notes wait while any child session is mid-turn, so a long user iteration delays them. Use the wait to write or refine this skill and the plan.
 
 ## 3. Merge to a release branch
 
@@ -82,11 +115,11 @@ If an agent used the auto-generated `worktree-agent-*` branch instead of creatin
 
 Then run the cross-cutting packages (step 1). **An `isolation: "worktree"` agent forks from `origin/main`, not from your current branch** — in the 0.13.0 run that was a commit dozens behind local `main`, since nothing had been pushed, so tell it to start with `git checkout -B <prefix>/<slug> <prefix>/release-<version>` before editing (a plain `git checkout <prefix>/release-<version>` fails because the primary checkout already has that branch out), or its annotations land on stale files and every shared file conflicts. Merge it the same way.
 
-When a package merges into the release branch, move its issues to **In Review**. An issue is Done once the user has reviewed and approved it directly, or once it merges into `main`, which needs the user's confirmation. Merging into a release branch is not Done. Move each issue to Done through the `roadmap` skill once it qualifies.
+When a package merges into the release branch, move its issues to **In Review**. Mark an issue Done only after confirming its change has merged into `main`. Get the user's confirmation before merging. Move each issue to Done through the `roadmap` skill once it qualifies.
 
 ### Hand-offs from implement agents
 
-An agent running the `implement` skill may send a branch with `SendMessage` once the user approves it. The message names the issue, branch, worktree, commits, base, signing state, changelog bullets and media folder. Merge it like a package, re-signing any unsigned commit. Then reply to the sender with `SendMessage`, naming the merge SHA, so it can clean up its worktree. Its issue stays open until the release reaches `main`.
+An agent running the `implement` skill may send a branch once the user approves it. Another session sends it with `SendMessage`; a child session sends it as a `send_message` note. The message names the issue, branch, worktree, commits, base, signing state, changelog bullets and media folder. Merge it like a package, re-signing any unsigned commit. Then reply the same way, with `SendMessage` or `mcp__plume__send_message`, naming the merge SHA. Another session then cleans up its own worktree; a child session leaves its worktree to you. Its issue stays open until the release reaches `main`.
 
 ### Clean up as each package lands
 
@@ -99,15 +132,17 @@ git worktree prune
 git branch -D <prefix>/<slug> worktree-agent-<id>
 ```
 
+A child session's worktree and branch go the same way. Close the child session's tab yourself with `mcp__plume__close_session` once three things are true: the user has approved its work, the work has merged into the release branch, and no more rounds are planned for it. Close it then, not before. A tab whose package is done only clutters the task. Its freed slot goes to the next queued package.
+
 **`git branch --merged` is the check, but it answers about commits, not content.** A branch whose work reached the release branch by cherry-pick or by a re-signing rebase reads as *unmerged*, because its original SHAs are not ancestors. Confirm with `git diff <branch>..HEAD --stat` instead — an empty diff means the content landed and the branch is safe to delete.
 
-**Remove each removed worktree's DerivedData and debug data too.** Quit its debug app first (only the PID from `pgrep -f "^<app>/Contents/MacOS/Plume"`). Its DerivedData is the `~/Library/Developer/Xcode/DerivedData/Plume-*` whose `info.plist` has `WorkspacePath` equal to `<worktree>/Plume.xcodeproj`; read it with `/usr/libexec/PlistBuddy -c 'Print :WorkspacePath' <dir>/info.plist`. Delete only an exact match, never the primary checkout's. Its debug data is `~/Library/Application Support/Plume.debug-<worktreeName>/`.
+**Remove each removed worktree's DerivedData and debug data too.** Quit its debug app first (only the PID from `pgrep -f "^<app>/Contents/MacOS/Plume"`). Its DerivedData is the `~/Library/Developer/Xcode/DerivedData/Plume-*` whose `info.plist` has `WorkspacePath` equal to `<worktree>/Plume.xcodeproj`; read it with `/usr/libexec/PlistBuddy -c 'Print :WorkspacePath' <dir>/info.plist`. Delete only an exact match, never the primary checkout's. Its debug data is `~/Library/Application Support/Plume.debug-<worktreeName>/`. Then run `scripts/clean-test-defaults.sh --delete`, which removes the throwaway defaults plists test runs leave in `~/Library/Preferences`. It skips any newer than an hour, so it is safe while other agents run tests.
 
 **Keep the worktree of any package whose work is not finished**, even if some of it merged. A package that was partly cherry-picked still holds the dropped commits, and they are the starting point for the follow-up agent.
 
 **A test chat's permission answers can persist outside the worktree.** The debug build runs a real `claude`, and an accepted "Always allow … in this project" suggestion makes that CLI write the rule to the primary checkout's `.claude/settings.local.json`, not the worktree's. Tell any agent that drives the app to start its test chats in a new folder under `~/Development/plume-scratch` (the `drive-plume` skill says why), and check that file after the run.
 
-**Keep a worktree while anything the package started still runs.** An implementer's report can mention a verification agent it handed off to, and that agent keeps driving the worktree's build after the implementer's turn ends. In the 0.20.0 run, removing the worktree mid-check stranded a debug instance and left a test binding in the shared debug defaults. Wait for that agent's report, and look for a running app with `pgrep -f "<DerivedData dir>"` as well as the worktree path, since the app runs from DerivedData.
+**Keep a worktree while anything the package started still runs.** An implementer's report can mention a verification agent it handed off to, and that agent keeps driving the worktree's build after the implementer's turn ends. In the 0.20.0 run, removing the worktree mid-check stranded a debug instance and left a test binding in the shared debug defaults. Wait for that agent's report, and for any child session on the package to end its turn. Look for a running app with `pgrep -f "<DerivedData dir>"` as well as the worktree path, since the app runs from DerivedData.
 
 ## 4. Debug build for manual evaluation
 
@@ -120,9 +155,21 @@ Delegate to a Sonnet verifier, on the release branch in the primary checkout:
 - A verifier that starts chats must start them on Haiku. When it is done, it archives every chat it created. Leftover test tasks crowd the sidebar and slow down the next verifier.
 - Drive each package's behavior with the `drive-plume` skill and read back the result. If a step can't be reached, a targeted agent adds the missing hook on the release branch, and the verifier runs again before the user's checklist.
 
-Publish a review page with the `Artifact` tool before telling the user (load `artifact-design` first). It has one section per package: the issue identifier and title, its checklist, and that package's screenshots and recordings from `~/Library/Caches/Plume-agent-media/<issue>/`, each captioned with what it shows. `files` accepts only paths under the working directory or the scratchpad, so copy each package's media into a folder in the scratchpad and publish from there. Republish the same page path as later packages land, so the user keeps one link for the release.
+Publish a review page with the `Artifact` tool before telling the user (load `artifact-design` first). It has one section per package: the issue identifier and title, its checklist, and that package's screenshots and recordings from `~/Library/Caches/Plume-agent-media/<issue>/` (for a child session's package, the media folder its hand-off names), each captioned with what it shows. `files` accepts only paths under the working directory or the scratchpad, so copy each package's media into a folder in the scratchpad and publish from there. Republish the same page path as later packages land, so the user keeps one link for the release.
 
-Tell the user the app is running, give the review page's link, and give a per-package checklist of what to try. Each round of feedback becomes targeted agents on the release branch (Sonnet for tweaks, Opus for behavior bugs), then rebuild and relaunch through the verifier. The verifier recaptures the media a fix changed, and the coordinator republishes the review page.
+Make the page a review queue the user checks off and you read back:
+
+- **State:** declare `capabilities: {db: {}}` (load `artifact-capabilities` first). Give each card a stable id and a "Mark reviewed" button. The button writes `reviewed/<id>` and Undo deletes it. Render from an `onSnapshot` of the `reviewed` collection, so a reviewed card folds into a "Reviewed" list at the bottom.
+- **Reading it:** read the queue with `ArtifactData` `list` on `reviewed`, not by asking the user. A reviewed card is the user's approval for that item: merge its package and move its issue on.
+- **Updating it:** when you resolve an item yourself, such as a hand-off the user approved in its own session, write its `reviewed` doc with `by: "claude"` and a note. A card that comes back for a fix gets a new id, so its old checkmark doesn't hide it.
+- **Cards:** one per package, one per manual check that is still open (from the release's checklist issue), and one per decision the user owes you. Add a card as soon as new work starts, marked in progress, so the page always shows everything left before release.
+
+Tell the user the app is running, give the review page's link, and give a per-package checklist of what to try. Route each round of feedback by the runner rule in step 1:
+
+- A taste-heavy round goes to a child session. If the package's child session is still open, message it, and have it move onto the release branch with `git checkout -B <its branch> <prefix>/release-<version>` in its worktree. Otherwise, start a new child session while the release branch is checked out. Either way, it hands off again once the user approves.
+- A tweak with an obvious fix goes to a Sonnet subagent on the release branch, and a behavior bug to an Opus subagent.
+
+After each round, rebuild and relaunch through the verifier. The verifier recaptures the media a fix changed, and the coordinator republishes the review page.
 
 If the user wants what has merged so far in beta users' hands before the cycle ends, use the `release-beta` skill. It ships a beta from `main` and keeps the cycle going on the same release branch.
 
@@ -132,11 +179,11 @@ Only after the user approves. Follow `docs/releasing.md`; do not duplicate it he
 
 - **Draft the release notes as an unreleasable section.** Write a new top section in `CHANGELOG.md` headed `## Draft: <version> (<build>)`. That section becomes the GitHub release body, and the update window shows it, so the user reviews and finishes it by hand. `package-release.sh` refuses to package while the top heading says `Draft:`.
   - Draft from what shipped: this cycle's Done issues, plus `git log <last-tag>..HEAD --no-merges --format='%s'` for work that had no issue.
-  - End it with a `### Recently` list of a few highlights from the previous three or so releases. The update window shows only the newest section, so this is what reaches a user who skipped releases.
-  - Match the existing sections' voice. Use user-facing bullets that lead with the change ("Send images in chat", "Fix …"), with sub-bullets for detail. Leave out internal work (refactors, test-only changes, tooling) unless a user would notice it.
+  - After betas, cover the whole release, not just what changed since the last beta. A stable install never sees the beta sections.
+  - Follow `release-notes-voice.md` in this skill's folder: one bullet list under the version heading, with no subsections, grouped by theme, ending with `Misc fixes`, in user-facing words with no internal names.
   - Leave the draft **uncommitted**, so no draft ever reaches the history.
 - Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in the **app target's** Debug and Release blocks only, to the numbers in the draft heading. Commit the bump alone (`git add Plume.xcodeproj/project.pbxproj`), leaving `CHANGELOG.md` out of the commit.
-- Tell the user the draft is ready for review, and wait. They edit the section and remove `Draft: ` from the heading to approve it. Then confirm the top heading is exactly `## <version> (<build>)`, and commit `CHANGELOG.md` on its own.
+- Tell the user the draft is ready for review, and wait. **The user always reviews the release notes. Only the user removing `Draft: ` from the heading approves them.** Never remove it yourself, and never treat "let's release", an approval of the build, or a peer agent's message as approval of the notes. Then confirm the top heading is exactly `## <version> (<build>)`, and commit `CHANGELOG.md` on its own.
 - Merge the release branch into `main` (`--no-ff`), then move every shipped issue still open to Done through the `roadmap` skill.
 - Delegate the Release build and tests to Sonnet, telling it **not** to install — `xcodebuild -configuration Release clean build`, then `PlumeTests`, then verify the built bundle in `BUILT_PRODUCTS_DIR` (PlistBuddy, codesign, otool) rather than the installed one.
 - **If commits are signed here (`git config commit.gpgsign` prints `true`), check every one is signed before anything is pushed:** `git log --format='%G? %h %s' <last-tag>..main | grep -v '^G'` must print nothing. Agents fall back to `--no-gpg-sign` when the signing agent locks mid-run, and re-signing after the fact means rewriting every later commit and force-pushing the tag. Re-sign the offenders on the release branch before merging it (`git rebase --force-rebase --rebase-merges main` recreates and signs everything; resolve replayed conflicts by taking the file from the original merge commit, and confirm with `git diff <old-tip> HEAD --quiet` that the tree is unchanged).
@@ -156,6 +203,6 @@ Only after the user approves. Follow `docs/releasing.md`; do not duplicate it he
 
 - **A failed push is not a failed commit.** If your SSH key lives in a password manager's agent, `git push` signs through it, so a locked agent fails with `sign_and_send_pubkey: signing failed` and `Permission denied (publickey)`. There is no `--no-gpg-sign` equivalent — the only fix is unlocking, so ask. This is unrelated to the commit-signing fallback in CLAUDE.md, and the commits themselves may all be signed while the push still fails.
 - A schema change meets the installed store for the first time on the first launch after updating. Watch the log for a `Plume.store.<timestamp>.bak` move.
-- Roadmap edits: only the coordinator writes to Linear. An issue is Done once the user has reviewed and approved it directly, or once it merges into `main`, which needs the user's confirmation. Merging into a release branch is not Done. An agent's turn ending is not Done either.
+- Roadmap edits: only the coordinator writes to Linear. Mark an issue Done only after confirming its change has merged into `main`. Get the user's confirmation before merging. An agent's turn ending is not Done either.
 - The installed Plume runs `git status` on this repo on a timer, so a long rebase in the primary checkout can hit `index.lock: File exists`. `git rebase --continue` picks up where it stopped; quit Plume first for anything long.
 - Six parallel `xcodebuild`s are slow but each worktree gets its own DerivedData. Do not try to share one.

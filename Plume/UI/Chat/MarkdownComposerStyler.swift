@@ -24,6 +24,7 @@ enum MarkdownComposerStyler {
         text: String,
         fontSize: CGFloat,
         recognizedSlashCommandNames: Set<String> = [],
+        recognizedSkillNames: Set<String> = [],
         isCommandMode: Bool = false,
         accent: NSColor = ThemeChrome.accentNSColor(),
         references: [ComposerReferenceChip] = [],
@@ -45,35 +46,26 @@ enum MarkdownComposerStyler {
             return nil
         }
 
-        let lines = MarkdownLineStructure.lines(in: text)
-        var opensFence: [Bool] = []
-        opensFence.reserveCapacity(lines.count)
-        var isInsideFence = false
-        for line in lines {
-            if line.kind == .fence { isInsideFence.toggle() }
-            opensFence.append(isInsideFence)
-        }
+        let highlight = MarkdownHighlighter.highlight(in: text)
+        let lines = highlight.parse.lines
         let commandRange = SlashCommandMatcher.recognizedCommandRange(text: text, commandNames: recognizedSlashCommandNames)
         let mentionRange = activeMention.flatMap { $0.length > 0 && NSMaxRange($0) <= ns.length ? $0 : nil }
+        let skillRanges = CodexSkill.references(in: text, names: recognizedSkillNames)
+            .map { NSRange($0.range, in: text) }
         var snapshot = Snapshot(
-            length: ns.length,
-            lines: lines,
-            opensFence: opensFence,
-            listEdges: lines.indices.map { listEdges(at: $0, in: lines) },
+            parse: highlight.parse,
             references: references,
-            tints: [commandRange, mentionRange].compactMap { $0 },
+            tints: skillRanges + [commandRange, mentionRange].compactMap { $0 },
             configuration: Configuration(fontSize: fontSize, accent: accent)
         )
 
         let groups: [ClosedRange<Int>]
-        if let previous, let unchanged, previous.configuration == snapshot.configuration,
-           let changed = snapshot.linesChanged(since: previous, unchanged: unchanged) {
-            groups = wholeParagraphs(changed, of: lines, in: ns)
+        if let previous, let unchanged, previous.configuration == snapshot.configuration {
+            groups = wholeParagraphs(snapshot.linesChanged(since: previous, unchanged: unchanged), of: lines, in: ns)
         } else {
             groups = [0...(lines.count - 1)]
         }
 
-        let spans = MarkdownHighlighter.spans(in: text)
         storage.beginEditing()
         var restyled: NSRange?
         for group in groups {
@@ -88,13 +80,11 @@ enum MarkdownComposerStyler {
                 range,
                 lines: group,
                 of: snapshot,
-                spans: spans,
+                spans: highlight.spans(inLines: group),
                 in: storage,
                 text: ns,
                 metrics: metrics,
-                accent: accent,
-                commandRange: commandRange,
-                mentionRange: mentionRange
+                accent: accent
             )
         }
         storage.endEditing()
@@ -137,9 +127,7 @@ enum MarkdownComposerStyler {
         in storage: NSTextStorage,
         text ns: NSString,
         metrics: ComposerMarkdownMetrics,
-        accent: NSColor,
-        commandRange: NSRange?,
-        mentionRange: NSRange?
+        accent: NSColor
     ) {
         func clamped(_ other: NSRange) -> NSRange? {
             let intersection = NSIntersectionRange(other, range)
@@ -164,20 +152,19 @@ enum MarkdownComposerStyler {
         styleReferences(snapshot.references.filter { clamped($0.range) != nil }, in: storage, text: ns, metrics: metrics, accent: accent)
         for index in indices {
             applyLine(
-                snapshot.lines[index],
-                opensFence: snapshot.opensFence[index],
-                listEdges: snapshot.listEdges[index],
+                snapshot.parse.lines[index],
+                opensFence: snapshot.parse.isInsideFence(after: index),
+                listEdges: listEdges(at: index, in: snapshot.parse.lines),
                 to: storage,
                 text: ns,
                 metrics: metrics
             )
         }
 
-        if let commandRange, let part = clamped(commandRange) {
-            storage.addAttribute(.foregroundColor, value: accent, range: part)
-        }
-        if let mentionRange, let part = clamped(mentionRange) {
-            storage.addAttribute(.foregroundColor, value: accent, range: part)
+        for tint in snapshot.tints {
+            if let part = clamped(tint) {
+                storage.addAttribute(.foregroundColor, value: accent, range: part)
+            }
         }
     }
 
@@ -199,54 +186,44 @@ enum MarkdownComposerStyler {
     /// The inputs a restyle styled each line from, for the next restyle to
     /// compare against.
     struct Snapshot {
-        fileprivate let length: Int
-        fileprivate let lines: [MarkdownLine]
-        fileprivate let opensFence: [Bool]
-        fileprivate let listEdges: [ListEdges]
-        fileprivate let references: [ComposerReferenceChip]
-        /// The recognized command and the active mention.
+        fileprivate let parse: MarkdownLineStructure.Parse
+        fileprivate var references: [ComposerReferenceChip]
         fileprivate let tints: [NSRange]
         fileprivate let configuration: Configuration
         /// The characters this restyle set attributes on, nil when no line
         /// needed it.
         fileprivate(set) var restyled: NSRange?
 
-        /// Runs of consecutive lines to restyle, or nil when the edit can't
-        /// be placed and everything needs it.
-        fileprivate func linesChanged(since old: Snapshot, unchanged: UnchangedEnds) -> [ClosedRange<Int>]? {
-            let prefix = min(unchanged.prefix, old.length, length)
-            let suffix = min(unchanged.suffix, old.length - prefix, length - prefix)
-            let delta = length - old.length
-            let oldEditEnd = old.length - suffix
-            let newEditEnd = length - suffix
+        /// This snapshot with `references` as the chips now stand, for limits
+        /// changed in place on the trigger's kern rather than by a restyle.
+        func replacingReferences(_ references: [ComposerReferenceChip]) -> Snapshot {
+            var snapshot = self
+            snapshot.references = references
+            return snapshot
+        }
 
-            // Lines whose paragraph, terminator included, ends before the
-            // edit, and lines starting after the character the edit ends at.
-            func leading(_ lines: [MarkdownLine]) -> Int {
-                var count = 0
-                while count + 1 < lines.count, lines[count + 1].range.location <= prefix { count += 1 }
-                return count
+        /// Runs of consecutive lines to restyle: the ones the edit changed
+        /// the parse of, their neighbors, whose list spacing reads them, and
+        /// any whose chip or tint changed.
+        fileprivate func linesChanged(since old: Snapshot, unchanged: UnchangedEnds) -> [ClosedRange<Int>] {
+            let lines = parse.lines
+            let length = parse.length
+            let prefix = min(unchanged.prefix, old.parse.length, length)
+            let suffix = min(unchanged.suffix, old.parse.length - prefix, length - prefix)
+            let delta = length - old.parse.length
+            let oldEditEnd = old.parse.length - suffix
+            let kept = parse.unchangedLines(since: old.parse, prefix: prefix, suffix: suffix)
+            var changed = IndexSet(integersIn: kept.leading..<(lines.count - kept.trailing))
+            // An edit that only removed whole lines still lays out from where it was.
+            if changed.isEmpty, prefix + suffix < max(length, old.parse.length) {
+                changed.insert(min(kept.leading, lines.count - 1))
             }
-            func trailing(_ lines: [MarkdownLine], after editEnd: Int) -> Int {
-                var count = 0
-                while count < lines.count, lines[lines.count - 1 - count].range.location > editEnd { count += 1 }
-                return count
+            if kept.leading > 0, listEdges(at: kept.leading - 1, in: lines) != listEdges(at: kept.leading - 1, in: old.parse.lines) {
+                changed.insert(kept.leading - 1)
             }
-            let before = leading(lines)
-            let after = trailing(lines, after: newEditEnd)
-            guard before == leading(old.lines), after == trailing(old.lines, after: oldEditEnd),
-                  before + after <= lines.count, before + after <= old.lines.count
-            else { return nil }
-
-            var changed = IndexSet(integersIn: before..<(lines.count - after))
-            for index in 0..<before where !sameStyling(index, old, index, shift: 0) {
-                changed.insert(index)
-            }
-            for offset in 0..<after {
-                let index = lines.count - after + offset
-                if !sameStyling(index, old, old.lines.count - after + offset, shift: delta) {
-                    changed.insert(index)
-                }
+            if kept.trailing > 0,
+               listEdges(at: lines.count - kept.trailing, in: lines) != listEdges(at: old.parse.lines.count - kept.trailing, in: old.parse.lines) {
+                changed.insert(lines.count - kept.trailing)
             }
 
             func moved(_ range: NSRange) -> NSRange? {
@@ -268,7 +245,7 @@ enum MarkdownComposerStyler {
             for reference in oldReferences where !newReferences.contains(reference) { insertLines(of: reference.range) }
             let oldTints = old.tints.compactMap(moved)
             if oldTints != tints {
-                for range in oldTints + tints { insertLines(of: range) }
+                for range in Set(oldTints).symmetricDifference(tints) { insertLines(of: range) }
             }
 
             return changed.rangeView.map { $0.lowerBound...($0.upperBound - 1) }
@@ -280,18 +257,14 @@ enum MarkdownComposerStyler {
             var range: NSRange
             var brand: ReferenceChipBrand?
             var title: String?
+            var titleWidthLimit: CGFloat?
 
             init(_ chip: ComposerReferenceChip, range: NSRange? = nil) {
                 self.range = range ?? chip.range
                 brand = chip.brand
                 title = chip.title
+                titleWidthLimit = chip.titleWidthLimit
             }
-        }
-
-        private func sameStyling(_ index: Int, _ old: Snapshot, _ oldIndex: Int, shift: Int) -> Bool {
-            opensFence[index] == old.opensFence[oldIndex]
-                && listEdges[index] == old.listEdges[oldIndex]
-                && lines[index] == old.lines[oldIndex].offset(by: shift)
         }
     }
 
@@ -351,8 +324,9 @@ enum MarkdownComposerStyler {
     /// a code chip, and a quoted path's quotes are dimmed rather than hidden.
     ///
     /// A titled chip hides the whole token and widens the trigger's kern to
-    /// hold the title too. Its last character keeps its font, so a line
-    /// holding nothing but the chip keeps its height.
+    /// hold the title too, up to its `titleWidthLimit`. Its last character
+    /// keeps its font, so a line holding nothing but the chip keeps its
+    /// height.
     private static func styleReferences(_ references: [ComposerReferenceChip], in storage: NSTextStorage, text ns: NSString, metrics: ComposerMarkdownMetrics, accent: NSColor) {
         let chip = ReferenceChipMetrics(fontSize: metrics.fontSize)
         for reference in references where reference.range.length > 1 && NSMaxRange(reference.range) <= ns.length {
@@ -364,8 +338,7 @@ enum MarkdownComposerStyler {
             if let title = reference.title {
                 storage.addAttribute(.foregroundColor, value: NSColor.clear, range: range)
                 storage.addAttribute(.font, value: hiddenMarkerFont, range: NSRange(location: range.location, length: range.length - 1))
-                let titleWidth = titleWidth(title, font: storage.attribute(.font, at: last, effectiveRange: nil) as? NSFont ?? metrics.body)
-                kern = max(0, kern + titleWidth - typographicWidth(of: range, in: storage))
+                kern = titledTriggerKern(for: reference, title: title, in: storage, metrics: metrics)
             }
             storage.addAttributes([
                 .foregroundColor: NSColor.clear,
@@ -383,6 +356,19 @@ enum MarkdownComposerStyler {
             }
             storage.addAttribute(.kern, value: metrics.chipPadding, range: NSRange(location: last, length: 1))
         }
+    }
+
+    /// The kern on a titled chip's hidden trigger: room for its icons and its
+    /// title, up to its `titleWidthLimit`, less the token's own advance.
+    /// Reads the token's fonts, so they must already be set.
+    static func titledTriggerKern(for reference: ComposerReferenceChip, title: String, in storage: NSTextStorage, metrics: ComposerMarkdownMetrics) -> CGFloat {
+        let font = storage.attribute(.font, at: NSMaxRange(reference.range) - 1, effectiveRange: nil) as? NSFont ?? metrics.body
+        let natural = titleWidth(title, font: font)
+        let reserved = reference.titleWidthLimit.map { min($0, natural) } ?? natural
+        let token = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: reference.range))
+        token.removeAttribute(.kern, range: NSRange(location: 0, length: token.length))
+        let tokenWidth = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(token), nil, nil, nil))
+        return max(0, ReferenceChipMetrics(fontSize: metrics.fontSize).triggerKern(brand: reference.brand) + reserved - tokenWidth)
     }
 
     private static let quote = "\"".utf16.first!
@@ -523,7 +509,7 @@ enum MarkdownComposerStyler {
     }
 
     /// The advance of `range` as CoreText sets it, trailing spaces included.
-    private static func typographicWidth(of range: NSRange, in storage: NSTextStorage) -> CGFloat {
+    static func typographicWidth(of range: NSRange, in storage: NSTextStorage) -> CGFloat {
         let line = CTLineCreateWithAttributedString(storage.attributedSubstring(from: range))
         return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
     }

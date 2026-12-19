@@ -8,6 +8,7 @@ protocol MentionSources: AnyObject, Sendable {
     func files(for query: MentionQuery, in directory: String?) async -> [RankedMention]
     /// Without `includingLookups`, only what needs no new request.
     func pullRequests(for query: MentionQuery, in directory: String?, includingLookups: Bool) async -> [RankedMention]
+    func mergeRequests(for query: MentionQuery, in directory: String?, includingLookups: Bool) async -> [RankedMention]
     /// The cache only, with no request.
     func cachedLinearIssues(matching text: String, limit: Int, in directory: String?) async -> [RankedMention]
     /// Fills the cache with what a remote search finds.
@@ -28,6 +29,12 @@ final class LiveMentionSources: MentionSources {
             in: directory,
             includingLookups: includingLookups,
             limit: MentionRanker.matchLimit(for: query)
+        )
+    }
+
+    func mergeRequests(for query: MentionQuery, in directory: String?, includingLookups: Bool) async -> [RankedMention] {
+        await GitLabMentionSource.shared.matches(
+            for: query, in: directory, includingLookups: includingLookups, limit: MentionRanker.matchLimit(for: query)
         )
     }
 
@@ -91,6 +98,7 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         let caretLocation: Int
         let directory: String?
         let isCommandMode: Bool
+        let includesMergeRequests: Bool
     }
 
     @ObservationIgnored private let sources: any MentionSources
@@ -126,13 +134,56 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         self.homeDirectory = homeDirectory
     }
 
-    func update(text: String, caretLocation: Int, directory: String?, isCommandMode: Bool) {
-        let input = Input(text: text, caretLocation: caretLocation, directory: directory, isCommandMode: isCommandMode)
+    private(set) var gitLabDirectory: String?
+    @ObservationIgnored private var eligibilityDirectory: String?
+    @ObservationIgnored private var eligibilityExpires = Date.distantPast
+    @ObservationIgnored private var eligibilityCheck: Task<Void, Never>?
+
+    @discardableResult
+    func updateCheckingGitLab(
+        text: String, caretLocation: Int, directory: String?, isCommandMode: Bool,
+        now: Date = Date(),
+        eligibility: @escaping @Sendable (String) async -> GitLabMentionSource.Eligibility = {
+            await GitLabMentionSource.shared.eligibility(in: $0)
+        }
+    ) -> Task<Void, Never>? {
+        if eligibilityDirectory != directory {
+            eligibilityCheck?.cancel()
+            eligibilityCheck = nil
+            gitLabDirectory = nil
+            eligibilityDirectory = directory
+            eligibilityExpires = .distantPast
+        }
+        update(text: text, caretLocation: caretLocation, directory: directory, isCommandMode: isCommandMode,
+               includesMergeRequests: gitLabDirectory != nil)
+        guard let directory, !isCommandMode, now >= eligibilityExpires, eligibilityCheck == nil,
+              let intent = query(in: text, caretLocation: caretLocation, includesMergeRequests: true),
+              intent.sources.contains(.mergeRequests), dismissedTrigger != intent.triggerLocation else { return nil }
+        let check = Task { [weak self] in
+            let result = await eligibility(directory)
+            guard !Task.isCancelled, let self, let input = lastInput, input.directory == directory else { return }
+            eligibilityCheck = nil
+            eligibilityExpires = result.expires
+            gitLabDirectory = result.configured ? directory : nil
+            update(text: input.text, caretLocation: input.caretLocation, directory: directory,
+                   isCommandMode: input.isCommandMode, includesMergeRequests: result.configured)
+        }
+        eligibilityCheck = check
+        return check
+    }
+
+    func update(text: String, caretLocation: Int, directory: String?, isCommandMode: Bool, includesMergeRequests: Bool = false) {
+        let input = Input(text: text, caretLocation: caretLocation, directory: directory, isCommandMode: isCommandMode, includesMergeRequests: includesMergeRequests)
         guard input != lastInput else { return }
+        if directory != lastInput?.directory {
+            abandoned = nil
+            dismissedTrigger = nil
+        }
+        if includesMergeRequests != lastInput?.includesMergeRequests { abandoned = nil }
         lastInput = input
         self.text = text
 
-        guard !isCommandMode, let query = query(in: text, caretLocation: caretLocation) else {
+        guard !isCommandMode, let query = query(in: text, caretLocation: caretLocation, includesMergeRequests: includesMergeRequests) else {
             dismissedTrigger = nil
             abandoned = nil
             close()
@@ -148,6 +199,7 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         }
 
         if let current = self.query, current.triggerLocation == query.triggerLocation,
+           current.trigger == query.trigger, current.includesMergeRequests == includesMergeRequests,
            current.text == query.text, current.filter == query.filter, current.isQuoted == query.isQuoted,
            directory == self.directory {
             self.query = query
@@ -156,9 +208,9 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         start(query, directory: directory)
     }
 
-    private func query(in text: String, caretLocation: Int) -> MentionQuery? {
-        guard text.contains(where: { $0 == "@" || $0 == "#" }) else { return nil }
-        return MentionQuery.query(text: text, caretLocation: caretLocation, markup: markup(for: text, around: caretLocation))
+    private func query(in text: String, caretLocation: Int, includesMergeRequests: Bool) -> MentionQuery? {
+        guard text.contains(where: { $0 == "@" || $0 == "#" || (includesMergeRequests && $0 == "!") }) else { return nil }
+        return MentionQuery.query(text: text, caretLocation: caretLocation, markup: markup(for: text, around: caretLocation), includesMergeRequests: includesMergeRequests)
     }
 
     /// Only a draft with a fence needs the whole text parsed, and that parse
@@ -182,6 +234,7 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         generation += 1
         let generation = generation
         self.query = query
+        if self.directory != directory { results = [:] }
         self.directory = directory
         selectedID = nil
 
@@ -191,6 +244,10 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         if wanted.contains(.files) { next[.files] = Self.narrowedFiles(results[.files], to: query.text, limit: limit) }
         if wanted.contains(.pullRequests) {
             next[.pullRequests] = Self.narrowedPullRequests(results[.pullRequests], to: query.text, limit: limit)
+        }
+        if wanted.contains(.mergeRequests), !query.text.isEmpty {
+            let entries = (results[.mergeRequests] ?? []).compactMap { if case .mergeRequest(let pull) = $0.candidate { pull } else { nil } }
+            next[.mergeRequests] = PullRequestMentionMatcher.matches(query.text, in: entries, limit: limit, mergeRequests: true)
         }
         if wanted.contains(.linear) { next[.linear] = Self.narrowedLinear(results[.linear], to: query.text, limit: limit) }
         results = next
@@ -216,21 +273,28 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
                         return Answer(.linear, await sources.cachedLinearIssues(matching: query.text, limit: limit, in: directory))
                     }
                 }
-                if wanted.contains(.pullRequests) {
+                if wanted.contains(.pullRequests) || wanted.contains(.mergeRequests) {
+                    let source: MentionCandidate.Source = wanted.contains(.mergeRequests) ? .mergeRequests : .pullRequests
+                    let lookup: @Sendable (Bool) async -> [RankedMention] = { includingLookups in
+                        if source == .mergeRequests {
+                            return await sources.mergeRequests(for: query, in: directory, includingLookups: includingLookups)
+                        }
+                        return await sources.pullRequests(for: query, in: directory, includingLookups: includingLookups)
+                    }
                     let lookupDelay = Self.pullRequestLookupDelay(for: query.text, debounce: debounce)
                     group.addTask {
                         Answer(
-                            .pullRequests,
-                            await sources.pullRequests(for: query, in: directory, includingLookups: lookupDelay == nil),
+                            source,
+                            await lookup(lookupDelay == nil),
                             isFinal: lookupDelay == nil
                         )
                     }
                     if let lookupDelay {
                         group.addTask {
-                            do { try await sleep(lookupDelay) } catch { return Answer(.pullRequests, nil) }
+                            do { try await sleep(lookupDelay) } catch { return Answer(source, nil) }
                             return Answer(
-                                .pullRequests,
-                                await sources.pullRequests(for: query, in: directory, includingLookups: true)
+                                source,
+                                await lookup(true)
                             )
                         }
                     }
@@ -307,7 +371,7 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
     /// The open list answers at once in the meantime.
     private static func pullRequestLookupDelay(for text: String, debounce: Debounce) -> Duration? {
         var term = text.trimmingCharacters(in: .whitespaces)
-        if term.hasPrefix("#") { term.removeFirst() }
+        if term.hasPrefix("#") || term.hasPrefix("!") { term.removeFirst() }
         if PullRequestMentionSource.number(in: term) != nil { return debounce.pullRequestNumber }
         return term.count >= PullRequestMentionSource.minimumSearchLength ? debounce.pullRequestSearch : nil
     }
@@ -353,7 +417,7 @@ final class MentionAutocompleteController: ComposerAutocompleteHandler {
         close()
         onAccept(accepted)
         if candidate.drillsIn {
-            update(text: accepted.text, caretLocation: accepted.caretLocation, directory: directory, isCommandMode: false)
+            update(text: accepted.text, caretLocation: accepted.caretLocation, directory: directory, isCommandMode: false, includesMergeRequests: query.includesMergeRequests)
         } else {
             // The reference just typed would otherwise reopen the menu on
             // itself.

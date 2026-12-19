@@ -1,5 +1,7 @@
 import AppKit
 import SwiftUI
+import os
+import Synchronization
 import Testing
 
 @testable import Plume
@@ -12,6 +14,7 @@ import Testing
 ///
 /// Needs a GUI session, like `ControlHierarchyTests`.
 @MainActor
+@Suite(.hangGuard)
 struct ControlInputTests {
     @Test func namedKeysAndCapitalsResolve() throws {
         let left = try InProcessControlBackend.shortcut(from: KeyParams(key: "left", modifiers: ["shift", "option"]))
@@ -41,9 +44,6 @@ struct ControlInputTests {
         #expect(defaults.live == false && defaults.steps == 8)
     }
 
-    /// One test rather than two: with no key window, AppKit sends a posted
-    /// key to whichever window was last made key, so a parallel test's
-    /// window would take this one's keys.
     @Test func clicksAndArrowKeysDriveAScrolledTextView() async throws {
         let (window, textView) = makeScrolledTextView()
         defer { window.close() }
@@ -55,22 +55,31 @@ struct ControlInputTests {
         #expect(hit.isVisible)
         #expect(SyntheticClick.hitView(at: center, in: window) === textView)
 
+        let mouseUps = MouseUpCounter(window: window)
+        defer { mouseUps.stop() }
+        trace("click start")
         await SyntheticClick.perform(at: center, in: window)
+        trace("click end")
         let needle = (textView.string as NSString).range(of: "needle 150")
-        #expect(await eventually { NSLocationInRange(textView.selectedRange().location, needle) }, "caret \(textView.selectedRange()), span \(needle)")
+        // A loaded run can deliver the mouse-up after the click returns, and
+        // the text view then moves the caret back under the click.
+        trace("mouse-up wait start")
+        await eventually { mouseUps.count == 1 }
+        trace("mouse-up wait end")
+        #expect(NSLocationInRange(textView.selectedRange().location, needle))
 
         let start = needle.location + 3
         textView.setSelectedRange(NSRange(location: start, length: 0))
         try await press("left", in: window)
-        #expect(await eventually { textView.selectedRange() == NSRange(location: start - 1, length: 0) }, "\(textView.selectedRange())")
+        #expect(textView.selectedRange() == NSRange(location: start - 1, length: 0))
         try await press("right", modifiers: ["shift"], in: window)
-        #expect(await eventually { textView.selectedRange() == NSRange(location: start - 1, length: 1) }, "\(textView.selectedRange())")
+        #expect(textView.selectedRange() == NSRange(location: start - 1, length: 1))
         try await press("down", in: window)
-        #expect(await eventually { textView.selectedRange().location > NSMaxRange(needle) }, "\(textView.selectedRange())")
+        #expect(textView.selectedRange().location > NSMaxRange(needle))
 
         if SyntheticKey.keyCode(for: "@") == nil, SyntheticKey.shiftedKeyCode(for: "@") != nil {
             try await press("@", in: window)
-            #expect(await eventually { textView.string.contains("@") })
+            #expect(textView.string.contains("@"))
         }
     }
 
@@ -80,6 +89,167 @@ struct ControlInputTests {
         try await Task.sleep(for: .milliseconds(100))
         let hit = try #require(TextSpanLocator.locate("needle 150", occurrence: 0, in: [textView]))
         #expect(!hit.isVisible)
+    }
+
+    @Test func aChordThatRunsAModalStillReturns() async throws {
+        let view = ModalChordView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
+        let window = makeWindow(content: view, size: view.frame.size)
+        defer { window.close() }
+
+        for attempt in 1... {
+            guard attempt <= 100 else {
+                Issue.record("A parallel test held the main queue through 100 attempts, so no press was tested")
+                return
+            }
+            trace("modal probe start")
+            let probe = await ModalChordView.probe()
+            trace("modal probe end: \(probe)")
+            guard probe != .cancelled else {
+                Issue.record("Cancelled while waiting for the probe's run-loop block")
+                return
+            }
+            guard probe == .drains else {
+                try? await Task.sleep(for: .milliseconds(50))
+                continue
+            }
+            view.isReleased = false
+            trace("modal press start")
+            defer { trace("modal press end") }
+            try await withTaskCancellationHandler {
+                try await press("k", modifiers: ["command", "control", "option"], in: window)
+            } onCancel: {
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { view.isReleased = true } }
+                // A block queued off the main thread runs only once the run loop wakes.
+                CFRunLoopWakeUp(CFRunLoopGetMain())
+            }
+            guard !view.wasDeliveredFromMainQueue else {
+                Issue.record("The key request sent its press from main-queue work, so it could only return after the modal ended")
+                return
+            }
+            // A parallel test's nested run loop took the main queue between the probe and the press.
+            guard !view.wasInsideMainQueueWork else { continue }
+            #expect(view.isInModal)
+            view.isReleased = true
+            trace("modal exit wait start")
+            await eventually { !view.isInModal }
+            trace("modal exit wait end")
+            return
+        }
+    }
+
+    /// Spins a modal run loop on its chord, as `NSApp.runModal` does for ⌘Q
+    /// with an agent running. A real modal session would disable every other
+    /// test's menu chords while it runs.
+    ///
+    /// A parallel test can leave a nested run loop running inside main-queue
+    /// work, and inside that the main queue never drains, so no press could
+    /// return mid-modal. `probe` checks for that before the test presses,
+    /// and the press's nearest run-loop callout tells the key request's own
+    /// main-queue work apart from another test's.
+    private final class ModalChordView: NSView {
+        var isInModal = false
+        var isReleased = false
+        private(set) var wasInsideMainQueueWork = false
+        private(set) var wasDeliveredFromMainQueue = false
+
+        enum Probe: Sendable { case drains, stuck, cancelled }
+
+        /// Whether the main queue drains inside a nested run loop started the
+        /// way the key request starts its press.
+        static func probe() async -> Probe {
+            let answer = AnswerOnce()
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    answer.attach(continuation)
+                    RunLoop.main.perform(inModes: [.common]) {
+                        MainActor.assumeIsolated { answer.resume(mainQueueDrains() ? .drains : .stuck) }
+                    }
+                }
+            } onCancel: {
+                answer.resume(.cancelled)
+            }
+        }
+
+        private nonisolated final class AnswerOnce: Sendable {
+            private struct State {
+                var continuation: CheckedContinuation<Probe, Never>?
+                var answer: Probe?
+            }
+
+            private let state = Mutex(State())
+
+            func attach(_ continuation: CheckedContinuation<Probe, Never>) {
+                let early = state.withLock { state -> Probe? in
+                    if state.answer == nil { state.continuation = continuation }
+                    return state.answer
+                }
+                if let early { continuation.resume(returning: early) }
+            }
+
+            func resume(_ answer: Probe) {
+                let pending = state.withLock { state -> CheckedContinuation<Probe, Never>? in
+                    guard state.answer == nil else { return nil }
+                    state.answer = answer
+                    defer { state.continuation = nil }
+                    return state.continuation
+                }
+                pending?.resume(returning: answer)
+            }
+        }
+
+        /// The main queue drains on a nested loop's first pass when it can at
+        /// all, so twenty passes without it means it is stuck.
+        private static func mainQueueDrains() -> Bool {
+            let flag = Flag()
+            DispatchQueue.main.async { MainActor.assumeIsolated { flag.isSet = true } }
+            for _ in 0..<20 where !flag.isSet {
+                RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
+            }
+            return flag.isSet
+        }
+
+        @MainActor private final class Flag {
+            var isSet = false
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard event.charactersIgnoringModifiers == "k",
+                  event.modifierFlags.isSuperset(of: [.command, .control, .option])
+            else { return super.performKeyEquivalent(with: event) }
+            isInModal = true
+            let callout = Thread.callStackSymbols.first {
+                $0.contains("__CFRUNLOOP_IS_CALLING_OUT_TO_A_BLOCK__") || $0.contains("__CFRUNLOOP_IS_SERVICING_THE_MAIN_DISPATCH_QUEUE__")
+            }
+            wasDeliveredFromMainQueue = callout?.contains("MAIN_DISPATCH_QUEUE") ?? false
+            wasInsideMainQueueWork = !Self.mainQueueDrains()
+            while !wasInsideMainQueueWork, !isReleased {
+                RunLoop.current.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.05))
+            }
+            isInModal = false
+            return true
+        }
+    }
+
+    @MainActor private final class MouseUpCounter {
+        private(set) var count = 0
+        private var monitor: Any?
+
+        init(window: NSWindow) {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+                if event.window === window { self?.count += 1 }
+                return event
+            }
+        }
+
+        func stop() {
+            monitor.map(NSEvent.removeMonitor)
+            monitor = nil
+        }
+    }
+
+    /// Brackets a wait in the run's output, so a hung run names the one that never ended.
+    private func trace(_ tag: String) {
+        Log.control.debug("ControlInputTests wait: \(tag, privacy: .public)")
     }
 
     private func press(_ key: String, modifiers: [String] = [], in window: NSWindow) async throws {
@@ -128,14 +298,14 @@ struct ControlInputTests {
         }
     }
 
-    /// A posted event is handled on a later run-loop pass than the one that
-    /// posted it, and under a parallel test run that can be several.
-    private func eventually(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<100 {
-            if condition() { return true }
+    /// A posted click is handled on a later run-loop pass than the one that
+    /// posted it, and under a parallel test run that can be many, so this
+    /// counts no passes.
+    private func eventually(_ condition: () -> Bool) async {
+        while !condition(), !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(20))
         }
-        return condition()
+        #expect(condition())
     }
 
     private func makeScrolledTextView() -> (NSWindow, NSTextView) {

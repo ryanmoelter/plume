@@ -10,16 +10,11 @@ import Foundation
 /// its icon draws in.
 nonisolated enum ReferenceChipText {
     static let placeholder: Character = "\u{202F}"
-    static let maxTitleLength = 40
 
-    /// Whitespace collapsed to single spaces, and anything past
-    /// `maxTitleLength` characters cut to an ellipsis.
-    static func truncatedTitle(_ title: String) -> String {
-        let collapsed = title.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-        guard collapsed.count > maxTitleLength else { return collapsed }
-        var cut = String(collapsed.prefix(maxTitleLength - 1))
-        while let last = cut.last, last.isWhitespace { cut.removeLast() }
-        return cut + "…"
+    /// Whitespace runs collapsed to single spaces. The title is never cut:
+    /// the chat wraps it, and the composer fits it to its line.
+    static func collapsedTitle(_ title: String) -> String {
+        title.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
     }
 
     /// `text` with every character inline markdown or a table cell could
@@ -38,8 +33,13 @@ nonisolated enum ReferenceChipText {
     /// `text` with each link whose destination has a title given rewritten as
     /// a chip. `label` is the link's own label, nil for a bare URL. Images and
     /// links inside code are left alone, and so is every destination, byte
-    /// for byte.
-    static func rewrite(_ text: String, title: (_ destination: String, _ label: String?) -> String?) -> String {
+    /// for byte. `linearMention` turns a plain-text `PLUME-123` into a chip
+    /// too, as a synthesized link to the URL it returns.
+    static func rewrite(
+        _ text: String,
+        title: (_ destination: String, _ label: String?) -> String?,
+        linearMention: (_ identifier: String) -> (title: String, url: URL)? = { _ in nil }
+    ) -> String {
         let links = MarkdownHighlighter.linkRanges(in: text)
         let ns = text as NSString
         let rewritten = NSMutableString(string: text)
@@ -47,7 +47,8 @@ nonisolated enum ReferenceChipText {
             guard let title = title(ns.substring(with: link.destination), ns.substring(with: link.label)) else { continue }
             rewritten.replaceCharacters(in: link.label, with: chipLabel(title))
         }
-        return rewriteBareLinks(in: rewritten as String, title: title)
+        let afterLinks = rewriteBareLinks(in: rewritten as String, title: title)
+        return rewriteBareLinearMentions(in: afterLinks, linearMention: linearMention)
     }
 
     /// Each bare `https://…` with a title given becomes `[chip label](url)`.
@@ -64,8 +65,23 @@ nonisolated enum ReferenceChipText {
         return rewritten as String
     }
 
+    /// Each bare `PLUME-123` with a resolution given becomes `[chip label](url)`.
+    private static func rewriteBareLinearMentions(
+        in text: String,
+        linearMention: (_ identifier: String) -> (title: String, url: URL)?
+    ) -> String {
+        let mentions = MarkdownHighlighter.bareLinearMentionRanges(in: text)
+        guard !mentions.isEmpty else { return text }
+        let rewritten = NSMutableString(string: text)
+        for mention in mentions.reversed() {
+            guard let resolved = linearMention(mention.identifier) else { continue }
+            rewritten.replaceCharacters(in: mention.range, with: "[\(chipLabel(resolved.title))](\(resolved.url.absoluteString))")
+        }
+        return rewritten as String
+    }
+
     static func chipLabel(_ title: String) -> String {
-        String(placeholder) + escaped(truncatedTitle(title))
+        String(placeholder) + escaped(collapsedTitle(title))
     }
 
     /// `text` with every chip's label put back to the reference's canonical
@@ -114,7 +130,7 @@ nonisolated enum ReferenceChipText {
 
 nonisolated extension MarkdownBlock {
     /// The block with `transform` applied to each run of inline markdown it
-    /// holds. Code blocks and rules have none.
+    /// holds. Code blocks, rules and media have none.
     nonisolated func mappingInline(_ transform: (String) -> String) -> MarkdownBlock {
         switch self {
         case let .heading(level, text): .heading(level: level, text: transform(text))
@@ -128,7 +144,9 @@ nonisolated extension MarkdownBlock {
             })
         case let .table(header, alignments, rows):
             .table(header: header.map(transform), alignments: alignments, rows: rows.map { $0.map(transform) })
-        case .codeBlock, .rule: self
+        case let .details(summary, blocks, isOpen):
+            .details(summary: transform(summary), blocks: blocks.map { $0.mappingInline(transform) }, isOpen: isOpen)
+        case .codeBlock, .rule, .media: self
         }
     }
 }

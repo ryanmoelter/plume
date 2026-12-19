@@ -26,9 +26,13 @@ struct ChatPieceView: View, ThemedView {
     /// Collapses or expands the agent message keyed by the argument. Nil
     /// leaves every agent message as the splitter laid it out.
     var onToggleAgentMessage: ((String) -> Void)? = nil
+    /// Folds or unfolds the turn keyed by the argument. Nil leaves every
+    /// turn as the splitter laid it out.
+    var onToggleTurn: ((String) -> Void)? = nil
 
     @State private var isHovered = false
     @Environment(\.chatRevealModel) private var revealModel
+    @Environment(\.chatRepliesSentToParent) private var repliesSentToParent
 
     // One modifier chain for every wash, so a message gaining the
     // needs-input treatment changes values rather than structure. A `switch`
@@ -82,6 +86,7 @@ struct ChatPieceView: View, ThemedView {
             // that hangs past a short line.
             .contentShape(.rect)
             .plumeHover { isHovered = $0 }
+            .modifier(OptimisticRowRegistration(piece: piece))
     }
 
     /// The table's own source, on a table's piece. Hover-revealed, since a
@@ -125,6 +130,9 @@ struct ChatPieceView: View, ThemedView {
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
+                if repliesSentToParent.contains(piece.messageID) {
+                    SentToParentTag(messageID: piece.messageID)
+                }
             }
             // The glyph sits centred in a circle wider than itself, so the
             // row starts that overhang early and the icon — not the circle —
@@ -159,26 +167,14 @@ struct ChatPieceView: View, ThemedView {
             }
         case let .slashCommandPrompt(kind, text):
             SlashCommandPromptRow(kind: kind, text: text, key: piece.id)
-        case let .agentMessageTitle(name, isSubagent, isExpanded):
-            let title = AgentMessageTitle(name: name, isSubagent: isSubagent, isExpanded: isExpanded)
-            if let toggle = agentMessageToggle, let key = piece.agentMessageKey {
-                Button(action: toggle) {
-                    title
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .plumeID(
-                    AccessibilityID.agentMessageToggle,
-                    label: key,
-                    value: isExpanded ? "expanded" : "collapsed",
-                    invoke: toggle
-                )
-            } else {
-                title
-            }
+        case let .agentPeer(link):
+            AgentPeerRow(link: link)
         case let .agentMessageToggle(isExpanded):
             AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
+        case let .turnToggle(toggle):
+            ChatTurnToggleRow(toggle: toggle, key: piece.turnKey ?? piece.id, onToggle: turnToggle)
+        case let .turnSummary(bullets):
+            ChatTurnSummaryRow(bullets: bullets, key: piece.turnKey ?? piece.id)
         case let .notice(notice):
             ChatNoticeRow(notice: notice)
         case let .image(image):
@@ -195,6 +191,11 @@ struct ChatPieceView: View, ThemedView {
     private var agentMessageToggle: (() -> Void)? {
         guard let key = piece.agentMessageKey, let onToggleAgentMessage else { return nil }
         return { onToggleAgentMessage(key) }
+    }
+
+    private var turnToggle: (() -> Void)? {
+        guard let key = piece.turnKey, let onToggleTurn else { return nil }
+        return { onToggleTurn(key) }
     }
 
     /// Where this piece sits along its message's reveal. Nil for the
@@ -382,4 +383,19 @@ private nonisolated struct SegmentBorder: Shape {
     }
     .padding()
     .frame(width: 560)
+}
+
+/// Names an optimistic row to the control server, once, on its first piece,
+/// so a driver can watch a sent message appear and then give way to the
+/// transcript's copy, which registers nothing.
+private struct OptimisticRowRegistration: ViewModifier {
+    let piece: ChatPiece
+
+    func body(content: Content) -> some View {
+        if OptimisticRow.isFirstPiece(piece) {
+            content.plumeID(AccessibilityID.optimisticMessage, label: piece.messageID, value: piece.copySource)
+        } else {
+            content
+        }
+    }
 }

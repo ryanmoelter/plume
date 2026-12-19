@@ -48,6 +48,10 @@ nonisolated struct Transcript: Equatable {
     /// ones no rendered message came from. A fork cuts at the target's parent
     /// rather than the target, so the redo action reads it from here.
     var parentByMessageID: [String: String] = [:]
+    /// The newest rendered message holding an API message's text, for each
+    /// API message whose text renders under another id: folded into an
+    /// earlier reply, or split from its own first rows.
+    var messageIDByReplyID: [String: String] = [:]
 
     /// Whether `messageID` is a row where the conversation forked.
     func isForkPoint(messageID: String) -> Bool {
@@ -85,6 +89,9 @@ nonisolated enum TranscriptParser {
         let uuid: String
         let type: String
         let isApiErrorMessage: Bool
+        let apiMessageID: String?
+        /// Nil unless the row is a user row made up only of tool results.
+        let toolResultIDs: [String]?
     }
 
     /// A subagent's own transcript file marks every line `isSidechain`, so
@@ -120,6 +127,9 @@ nonisolated enum TranscriptParser {
         private var pendingAssistantBlocks: [ChatBlock] = []
         private var pendingAssistantID: String?
         private var pendingAssistantTimestamp: Date?
+        private var pendingAssistantLastWrittenAt: Date?
+        private var pendingAssistantStopReason: String?
+        private var pendingTextReplyIDs: [String] = []
 
         private var pendingToolCalls: [String: ToolCallLocation] = [:]
         private var assistantIDs: Set<String> = []
@@ -140,6 +150,8 @@ nonisolated enum TranscriptParser {
         // Only the live walk follows these: without them nothing before the
         // latest compaction reads as live.
         private var logicalParentByUUID: [String: String] = [:]
+        private var apiMessageIDByUUID: [String: String] = [:]
+        private var toolUseIDsByAPIMessageID: [String: Set<String>] = [:]
         // The file's last message row — Claude Code only ever appends to the
         // branch it is currently on, so this row is the tip of the surviving
         // path. Bookkeeping rows such as `progress` can hang off the chain as
@@ -158,6 +170,22 @@ nonisolated enum TranscriptParser {
         // its title from the `<command-name>` line that preceded it.
         private var lastSlashCommand: String?
         private var handbackID: String?
+
+        // Where the session is, as far as moves go: the first `cwd`, then
+        // wherever each move went. Not every row's `cwd`, which follows a
+        // shell `cd` that a later `relocated` repeat would then read as a move.
+        private var movedDirectory: String?
+        // Worktree calls still waiting on their result. A `relocated` row
+        // written meanwhile is theirs, and the call draws the move itself.
+        private var pendingWorktreeTools: [String: DirectoryMove.WorktreeTool] = [:]
+        private var relocationCount = 0
+        // The CLI writes a worktree call's `relocated` row before the call's
+        // own row, so the move is first drawn as a plain one. The call's
+        // result then claims this notice and redraws it as a worktree move.
+        private var unclaimedRelocation: (messageIndex: Int, path: String)?
+        // Folders a `/cd` row announced, awaiting the CLI's note about the
+        // change, which the "Moved to" row already says.
+        private var announcedMoves: [String] = []
 
         init(includeSidechain: Bool = false) {
             self.includeSidechain = includeSidechain
@@ -180,12 +208,23 @@ nonisolated enum TranscriptParser {
                     rowUUIDsInPendingRun.insert(uuid)
                 }
             }
+            let apiMessageID = entry.type == "assistant" ? entry.message?.id : nil
+            if let uuid = entry.uuid, let apiMessageID {
+                apiMessageIDByUUID[uuid] = apiMessageID
+                for case .toolUse(let id, _, _) in entry.message?.content?.blocks ?? [] {
+                    toolUseIDsByAPIMessageID[apiMessageID, default: []].insert(id)
+                }
+            }
             if let parentUuid = entry.parentUuid, let uuid = entry.uuid {
                 allChildrenByParent[parentUuid, default: []].append(uuid)
                 if entry.type != "attachment", entry.type != "progress" {
-                    childrenByParent[parentUuid, default: []].append(
-                        BranchChild(uuid: uuid, type: entry.type, isApiErrorMessage: entry.isApiErrorMessage)
-                    )
+                    childrenByParent[parentUuid, default: []].append(BranchChild(
+                        uuid: uuid,
+                        type: entry.type,
+                        isApiErrorMessage: entry.isApiErrorMessage,
+                        apiMessageID: apiMessageID,
+                        toolResultIDs: entry.type == "user" ? Self.toolResultIDs(in: entry) : nil
+                    ))
                 }
             }
 
@@ -200,6 +239,8 @@ nonisolated enum TranscriptParser {
             if entry.isPrompt {
                 transcript.lastStopReason = nil
                 handbackID = nil
+                pendingWorktreeTools = [:]
+                unclaimedRelocation = nil
             }
             // Only the turn's latest tool call counts: an agent can keep working
             // after handing back, and a rejected hand-back delivered nothing.
@@ -218,9 +259,17 @@ nonisolated enum TranscriptParser {
             if let effort = entry.effort { transcript.effort = effort }
             if let gitBranch = entry.gitBranch { transcript.gitBranch = gitBranch }
             if let cwd = entry.cwd { transcript.cwd = cwd }
+            if movedDirectory == nil, entry.type != "relocated", let cwd = entry.cwd?.trimmedNonEmpty {
+                movedDirectory = cwd
+            }
             if let sessionID = entry.sessionId { transcript.sessionID = sessionID }
             if let planFilePath = entry.attachment?.planFilePath { transcript.planFilePath = planFilePath }
             if let permissionMode = entry.permissionMode { transcript.permissionMode = permissionMode }
+
+            if entry.type == "relocated" {
+                applyRelocation(entry)
+                return
+            }
 
             if let notice = ChatNotice.decoding(entry) {
                 appendNotice(notice, id: entry.uuid, timestamp: entry.timestamp)
@@ -228,14 +277,14 @@ nonisolated enum TranscriptParser {
             }
 
             if let prompt = entry.attachment?.userPrompt {
-                let blocks: [ChatBlock] = prompt.compactMap { block in
-                    switch block {
-                    case .text(let text):
-                        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .markdown(text)
-                    case .image(let image): .image(image)
-                    default: nil
-                    }
-                }
+                // Plume delivers a parent's mid-turn message here, wrapped like
+                // any other injected note. It doesn't separate a command from
+                // its output, so it leaves `lastSlashCommand` alone.
+                let text = prompt.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+                let command = lastSlashCommand
+                var blocks = userTextBlocks(text, isMeta: false, isCompactSummary: false)
+                lastSlashCommand = command
+                blocks += prompt.compactMap { if case .image(let image) = $0 { .image(image) } else { nil } }
                 guard !blocks.isEmpty else { return }
                 flushPendingAssistant()
                 if let uuid = entry.uuid { messageIndexByUUID[uuid] = transcript.messages.count }
@@ -243,7 +292,8 @@ nonisolated enum TranscriptParser {
                     id: entry.uuid ?? UUID().uuidString,
                     role: .user,
                     blocks: blocks,
-                    timestamp: entry.timestamp
+                    timestamp: entry.timestamp,
+                    sentID: entry.attachment?.sourceUUID
                 ))
                 return
             }
@@ -278,6 +328,9 @@ nonisolated enum TranscriptParser {
                     switch block {
                     case .text(let text):
                         pendingAssistantBlocks.append(.markdown(text))
+                        if let apiID = message.id, !pendingTextReplyIDs.contains(apiID) {
+                            pendingTextReplyIDs.append(apiID)
+                        }
                     case .thinking(let text):
                         // A redacted block, signature only. The stream merges
                         // no block for it, and an extra one here would shift
@@ -297,10 +350,14 @@ nonisolated enum TranscriptParser {
                             interactive: InteractiveToolPayload.decoding(name: name, input: input),
                             result: nil,
                             artifact: ArtifactToolCall(name: name, input: input),
-                            sentFiles: SentUserFiles(name: name, input: input)
+                            sentFiles: SentUserFiles(name: name, input: input),
+                            agentMessageSend: AgentMessageSend(name: name, input: input)
                         )
                         pendingAssistantBlocks.append(.toolCall(call))
                         pendingToolCalls[id] = .pendingAssistant(blockIndex: pendingAssistantBlocks.count - 1)
+                        if let tool = DirectoryMove.WorktreeTool(name: name, input: input) {
+                            pendingWorktreeTools[id] = tool
+                        }
                     case .image(let image):
                         pendingAssistantBlocks.append(.image(image))
                     case .toolResult, .toolReference, .ignored:
@@ -318,6 +375,8 @@ nonisolated enum TranscriptParser {
                     }
                 }
                 if pendingAssistantTimestamp == nil { pendingAssistantTimestamp = entry.timestamp }
+                if let timestamp = entry.timestamp { pendingAssistantLastWrittenAt = timestamp }
+                if let stopReason = message.stopReason { pendingAssistantStopReason = stopReason }
 
             case ("user", "user"):
                 flushPendingAssistant()
@@ -341,49 +400,31 @@ nonisolated enum TranscriptParser {
                 }
 
                 for result in results {
+                    var directoryMove = pendingWorktreeTools.removeValue(forKey: result.toolUseId).flatMap { tool in
+                        result.isError ? nil : DirectoryMove(tool, result: entry.toolUseResult)
+                    }
+                    if let move = directoryMove {
+                        movedDirectory = move.path
+                        if claimRelocation(for: move) { directoryMove = nil }
+                    }
                     applyResult(
                         toolUseId: result.toolUseId,
                         content: result.content,
                         images: result.images,
-                        isError: result.isError
+                        isError: result.isError,
+                        workflowLaunch: entry.toolUseResult?.workflowLaunch,
+                        directoryMove: directoryMove
                     )
                 }
 
                 // One line's text blocks are one unit of injected content, so
                 // they classify together rather than block by block.
                 let text = texts.joined(separator: "\n")
-                if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let kind = InjectedContent.classify(
-                        text: text,
-                        isMeta: entry.isMeta,
-                        isCompactSummary: entry.isCompactSummary,
-                        precedingCommand: lastSlashCommand
+                if !(entry.isMeta && consumeAnnouncedDirectoryNote(text)) {
+                    otherBlocks.insert(
+                        contentsOf: userTextBlocks(text, isMeta: entry.isMeta, isCompactSummary: entry.isCompactSummary),
+                        at: 0
                     )
-                    switch kind {
-                    case .slashCommand: lastSlashCommand = kind.markerLabel
-                    // The caveat sits between a command and its output.
-                    case .commandCaveat: break
-                    default: lastSlashCommand = nil
-                    }
-                    let split = (kind == .systemNote || kind.isSideSessionEvent) && !entry.isMeta
-                        ? InjectedContent.splittingLeadingSystemReminders(text)
-                        : (reminders: [], rest: "")
-                    let hasEvents = split.reminders.contains { $0.hasPrefix("<\(SideSessionEvent.tag)") }
-                    if split.rest.isEmpty && !hasEvents {
-                        otherBlocks.insert(
-                            kind.isUserProse ? .markdown(kind.bodyText(text)) : .injected(kind, text: text),
-                            at: 0
-                        )
-                    } else {
-                        let restKind = InjectedContent.classify(text: split.rest, isMeta: false)
-                        let restBlock: ChatBlock = restKind.isUserProse
-                            ? .markdown(restKind.bodyText(split.rest))
-                            : .injected(restKind, text: split.rest)
-                        let leading = hasEvents
-                            ? InjectedContent.classifyingLeading(split.reminders).map { ChatBlock.injected($0.kind, text: $0.text) }
-                            : split.reminders.map { ChatBlock.injected(.systemNote, text: $0) }
-                        otherBlocks.insert(contentsOf: leading + (split.rest.isEmpty ? [] : [restBlock]), at: 0)
-                    }
                 }
 
                 // A user message made up only of tool_results carries no
@@ -417,10 +458,55 @@ nonisolated enum TranscriptParser {
                 messageIndexByUUID: state.messageIndexByUUID,
                 parentByUUID: state.parentByUUID,
                 logicalParentByUUID: state.logicalParentByUUID,
+                apiMessageIDByUUID: state.apiMessageIDByUUID,
+                toolUseIDsByAPIMessageID: state.toolUseIDsByAPIMessageID,
                 tipUUID: state.tipUUID
             )
             TranscriptParser.nameSubagentMessages(in: &transcript.messages)
             return transcript
+        }
+
+        private static func toolResultIDs(in entry: TranscriptEntry) -> [String]? {
+            let blocks = entry.message?.content?.blocks ?? []
+            var ids: [String] = []
+            for block in blocks {
+                guard case .toolResult(let toolUseId, _, _, _) = block else { return nil }
+                ids.append(toolUseId)
+            }
+            return ids.isEmpty ? nil : ids
+        }
+
+        /// One user line's text, classified: prose, an injected marker, or
+        /// leading reminders and events split from the prose after them.
+        private mutating func userTextBlocks(_ text: String, isMeta: Bool, isCompactSummary: Bool) -> [ChatBlock] {
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+            let kind = InjectedContent.classify(
+                text: text,
+                isMeta: isMeta,
+                isCompactSummary: isCompactSummary,
+                precedingCommand: lastSlashCommand
+            )
+            switch kind {
+            case .slashCommand: lastSlashCommand = kind.markerLabel
+            // The caveat sits between a command and its output.
+            case .commandCaveat: break
+            default: lastSlashCommand = nil
+            }
+            let split = (kind == .systemNote || kind.isSideSessionEvent) && !isMeta
+                ? InjectedContent.splittingLeadingSystemReminders(text)
+                : (reminders: [], rest: "")
+            let hasEvents = split.reminders.contains { $0.hasPrefix("<\(SideSessionEvent.tag)") }
+            if split.rest.isEmpty && !hasEvents {
+                return [kind.isUserProse ? .markdown(kind.bodyText(text)) : .injected(kind, text: text)]
+            }
+            let restKind = InjectedContent.classify(text: split.rest, isMeta: false)
+            let restBlock: ChatBlock = restKind.isUserProse
+                ? .markdown(restKind.bodyText(split.rest))
+                : .injected(restKind, text: split.rest)
+            let leading = hasEvents
+                ? InjectedContent.classifyingLeading(split.reminders).map { ChatBlock.injected($0.kind, text: $0.text) }
+                : split.reminders.map { ChatBlock.injected(.systemNote, text: $0) }
+            return leading + (split.rest.isEmpty ? [] : [restBlock])
         }
 
         private mutating func flushPendingAssistant() {
@@ -430,9 +516,16 @@ nonisolated enum TranscriptParser {
                 id: pendingAssistantID ?? UUID().uuidString,
                 role: .assistant,
                 blocks: pendingAssistantBlocks,
-                timestamp: pendingAssistantTimestamp
+                timestamp: pendingAssistantTimestamp,
+                lastWrittenAt: pendingAssistantLastWrittenAt,
+                stopReason: pendingAssistantStopReason
             ))
-            if let id = pendingAssistantID { messageIndexByUUID[id] = messageIndex }
+            if let id = pendingAssistantID {
+                messageIndexByUUID[id] = messageIndex
+                for replyID in pendingTextReplyIDs {
+                    transcript.messageIDByReplyID[replyID] = replyID == id ? nil : id
+                }
+            }
             for uuid in pendingAssistantRowUUIDs { messageIndexByUUID[uuid] = messageIndex }
             for (id, location) in pendingToolCalls {
                 if case .pendingAssistant(let blockIndex) = location {
@@ -441,12 +534,22 @@ nonisolated enum TranscriptParser {
             }
             pendingAssistantBlocks = []
             pendingAssistantRowUUIDs = []
+            pendingTextReplyIDs = []
             rowUUIDsInPendingRun = []
             pendingAssistantID = nil
             pendingAssistantTimestamp = nil
+            pendingAssistantLastWrittenAt = nil
+            pendingAssistantStopReason = nil
         }
 
-        private mutating func applyResult(toolUseId: String, content: String?, images: [ChatImage], isError: Bool) {
+        private mutating func applyResult(
+            toolUseId: String,
+            content: String?,
+            images: [ChatImage],
+            isError: Bool,
+            workflowLaunch: WorkflowLaunch?,
+            directoryMove: DirectoryMove?
+        ) {
             guard let location = pendingToolCalls.removeValue(forKey: toolUseId) else { return }
             switch location {
             case .pendingAssistant(let blockIndex):
@@ -456,6 +559,8 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
+                if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
+                call.directoryMove = directoryMove
                 pendingAssistantBlocks[blockIndex] = .toolCall(call)
             case .flushedMessage(let messageIndex, let blockIndex):
                 guard transcript.messages.indices.contains(messageIndex),
@@ -465,8 +570,74 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
+                if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
+                call.directoryMove = directoryMove
                 transcript.messages[messageIndex].blocks[blockIndex] = .toolCall(call)
             }
+        }
+
+        /// A `/cd` leaves only `relocated` rows, repeated on later turns with
+        /// the same path, and a worktree call writes them too. Only one that
+        /// names a folder the session isn't already in, outside a worktree
+        /// call, is a move of its own. The row has no uuid, so its notice
+        /// takes an id from its place among relocations, which a re-parse
+        /// reproduces.
+        private mutating func applyRelocation(_ entry: TranscriptEntry) {
+            guard let cwd = entry.relocatedCwd?.trimmedNonEmpty else { return }
+            transcript.cwd = cwd
+            relocationCount += 1
+            defer { movedDirectory = cwd }
+            guard pendingWorktreeTools.isEmpty, !Self.isSameFolder(cwd, movedDirectory) else { return }
+            announcedMoves.append(cwd)
+            unclaimedRelocation = (transcript.messages.count, cwd)
+            appendNotice(
+                DirectoryMove(path: cwd).notice,
+                id: "relocated/\(relocationCount)",
+                timestamp: entry.timestamp
+            )
+        }
+
+        /// False when no plain "Moved to" row already stands for this move,
+        /// which leaves the call to draw it.
+        private mutating func claimRelocation(for move: DirectoryMove) -> Bool {
+            guard let relocation = unclaimedRelocation,
+                  Self.isSameFolder(relocation.path, move.path),
+                  transcript.messages.indices.contains(relocation.messageIndex)
+            else { return false }
+            unclaimedRelocation = nil
+            transcript.messages[relocation.messageIndex].blocks = [.notice(move.notice)]
+            return true
+        }
+
+        /// True for the CLI's reminder that the working directory changed,
+        /// when it names a folder a "Moved to" row already announced.
+        private mutating func consumeAnnouncedDirectoryNote(_ text: String) -> Bool {
+            let opening = "The session's working directory has changed to "
+            guard let start = text.range(of: opening),
+                  text[..<start.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines) == "<system-reminder>",
+                  let end = text.range(of: " (by ", range: start.upperBound..<text.endIndex)
+            else { return false }
+            let folder = String(text[start.upperBound..<end.lowerBound])
+            guard let index = announcedMoves.firstIndex(where: { Self.isSameFolder($0, folder) }) else { return false }
+            announcedMoves.remove(at: index)
+            return true
+        }
+
+        /// `relocatedCwd` is a realpath, while earlier spellings may keep a symlink.
+        private static func isSameFolder(_ path: String, _ other: String?) -> Bool {
+            guard let other else { return false }
+            // Symlinks resolve only on disk, and a removed worktree is gone,
+            // so resolve the deepest folder that still exists.
+            func canonical(_ path: String) -> String {
+                var existing = URL(fileURLWithPath: path).standardizedFileURL
+                var rest: [String] = []
+                while existing.path != "/", !FileManager.default.fileExists(atPath: existing.path) {
+                    rest.insert(existing.lastPathComponent, at: 0)
+                    existing.deleteLastPathComponent()
+                }
+                return rest.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
+            }
+            return path == other || canonical(path) == canonical(other)
         }
 
         private mutating func appendNotice(_ notice: ChatNotice, id: String?, timestamp: Date?) {
@@ -533,8 +704,9 @@ nonisolated enum TranscriptParser {
         return live
     }
 
-    /// A parent with >=2 real children (attachments never count, and a
-    /// matched `api_error` retry pair doesn't either) forked. Exactly one
+    /// A parent with >=2 real children (attachments never count, nor do a
+    /// matched `api_error` retry pair or one response's parallel tool calls)
+    /// forked. Exactly one
     /// child sits on the live path traced from the file's last row back to
     /// the root; every other child, and everything descending from it, is
     /// an abandoned branch.
@@ -545,6 +717,8 @@ nonisolated enum TranscriptParser {
         messageIndexByUUID: [String: Int],
         parentByUUID: [String: String],
         logicalParentByUUID: [String: String],
+        apiMessageIDByUUID: [String: String],
+        toolUseIDsByAPIMessageID: [String: Set<String>],
         tipUUID: String?
     ) {
         let live = liveUUIDs(upTo: tipUUID, parentByUUID: parentByUUID, logicalParentByUUID: logicalParentByUUID)
@@ -553,6 +727,14 @@ nonisolated enum TranscriptParser {
 
         for (parentUuid, children) in childrenByParent {
             guard children.count >= 2, !isApiErrorRetryPair(children) else { continue }
+            if let apiMessageID = apiMessageIDByUUID[parentUuid],
+               continuesOneResponse(
+                   children,
+                   apiMessageID: apiMessageID,
+                   toolUseIDs: toolUseIDsByAPIMessageID[apiMessageID] ?? []
+               ) {
+                continue
+            }
             transcript.forkPoints.insert(parentUuid)
             // A fork inside an abandoned branch, or one the live walk never
             // reached. Abandoning every child would hide the conversation.
@@ -627,6 +809,30 @@ nonisolated enum TranscriptParser {
         let types = Set(children.map(\.type))
         guard types == ["assistant", "system"] else { return false }
         return children.contains { $0.type == "assistant" && $0.isApiErrorMessage }
+    }
+
+    /// Parallel tool calls in one response: the CLI writes each call as its
+    /// own assistant row chained to the previous one, hangs each call's
+    /// result off its own row, and continues from any one of the results.
+    /// So a row of the response has the next row and a result as children.
+    private static func continuesOneResponse(
+        _ children: [BranchChild],
+        apiMessageID: String,
+        toolUseIDs: Set<String>
+    ) -> Bool {
+        // Two rows answering one call are two branches, not two results.
+        var answered = Set<String>()
+        return children.allSatisfy { child in
+            switch child.type {
+            case "assistant":
+                return child.apiMessageID == apiMessageID
+            case "user":
+                guard let results = child.toolResultIDs else { return false }
+                return results.allSatisfy { toolUseIDs.contains($0) && answered.insert($0).inserted }
+            default:
+                return false
+            }
+        }
     }
 
     private static func prettyPrint(_ input: [String: JSONValue]) -> String {

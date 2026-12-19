@@ -18,6 +18,7 @@ struct ChatListView: NSViewRepresentable {
     var redoContext: MessageRedoContext?
     var onOpenPlan: (() -> Void)?
     var onToggleAgentMessage: (String) -> Void = { _ in }
+    var onToggleTurn: (String) -> Void = { _ in }
     var onVisiblePieceIDs: (Set<String>) -> Void = { _ in }
     var onDetachedChange: (Bool) -> Void = { _ in }
 
@@ -31,14 +32,18 @@ struct ChatListView: NSViewRepresentable {
         controller.open(at: initialPosition)
         apply(to: controller)
         controller.subagentOpener = context.environment.chatSubagentOpener
+        controller.sessionDirectory = context.environment.chatSessionDirectory
         controller.proposalBoard = context.environment.chatProposalBoard
+        controller.repliesSentToParent = context.environment.chatRepliesSentToParent
         return controller.scrollView
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         apply(to: context.coordinator)
         context.coordinator.subagentOpener = context.environment.chatSubagentOpener
+        context.coordinator.sessionDirectory = context.environment.chatSessionDirectory
         context.coordinator.proposalBoard = context.environment.chatProposalBoard
+        context.coordinator.repliesSentToParent = context.environment.chatRepliesSentToParent
     }
 
     static func dismantleNSView(_ nsView: NSScrollView, coordinator: ChatListController) {
@@ -50,6 +55,7 @@ struct ChatListView: NSViewRepresentable {
         // comparison below cannot see.
         controller.onOpenPlan = onOpenPlan
         controller.onToggleAgentMessage = onToggleAgentMessage
+        controller.onToggleTurn = onToggleTurn
         controller.onVisiblePieceIDs = onVisiblePieceIDs
         controller.onDetachedChange = onDetachedChange
         controller.revealModel = revealModel

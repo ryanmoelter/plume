@@ -73,6 +73,8 @@ struct InfoPaneFacts: Equatable {
     struct LinearIssueFacts: Equatable, Identifiable {
         let identifier: String
         let role: LinearLinkRole
+        var sources: Set<LinearLinkSource> = []
+        var createdByAgent = false
         var title: String?
         var stateName: String?
         var stateType: LinearStateType?
@@ -116,21 +118,35 @@ struct InfoPaneFacts: Equatable {
         }
     }
 
+    /// What a subagent started, drawn under its row.
+    struct SubagentChildren: Equatable {
+        var liveSubagents: [SubagentTranscript] = []
+        var completedSubagents: [SubagentTranscript] = []
+        var backgroundTasks: [BackgroundTaskTracker.Entry] = []
+
+        var subagents: [SubagentTranscript] { liveSubagents + completedSubagents }
+    }
+
     var tabID: UUID
     var parentSession: SessionFacts?
     var childSessions: [SessionFacts] = []
     var liveSubagents: [SubagentTranscript] = []
     var completedSubagents: [SubagentTranscript] = []
+    /// `Workflow` runs, live ones first. Their agents never appear in
+    /// `liveSubagents` or `completedSubagents`.
+    var workflows: [WorkflowRun] = []
     var backgroundTasks: [BackgroundTaskTracker.Entry] = []
+    /// Keyed by the starting subagent's id. A subagent or task here is left
+    /// out of `liveSubagents`, `completedSubagents` and `backgroundTasks`.
+    var subagentChildren: [String: SubagentChildren] = [:]
     /// What the plan row reads, or nil when the conversation has no plan.
     var planTitle: String?
     /// The working directory's display name.
     var folder: String?
     /// Every folder the conversation reaches, the working directory first.
     var folderRows: [FolderRow] = []
-    /// Claude Code takes `--add-dir`; Codex has no counterpart here.
     var canEditFolders = false
-    /// Set while a folder change waits for the session to go idle.
+    /// Set while a folder change waits to take effect.
     var folderRestart: FolderRestartFacts?
     var branch: Branch?
     /// Nil when PR status is turned off or the forge cannot answer.
@@ -138,6 +154,8 @@ struct InfoPaneFacts: Equatable {
     var linkedPullRequests: [LinkedPullRequestFacts] = []
     /// Shows the pull request section with nothing in it, for its pin button.
     var canPinPullRequests = false
+    /// Nil when the branch is tracked in no stack.
+    var stack: StackFacts?
     var linear: LinearFacts?
     /// How many `/btw` questions this tab has asked.
     var sideChatCount = 0
@@ -145,13 +163,24 @@ struct InfoPaneFacts: Equatable {
     /// Nil before a session exists, since there is no bridge to attach to.
     var remoteControl: RemoteControlStatus?
 
+    /// What the collapsed pane's pull request chip shows: the stack's current
+    /// row's pull request when there is a stack, since that is what the
+    /// section shows for the branch.
+    var collapsedPullRequest: PullRequestFacts? {
+        guard let stack else { return pullRequest }
+        guard let shown = stack.rows.first(where: \.isCurrent)?.pullRequest else { return nil }
+        if let pullRequest, case .pullRequest(shown) = pullRequest.state { return pullRequest }
+        return PullRequestFacts(state: .pullRequest(shown), checkRollup: nil, forge: stack.forge)
+    }
+
     var sections: [InfoPaneSection] {
         var sections: [InfoPaneSection] = []
         if parentSession != nil { sections.append(.parentSession) }
         if !childSessions.isEmpty { sections.append(.childSessions) }
         if !liveSubagents.isEmpty || !completedSubagents.isEmpty { sections.append(.subagents) }
+        if !workflows.isEmpty { sections.append(.workflows) }
         if !backgroundTasks.isEmpty { sections.append(.backgroundTasks) }
-        if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests {
+        if pullRequest?.hasPullRequest == true || !linkedPullRequests.isEmpty || canPinPullRequests || stack != nil {
             sections.append(.pullRequests)
         }
         if linear != nil { sections.append(.linearIssues) }
@@ -170,11 +199,12 @@ struct InfoPaneFacts: Equatable {
         sections.filter { section in
             switch section {
             case .subagents: !liveSubagents.isEmpty
+            case .workflows: workflows.contains { !$0.isFinished }
             case .childSessions: true
             case .branch: branch?.isWorktree == true
             case .linearIssues: (linear?.workingCount ?? 0) > 0
             case .remoteControl: remoteControl == .on
-            case .pullRequests: pullRequest?.hasPullRequest == true
+            case .pullRequests: pullRequest?.hasPullRequest == true || stack != nil
             case .folder, .sideChat, .parentSession: false
             case .backgroundTasks, .plan, .artifacts: true
             }
@@ -183,6 +213,95 @@ struct InfoPaneFacts: Equatable {
 }
 
 extension InfoPaneFacts {
+    struct Nesting: Equatable {
+        var live: [SubagentTranscript]
+        var completed: [SubagentTranscript]
+        var backgroundTasks: [BackgroundTaskTracker.Entry]
+        var children: [String: SubagentChildren]
+    }
+
+    /// Moves each subagent and background task under the subagent that
+    /// started it. Running work nests only under a live subagent, so a folded
+    /// Completed group never hides it. A parent missing from both lists, or
+    /// one that closes a cycle, leaves its child at the top level.
+    static func nest(
+        live: [SubagentTranscript],
+        completed: [SubagentTranscript],
+        backgroundTasks: [BackgroundTaskTracker.Entry]
+    ) -> Nesting {
+        let liveIDs = Set(live.map(\.id))
+        let knownIDs = liveIDs.union(completed.map(\.id))
+        var parentByID: [String: String] = [:]
+        for subagent in live + completed {
+            guard let parent = subagent.descriptor?.parentAgentID,
+                  parent != subagent.id, knownIDs.contains(parent),
+                  liveIDs.contains(parent) || !liveIDs.contains(subagent.id)
+            else { continue }
+            parentByID[subagent.id] = parent
+        }
+        var nestedParentByID = parentByID
+        for id in parentByID.keys {
+            var visited: Set<String> = [id]
+            var current = parentByID[id]
+            while let ancestor = current, visited.insert(ancestor).inserted {
+                current = parentByID[ancestor]
+            }
+            if current == id { nestedParentByID[id] = nil }
+        }
+
+        var children: [String: SubagentChildren] = [:]
+        for subagent in live {
+            guard let parent = nestedParentByID[subagent.id] else { continue }
+            children[parent, default: SubagentChildren()].liveSubagents.append(subagent)
+        }
+        for subagent in completed {
+            guard let parent = nestedParentByID[subagent.id] else { continue }
+            children[parent, default: SubagentChildren()].completedSubagents.append(subagent)
+        }
+        var topLevelTasks: [BackgroundTaskTracker.Entry] = []
+        for task in backgroundTasks {
+            if let parent = task.parentAgentID, liveIDs.contains(parent) {
+                children[parent, default: SubagentChildren()].backgroundTasks.append(task)
+            } else {
+                topLevelTasks.append(task)
+            }
+        }
+        return Nesting(
+            live: live.filter { nestedParentByID[$0.id] == nil },
+            completed: completed.filter { nestedParentByID[$0.id] == nil },
+            backgroundTasks: topLevelTasks,
+            children: children
+        )
+    }
+
+    /// Every live subagent, nested ones included.
+    var allLiveSubagents: [SubagentTranscript] {
+        liveSubagents + liveSubagents.flatMap(liveDescendants)
+    }
+
+    /// Every task a subagent started, at any depth. Tasks nest only under live
+    /// subagents, so walking the live ones reaches them all.
+    var allNestedBackgroundTasks: [BackgroundTaskTracker.Entry] {
+        let ownersWithTasks = liveSubagents + liveSubagents.flatMap(liveDescendants)
+        return ownersWithTasks.flatMap { subagentChildren[$0.id]?.backgroundTasks ?? [] }
+    }
+
+    /// Every subagent, nested ones included.
+    var subagentCount: Int {
+        let topLevel = liveSubagents + completedSubagents
+        return topLevel.count + topLevel.reduce(0) { $0 + descendantCount(of: $1) }
+    }
+
+    private func liveDescendants(of subagent: SubagentTranscript) -> [SubagentTranscript] {
+        let nested = subagentChildren[subagent.id]?.liveSubagents ?? []
+        return nested + nested.flatMap(liveDescendants)
+    }
+
+    private func descendantCount(of subagent: SubagentTranscript) -> Int {
+        let nested = subagentChildren[subagent.id]?.subagents ?? []
+        return nested.count + nested.reduce(0) { $0 + descendantCount(of: $1) }
+    }
+
     /// Splits subagents the way the sidebar does: one still inside its linger
     /// counts as live.
     static func splitSubagents(
@@ -202,6 +321,23 @@ extension InfoPaneFacts {
             return a == b ? $0.offset < $1.offset : a > b
         }
         return sorted.map(\.element) + undated
+    }
+
+    /// Live runs first, then finished ones; within each, the run with the
+    /// most recent agent activity leads. A run with no agents yet follows
+    /// its group's dated runs.
+    static func workflows(_ runs: [String: WorkflowRun]) -> [WorkflowRun] {
+        func lastActivity(_ run: WorkflowRun) -> Date? {
+            run.agents.compactMap(\.modifiedAt).max()
+        }
+        return runs.values.sorted { lhs, rhs in
+            if lhs.isFinished != rhs.isFinished { return !lhs.isFinished }
+            switch (lastActivity(lhs), lastActivity(rhs)) {
+            case let (left?, right?): return left > right
+            case (nil, _): return false
+            case (_?, nil): return true
+            }
+        }
     }
 
     /// A state with nothing to say about a pull request is left out, rather
@@ -248,6 +384,13 @@ extension InfoPaneFacts {
 }
 
 extension InfoPaneFacts {
+    /// The pull request the linked ones leave out because the Edited row
+    /// shows it. A stack shows pins beside it instead, so a pin of the
+    /// current row's pull request keeps its Unpin action.
+    static func editedPullRequestURL(_ branch: PullRequestFacts?, stack: StackFacts?) -> URL? {
+        stack == nil ? branch?.url : nil
+    }
+
     /// Pinned first, then mentioned. Leaves out the branch's own pull
     /// request, which leads the section on its own.
     static func linkedPullRequests(
@@ -294,6 +437,8 @@ extension InfoPaneFacts {
             return LinearIssueFacts(
                 identifier: link.identifier,
                 role: link.role,
+                sources: link.sources,
+                createdByAgent: link.createdByAgent,
                 title: issue?.title,
                 stateName: issue?.stateName,
                 stateType: issue?.stateType,
@@ -373,6 +518,7 @@ enum InfoPaneSection: Equatable {
     case childSessions
     case linearIssues
     case subagents
+    case workflows
     case backgroundTasks
     case plan
     case artifacts
@@ -380,7 +526,8 @@ enum InfoPaneSection: Equatable {
     case remoteControl
     case folder
     case branch
-    /// The branch's own pull request, then pinned and mentioned ones.
+    /// The branch's stack or its own pull request, then pinned and
+    /// mentioned ones.
     case pullRequests
 }
 

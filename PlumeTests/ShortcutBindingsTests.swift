@@ -47,6 +47,66 @@ struct ShortcutBindingsTests {
         }
     }
 
+    @Test func newItemCommandsShipWithAgentOnCommandAndTerminalOnOption() {
+        #expect(ShortcutAction.newTask.defaultShortcut == MenuShortcut("n"))
+        #expect(ShortcutAction.newTerminalTask.defaultShortcut == MenuShortcut("n", modifiers: [.command, .option]))
+        #expect(ShortcutAction.newAgentTab.defaultShortcut == MenuShortcut("t"))
+        #expect(ShortcutAction.newTerminalTab.defaultShortcut == MenuShortcut("t", modifiers: [.command, .option]))
+        #expect(Array(ShortcutAction.menuActions.prefix(4)) == [.newTask, .newTerminalTask, .newAgentTab, .newTerminalTab])
+        #expect(ShortcutAction.menuActions.prefix(4).map(\.label) == ["New Agent Task", "New Terminal Task", "New Chat Tab", "New Terminal Tab"])
+    }
+
+    @Test func aBlobStoredBeforeTheNewItemActionsDecodesOntoTheirDefaults() throws {
+        let json = Data(#"{"nextTab":{"key":"j","modifiers":["option"]},"nextTask":null}"#.utf8)
+        let decoded = try JSONDecoder().decode(ShortcutBindings.self, from: json)
+
+        #expect(decoded[.nextTab] == MenuShortcut("j", modifiers: [.option]))
+        #expect(decoded[.nextTask] == nil)
+        for action in [ShortcutAction.newTask, .newTerminalTask, .newAgentTab, .newTerminalTab] {
+            #expect(decoded[action] == action.defaultShortcut)
+            #expect(!decoded.isCustomized(action))
+        }
+    }
+
+    @Test func aStoredBindingOnANewDefaultChordKeepsItAndUnbindsTheNewAction() throws {
+        let json = Data(#"{"showHome":{"key":"n","modifiers":["command","option"]}}"#.utf8)
+        let decoded = try JSONDecoder().decode(ShortcutBindings.self, from: json)
+
+        #expect(decoded[.showHome] == MenuShortcut("n", modifiers: [.command, .option]))
+        #expect(decoded[.newTerminalTask] == nil)
+        for action in [ShortcutAction.newTask, .newAgentTab, .newTerminalTab] {
+            #expect(decoded[action] == action.defaultShortcut)
+        }
+    }
+
+    @Test func noTwoDefaultOrFixedChordsCollide() {
+        let composer = ShortcutAction.composerFormattingActions.compactMap(\.defaultShortcut)
+        let chords = PlumeShortcuts.all(with: ShortcutBindings()) + composer + PlumeShortcuts.reserved
+        for (index, chord) in chords.enumerated() {
+            #expect(!chords[(index + 1)...].contains(chord), "\(chord.displayName) is bound twice")
+        }
+    }
+
+    @Test func aFindChordCannotBeRecordedOntoAnAction() {
+        var bindings = ShortcutBindings()
+        for chord in PlumeShortcuts.reserved {
+            let assigned = bindings.assign(chord, to: .sendNow)
+            #expect(!assigned)
+        }
+        #expect(bindings[.sendNow] == nil)
+        #expect(!PlumeShortcuts.all(with: bindings).contains(PlumeShortcuts.findNext))
+    }
+
+    @Test func aFindChordStoredBeforeItWasReservedFallsBackToTheDefault() throws {
+        let stored = ShortcutBindings(overrides: [.nextTab: PlumeShortcuts.findNext, .sendNow: PlumeShortcuts.findInChat])
+        let bindings = try JSONDecoder().decode(ShortcutBindings.self, from: JSONEncoder().encode(stored))
+
+        #expect(bindings[.nextTab] == ShortcutAction.nextTab.defaultShortcut)
+        #expect(bindings[.sendNow] == nil)
+        #expect(!bindings.isCustomized(.nextTab))
+        #expect(PlumeShortcuts.all(with: bindings).allSatisfy { !PlumeShortcuts.reserved.contains($0) })
+    }
+
     @Test func homeShipsWithCommandShiftH() {
         #expect(ShortcutAction.showHome.defaultShortcut == MenuShortcut("h", modifiers: [.command, .shift]))
         #expect(ShortcutBindings().conflict(for: ShortcutAction.showHome.defaultShortcut!, excluding: .showHome) == nil)
@@ -76,12 +136,12 @@ struct ShortcutBindingsTests {
     }
 
     @Test func aRecordedSendNowChordSurvivesAReload() {
-        let defaults = UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
         let chord = MenuShortcut("j", modifiers: [.command, .shift])
         AppSettings(defaults: defaults).shortcutBindings.assign(chord, to: .sendNow)
 
         #expect(AppSettings(defaults: defaults).shortcutBindings[.sendNow] == chord)
-        #expect(AppSettings(defaults: UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!).shortcutBindings[.sendNow] == nil)
+        #expect(AppSettings(defaults: ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!).shortcutBindings[.sendNow] == nil)
     }
 
     @Test func assigningOverridesOnlyThatAction() {
@@ -164,7 +224,7 @@ struct ShortcutBindingsTests {
     }
 
     @Test func settingsPersistBindingsAcrossReload() {
-        let defaults = UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         let chord = MenuShortcut("j", modifiers: [.option])
         settings.shortcutBindings.assign(chord, to: .nextTab)
@@ -175,12 +235,12 @@ struct ShortcutBindingsTests {
     }
 
     @Test func settingsDefaultToNoOverrides() {
-        let defaults = UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
         #expect(AppSettings(defaults: defaults).shortcutBindings == ShortcutBindings())
     }
 
     @Test func fullDiskAccessPromptFlagDefaultsOffAndPersists() {
-        let defaults = UserDefaults(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "ShortcutBindingsTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         #expect(!settings.hasPromptedForFullDiskAccess)
 

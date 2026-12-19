@@ -7,7 +7,7 @@ struct AppSettingsTests {
     /// A scratch `UserDefaults` suite so tests never touch the real one.
     private func makeDefaults() -> UserDefaults {
         let suiteName = "AppSettingsTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = ScratchDefaults.make(suiteName: suiteName)!
         return defaults
     }
 
@@ -15,7 +15,7 @@ struct AppSettingsTests {
     /// checks — `UserDefaults` exposes no way to read a suite's own name back.
     private func makeDefaultsWithDomainName() -> (UserDefaults, String) {
         let suiteName = "AppSettingsTests-\(UUID().uuidString)"
-        return (UserDefaults(suiteName: suiteName)!, suiteName)
+        return (ScratchDefaults.make(suiteName: suiteName)!, suiteName)
     }
 
     @Test func defaultsToClaudeCodeAndNoBasePathOverride() {
@@ -118,8 +118,8 @@ struct AppSettingsTests {
 
     @Test func codexPermissionProfileDefaultsToWorkspaceAndPersists() {
         let suite = "AppSettingsTests.codexPermissions.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = ScratchDefaults.make(suiteName: suite)!
+        ScratchDefaults.remove(suite)
         let settings = AppSettings(defaults: defaults)
         #expect(settings.defaultCodexPermissionProfile == .codexWorkspace)
         settings.defaultCodexPermissionProfileRaw = AgentPermissionPreset.codexReadOnly.id
@@ -381,7 +381,7 @@ struct AppSettingsTests {
 @MainActor
 struct RecentRemoteDeviceModelsTests {
     @Test func keepsNewestFirstWithoutDuplicatesAndCapsAtFive() {
-        let defaults = UserDefaults(suiteName: "RecentRemoteDeviceModelsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "RecentRemoteDeviceModelsTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         for id in ["a/1", "b/1", "c/1", "a/1", "d/1", "e/1", "f/1"] {
             settings.recordRemoteDeviceReservation(id)
@@ -391,7 +391,7 @@ struct RecentRemoteDeviceModelsTests {
     }
 
     @Test func removalDropsOnlyThatModelAndPersists() {
-        let defaults = UserDefaults(suiteName: "RecentRemoteDeviceModelsTests-\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "RecentRemoteDeviceModelsTests-\(UUID().uuidString)")!
         let settings = AppSettings(defaults: defaults)
         for id in ["a/1", "b/1", "c/1"] { settings.recordRemoteDeviceReservation(id) }
         settings.removeRecentRemoteDeviceModel("b/1")

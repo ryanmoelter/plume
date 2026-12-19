@@ -50,6 +50,19 @@ struct ChatSelectableText: Equatable {
         return fragments.lastIndex { $0.length > 0 }
     }
 
+    func link(at offset: Int) -> URL? {
+        guard let index = fragmentIndex(containing: offset) else { return nil }
+        let fragment = fragments[index]
+        let local = offset - fragment.start
+        for run in fragment.source.runs {
+            guard let link = run.link else { continue }
+            let start = String(fragment.source[..<run.range.lowerBound].characters).utf16.count
+            let length = String(fragment.source[run.range].characters).utf16.count
+            if start <= local, local < start + length { return link }
+        }
+        return nil
+    }
+
     /// The word at `offset`, or the run of spaces and punctuation between two
     /// words when `offset` falls in one. Words never span fragments, so two
     /// list items or table cells stay apart.
@@ -84,8 +97,9 @@ struct ChatSelectableText: Equatable {
         case let .markdown(block, _): fragments(of: block)
         case let .listSegment(segment): listFragments(segment.items)
         case let .codeSegment(segment): segment.isMermaid ? [] : [code(segment.language, segment.code)]
-        case .thinking, .toolCall, .injected, .slashCommandPrompt, .agentMessageTitle, .agentMessageToggle, .notice, .image,
+        case .thinking, .toolCall, .injected, .slashCommandPrompt, .agentPeer, .agentMessageToggle, .notice, .image,
              .working, .waitingOnSubagents: []
+        case .turnToggle, .turnSummary: []
         }
     }
 
@@ -98,7 +112,8 @@ struct ChatSelectableText: Equatable {
         case let .codeBlock(language, code):
             MermaidDocument.isMermaidFence(language: language) ? [] : [Self.code(language, code)]
         case let .table(header, _, rows): tableFragments(header: header, rows: rows)
-        case .rule: []
+        case let .details(summary, _, _): [inline(summary, at: 0, .paragraph)]
+        case .rule, .media: []
         }
     }
 

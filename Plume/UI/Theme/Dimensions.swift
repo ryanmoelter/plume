@@ -38,6 +38,10 @@ struct Dimensions: Equatable {
     /// column of its own.
     let horizontalBleedPadding: CGFloat = 12
 
+    /// The widest a chat row lays out. A row given more only centers its
+    /// bleed column in the extra, so its layout and height stop changing here.
+    var bleedRowWidth: CGFloat { bleedWidth + 2 * horizontalBleedPadding }
+
     /// Vertical breathing room around a list item.
     let verticalPadding: CGFloat = 16
 
@@ -93,9 +97,10 @@ struct Dimensions: Equatable {
     /// in a run of messages. Tight enough that a run reads as one list.
     let toolCallSpacing: CGFloat = 4
 
-    /// Gap above the working indicator when it follows other pieces of the
-    /// same message. Wider than `messageSpacing` so the indicator reads as
-    /// its own footer beneath the reply, never as more of it.
+    /// Gap above the working indicator when it follows prose in the same
+    /// message. Wider than `messageSpacing` so the indicator reads as its own
+    /// footer beneath the reply, never as more of it. After a tool call it
+    /// takes `messageBlockSpacing`, as the next step of the run.
     let workingIndicatorSpacing: CGFloat = 56
 
     private let bodySize: CGFloat

@@ -17,10 +17,16 @@ nonisolated struct SubagentDescriptor: Equatable {
     /// notification like any other, so this flag is the only thing that
     /// separates the two.
     var stoppedByUser: Bool = false
+    /// The `name` the spawning call gave it, which `SendMessage` may address
+    /// it by. Only the parent's call records it; the sidecar never does.
+    var name: String?
+    /// The phase a `Workflow` agent's sidecar places it in.
+    var workflowPhase: String?
+    /// The id of the subagent that spawned this one. The sidecar records it
+    /// only from depth 2 on; nil means the main agent spawned it.
+    var parentAgentID: String?
 
-    var isEmpty: Bool {
-        description == nil && agentType == nil && toolUseID == nil && model == nil && !stoppedByUser
-    }
+    var isEmpty: Bool { self == SubagentDescriptor() }
 
     /// `agentType: description`, matching how `ToolCallSummary` renders an
     /// `Agent` call, and falling back to whichever half exists.
@@ -50,11 +56,13 @@ nonisolated enum SubagentMetadataReader {
     static func decode(_ data: Data) -> SubagentDescriptor? {
         guard let sidecar = try? JSONDecoder().decode(Sidecar.self, from: data) else { return nil }
         let descriptor = SubagentDescriptor(
-            description: sidecar.description?.nonEmpty,
-            agentType: sidecar.agentType?.nonEmpty,
-            toolUseID: sidecar.toolUseId?.nonEmpty,
-            model: sidecar.model?.nonEmpty,
-            stoppedByUser: sidecar.stoppedByUser ?? false
+            description: sidecar.description?.trimmedNonEmpty,
+            agentType: sidecar.agentType?.trimmedNonEmpty,
+            toolUseID: sidecar.toolUseId?.trimmedNonEmpty,
+            model: sidecar.model?.trimmedNonEmpty,
+            stoppedByUser: sidecar.stoppedByUser ?? false,
+            workflowPhase: sidecar.workflowPhase?.trimmedNonEmpty,
+            parentAgentID: sidecar.parentAgentId?.trimmedNonEmpty
         )
         return descriptor.isEmpty ? nil : descriptor
     }
@@ -65,6 +73,15 @@ nonisolated enum SubagentMetadataReader {
         let toolUseId: String?
         let model: String?
         let stoppedByUser: Bool?
+        let workflowPhase: String?
+        let parentAgentId: String?
+    }
+
+    /// The id in a subagent transcript's filename, `agent-<id>.jsonl`.
+    static func agentID(forSubagentPath path: String) -> String {
+        (path as NSString).lastPathComponent
+            .replacingOccurrences(of: "agent-", with: "")
+            .replacingOccurrences(of: ".jsonl", with: "")
     }
 }
 
@@ -100,11 +117,21 @@ nonisolated enum SubagentSpawnScanner {
                 case .toolUse(let id, let name, let input):
                     guard spawnToolNames.contains(name) else { continue }
                     byToolUseID[id] = SubagentDescriptor(
-                        description: input["description"]?.stringValue?.nonEmpty,
-                        agentType: input["subagent_type"]?.stringValue?.nonEmpty,
-                        toolUseID: id
+                        description: input["description"]?.stringValue?.trimmedNonEmpty,
+                        agentType: input["subagent_type"]?.stringValue?.trimmedNonEmpty,
+                        toolUseID: id,
+                        name: input["name"]?.stringValue?.trimmedNonEmpty
                     )
                 case .toolResult(let toolUseId, let content, _, _):
+                    if let result = entry.toolUseResult, let agentID = result.agentID,
+                       let command = result.commandName {
+                        agentIDByToolUseID[toolUseId] = agentID
+                        byToolUseID[toolUseId] = SubagentDescriptor(
+                            description: SubagentSpawnScanner.skillDisplayName(command),
+                            toolUseID: toolUseId
+                        )
+                        continue
+                    }
                     guard let content, let agentID = agentID(in: content) else { continue }
                     agentIDByToolUseID[toolUseId] = agentID
                 default:
@@ -120,6 +147,14 @@ nonisolated enum SubagentSpawnScanner {
         }
     }
 
+    /// `code-review` reads as "Code Review"; a plugin prefix (`plugin:name`) is dropped.
+    static func skillDisplayName(_ command: String) -> String {
+        let bare = command.split(separator: ":").last.map(String.init) ?? command
+        return bare.split(whereSeparator: { $0 == "-" || $0 == "_" })
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            .joined(separator: " ")
+    }
+
     /// The spawn result reports the id as `agentId: <id>` on its own line.
     static func agentID(in content: String) -> String? {
         guard let range = content.range(of: "agentId:") else { return nil }
@@ -132,17 +167,24 @@ nonisolated enum SubagentSpawnScanner {
 /// What the parent transcript says about each subagent's outcome, keyed by the
 /// spawned agent's id.
 ///
-/// Every record that carries it names the agent directly, so nothing here has
-/// to go through the spawning tool call: a `toolUseResult` reports `agentId`
-/// with its status, a `task_status` attachment reports `taskId`, a
+/// Every record but one names the agent directly: a `toolUseResult` reports
+/// `agentId` with its status, a `task_status` attachment reports `taskId`, a
 /// `TaskOutput` result reports `task.task_id`, and the `<task-notification>`
 /// on a `queue-operation` line reports `task-id`.
 ///
-/// The notification is the one current CLI builds actually write. `task_status`
-/// appears nowhere in the sampled corpus, which is what left finished
-/// subagents reading `working`.
+/// The exception is the synthetic `interrupted` tool result a resumed session
+/// writes for a foreground call the CLI died inside. It names only the
+/// spawning call's `tool_use_id`, which `signal(forAgentID:toolUseID:)` joins
+/// to the agent through the sidecar's `toolUseId`.
+///
+/// Of the named records, the notification is what reports a finish.
+/// `task_status` is a snapshot the CLI writes right after a compaction, one per
+/// background task still alive, so most of them say `running`. That is why it
+/// shares the notification's mapping: a status it does not recognize yields no
+/// signal, rather than ending an agent that is still at work.
 nonisolated struct SubagentSpawnResults: Sendable, Equatable {
     private var signalsByAgentID: [String: SubagentParentSignal] = [:]
+    private var interruptedToolUseIDs: Set<String> = []
 
     init() {}
 
@@ -153,6 +195,11 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
     }
 
     mutating func consume(_ entry: TranscriptEntry) {
+        if entry.toolDenialKind == "interrupted", let blocks = entry.message?.content?.blocks {
+            for case .toolResult(let toolUseId, _, _, _) in blocks {
+                interruptedToolUseIDs.insert(toolUseId)
+            }
+        }
         if let outcome = entry.toolUseResult, let agentID = outcome.agentID {
             record(Self.signal(forStatus: outcome.status), for: agentID)
         }
@@ -163,8 +210,9 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
            let signal = Self.signal(forNotificationStatus: output.status) {
             record(signal, for: output.taskID)
         }
-        if let task = entry.attachment?.taskStatus {
-            record(Self.signal(forStatus: task.status), for: task.taskID)
+        if let task = entry.attachment?.taskStatus,
+           let signal = Self.signal(forNotificationStatus: task.status) {
+            record(signal, for: task.taskID)
         }
         if let notification = entry.taskNotification,
            let signal = Self.signal(forNotificationStatus: notification.status) {
@@ -186,15 +234,16 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
         signalsByAgentID[agentID] = signal
     }
 
-    func signal(forAgentID agentID: String) -> SubagentParentSignal? {
-        signalsByAgentID[agentID]
+    /// An interruption is only a fallback, used when no record names the agent.
+    func signal(forAgentID agentID: String, toolUseID: String?) -> SubagentParentSignal? {
+        if let signal = signalsByAgentID[agentID] { return signal }
+        guard let toolUseID, interruptedToolUseIDs.contains(toolUseID) else { return nil }
+        return .stopped
     }
 
-    /// Anything that is not a launch acknowledgement and not an outright
-    /// failure is a real report, so an unfamiliar status reads as done rather
-    /// than pinning the row at working forever.
-    /// A notification's status is a word lifted out of a plain string, so an
-    /// unrecognized one yields no signal at all rather than a wrong one.
+    /// Shared by notifications, `TaskOutput` results and `task_status`
+    /// snapshots, all of which can describe an agent still running, so an
+    /// unrecognized status yields no signal at all rather than a wrong one.
     ///
     /// `killed` and `stopped` say the agent is no longer running without
     /// saying what it did. The CLI writes them only once it has stopped, so
@@ -210,18 +259,14 @@ nonisolated struct SubagentSpawnResults: Sendable, Equatable {
         }
     }
 
+    /// A spawn result's status. Anything that is not a launch acknowledgement
+    /// and not an outright failure is a real report, so an unfamiliar status
+    /// reads as done rather than pinning the row at working forever.
     private static func signal(forStatus status: String?) -> SubagentParentSignal {
         switch status {
         case "async_launched", "forked": .launched
         case "failed", "error": .failed
         default: .completed
         }
-    }
-}
-
-nonisolated private extension String {
-    var nonEmpty: String? {
-        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 }

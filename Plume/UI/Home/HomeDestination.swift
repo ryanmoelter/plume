@@ -2,7 +2,7 @@ import Foundation
 
 /// Where in a project a task started from Home runs: one of the repository's
 /// worktrees, or a new one named from the message.
-nonisolated enum HomeWorkspaceChoice: Hashable, Sendable {
+nonisolated enum HomeWorkspaceChoice: Hashable, Sendable, Codable {
     case newWorktree
     /// The project's own folder: the repository's main checkout, or a plain
     /// folder that isn't in one.
@@ -72,6 +72,21 @@ nonisolated struct HomeWorktreeListing: Equatable, Sendable {
         return choices.first { if case .worktree(path, _) = $0 { true } else { false } } ?? fallback
     }
 
+    /// The innermost worktree that is `directory` or holds it.
+    func choice(containing directory: String) -> HomeWorkspaceChoice? {
+        let target = Self.components(of: directory)
+        return worktrees
+            .map { (worktree: $0, components: Self.components(of: $0.path)) }
+            .filter { target.starts(with: $0.components) }
+            .max { $0.components.count < $1.components.count }
+            .map { Self.choice(for: $0.worktree) }
+    }
+
+    private static func components(of path: String) -> [String] {
+        let normalized = ((path as NSString).resolvingSymlinksInPath as NSString).standardizingPath
+        return normalized.split(separator: "/").map(String.init)
+    }
+
     private static func choice(for worktree: GitWorktree) -> HomeWorkspaceChoice {
         worktree.isMain ? .projectFolder : .worktree(path: worktree.path, branch: worktree.branch)
     }
@@ -79,7 +94,7 @@ nonisolated struct HomeWorktreeListing: Equatable, Sendable {
 
 /// Group, project, workspace and subfolder for the next task Home starts. A
 /// nil group is the ungrouped section.
-nonisolated struct HomeDestination: Equatable, Sendable {
+nonisolated struct HomeDestination: Equatable, Sendable, Codable {
     var groupID: UUID?
     var projectPath: String?
     var workspace: HomeWorkspaceChoice
@@ -165,6 +180,15 @@ nonisolated struct HomeDestinationCatalog: Equatable, Sendable {
             projectPath: projectPath,
             workspace: defaultWorkspace(forProject: projectPath, preferring: recent)
         )
+    }
+
+    /// The group with its plurality project, else the default project.
+    func destination(inGroup groupID: UUID?, recentTaskID: UUID?) -> HomeDestination {
+        let projectPath = pluralityProject(inGroup: groupID)?.path
+            ?? defaultDestination(recentTaskID: recentTaskID).projectPath
+        let start = HomeDestination(groupID: groupID, projectPath: nil, workspace: .projectFolder)
+        let chosen = projectPath.map { choosingProject($0, in: start) } ?? start
+        return validated(chosen)
     }
 
     /// Projects have no workspace setting of their own, so the default is

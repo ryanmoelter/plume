@@ -5,6 +5,7 @@ nonisolated enum MentionCandidate: Identifiable, Hashable, Sendable {
     case file(FileEntry)
     case linear(LinearIssue)
     case pullRequest(PullRequestEntry)
+    case mergeRequest(PullRequestEntry)
     /// The header of a source's section, which types that source's filter
     /// prefix, `@linear:`.
     case filter(MentionQuery.Filter)
@@ -13,6 +14,7 @@ nonisolated enum MentionCandidate: Identifiable, Hashable, Sendable {
         case files
         case linear
         case pullRequests
+        case mergeRequests
     }
 
     struct FileEntry: Hashable, Sendable {
@@ -71,6 +73,7 @@ nonisolated enum MentionCandidate: Identifiable, Hashable, Sendable {
         switch self {
         case .file(let entry): "file:\(entry.path)"
         case .linear(let issue): "linear:\(issue.identifier)"
+        case .mergeRequest(let pull): "mr:\(pull.url)"
         case .pullRequest(let pull): "pr:\(pull.url)"
         case .filter(let filter): "filter:\(filter.rawValue)"
         }
@@ -82,6 +85,7 @@ nonisolated enum MentionCandidate: Identifiable, Hashable, Sendable {
         case .file: .files
         case .linear: .linear
         case .pullRequest: .pullRequests
+        case .mergeRequest: .mergeRequests
         case .filter: nil
         }
     }
@@ -96,7 +100,7 @@ nonisolated enum MentionCandidate: Identifiable, Hashable, Sendable {
         switch self {
         case .file(let entry): entry.isDirectory
         case .filter: true
-        case .linear, .pullRequest: false
+        case .linear, .pullRequest, .mergeRequest: false
         }
     }
 }

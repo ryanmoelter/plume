@@ -7,6 +7,7 @@ import Testing
 /// started: from a `.zshrc` inside a Plume tab, with the tab's tty on stdin and
 /// a command substitution's pipe on stdout. The tool never links a UI
 /// framework, so it can never become the app.
+@Suite(.hangGuard)
 struct PlumeToolLaunchTests {
     private func tool() throws -> URL {
         try #require(CommandLineHelper.bundledURL, "the test host carries no Contents/Helpers/plume")
@@ -29,7 +30,7 @@ struct PlumeToolLaunchTests {
     }
 
     @Test(arguments: [["init", "zsh"], ["init", "zsh", "--aliases"], ["help"]])
-    func pureOutputCommandExitsWithATtyOnStdin(_ arguments: [String]) throws {
+    func pureOutputCommandExitsWithATtyOnStdin(_ arguments: [String]) async throws {
         let link = FileManager.default.temporaryDirectory.appending(path: "plume-launch-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: link, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: link) }
@@ -59,39 +60,28 @@ struct PlumeToolLaunchTests {
         process.standardOutput = output
         process.standardError = terminal
 
-        let collected = Collected()
-        let drained = DispatchSemaphore(value: 0)
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
+        let (exits, exited) = AsyncStream.makeStream(of: Void.self)
+        process.terminationHandler = { _ in exited.yield() }
         try process.run()
-        // A thread of its own, not a global queue: the waits below block this
-        // test's thread, and on a small machine every parallel case blocking
-        // at once leaves a queued read no thread to run on.
+        let (drains, drained) = AsyncStream.makeStream(of: Data.self)
+        // A thread of its own: a full run can starve the dispatch pool.
         Thread {
-            collected.append(output.fileHandleForReading.readDataToEndOfFile())
-            drained.signal()
+            drained.yield(output.fileHandleForReading.readDataToEndOfFile())
         }.start()
 
-        let timedOut = exited.wait(timeout: .now() + 5) == .timedOut
-        if timedOut {
-            kill(process.processIdentifier, SIGKILL)
-            exited.wait()
+        let pid = process.processIdentifier
+        await withTaskCancellationHandler {
+            for await _ in exits { break }
+        } onCancel: {
+            kill(pid, SIGKILL)
         }
-        drained.wait()
+        var data = drains.makeAsyncIterator()
+        let collected = await data.next() ?? Data()
+        // Reading terminationReason before the reap raises an exception.
+        process.waitUntilExit()
 
-        #expect(!timedOut, "plume \(arguments.joined(separator: " ")) still running after 5 s")
+        #expect(process.terminationReason == .exit, "plume \(arguments.joined(separator: " ")) never exited")
         #expect(process.terminationStatus == 0)
-        #expect(!collected.data.isEmpty)
-    }
-
-    private final class Collected: @unchecked Sendable {
-        private let lock = NSLock()
-        private var bytes = Data()
-
-        var data: Data { lock.withLock { bytes } }
-
-        func append(_ chunk: Data) {
-            lock.withLock { bytes.append(chunk) }
-        }
+        #expect(!collected.isEmpty)
     }
 }

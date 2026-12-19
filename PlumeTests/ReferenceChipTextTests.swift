@@ -15,29 +15,13 @@ struct ReferenceChipTextTests {
 
     // MARK: - Titles
 
-    @Test func aTitleAtTheLimitIsKept() {
-        let title = String(repeating: "a", count: 40)
-        #expect(ReferenceChipText.truncatedTitle(title) == title)
-    }
-
-    @Test func aTitlePastTheLimitIsCutToAnEllipsis() {
-        let cut = ReferenceChipText.truncatedTitle(String(repeating: "a", count: 41))
-        #expect(cut == String(repeating: "a", count: 39) + "…")
-        #expect(cut.count == 40)
-    }
-
-    @Test func theCutNeverEndsOnASpace() {
-        let title = String(repeating: "a", count: 38) + " b" + String(repeating: "c", count: 10)
-        #expect(ReferenceChipText.truncatedTitle(title) == String(repeating: "a", count: 38) + "…")
-    }
-
-    @Test func theCutKeepsAnEmojiWhole() {
-        let title = String(repeating: "a", count: 38) + "👨‍👩‍👧" + String(repeating: "b", count: 5)
-        #expect(ReferenceChipText.truncatedTitle(title) == String(repeating: "a", count: 38) + "👨‍👩‍👧…")
+    @Test func aLongTitleIsKeptWhole() {
+        let title = String(repeating: "a", count: 200)
+        #expect(ReferenceChipText.collapsedTitle(title) == title)
     }
 
     @Test func whitespaceRunsCollapse() {
-        #expect(ReferenceChipText.truncatedTitle("  Fix\nthe \t layout  ") == "Fix the layout")
+        #expect(ReferenceChipText.collapsedTitle("  Fix\nthe \t layout  ") == "Fix the layout")
     }
 
     @Test(arguments: ["Fix *bold* and _em_", "Use `code` here", "A [bracket] \\ slash", "<tag> & | pipe!", "~~struck~~"])
@@ -96,6 +80,21 @@ struct ReferenceChipTextTests {
     @Test func aLinkWithNoTitleIsLeftAlone() {
         let text = "See [PLUME-1](https://linear.app/p/issue/PLUME-1)."
         #expect(rewrite(text, titles: [:]) == text)
+    }
+
+    @Test func aBareLinearMentionWithAResolutionBecomesAChip() {
+        let url = URL(string: "https://linear.app/p/issue/PLUME-1")!
+        let rewritten = ReferenceChipText.rewrite(
+            "See PLUME-1 now.",
+            title: { _, _ in nil },
+            linearMention: { identifier in identifier == "PLUME-1" ? ("Add chips", url) : nil }
+        )
+        #expect(rewritten == "See [\(chip)Add chips](\(url.absoluteString)) now.")
+    }
+
+    @Test func aBareLinearMentionWithNoResolutionIsLeftAlone() {
+        let text = "See PLUME-1 now."
+        #expect(ReferenceChipText.rewrite(text, title: { _, _ in nil }) == text)
     }
 
     @Test func imagesAndCodeAreLeftAlone() {

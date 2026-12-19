@@ -31,7 +31,7 @@ struct TabContentView: View {
                     ContentUnavailableView {
                         Label("No Tabs", systemImage: "square.on.square")
                     } description: {
-                        Text("Use the + button above to add an agent, terminal or Android emulator tab.")
+                        Text("Use the + button above to add an agent, terminal or device tab.")
                     }
                     .themeTint(colorScheme: colorScheme)
                     .frame(width: proxy.size.width, height: proxy.size.height)
@@ -92,10 +92,12 @@ struct TabContentView: View {
     private func pane(for tab: TaskTab, size: CGSize) -> some View {
         let isVisible = TabVisibility.isOnScreen(tabID: tab.id, paneTabIDs: shown)
         let placement = (isVisible ? layout : committedLayout).pane(tab.paneIndex)
-        let isFocused = TabVisibility.isFocused(tabID: tab.id, selectedTabID: task.selectedTabID)
+        let isFocused = isVisible && TabVisibility.isFocused(tabID: tab.id, selectedTabID: task.selectedTabID)
         let isUnfocusedPane = layout.isSplit && isVisible && !isFocused
         return tabContent(for: tab, isVisible: isVisible, isFocused: isFocused)
+            .modifier(TabEntranceOffset(tabID: tab.id))
             .frame(width: placement?.width ?? size.width, height: size.height)
+            .clipped()
             .paneAnchored()
             .overlay(alignment: .top) {
                 if layout.isSplit, isFocused {
@@ -112,6 +114,8 @@ struct TabContentView: View {
                     }
                 }
             }
+            // Without its own element, the pane's identifier replaces every child's.
+            .accessibilityElement(children: .contain)
             .plumeID(
                 AccessibilityID.tabPane,
                 label: tab.displayTitle,
@@ -154,6 +158,33 @@ struct TabContentView: View {
             TerminalTabHost(task: task, tab: tab, isVisible: isVisible, isFocused: isFocused)
         case .device:
             DeviceTabHost(tab: tab, isVisible: isVisible)
+        case .vm:
+            VMTabHost(tab: tab, isVisible: isVisible)
+        case .review:
+            // Holds no process, so a hidden one costs nothing unmounted.
+            if !isVisible {
+                Color.clear
+            } else if AppSettings.shared.labsReviewEnabled {
+                ReviewTabView(task: task, tab: tab, isFocused: isFocused)
+            } else {
+                ReviewLabOffPlaceholder()
+            }
+        case .reviewQueue:
+            // Unmounted while hidden, which also stops it polling.
+            if !isVisible {
+                Color.clear
+            } else if AppSettings.shared.labsReviewEnabled {
+                ReviewQueueTabView(task: task)
+            } else {
+                ReviewLabOffPlaceholder()
+            }
+        case .markdown:
+            // The document keeps its views, so a hidden tab unmounts.
+            if isVisible {
+                MarkdownEditorTabView(task: task, tab: tab, isVisible: isVisible, isFocused: isFocused)
+            } else {
+                Color.clear
+            }
         }
     }
 }

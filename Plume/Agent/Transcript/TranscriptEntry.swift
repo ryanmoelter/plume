@@ -114,6 +114,9 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
     /// A tool call's structured outcome, which is where a spawning `Task` call
     /// records the subagent it launched and whether that agent finished.
     let toolUseResult: TranscriptToolUseResult?
+    /// Why the CLI answered a tool call without a real result. `interrupted`
+    /// means the call ran but the session ended before its result was recorded.
+    let toolDenialKind: String?
     /// Set on `queue-operation` lines: `enqueue` or `dequeue`.
     let operation: String?
     /// The task notification a `queue-operation` line carries, which is how
@@ -133,6 +136,9 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
     /// Claude Code's own flag that an assistant line is an error report
     /// rather than the model speaking.
     let isApiErrorMessage: Bool
+    /// Set on `relocated` lines, which the CLI writes after moving the session
+    /// to another folder, and repeats on later turns.
+    let relocatedCwd: String?
 
     enum CodingKeys: String, CodingKey {
         case type, uuid, parentUuid, logicalParentUuid, timestamp, isSidechain, agentId, cwd, gitBranch, effort, sessionId, message
@@ -141,9 +147,11 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
         case isCompactSummary
         case attachment
         case toolUseResult
+        case toolDenialKind
         case subtype, level, content, compactMetadata, error
         case operation
         case isApiErrorMessage
+        case relocatedCwd
     }
 
     init(from decoder: Decoder) throws {
@@ -166,6 +174,7 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
         // Sometimes a bare string rather than an object, so a failure here is
         // ordinary rather than a malformed line.
         toolUseResult = try? container.decodeIfPresent(TranscriptToolUseResult.self, forKey: .toolUseResult)
+        toolDenialKind = try? container.decodeIfPresent(String.self, forKey: .toolDenialKind)
         operation = try container.decodeIfPresent(String.self, forKey: .operation)
         subtype = try container.decodeIfPresent(String.self, forKey: .subtype)
         level = try container.decodeIfPresent(String.self, forKey: .level)
@@ -175,6 +184,7 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
             try? container.decodeIfPresent(JSONValue.self, forKey: .error)
         )
         isApiErrorMessage = try container.decodeIfPresent(Bool.self, forKey: .isApiErrorMessage) ?? false
+        relocatedCwd = try? container.decodeIfPresent(String.self, forKey: .relocatedCwd)
         taskNotification = type == "queue-operation"
             ? systemContent.flatMap(TranscriptTaskNotification.init(content:))
             : nil
@@ -294,12 +304,23 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
     let status: String?
     /// Set on a `SendMessage` result that woke a finished subagent back up.
     let resumedAgentID: String?
+    /// The skill a forked `Skill` call ran, such as `code-review`. Such a
+    /// call spawns a subagent that has no `Agent` tool_use of its own.
+    let commandName: String?
     /// Set on a `TaskOutput` result, which reports the agent's state when the
     /// parent blocked on it. The CLI writes no notification for that finish.
     let task: TranscriptTaskOutput?
+    /// Set on a `Workflow` call's result.
+    let workflowLaunch: WorkflowLaunch?
+    /// Where an `EnterWorktree` went, or the worktree an `ExitWorktree` left.
+    let worktreePath: String?
+    /// Where an `ExitWorktree` went back to.
+    let restoredCwd: String?
 
     private enum CodingKeys: String, CodingKey {
-        case agentId, status, resumedAgentId, task
+        case agentId, status, resumedAgentId, task, commandName
+        case runId, taskId, workflowName, summary, transcriptDir, scriptPath
+        case worktreePath, restoredCwd
     }
 
     init(from decoder: Decoder) throws {
@@ -307,7 +328,23 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
         agentID = try? container.decodeIfPresent(String.self, forKey: .agentId)
         status = try? container.decodeIfPresent(String.self, forKey: .status)
         resumedAgentID = try? container.decodeIfPresent(String.self, forKey: .resumedAgentId)
+        commandName = (try? container.decodeIfPresent(String.self, forKey: .commandName))?.trimmedNonEmpty
         task = try? container.decodeIfPresent(TranscriptTaskOutput.self, forKey: .task)
+        worktreePath = (try? container.decodeIfPresent(String.self, forKey: .worktreePath))?.trimmedNonEmpty
+        restoredCwd = (try? container.decodeIfPresent(String.self, forKey: .restoredCwd))?.trimmedNonEmpty
+        workflowLaunch = (try? container.decodeIfPresent(String.self, forKey: .runId)).flatMap { runID in
+            let text = { (key: CodingKeys) -> String? in
+                (try? container.decodeIfPresent(String.self, forKey: key))?.trimmedNonEmpty
+            }
+            return WorkflowLaunch(
+                runID: runID,
+                taskID: text(.taskId),
+                name: text(.workflowName),
+                summary: text(.summary),
+                transcriptDirectory: text(.transcriptDir),
+                scriptPath: text(.scriptPath)
+            )
+        }
     }
 }
 
@@ -378,10 +415,13 @@ nonisolated struct TranscriptAttachment: Decodable, Sendable {
     /// the running turn. Nil for every other queued command: task
     /// notifications, and messages from agents or the harness.
     let userPrompt: [TranscriptBlock]?
+    /// The uuid the host wrote `userPrompt` under.
+    let sourceUUID: String?
 
     private enum CodingKeys: String, CodingKey {
         case type, planFilePath, taskId, status
         case prompt, commandMode, isMeta, origin
+        case sourceUUID = "source_uuid"
     }
 
     private enum OriginKeys: String, CodingKey {
@@ -403,6 +443,7 @@ nonisolated struct TranscriptAttachment: Decodable, Sendable {
             }
             : nil
         userPrompt = type == "queued_command" ? Self.userPrompt(in: container) : nil
+        sourceUUID = userPrompt == nil ? nil : try? container.decodeIfPresent(String.self, forKey: .sourceUUID)
     }
 
     /// An absent `origin` is what a stream-json host's message carries; the

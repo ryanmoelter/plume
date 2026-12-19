@@ -6,7 +6,7 @@
                      <command> [key=value ...] [--json '{...}']
 
 Commands: list, describe, invoke, setValue, readText, clickSpan, click,
-pointerDrag, hover, clear, drag, screenshot, recordStart, recordStop,
+pointerDrag, scroll, hover, clear, drag, screenshot, recordStart, recordStop,
 hierarchy, key, menu, windowSize, selection, selectText, tasks, selectTask,
 appendTurn, resize, scrollChat, injectUsage, scrollTo.
 Values parse as JSON when they can, so `target='{"id":"composer-field"}'`
@@ -127,7 +127,9 @@ def response_timeout(request):
     if request["command"] == "appendTurn":
         return 30 + request.get("repeat", 1) * (request.get("timeout", 15) + request.get("settle", 1))
     if request["command"] == "resize":
-        return 30 + request.get("steps", 8) * request.get("stepDelay", 0.016)
+        return 30 + request.get("steps", 8) * (request.get("stepDelay", 0.016) + 0.25)
+    if request["command"] == "menu.open":
+        return 30 + request.get("timeout", 2)
     if request["command"] == "scrollChat":
         return 30 + request.get("maxSeconds", 30) + request.get("settle", 0.3)
     if request["command"] != "selectTask":

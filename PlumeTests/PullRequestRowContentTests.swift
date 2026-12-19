@@ -80,6 +80,7 @@ struct PullRequestRowContentTests {
     @Test func theInfoPaneLeadingGlyphIgnoresChecks() {
         #expect(PullRequestRowContent.leadingWithoutChecks(pull(checks: passing)).label == "open")
         #expect(PullRequestRowContent.leadingWithoutChecks(pull(isDraft: true, checks: passing)).label == "draft")
+        #expect(!PullRequestRowContent.leadingWithoutChecks(pull(isDraft: true, checks: passing)).isDim)
         #expect(PullRequestRowContent.leadingWithoutChecks(pull(review: .approved, checks: passing)).label == "approved")
     }
 
@@ -92,7 +93,7 @@ struct PullRequestRowContentTests {
         )
         var merged = pull(state: .merged, review: .approved)
         merged.title = "Done"
-        #expect(PullRequestRowContent.tooltip(merged, number: 3, forgeName: "GitLab") == "PR #3 on GitLab, Done. Merged")
+        #expect(PullRequestRowContent.tooltip(merged, number: 3, forgeName: "GitLab") == "MR !3 on GitLab, Done. Merged")
         #expect(PullRequestRowContent.tooltip(nil, number: 3, forgeName: "GitHub") == "PR #3 on GitHub")
     }
 
@@ -184,13 +185,19 @@ struct InfoPanePullRequestItemTests {
         #expect(InfoPanePullRequestItem.items(branch: branch, linked: []).isEmpty)
     }
 
-    @Test func mentionedPullRequestsGroupApartFromPinnedOnes() {
+    @Test func itemsSplitIntoEditedPinnedAndMentionedGroups() {
+        let branch = InfoPaneFacts.PullRequestFacts(
+            state: .pullRequest(PullRequest(number: 1, state: .open, isDraft: false, url: "https://github.com/o/r/pull/1")),
+            checkRollup: CheckRollup.none,
+            forge: .github
+        )
         let items = InfoPanePullRequestItem.items(
-            branch: nil,
+            branch: branch,
             linked: [.init(reference: mentioned, role: .mentioned), .init(reference: pinned, role: .pinned)]
         )
         let groups = InfoPanePullRequestGroups(items)
-        #expect(groups.main.map(\.number) == [2])
+        #expect(groups.edited.map(\.number) == [1])
+        #expect(groups.pinned.map(\.number) == [2])
         #expect(groups.mentioned.map(\.number) == [3])
         #expect(groups.isGrouped)
     }
@@ -202,7 +209,8 @@ struct InfoPanePullRequestItemTests {
             linked: [.init(reference: mentioned, role: .mentioned), .init(reference: other, role: .mentioned)]
         )
         let groups = InfoPanePullRequestGroups(items)
-        #expect(groups.main.isEmpty)
+        #expect(groups.edited.isEmpty)
+        #expect(groups.pinned.isEmpty)
         #expect(groups.mentioned.map(\.number) == [3, 4])
         #expect(groups.isGrouped)
     }
@@ -215,6 +223,19 @@ struct InfoPanePullRequestItemTests {
     @Test func aLonePinnedPullRequestKeepsItsOwnRow() {
         let items = InfoPanePullRequestItem.items(branch: nil, linked: [.init(reference: pinned, role: .pinned)])
         #expect(!InfoPanePullRequestGroups(items).isGrouped)
+    }
+
+    @Test func aLoneEditedPullRequestKeepsItsOwnRow() {
+        let branch = InfoPaneFacts.PullRequestFacts(
+            state: .pullRequest(PullRequest(number: 1, state: .open, isDraft: false, url: "https://github.com/o/r/pull/1")),
+            checkRollup: CheckRollup.none,
+            forge: .github
+        )
+        let items = InfoPanePullRequestItem.items(branch: branch, linked: [])
+        #expect(!InfoPanePullRequestGroups(items).isGrouped)
+    }
+
+    @Test func noPullRequestsAreUngrouped() {
         #expect(!InfoPanePullRequestGroups([]).isGrouped)
     }
 }

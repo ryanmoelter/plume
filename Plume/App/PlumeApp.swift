@@ -14,6 +14,11 @@ struct PlumeApp: App {
         } catch {
             Log.app.error("Could not move workspaces onto tabs: \(error, privacy: .public)")
         }
+        do {
+            try TaskIntegrationsMigration.run(in: modelContainer.mainContext)
+        } catch {
+            Log.app.error("Could not move links onto tabs: \(error, privacy: .public)")
+        }
         #if DEBUG
         do {
             try SeededProviderRecovery.recover(in: modelContainer.mainContext)
@@ -30,6 +35,10 @@ struct PlumeApp: App {
         guard ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" else { return }
 
         GhosttyRuntime.shared.start()
+        PullRequestStore.shared.forgeOverride = { repository in
+            let root = ProjectRoot.root(forRepositoryDirectory: repository)
+            return AppSettings.shared.projectsConfiguration.settings(forRepository: root).forge
+        }
         PullRequestStore.shared.resolveIgnoredPendingChecks = { repository in
             let configuration = await MainActor.run { AppSettings.shared.projectsConfiguration }
             return await GitService.shared.ignoredPendingChecks(in: repository, configuration: configuration)
@@ -43,26 +52,42 @@ struct PlumeApp: App {
             // Before any view exists: a tab's environment names this socket
             // when it is built, and keeps that environment for life.
             CLIServer.shared.startIfEnabled()
+            CLICommandHandler.shared.modelContext = modelContainer.mainContext
             GitConfigSettingsImport.runOnce(modelContext: modelContainer.mainContext)
             RemoteReservationLedger.sweepAtLaunch()
             if let socket = CLIServer.shared.socketPath {
-                DeviceLeaseCoordinator.shared.start(appSocket: socket, liveTabIDs: Self.liveTabIDs(in: modelContainer.mainContext))
+                let tabs = Self.liveTabs(in: modelContainer.mainContext)
+                DeviceLeaseCoordinator.shared.start(
+                    appSocket: socket,
+                    liveTabIDs: Set(tabs.map(\.id)),
+                    deviceTabIDs: Set(tabs.filter { $0.kind == .device }.map(\.id))
+                )
+            }
+            let context = modelContainer.mainContext
+            VMManager.shared.isLiveVMTab = { TaskStore.isLiveVMTab($0, in: context) }
+            VMManager.shared.isEnabled = { AppSettings.shared.labsVMsEnabled }
+            VMManager.shared.maxVMs = { AppSettings.shared.maxConcurrentVMs }
+            VMManager.shared.admitAcrossKinds = { key, claimID, slots in
+                try await DeviceLeaseCoordinator.shared.admitVMBoot(key: key, claimID: claimID, slots: slots)
+            }
+            VMManager.shared.releaseBoot = { key, claimID in
+                await DeviceLeaseCoordinator.shared.finishVMBoot(key: key, claimID: claimID)
             }
         }
     }
 
     /// Tabs of tasks that aren't archived, which are the only ones that can hold a device lease.
-    private static func liveTabIDs(in context: ModelContext) -> Set<UUID> {
+    private static func liveTabs(in context: ModelContext) -> [TaskTab] {
         let tasks = (try? context.fetch(FetchDescriptor<WorkTask>())) ?? []
-        return Set(tasks.filter { !$0.isArchived }.flatMap { $0.tabs.map(\.id) })
+        return tasks.filter { !$0.isArchived }.flatMap(\.tabs)
     }
 
     /// Opens the store, and on failure moves it aside and starts empty rather
     /// than leaving an installed app that cannot launch. Losing the data beats
     /// having no way in; the moved-aside file keeps it recoverable by hand.
-    private static func makeModelContainer() -> ModelContainer {
+    static func makeModelContainer(at store: URL = AppPaths.storeFile) -> ModelContainer {
         let schema = Schema([TaskGroup.self, WorkTask.self, TaskTab.self])
-        let configuration = ModelConfiguration(schema: schema, url: AppPaths.storeFile)
+        let configuration = ModelConfiguration(schema: schema, url: store)
 
         do {
             try AppPaths.createDirectories()
@@ -71,7 +96,7 @@ struct PlumeApp: App {
             Log.app.error("Could not open store, moving it aside: \(error, privacy: .public)")
         }
 
-        archiveStore()
+        archiveStore(store)
 
         do {
             return try ModelContainer(for: schema, configurations: [configuration])
@@ -82,8 +107,7 @@ struct PlumeApp: App {
 
     /// SQLite keeps its write-ahead log and shared memory beside the store, so
     /// leaving them behind would corrupt the fresh one.
-    private static func archiveStore() {
-        let store = AppPaths.storeFile
+    private static func archiveStore(_ store: URL) {
         let suffix = ".\(Int(Date.now.timeIntervalSince1970)).bak"
 
         for path in [store.path, store.path + "-shm", store.path + "-wal"] {

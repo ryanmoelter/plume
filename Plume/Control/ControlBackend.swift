@@ -14,6 +14,7 @@ protocol ControlBackend {
     func clickSpan(_ params: ClickSpanParams) async throws -> ClickResult
     func click(_ params: ClickParams) async throws -> ClickResult
     func pointerDrag(_ params: PointerDragParams) async throws -> ClickResult
+    func scroll(_ params: ScrollParams) async throws -> ClickResult
     func screenshot(_ params: ScreenshotParams) throws -> ScreenshotResult
     func recordStart(_ params: RecordStartParams) throws -> RecordStartResult
     func recordStop() async throws -> RecordStopResult
@@ -32,7 +33,13 @@ protocol ControlBackend {
     func resize(_ params: ResizeParams) async throws -> ResizeResult
     func scrollChat(_ params: ScrollChatParams) async throws -> ScrollHitchReport
     func injectUsage(_ params: InjectUsageParams) async throws -> InjectUsageResult
-    func scrollTo(_ params: ScrollToParams) throws
+    func scrollTo(_ params: ScrollToParams) throws -> ScrollToResult
+    func sidebarWidth(_ params: SidebarWidthParams) throws -> SidebarWidthResult
+    func openMenu(_ params: MenuOpenParams) async throws -> PopupMenuResult
+    func menuItems() throws -> PopupMenuResult
+    func pickMenuItem(_ params: MenuPickParams) async throws -> PopupMenuResult
+    func closeMenus() async
+    func menuScreenshot(_ params: MenuScreenshotParams) throws -> ScreenshotResult
 }
 
 /// The one switch over `ControlCommand`, so a transport only moves bytes.
@@ -65,6 +72,7 @@ enum ControlDispatcher {
             case .clickSpan(let params): result = .click(try await backend.clickSpan(params))
             case .click(let params): result = .click(try await backend.click(params))
             case .pointerDrag(let params): result = .click(try await backend.pointerDrag(params))
+            case .scroll(let params): result = .click(try await backend.scroll(params))
             case .screenshot(let params): result = .screenshot(try backend.screenshot(params))
             case .recordStart(let params): result = .recordStart(try backend.recordStart(params))
             case .recordStop: result = .recordStop(try await backend.recordStop())
@@ -96,13 +104,17 @@ enum ControlDispatcher {
                 result = .tabStatus(
                     try ControlStatusCommands.setStatus(params, in: try ControlTabCommands.frontmostContext())
                 )
+            case .setTabTitle(let params):
+                result = .title(try ControlTitleCommands.setTabTitle(params, in: try ControlTabCommands.frontmostContext()))
+            case .renameTask(let params):
+                result = .title(try ControlTitleCommands.renameTask(params, in: try ControlTabCommands.frontmostContext()))
             case .startChildSession(let params):
                 result = .childSession(
                     try await ControlChildSessionCommands.start(params, in: try ControlTabCommands.frontmostContext())
                 )
             case .reportChildSession(let params):
                 result = .childSession(
-                    try ControlChildSessionCommands.report(params, in: try ControlTabCommands.frontmostContext())
+                    try await ControlChildSessionCommands.report(params, in: try ControlTabCommands.frontmostContext())
                 )
             case .proposeChildSession(let params):
                 result = .childSession(
@@ -130,11 +142,37 @@ enum ControlDispatcher {
                 )
             case .answerChildSessionOffer(let params):
                 result = .childSession(try ControlChildSessionCommands.answerOffer(params))
+            case .closeChildSession(let params):
+                result = .childSession(
+                    try await ControlChildSessionCommands.close(params, in: try ControlTabCommands.frontmostContext())
+                )
+            case .messageChildSession(let params):
+                result = .childSession(
+                    try await ControlChildSessionCommands.message(params, in: try ControlTabCommands.frontmostContext())
+                )
+            case .takeHeldChildSessionNotes(let params):
+                result = .childSession(
+                    try ControlChildSessionCommands.takeHeld(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .injectUsage(let params):
                 result = .injectUsage(try await backend.injectUsage(params))
-            case .scrollTo(let params):
-                try backend.scrollTo(params)
+            case .scrollTo(let params): result = .scrollTo(try backend.scrollTo(params))
+            case .sidebarWidth(let params): result = .sidebarWidth(try backend.sidebarWidth(params))
+            case .appearance(let params): result = .appearance(try ControlAppCommands.appearance(params))
+            case .activate(let params): result = .activate(ControlAppCommands.activate(params))
+            case .openMenu(let params): result = .popupMenu(try await backend.openMenu(params))
+            case .menuItems: result = .popupMenu(try backend.menuItems())
+            case .pickMenuItem(let params): result = .popupMenu(try await backend.pickMenuItem(params))
+            case .closeMenus:
+                await backend.closeMenus()
                 result = .empty
+            case .menuScreenshot(let params): result = .screenshot(try backend.menuScreenshot(params))
+            case .openMarkdown(let params): result = .markdown(try await ControlMarkdownCommands.open(params))
+            case .markdownState(let params): result = .markdown(try ControlMarkdownCommands.state(params))
+            case .saveMarkdown(let params): result = .markdown(try await ControlMarkdownCommands.save(params))
+            case .markdownAlert(let params): result = .markdownAlert(try await ControlMarkdownCommands.alert(params))
+            case .undoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: false))
+            case .redoMarkdown(let params): result = .markdown(try ControlMarkdownCommands.undo(params, redo: true))
             }
             return .success(id: request.id, result)
         } catch {

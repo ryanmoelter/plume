@@ -7,13 +7,13 @@ import SwiftUI
 /// rather than replacing them.
 enum AgentMessageCollapse {
     /// Lines a collapsed message shows.
-    static let lineLimit = 5
+    static let lineLimit = 3
     /// A message that would hide fewer lines than this stays whole: the
     /// "Show more" row would take nearly the room it saves.
     static let minimumHiddenLines = 4
     /// The fewest lines a clipped last piece shows. A piece that would show
     /// fewer is dropped instead, and the piece before it takes the fade.
-    static let minimumTailLines = 3
+    static let minimumTailLines = 2
 
     /// Wrapped lines the markdown would take at `width`, from a rough average
     /// glyph width. It only decides where to cut, so being a line or two out

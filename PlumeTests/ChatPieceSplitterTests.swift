@@ -201,16 +201,21 @@ struct ChatPieceSplitterTests {
         Boilerplate the reader never sees.
         """
         let result = pieces([message("m", .user, [.injected(.agentMessage(name: "plume-8b"), text: text)])])
-        #expect(result.allSatisfy { $0.wash == .agentBubble })
-        #expect(result.allSatisfy { $0.isAgentVoice })
-        #expect(result.first?.content == .agentMessageTitle(name: "plume-8b"))
+        #expect(result.first?.content == .agentPeer(AgentPeerLink(
+            direction: .from, peer: .unknown, name: "plume-8b", event: "Message"
+        )))
+        #expect(result.first?.wash == ChatPiece.Wash.none)
+        let bubble = result.dropFirst()
+        #expect(bubble.allSatisfy { $0.wash == .agentBubble })
+        #expect(bubble.allSatisfy { $0.isAgentVoice })
         #expect(result.count == 3)
         #expect(Set(result.map(\.id)).count == result.count)
-        #expect(result.first?.segment == .first)
+        #expect(bubble.first?.segment == .first)
+        #expect(bubble.first?.topInset == 0)
         #expect(result.last?.segment == .last)
     }
 
-    /// Twenty one-line paragraphs: well past the five lines a collapsed
+    /// Twenty one-line paragraphs: well past the three lines a collapsed
     /// message shows, at any width.
     private let longAgentMessage = """
         <agent-message from="a1">
@@ -230,23 +235,24 @@ struct ChatPieceSplitterTests {
 
     @Test func aLongAgentMessageStartsCollapsedToItsLeadingPieces() {
         let result = agentPieces(longAgentMessage)
-        #expect(result.map(\.id) == ["m/0"] + (0..<5).map { "m/0/\($0)" } + ["m/0/toggle"])
-        #expect(result.first?.content == .agentMessageTitle(name: "Explore: look", isSubagent: true, isExpanded: false))
-        #expect(result.last?.content == .agentMessageToggle(isExpanded: false))
-        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["m/0/4"])
-        #expect(result[5].collapsedTail == ChatPiece.CollapsedTail(lineLimit: nil))
-        #expect(result.allSatisfy { $0.agentMessageKey == "m/0" })
-        #expect(result.allSatisfy { $0.wash == .agentBubble })
-        #expect(result.last?.segment == .last)
+        #expect(result.map(\.id) == (0..<3).map { "m/0/\($0)" } + ["m/0/toggle", "m/0"])
+        #expect(result.last?.content == .agentPeer(AgentPeerLink(
+            direction: .from, peer: .subagent("a1"), name: "Explore: look", event: "Message"
+        )))
+        #expect(result[3].content == .agentMessageToggle(isExpanded: false))
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["m/0/2"])
+        #expect(result[2].collapsedTail == ChatPiece.CollapsedTail(lineLimit: nil))
+        #expect(result.dropLast().allSatisfy { $0.agentMessageKey == "m/0" })
+        #expect(result.dropLast().allSatisfy { $0.wash == .agentBubble })
+        #expect(result[3].segment == .last)
     }
 
     @Test func anExpandedAgentMessageShowsEveryPieceAndAHideRow() {
         let result = agentPieces(longAgentMessage, expanded: true)
-        #expect(result.map(\.id) == ["m/0"] + (0..<20).map { "m/0/\($0)" } + ["m/0/toggle"])
-        #expect(result.first?.content == .agentMessageTitle(name: "Explore: look", isSubagent: true, isExpanded: true))
-        #expect(result.last?.content == .agentMessageToggle(isExpanded: true))
+        #expect(result.map(\.id) == (0..<20).map { "m/0/\($0)" } + ["m/0/toggle", "m/0"])
+        #expect(result[20].content == .agentMessageToggle(isExpanded: true))
         #expect(result.allSatisfy { $0.collapsedTail == nil })
-        #expect(result.allSatisfy { $0.agentMessageKey == "m/0" })
+        #expect(result.dropLast().allSatisfy { $0.agentMessageKey == "m/0" })
     }
 
     /// The list reuses a row only while its id and place in the wash stay
@@ -271,12 +277,12 @@ struct ChatPieceSplitterTests {
     @Test func aLongFirstBlockIsClippedToTheLineLimit() {
         let paragraph = (1...40).map { "Line \($0) of one long paragraph." }.joined(separator: "\n")
         let result = agentPieces("<agent-message from=\"a1\">\n\(paragraph)\n\nAfter.\n</agent-message>")
-        #expect(result.map(\.id) == ["m/0", "m/0/0", "m/0/toggle"])
-        #expect(result[1].collapsedTail == ChatPiece.CollapsedTail(lineLimit: AgentMessageCollapse.lineLimit))
+        #expect(result.map(\.id) == ["m/0/0", "m/0/toggle", "m/0"])
+        #expect(result[0].collapsedTail == ChatPiece.CollapsedTail(lineLimit: AgentMessageCollapse.lineLimit))
     }
 
     @Test func aCollapsedMessageDoesNotEndOnALoneHeading() {
-        let body = "One.\nTwo.\nThree.\nFour.\n\n## Findings\n\n" + (1...6).map { "Line \($0) of the findings." }.joined(separator: "\n")
+        let body = "One.\nTwo.\n\n## Findings\n\n" + (1...6).map { "Line \($0) of the findings." }.joined(separator: "\n")
             + "\n\n" + (1...6).map { "More \($0)." }.joined(separator: "\n")
         let result = agentPieces("<agent-message from=\"a1\">\n\(body)\n</agent-message>")
         let tail = result.first { $0.collapsedTail != nil }
@@ -289,26 +295,26 @@ struct ChatPieceSplitterTests {
         let result = agentPieces(text)
         #expect(result.count == 2)
         #expect(result.allSatisfy { $0.agentMessageKey == nil && $0.collapsedTail == nil })
-        #expect(result.first?.content == .agentMessageTitle(name: "Explore: look", isSubagent: true, isExpanded: false))
+        #expect(result.map(\.kindName) == ["markdown.paragraph", "agentPeer"])
     }
 
-    /// Past five lines but not by enough to be worth a "Show more" row.
+    /// Past three lines but not by enough to be worth a "Show more" row.
     @Test func anAgentMessageJustPastTheLimitStaysWhole() {
-        let text = "<agent-message from=\"a1\">\n\((1...8).map { "Line \($0)." }.joined(separator: "\n\n"))\n</agent-message>"
+        let text = "<agent-message from=\"a1\">\n\((1...6).map { "Line \($0)." }.joined(separator: "\n\n"))\n</agent-message>"
         let result = agentPieces(text)
-        #expect(result.count == 9)
+        #expect(result.count == 7)
         #expect(result.allSatisfy { $0.agentMessageKey == nil })
     }
 
     @Test func theCutFadesTheLastWholePieceOrClipsALongOne() {
         // Exactly fills the budget.
-        #expect(AgentMessageCollapse.cut(lineCounts: [2, 3, 5]) == (2, nil))
-        // Room for 3 more lines of an 8-line block: clipped to them.
-        #expect(AgentMessageCollapse.cut(lineCounts: [2, 8, 5]) == (2, 3))
+        #expect(AgentMessageCollapse.cut(lineCounts: [1, 2, 5]) == (2, nil))
+        // Room for 2 more lines of an 8-line block: clipped to them.
+        #expect(AgentMessageCollapse.cut(lineCounts: [1, 8, 5]) == (2, 2))
         // Room for only one line of the next block: it is dropped instead.
-        #expect(AgentMessageCollapse.cut(lineCounts: [4, 8]) == (1, nil))
+        #expect(AgentMessageCollapse.cut(lineCounts: [2, 8]) == (1, nil))
         // The first block alone overflows.
-        #expect(AgentMessageCollapse.cut(lineCounts: [30, 2]) == (1, 5))
+        #expect(AgentMessageCollapse.cut(lineCounts: [30, 2]) == (1, 3))
     }
 
     /// An injected line is not the user speaking, so it skips the bubble.
@@ -560,13 +566,19 @@ struct ChatPieceSplitterTests {
         #expect(result[2].topInset == dimensions.blockSpacing)
     }
 
-    @Test func theWorkingIndicatorSitsWellBelowWhateverPrecedesIt() {
+    /// Well below prose, so it never reads as more of the reply, and close
+    /// under a call, as the next step of the run.
+    @Test func theWorkingIndicatorSitsWellBelowProseAndCloseUnderACall() {
         let following = pieces(
             [message("m", .assistant, [.markdown("hi")])],
             status: .working
         )
         #expect(following.last?.topInset == dimensions.workingIndicatorSpacing)
         #expect(dimensions.workingIndicatorSpacing >= dimensions.messageSpacing)
+
+        let afterCall = pieces([message("m", .assistant, [toolCall("t1")])], status: .working)
+        #expect(afterCall.map(\.id) == ["m/0", "working"])
+        #expect(afterCall.last?.topInset == dimensions.messageBlockSpacing)
 
         let alone = pieces([message("m", .assistant, [])], status: .working)
         #expect(alone.map(\.id) == ["working"])

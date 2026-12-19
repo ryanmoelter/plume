@@ -15,7 +15,7 @@ struct HomeComposerTabTests {
     private let plume = HomeProject(path: "/repos/plume", isRepository: true)
 
     init() throws {
-        defaults = try #require(UserDefaults(suiteName: "HomeComposerTabTests-\(UUID().uuidString)"))
+        defaults = try #require(ScratchDefaults.make(suiteName: "HomeComposerTabTests-\(UUID().uuidString)"))
     }
 
     // MARK: Identity
@@ -100,6 +100,25 @@ struct HomeComposerTabTests {
         #expect(fresh.provider == home.tab.provider)
         #expect(fresh.transport == home.tab.transport)
         #expect(TabLaunchChoices(fresh) == home.launchChoices)
+    }
+
+    @Test func aStartResetsModelEffortAndPermissionButKeepsTheProvider() {
+        let settings = settings()
+        let home = HomeComposerTab(id: UUID(), settings: settings)
+        home.tab.provider = .codex
+        home.tab.codexCollaborationMode = .plan
+        choosing(on: home.tab)
+        let fresh = HomeComposerTab(id: UUID(), settings: settings)
+        fresh.tab.provider = .codex
+        fresh.tab.codexCollaborationMode = .plan
+        let sent = home.launchChoices
+
+        home.didStartTask()
+
+        #expect(sent.modelRaw == "claude-test-model")
+        #expect(home.launchChoices == fresh.launchChoices)
+        #expect(home.tab.provider == .codex)
+        #expect(home.tab.codexCollaborationMode == .plan)
     }
 
     // MARK: Send
