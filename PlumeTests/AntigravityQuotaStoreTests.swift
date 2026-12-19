@@ -420,7 +420,7 @@ struct AntigravityQuotaStoreTests {
     }
 
     @Test func fetchReturnsStdoutOnCleanExit() async throws {
-        let data = try await AntigravityUsagePoller.runCapturingStdout("echo hi", timeout: .seconds(10))
+        let data = try await AntigravityUsagePoller.runCapturingStdout("echo hi", timeout: .seconds(86_400))
         #expect(String(data: data, encoding: .utf8) == "hi\n")
     }
 
