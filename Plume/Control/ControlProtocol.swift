@@ -322,13 +322,26 @@ nonisolated struct SelectTaskParams: Decodable, Equatable {
     /// Seconds to wait after each switch, so work it deferred doesn't land
     /// in the next one's measurement.
     var settle: Double = 0.3
+    var via: Via = .selection
+    /// With `via: click`, milliseconds between the mouse-down and the mouse-up.
+    var holdMs: Double?
+
+    nonisolated enum Via: String, Decodable, Equatable {
+        /// Sets the selection directly; the clock starts at the change.
+        case selection
+        /// Posts a click on the task's sidebar row; the clock starts at the
+        /// mouse-down.
+        case click
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case task, from, timeout, settle
+        case task, from, timeout, settle, via, holdMs
         case repeatCount = "repeat"
     }
 
-    init(task: String, from: String? = nil, repeatCount: Int = 1, timeout: Double = 5, settle: Double = 0.3) {
+    init(task: String, from: String? = nil, repeatCount: Int = 1, timeout: Double = 5, settle: Double = 0.3, via: Via = .selection, holdMs: Double? = nil) {
+        self.via = via
+        self.holdMs = holdMs.map { max($0, 0) }
         self.task = task
         self.from = from
         self.repeatCount = min(max(repeatCount, 1), Self.repeatLimit)
@@ -343,7 +356,9 @@ nonisolated struct SelectTaskParams: Decodable, Equatable {
             from: try c.decodeIfPresent(String.self, forKey: .from),
             repeatCount: try c.decodeIfPresent(Int.self, forKey: .repeatCount) ?? 1,
             timeout: try c.decodeIfPresent(Double.self, forKey: .timeout) ?? 5,
-            settle: try c.decodeIfPresent(Double.self, forKey: .settle) ?? 0.3
+            settle: try c.decodeIfPresent(Double.self, forKey: .settle) ?? 0.3,
+            via: try c.decodeIfPresent(Via.self, forKey: .via) ?? .selection,
+            holdMs: try c.decodeIfPresent(Double.self, forKey: .holdMs)
         )
     }
 }
@@ -656,14 +671,22 @@ nonisolated struct ClickParams: Decodable {
     var y: Double
     var windowNumber: Int?
     var clickCount: Int = 1
+    /// Milliseconds between the mouse-down and the mouse-up.
+    var holdMs: Double?
+    /// Times the click with `SwitchLatencyProbe`, from the mouse-down.
+    var measure = false
+    var timeout: Double = 5
 
-    private enum CodingKeys: String, CodingKey { case x, y, windowNumber, clickCount }
+    private enum CodingKeys: String, CodingKey { case x, y, windowNumber, clickCount, holdMs, measure, timeout }
 
-    init(x: Double, y: Double, windowNumber: Int? = nil, clickCount: Int = 1) {
+    init(x: Double, y: Double, windowNumber: Int? = nil, clickCount: Int = 1, holdMs: Double? = nil, measure: Bool = false, timeout: Double = 5) {
         self.x = x
         self.y = y
         self.windowNumber = windowNumber
         self.clickCount = clickCount
+        self.holdMs = holdMs.map { max($0, 0) }
+        self.measure = measure
+        self.timeout = max(timeout, 0.1)
     }
 
     init(from decoder: Decoder) throws {
@@ -672,6 +695,9 @@ nonisolated struct ClickParams: Decodable {
         y = try c.decode(Double.self, forKey: .y)
         windowNumber = try c.decodeIfPresent(Int.self, forKey: .windowNumber)
         clickCount = try c.decodeIfPresent(Int.self, forKey: .clickCount) ?? 1
+        holdMs = try c.decodeIfPresent(Double.self, forKey: .holdMs).map { max($0, 0) }
+        measure = try c.decodeIfPresent(Bool.self, forKey: .measure) ?? false
+        timeout = max(try c.decodeIfPresent(Double.self, forKey: .timeout) ?? 5, 0.1)
     }
 }
 
@@ -1094,6 +1120,8 @@ nonisolated struct ClickResult: Codable, Equatable {
     /// The class of the view the mouse-down hit-tested to, which is the view
     /// AppKit sends it to.
     var view: String?
+    /// The click's timing, when `measure` asked for it.
+    var latency: SwitchLatencyMeasurement?
 
     init(rect: Rect, windowNumber: Int, view: String? = nil) {
         self.rect = rect

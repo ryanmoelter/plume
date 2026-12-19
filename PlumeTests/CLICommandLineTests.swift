@@ -85,6 +85,9 @@ struct CLICommandLineTests {
     @Test func presenceAndInitParse() throws {
         #expect(try parse(["presence"]) == .presence(json: false))
         #expect(try parse(["presence", "--json"]) == .presence(json: true))
+        #expect(try parse(["quota"]) == .quota(json: false))
+        #expect(try parse(["quota", "--json"]) == .quota(json: true))
+        #expect(throws: CLIUsageError.self) { try parse(["quota", "--bogus"]) }
         #expect(try parse(["init", "zsh"]) == .shellInit(aliasNames: []))
         #expect(try parse(["init", "zsh", "--aliases"]) == .shellInit(aliasNames: ["wt", "stack"]))
         #expect(try parse(["init", "zsh", "--alias", "stack"]) == .shellInit(aliasNames: ["stack"]))

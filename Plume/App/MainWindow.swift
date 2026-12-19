@@ -23,6 +23,7 @@ struct MainWindow: View {
     /// Read only by the column-width modifiers, so a resize re-runs them
     /// rather than this whole view.
     @State private var columnWidths = WindowColumnWidths()
+    @State private var search = ConversationSearchModel()
 
     @Query(filter: #Predicate<WorkTask> { !$0.isArchived }, sort: \WorkTask.orderIndex)
     private var tasks: [WorkTask]
@@ -219,6 +220,11 @@ struct MainWindow: View {
         selectedTask.flatMap { $0.isSurface ? nil : $0 }
     }
 
+    fileprivate func searchConversations() {
+        if columnVisibility == .detailOnly { columnVisibility = .all }
+        search.requestFocus()
+    }
+
     fileprivate func newAgentTask() {
         HomeComposerTab.shared.compose(from: selectedWorkTask)
         choose(.home)
@@ -265,7 +271,8 @@ struct MainWindow: View {
             requestArchive: { requestRemoval(of: $0, verb: .archive) },
             requestDelete: { requestRemoval(of: $0, verb: .delete) },
             newAgentTask: newAgentTask,
-            newTerminalTask: newTerminalTask
+            newTerminalTask: newTerminalTask,
+            search: search
         )
         .modifier(SidebarColumnWidth(task: selectedTask, widths: columnWidths))
         .plumeControlsHidden(columnVisibility == .detailOnly)
@@ -309,6 +316,8 @@ struct MainWindow: View {
                     isEnabled: splitToggle != nil
                 ) { splitToggle?() }
                 .focusedSceneValue(\.showHomeAction) { window.choose(.home) }
+                .focusedSceneValue(\.searchConversationsAction, window.searchConversations)
+                .plumeMenuItem(AccessibilityID.searchConversationsInvoke, invoke: window.searchConversations)
                 .focusedSceneValue(\.selectAdjacentTask) { offset in
                     let destination = SidebarKeyboardNavigation.destination(
                         from: window.selection,
@@ -413,6 +422,9 @@ struct MainWindow: View {
     /// A selection the user or a route chose, which Home's composer starts
     /// from. Writing `selection` directly leaves the remembered task alone.
     private func choose(_ newSelection: SidebarSelection?) {
+        #if DEBUG
+        SwitchLatencyProbe.mark("selected")
+        #endif
         let surfaceID = newSelection?.taskID.flatMap { _ in TaskStore.existingReviewsSurface(in: context)?.id }
         let available = newSelection?
             .normalized(reviewsSurfaceID: surfaceID)

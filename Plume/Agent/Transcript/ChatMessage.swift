@@ -121,6 +121,9 @@ nonisolated struct ToolCall: Identifiable, Equatable {
     /// Set on a `Workflow` call once its result names the run it launched.
     var workflowLaunch: WorkflowLaunch?
     var agentMessageSend: AgentMessageSend?
+    /// Set once an `EnterWorktree` or `ExitWorktree` call succeeds, which
+    /// then draws as a "Moved to" row.
+    var directoryMove: DirectoryMove?
 
     /// A send that went through. Until its result arrives, or when it
     /// failed, the call draws as a plain tool row.

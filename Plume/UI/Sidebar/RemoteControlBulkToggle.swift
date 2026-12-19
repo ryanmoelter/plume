@@ -98,7 +98,7 @@ struct TaskRemoteControlAllButton: View {
     static func title(for task: WorkTask) -> String {
         let states = RemoteControlEndpoint.agents(in: task).map(\.isOn)
         let target = RemoteControlBulkTarget.majorityTarget(for: states)
-        return "Turn \(target ? "On" : "Off") Remote Control for All Agents"
+        return "\(target ? "Connect" : "Disconnect") Remote Control (All)"
     }
 
     var body: some View {

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.22.0-beta.4 (52)
+
+- Search all your conversations from the sidebar
+- Move a chat to another folder with `/cd`
+- Show a background task's output
+- Make switching tabs and tasks faster
+- Cycle models with ⌥⇥ and providers with ⌥⇧⇥ before a chat starts (WIP, rough)
+- Let agents check your Claude usage with `plume quota`
+- Misc fixes
+  - Keep Home's draft project selection across relaunches
+  - Keep images and videos visible in a collapsed turn
+  - Close a device tab when its lease is released
+  - Name skill subagents after their skill (e.g. "Review"), instead of a string of digits
+  - Use more consistent language and title case in menus
+
 ## 0.22.0-beta.3 (51)
 
 - Faster, smoother transitions between tasks and tabs

@@ -27,12 +27,12 @@ struct TaskRowView: View {
     }
 
     static let inactiveTintOpacity = 0.7
-    private static func tintOpacity(isInactive: Bool) -> Double { isInactive ? inactiveTintOpacity : 1 }
+    fileprivate static func tintOpacity(isInactive: Bool) -> Double { isInactive ? inactiveTintOpacity : 1 }
 
     /// Live status once the engine knows the task; the persisted snapshot
     /// covers the window before any agent has run this launch. Aggregates
-    /// every tab, so `body` reads it once.
-    private var liveStatus: TaskStatus {
+    /// every tab, so a `body` reads it once.
+    static func liveStatus(of task: WorkTask) -> TaskStatus {
         let live = StatusEngine.shared.status(forTask: task.id, tabIDs: task.liveTabs.map(\.id))
         return live == .notStarted ? task.lastStatus.afterRelaunch : live
     }
@@ -229,9 +229,9 @@ struct TaskRowView: View {
     }
 
     var body: some View {
-        let status = liveStatus
+        let status = Self.liveStatus(of: task)
         let isInactive = Self.isInactive(status: status, tabKinds: task.liveTabs.map(\.kind))
-        let isUnread = self.isUnread(status: status)
+        let isUnread = Self.isUnread(task, status: status)
         let nestedAgentTabs = TaskStore.nestedAgentTabs(of: task)
         let titleProvider = showsAgentProviders ? TaskRowDetails.titleProvider(in: nestedAgentTabs) : nil
         let agentTabIDs = nestedAgentTabs.map(\.item.id)
@@ -437,7 +437,7 @@ struct TaskRowView: View {
             .font(font)
             .imageScale(.small)
             .foregroundStyle(ChatRole.attention(for: colorScheme))
-            .help("Remote control is on")
+            .help("Remote Control is on")
     }
 
     private func detachedChildMarker(label: String) -> some View {
@@ -473,19 +473,7 @@ struct TaskRowView: View {
     }
 
     private func icon(isInactive: Bool) -> AnyView? {
-        task.iconName.map { AnyView(taskIcon($0, isInactive: isInactive)) }
-    }
-
-    private func taskIcon(_ name: String, isInactive: Bool) -> some View {
-        let appearance = appearance
-        let style = appearance.iconTint.flatMap(theme.colors.color(for:)).map { AnyShapeStyle($0.opacity(Self.tintOpacity(isInactive: isInactive))) }
-            ?? AnyShapeStyle((isInactive ? Emphasis.secondary : .primary).textHierarchy)
-        return IconTransition(symbol: name) { name in
-            Image(systemName: name)
-                .symbolRenderingMode(SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons))
-                .fontWeight(appearance.weight)
-                .foregroundStyle(style)
-        }
+        task.iconName.map { AnyView(SidebarTaskIcon(task: task, name: $0, isInactive: isInactive)) }
     }
 
     /// Switching agent tabs can rename the task, so the title wipes rather
@@ -612,10 +600,10 @@ struct TaskRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, Self.lineSpacing / 2)
                 .contentShape(.rect)
-                .simultaneousGesture(TapGesture().onEnded {
+                .onPress {
                     TaskRowClick.claim()
                     selectAgentTab(tabID)
-                })
+                }
                 .plumeHover { hovering in
                     if hovering {
                         hoveredLines.insert(index)
@@ -655,10 +643,9 @@ struct TaskRowView: View {
         .animation(AgentGroupBar.fade, value: isHoveringCapToggle)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
-        .simultaneousGesture(TapGesture().onEnded {
-            TaskRowClick.claim()
-            toggleAgentCap()
-        })
+        // The row's press picks its tab, so the claim comes with the press.
+        .onPress(perform: TaskRowClick.claim)
+        .simultaneousGesture(TapGesture().onEnded(toggleAgentCap))
         .plumeHover { isHoveringCapToggle = $0 }
         .onDisappear { isHoveringCapToggle = false }
         .plumeID(
@@ -878,7 +865,7 @@ struct TaskRowView: View {
         return references.filter { seen.insert($0).inserted }
     }
 
-    private func isUnread(status: TaskStatus) -> Bool {
+    static func isUnread(_ task: WorkTask, status: TaskStatus) -> Bool {
         UnreadStore.showsUnread(
             taskStatus: status,
             hasUnreadTab: UnreadStore.shared.hasUnread(among: TaskStore.unreadSourceTabIDs(of: task))
@@ -909,5 +896,26 @@ extension TaskRowView: Equatable {
         lhs.task === rhs.task
             && lhs.isSelected == rhs.isSelected
             && lhs.showsAgentProviders == rhs.showsAgentProviders
+    }
+}
+
+/// A task's symbol in the sidebar, in its appearance's tint and weight.
+struct SidebarTaskIcon: View {
+    let task: WorkTask
+    let name: String
+    let isInactive: Bool
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let appearance = SidebarTaskAppearance(task: task, settings: .shared)
+        let style = appearance.iconTint.flatMap(theme.colors.color(for:))
+            .map { AnyShapeStyle($0.opacity(TaskRowView.tintOpacity(isInactive: isInactive))) }
+            ?? AnyShapeStyle((isInactive ? Emphasis.secondary : .primary).textHierarchy)
+        IconTransition(symbol: name) { name in
+            Image(systemName: name)
+                .symbolRenderingMode(SidebarIcons.renderingMode(twoTone: AppSettings.shared.sidebarTwoToneIcons))
+                .fontWeight(appearance.weight)
+                .foregroundStyle(style)
+        }
     }
 }

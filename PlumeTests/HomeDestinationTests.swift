@@ -256,7 +256,7 @@ struct HomeTaskStarterTests {
             configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
         )
         context = ModelContext(container)
-        defaults = try #require(UserDefaults(suiteName: "HomeTaskStarterTests-\(UUID().uuidString)"))
+        defaults = try #require(ScratchDefaults.make(suiteName: "HomeTaskStarterTests-\(UUID().uuidString)"))
     }
 
     @Test func aDirectoryPlanCreatesAnAgentTaskInItsGroup() throws {

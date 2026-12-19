@@ -77,6 +77,27 @@ struct SubagentDescriptorTests {
         #expect(descriptors["a807fe56"]?.toolUseID == "toolu_1")
     }
 
+    @Test func aForkedSkillIsNamedForTheSkill() {
+        let descriptors = SubagentSpawnScanner.descriptors(in: data([
+            #"""
+            {"type":"assistant","uuid":"a1","isSidechain":false,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Skill","input":{"skill":"code-review","args":"high main...HEAD"}}]}}
+            """#,
+            #"""
+            {"type":"user","uuid":"u1","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","content":"Skill completed (forked execution)."}]},"toolUseResult":{"success":true,"commandName":"code-review","status":"forked","agentId":"a5c8ad46fa6b6a3c2","result":"[]"}}
+            """#,
+        ]))
+
+        #expect(descriptors["a5c8ad46fa6b6a3c2"]?.description == "Code Review")
+        #expect(descriptors["a5c8ad46fa6b6a3c2"]?.agentType == nil)
+        #expect(descriptors["a5c8ad46fa6b6a3c2"]?.label(fallback: "x") == "Code Review")
+        #expect(descriptors["a5c8ad46fa6b6a3c2"]?.toolUseID == "toolu_9")
+    }
+
+    @Test func skillNamesReadAsTitles() {
+        #expect(SubagentSpawnScanner.skillDisplayName("code-review") == "Code Review")
+        #expect(SubagentSpawnScanner.skillDisplayName("plugin:simplify") == "Simplify")
+    }
+
     @Test func theOlderAgentToolNameIsScannedToo() {
         let descriptors = SubagentSpawnScanner.descriptors(in: data([
             #"""

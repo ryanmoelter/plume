@@ -358,6 +358,7 @@ private struct TabChip: View {
     let moveToNewTask: () -> Void
 
     @State private var isHovering = false
+    @State private var isHoveringClose = false
     @State private var isConfirmingStartFresh = false
     @State private var isConfirmingTransportSwitch = false
     @State private var isConfirmingRefresh = false
@@ -484,6 +485,7 @@ private struct TabChip: View {
                 .buttonStyle(.plain)
                 .opacity(isHovering ? 1 : 0)
                 .allowsHitTesting(isHovering)
+                .plumeHover { isHoveringClose = $0 }
                 .help("Close tab")
                 .accessibilityLabel("Close tab")
                 .plumeID(AccessibilityID.tabChipClose, label: controlLabel, invoke: close)
@@ -497,9 +499,8 @@ private struct TabChip: View {
         .padding(.vertical, 4)
         .background { TabChipWash(kind: TabChipWashKind(isSelected: isSelected, isShown: isShown), cornerRadius: 6) }
         .contentShape(.rect)
-        // Simultaneous, not exclusive: a plain `.onTapGesture` claims the
-        // mouse-down, and the chip's drag never starts.
-        .simultaneousGesture(TapGesture().onEnded(select))
+        // A press on the close button would otherwise switch to the tab it closes.
+        .onPress { if !isHoveringClose { select() } }
         .plumeHover { isHovering = $0 }
         .plumeID(
             AccessibilityID.tabChip,

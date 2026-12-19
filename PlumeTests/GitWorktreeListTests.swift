@@ -66,8 +66,8 @@ struct RecentFoldersTests {
     /// shared defaults — which the app's own launch migration also writes.
     private func withStoredList(_ paths: [String], _ body: (UserDefaults) -> Void) {
         let name = "plume-recent-tests-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: name) else { return }
-        defer { defaults.removePersistentDomain(forName: name) }
+        guard let defaults = ScratchDefaults.make(suiteName: name) else { return }
+        defer { ScratchDefaults.remove(name) }
         defaults.set(paths, forKey: "recentRepositories")
         body(defaults)
     }

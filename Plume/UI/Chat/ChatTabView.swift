@@ -34,6 +34,7 @@ struct ChatTabView: View, ThemedView {
     /// id rather than the value so the overlay follows the subagent's live
     /// re-reads instead of freezing at the moment it was opened.
     @State private var openSubagentID: String?
+    @State private var openBackgroundTask: BackgroundTaskOutputTarget?
     /// Whether the `/btw` side-questions panel is open. Independent of
     /// `openSubagentID`: unlike a subagent, there's no per-question row in the
     /// chat to open one from, so this is a single on/off toggle for the tab.
@@ -725,6 +726,26 @@ struct ChatTabView: View, ThemedView {
             }
         }
         .overlay {
+            if let openBackgroundTask {
+                BackgroundTaskOutputOverlay(
+                    target: openBackgroundTask,
+                    isRunning: BackgroundTaskTracker.shared.inFlight(tabID: tab.id).contains { $0.id == openBackgroundTask.id },
+                    glass: planGlass,
+                    onOpenInTerminal: { path in
+                        BackgroundTaskOutputOverlay.openInTerminal(
+                            path: path, beside: tab, in: task, context: modelContext
+                        )
+                        self.openBackgroundTask = nil
+                    },
+                    onClose: { self.openBackgroundTask = nil }
+                )
+                .id(openBackgroundTask.id)
+                .environment(\.chatFontSize, CGFloat(settings.chatFontSize))
+                .plumeTheme(bodySize: CGFloat(settings.chatFontSize))
+                .transition(BackgroundTaskOutputOverlay.PanelTransition())
+            }
+        }
+        .overlay {
             if isSideChatShown, let sideQuestionSession {
                 SideQuestionsOverlay(sideQuestions: sideQuestionSession.sideQuestions, glass: planGlass,
                                      onCancel: (headlessSession as? CodexSession)?.cancelSideQuestion) {
@@ -737,6 +758,18 @@ struct ChatTabView: View, ThemedView {
         }
         .animation(.snappy(duration: 0.22), value: planPresentation)
         .animation(.snappy(duration: 0.22), value: openSubagentID)
+        .animation(.snappy(duration: 0.22), value: openBackgroundTask)
+        // One panel over the chat at a time: a pinned info pane stays
+        // clickable under the output overlay, and both would claim Esc.
+        .onChange(of: openBackgroundTask) { _, target in
+            guard target != nil else { return }
+            openSubagentID = nil
+            isSideChatShown = false
+            if planPresentation.isExpanded { dismissPlanPanel() }
+        }
+        .onChange(of: openSubagentID != nil || isSideChatShown || planPresentation.isExpanded) { _, opened in
+            if opened { openBackgroundTask = nil }
+        }
         .onChange(of: planPresentation) { _, presentation in
             guard presentation == .expanded, planApproval.showsApprovalOptions else {
                 planFeedbackFocused = false
@@ -1440,6 +1473,7 @@ struct ChatTabView: View, ThemedView {
             },
             onPin: pinInfoPane,
             onOpenSubagent: { openSubagentID = $0.id },
+            onOpenBackgroundTask: tab.provider == .claudeCode ? { openBackgroundTask = $0 } : nil,
             onOpenPlan: openPlan,
             onOpenSideChat: { isSideChatShown = true },
             remoteControlSession: headlessSession,
@@ -1516,6 +1550,8 @@ struct ChatTabView: View, ThemedView {
         newTab.workspace = TabDirectoryStore.shared.currentWorkspace(of: tab)
         newTab.transport = .headless
         newTab.agentSessionID = newSessionID
+        newTab.inheritMove(from: tab, parentSessionID: resumeSessionID, forkSessionID: newSessionID)
+        try? modelContext.save()
         // Derived here, because `persistHeadlessSessionID` only derives it for
         // an id it has not already seen — and the fork's id is recorded above,
         // before the CLI reports it. Without the path the tab watches nothing,

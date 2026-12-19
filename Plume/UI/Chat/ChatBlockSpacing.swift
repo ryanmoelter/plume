@@ -18,10 +18,10 @@ enum ChatBlockSpacing {
     /// draws as the same one-line disclosure as a call, so it joins the run
     /// rather than opening a message-sized gap in the middle of it. A message
     /// between agents draws as a bubble, sent through a call or not, so it
-    /// keeps the full gap.
+    /// keeps the full gap, and so does a move, which draws as a notice.
     static func kind(of block: ChatBlock) -> Kind {
         switch block {
-        case .toolCall(let call): return call.deliveredSend != nil ? .other : .toolCall
+        case .toolCall(let call): return call.deliveredSend != nil || call.directoryMove != nil ? .other : .toolCall
         case .injected(.skill, _), .injected(.systemNote, _): return .toolCall
         case .injected(.sideSessionEvent(let event), _): return event.kind == .other ? .toolCall : .other
         default: return .other

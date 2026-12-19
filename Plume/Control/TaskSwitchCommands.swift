@@ -53,30 +53,51 @@ extension InProcessControlBackend {
                 _ = await measureSwitch(to: source, in: window, timeout: params.timeout)
                 try await Task.sleep(for: .seconds(params.settle))
             }
-            samples.append(await measureSwitch(to: target, in: window, timeout: params.timeout))
+            samples.append(await measureSwitch(to: target, in: window, timeout: params.timeout, via: params.via, holdMs: params.holdMs))
             try await Task.sleep(for: .seconds(params.settle))
         }
         return SwitchLatencyReport(samples: samples)
     }
 
     private func measureSwitch(
-        to task: WorkTask, in window: CLICommandHandler.WindowRegistration, timeout: Double
+        to task: WorkTask, in window: CLICommandHandler.WindowRegistration, timeout: Double,
+        via: SelectTaskParams.Via = .selection, holdMs: Double? = nil
     ) async -> SwitchLatencyMeasurement {
         let tab = focusedTab(of: task)
         let target = tab.flatMap(ContentReadiness.Target.init)
-        return await withCheckedContinuation { continuation in
-            SwitchLatencyProbe.begin(
-                TitleStore.shared.displayTitle(for: task),
-                tabID: tab?.id,
-                expectsRows: tab.map(expectsRows) ?? false,
-                timeout: timeout,
-                awaitsReady: target != nil
-            ) { continuation.resume(returning: $0) }
+        let title = TitleStore.shared.displayTitle(for: task)
+        let awaitReady = {
             if let target {
                 ContentReadiness.shared.whenReady([target], timeout: timeout) { outcome in
                     if outcome == .ready { SwitchLatencyProbe.noteReady() }
                 }
             }
+        }
+        if via == .click, let row = ControlRegistry.shared.entries(id: AccessibilityID.taskRow, label: title).first?.entry,
+           let hostWindow = row.window {
+            // The title line, clear of the nested agent lines.
+            let point = WindowGeometry.appKitPoint(
+                fromTopLeft: CGPoint(x: row.frame.midX, y: row.frame.minY + min(10, row.frame.height / 2)),
+                contentHeight: hostWindow.contentView?.bounds.height ?? 0
+            )
+            let hold = holdMs.map { Duration.milliseconds($0) } ?? SyntheticClick.releaseDelay
+            let measured = await SwitchLatencyProbe.measureClick(
+                title, timeout: timeout, tabID: tab?.id, expectsRows: tab.map(expectsRows) ?? false,
+                awaitsReady: target != nil, beforeClick: awaitReady
+            ) {
+                await SyntheticClick.perform(at: point, in: hostWindow, hold: hold)
+            }
+            if let measured { return measured }
+        }
+        return await withCheckedContinuation { continuation in
+            SwitchLatencyProbe.begin(
+                title,
+                tabID: tab?.id,
+                expectsRows: tab.map(expectsRows) ?? false,
+                timeout: timeout,
+                awaitsReady: target != nil
+            ) { continuation.resume(returning: $0) }
+            awaitReady()
             SwitchLatencyProbe.time("reveal") { window.reveal(task.id) }
         }
     }

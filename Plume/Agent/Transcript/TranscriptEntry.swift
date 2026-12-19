@@ -136,6 +136,9 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
     /// Claude Code's own flag that an assistant line is an error report
     /// rather than the model speaking.
     let isApiErrorMessage: Bool
+    /// Set on `relocated` lines, which the CLI writes after moving the session
+    /// to another folder, and repeats on later turns.
+    let relocatedCwd: String?
 
     enum CodingKeys: String, CodingKey {
         case type, uuid, parentUuid, logicalParentUuid, timestamp, isSidechain, agentId, cwd, gitBranch, effort, sessionId, message
@@ -148,6 +151,7 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
         case subtype, level, content, compactMetadata, error
         case operation
         case isApiErrorMessage
+        case relocatedCwd
     }
 
     init(from decoder: Decoder) throws {
@@ -180,6 +184,7 @@ nonisolated struct TranscriptEntry: Decodable, Sendable {
             try? container.decodeIfPresent(JSONValue.self, forKey: .error)
         )
         isApiErrorMessage = try container.decodeIfPresent(Bool.self, forKey: .isApiErrorMessage) ?? false
+        relocatedCwd = try? container.decodeIfPresent(String.self, forKey: .relocatedCwd)
         taskNotification = type == "queue-operation"
             ? systemContent.flatMap(TranscriptTaskNotification.init(content:))
             : nil
@@ -299,15 +304,23 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
     let status: String?
     /// Set on a `SendMessage` result that woke a finished subagent back up.
     let resumedAgentID: String?
+    /// The skill a forked `Skill` call ran, such as `code-review`. Such a
+    /// call spawns a subagent that has no `Agent` tool_use of its own.
+    let commandName: String?
     /// Set on a `TaskOutput` result, which reports the agent's state when the
     /// parent blocked on it. The CLI writes no notification for that finish.
     let task: TranscriptTaskOutput?
     /// Set on a `Workflow` call's result.
     let workflowLaunch: WorkflowLaunch?
+    /// Where an `EnterWorktree` went, or the worktree an `ExitWorktree` left.
+    let worktreePath: String?
+    /// Where an `ExitWorktree` went back to.
+    let restoredCwd: String?
 
     private enum CodingKeys: String, CodingKey {
-        case agentId, status, resumedAgentId, task
+        case agentId, status, resumedAgentId, task, commandName
         case runId, taskId, workflowName, summary, transcriptDir, scriptPath
+        case worktreePath, restoredCwd
     }
 
     init(from decoder: Decoder) throws {
@@ -315,7 +328,10 @@ nonisolated struct TranscriptToolUseResult: Decodable, Sendable {
         agentID = try? container.decodeIfPresent(String.self, forKey: .agentId)
         status = try? container.decodeIfPresent(String.self, forKey: .status)
         resumedAgentID = try? container.decodeIfPresent(String.self, forKey: .resumedAgentId)
+        commandName = (try? container.decodeIfPresent(String.self, forKey: .commandName))?.trimmedNonEmpty
         task = try? container.decodeIfPresent(TranscriptTaskOutput.self, forKey: .task)
+        worktreePath = (try? container.decodeIfPresent(String.self, forKey: .worktreePath))?.trimmedNonEmpty
+        restoredCwd = (try? container.decodeIfPresent(String.self, forKey: .restoredCwd))?.trimmedNonEmpty
         workflowLaunch = (try? container.decodeIfPresent(String.self, forKey: .runId)).flatMap { runID in
             let text = { (key: CodingKeys) -> String? in
                 (try? container.decodeIfPresent(String.self, forKey: key))?.trimmedNonEmpty

@@ -11,8 +11,8 @@ struct LegacyIgnoredChecksMigrationTests {
     private let legacyKey = "ignoredPendingChecks"
 
     private func withDefaults(_ body: (UserDefaults) throws -> Void) throws {
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         try body(defaults)
     }
 

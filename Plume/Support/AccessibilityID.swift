@@ -421,6 +421,11 @@ enum AccessibilityID {
     static let composerWorkspacePicker = "composer-workspace-picker"
     static let composerSideQuestionError = "composer-side-question-error"
     static let composerAddDirectoryError = "composer-add-directory-error"
+    static let composerChangeDirectoryError = "composer-change-directory-error"
+    static let composerChangeDirectoryTrustQuestion = "composer-change-directory-trust-question"
+    static let composerChangeDirectoryTrust = "composer-change-directory-trust"
+    static let composerChangeDirectoryCancel = "composer-change-directory-cancel"
+    static let composerChangeDirectoryOpenTerminal = "composer-change-directory-open-terminal"
     static let emptyStateAddFolderMenu = "empty-state-add-folder-menu"
     static let addFolderMenuRecentFolder = "add-folder-menu-recent-folder"
     static let addFolderMenuRecentProject = "add-folder-menu-recent-project"
@@ -539,6 +544,13 @@ enum AccessibilityID {
     static let subagentClearOverride = "subagent-clear-override"
     static let subagentTranscriptClose = "subagent-transcript-close"
 
+    // MARK: Background task output
+
+    static let backgroundTaskOutput = "background-task-output"
+    static let backgroundTaskOutputText = "background-task-output-text"
+    static let backgroundTaskOutputClose = "background-task-output-close"
+    static let backgroundTaskOutputOpenInTerminal = "background-task-output-open-in-terminal"
+
     // MARK: Workflow runs
 
     static let workflowRunToggle = "workflow-run-toggle"
@@ -655,6 +667,10 @@ enum AccessibilityID {
     /// one's reads `collapsed, live: <activity>`, with ` | latest: <activity>`
     /// while the paced label catches up. A one-line turn summary adds
     /// `, summary: <text>`. Invoking toggles it.
+    /// A "Moved to" notice from `/cd`; `value` is its title, which names the path.
+    static let chatDirectoryMove = "chat-directory-move"
+    /// Any other transcript notice; `value` is its title.
+    static let chatNotice = "chat-notice"
     static let chatTurnToggle = "chat-turn-toggle"
     /// A collapsed turn's bulleted summary, labelled with its turn key.
     /// `value` is the bullets, one per line.
@@ -703,6 +719,8 @@ enum AccessibilityID {
     // MARK: Review
 
     static let newReviewTabCommand = "new-review-tab-command"
+    static let nextModelCommand = "next-model-command"
+    static let nextProviderCommand = "next-provider-command"
     static let toggleReviewPaneCommand = "toggle-review-pane-command"
     static let reviewTab = "review-tab"
     static let reviewFileList = "review-file-list"
@@ -813,4 +831,22 @@ enum AccessibilityID {
     // MARK: Composer attachments
 
     static let composerAttachmentRemoveButton = "composer-attachment-remove-button"
+
+    // MARK: Conversation search
+
+    /// The sidebar's search field; `value` is the query and `setValue` types one.
+    static let sidebarSearchField = "sidebar-search-field"
+    /// What the results area says instead of, or above, results: `value`
+    /// reads `indexing 12 of 300` or `no results`.
+    static let sidebarSearchStatus = "sidebar-search-status"
+    /// A task's header in the results, labelled with its title; `value` is
+    /// `live` or `archived`.
+    static let sidebarSearchGroupHeader = "sidebar-search-group-header"
+    /// A hit, labelled `<task title>: <snippet>`; `value` is the message id,
+    /// then `; selected`. Invoking opens it.
+    static let sidebarSearchResultRow = "sidebar-search-result-row"
+    /// A task's "N more" row, labelled with the task's title.
+    static let sidebarSearchMoreRow = "sidebar-search-more-row"
+    /// Twin of Edit ▸ Find ▸ Search All Conversations….
+    static let searchConversationsInvoke = "search-conversations-invoke"
 }

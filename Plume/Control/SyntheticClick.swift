@@ -20,14 +20,14 @@ enum SyntheticClick {
 
     /// `point` is in the window's AppKit coordinates. The window is made key
     /// (not activated) first, so a first mouse-down is not swallowed.
-    static func perform(at point: NSPoint, in window: NSWindow, clickCount: Int = 1) async {
+    static func perform(at point: NSPoint, in window: NSWindow, clickCount: Int = 1, hold: Duration = releaseDelay) async {
         guard let down = event(.leftMouseDown, at: point, in: window, clickCount: clickCount),
               let up = event(.leftMouseUp, at: point, in: window, clickCount: clickCount)
         else { return }
         SyntheticHover.move(to: point, in: window)
         ControlOverlay.overlay(for: window).flashClick(at: point)
         window.makeKey()
-        await deliver(down, at: point, in: window, then: [FollowUp(delay: releaseDelay) { NSApp.postEvent(up, atStart: false) }])
+        await deliver(down, at: point, in: window, then: [FollowUp(delay: hold) { NSApp.postEvent(up, atStart: false) }])
     }
 
     /// Down at `start`, `steps` drag events along the line, up at `end`.

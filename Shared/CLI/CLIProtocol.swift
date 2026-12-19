@@ -7,12 +7,14 @@ import Foundation
 /// One request line from `plume` to the running app.
 nonisolated enum CLIRequest: Equatable, Sendable {
     case ping
+    case quota
     case notify(Notify)
     case newTab(NewTab)
     case openMarkdown(OpenMarkdown)
     case newTask(NewTask)
     case openSettings(OpenSettings)
     case showDevice(ShowDevice)
+    case closeClaimedDeviceTab(ShowDevice)
     case reserveDevice(ReserveDevice)
     case releaseDevice(ReleaseDevice)
     case extendDevice(ExtendDevice)
@@ -178,12 +180,13 @@ nonisolated extension CLIRequest: Codable {
     }
 
     private enum Command: String, Codable {
-        case ping, notify
+        case ping, notify, quota
         case newTab = "tab.new"
         case openMarkdown = "markdown.open"
         case newTask = "task.new"
         case openSettings = "settings.open"
         case showDevice = "devices.show"
+        case closeClaimedDeviceTab = "devices.closeClaimedTab"
         case reserveDevice = "devices.reserve"
         case releaseDevice = "devices.release"
         case extendDevice = "devices.extend"
@@ -209,12 +212,14 @@ nonisolated extension CLIRequest: Codable {
         }
         switch command {
         case .ping: self = .ping
+        case .quota: self = .quota
         case .notify: self = .notify(try container.decode(Notify.self, forKey: .params))
         case .newTab: self = .newTab(try container.decode(NewTab.self, forKey: .params))
         case .openMarkdown: self = .openMarkdown(try container.decode(OpenMarkdown.self, forKey: .params))
         case .newTask: self = .newTask(try container.decode(NewTask.self, forKey: .params))
         case .openSettings: self = .openSettings(try container.decode(OpenSettings.self, forKey: .params))
         case .showDevice: self = .showDevice(try container.decode(ShowDevice.self, forKey: .params))
+        case .closeClaimedDeviceTab: self = .closeClaimedDeviceTab(try container.decode(ShowDevice.self, forKey: .params))
         case .reserveDevice: self = .reserveDevice(try container.decode(ReserveDevice.self, forKey: .params))
         case .releaseDevice: self = .releaseDevice(try container.decode(ReleaseDevice.self, forKey: .params))
         case .extendDevice: self = .extendDevice(try container.decode(ExtendDevice.self, forKey: .params))
@@ -236,6 +241,8 @@ nonisolated extension CLIRequest: Codable {
         switch self {
         case .ping:
             try container.encode(Command.ping, forKey: .command)
+        case .quota:
+            try container.encode(Command.quota, forKey: .command)
         case .notify(let params):
             try container.encode(Command.notify, forKey: .command)
             try container.encode(params, forKey: .params)
@@ -253,6 +260,9 @@ nonisolated extension CLIRequest: Codable {
             try container.encode(params, forKey: .params)
         case .showDevice(let params):
             try container.encode(Command.showDevice, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .closeClaimedDeviceTab(let params):
+            try container.encode(Command.closeClaimedDeviceTab, forKey: .command)
             try container.encode(params, forKey: .params)
         case .reserveDevice(let params):
             try container.encode(Command.reserveDevice, forKey: .command)
@@ -304,6 +314,8 @@ nonisolated struct CLIResponse: Codable, Equatable, Sendable {
     var tabID: UUID?
     var taskID: UUID?
     var version: String?
+    /// The account's quota reading, from `quota`.
+    var quota: QuotaReport?
     /// Whether the request made the tab it names, as `devices.show` reports.
     var created: Bool?
     /// The pending claim `devices.reserve` recorded, which names the lease once it connects.

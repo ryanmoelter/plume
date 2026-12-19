@@ -92,7 +92,7 @@ struct TabContentView: View {
     private func pane(for tab: TaskTab, size: CGSize) -> some View {
         let isVisible = TabVisibility.isOnScreen(tabID: tab.id, paneTabIDs: shown)
         let placement = (isVisible ? layout : committedLayout).pane(tab.paneIndex)
-        let isFocused = TabVisibility.isFocused(tabID: tab.id, selectedTabID: task.selectedTabID)
+        let isFocused = isVisible && TabVisibility.isFocused(tabID: tab.id, selectedTabID: task.selectedTabID)
         let isUnfocusedPane = layout.isSplit && isVisible && !isFocused
         return tabContent(for: tab, isVisible: isVisible, isFocused: isFocused)
             .modifier(TabEntranceOffset(tabID: tab.id))

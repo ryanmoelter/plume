@@ -215,7 +215,7 @@ struct MinimapSnappedScrollTests {
 @MainActor
 struct MinimapTuningTests {
     @Test func aStoredSnappedScrollKeyStillDecodes() {
-        let defaults = UserDefaults(suiteName: "MinimapTuningTests.\(UUID().uuidString)")!
+        let defaults = ScratchDefaults.make(suiteName: "MinimapTuningTests.\(UUID().uuidString)")!
         defaults.set(["catchUpGain": 14.0, "snappedScroll": 1.0], forKey: "minimapTuning")
 
         let tuning = MinimapTuning(defaults: defaults)

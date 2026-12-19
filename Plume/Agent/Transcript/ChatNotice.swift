@@ -14,12 +14,18 @@ nonisolated struct ChatNotice: Equatable {
         case info
         /// History was compacted away at this point.
         case compaction
+        /// The session moved to another folder (`DirectoryMove`).
+        case moved
     }
 
     let kind: Kind
     let title: String
     /// Longer text behind a disclosure. Nil when the title says everything.
     let detail: String?
+    /// An SF Symbol replacing the kind's own.
+    var symbol: String? = nil
+    /// A second line under the title, always shown.
+    var subtitle: String? = nil
 }
 
 nonisolated extension ChatNotice {

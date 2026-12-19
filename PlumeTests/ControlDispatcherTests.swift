@@ -51,6 +51,14 @@ struct ControlDispatcherTests {
         #expect(backend.lastScroll == ScrollParams(x: 1, y: 2, dy: -40, kind: "wheel"))
     }
 
+    @Test func selectTaskDecodesAClickedSwitch() async {
+        let backend = FakeControlBackend()
+        _ = await ControlDispatcher.handle(
+            line: #"{"id":"1","command":"selectTask","task":"Task 1","via":"click","holdMs":-5}"#, backend: backend
+        )
+        #expect(backend.lastSelectTask == SelectTaskParams(task: "Task 1", via: .click, holdMs: 0))
+    }
+
     @Test func backendErrorsBecomeErrorResponsesOnTheSameID() async {
         let backend = FakeControlBackend()
         backend.failure = ControlError.notFound("x")

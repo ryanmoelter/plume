@@ -21,6 +21,10 @@ struct ShowHomeActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+struct SearchConversationsActionKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
 /// Moves the sidebar selection by `offset` tasks, following sidebar order.
 /// Unlike `TaskCommands`, this stays available with nothing selected, so it
 /// can select the first task the same way an arrow key does.
@@ -69,6 +73,10 @@ struct SendNowActionKey: FocusedValueKey {
     typealias Value = () -> Void
 }
 
+struct ModelCycleCommandsKey: FocusedValueKey {
+    typealias Value = ModelCycleCommands
+}
+
 extension FocusedValues {
     var newTaskAction: (() -> Void)? {
         get { self[NewTaskActionKey.self] }
@@ -95,6 +103,11 @@ extension FocusedValues {
         set { self[ShowHomeActionKey.self] = newValue }
     }
 
+    var searchConversationsAction: (() -> Void)? {
+        get { self[SearchConversationsActionKey.self] }
+        set { self[SearchConversationsActionKey.self] = newValue }
+    }
+
     var selectAdjacentTask: ((Int) -> Void)? {
         get { self[SelectAdjacentTaskKey.self] }
         set { self[SelectAdjacentTaskKey.self] = newValue }
@@ -103,6 +116,11 @@ extension FocusedValues {
     var taskCommands: TaskCommands? {
         get { self[TaskCommandsKey.self] }
         set { self[TaskCommandsKey.self] = newValue }
+    }
+
+    var modelCycleCommands: ModelCycleCommands? {
+        get { self[ModelCycleCommandsKey.self] }
+        set { self[ModelCycleCommandsKey.self] = newValue }
     }
 
     var sendNowAction: (() -> Void)? {
@@ -162,10 +180,12 @@ struct PlumeCommands: Commands {
     @FocusedValue(\.newTerminalTaskAction) private var newTerminalTask
     @FocusedValue(\.showArchiveAction) private var showArchive
     @FocusedValue(\.showHomeAction) private var showHome
+    @FocusedValue(\.searchConversationsAction) private var searchConversations
     @FocusedValue(\.showImportAction) private var showImport
     @FocusedValue(\.taskCommands) private var task
     @FocusedValue(\.selectAdjacentTask) private var selectAdjacentTask
     @FocusedValue(\.sendNowAction) private var sendNow
+    @FocusedValue(\.modelCycleCommands) private var modelCycle
     @FocusedValue(\.chatFindCommands) private var chatFind
 
     /// The chord this menu is *built* with. SwiftUI never re-evaluates a
@@ -220,6 +240,10 @@ struct PlumeCommands: Commands {
                 Button("Find Previous") { chatFind?.previous() }
                     .keyboardShortcut(PlumeShortcuts.findPrevious)
                     .disabled(chatFind == nil)
+                Divider()
+                Button(ShortcutAction.searchConversations.label) { searchConversations?() }
+                    .keyboardShortcut(shortcut(for: .searchConversations))
+                    .disabled(searchConversations == nil)
             }
         }
 
@@ -313,6 +337,15 @@ struct PlumeCommands: Commands {
             Button("Send Now") { sendNow?() }
                 .keyboardShortcut(shortcut(for: .sendNow))
                 .disabled(sendNow == nil)
+
+            Button("Next Model") { modelCycle?.nextModel?() }
+                .keyboardShortcut(shortcut(for: .nextModel))
+                .plumeID(AccessibilityID.nextModelCommand)
+                .disabled(modelCycle?.nextModel == nil)
+            Button("Next Provider") { modelCycle?.nextProvider?() }
+                .keyboardShortcut(shortcut(for: .nextProvider))
+                .plumeID(AccessibilityID.nextProviderCommand)
+                .disabled(modelCycle?.nextProvider == nil)
 
             if task?.isReviewEnabled == true {
                 Divider()

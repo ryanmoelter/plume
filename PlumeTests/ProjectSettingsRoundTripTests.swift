@@ -38,7 +38,7 @@ struct ProjectSettingsRoundTripTests {
     /// then reads as the tool does from `directory`.
     private func roundTrip(savingFrom checkout: String, readingFrom directory: String) async throws -> (settings: ProjectSettings, nerdFontMode: NerdFontMode) {
         let root = try #require(await Task.detached { ProjectRoot.containing(checkout) }.value)
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
         let app = AppSettings(defaults: defaults, domainName: suite)
         app.nerdFontMode = .on
         app.projectsConfiguration.repositories = [root: ProjectSettings(branchPrefix: "", protectedWorktrees: ["keep"])]
@@ -48,7 +48,7 @@ struct ProjectSettingsRoundTripTests {
 
     private func cleanUp() {
         try? FileManager.default.removeItem(atPath: scratch)
-        UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+        ScratchDefaults.remove(suite)
     }
 
     @Test func theToolReadsWhatTheAppWroteFromEveryCheckout() async throws {
@@ -98,7 +98,7 @@ struct ProjectSettingsRoundTripTests {
     /// row once the app migrates it.
     @Test func theToolReadsTheMigratedIntegrationsList() throws {
         defer { cleanUp() }
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
         defaults.set(["flaky-lint"], forKey: "ignoredPendingChecks")
         AppSettings(defaults: defaults, domainName: suite).migrateLegacyIgnoredPendingChecks()
         #expect(UserDefaultsProjectSettingsSource(suiteName: suite).load().defaults.ignoredPendingChecks == ["flaky-lint"])
@@ -106,7 +106,7 @@ struct ProjectSettingsRoundTripTests {
 
     @Test func aStoredConfigurationSurvivesAReload() throws {
         defer { cleanUp() }
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
         let configuration = ProjectsConfiguration(
             defaults: ProjectSettings(baseBranch: "develop", forge: .gitlab),
             repositories: ["/r": ProjectSettings(nerdFont: .off, ignoredPendingChecks: ["slow"])]

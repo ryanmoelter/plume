@@ -555,6 +555,18 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         return stopping
     }
 
+    private func failPendingWorkingDirectoryRequests() {
+        let completions = pendingControlRequests.values.compactMap { request -> ((ChangeDirectoryOutcome) -> Void)? in
+            if case .setWorkingDirectory(let completion) = request { completion } else { nil }
+        }
+        pendingControlRequests = pendingControlRequests.filter {
+            if case .setWorkingDirectory = $0.value { false } else { true }
+        }
+        for completion in completions {
+            completion(.failed("claude exited before changing the folder."))
+        }
+    }
+
     private func close(markingExited: Bool = true, detachingIntent: Bool = true) -> AgentProcess? {
         endSubagentWakeHold()
         endBackgroundTaskWakeHold()
@@ -565,6 +577,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         let closing = process
         process = nil
         processGeneration += 1
+        failPendingWorkingDirectoryRequests()
         if markingExited { hasExited = true }
         dropSentMessages()
         // Forgotten rather than emptied, so a tab switched to the terminal
@@ -1209,6 +1222,24 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
     }
 
+    func setWorkingDirectory(
+        _ path: String,
+        trustedDirectory: String? = nil,
+        completion: @escaping (ChangeDirectoryOutcome) -> Void
+    ) {
+        let requestID = nextRequestID()
+        pendingControlRequests[requestID] = .setWorkingDirectory(completion: completion)
+        guard send(StreamJSONEncoder.setWorkingDirectory(
+            path: path,
+            trustedDirectory: trustedDirectory,
+            requestID: requestID
+        )) else {
+            pendingControlRequests[requestID] = nil
+            completion(.failed("claude is not running."))
+            return
+        }
+    }
+
     func requestContextUsage() {
         let requestID = nextRequestID()
         pendingControlRequests[requestID] = .contextUsage
@@ -1476,7 +1507,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                         description: task.description,
                         startedAt: task.startTime ?? now,
                         expiresAt: nil,
-                        parentAgentID: task.parentTaskID
+                        parentAgentID: task.parentTaskID,
+                        derivesOutputPath: task.derivesOutputPath
                     )
                 }
             })
@@ -1678,6 +1710,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             applyRewind(in: response, targetID: targetID)
         case .withdraw(let message, let completion):
             applyWithdrawal(response, of: message, completion: completion)
+        case .setWorkingDirectory(let completion):
+            completion(ChangeDirectoryOutcome(response: response))
         case .contextUsage:
             if response.isError {
                 Log.agent.error("Context usage request failed: \(response.errorMessage ?? "unknown", privacy: .public)")
@@ -2033,6 +2067,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         pendingPermissions.removeAll()
         failUnansweredSideQuestions()
         for case .withdraw(_, let completion) in pendingControlRequests.values { completion(nil) }
+        failPendingWorkingDirectoryRequests()
         pendingControlRequests.removeAll()
         // The CLI reports nothing on its way out, and a task it orphans is
         // beyond anything Plume can see.
@@ -2107,6 +2142,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         case rewind(targetID: String)
         case contextUsage
         case withdraw(DeliveringMessage, completion: ([UserContentBlock]?) -> Void)
+        case setWorkingDirectory(completion: (ChangeDirectoryOutcome) -> Void)
     }
 }
 

@@ -10,6 +10,7 @@ nonisolated struct TranscriptFold: Sendable {
     struct Snapshot: Sendable {
         let transcript: Transcript
         let backgroundTasks: [BackgroundTaskTracker.Entry]
+        let tasksDirectories: [String: String]
         let spawnResults: SubagentSpawnResults
         let spawnDescriptors: [String: SubagentDescriptor]
         let workflowLaunches: [WorkflowLaunch]
@@ -58,6 +59,7 @@ nonisolated struct TranscriptFold: Sendable {
         return Snapshot(
             transcript: transcript,
             backgroundTasks: backgroundTasks,
+            tasksDirectories: withUnfinished.backgroundTasks.tasksDirectories,
             spawnResults: withUnfinished.spawnResults,
             spawnDescriptors: withUnfinished.spawns.descriptors,
             workflowLaunches: withUnfinished.workflowLaunches.launches,

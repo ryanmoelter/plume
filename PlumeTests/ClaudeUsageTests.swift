@@ -159,8 +159,8 @@ struct ClaudeUsageTests {
 
     @Test func readingUsageIsOnByDefaultWhateverTheOptInStored() async throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         defaults.set(false, forKey: "readsClaudeUsage")
         let settings = AppSettings(defaults: defaults, domainName: suite)
         #expect(settings.readsClaudeUsage)
@@ -493,8 +493,8 @@ struct ClaudeUsageTests {
 
     @Test func injectedReadingsNeverReachDisk() throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let store = QuotaStore(defaults: defaults)
         let realCredit = UsageCredit(usedCents: 100, limitCents: 500)
         store.record(ClaudeUsageReading(fable: window(0.1), credit: realCredit), at: start)
@@ -513,8 +513,8 @@ struct ClaudeUsageTests {
 
     @Test func forgettingEndpointReadingsDuringAnInjectionKeepsThemOffDisk() throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let store = QuotaStore(defaults: defaults)
         store.record(streamInfo(fable: nil), at: start)
         store.record(ClaudeUsageReading(fable: window(0.1), credit: UsageCredit(usedCents: 100, limitCents: 500)), at: start)
@@ -681,8 +681,8 @@ struct ClaudeUsageTests {
 #if DEBUG
     @Test func clearedWindowsAreInjectedOnly() throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let store = QuotaStore(defaults: defaults)
         store.record(streamInfo(fable: nil), at: start)
 
@@ -797,8 +797,8 @@ struct ClaudeUsageTests {
 
     @Test func turningPollingOffForgetsOnlyTheEndpointsReadings() throws {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
+        defer { ScratchDefaults.remove(suite) }
         let store = QuotaStore(defaults: defaults)
         store.record(ClaudeUsageReading(fable: window(0.3), credit: UsageCredit(usedCents: 1240)), at: start)
         store.forgetEndpointReadings()
@@ -842,10 +842,10 @@ struct ClaudeUsageTests {
 
     private func scratchSettings() throws -> (AppSettings, () -> Void) {
         let suite = "ClaudeUsageTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(ScratchDefaults.make(suiteName: suite))
         let settings = AppSettings(defaults: defaults, domainName: suite)
         settings.readsClaudeUsage = true
-        return (settings, { defaults.removePersistentDomain(forName: suite) })
+        return (settings, { ScratchDefaults.remove(suite) })
     }
 
     // MARK: Sidebar
