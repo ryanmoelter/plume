@@ -85,6 +85,7 @@ struct ChildSessionFormatsTests {
         ["effort": .string("ludicrous")],
         ["prompt": .string("  ")],
         ["provider": .string("unknown")],
+        ["provider": .string("antigravity")],
         ["provider": .string("codex"), "context": .string("fork")],
         ["provider": .string("codex"), "permission_mode": .string("bypassPermissions")]
     ])

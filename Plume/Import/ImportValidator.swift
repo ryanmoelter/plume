@@ -81,8 +81,13 @@ nonisolated enum ImportValidator {
     ) -> [ImportTabPlan] {
         tabs.map { tab in
             guard tab.kind == .agent else { return tab }
-            if tab.provider == .codex {
+            switch tab.provider {
+            case .codex:
                 return configuration.resolveCodexTab?(tab) ?? tab
+            case .antigravity:
+                return tab
+            case .claudeCode:
+                break
             }
             let directory = tab.workingDirectoryPath ?? fallbackDirectory
             if let sessionID = tab.agentSessionID,

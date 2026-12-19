@@ -105,6 +105,7 @@ struct ChatTabView: View, ThemedView {
             if let cut = claudeSession?.rewoundBeforeMessageID { return stored?.rolledBack(before: cut) }
             return stored
         case .codex: return CodexItemStore.shared.transcript(forTab: tab.id)
+        case .antigravity: return AntigravityItemStore.shared.transcript(forTab: tab.id)
         }
     }
 
@@ -121,14 +122,26 @@ struct ChatTabView: View, ThemedView {
     private var isTranscriptComing: Bool {
         switch tab.provider {
         case .claudeCode:
-            tab.sessionJSONLPath?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
+            return tab.sessionJSONLPath?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
         case .codex:
-            CodexTranscriptArrival.isComing(
+            return CodexTranscriptArrival.isComing(
                 hasThreadID: tab.agentSessionID?.isEmpty == false,
                 isRestoring: CodexItemStore.shared.isRestoring(forTab: tab.id),
                 restoreFoundNoHistory: CodexItemStore.shared.restoreFoundNoHistory(forTab: tab.id),
                 sessionLoadingHistory: AgentSessionManager.shared.existingSession(for: tab.id)
                     .map { ($0 as? CodexSession)?.isLoadingHistory ?? false }
+            )
+        case .antigravity:
+            if let session = AgentSessionManager.shared.existingSession(for: tab.id) {
+                return tab.agentSessionID?.isEmpty == false
+                    && ((session as? AntigravitySession)?.isLoadingHistory ?? false)
+            }
+            guard tab.transport == .headless else { return false }
+            return AgentAutoResume.shouldResume(
+                agentSessionID: tab.agentSessionID,
+                workingDirectoryPath: TabDirectoryStore.shared.directory(for: tab),
+                hasExistingSurfaceSession: false,
+                directoryExists: { FileManager.default.fileExists(atPath: $0) }
             )
         }
     }
@@ -217,6 +230,7 @@ struct ChatTabView: View, ThemedView {
         switch tab.provider {
         case .claudeCode: TranscriptStore.shared.subagents(forTab: tab.id)
         case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
+        case .antigravity: []
         }
     }
 
@@ -228,13 +242,14 @@ struct ChatTabView: View, ThemedView {
                 switch tab.provider {
                 case .claudeCode: TranscriptStore.shared.subagents(forTab: tab.id)
                 case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
+                case .antigravity: []
                 }
             },
             open: { openSubagentID = $0.id },
             workflowRuns: {
                 switch tab.provider {
                 case .claudeCode: TranscriptStore.shared.workflowRuns(forTab: tab.id)
-                case .codex: [:]
+                case .codex, .antigravity: [:]
                 }
             }
         )
@@ -622,10 +637,13 @@ struct ChatTabView: View, ThemedView {
                     pending: pendingFirstMessageBinding,
                     session: headlessSession
                 ))
+                .onChange(of: (headlessSession as? AntigravitySession)?.currentModePreset) { _, preset in
+                    persistAntigravityModePreset(preset)
+                }
                 .onDrop(
                     of: ComposerImageDropDelegate.acceptedTypes,
                     delegate: ComposerImageDropDelegate(
-                        isEnabled: tab.transport == .headless,
+                        isEnabled: acceptsImageAttachments,
                         attach: { [tabID = tab.id] in DraftStore.shared.attach($0, toTab: tabID) }
                     )
                 )
@@ -1856,14 +1874,23 @@ struct ChatTabView: View, ThemedView {
     /// launch again on the next message. The PATH probe is re-run because
     /// installing the CLI is the fix this offers.
     private func retryAfterStartFailure() {
-        if tab.provider == .codex {
+        switch tab.provider {
+        case .codex:
             reconnectAgent()
-            return
+        case .antigravity:
+            ClaudeCLILocator.invalidate()
+            if tab.agentSessionID?.isEmpty == false || !(headlessSession?.queuedMessages.isEmpty ?? true) {
+                reconnectAgent()
+            } else {
+                AgentSessionManager.shared.closeSession(for: tab.id)
+                StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
+            }
+        case .claudeCode:
+            ClaudeCLILocator.invalidate()
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            UntrustedDirectoryStore.shared.clear(tabID: tab.id)
+            StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
         }
-        ClaudeCLILocator.invalidate()
-        AgentSessionManager.shared.closeSession(for: tab.id)
-        UntrustedDirectoryStore.shared.clear(tabID: tab.id)
-        StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
     }
 
     /// The terminal transport gets both watches from `MainWindow`'s hook
@@ -1894,8 +1921,23 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func persistPermissionMode(_ mode: PermissionMode?) {
-        guard let mode, tab.permissionMode != mode else { return }
+        guard tab.provider == .claudeCode, let mode, tab.permissionMode != mode else { return }
         tab.permissionMode = mode
+    }
+
+    private var acceptsImageAttachments: Bool {
+        guard tab.transport == .headless else { return false }
+        if let antigravity = headlessSession as? AntigravitySession,
+           antigravity.isReady,
+           !antigravity.supportsImages {
+            return false
+        }
+        return true
+    }
+
+    private func persistAntigravityModePreset(_ preset: AgentPermissionPreset?) {
+        guard tab.provider == .antigravity, let preset, tab.permissionModeRaw != preset.id else { return }
+        tab.permissionModeRaw = preset.id
     }
 
     private func persistModel(_ model: AgentModel?) {

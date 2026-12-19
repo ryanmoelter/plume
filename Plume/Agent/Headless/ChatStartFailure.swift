@@ -110,8 +110,8 @@ nonisolated struct ChatStartFailure: Equatable {
     /// `exitStatus` is nil for a launch that threw before the process ran,
     /// which is still a failure — the thrown error is in `error`.
     static func classify(error: String?, exitStatus: Int32?, provider: AgentProviderKind = .claudeCode) -> ChatStartFailure? {
-        let name = provider == .codex ? "Codex" : "Claude Code"
-        let command = provider == .codex ? "codex" : "claude"
+        let name = provider.displayName
+        let command = provider.cliCommand
         if let exitStatus, exitStatus == 0 { return nil }
         guard let error = error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty else {
             guard let exitStatus else { return nil }

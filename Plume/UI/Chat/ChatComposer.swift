@@ -143,10 +143,17 @@ struct ChatComposer: View, ThemedView {
             .cycleProvider(installed: installed)
     }
 
-    /// Images ride only on the headless transport. A terminal tab's input is
-    /// a paste into a real TUI, which has no way to carry one.
+    /// Images ride only on the headless transport, and only when a ready
+    /// Antigravity session advertises image prompt support. A terminal tab's
+    /// input is a paste into a real TUI, which has no way to carry one.
     private var acceptsImages: Bool {
-        tab.transport == .headless
+        guard tab.transport == .headless else { return false }
+        if let antigravity = headlessSession as? AntigravitySession,
+           antigravity.isReady,
+           !antigravity.supportsImages {
+            return false
+        }
+        return true
     }
 
     private func attach(_ images: [ChatImage]) {
@@ -188,22 +195,26 @@ struct ChatComposer: View, ThemedView {
     private var availableSlashCommands: [SlashCommand] { availableSlashCommands(prefix: completionPrefix) }
 
     private func availableSlashCommands(prefix: String) -> [SlashCommand] {
-        if tab.provider == .codex, tab.transport == .headless {
+        guard tab.transport == .headless else { return [] }
+        switch tab.provider {
+        case .codex:
             return CodexComposerCommand.completions(prefix: prefix, skills: CodexSkillStore.shared.catalog(in: skillDirectory))
-        }
-        guard tab.provider == .claudeCode, tab.transport == .headless else { return [] }
-        let remembered = commandMemory.commands(inDirectory: tabDirectories.directory(for: tab))
-        let reported = headlessSession.map { $0.slashCommands.isEmpty ? remembered : $0.slashCommands } ?? remembered
-        let reportedNames = Set(reported.map(\.name))
-        let plumeCommands = PlumeSlashCommand.all.filter { command in
-            guard !reportedNames.contains(command.name) else { return false }
-            switch command.name {
-            case "btw": return hasConversation
-            case "add-dir", "cd": return true
-            default: return headlessSession != nil
+        case .antigravity:
+            return headlessSession?.slashCommands ?? []
+        case .claudeCode:
+            let remembered = commandMemory.commands(inDirectory: tabDirectories.directory(for: tab))
+            let reported = headlessSession.map { $0.slashCommands.isEmpty ? remembered : $0.slashCommands } ?? remembered
+            let reportedNames = Set(reported.map(\.name))
+            let plumeCommands = PlumeSlashCommand.all.filter { command in
+                guard !reportedNames.contains(command.name) else { return false }
+                switch command.name {
+                case "btw": return hasConversation
+                case "add-dir", "cd": return true
+                default: return headlessSession != nil
+                }
             }
+            return reported + plumeCommands
         }
-        return reported + plumeCommands
     }
 
     /// True while the CLI list on offer is the last session's rather than this

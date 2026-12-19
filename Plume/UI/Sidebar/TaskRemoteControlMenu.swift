@@ -10,7 +10,10 @@ import SwiftUI
 enum TaskRemoteControl {
     static func toggleableTab(in task: WorkTask) -> TaskTab? {
         let agentTabs = task.orderedLiveTabs.filter { $0.kind == .agent }
-        guard agentTabs.count == 1, let tab = agentTabs.first, tab.transport == .headless
+        guard agentTabs.count == 1,
+              let tab = agentTabs.first,
+              tab.provider.supportsRemoteControl,
+              tab.transport == .headless
         else { return nil }
         return tab
     }

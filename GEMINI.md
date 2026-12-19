@@ -20,6 +20,6 @@ Read [`CLAUDE.md`](CLAUDE.md) in full before editing code or making architectura
 Workspace skills live in `.agents/skills/*/SKILL.md` (shared with Codex, pointing to canonical `.claude/skills/*/SKILL.md`). When running in Antigravity, follow the `## Antigravity host adaptations` sections:
 
 - **Subagents**: Use `invoke_subagent`, `send_message`, and `manage_subagents` (wait reactively rather than polling). Map `Sonnet` roles (exploration, mechanical edits, builds, tests, driving) to `research` or `self` (`Model: "flash"` or `"inherit"` as appropriate) and `Opus` roles (complex implementation, independent review) to `self` (`Model: "inherit"` or `"pro"`).
-- **Linear**: Use the connected `linear_linear` MCP tools (`list_issues`, `get_issue`, `save_issue`, `save_project`, `save_comment`, etc.) following the `roadmap` skill.
+- **Linear**: Use the connected `linear_linear` MCP tools (`ListIssues`, `RetrieveEntities`, `CreateIssue`, `UpdateIssue`, `PostComment`, etc.) following the `roadmap` skill.
 - **Artifacts**: Write structured plans and review pages to the conversation's artifact directory via `write_file` with `ArtifactMetadata`.
 - **Screenshots**: Only capture when verifying UI changes (e.g. `drive-plume` step 4), and delegate capture + visual inspection to a subagent rather than loading images directly in the coordinator's main context unless asked.

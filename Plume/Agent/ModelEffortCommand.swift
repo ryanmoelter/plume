@@ -126,6 +126,13 @@ nonisolated struct AgentModel: Identifiable, Hashable, Sendable {
         AgentModel(id: "gpt-5.4-mini", label: "GPT-5.4 mini")
     ]
 
+    static let antigravitySelectable: [AgentModel] = [
+        AgentModel(id: "gemini-4-neon", label: "Gemini Neon"),
+        AgentModel(id: "gemini-4-carbon", label: "Gemini Carbon"),
+        AgentModel(id: "gemini-helium", label: "Gemini Helium"),
+        AgentModel(id: "gemini-4-hydrogen", label: "Gemini Hydrogen")
+    ]
+
     // MARK: - Recognition
 
     /// Maps a transcript- or statusline-reported model string onto a
@@ -155,11 +162,16 @@ nonisolated struct AgentModel: Identifiable, Hashable, Sendable {
     static func recognizing(_ reported: String, provider: AgentProviderKind) -> AgentModel? {
         let trimmed = reported.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
-        if provider == .codex {
+        switch provider {
+        case .claudeCode:
+            return recognizing(trimmed)
+        case .codex:
             return codexSelectable.first { $0.id.caseInsensitiveCompare(trimmed) == .orderedSame }
                 ?? AgentModel(unrecognizedID: trimmed)
+        case .antigravity:
+            return antigravitySelectable.first { $0.id.caseInsensitiveCompare(trimmed) == .orderedSame }
+                ?? AgentModel(unrecognizedID: trimmed)
         }
-        return recognizing(trimmed)
     }
 
     /// Short names and display strings the CLI or a statusline may report in

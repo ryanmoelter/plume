@@ -193,11 +193,17 @@ final class ChildSessionCoordinator {
 
     private static func startRefusal(_ request: StartSessionRequest, parent: TaskTab) -> ChildSessionError? {
         guard !parent.isPlumeSubagent else { return .failed("A subagent cannot start sessions of its own.") }
+        guard parent.provider.supportsChildSessions else {
+            return .failed("\(parent.provider.displayName) sessions cannot start child sessions.")
+        }
+        guard request.provider.supportsChildSessions else {
+            return .invalid("\(request.provider.displayName) is not supported for child sessions.")
+        }
         if request.presentation == .tab, parent.effectiveChildSessionDepth >= TaskTab.maximumChildSessionDepth {
             return .failed("This tab has reached the child session depth limit of \(TaskTab.maximumChildSessionDepth). Use presentation: subagent.")
         }
-        guard request.context == .fork, parent.provider == .codex else { return nil }
-        return .invalid("A Codex parent can start only fresh sessions. Use context: fresh.")
+        guard request.context == .fork, !parent.provider.supportsFork else { return nil }
+        return .invalid("A \(parent.provider.displayName) parent can start only fresh sessions. Use context: fresh.")
     }
 
     /// `approvedByUser` is true when the user allowed this call from the
@@ -298,8 +304,8 @@ final class ChildSessionCoordinator {
             return .failure(.failed("Only a headless session can start a child session."))
         }
         if let refusal = Self.startRefusal(request, parent: parent) { return .failure(refusal) }
-        if request.provider == .codex, request.context == .fork {
-            return .failure(.invalid(StartSessionRequest.codexForkError))
+        if !request.provider.supportsFork, request.context == .fork {
+            return .failure(.invalid(StartSessionRequest.forkRefusalError(for: request.provider)))
         }
         guard parent.task != nil, let context = parent.modelContext else {
             return .failure(.failed("This session's task is gone."))
@@ -355,7 +361,8 @@ final class ChildSessionCoordinator {
                 Log.agent.error("Proposal \(proposalID, privacy: .public) vanished while it started")
             }
         }
-        if request.provider == .claudeCode {
+        switch request.provider {
+        case .claudeCode:
             if parent.provider == .claudeCode {
                 TabLaunchChoices(parent).apply(to: child)
                 if let model = live.model { child.model = model }
@@ -363,9 +370,11 @@ final class ChildSessionCoordinator {
             }
             child.transport = .headless
             child.permissionMode = mode
-        } else {
+        case .codex:
             child.codexCollaborationMode = .default
             child.permissionModeRaw = AgentPermissionPreset.codexWorkspace.id
+        case .antigravity:
+            child.transport = .headless
         }
         if let model = request.model {
             child.model = model
@@ -1051,20 +1060,25 @@ final class ChildSessionCoordinator {
         let effort: AgentEffort?
 
         init(of tab: TaskTab) {
-            if tab.provider == .codex {
+            switch tab.provider {
+            case .claudeCode:
+                let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
+                let running = session.flatMap { $0.hasExited ? nil : $0 }
+                permissionMode = running.map { $0.confirmedPermissionMode.known ?? .manual } ?? Self.recordedMode(of: tab)
+                model = running?.model ?? tab.model
+                effort = running?.effort ?? tab.effort
+            case .codex:
                 let session = AgentSessionManager.shared.existingSession(for: tab.id) as? CodexSession
                 let collaboration = session.flatMap { $0.hasExited ? nil : $0.childSessionCollaborationMode }
                     ?? tab.codexCollaborationMode
                 permissionMode = collaboration == .plan ? .plan : .manual
                 model = nil
                 effort = nil
-                return
+            case .antigravity:
+                permissionMode = .manual
+                model = nil
+                effort = nil
             }
-            let session = AgentSessionManager.shared.existingSession(for: tab.id) as? HeadlessSession
-            let running = session.flatMap { $0.hasExited ? nil : $0 }
-            permissionMode = running.map { $0.confirmedPermissionMode.known ?? .manual } ?? Self.recordedMode(of: tab)
-            model = running?.model ?? tab.model
-            effort = running?.effort ?? tab.effort
         }
 
         /// The mode the tab would launch in.

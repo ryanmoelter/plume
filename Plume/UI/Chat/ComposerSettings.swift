@@ -43,11 +43,18 @@ struct ComposerSettings {
     private let session: (any AgentSession)?
     private let tab: TaskTab
     private let defaults: Defaults
+    private let antigravityCatalogs: AntigravityCatalogStore
 
-    init(session: (any AgentSession)?, tab: TaskTab, defaults: Defaults) {
+    init(
+        session: (any AgentSession)?,
+        tab: TaskTab,
+        defaults: Defaults,
+        antigravityCatalogs: AntigravityCatalogStore = .shared
+    ) {
         self.session = session
         self.tab = tab
         self.defaults = defaults
+        self.antigravityCatalogs = antigravityCatalogs
     }
 
     /// True while the displayed values are the tab's stored guess rather than
@@ -70,10 +77,26 @@ struct ComposerSettings {
     }
     var effort: AgentEffort {
         let selected = session?.effort ?? tab.effort
-        guard provider == .codex else { return selected ?? defaults.effort }
-        if let selected, efforts.contains(selected) { return selected }
-        return CodexCatalogStore.shared.defaultEffort(for: tab.id, modelID: model?.id)
-            ?? selected ?? .medium
+        switch provider {
+        case .claudeCode:
+            return selected ?? defaults.effort
+        case .codex:
+            if let selected, efforts.contains(selected) { return selected }
+            return CodexCatalogStore.shared.defaultEffort(for: tab.id, modelID: model?.id)
+                ?? selected ?? .medium
+        case .antigravity:
+            if let selected, efforts.contains(selected) { return selected }
+            let fallback = AppSettings.resolvedEffort(defaults.effort, for: .antigravity)
+            if efforts.contains(fallback) { return fallback }
+            if let catalogDefault = (session as? AntigravitySession)?.catalogStore
+                .defaultEffort(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+                ?? antigravityCatalogs.defaultEffort(for: tab.id, workingDirectory: antigravityWorkingDirectory),
+               efforts.contains(catalogDefault) {
+                return catalogDefault
+            }
+            if efforts.contains(.medium) { return .medium }
+            return efforts.first ?? selected ?? .medium
+        }
     }
     var permissionMode: PermissionMode? {
         session.map(\.permissionMode) ?? tab.permissionMode ?? defaults.permissionMode
@@ -92,21 +115,35 @@ struct ComposerSettings {
         models(for: provider)
     }
     func models(for provider: AgentProviderKind) -> [AgentModel] {
-        if provider == .codex { return CodexCatalogStore.shared.models(for: tab.id) }
-        return claudeCatalog?.models ?? provider.models
+        switch provider {
+        case .claudeCode:
+            return claudeCatalog?.models ?? provider.models
+        case .codex:
+            return CodexCatalogStore.shared.models(for: tab.id)
+        case .antigravity:
+            return (session as? AntigravitySession)?.availableModels
+                ?? antigravityCatalogs.models(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+        }
     }
 
     private var workingDirectory: String? { TabDirectoryStore.shared.directory(for: tab) }
+    private var antigravityWorkingDirectory: String {
+        workingDirectory
+            ?? tab.task.flatMap { TabDirectoryStore.shared.startingDirectory(for: tab, in: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.path
+    }
     private var claudeCatalog: ClaudeModelCatalog? {
         (session as? HeadlessSession)?.modelCatalog
             ?? ClaudeModelCatalogStore.shared.catalog(in: workingDirectory)
     }
 
     func refreshModels(installed: Set<AgentProviderKind>) async {
-        let providers = installed.intersection(canChangeProvider ? [.claudeCode, .codex] : [provider])
+        let candidates = canChangeProvider ? Set(AgentProviderKind.allCases) : [provider]
+        let providers = installed.intersection(candidates)
         async let claude: Void = refreshClaudeModels(ifInstalled: providers.contains(.claudeCode))
         async let codex: Void = refreshCodexModels(ifInstalled: providers.contains(.codex))
-        _ = await (claude, codex)
+        async let antigravity: Void = refreshAntigravityModels(ifInstalled: providers.contains(.antigravity))
+        _ = await (claude, codex, antigravity)
     }
 
     private func refreshClaudeModels(ifInstalled installed: Bool) async {
@@ -124,27 +161,59 @@ struct ComposerSettings {
         CodexCatalogStore.shared.forgetModels(tabID: tab.id)
         if let values { CodexCatalogStore.shared.replaceModels(tabID: tab.id, values: values) }
     }
+
+    private func refreshAntigravityModels(ifInstalled installed: Bool) async {
+        guard installed, !(session is AntigravitySession) else { return }
+        await antigravityCatalogs.refresh(in: antigravityWorkingDirectory)
+    }
     var efforts: [AgentEffort] {
-        provider == .codex
-            ? CodexCatalogStore.shared.efforts(for: tab.id, modelID: model?.id)
-            : provider.efforts
+        switch provider {
+        case .claudeCode:
+            return provider.efforts
+        case .codex:
+            return CodexCatalogStore.shared.efforts(for: tab.id, modelID: model?.id)
+        case .antigravity:
+            return (session as? AntigravitySession)?.availableEfforts
+                ?? antigravityCatalogs.efforts(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+        }
     }
     var permissionPresets: [AgentPermissionPreset] {
-        if provider == .codex {
-            return AgentPermissionPreset.offeredCodexProfiles(CodexCatalogStore.shared.profiles(for: tab.id),
-                showsFullAccess: AppSettings.shared.showsCodexFullAccess)
+        switch provider {
+        case .claudeCode:
+            return PermissionMode.offered(showsBypassPermissions: AppSettings.shared.showsBypassPermissions)
+                .map { AgentPermissionPreset(id: $0.rawValue, label: $0.label) }
+        case .codex:
+            return AgentPermissionPreset.offeredCodexProfiles(
+                CodexCatalogStore.shared.profiles(for: tab.id),
+                showsFullAccess: AppSettings.shared.showsCodexFullAccess
+            )
+        case .antigravity:
+            return (session as? AntigravitySession)?.availableModes
+                ?? antigravityCatalogs.modes(for: tab.id, workingDirectory: antigravityWorkingDirectory)
         }
-        return PermissionMode.offered(showsBypassPermissions: AppSettings.shared.showsBypassPermissions)
-            .map { AgentPermissionPreset(id: $0.rawValue, label: $0.label) }
     }
     var permissionPreset: AgentPermissionPreset? {
-        if provider == .claudeCode {
+        switch provider {
+        case .claudeCode:
             return permissionMode.map { .init(id: $0.rawValue, label: $0.label) }
+        case .codex:
+            return CodexCatalogStore.shared.resolvedProfile(
+                for: tab.id,
+                requestedID: tab.permissionModeRaw
+            )
+        case .antigravity:
+            if let live = (session as? AntigravitySession)?.currentModePreset {
+                return live
+            }
+            if let raw = tab.permissionModeRaw, !raw.isEmpty {
+                return permissionPresets.first(where: { $0.id == raw })
+                    ?? AgentPermissionPreset(id: raw, label: raw)
+            }
+            let catalogDefault = (session as? AntigravitySession)?.catalogStore
+                .defaultMode(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+                ?? antigravityCatalogs.defaultMode(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+            return catalogDefault ?? permissionPresets.first ?? .antigravityDefault
         }
-        return CodexCatalogStore.shared.resolvedProfile(
-            for: tab.id,
-            requestedID: tab.permissionModeRaw
-        )
     }
 
     /// Nil outside plan mode, and when plan mode runs `model` itself.
@@ -168,9 +237,27 @@ struct ComposerSettings {
         defaultModel(for: provider)
     }
     func defaultModel(for provider: AgentProviderKind) -> AgentModel? {
-        if provider == .codex { return CodexCatalogStore.shared.defaultModel(for: tab.id) }
-        if defaults.followsClaudeCode, let model = claudeCatalog?.defaultModel { return model }
-        return defaults.model
+        switch provider {
+        case .claudeCode:
+            if defaults.followsClaudeCode, let model = claudeCatalog?.defaultModel { return model }
+            return defaults.model
+        case .codex:
+            return CodexCatalogStore.shared.defaultModel(for: tab.id)
+        case .antigravity:
+            if let session = session as? AntigravitySession {
+                if session.catalogStore.catalog(for: tab.id, workingDirectory: antigravityWorkingDirectory) != nil {
+                    return session.catalogStore.defaultModel(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+                        ?? session.availableModels.first
+                }
+                if antigravityCatalogs.catalog(for: tab.id, workingDirectory: antigravityWorkingDirectory) != nil {
+                    return antigravityCatalogs.defaultModel(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+                        ?? session.availableModels.first
+                }
+                return session.availableModels.first
+                    ?? antigravityCatalogs.defaultModel(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+            }
+            return antigravityCatalogs.defaultModel(for: tab.id, workingDirectory: antigravityWorkingDirectory)
+        }
     }
 
     /// Mode and model are both corrected by the `init` event, so until it
@@ -210,7 +297,7 @@ struct ComposerSettings {
     @discardableResult
     func cycleProvider(installed: Set<AgentProviderKind>) -> Bool {
         guard canChangeProvider else { return false }
-        let offered = [AgentProviderKind.claudeCode, .codex].filter { installed.contains($0) }
+        let offered = AgentProviderKind.allCases.filter { installed.contains($0) }
         guard let next = ModelCycle.nextProvider(in: offered, after: provider) else { return false }
         return clearModel(for: next)
     }
@@ -239,6 +326,7 @@ struct ComposerSettings {
         if AgentSessionManager.shared.existingSession(for: tab.id)?.hasExited == true {
             AgentSessionManager.shared.closeSession(for: tab.id)
         }
+        antigravityCatalogs.forget(tabID: tab.id)
         tab.provider = provider
         tab.transport = provider.resolvedTransport(preferring: tab.transport)
         tab.model = nil
@@ -297,6 +385,8 @@ struct ComposerSettings {
             session?.setPermissionMode(mode)
         } else if let session = session as? CodexSession {
             session.setPermissionProfile(preset)
+        } else if let session = session as? AntigravitySession {
+            session.setPermissionPreset(preset)
         }
     }
 }

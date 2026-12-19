@@ -2,7 +2,7 @@ import SwiftUI
 
 enum FolderEditingPolicy {
     static func canEdit(provider: AgentProviderKind, transport: AgentTransport) -> Bool {
-        provider == .claudeCode || transport == .headless
+        provider.supportsAdditionalDirectories && (provider == .claudeCode || transport == .headless)
     }
 }
 

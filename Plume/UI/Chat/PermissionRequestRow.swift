@@ -63,16 +63,23 @@ struct PermissionRequestRow: View, ThemedView {
                 .font(typography.caption.font)
                 .chatTextColumn()
             } else {
+                let defaultOptionID = permission.decisions.first(where: \.allowsAction)?.id
                 HStack(spacing: DecisionCard.nestedPadding) {
                     Spacer()
                     ForEach(permission.decisions) { option in
                         Button(option.label) { choose(option) }
-                            .paneKeyboardShortcut(option.allowsAction ? .defaultAction : nil)
+                            .paneKeyboardShortcut(option.id == defaultOptionID ? .defaultAction : nil)
+                            .plumeID(
+                                AccessibilityID.permissionDecisionButton,
+                                label: option.id,
+                                value: option.label,
+                                invoke: { choose(option) }
+                            )
                     }
                 }
                 .font(typography.caption.font)
                 .chatTextColumn()
-                Text("Codex decisions do not support a denial reason.")
+                Text("This provider's approval choices do not support a denial reason.")
                     .font(typography.caption.font)
                     .emphasis(.subtle)
                     .chatTextColumn()

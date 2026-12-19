@@ -22,7 +22,11 @@ nonisolated struct StartSessionRequest: Equatable {
     static let titleLimit = 60
     static let nameLimit = 24
     static let minimumBackground = 80
-    static let codexForkError = "Codex sessions require fresh context. Put the conversation details in background."
+    static let codexForkError = forkRefusalError(for: .codex)
+
+    static func forkRefusalError(for provider: AgentProviderKind) -> String {
+        "\(provider.displayName) sessions require fresh context. Put the conversation details in background."
+    }
 
     var title: String
     var prompt: String
@@ -63,8 +67,12 @@ nonisolated struct StartSessionRequest: Equatable {
             request.presentation = presentation
         }
         if let value = arguments["provider"], value != .null {
-            guard let raw = text("provider"), let provider = AgentProviderKind(rawValue: raw) else {
-                return .failure(.invalid("provider must be claude-code or codex"))
+            let supported = AgentProviderKind.allCases.filter(\.supportsChildSessions)
+            guard let raw = text("provider"),
+                  let provider = AgentProviderKind(rawValue: raw),
+                  supported.contains(provider)
+            else {
+                return .failure(.invalid("provider must be \(supported.map(\.rawValue).joined(separator: " or "))"))
             }
             request.provider = provider
         }
@@ -82,8 +90,8 @@ nonisolated struct StartSessionRequest: Equatable {
             }
             request.context = context
         }
-        if request.provider == .codex, request.context == .fork {
-            return .failure(.invalid(codexForkError))
+        if !request.provider.supportsFork, request.context == .fork {
+            return .failure(.invalid(Self.forkRefusalError(for: request.provider)))
         }
         if let background = text("background"), request.context == .fresh {
             guard background.count >= minimumBackground else {
@@ -107,7 +115,10 @@ nonisolated struct StartSessionRequest: Equatable {
         }
         if let raw = text("permission_mode") {
             guard request.provider == .claudeCode else {
-                return .failure(.invalid("permission_mode applies only to Claude Code. Codex children start with Workspace permissions."))
+                let message = request.provider == .codex
+                    ? "permission_mode applies only to Claude Code. Codex children start with Workspace permissions."
+                    : "permission_mode applies only to Claude Code."
+                return .failure(.invalid(message))
             }
             guard let mode = PermissionMode.recognizing(raw) else {
                 return .failure(.invalid("permission_mode must be one of \(PermissionMode.allCases.map(\.token).joined(separator: ", "))"))

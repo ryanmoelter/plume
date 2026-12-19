@@ -812,6 +812,8 @@ enum TaskStore {
         tab.sessionJSONLPath = nil
         AgentTitleMonitor.shared.stopWatching(tabID: tab.id)
         TranscriptStore.shared.stopWatching(tabID: tab.id)
+        AntigravityItemStore.shared.forget(tabID: tab.id)
+        AntigravityCatalogStore.shared.forget(tabID: tab.id)
         TitleStore.shared.beginNewConversation(forTab: tab.id)
     }
 
@@ -954,6 +956,8 @@ enum TaskStore {
         CodexSubagentStore.shared.forget(tabID: tabID)
         CodexItemStore.shared.forget(tabID: tabID)
         CodexCatalogStore.shared.forget(tabID: tabID)
+        AntigravityItemStore.shared.forget(tabID: tabID)
+        AntigravityCatalogStore.shared.forget(tabID: tabID)
         UntrustedDirectoryStore.shared.clear(tabID: tabID)
         LinearMentionTracker.shared.forget(tabID: tabID)
         LinkedPullRequestStore.shared.release(owner: tabID)

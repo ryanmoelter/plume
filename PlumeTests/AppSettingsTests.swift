@@ -176,6 +176,31 @@ struct AppSettingsTests {
         #expect(reloaded.defaultEffort == .xhigh)
     }
 
+    @Test func switchingDefaultProviderClampsDefaultEffortToSupportedLevels() {
+        let defaults = makeDefaults()
+        let settings = AppSettings(defaults: defaults)
+        settings.defaultEffort = .max
+        #expect(settings.resolvedDefaultEffort(for: .antigravity) == .xhigh)
+
+        settings.defaultProvider = .antigravity
+        #expect(settings.defaultEffort == .xhigh)
+        #expect(AgentProviderKind.antigravity.efforts.contains(settings.defaultEffort))
+
+        let reloaded = AppSettings(defaults: defaults)
+        #expect(reloaded.defaultProvider == .antigravity)
+        #expect(reloaded.defaultEffort == .xhigh)
+    }
+
+    @Test func initClampsStoredEffortIncompatibleWithStoredProvider() {
+        let defaults = makeDefaults()
+        defaults.set(AgentProviderKind.antigravity.rawValue, forKey: "providerID")
+        defaults.set(AgentEffort.max.rawValue, forKey: "defaultEffortRaw")
+
+        let settings = AppSettings(defaults: defaults)
+        #expect(settings.defaultProvider == .antigravity)
+        #expect(settings.defaultEffort == .xhigh)
+    }
+
     @Test func showsPullRequestStatusDefaultsToOnWhenUnset() {
         let settings = AppSettings(defaults: makeDefaults())
         #expect(settings.showsPullRequestStatus)

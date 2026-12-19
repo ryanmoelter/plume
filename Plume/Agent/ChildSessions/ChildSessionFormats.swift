@@ -332,7 +332,7 @@ nonisolated enum ChildSessionFormats {
     static func inputSchema(
         of tool: PlumeMCPTool, role: PlumeMCPServer.Role = .parent, parentProvider: AgentProviderKind = .claudeCode
     ) -> JSONValue {
-        let supportsFork = parentProvider == .claudeCode
+        let supportsFork = parentProvider.supportsFork
         switch tool {
         case .startSession:
             return schema(required: [], properties: [
@@ -350,7 +350,10 @@ nonisolated enum ChildSessionFormats {
                     "description": .string("A short handle for the session, also used for its worktree branch.")
                 ]),
                 "background": string("What the new session needs from this conversation. At least \(StartSessionRequest.minimumBackground) characters when context is fresh."),
-                "provider": enumeration(AgentProviderKind.allCases.map(\.rawValue), "claude-code (default) or codex. Codex starts fresh with Workspace permissions."),
+                "provider": enumeration(
+                    AgentProviderKind.allCases.filter(\.supportsChildSessions).map(\.rawValue),
+                    "claude-code (default) or codex. Codex starts fresh with Workspace permissions."
+                ),
                 "context": supportsFork
                     ? enumeration(StartSessionRequest.Context.allCases.map(\.rawValue), "fresh (default) starts from the brief alone; fork copies this conversation into a Claude Code child.")
                     : enumeration([StartSessionRequest.Context.fresh.rawValue], "Start a fresh conversation from the brief."),

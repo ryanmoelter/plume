@@ -198,6 +198,7 @@ nonisolated enum DevicePlatform: String, Sendable {
 nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable {
     case claudeCode = "claude-code"
     case codex
+    case antigravity
 
     var id: String { rawValue }
 
@@ -205,6 +206,23 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: "Claude Code"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
+        }
+    }
+
+    var menuDisplayName: String {
+        switch self {
+        case .claudeCode: "Claude Code"
+        case .codex: "Codex (Beta)"
+        case .antigravity: "Antigravity (Beta)"
+        }
+    }
+
+    var sectionHeaderTitle: String {
+        switch self {
+        case .claudeCode: "Claude"
+        case .codex: "Codex (Beta)"
+        case .antigravity: "Antigravity (Beta)"
         }
     }
 
@@ -212,6 +230,15 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: "ClaudeLogo"
         case .codex: "ChatGPTLogo"
+        case .antigravity: "AntigravityLogo"
+        }
+    }
+
+    var cliCommand: String {
+        switch self {
+        case .claudeCode: "claude"
+        case .codex: "codex"
+        case .antigravity: "agy"
         }
     }
 
@@ -219,6 +246,7 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: AgentModel.selectable
         case .codex: AgentModel.codexSelectable
+        case .antigravity: AgentModel.antigravitySelectable
         }
     }
 
@@ -226,6 +254,7 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: AgentEffort.allCases.filter { $0 != .ultra }
         case .codex: AgentEffort.allCases
+        case .antigravity: [.low, .medium, .high, .xhigh]
         }
     }
 
@@ -233,11 +262,24 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
         switch self {
         case .claudeCode: PermissionMode.allCases.map { .init(id: $0.rawValue, label: $0.label) }
         case .codex: AgentPermissionPreset.codexPresets
+        case .antigravity: AgentPermissionPreset.antigravityPresets
         }
     }
 
     /// Transports this CLI can run on.
-    var supportedTransports: [AgentTransport] { AgentTransport.allCases }
+    var supportedTransports: [AgentTransport] {
+        switch self {
+        case .claudeCode: AgentTransport.allCases
+        case .codex: AgentTransport.allCases
+        case .antigravity: [.headless]
+        }
+    }
+
+    var supportsFork: Bool { self == .claudeCode }
+    var supportsDynamicEfforts: Bool { self == .codex || self == .antigravity }
+    var supportsAdditionalDirectories: Bool { self == .claudeCode || self == .codex }
+    var supportsRemoteControl: Bool { self == .claudeCode || self == .codex }
+    var supportsChildSessions: Bool { self == .claudeCode || self == .codex }
 
     func resolvedTransport(preferring preferred: AgentTransport) -> AgentTransport {
         supportedTransports.contains(preferred) ? preferred : supportedTransports[0]

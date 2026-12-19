@@ -137,8 +137,9 @@ final class AppSettings {
         self.defaults = defaults
         self.dismissedMissingProviders = Set((defaults.stringArray(forKey: Key.dismissedMissingProviders) ?? []).compactMap(AgentProviderKind.init(rawValue:)))
         self.worktreeBasePath = defaults.string(forKey: Key.worktreeBasePath)
-        self.defaultProvider = defaults.string(forKey: Key.providerID)
+        let initialProvider = defaults.string(forKey: Key.providerID)
             .flatMap(AgentProviderKind.init(rawValue:)) ?? .claudeCode
+        self.defaultProvider = initialProvider
 
         // `double(forKey:)` returns 0 for an unset key, so 0 (and anything
         // outside the clamped range) falls back to the default.
@@ -194,8 +195,9 @@ final class AppSettings {
         self.defaultCodexCollaborationMode = defaults.string(forKey: Key.defaultCodexCollaborationModeRaw)
             .flatMap(CodexCollaborationMode.init(rawValue:)) ?? .default
 
-        self.defaultEffort = defaults.string(forKey: Key.defaultEffortRaw)
-            .flatMap { raw in AgentProviderKind.claudeCode.efforts.first { $0.rawValue == raw } } ?? Self.defaultEffort
+        let storedEffort = defaults.string(forKey: Key.defaultEffortRaw)
+            .flatMap { raw in AgentEffort.allCases.first { $0.rawValue == raw } } ?? Self.defaultEffort
+        self.defaultEffort = Self.resolvedEffort(storedEffort, for: initialProvider)
 
         // Unset must read as true, which `bool(forKey:)` cannot express.
         self.animateChatMotion = defaults.object(forKey: Key.animateChatMotion) == nil
@@ -424,6 +426,10 @@ final class AppSettings {
     var defaultProvider: AgentProviderKind {
         didSet {
             defaults.set(defaultProvider.rawValue, forKey: Key.providerID)
+            let validEffort = Self.resolvedEffort(defaultEffort, for: defaultProvider)
+            if validEffort != defaultEffort {
+                defaultEffort = validEffort
+            }
         }
     }
 
@@ -604,6 +610,29 @@ final class AppSettings {
         didSet {
             defaults.set(defaultEffort.rawValue, forKey: Key.defaultEffortRaw)
         }
+    }
+
+    /// Resolves an effort into one supported by `provider`, clamping to the
+    /// closest supported level in `AgentEffort.allCases` order when `effort`
+    /// is outside `provider.efforts`.
+    nonisolated static func resolvedEffort(_ effort: AgentEffort, for provider: AgentProviderKind) -> AgentEffort {
+        let supported = provider.efforts
+        if supported.contains(effort) { return effort }
+        if let targetIndex = AgentEffort.allCases.firstIndex(of: effort) {
+            let closest = supported.min { lhs, rhs in
+                let lhsDistance = abs((AgentEffort.allCases.firstIndex(of: lhs) ?? 0) - targetIndex)
+                let rhsDistance = abs((AgentEffort.allCases.firstIndex(of: rhs) ?? 0) - targetIndex)
+                return lhsDistance < rhsDistance
+            }
+            if let closest { return closest }
+        }
+        if supported.contains(.medium) { return .medium }
+        return supported.first ?? Self.defaultEffort
+    }
+
+    /// The app's default effort projected into `provider`'s supported levels.
+    func resolvedDefaultEffort(for provider: AgentProviderKind) -> AgentEffort {
+        Self.resolvedEffort(defaultEffort, for: provider)
     }
 
     /// Whether the chat list moves rather than jumps: a row easing between

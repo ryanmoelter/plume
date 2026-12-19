@@ -92,9 +92,10 @@ extension HomeSideWork {
     /// Reads the stores that already feed `setSubagentActivity` and the
     /// keep-awake reasons; Home tracks nothing of its own.
     static func live(tab: TaskTab) -> [HomeSideWork] {
-        let subagents = switch tab.provider {
+        let subagents: [SubagentTranscript] = switch tab.provider {
         case .claudeCode: TranscriptStore.shared.subagents(forTab: tab.id)
         case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
+        case .antigravity: []
         }
         return items(
             subagents: subagents,

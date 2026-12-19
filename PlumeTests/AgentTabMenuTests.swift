@@ -22,6 +22,8 @@ struct AgentTabMenuRefreshTests {
         #expect(AgentTabMenu.offersRefresh(provider: .claudeCode, transport: .terminal, hasConversation: true))
         #expect(AgentTabMenu.offersRefresh(provider: .codex, transport: .terminal, hasConversation: true))
         #expect(!AgentTabMenu.offersRefresh(provider: .codex, transport: .headless, hasConversation: true))
+        #expect(AgentTabMenu.offersRefresh(provider: .antigravity, transport: .headless, hasConversation: true))
+        #expect(!AgentTabMenu.offersRefresh(provider: .antigravity, transport: .headless, hasConversation: false))
         #expect(!AgentTabMenu.offersRefresh(provider: .claudeCode, transport: .headless, hasConversation: false))
     }
 

@@ -230,4 +230,13 @@ struct ComposerShortcutTransformTests {
     @Test func togglePlanIsNilWithoutAPlanPreset() {
         #expect(ComposerShiftTab.togglePlan(current: nil, lastNonPlan: nil, in: [AgentPermissionPreset.codexReadOnly]) == nil)
     }
+
+    @Test func togglePlanLeavesAntigravityPlanModeWhenNoPriorModeWasRecorded() {
+        let next = ComposerShiftTab.togglePlan(
+            current: .antigravityPlan,
+            lastNonPlan: nil,
+            in: AgentPermissionPreset.antigravityPresets
+        )
+        #expect(next == .antigravityDefault)
+    }
 }

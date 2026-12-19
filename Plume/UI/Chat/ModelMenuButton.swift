@@ -61,11 +61,11 @@ final class ModelPopupButton: NSButton {
         menu.autoenablesItems = false
         let settings = settings ?? .shared
         settings.reconcileInstalledProviders(installed)
-        let candidates: [AgentProviderKind] = state.canChangeProvider ? [.claudeCode, .codex] : [state.provider]
+        let candidates: [AgentProviderKind] = state.canChangeProvider ? AgentProviderKind.allCases : [state.provider]
         let providers = candidates.filter { installed.contains($0) || !settings.dismissedMissingProviders.contains($0) }
         for (index, provider) in providers.enumerated() {
             if index > 0 { menu.addItem(.separator()) }
-            let header = NSMenuItem.sectionHeader(title: provider == .claudeCode ? "Claude" : "Codex (Beta)")
+            let header = NSMenuItem.sectionHeader(title: provider.sectionHeaderTitle)
             header.image = NSImage(named: provider.assetName)?.copy() as? NSImage
             header.image?.size = NSSize(width: 14, height: 14)
             header.image?.isTemplate = true

@@ -1,0 +1,694 @@
+import Foundation
+import Observation
+
+/// Live and replayed Antigravity ACP conversation items per tab, mapped to
+/// Plume's provider-neutral `Transcript` model.
+@MainActor
+@Observable
+final class AntigravityItemStore {
+    static let shared = AntigravityItemStore()
+
+    struct ToolCallSnapshot: Equatable {
+        let id: String
+        var title: String?
+        var kind: String?
+        var status: String?
+        var content: [JSONValue]
+        var diffs: [JSONValue]
+        var locations: [JSONValue]
+        var rawInput: JSONValue?
+        var rawOutput: JSONValue?
+    }
+
+    private struct PlanEntry: Equatable {
+        let content: String
+        let status: String
+        let priority: String?
+    }
+
+    private enum EntryKind: Equatable {
+        case user(blocks: [ChatBlock])
+        case assistantText(text: String, images: [ChatImage])
+        case thought(text: String)
+        case toolCall(ToolCallSnapshot)
+        case plan(entries: [PlanEntry])
+    }
+
+    private struct Entry: Equatable {
+        let id: String
+        var kind: EntryKind
+        var isLive: Bool
+    }
+
+    private struct TabState {
+        var order: [String] = []
+        var entries: [String: Entry] = [:]
+        var nextSequence = 0
+        var activeAssistantID: String?
+        var activeThoughtID: String?
+        var activeUserID: String?
+        var activePlanID: String?
+
+        mutating func nextID(prefix: String) -> String {
+            nextSequence += 1
+            return "\(prefix)-\(nextSequence)"
+        }
+
+        mutating func closeActiveStreaming(
+            keepAssistant: Bool = false,
+            keepThought: Bool = false,
+            keepUser: Bool = false,
+            keepPlan: Bool = true
+        ) -> Bool {
+            var changed = false
+            if !keepAssistant, let id = activeAssistantID {
+                if entries[id]?.isLive == true {
+                    entries[id]?.isLive = false
+                    changed = true
+                }
+                activeAssistantID = nil
+            }
+            if !keepThought, let id = activeThoughtID {
+                if entries[id]?.isLive == true {
+                    entries[id]?.isLive = false
+                    changed = true
+                }
+                activeThoughtID = nil
+            }
+            if !keepUser, let id = activeUserID {
+                if entries[id]?.isLive == true {
+                    entries[id]?.isLive = false
+                    changed = true
+                }
+                activeUserID = nil
+            }
+            if !keepPlan, let id = activePlanID {
+                if entries[id]?.isLive == true {
+                    entries[id]?.isLive = false
+                    changed = true
+                }
+                activePlanID = nil
+            }
+            return changed
+        }
+    }
+
+    private struct ReplaySnapshot {
+        let state: TabState?
+        let reportedLatestItem: String?
+    }
+
+    private var tabs: [UUID: TabState] = [:]
+    private(set) var revisions: [UUID: Int] = [:]
+    @ObservationIgnored var onLatestItemChanged: ((UUID, String) -> Void)?
+    @ObservationIgnored private var reportedLatestItems: [UUID: String] = [:]
+    @ObservationIgnored private var replaySnapshots: [UUID: ReplaySnapshot] = [:]
+
+    init() {}
+
+    func revision(forTab tabID: UUID) -> Int {
+        revisions[tabID] ?? 0
+    }
+
+    func latestItemID(forTab tabID: UUID) -> String? {
+        tabs[tabID]?.order.last
+    }
+
+    func toolCall(forTab tabID: UUID, id toolCallID: String) -> ToolCallSnapshot? {
+        guard case .toolCall(let snapshot)? = tabs[tabID]?.entries[toolCallID]?.kind else { return nil }
+        return snapshot
+    }
+
+    func transcript(forTab tabID: UUID) -> Transcript? {
+        guard let state = tabs[tabID] else { return nil }
+        let messages = state.order.compactMap { id -> ChatMessage? in
+            guard let entry = state.entries[id] else { return nil }
+            return Self.chatMessage(from: entry)
+        }
+        return Transcript(messages: messages)
+    }
+
+    func recordUserMessage(tabID: UUID, blocks: [UserContentBlock], id: String? = nil) {
+        let chatBlocks = Self.chatBlocks(from: blocks)
+        guard !chatBlocks.isEmpty else { return }
+
+        var state = tabs[tabID] ?? TabState()
+        _ = state.closeActiveStreaming(keepPlan: false)
+        let entryID = id ?? state.nextID(prefix: "user")
+        if state.entries[entryID] == nil {
+            state.order.append(entryID)
+        }
+        state.entries[entryID] = Entry(id: entryID, kind: .user(blocks: chatBlocks), isLive: false)
+        commit(state, forTab: tabID)
+    }
+
+    func applySessionUpdate(tabID: UUID, update: JSONValue) {
+        guard let kind = update["sessionUpdate"]?.stringValue else { return }
+        switch kind {
+        case "agent_message_chunk":
+            applyAssistantChunk(tabID: tabID, update: update)
+        case "agent_thought_chunk":
+            applyThoughtChunk(tabID: tabID, update: update)
+        case "user_message_chunk":
+            applyUserChunk(tabID: tabID, update: update)
+        case "tool_call":
+            applyToolCall(tabID: tabID, update: update, isInitial: true)
+        case "tool_call_update":
+            applyToolCall(tabID: tabID, update: update, isInitial: false)
+        case "plan":
+            applyPlan(tabID: tabID, update: update)
+        default:
+            break
+        }
+    }
+
+    func finishAssistantTurn(tabID: UUID) {
+        guard var state = tabs[tabID] else { return }
+        var changed = state.closeActiveStreaming(keepPlan: false)
+        for id in state.order {
+            if state.entries[id]?.isLive == true {
+                state.entries[id]?.isLive = false
+                changed = true
+            }
+        }
+        if changed {
+            commit(state, forTab: tabID)
+        } else {
+            tabs[tabID] = state
+        }
+    }
+
+    func beginReplay(tabID: UUID) {
+        if replaySnapshots[tabID] == nil {
+            replaySnapshots[tabID] = ReplaySnapshot(
+                state: tabs[tabID],
+                reportedLatestItem: reportedLatestItems[tabID]
+            )
+        }
+        tabs.removeValue(forKey: tabID)
+        reportedLatestItems.removeValue(forKey: tabID)
+        revisions[tabID, default: 0] += 1
+    }
+
+    func commitReplay(tabID: UUID) {
+        replaySnapshots.removeValue(forKey: tabID)
+        if tabs[tabID] == nil {
+            tabs[tabID] = TabState()
+            revisions[tabID, default: 0] += 1
+        }
+    }
+
+    func restoreReplay(tabID: UUID) {
+        guard let snapshot = replaySnapshots.removeValue(forKey: tabID) else { return }
+        tabs[tabID] = snapshot.state
+        reportedLatestItems[tabID] = snapshot.reportedLatestItem
+        revisions[tabID, default: 0] += 1
+    }
+
+    func discardReplayAndClear(tabID: UUID) {
+        replaySnapshots.removeValue(forKey: tabID)
+        tabs[tabID] = TabState()
+        reportedLatestItems.removeValue(forKey: tabID)
+        revisions[tabID, default: 0] += 1
+    }
+
+    func forget(tabID: UUID) {
+        tabs.removeValue(forKey: tabID)
+        revisions.removeValue(forKey: tabID)
+        reportedLatestItems.removeValue(forKey: tabID)
+        replaySnapshots.removeValue(forKey: tabID)
+    }
+
+    // MARK: - Update Handlers
+
+    private func applyAssistantChunk(tabID: UUID, update: JSONValue) {
+        let extracted = Self.extractContent(from: update["content"])
+        guard !extracted.text.isEmpty || !extracted.images.isEmpty else { return }
+
+        var state = tabs[tabID] ?? TabState()
+        _ = state.closeActiveStreaming(keepAssistant: true)
+        if let activeID = state.activeAssistantID,
+           case .assistantText(let existingText, let existingImages)? = state.entries[activeID]?.kind {
+            state.entries[activeID] = Entry(
+                id: activeID,
+                kind: .assistantText(text: existingText + extracted.text, images: existingImages + extracted.images),
+                isLive: true
+            )
+        } else {
+            let id = state.nextID(prefix: "assistant")
+            state.order.append(id)
+            state.entries[id] = Entry(
+                id: id,
+                kind: .assistantText(text: extracted.text, images: extracted.images),
+                isLive: true
+            )
+            state.activeAssistantID = id
+        }
+        commit(state, forTab: tabID)
+    }
+
+    private func applyThoughtChunk(tabID: UUID, update: JSONValue) {
+        let extracted = Self.extractContent(from: update["content"])
+        guard !extracted.text.isEmpty else { return }
+
+        var state = tabs[tabID] ?? TabState()
+        _ = state.closeActiveStreaming(keepThought: true)
+        if let activeID = state.activeThoughtID,
+           case .thought(let existing)? = state.entries[activeID]?.kind {
+            state.entries[activeID] = Entry(
+                id: activeID,
+                kind: .thought(text: existing + extracted.text),
+                isLive: true
+            )
+        } else {
+            let id = state.nextID(prefix: "thought")
+            state.order.append(id)
+            state.entries[id] = Entry(
+                id: id,
+                kind: .thought(text: extracted.text),
+                isLive: true
+            )
+            state.activeThoughtID = id
+        }
+        commit(state, forTab: tabID)
+    }
+
+    private func applyUserChunk(tabID: UUID, update: JSONValue) {
+        let extracted = Self.extractContent(from: update["content"])
+        guard !extracted.text.isEmpty || !extracted.images.isEmpty else { return }
+
+        var state = tabs[tabID] ?? TabState()
+        _ = state.closeActiveStreaming(keepUser: true, keepPlan: false)
+
+        if let activeID = state.activeUserID,
+           case .user(var blocks)? = state.entries[activeID]?.kind {
+            if !extracted.text.isEmpty {
+                if case .markdown(let existing)? = blocks.last {
+                    blocks[blocks.count - 1] = .markdown(existing + extracted.text)
+                } else {
+                    blocks.append(.markdown(extracted.text))
+                }
+            }
+            for image in extracted.images {
+                blocks.append(.image(image))
+            }
+            state.entries[activeID] = Entry(id: activeID, kind: .user(blocks: blocks), isLive: false)
+        } else {
+            var blocks: [ChatBlock] = []
+            if !extracted.text.isEmpty { blocks.append(.markdown(extracted.text)) }
+            for image in extracted.images { blocks.append(.image(image)) }
+            let id = state.nextID(prefix: "user")
+            state.order.append(id)
+            state.entries[id] = Entry(id: id, kind: .user(blocks: blocks), isLive: false)
+            state.activeUserID = id
+        }
+        commit(state, forTab: tabID)
+    }
+
+    private func applyToolCall(tabID: UUID, update: JSONValue, isInitial: Bool) {
+        guard let toolCallID = update["toolCallId"]?.stringValue, !toolCallID.isEmpty else { return }
+        var state = tabs[tabID] ?? TabState()
+        if state.entries[toolCallID] == nil || isInitial {
+            _ = state.closeActiveStreaming()
+        }
+
+        var snapshot: ToolCallSnapshot
+        if case .toolCall(let existing)? = state.entries[toolCallID]?.kind {
+            snapshot = existing
+        } else {
+            snapshot = ToolCallSnapshot(
+                id: toolCallID,
+                title: nil,
+                kind: nil,
+                status: nil,
+                content: [],
+                diffs: [],
+                locations: [],
+                rawInput: nil,
+                rawOutput: nil
+            )
+            state.order.append(toolCallID)
+        }
+
+        if let title = update["title"]?.stringValue {
+            snapshot.title = title
+        }
+        if let kind = update["kind"]?.stringValue {
+            snapshot.kind = kind
+        }
+        if let status = update["status"]?.stringValue {
+            snapshot.status = status
+        }
+        if let content = update["content"]?.arrayValue {
+            snapshot.content = content
+        }
+        if let diffs = update["diffs"]?.arrayValue {
+            snapshot.diffs = diffs
+        }
+        if let locations = update["locations"]?.arrayValue {
+            snapshot.locations = locations
+        }
+        if let rawInput = update["rawInput"], rawInput != .null {
+            snapshot.rawInput = rawInput
+        }
+        if let rawOutput = update["rawOutput"], rawOutput != .null {
+            snapshot.rawOutput = rawOutput
+        }
+
+        let isLive = Self.isToolCallLive(status: snapshot.status)
+        state.entries[toolCallID] = Entry(id: toolCallID, kind: .toolCall(snapshot), isLive: isLive)
+        commit(state, forTab: tabID)
+    }
+
+    private func applyPlan(tabID: UUID, update: JSONValue) {
+        let rawEntries = update["entries"]?.arrayValue ?? []
+        let parsed: [PlanEntry] = rawEntries.compactMap { entry in
+            guard let content = entry["content"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !content.isEmpty
+            else { return nil }
+            return PlanEntry(
+                content: content,
+                status: entry["status"]?.stringValue ?? "pending",
+                priority: entry["priority"]?.stringValue
+            )
+        }
+        guard !parsed.isEmpty else { return }
+
+        var state = tabs[tabID] ?? TabState()
+        let isLive = parsed.contains { $0.status == "pending" || $0.status == "in_progress" }
+        if let activePlanID = state.activePlanID, state.entries[activePlanID] != nil {
+            state.entries[activePlanID] = Entry(id: activePlanID, kind: .plan(entries: parsed), isLive: isLive)
+        } else {
+            _ = state.closeActiveStreaming()
+            let id = state.nextID(prefix: "plan")
+            state.order.append(id)
+            state.entries[id] = Entry(id: id, kind: .plan(entries: parsed), isLive: isLive)
+            state.activePlanID = id
+        }
+        commit(state, forTab: tabID)
+    }
+
+    private func commit(_ state: TabState, forTab tabID: UUID) {
+        tabs[tabID] = state
+        revisions[tabID, default: 0] += 1
+        if let latest = state.order.last, reportedLatestItems[tabID] != latest {
+            reportedLatestItems[tabID] = latest
+            onLatestItemChanged?(tabID, latest)
+        }
+    }
+
+    // MARK: - Mapping to ChatMessage
+
+    private static func chatMessage(from entry: Entry) -> ChatMessage? {
+        switch entry.kind {
+        case .user(let blocks):
+            guard !blocks.isEmpty else { return nil }
+            return ChatMessage(id: entry.id, role: .user, blocks: blocks, timestamp: nil, isLive: false)
+
+        case .assistantText(let text, let images):
+            var blocks: [ChatBlock] = []
+            if !text.isEmpty { blocks.append(.markdown(text)) }
+            for image in images { blocks.append(.image(image)) }
+            guard !blocks.isEmpty else { return nil }
+            return ChatMessage(id: entry.id, role: .assistant, blocks: blocks, timestamp: nil, isLive: entry.isLive)
+
+        case .thought(let text):
+            guard !text.isEmpty else { return nil }
+            return ChatMessage(id: entry.id, role: .assistant, blocks: [.thinking(text)], timestamp: nil, isLive: entry.isLive)
+
+        case .toolCall(let snapshot):
+            let call = makeToolCall(from: snapshot)
+            return ChatMessage(id: entry.id, role: .assistant, blocks: [.toolCall(call)], timestamp: nil, isLive: entry.isLive)
+
+        case .plan(let entries):
+            let lines = entries.map { item -> String in
+                switch item.status {
+                case "completed":
+                    return "- [x] \(item.content)"
+                case "in_progress":
+                    return "- [ ] **\(item.content)**"
+                default:
+                    return "- [ ] \(item.content)"
+                }
+            }
+            let markdown = "## Plan\n\n" + lines.joined(separator: "\n")
+            return ChatMessage(id: entry.id, role: .assistant, blocks: [.markdown(markdown)], timestamp: nil, isLive: entry.isLive)
+        }
+    }
+
+    private static func makeToolCall(from snapshot: ToolCallSnapshot) -> ToolCall {
+        let name = displayToolName(kind: snapshot.kind, title: snapshot.title)
+        let detail = toolDetail(name: name, snapshot: snapshot)
+        let detailStyle: ToolCallSummary.DetailStyle = ["Bash", "Edit", "Read", "Delete", "Move", "Search"].contains(name)
+            ? .code
+            : .prose
+
+        let parsedContent = parseToolContent(content: snapshot.content, extraDiffs: snapshot.diffs)
+        let input = makeToolInput(snapshot: snapshot, diffs: parsedContent.diffs)
+
+        let rawOutputExtracted = extractRawOutput(snapshot.rawOutput)
+        var resultText = parsedContent.textParts.joined(separator: "\n").nonEmpty ?? rawOutputExtracted.text
+        let resultImages = parsedContent.images + rawOutputExtracted.images
+
+        let didFail = snapshot.status == "failed" || snapshot.status == "error"
+        let isFinished = snapshot.status == "completed" || didFail
+        if isFinished && resultText == nil && resultImages.isEmpty {
+            resultText = didFail ? "Failed" : ""
+        }
+
+        return ToolCall(
+            id: snapshot.id,
+            name: name,
+            summary: ToolCallSummary(name: name, detail: detail, detailStyle: detailStyle),
+            input: input,
+            result: resultText,
+            didFail: didFail,
+            resultImages: resultImages
+        )
+    }
+
+    nonisolated static func displayToolName(kind: String?, title: String?) -> String {
+        switch kind?.lowercased() {
+        case "read": return "Read"
+        case "edit": return "Edit"
+        case "delete": return "Delete"
+        case "move": return "Move"
+        case "search": return "Search"
+        case "execute": return "Bash"
+        case "think": return "Think"
+        case "fetch": return "WebFetch"
+        case "switch_mode": return "SwitchMode"
+        default:
+            if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                return title
+            }
+            return "Tool"
+        }
+    }
+
+    private static func toolDetail(name: String, snapshot: ToolCallSnapshot) -> String? {
+        if let title = snapshot.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty,
+           title != name {
+            return elide(firstLine(of: title))
+        }
+        if let command = commandText(from: snapshot.rawInput) {
+            return elide(firstLine(of: command))
+        }
+        if let path = snapshot.locations.first?["path"]?.stringValue, !path.isEmpty {
+            return elide((path as NSString).lastPathComponent)
+        }
+        return nil
+    }
+
+    private static func makeToolInput(snapshot: ToolCallSnapshot, diffs: [FileDiff]) -> ToolCallInput {
+        if !diffs.isEmpty {
+            if diffs.count == 1 {
+                return .diff(diffs[0])
+            }
+            let totalLines = diffs.reduce(0) { $0 + $1.lines.count + $1.truncatedLineCount }
+            let combined = FileDiff(
+                path: nil,
+                lines: Array(diffs.flatMap(\.lines).prefix(FileDiffBuilder.maxRenderedLines)),
+                truncatedLineCount: max(0, totalLines - FileDiffBuilder.maxRenderedLines)
+            )
+            return .diff(combined)
+        }
+
+        if snapshot.kind?.lowercased() == "execute", let command = commandText(from: snapshot.rawInput) {
+            return .code(language: "sh", text: command)
+        }
+
+        if let rawInput = snapshot.rawInput, rawInput != .null {
+            return .json(pretty(rawInput))
+        }
+
+        if !snapshot.locations.isEmpty {
+            return .json(pretty(.array(snapshot.locations)))
+        }
+
+        return .json("{}")
+    }
+
+    private static func parseToolContent(
+        content: [JSONValue],
+        extraDiffs: [JSONValue]
+    ) -> (textParts: [String], images: [ChatImage], diffs: [FileDiff]) {
+        var textParts: [String] = []
+        var images: [ChatImage] = []
+        var diffs: [FileDiff] = []
+
+        for item in content {
+            let itemType = item["type"]?.stringValue
+            switch itemType {
+            case "diff":
+                if let diff = makeDiff(from: item) {
+                    diffs.append(diff)
+                }
+            case "content":
+                let extracted = extractContent(from: item["content"])
+                if !extracted.text.isEmpty { textParts.append(extracted.text) }
+                images.append(contentsOf: extracted.images)
+            case "terminal":
+                if let terminalID = item["terminalId"]?.stringValue, !terminalID.isEmpty {
+                    textParts.append("Terminal: \(terminalID)")
+                }
+            default:
+                let extracted = extractContent(from: item)
+                if !extracted.text.isEmpty { textParts.append(extracted.text) }
+                images.append(contentsOf: extracted.images)
+            }
+        }
+
+        for diffValue in extraDiffs {
+            if let diff = makeDiff(from: diffValue) {
+                diffs.append(diff)
+            }
+        }
+
+        return (textParts, images, diffs)
+    }
+
+    private static func makeDiff(from value: JSONValue) -> FileDiff? {
+        let path = value["path"]?.stringValue
+        if let newText = value["newText"]?.stringValue {
+            let oldText = value["oldText"]?.stringValue ?? ""
+            return FileDiffBuilder.build(path: path, oldText: oldText, newText: newText)
+        }
+        if let patch = value["diff"]?.stringValue ?? value["patch"]?.stringValue {
+            return UnifiedDiffParser.parse(patch, path: path)
+        }
+        return nil
+    }
+
+    private static func extractRawOutput(_ value: JSONValue?) -> (text: String?, images: [ChatImage]) {
+        guard let value, value != .null else { return (nil, []) }
+        if case .string(let text) = value {
+            return (text.nonEmpty, [])
+        }
+        let extracted = CodexImageDecoder.extracting(value)
+        let text: String?
+        if let remaining = extracted.text, remaining != .null {
+            if case .string(let string) = remaining {
+                text = string.nonEmpty
+            } else {
+                text = pretty(remaining).nonEmpty
+            }
+        } else {
+            text = nil
+        }
+        return (text, extracted.images)
+    }
+
+    private static func extractContent(from value: JSONValue?) -> (text: String, images: [ChatImage]) {
+        guard let value, value != .null else { return ("", []) }
+        if case .array(let array) = value {
+            var texts: [String] = []
+            var images: [ChatImage] = []
+            for element in array {
+                let part = extractContent(from: element)
+                if !part.text.isEmpty { texts.append(part.text) }
+                images.append(contentsOf: part.images)
+            }
+            return (texts.joined(), images)
+        }
+        if case .string(let text) = value {
+            return (text, [])
+        }
+        guard case .object(let fields) = value else { return ("", []) }
+        switch fields["type"]?.stringValue {
+        case "text":
+            return (fields["text"]?.stringValue ?? "", [])
+        case "image":
+            let mimeType = fields["mimeType"]?.stringValue ?? "image/png"
+            if let data = fields["data"]?.stringValue,
+               let image = CodexImageDecoder.inline(data, mediaType: mimeType) {
+                return ("", [image])
+            }
+            if let uri = fields["uri"]?.stringValue,
+               let image = CodexImageDecoder.url(uri) {
+                return ("", [image])
+            }
+            return ("", [])
+        case "resource_link":
+            let label = fields["name"]?.stringValue ?? fields["uri"]?.stringValue ?? ""
+            return (label, [])
+        case "resource":
+            if let text = fields["resource"]?["text"]?.stringValue {
+                return (text, [])
+            }
+            let uri = fields["resource"]?["uri"]?.stringValue ?? ""
+            return (uri, [])
+        default:
+            if let text = fields["text"]?.stringValue {
+                return (text, [])
+            }
+            return ("", [])
+        }
+    }
+
+    private static func chatBlocks(from blocks: [UserContentBlock]) -> [ChatBlock] {
+        blocks.map { block in
+            switch block {
+            case .text(let text): .markdown(text)
+            case .image(let image): .image(image)
+            }
+        }
+    }
+
+    private static func isToolCallLive(status: String?) -> Bool {
+        switch status {
+        case nil, "pending", "in_progress":
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func commandText(from rawInput: JSONValue?) -> String? {
+        guard let rawInput else { return nil }
+        return rawInput["command"]?.stringValue
+            ?? rawInput["CommandLine"]?.stringValue
+            ?? rawInput["cmd"]?.stringValue
+    }
+
+    private static func firstLine(of text: String) -> String {
+        text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? text
+    }
+
+    private static func elide(_ text: String, maxLength: Int = 60) -> String {
+        guard text.count > maxLength else { return text }
+        return String(text.prefix(maxLength)) + "…"
+    }
+
+    private static func pretty(_ value: JSONValue) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(value) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+nonisolated private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}

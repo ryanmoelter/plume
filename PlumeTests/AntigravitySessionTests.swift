@@ -1,0 +1,1274 @@
+import Foundation
+import Testing
+
+@testable import Plume
+
+@MainActor
+struct AntigravitySessionTests {
+    private func makeSession(
+        knobs: FakeACPKnobs = FakeACPKnobs(scenario: .default),
+        seededSessions: [FakeACPServer.SeededSession] = []
+    ) -> (AntigravitySession, AntigravityItemStore) {
+        let store = AntigravityItemStore()
+        let catalogStore = AntigravityCatalogStore()
+        let client = FakeACPBackend.makeClient(knobs: knobs, seededSessions: seededSessions)
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: store,
+            catalogStore: catalogStore
+        )
+        return (session, store)
+    }
+
+    private func cleanup(_ session: AntigravitySession) {
+        session.stop()
+        session.itemStore.forget(tabID: session.tabID)
+        session.catalogStore.forget(tabID: session.tabID)
+        StatusEngine.shared.forget(tabID: session.tabID, taskID: session.taskID)
+        TabDirectoryStore.shared.forget(tabID: session.tabID)
+        TitleStore.shared.beginNewConversation(forTab: session.tabID)
+    }
+
+    @Test func handshakeCreatesSessionAppliesConfigAndCompletesDefaultTurn() async throws {
+        let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .default))
+        defer { cleanup(session) }
+
+        var reportedSessionID: String?
+        session.start(
+            workingDirectory: "/tmp/antigravity-repo",
+            onSessionID: { reportedSessionID = $0 }
+        )
+
+        try await waitUntil { session.isReady }
+
+        #expect(session.sessionID == "sess_fake_1")
+        #expect(reportedSessionID == "sess_fake_1")
+        #expect(session.supportsImages)
+        #expect(session.agentCapabilities.loadSession)
+        #expect(session.agentCapabilities.supportsResume)
+        #expect(session.model?.id == "gemini-4-neon")
+        #expect(session.effort == .medium)
+        #expect(session.currentModePreset?.id == "default")
+        #expect(session.permissionMode == .manual)
+        #expect(TabDirectoryStore.shared.directory(forTab: session.tabID) == "/tmp/antigravity-repo")
+        #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .awaitingReply)
+
+        let delivery = session.submit(blocks: [.text("Update greeting")])
+        #expect(delivery == .sent)
+
+        try await waitUntil { !session.isWorking && session.contextUsedTokens != nil }
+
+        #expect(session.contextUsedTokens == 4_200)
+        #expect(session.contextWindow == 1_000_000)
+        #expect(session.sessionCostUSD == 0.012)
+        #expect(session.slashCommands.map(\.name) == ["explain", "review", "test"])
+        #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .awaitingReply)
+
+        let transcript = try #require(store.transcript(forTab: session.tabID))
+        #expect(transcript.messages.contains { $0.role == .user && $0.blocks == [.markdown("Update greeting")] })
+        #expect(transcript.messages.contains {
+            if case .thinking? = $0.blocks.first { return true }
+            return false
+        })
+        #expect(transcript.messages.contains {
+            if case .toolCall(let call)? = $0.blocks.first, call.name == "Edit" {
+                if case .diff(let diff) = call.input { return diff.path == "Sources/Greeting.swift" }
+            }
+            return false
+        })
+    }
+
+    @Test func handshakeResumesViaSessionLoadAndFallsBackWhenUnknown() async throws {
+        let seeded = FakeACPServer.SeededSession(
+            id: "sess_existing",
+            cwd: "/tmp/replayed",
+            model: "gemini-4-carbon",
+            mode: "plan",
+            thoughtLevel: "high",
+            history: [
+                .init(userText: "Earlier question", assistantText: "Earlier answer")
+            ]
+        )
+        let (resumed, store) = makeSession(knobs: FakeACPKnobs(scenario: .default), seededSessions: [seeded])
+        defer { cleanup(resumed) }
+
+        resumed.start(workingDirectory: "/tmp/replayed", resumeSessionID: "sess_existing")
+        try await waitUntil { resumed.isReady }
+
+        #expect(resumed.sessionID == "sess_existing")
+        #expect(resumed.model?.id == "gemini-4-carbon")
+        #expect(resumed.currentModePreset?.id == "plan")
+        #expect(resumed.effort == .high)
+
+        let messages = try #require(store.transcript(forTab: resumed.tabID)?.messages)
+        #expect(messages.count == 2)
+        #expect(messages[0].role == .user)
+        #expect(messages[0].blocks == [.markdown("Earlier question")])
+        #expect(messages[1].role == .assistant)
+        #expect(messages[1].blocks == [.markdown("Earlier answer")])
+
+        // Unknown resumeSessionID falls back cleanly to session/new.
+        let (fallback, _) = makeSession(knobs: FakeACPKnobs(scenario: .default))
+        defer { cleanup(fallback) }
+
+        fallback.start(workingDirectory: "/tmp/fallback", resumeSessionID: "sess_missing")
+        try await waitUntil { fallback.isReady }
+        #expect(fallback.sessionID == "sess_fake_1")
+    }
+
+    @Test func permissionFlowHandlesAllowDenyAndCancelWithStatusTransitions() async throws {
+        // 1. Allow path
+        do {
+            let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/perm")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Run tests")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            #expect(session.isWorking)
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .permissionNeeded)
+            let permission = try #require(session.pendingPermissions.first)
+            #expect(permission.toolName == "Bash")
+            #expect(permission.decisions.map(\.id) == ["allow_once", "allow_always", "reject_once", "reject_always"])
+
+            session.resolve(permission, with: .allow(updatedInput: permission.input))
+            #expect(session.pendingPermissions.isEmpty)
+
+            try await waitUntil { !session.isWorking }
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .awaitingReply)
+            let transcript = try #require(store.transcript(forTab: session.tabID))
+            #expect(transcript.messages.contains { message in
+                if case .markdown(let text)? = message.blocks.first {
+                    return text.contains("Permission granted")
+                }
+                return false
+            })
+        }
+
+        // 2. Deny path
+        do {
+            let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/perm-deny")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Run tests")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            let permission = try #require(session.pendingPermissions.first)
+            session.resolve(permission, with: .deny(message: ""))
+
+            try await waitUntil { !session.isWorking }
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .awaitingReply)
+            let transcript = try #require(store.transcript(forTab: session.tabID))
+            #expect(transcript.messages.contains { message in
+                if case .markdown(let text)? = message.blocks.first {
+                    return text.contains("skipped running")
+                }
+                return false
+            })
+        }
+
+        // 3. Cancel / interrupt path
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/perm-cancel")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Run tests")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            session.interrupt()
+            try await waitUntil { !session.isWorking }
+            #expect(session.pendingPermissions.isEmpty)
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .interrupted)
+        }
+    }
+
+    @Test func queuesMidTurnMessagesAndSendNowInterruptsAndMergesIntoOneTurn() async throws {
+        let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/queue")
+        try await waitUntil { session.isReady }
+
+        #expect(session.submit(blocks: [.text("First prompt")]) == .sent)
+        try await waitUntil { !session.pendingPermissions.isEmpty }
+
+        #expect(session.submit(blocks: [.text("Queued A")]) == .queued)
+        #expect(session.submit(blocks: [.text("Queued B")]) == .queued)
+        #expect(session.queuedMessages.count == 2)
+        #expect(session.canEditQueuedMessage(at: 0))
+
+        let withdrawn = session.removeQueuedMessage(at: 1)
+        #expect(withdrawn == [.text("Queued B")])
+        #expect(session.queuedMessages.count == 1)
+        #expect(session.withdrawnQueuedMessages.count == 1)
+
+        session.sendNow(appending: [.text("Urgent C")])
+
+        try await waitUntil {
+            guard let messages = store.transcript(forTab: session.tabID)?.messages else { return false }
+            return messages.contains { $0.role == .user && $0.blocks == [.markdown("Queued A\n\nUrgent C")] }
+        }
+        #expect(session.queuedMessages.isEmpty)
+    }
+
+    @Test func interruptCancelsSlowStreamingTurnDeterministically() async throws {
+        let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .slow, delayMS: 80))
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/slow")
+        try await waitUntil { session.isReady }
+
+        session.submit(text: "Stream slowly")
+        try await waitUntil {
+            (store.transcript(forTab: session.tabID)?.messages.count ?? 0) >= 2 && session.isWorking
+        }
+
+        session.interrupt()
+        try await waitUntil { !session.isWorking }
+        #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .interrupted)
+    }
+
+    @Test func updatesModelEffortAndModeViaSetConfigOptionAndFallsBackOnError() async throws {
+        // Happy path via session/set_config_option
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .default))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/config")
+            try await waitUntil { session.isReady }
+
+            session.setModel(AgentModel(id: "gemini-4-carbon", label: "Gemini Carbon"))
+            session.setEffort(.xhigh)
+            session.setPermissionPreset(.antigravityAcceptEdits)
+
+            try await waitUntil {
+                session.model?.id == "gemini-4-carbon"
+                    && session.effort == .xhigh
+                    && session.currentModePreset?.id == "accept-edits"
+                    && session.permissionMode == .acceptEdits
+            }
+        }
+
+        // Fallback path: session/set_config_option fails -> falls back to session/set_model & session/set_mode
+        do {
+            @MainActor final class FallbackSpy {
+                var server = FakeACPServer(knobs: FakeACPKnobs(
+                    scenario: .default,
+                    failingMethods: ["session/set_config_option"]
+                ))
+                var recordedMethods: [String] = []
+                weak var client: ACPClient?
+
+                func write(_ line: String) -> Bool {
+                    if case .serverRequest(_, let method, _)? = ACPRPC.decode(line: line) {
+                        recordedMethods.append(method)
+                    }
+                    let outbound = server.handle(line: line)
+                    Task { @MainActor [weak self] in
+                        for out in outbound {
+                            self?.client?.receive(line: out)
+                        }
+                    }
+                    return true
+                }
+            }
+
+            let spy = FallbackSpy()
+            let client = ACPClient { line in spy.write(line) }
+            spy.client = client
+
+            let store = AntigravityItemStore()
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: store,
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/config-fallback")
+            try await waitUntil { session.isReady }
+
+            session.setModel(AgentModel(id: "gemini-helium", label: "Gemini Helium"))
+            session.setPermissionPreset(.antigravityPlan)
+
+            try await waitUntil {
+                spy.recordedMethods.contains("session/set_model") && spy.recordedMethods.contains("session/set_mode")
+            }
+            #expect(spy.recordedMethods.contains("session/set_config_option"))
+            #expect(session.model?.id == "gemini-helium")
+            #expect(session.currentModePreset?.id == "plan")
+        }
+    }
+
+    @Test func classifiesLaunchExitAndHandshakeFailures() async throws {
+        // 1. Missing binary on PATH
+        do {
+            let client = ACPClient { _ in true }
+            let store = AntigravityItemStore()
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: store,
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            client.simulateExit(status: 127, stderr: "zsh: command not found: agy")
+            let failure = try #require(session.startFailure)
+            #expect(failure.title == "Antigravity isn't on PATH")
+            #expect(failure.remedy == .installCLI)
+            #expect(session.hasExited)
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .error)
+        }
+
+        // 2. Handshake failure via PLUME_ACP_FAKE_FAIL=initialize
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(
+                scenario: .error,
+                failingMethods: ["initialize"]
+            ))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/init-fail")
+            try await waitUntil { session.hasExited }
+
+            let failure = try #require(session.startFailure)
+            #expect(failure.title == "Antigravity couldn't start")
+            #expect(failure.remedy == .retry)
+            #expect(session.lastError?.contains("initialize") == true)
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .error)
+        }
+
+        // 3. Intentional stop produces no startFailure
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .default))
+            defer { cleanup(session) }
+
+            session.stop()
+            #expect(session.startFailure == nil)
+        }
+    }
+
+    @Test func handshakeUsesSessionResumeWhenLoadSessionIsFalseAndFallsBackOnError() async throws {
+        @MainActor final class ResumeTransport {
+            var methods: [String] = []
+            var failResume: Bool
+            weak var client: ACPClient?
+
+            init(failResume: Bool) {
+                self.failResume = failResume
+            }
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                methods.append(method)
+                let responseLine: String?
+                switch method {
+                case "initialize":
+                    responseLine = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object([
+                            "loadSession": .bool(false),
+                            "sessionCapabilities": .object(["resume": .object([:])])
+                        ])
+                    ]))
+                case "session/resume":
+                    if failResume {
+                        responseLine = ACPRPC.encodeError(id: id, code: -32602, message: "Unknown session")
+                    } else {
+                        responseLine = ACPRPC.encodeResponse(id: id, result: .object([
+                            "sessionId": .string("sess_resumed_42"),
+                            "configOptions": .array([
+                                .object([
+                                    "id": .string("model"),
+                                    "category": .string("model"),
+                                    "currentValue": .string("flash"),
+                                    "options": .array([
+                                        .object(["value": .string("pro"), "name": .string("Gemini Pro")]),
+                                        .object(["value": .string("flash"), "name": .string("Gemini Flash")])
+                                    ])
+                                ]),
+                                .object([
+                                    "id": .string("thought_level"),
+                                    "category": .string("thought_level"),
+                                    "currentValue": .string("high"),
+                                    "options": .array([
+                                        .object(["value": .string("low"), "name": .string("Low")]),
+                                        .object(["value": .string("medium"), "name": .string("Medium")]),
+                                        .object(["value": .string("high"), "name": .string("High")])
+                                    ])
+                                ]),
+                                .object([
+                                    "id": .string("mode"),
+                                    "category": .string("mode"),
+                                    "currentValue": .string("plan"),
+                                    "options": .array([
+                                        .object(["value": .string("default"), "name": .string("Default")]),
+                                        .object(["value": .string("plan"), "name": .string("Plan")])
+                                    ])
+                                ])
+                            ])
+                        ]))
+                    }
+                case "session/new":
+                    responseLine = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string("sess_fresh_1"),
+                        "configOptions": .array([])
+                    ]))
+                default:
+                    responseLine = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")
+                }
+                Task { @MainActor [weak self] in
+                    if let responseLine {
+                        self?.client?.receive(line: responseLine)
+                    }
+                }
+                return true
+            }
+        }
+
+        // 1. Happy path: loadSession == false, supportsResume == true -> uses session/resume
+        do {
+            let transport = ResumeTransport(failResume: false)
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/resume", resumeSessionID: "sess_resumed_42")
+            try await waitUntil { session.isReady }
+
+            #expect(transport.methods == ["initialize", "session/resume"])
+            #expect(session.sessionID == "sess_resumed_42")
+            #expect(session.model?.id == "flash")
+            #expect(session.effort == .high)
+            #expect(session.currentModePreset?.id == "plan")
+        }
+
+        // 2. Server error on session/resume -> falls back to session/new
+        do {
+            let transport = ResumeTransport(failResume: true)
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/resume-fallback", resumeSessionID: "sess_gone")
+            try await waitUntil { session.isReady }
+
+            #expect(transport.methods == ["initialize", "session/resume", "session/new"])
+            #expect(session.sessionID == "sess_fresh_1")
+        }
+    }
+
+    @Test func midHandshakeConfigOverridesOutOfOrderResponsesAndFailureRollbacks() async throws {
+        // 1. Changes made before isReady (during handshake) are preserved and applied after session/new
+        do {
+            @MainActor final class PausingHandshakeTransport {
+                var server = FakeACPServer(scenario: .default)
+                var heldInitializeOutbound: [String]?
+                var appliedConfigMutations: [(configID: String, value: String)] = []
+                weak var client: ACPClient?
+
+                func write(_ line: String) -> Bool {
+                    if case .serverRequest(_, let method, let params)? = ACPRPC.decode(line: line) {
+                        if method == "session/set_config_option",
+                           let configID = params["configId"]?.stringValue,
+                           let value = params["value"]?.stringValue {
+                            appliedConfigMutations.append((configID, value))
+                        }
+                        let outbound = server.handle(line: line)
+                        if method == "initialize" {
+                            heldInitializeOutbound = outbound
+                            return true
+                        }
+                        Task { @MainActor [weak self] in
+                            for out in outbound { self?.client?.receive(line: out) }
+                        }
+                        return true
+                    }
+                    return true
+                }
+
+                func releaseInitialize() {
+                    guard let outbound = heldInitializeOutbound else { return }
+                    heldInitializeOutbound = nil
+                    for out in outbound { client?.receive(line: out) }
+                }
+            }
+
+            let transport = PausingHandshakeTransport()
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/mid-handshake")
+            try await waitUntil { transport.heldInitializeOutbound != nil }
+            #expect(!session.isReady)
+
+            session.setModel(AgentModel(id: "gemini-4-carbon", label: "Gemini Carbon"))
+            session.setEffort(.high)
+            session.setPermissionPreset(.antigravityPlan)
+
+            transport.releaseInitialize()
+            try await waitUntil { session.isReady }
+
+            #expect(session.model?.id == "gemini-4-carbon")
+            #expect(session.effort == .high)
+            #expect(session.currentModePreset?.id == "plan")
+            #expect(transport.appliedConfigMutations.contains { $0.configID == "model" && $0.value == "gemini-4-carbon" })
+            #expect(transport.appliedConfigMutations.contains { $0.configID == "thought_level" && $0.value == "high" })
+            #expect(transport.appliedConfigMutations.contains { $0.configID == "mode" && $0.value == "plan" })
+        }
+
+        // 2. Out-of-order response from an older config mutation does not overwrite a newer selection
+        do {
+            @MainActor final class ReorderingTransport {
+                var server = FakeACPServer(scenario: .default)
+                var heldModelReplies: [(value: String, outbound: [String])] = []
+                weak var client: ACPClient?
+
+                func write(_ line: String) -> Bool {
+                    if case .serverRequest(_, let method, let params)? = ACPRPC.decode(line: line) {
+                        let outbound = server.handle(line: line)
+                        if method == "session/set_config_option",
+                           params["configId"]?.stringValue == "model",
+                           let value = params["value"]?.stringValue {
+                            heldModelReplies.append((value, outbound))
+                            return true
+                        }
+                        Task { @MainActor [weak self] in
+                            for out in outbound { self?.client?.receive(line: out) }
+                        }
+                        return true
+                    }
+                    return true
+                }
+
+                func deliver(index: Int) {
+                    for out in heldModelReplies[index].outbound {
+                        client?.receive(line: out)
+                    }
+                }
+            }
+
+            let transport = ReorderingTransport()
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/out-of-order")
+            try await waitUntil { session.isReady }
+
+            session.setModel(AgentModel(id: "gemini-4-carbon", label: "Gemini Carbon"))
+            session.setModel(AgentModel(id: "gemini-helium", label: "Gemini Helium"))
+            try await waitUntil { transport.heldModelReplies.count == 2 }
+
+            // Deliver newer response ("gemini-helium") first, then stale response ("gemini-4-carbon").
+            transport.deliver(index: 1)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(session.model?.id == "gemini-helium")
+
+            transport.deliver(index: 0)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(session.model?.id == "gemini-helium")
+        }
+
+        // 3. When both primary and fallback config mutations fail, optimistic values revert to confirmed state
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(
+                scenario: .default,
+                failingMethods: ["session/set_config_option", "session/set_model", "session/set_mode"]
+            ))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/rollback")
+            try await waitUntil { session.isReady }
+
+            #expect(session.model?.id == "gemini-4-neon")
+            #expect(session.effort == .medium)
+            #expect(session.currentModePreset?.id == "default")
+
+            session.setModel(AgentModel(id: "gemini-4-carbon", label: "Gemini Carbon"))
+            session.setEffort(.high)
+            session.setPermissionPreset(.antigravityPlan)
+
+            // Optimistically mutated immediately.
+            #expect(session.model?.id == "gemini-4-carbon")
+            #expect(session.effort == .high)
+            #expect(session.currentModePreset?.id == "plan")
+
+            try await waitUntil {
+                session.model?.id == "gemini-4-neon"
+                    && session.effort == .medium
+                    && session.currentModePreset?.id == "default"
+                    && session.permissionMode == .manual
+            }
+        }
+    }
+
+    @Test func failBeforeLaunchPreservesQueuedPromptAndRelaunchDeliversIt() async throws {
+        let task = WorkTask(title: "Missing CLI", orderIndex: 0)
+        let tab = TaskTab(kind: .agent, orderIndex: 0, task: task)
+        tab.provider = .antigravity
+        tab.transport = .headless
+
+        let previousFactory = ACPClient.debugClientFactory
+        defer {
+            ACPClient.debugClientFactory = previousFactory
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            AntigravityItemStore.shared.forget(tabID: tab.id)
+            AntigravityCatalogStore.shared.forget(tabID: tab.id)
+            StatusEngine.shared.forget(tabID: tab.id, taskID: task.id)
+            TabDirectoryStore.shared.forget(tabID: tab.id)
+            TitleStore.shared.beginNewConversation(forTab: tab.id)
+        }
+
+        // Seed a session that failed before launch with a submitted prompt.
+        let initialSession = try #require(
+            AgentSessionManager.shared.session(for: tab.id, taskID: task.id, provider: .antigravity) as? AntigravitySession
+        )
+        initialSession.failBeforeLaunch(
+            blocks: [.text("Deliver after install")],
+            status: 127,
+            stderr: "agy: command not found"
+        )
+
+        #expect(initialSession.hasExited)
+        #expect(initialSession.startFailure?.remedy == .installCLI)
+        #expect(initialSession.queuedMessages == [[.text("Deliver after install")]])
+        #expect(StatusEngine.shared.agentStatus(forTab: tab.id) == .error)
+
+        // Simulate CLI becoming available via the debug client seam and relaunching.
+        ACPClient.debugClientFactory = {
+            FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .default))
+        }
+        let relaunched = try #require(
+            AgentLauncher.relaunchHeadless(task: task, tab: tab) as? AntigravitySession
+        )
+        ACPClient.debugClientFactory = previousFactory
+
+        try await waitUntil {
+            relaunched.isReady
+                && !relaunched.isWorking
+                && (AntigravityItemStore.shared.transcript(forTab: tab.id)?.messages.contains {
+                    $0.role == .user && $0.blocks == [.markdown("Deliver after install")]
+                } ?? false)
+        }
+        #expect(relaunched.queuedMessages.isEmpty)
+        #expect(StatusEngine.shared.agentStatus(forTab: tab.id) == .awaitingReply)
+    }
+
+    @Test func sendsQueueAsOneTurnClearsWhenQueueIsEmptied() async throws {
+        let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .permissions))
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/queue-clear")
+        try await waitUntil { session.isReady }
+
+        #expect(session.submit(blocks: [.text("First turn")]) == .sent)
+        try await waitUntil { !session.pendingPermissions.isEmpty }
+
+        #expect(session.submit(blocks: [.text("Removed before cancel finishes")]) == .queued)
+        session.sendNow(appending: [])
+        _ = session.removeQueuedMessage(at: 0)
+        #expect(session.queuedMessages.isEmpty)
+
+        try await waitUntil { !session.isWorking }
+        #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .interrupted)
+
+        // Next turn queues two follow-ups; they must send one at a time, not merged.
+        #expect(session.submit(blocks: [.text("Turn 2")]) == .sent)
+        try await waitUntil { !session.pendingPermissions.isEmpty }
+        #expect(session.submit(blocks: [.text("Turn 3")]) == .queued)
+        #expect(session.submit(blocks: [.text("Turn 4")]) == .queued)
+
+        let permission = try #require(session.pendingPermissions.first)
+        session.resolve(permission, with: .allow(updatedInput: permission.input))
+
+        try await waitUntil {
+            guard let messages = store.transcript(forTab: session.tabID)?.messages else { return false }
+            return messages.contains { $0.role == .user && $0.blocks == [.markdown("Turn 3")] }
+        }
+        #expect(session.queuedMessages == [[.text("Turn 4")]])
+    }
+
+    @Test func midHandshakeSwitchBackSendsRPCToRestoreOriginalModel() async throws {
+        @MainActor final class SwitchBackTransport {
+            var server = FakeACPServer(scenario: .default)
+            var modelMutationValues: [String] = []
+            var heldFirstModelOutbound: [String]?
+            weak var client: ACPClient?
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(_, let method, let params)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                let outbound = server.handle(line: line)
+                if method == "session/set_config_option",
+                   params["configId"]?.stringValue == "model",
+                   let value = params["value"]?.stringValue {
+                    modelMutationValues.append(value)
+                    if modelMutationValues.count == 1 {
+                        heldFirstModelOutbound = outbound
+                        return true
+                    }
+                }
+                Task { @MainActor [weak self] in
+                    for out in outbound { self?.client?.receive(line: out) }
+                }
+                return true
+            }
+
+            func releaseFirstModelReply() {
+                guard let outbound = heldFirstModelOutbound else { return }
+                heldFirstModelOutbound = nil
+                for out in outbound { client?.receive(line: out) }
+            }
+        }
+
+        let transport = SwitchBackTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        // Start requesting "gemini-4-carbon" while server defaults to "gemini-4-neon".
+        session.start(
+            workingDirectory: "/tmp/switch-back",
+            model: AgentModel(id: "gemini-4-carbon", label: "Gemini Carbon")
+        )
+        try await waitUntil { transport.heldFirstModelOutbound != nil }
+        #expect(!session.isReady)
+        #expect(transport.modelMutationValues == ["gemini-4-carbon"])
+
+        // While the first model mutation ("gemini-4-carbon") is in flight during handshake, switch back to "gemini-4-neon".
+        session.setModel(AgentModel(id: "gemini-4-neon", label: "Gemini Neon"))
+        #expect(session.model?.id == "gemini-4-neon")
+
+        // Server confirms "gemini-4-carbon"; handshake must update confirmedModel to "gemini-4-carbon" and send RPC back to "gemini-4-neon".
+        transport.releaseFirstModelReply()
+        try await waitUntil { session.isReady }
+
+        #expect(transport.modelMutationValues == ["gemini-4-carbon", "gemini-4-neon"])
+        #expect(session.model?.id == "gemini-4-neon")
+        #expect(transport.server.sessions["sess_fake_1"]?.currentModel == "gemini-4-neon")
+    }
+
+    @Test func supersededConfigSuccessUpdatesConfirmedModelForSubsequentFailureRollback() async throws {
+        @MainActor final class TwoGenTransport {
+            var server = FakeACPServer(scenario: .default)
+            var heldModelRequests: [(id: ACPRPC.RequestID, value: String, outbound: [String])] = []
+            weak var client: ACPClient?
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, let params)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                if method == "session/set_config_option",
+                   params["configId"]?.stringValue == "model",
+                   let value = params["value"]?.stringValue {
+                    let outbound = server.handle(line: line)
+                    heldModelRequests.append((id: id, value: value, outbound: outbound))
+                    return true
+                }
+                if method == "session/set_model",
+                   let modelID = params["modelId"]?.stringValue,
+                   modelID == "invalid-custom" {
+                    let errLine = ACPRPC.encodeError(id: id, code: -32602, message: "Invalid model") ?? ""
+                    Task { @MainActor [weak self] in
+                        self?.client?.receive(line: errLine)
+                    }
+                    return true
+                }
+                let outbound = server.handle(line: line)
+                Task { @MainActor [weak self] in
+                    for out in outbound { self?.client?.receive(line: out) }
+                }
+                return true
+            }
+
+            func deliverModelRequest(at index: Int) {
+                for out in heldModelRequests[index].outbound {
+                    client?.receive(line: out)
+                }
+            }
+        }
+
+        let transport = TwoGenTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/two-gen")
+        try await waitUntil { session.isReady }
+        #expect(session.model?.id == "gemini-4-neon")
+
+        // Gen 1 ("gemini-4-carbon") and Gen 2 ("invalid-custom") both launched before Gen 1 replies.
+        session.setModel(AgentModel(id: "gemini-4-carbon", label: "Gemini Carbon"))
+        session.setModel(AgentModel(id: "invalid-custom", label: "Invalid Custom"))
+        try await waitUntil { transport.heldModelRequests.count == 2 }
+
+        // Gen 1 succeeds first: confirmedModel becomes "gemini-4-carbon", optimistic UI remains "invalid-custom".
+        transport.deliverModelRequest(at: 0)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(session.model?.id == "invalid-custom")
+
+        // Gen 2 fails: must roll back to confirmed "gemini-4-carbon", NOT initial "gemini-4-neon".
+        transport.deliverModelRequest(at: 1)
+        try await waitUntil { session.model?.id == "gemini-4-carbon" }
+        #expect(session.model?.id == "gemini-4-carbon")
+    }
+
+    @Test func sessionLoadFailureRestoresSnapshotOnDisconnectAndClearsPartialChunksOnFallback() async throws {
+        // 1. Transient disconnect during session/load preserves pre-existing items in AntigravityItemStore.
+        do {
+            @MainActor final class DisconnectingLoadTransport {
+                weak var client: ACPClient?
+
+                func write(_ line: String) -> Bool {
+                    guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                        return true
+                    }
+                    switch method {
+                    case "initialize":
+                        let resp = ACPRPC.encodeResponse(id: id, result: .object([
+                            "protocolVersion": .number(1),
+                            "agentCapabilities": .object(["loadSession": .bool(true)])
+                        ]))
+                        Task { @MainActor [weak self] in
+                            if let resp { self?.client?.receive(line: resp) }
+                        }
+                    case "session/load":
+                        let partial = ACPRPC.encodeNotification(method: "session/update", params: .object([
+                            "sessionId": .string("sess_existing"),
+                            "update": .object([
+                                "sessionUpdate": .string("user_message_chunk"),
+                                "content": .object(["type": .string("text"), "text": .string("Partial chunk before crash")])
+                            ])
+                        ]))
+                        Task { @MainActor [weak self] in
+                            if let partial { self?.client?.receive(line: partial) }
+                            self?.client?.simulateExit(status: 1, stderr: "connection reset")
+                        }
+                    default:
+                        break
+                    }
+                    return true
+                }
+            }
+
+            let store = AntigravityItemStore()
+            let tabID = UUID()
+            store.recordUserMessage(tabID: tabID, blocks: [.text("Existing question")])
+            store.applySessionUpdate(tabID: tabID, update: .object([
+                "sessionUpdate": .string("agent_message_chunk"),
+                "content": .object(["type": .string("text"), "text": .string("Existing answer")])
+            ]))
+            store.finishAssistantTurn(tabID: tabID)
+
+            let transport = DisconnectingLoadTransport()
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: tabID,
+                taskID: UUID(),
+                client: client,
+                itemStore: store,
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/reconnect-crash", resumeSessionID: "sess_existing")
+            try await waitUntil { session.hasExited }
+
+            let messages = try #require(store.transcript(forTab: tabID)?.messages)
+            #expect(messages.count == 2)
+            #expect(messages[0].role == .user)
+            #expect(messages[0].blocks == [.markdown("Existing question")])
+            #expect(messages[1].role == .assistant)
+            #expect(messages[1].blocks == [.markdown("Existing answer")])
+        }
+
+        // 2. Server error on session/load falling back to session/new clears partial replayed chunks.
+        do {
+            @MainActor final class PartialErrorLoadTransport {
+                weak var client: ACPClient?
+
+                func write(_ line: String) -> Bool {
+                    guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                        return true
+                    }
+                    switch method {
+                    case "initialize":
+                        let resp = ACPRPC.encodeResponse(id: id, result: .object([
+                            "protocolVersion": .number(1),
+                            "agentCapabilities": .object(["loadSession": .bool(true)])
+                        ]))
+                        Task { @MainActor [weak self] in
+                            if let resp { self?.client?.receive(line: resp) }
+                        }
+                    case "session/load":
+                        let partial = ACPRPC.encodeNotification(method: "session/update", params: .object([
+                            "sessionId": .string("sess_broken"),
+                            "update": .object([
+                                "sessionUpdate": .string("user_message_chunk"),
+                                "content": .object(["type": .string("text"), "text": .string("Leaked partial chunk")])
+                            ])
+                        ]))
+                        let err = ACPRPC.encodeError(id: id, code: -32602, message: "Corrupted session")
+                        Task { @MainActor [weak self] in
+                            if let partial { self?.client?.receive(line: partial) }
+                            if let err { self?.client?.receive(line: err) }
+                        }
+                    case "session/new":
+                        let resp = ACPRPC.encodeResponse(id: id, result: .object([
+                            "sessionId": .string("sess_fresh_after_partial"),
+                            "configOptions": .array([])
+                        ]))
+                        Task { @MainActor [weak self] in
+                            if let resp { self?.client?.receive(line: resp) }
+                        }
+                    default:
+                        break
+                    }
+                    return true
+                }
+            }
+
+            let store = AntigravityItemStore()
+            let tabID = UUID()
+            store.recordUserMessage(tabID: tabID, blocks: [.text("Old conversation item")])
+
+            let transport = PartialErrorLoadTransport()
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: tabID,
+                taskID: UUID(),
+                client: client,
+                itemStore: store,
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/reconnect-fallback", resumeSessionID: "sess_broken")
+            try await waitUntil { session.isReady }
+
+            #expect(session.sessionID == "sess_fresh_after_partial")
+            #expect(store.transcript(forTab: tabID)?.messages.isEmpty == true)
+        }
+    }
+
+    @Test func unrecognizedThoughtLevelOptionsPreserveExistingAvailableEfforts() async throws {
+        @MainActor final class UnknownEffortTransport {
+            weak var client: ACPClient?
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else {
+                    return true
+                }
+                let responseLine: String?
+                switch method {
+                case "initialize":
+                    responseLine = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object([:])
+                    ]))
+                case "session/new":
+                    responseLine = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string("sess_unknown_effort"),
+                        "configOptions": .array([
+                            .object([
+                                "id": .string("thought_level"),
+                                "category": .string("thought_level"),
+                                "currentValue": .string("   "),
+                                "options": .array([
+                                    .object(["value": .string(""), "name": .string("Empty")]),
+                                    .object(["value": .string("   "), "name": .string("Blank")])
+                                ])
+                            ])
+                        ])
+                    ]))
+                default:
+                    responseLine = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")
+                }
+                Task { @MainActor [weak self] in
+                    if let responseLine { self?.client?.receive(line: responseLine) }
+                }
+                return true
+            }
+        }
+
+        let transport = UnknownEffortTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        let initialEfforts = session.availableEfforts
+        #expect(!initialEfforts.isEmpty)
+
+        session.start(workingDirectory: "/tmp/unknown-effort")
+        try await waitUntil { session.isReady }
+
+        #expect(session.availableEfforts == initialEfforts)
+        #expect(!session.availableEfforts.isEmpty)
+    }
+
+    @Test func sessionResumeFallbackAndUnsupportedResumeClearStaleItems() async throws {
+        @MainActor final class FallbackTransport {
+            let advertiseResume: Bool
+            weak var client: ACPClient?
+
+            init(advertiseResume: Bool) { self.advertiseResume = advertiseResume }
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else { return true }
+                let response: String?
+                switch method {
+                case "initialize":
+                    let sessionCaps: JSONValue = advertiseResume ? .object(["resume": .object([:])]) : .object([:])
+                    response = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object([
+                            "loadSession": .bool(false),
+                            "sessionCapabilities": sessionCaps
+                        ])
+                    ]))
+                case "session/resume":
+                    response = ACPRPC.encodeError(id: id, code: -32602, message: "Unknown session")
+                case "session/new":
+                    response = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string("sess_clean_new")
+                    ]))
+                default:
+                    response = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")
+                }
+                Task { @MainActor [weak self] in
+                    if let response { self?.client?.receive(line: response) }
+                }
+                return true
+            }
+        }
+
+        for advertiseResume in [true, false] {
+            let tabID = UUID()
+            let store = AntigravityItemStore()
+            store.recordUserMessage(tabID: tabID, blocks: [.text("Stale prior message")])
+            #expect(store.transcript(forTab: tabID)?.messages.count == 1)
+
+            let transport = FallbackTransport(advertiseResume: advertiseResume)
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: tabID,
+                taskID: UUID(),
+                client: client,
+                itemStore: store,
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/resume-fallback", resumeSessionID: "sess_stale")
+            try await waitUntil { session.isReady }
+
+            #expect(session.sessionID == "sess_clean_new")
+            #expect(store.transcript(forTab: tabID)?.messages.isEmpty == true)
+        }
+    }
+
+    @Test func promptStopReasonErrorPopulatesLastError() async throws {
+        @MainActor final class StopErrorTransport {
+            let errorDetail: String?
+            weak var client: ACPClient?
+
+            init(errorDetail: String?) { self.errorDetail = errorDetail }
+
+            func write(_ line: String) -> Bool {
+                guard case .serverRequest(let id, let method, _)? = ACPRPC.decode(line: line) else { return true }
+                let response: String?
+                switch method {
+                case "initialize":
+                    response = ACPRPC.encodeResponse(id: id, result: .object([
+                        "protocolVersion": .number(1),
+                        "agentCapabilities": .object([:])
+                    ]))
+                case "session/new":
+                    response = ACPRPC.encodeResponse(id: id, result: .object([
+                        "sessionId": .string("sess_stop_err")
+                    ]))
+                case "session/prompt":
+                    var obj: [String: JSONValue] = ["stopReason": .string("error")]
+                    if let errorDetail { obj["error"] = .string(errorDetail) }
+                    response = ACPRPC.encodeResponse(id: id, result: .object(obj))
+                default:
+                    response = ACPRPC.encodeError(id: id, code: -32601, message: "Unexpected \(method)")
+                }
+                Task { @MainActor [weak self] in
+                    if let response { self?.client?.receive(line: response) }
+                }
+                return true
+            }
+        }
+
+        for (detail, expected) in [("Rate limit exceeded", "Rate limit exceeded"), (nil, "Antigravity stopped with an error.")] {
+            let transport = StopErrorTransport(errorDetail: detail)
+            let client = ACPClient { transport.write($0) }
+            transport.client = client
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/stop-error")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "trigger stop error")
+            try await waitUntil { !session.isWorking && session.lastError != nil }
+
+            #expect(session.lastError == expected)
+            #expect(StatusEngine.shared.status(forTab: session.tabID) == .error)
+        }
+    }
+
+    @Test func isLoadingHistoryIsTrueSynchronouslyOnResumeAndClearsOnCompletionErrorAndStop() async throws {
+        // 1. Fresh session does not set isLoadingHistory.
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .default))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/history-fresh")
+            #expect(!session.isLoadingHistory)
+            try await waitUntil { session.isReady }
+            #expect(!session.isLoadingHistory)
+        }
+
+        // 2. Resumed session sets isLoadingHistory synchronously and clears on completion.
+        do {
+            let seeded = FakeACPServer.SeededSession(
+                id: "sess_history_ok",
+                cwd: "/tmp/history-ok",
+                model: "gemini-4-neon",
+                mode: "default",
+                thoughtLevel: "medium",
+                history: [.init(userText: "Hi", assistantText: "Hello")]
+            )
+            let (session, _) = makeSession(knobs: FakeACPKnobs(scenario: .default), seededSessions: [seeded])
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/history-ok", resumeSessionID: "sess_history_ok")
+            #expect(session.isLoadingHistory)
+
+            try await waitUntil { session.isReady }
+            #expect(!session.isLoadingHistory)
+        }
+
+        // 3. Handshake error clears isLoadingHistory.
+        do {
+            let (session, _) = makeSession(knobs: FakeACPKnobs(
+                scenario: .error,
+                failingMethods: ["initialize"]
+            ))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/history-err", resumeSessionID: "sess_history_err")
+            #expect(session.isLoadingHistory)
+
+            try await waitUntil { session.hasExited }
+            #expect(!session.isLoadingHistory)
+        }
+
+        // 4. stop() clears isLoadingHistory synchronously.
+        do {
+            let client = ACPClient { _ in true }
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/history-stop", resumeSessionID: "sess_history_stop")
+            #expect(session.isLoadingHistory)
+
+            session.stop()
+            #expect(!session.isLoadingHistory)
+        }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<300 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("condition never became true")
+    }
+}
