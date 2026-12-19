@@ -222,7 +222,7 @@ fictional approval or denial RPCs. During history recovery, a proposal is
 pending only when no later user message exists, so an answered plan does not
 reappear after reconnecting.
 
-The active root turn’s `turn/plan/updated` replaces the Progress checklist. Progress appears first in the info pane. When the pane is closed or Progress is collapsed, a disclosure above the composer shows the current step and completed count. Expand it to see the whole list. The sidebar keeps the same summary while work remains. Completing the turn or disconnecting clears the checklist.
+The active root turn’s `turn/plan/updated` replaces the Progress checklist. A disclosure above the composer shows the current step and completed count even with the info pane open. Expand it to see the whole list. In Debug builds, Settings ▸ Debug ▸ Codex ▸ Show progress in the info pane moves the list to the top of the pane while its Progress section is open. The sidebar keeps the same summary while work remains. Completing the turn or disconnecting clears the checklist.
 
 An `agentMessage` with `phase: final_answer` identifies the reply. A `turn/completed` event closes the turn independently of the last item’s type. Plume saves that state as optional `turnCompleted` metadata in its cache. Resume also reads terminal statuses from `thread.turns` when present.
 

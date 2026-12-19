@@ -5,6 +5,7 @@ import SwiftUI
 struct DebugSettingsPane: View {
     @Environment(\.modelContext) private var context
     @Query private var groups: [TaskGroup]
+    @State private var settings = AppSettings.shared
 
     var body: some View {
         Form {
@@ -23,6 +24,15 @@ struct DebugSettingsPane: View {
                 .help("Delete the \"\(SidebarFixtures.groupName)\" group and every task in it")
             } header: {
                 Text("Fixtures")
+            }
+
+            Section("Codex") {
+                Toggle("Show progress in the info pane", isOn: $settings.showsCodexProgressInInfoPane)
+                    .plumeID(
+                        AccessibilityID.settingsCodexProgressInInfoPaneToggle,
+                        value: settings.showsCodexProgressInInfoPane ? "on" : "off",
+                        invoke: { settings.showsCodexProgressInInfoPane.toggle() }
+                    )
             }
 
             AgentInstallationDebugSection()

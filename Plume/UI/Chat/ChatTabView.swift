@@ -444,7 +444,8 @@ struct ChatTabView: View, ThemedView {
             backgroundTasks: nesting.backgroundTasks,
             subagentChildren: nesting.children,
             planTitle: hasPlan ? planTitle : nil,
-            turnProgress: (headlessSession as? CodexSession)?.turnProgress,
+            turnProgress: settings.showsCodexProgressInInfoPane
+                ? (headlessSession as? CodexSession)?.turnProgress : nil,
             folder: checkout?.projectName ?? gitDirectory.map { ($0 as NSString).lastPathComponent },
             folderRows: FolderRowsCache.shared.rows(for: tab.id),
             canEditFolders: FolderEditingPolicy.canEdit(provider: tab.provider, transport: tab.transport),
@@ -1016,7 +1017,7 @@ struct ChatTabView: View, ThemedView {
     private func composerProgress(paneShowsSteps: Bool) -> CodexComposerProgress? {
         CodexComposerProgress(
             progress: (headlessSession as? CodexSession)?.turnProgress,
-            paneShowsSteps: paneShowsSteps,
+            paneShowsSteps: settings.showsCodexProgressInInfoPane && paneShowsSteps,
             maxHeight: chatHeight > 0 ? min(160, chatHeight / 4) : 160
         )
     }

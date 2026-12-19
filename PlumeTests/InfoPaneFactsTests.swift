@@ -95,7 +95,7 @@ struct InfoPaneFactsTests {
     }
 
     @Test func progressLeadsSessionActivityAndLinksInBothPaneSizes() {
-        let facts = InfoPaneFacts(
+        var facts = InfoPaneFacts(
             tabID: UUID(),
             parentSession: .init(id: UUID(), title: "Parent", status: .working),
             liveSubagents: [subagent("review")],
@@ -104,6 +104,10 @@ struct InfoPaneFactsTests {
         )
         #expect(facts.sections == [.progress, .parentSession, .subagents, .pullRequests])
         #expect(facts.collapsedSections == [.progress, .subagents])
+
+        facts.turnProgress = nil
+        #expect(facts.sections == [.parentSession, .subagents, .pullRequests])
+        #expect(facts.collapsedSections == [.subagents])
     }
 
     @Test func composerShowsTheActiveOrNextStepWhileThePaneDoesNotShowTheChecklist() {

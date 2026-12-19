@@ -179,6 +179,7 @@ enum AccessibilityID {
     static let importSelectNoneButton = "import-select-none-button"
     static let importCancelButton = "import-cancel-button"
     static let importConfirmButton = "import-confirm-button"
+    static let settingsCodexProgressInInfoPaneToggle = "settings-codex-progress-in-info-pane-toggle"
     static let settingsSeedFixturesButton = "settings-seed-fixtures-button"
     static let settingsRemoveFixturesButton = "settings-remove-fixtures-button"
     static let settingsAboutNotabilityLink = "settings-about-notability-link"
