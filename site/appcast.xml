@@ -3,13 +3,13 @@
   <channel>
     <title>Plume</title>
     <item>
-      <title>Plume 0.22.0-beta.3</title>
-      <pubDate>Thu, 17 Dec 2026 19:34:20 +0000</pubDate>
+      <title>Plume 0.22.0-beta.4</title>
+      <pubDate>Sat, 19 Dec 2026 08:44:08 +0000</pubDate>
       <sparkle:channel>beta</sparkle:channel>
-      <sparkle:version>51</sparkle:version>
-      <sparkle:shortVersionString>0.22.0-beta.3</sparkle:shortVersionString>
+      <sparkle:version>52</sparkle:version>
+      <sparkle:shortVersionString>0.22.0-beta.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>26.2</sparkle:minimumSystemVersion>
-      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.22.0-beta.3</sparkle:fullReleaseNotesLink>
+      <sparkle:fullReleaseNotesLink>https://github.com/ryanmoelter/plume/releases/tag/v0.22.0-beta.4</sparkle:fullReleaseNotesLink>
       <description><![CDATA[
 <meta charset="utf-8">
 <style>
@@ -19,6 +19,25 @@ code, pre { font: 12px ui-monospace, Menlo, monospace; }
 a { color: #2a7de1; }
 .sparkle-installed-version, .sparkle-installed-version ~ div { display: none; }
 </style>
+<div data-sparkle-version="52" class="beta">
+<h2>0.22.0-beta.4</h2>
+<ul>
+<li>Search all your conversations from the sidebar</li>
+<li>Move a chat to another folder with <code>/cd</code></li>
+<li>Show a background task's output</li>
+<li>Make switching tabs and tasks faster</li>
+<li>Cycle models with ⌥⇥ and providers with ⌥⇧⇥ before a chat starts (WIP, rough)</li>
+<li>Let agents check your Claude usage with <code>plume quota</code></li>
+<li>Misc fixes<ul>
+<li>Keep Home's draft project selection across relaunches</li>
+<li>Keep images and videos visible in a collapsed turn</li>
+<li>Close a device tab when its lease is released</li>
+<li>Name skill subagents after their skill (e.g. "Review"), instead of a string of digits</li>
+<li>Use more consistent language and title case in menus</li>
+</ul>
+</li>
+</ul>
+</div>
 <div data-sparkle-version="51" class="beta">
 <h2>0.22.0-beta.3</h2>
 <ul>
@@ -406,50 +425,9 @@ a { color: #2a7de1; }
 </li>
 </ul>
 </div>
-<div data-sparkle-version="42" class="beta">
-<h2>0.20.0-beta.2</h2>
-<ul>
-<li>Let agents start child sessions in new tabs<ul>
-<li>Accept or dismiss sessions an agent proposes, from a card in the chat</li>
-<li>Group a parent tab with its child sessions in the tab bar, and show them in the info pane</li>
-</ul>
-</li>
-<li>Show each agent in a task in the sidebar<ul>
-<li>Jump directly to a tab from the sidebar</li>
-</ul>
-</li>
-<li>Revamp the conversation minimap<ul>
-<li>Now on the left side, to avoid conflicting with the info pane</li>
-<li>More focus on prompts</li>
-<li>Cleaner presentation</li>
-<li>Differentiate prompts from questions/plans</li>
-<li>Improve scrolling behavior on large conversations</li>
-</ul>
-</li>
-<li>Show Fable quota and usage credits</li>
-<li>Performance<ul>
-<li>Improve scrolling performance in long chats</li>
-<li>Improve typing performance in the composer</li>
-<li>Switch to a task with a long conversation much faster</li>
-<li>Show a sent message much faster</li>
-</ul>
-</li>
-<li>Show a red warning triangle on a PR chip when the PR has a merge conflict</li>
-<li>Compact a conversation from the context meter's popover</li>
-<li>Give each tab its own folder, branch and worktree</li>
-<li>Misc fixes<ul>
-<li>Show when plan mode runs a different model in the model chip, like when Haiku plans with Sonnet</li>
-<li>Double-click the sidebar's edge to restore its default width, and cap how wide it gets</li>
-<li>Group mentioned PRs in the info pane, and open their menu on click</li>
-<li>Show Manual in the permission picker when Claude Code reports its default mode</li>
-<li>Clear out stale window-size settings that piled up with each update</li>
-</ul>
-</li>
-</ul>
-</div>
 
 ]]></description>
-      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.22.0-beta.3/Plume-0.22.0-beta.3.dmg" sparkle:edSignature="YNOVcPHxcDU7+PiDuUQSZU3ZQvoWsHB0WsCPkgsZaylKQ+7UsK1AkASv/hDIRDPVUdNBSaC6quXdWmagfbsJAw==" length="44528880" type="application/octet-stream" />
+      <enclosure url="https://github.com/ryanmoelter/plume/releases/download/v0.22.0-beta.4/Plume-0.22.0-beta.4.dmg" sparkle:edSignature="qeOcBFomfmktYvpST0hDdmVf3qQSwuaqeN9ZLDO06Wt0kVqwMZDK03SKv1XIC8SgmEHQt5wCqb5dc8lRGieaCQ==" length="45109859" type="application/octet-stream" />
     </item>
     <item>
       <title>Plume 0.21.0</title>
