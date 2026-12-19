@@ -46,6 +46,8 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var turnProgress: CodexTurnProgress?
     #if DEBUG
     func seedTurnProgress(completed: Bool) {
+        contextWindow = 200_000
+        contextUsedTokens = 42_000
         turnProgress = CodexTurnProgress(plan: [
             .object(["step": .string("Read the requirements"), "status": .string("completed")]),
             .object(["step": .string("Implement the change"), "status": .string(completed ? "completed" : "inProgress")]),

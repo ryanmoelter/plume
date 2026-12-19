@@ -705,6 +705,7 @@ struct CodexSessionTests {
         var cursor = try await startedTurn(session, client: client, sent: sent)
         #expect(await session.compact() != nil)
         client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
+        await waitForObservedCondition { session.compactAvailability == .available }
         let compact = Task { await session.compact() }
         try await answer("thread/compact/start", result: .object([:]), client: client, sent: sent, cursor: &cursor)
         #expect(await compact.value == nil)
@@ -727,6 +728,7 @@ struct CodexSessionTests {
         }
         var cursor = try await startedTurn(session, client: client, sent: sent)
         client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#)
+        await waitForObservedCondition { session.compactAvailability == .available }
         let compact = Task { await session.compact() }
         try await waitUntil { sent().contains { self.requestMethod(in: $0) == "thread/compact/start" } }
         let request = try #require(sent().compactMap(decodedObject).first { $0["method"] == .string("thread/compact/start") })
@@ -743,6 +745,8 @@ struct CodexSessionTests {
                          client: client, sent: sent, cursor: &cursor)
         #expect(session.queuedMessages.isEmpty)
         client.receive(#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"next","status":"completed"}}}"#)
+        // The turn/start continuation may still have to acknowledge the queued turn.
+        await waitForObservedCondition { session.compactAvailability == .available }
         #expect(session.compactAvailability == .available)
     }
 
