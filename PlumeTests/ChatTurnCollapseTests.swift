@@ -38,15 +38,19 @@ struct ChatTurnCollapseTests {
 
     private let endTurn = "end_turn"
 
-    private func toolCall(_ id: String, interactive: InteractiveToolPayload? = nil, result: String? = nil) -> ChatBlock {
-        .toolCall(ToolCall(
+    private func toolCall(
+        _ id: String, interactive: InteractiveToolPayload? = nil, result: String? = nil, answeredAt: Date? = nil
+    ) -> ChatBlock {
+        var call = ToolCall(
             id: id,
             name: "Read",
             summary: ToolCallSummary(name: "Read", detail: "a file"),
             input: .json("{}"),
             interactive: interactive,
             result: result
-        ))
+        )
+        call.answeredAt = answeredAt
+        return .toolCall(call)
     }
 
     /// Two turns: the first finished and followed by the second's prompt.
@@ -606,31 +610,41 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.turnKey(containing: "a3", in: messages) == "q")
     }
 
-    /// The answer has no time, so the turn's clock is the tab's until the
-    /// agent's first message, then counts from that message, as its
-    /// duration does, never from the question. A permission prompt later in
-    /// the turn restarts the tab's clock without moving it.
-    @Test func theTurnAfterAnAnswerNeverCountsTheWait() {
-        let answered = start.addingTimeInterval(65)
-        var waiting = ChatTurnCollapse.plan(for: askedTurn(answered: true).prefix(3).map(\.self), status: .working, policy: .init())
-        waiting.anchorLiveClock(workStartedAt: answered)
-        #expect(waiting.liveTurnStartedAt == nil)
-
+    /// The turn counts from the answer, live and finished alike, never
+    /// from the question, and a permission prompt later in the turn
+    /// restarts the tab's clock without moving it.
+    @Test func theTurnAfterAnAnswerCountsFromTheAnswer() {
+        let answered = start.addingTimeInterval(55)
         var messages = askedTurn(answered: true)
-        messages.removeLast()
-        messages[3].isLive = true
-        var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
-        plan.anchorLiveClock(workStartedAt: answered)
-        #expect(plan.newest.live?.turnKey == "q")
-        #expect(plan.liveTurnStartedAt == start.addingTimeInterval(70))
-        #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(70))
+        messages[2].blocks[1] = toolCall("q", interactive: question, result: "Fast", answeredAt: answered)
 
-        messages[3].isLive = false
-        messages.append(message("a5", .assistant, [toolCall("t3")], at: 80, isLive: true))
-        var prompted = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
-        prompted.anchorLiveClock(workStartedAt: start.addingTimeInterval(90))
-        #expect(prompted.liveTurnStartedAt == start.addingTimeInterval(70))
-        #expect(prompted.newest.liveGroup?.startedAt == start.addingTimeInterval(70))
+        var waiting = ChatTurnCollapse.plan(for: Array(messages.prefix(3)), status: .working, policy: .init())
+        waiting.anchorLiveClock(workStartedAt: start.addingTimeInterval(56))
+        #expect(waiting.liveTurnStartedAt == answered)
+
+        var live = Array(messages.dropLast())
+        live[3].isLive = true
+        var running = ChatTurnCollapse.plan(for: live, status: .working, policy: .init())
+        running.anchorLiveClock(workStartedAt: start.addingTimeInterval(90))
+        #expect(running.newest.live?.turnKey == "q")
+        #expect(running.liveTurnStartedAt == answered)
+        #expect(running.newest.liveGroup?.startedAt == answered)
+
+        let finished = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
+        #expect(finished.toggle(before: "a3")?.duration == 45)
+    }
+
+    /// With no time for the answer, the live clock is the tab's and the
+    /// finished turn counts from the agent's first message.
+    @Test func anUndatedAnswerFallsBackToTheTabsClock() {
+        var live = askedTurn(answered: true)
+        live.removeLast()
+        live[3].isLive = true
+        let running = ChatTurnCollapse.plan(for: live, status: .working, policy: .init())
+        #expect(running.liveTurnStartedAt == nil)
+        #expect(running.newest.liveGroup?.startedAt == nil)
+        let finished = ChatTurnCollapse.plan(for: askedTurn(answered: true), status: .awaitingReply, policy: .init())
+        #expect(finished.toggle(before: "a3")?.duration == 30)
     }
 
     @Test func aPlanEndsItsTurnToo() {

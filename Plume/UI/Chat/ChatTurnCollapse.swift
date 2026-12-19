@@ -323,7 +323,7 @@ enum ChatTurnCollapse {
         let ending = ending(of: messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
         if holdsTurnOpen(status), ending == .open, messages.last?.closesTurn != true {
             let work = messages[(opener + 1)...]
-            turns.liveStartedAt = turnStart(openedBy: messages[opener], work: work, policy: policy)
+            turns.liveStartedAt = turnStart(openedBy: messages[opener], work: work, isLive: true, policy: policy)
             let latest = work.last { $0.role == .assistant && !$0.isLive }
             turns.liveTurnHadPaused = isAsk(messages[opener])
                 ? latest?.endsTurn == true
@@ -394,7 +394,7 @@ enum ChatTurnCollapse {
             let live = Live(
                 turnKey: key,
                 activity: activity(of: work, status: status),
-                startedAt: turnStart(openedBy: opener, work: work, policy: policy)
+                startedAt: turnStart(openedBy: opener, work: work, isLive: true, policy: policy)
             )
             turns.live = live
             turns.liveCalls = calls(in: work)
@@ -405,7 +405,7 @@ enum ChatTurnCollapse {
             }
             return
         }
-        let start = turnStart(openedBy: opener, work: work, policy: policy)
+        let start = turnStart(openedBy: opener, work: work, isLive: false, policy: policy)
         turns.toggles[messages[run.lowerBound].id] = Toggle(
             turnKey: key, isExpanded: isExpanded, duration: duration(from: start, through: work)
         )
@@ -575,9 +575,13 @@ enum ChatTurnCollapse {
     /// The id of the question or plan call that ends a turn, which keys the
     /// turn after it. The same calls earn a bookmark in the minimap.
     static func askID(of message: ChatMessage) -> String? {
+        askCall(of: message)?.id
+    }
+
+    private static func askCall(of message: ChatMessage) -> ToolCall? {
         guard message.role == .assistant else { return nil }
         for case .toolCall(let call) in message.blocks.reversed() where ChatOutlineBuilder.userInputKind(of: call) != nil {
-            return call.id
+            return call
         }
         return nil
     }
@@ -631,12 +635,19 @@ enum ChatTurnCollapse {
         askID(of: opener) ?? opener.id
     }
 
-    /// The user's answer to a question or plan has no time, so the turn
-    /// after it counts from the agent's first message, and has no start
-    /// before that, which leaves its clock on the tab's working clock.
-    private static func turnStart(openedBy opener: ChatMessage, work: ArraySlice<ChatMessage>, policy: Policy) -> Date? {
-        if isAsk(opener) { return work.first { $0.role == .assistant }?.timestamp }
-        return policy.sentAt[opener.id] ?? opener.timestamp
+    /// The turn after a question or plan counts from the answer, which the
+    /// transcript dates by the call's result. Without that, a live turn has
+    /// no start, which leaves its clock on the tab's working clock, and a
+    /// finished one counts from the agent's first message.
+    private static func turnStart(
+        openedBy opener: ChatMessage,
+        work: ArraySlice<ChatMessage>,
+        isLive: Bool,
+        policy: Policy
+    ) -> Date? {
+        guard let ask = askCall(of: opener) else { return policy.sentAt[opener.id] ?? opener.timestamp }
+        if let answered = ask.answeredAt { return answered }
+        return isLive ? nil : work.first { $0.role == .assistant }?.timestamp
     }
 
     static func toggleID(_ key: String) -> String { "\(key)/turn" }

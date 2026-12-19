@@ -132,6 +132,9 @@ nonisolated struct ToolCall: Identifiable, Equatable {
     /// Set once an `EnterWorktree` or `ExitWorktree` call succeeds, which
     /// then draws as a "Moved to" row.
     var directoryMove: DirectoryMove?
+    /// When the transcript wrote the result. For a question or plan, that is
+    /// when the user answered.
+    var answeredAt: Date?
 
     /// A send that went through. Until its result arrives, or when it
     /// failed, the call draws as a plain tool row.
