@@ -539,7 +539,7 @@ struct HomeRow: View, ThemedView {
                 .padding(.leading, Self.barWidth + Self.barTextGap)
                 .overlay(alignment: .leading) { colorBar }
                 Spacer(minLength: 8)
-                if item.status.isActive, let workStartedAt = item.workStartedAt {
+                if item.status.showsElapsed, let workStartedAt = item.workStartedAt {
                     ElapsedLabel(since: workStartedAt)
                         .font(typography.caption.font)
                         .emphasis(.secondary)

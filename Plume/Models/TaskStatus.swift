@@ -121,6 +121,11 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
         }
     }
 
+    /// Whether a badge counts up the current stretch of work.
+    var showsElapsed: Bool {
+        isActive || hidesUnread
+    }
+
     /// Delegated work still running, drawn blue in place of the unread dot.
     /// The dot shows once the work ends and the tab drops to `awaitingReply`.
     var hidesUnread: Bool {

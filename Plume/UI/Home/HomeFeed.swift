@@ -86,7 +86,7 @@ struct HomeFeed: Equatable {
                 status: entry.status,
                 isUnread: entry.isUnread,
                 reason: Self.reason(for: entry),
-                workStartedAt: entry.status.isActive ? entry.workStartedAt : nil,
+                workStartedAt: entry.status.showsElapsed ? entry.workStartedAt : nil,
                 iconName: entry.iconName,
                 iconTint: entry.iconTint,
                 barTint: entry.barTint,

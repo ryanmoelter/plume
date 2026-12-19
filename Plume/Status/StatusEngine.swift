@@ -52,10 +52,10 @@ final class StatusEngine {
         tabStatusObservers[key] = observer
     }
 
-    /// When each active tab started working, for the elapsed time the
-    /// sidebar shows. Kept here rather than on the session so it covers both
-    /// transports, and dropped as soon as a tab stops being active so a stale
-    /// start can never be read.
+    /// When each tab's current stretch of work started, for the elapsed time
+    /// the sidebar shows. Kept here rather than on the session so it covers
+    /// both transports. Read only through `workStarted(forTab:)`, which hides
+    /// a resting tab's stale start.
     private var workStartedAt: [UUID: Date] = [:]
 
     private var tabsByTask: [UUID: Set<UUID>] = [:]
@@ -355,6 +355,7 @@ final class StatusEngine {
 
         let previousTabStatus = agentStatus(forTab: tabID)
         let previousTaskStatus = agentStatus(forTask: taskID)
+        let wasInStretch = isInStretch(tabID)
         if dormant { dormantTabs.insert(tabID) }
         Log.status.info("Tab \(tabID, privacy: .public) in task \(taskID, privacy: .public): \(self.tabStatuses[tabID]?.rawValue ?? "unregistered", privacy: .public) → \(status.rawValue, privacy: .public)")
         tabStatuses[tabID] = status
@@ -363,6 +364,7 @@ final class StatusEngine {
             tabID: tabID,
             previousTabStatus: previousTabStatus,
             previousTaskStatus: previousTaskStatus,
+            wasInStretch: wasInStretch,
             notifiable: notifiable
         )
     }
@@ -395,27 +397,43 @@ final class StatusEngine {
 
         let previousTabStatus = agentStatus(forTab: tabID)
         let previousTaskStatus = agentStatus(forTask: taskID)
+        let wasInStretch = isInStretch(tabID)
         switch (source, working) {
         case (.transcript, true): tabsWithWorkingSubagents.insert(tabID)
         case (.transcript, false): tabsWithWorkingSubagents.remove(tabID)
         case (.liveList, true): tabsWithLiveSubagents.insert(tabID)
         case (.liveList, false): tabsWithLiveSubagents.remove(tabID)
         }
-        report(taskID: taskID, tabID: tabID, previousTabStatus: previousTabStatus, previousTaskStatus: previousTaskStatus)
+        report(
+            taskID: taskID,
+            tabID: tabID,
+            previousTabStatus: previousTabStatus,
+            previousTaskStatus: previousTaskStatus,
+            wasInStretch: wasInStretch
+        )
     }
 
-    /// When the tab started the work it is doing now, or nil if it is not
-    /// active. Reset every time work starts after a rest, so the clock times
-    /// this stretch rather than the tab's whole life; a turn ending while its
-    /// subagents carry on is not a rest.
+    /// When the tab started the stretch of work it is in now, or nil if it is
+    /// resting. Reset every time work starts after a rest, so the clock times
+    /// this stretch rather than the tab's whole life. A turn ending while its
+    /// subagents, child sessions or background tasks carry on is not a rest,
+    /// and neither is a turn they wake.
     func workStarted(forTab id: UUID) -> Date? {
-        workStartedAt[id]
+        isInStretch(id) ? workStartedAt[id] : nil
     }
 
-    /// The oldest running clock among a task's tabs, so a collapsed task
-    /// reports the work that has been going longest.
+    /// The oldest running clock among a task's top-level tabs, so a collapsed
+    /// task reports the work that has been going longest.
     func workStarted(forTask id: UUID) -> Date? {
-        tabsByTask[id]?.compactMap { workStartedAt[$0] }.min()
+        guard let tabs = tabsByTask[id] else { return nil }
+        return topLevelTabs(of: tabs).compactMap { workStarted(forTab: $0) }.min()
+    }
+
+    /// Delegated work can end without any event reaching here, so the clock
+    /// is never cleared on a rest; reads check this instead.
+    private func isInStretch(_ tabID: UUID) -> Bool {
+        let status = status(forTab: tabID, countingDraft: false)
+        return status.isActive || status.hidesUnread
     }
 
     /// Announces effective status, so a notifier or snapshot never sees a
@@ -425,16 +443,12 @@ final class StatusEngine {
         tabID: UUID,
         previousTabStatus: TaskStatus,
         previousTaskStatus: TaskStatus,
+        wasInStretch: Bool,
         notifiable: Bool = true
     ) {
         let newTabStatus = agentStatus(forTab: tabID)
         if newTabStatus != previousTabStatus {
-            // Keyed off the effective status, so working subagents start the
-            // clock too and a tab that stops working never keeps a stale one.
-            // Handing the work to subagents and back is one stretch.
-            if !newTabStatus.isActive {
-                workStartedAt.removeValue(forKey: tabID)
-            } else if !previousTabStatus.isActive {
+            if newTabStatus.isActive, workStartedAt[tabID] == nil || !(previousTabStatus.isActive || wasInStretch) {
                 workStartedAt[tabID] = Date()
             }
             for observer in tabStatusObservers.values {

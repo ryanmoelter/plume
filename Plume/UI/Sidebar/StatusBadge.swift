@@ -39,7 +39,7 @@ struct StatusBadge: View {
         Group {
             if glyph != .blank {
                 HStack(spacing: 4) {
-                    if showsElapsed, status.isActive, let workStartedAt {
+                    if showsElapsed, status.showsElapsed, let workStartedAt {
                         ElapsedLabel(since: workStartedAt)
                             .font(.caption)
                             .emphasis(.secondary)
@@ -47,7 +47,7 @@ struct StatusBadge: View {
                     }
                     columnGlyph(glyph)
                 }
-                .animation(.default, value: status.isActive)
+                .animation(.default, value: status.showsElapsed)
                 .transition(.opacity)
             }
         }
