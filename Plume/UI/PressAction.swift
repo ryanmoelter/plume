@@ -6,7 +6,8 @@ extension View {
     /// on the mouse-up a tap waits for. It watches the event stream instead of
     /// taking a gesture: any simultaneous gesture that tracks the pointer
     /// keeps `.onDrag` from starting. A control-click is left to the context
-    /// menu.
+    /// menu. Content drawn over the view inside the same hosting view and
+    /// scroll view doesn't block the press, so such content must not take hits.
     func onPress(perform action: @escaping @MainActor () -> Void) -> some View {
         background(PressMonitor(action: action))
     }
@@ -54,6 +55,8 @@ private struct PressMonitor: NSViewRepresentable {
             // as large as its clipping ancestor's.
             let pressable = bounds.intersection(visibleRect)
             guard let window, event.window === window, !isHiddenOrHasHiddenAncestor,
+                  window.attachedSheet == nil,
+                  NSApp.modalWindow == nil || NSApp.modalWindow === window,
                   !event.modifierFlags.contains(.control),
                   pressable.contains(convert(event.locationInWindow, from: nil)),
                   isFrontmost(for: event, in: window)
