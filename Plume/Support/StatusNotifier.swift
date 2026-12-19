@@ -25,7 +25,13 @@ final class StatusNotifier {
         }
     }
 
-    private func handle(taskID: UUID, tabID: UUID, status: TaskStatus) {
+    static func destination(for tabID: UUID, status: TaskStatus) -> UUID? {
+        guard let subagent = PlumeSubagentStore.shared.child(id: tabID) else { return tabID }
+        return status == .awaitingReply ? nil : subagent.parentTabID
+    }
+
+    private func handle(taskID: UUID, tabID sourceID: UUID, status: TaskStatus) {
+        guard let tabID = Self.destination(for: sourceID, status: status) else { return }
         guard let body = Self.body(
             for: status,
             notifiesOnTurnEnd: AppSettings.shared.notifiesOnTurnEnd,

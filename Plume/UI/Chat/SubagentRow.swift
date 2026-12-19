@@ -107,7 +107,8 @@ struct SubagentRow: View, ThemedView {
         if currentOverride != nil {
             Button("Clear Status Override") { onOverride(nil) }
                 .plumeID(AccessibilityID.subagentClearOverride)
-        } else if subagent.status == .working {
+        } else if subagent.status == .working,
+                  UUID(uuidString: subagent.id).flatMap({ PlumeSubagentStore.shared.child(id: $0) }) == nil {
             Button("Mark as Done") { onOverride(.done) }
                 .plumeID(AccessibilityID.subagentMarkDone)
             Button("Mark as Interrupted") { onOverride(.interrupted) }

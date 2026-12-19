@@ -134,6 +134,7 @@ final class TaskTab {
     /// The tab whose agent started this one as a child session, or empty.
     /// `docs/child-sessions.md` is the reference.
     var parentTabIDRaw: String = ""
+    var childSessionDepth: Int = 0
     /// Hides the chips of the child sessions grouped after this tab in its
     /// strip. Their tabs stay open; see `TabStripGrouping`.
     var childrenCollapsed: Bool = false
@@ -296,9 +297,12 @@ final class TaskTab {
         set { parentTabIDRaw = newValue?.uuidString ?? "" }
     }
 
-    /// True for any tab a session started, even after that session's tab
-    /// closes, so it never gains the tools only a parent has.
     var isChildSession: Bool { !parentTabIDRaw.isEmpty }
+
+    static let maximumChildSessionDepth = 3
+
+    /// Before depth was stored, only a root could open child tabs.
+    var effectiveChildSessionDepth: Int { isChildSession ? max(1, childSessionDepth) : 0 }
 
     var additionalDirectories: [String] {
         get {

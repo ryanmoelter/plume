@@ -98,6 +98,35 @@ struct BellStoreTests {
 
 @MainActor
 struct StatusNotifierBodyTests {
+    @Test func aSubagentAsksInItsParentAndFinishesQuietly() {
+        let parent = TaskTab(kind: .agent, orderIndex: 0)
+        parent.parentTabID = UUID()
+        let child = PlumeSubagentStore.shared.add(to: parent, provider: .codex)
+        defer { PlumeSubagentStore.shared.forget(child) }
+
+        for status in [TaskStatus.permissionNeeded, .planApproval, .questionAsked, .needsTerminalInput, .error] {
+            #expect(StatusNotifier.destination(for: child.id, status: status) == parent.id)
+        }
+        #expect(StatusNotifier.destination(for: child.id, status: .awaitingReply) == nil)
+        #expect(StatusNotifier.destination(for: parent.id, status: .awaitingReply) == parent.id)
+    }
+
+    @Test func aSubagentFinishingLeavesNoUnreadMark() {
+        let engine = StatusEngine()
+        let unread = UnreadStore()
+        unread.observe(engine) { .inactive }
+        let taskID = UUID()
+        let parent = TaskTab(kind: .agent, orderIndex: 0)
+        let child = PlumeSubagentStore.shared.add(to: parent, provider: .claudeCode)
+        defer { PlumeSubagentStore.shared.forget(child) }
+
+        engine.setStatus(.working, taskID: taskID, tabID: child.id)
+        engine.setStatus(.awaitingReply, taskID: taskID, tabID: child.id)
+        #expect(unread.unreadTabs.isEmpty)
+        engine.setStatus(.awaitingReply, taskID: taskID, tabID: parent.id)
+        #expect(unread.unreadTabs == [parent.id])
+    }
+
     @Test func onlyStatusesWorthInterruptingForHaveABody() {
         #expect(StatusNotifier.body(for: .planApproval, notifiesOnTurnEnd: false) != nil)
         #expect(StatusNotifier.body(for: .questionAsked, notifiesOnTurnEnd: false) != nil)

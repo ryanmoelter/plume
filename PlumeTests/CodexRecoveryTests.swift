@@ -99,7 +99,7 @@ struct CodexRecoveryTests {
             workingDirectory: "/workspace", resumeThreadID: nil, model: nil,
             permissionProfile: AgentPermissionPreset.codexWorkspace.id,
             defaultPermissionProfile: AgentPermissionPreset.codexDangerFullAccess.id,
-            isChildSession: true, childNotesDirectory: "/notes/session", environment: [:],
+            isChildSession: true, childNotesDirectories: ["/notes/session", "/notes/children"], environment: [:],
             additionalDirectories: ["/notes/session", "/extra"]
         )
         let brief = HostMessage(
@@ -113,7 +113,7 @@ struct CodexRecoveryTests {
         #expect(session.workingSince == workingSince)
         let start = try #require(h.requests.first { $0["method"] == .string("thread/start") })
         #expect(start["params"]?["permissions"] == .string(":workspace"))
-        #expect(start["params"]?["runtimeWorkspaceRoots"] == .array([.string("/workspace"), .string("/notes/session"), .string("/extra")]))
+        #expect(start["params"]?["runtimeWorkspaceRoots"] == .array([.string("/workspace"), .string("/notes/session"), .string("/notes/children"), .string("/extra")]))
         #expect(!session.hasPendingAdditionalDirectories)
         #expect(session.appliedAdditionalDirectories == ["/extra"])
         session.setAdditionalDirectories([])
@@ -125,7 +125,7 @@ struct CodexRecoveryTests {
         h.client.receive(#"{"method":"item/completed","params":{"threadId":"thread","turnId":"t1","item":{"id":"final","type":"agentMessage","phase":"final_answer","text":"Login works"}}}"#)
         h.client.receive(#"{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"t1","status":"completed"}}}"#)
         try await waitFor { h.turns.count == 2 }
-        #expect(h.turns.last?["params"]?["runtimeWorkspaceRoots"] == .array([.string("/workspace"), .string("/notes/session")]))
+        #expect(h.turns.last?["params"]?["runtimeWorkspaceRoots"] == .array([.string("/workspace"), .string("/notes/session"), .string("/notes/children")]))
         #expect(outcomes.map(\.isParentDriven) == [true])
         #expect(outcomes.first?.text == "Login works")
 
@@ -143,7 +143,7 @@ struct CodexRecoveryTests {
         defer { session.stop() }
         session.start(
             workingDirectory: "/workspace", resumeThreadID: nil, model: nil,
-            isChildSession: true, childNotesDirectory: "/notes/session", environment: [:]
+            isChildSession: true, childNotesDirectories: ["/notes/session"], environment: [:]
         )
         let brief = HostMessage(display: [.text("Check login")], wire: [.text("Check login")], origin: .fromParent(text: "Check login"))
         session.submit(QueuedMessage(parts: [.host(brief)]))

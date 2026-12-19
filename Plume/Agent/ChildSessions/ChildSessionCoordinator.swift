@@ -53,37 +53,40 @@ final class ChildSessionCoordinator {
 
     // MARK: - Wiring a session
 
+    // Each provider's tool handler retains its tab while the session lives.
+    // SwiftData can release a saved tab between the call and its approval.
+
     /// Serves Plume's tools to `session` and watches its turns. Called for
     /// every headless Claude launch, before `start`.
     func attach(to session: HeadlessSession, task: WorkTask, tab: TaskTab) {
         let tabID = tab.id
         session.mcpServer = PlumeMCPServer(
             role: { [weak tab] in
-                guard let tab, tab.isChildSession else { return .parent }
-                return .child(parentID: tab.parentTabIDRaw)
+                guard let tab else { return .parent }
+                return .init(tab: tab, isSubagent: tab.isPlumeSubagent)
             },
             proposalPermissionMode: { [weak tab] id in
                 guard let tab else { return nil }
                 let proposal = ChildSessionProposalStore(json: tab.childProposalsJSON).proposal(id: id)
                 return proposal?.permissionMode.flatMap(PermissionMode.recognizing)
             },
-            callTool: { [weak self, weak tab, weak session] call in
+            callTool: { [weak self, weak session] call in
                 let approvedByUser = call.tool == .startSession && session?.takeUserApproval(ofStart: call.toolUseID) == true
-                guard let self, let tab, tab.isLive else {
+                guard let self, tab.isSessionOpen else {
                     return .failure("This session's tab is closed.")
                 }
                 return await self.handle(call, from: tab, forkCut: session?.latestForkCut, approvedByUser: approvedByUser)
             }
         )
         session.onTurnFinished = { [weak self, weak tab] outcome in
-            guard let self, let tab, tab.isLive else { return }
+            guard let self, let tab, tab.isSessionOpen else { return }
             self.turnFinished(in: tab, outcome: outcome)
         }
         session.userMessagePreamble = { [weak self] in
             self?.takePreamble(forParent: tabID)
         }
         session.onHostMessagesReturned = { [weak self, weak tab] messages in
-            guard let self, let tab, tab.isLive else { return }
+            guard let self, let tab, tab.isSessionOpen else { return }
             self.hostMessagesReturned(messages, by: tab)
         }
         session.onHostMessagesWritten = { [weak self, weak tab] messages in
@@ -98,9 +101,9 @@ final class ChildSessionCoordinator {
 
     func attach(to session: CodexSession, tab: TaskTab) {
         let tabID = tab.id
-        let role: PlumeMCPServer.Role = tab.isChildSession ? .child(parentID: tab.parentTabIDRaw) : .parent
-        session.childSessionTools = CodexChildSessionTools(role: role) { [weak self, weak tab] call, approvedByUser in
-            guard let self, let tab, tab.isLive else { return .failure("This session's tab is closed.") }
+        let role = PlumeMCPServer.Role(tab: tab, isSubagent: tab.isPlumeSubagent)
+        session.childSessionTools = CodexChildSessionTools(role: role) { [weak self] call, approvedByUser in
+            guard let self, tab.isSessionOpen else { return .failure("This session's tab is closed.") }
             return await self.handle(call, from: tab, forkCut: nil, approvedByUser: approvedByUser)
         }
         session.userMessagePreamble = { [weak self] in self?.takePreamble(forParent: tabID) }
@@ -109,11 +112,11 @@ final class ChildSessionCoordinator {
             self.recordReplies(in: messages, sent: true, toParent: tab)
         }
         session.onTurnFinished = { [weak self, weak tab] outcome in
-            guard let self, let tab, tab.isLive else { return }
+            guard let self, let tab, tab.isSessionOpen else { return }
             self.turnFinished(in: tab, outcome: outcome)
         }
         session.onHostMessagesReturned = { [weak self, weak tab] messages in
-            guard let self, let tab, tab.isLive else { return }
+            guard let self, let tab, tab.isSessionOpen else { return }
             self.hostMessagesReturned(messages, by: tab)
             if messages.contains(where: \.isFromParent), let parent = self.parent(of: tab) {
                 self.recheckWake(of: parent)
@@ -122,6 +125,9 @@ final class ChildSessionCoordinator {
     }
 
     func tabForgotten(_ tabID: UUID) {
+        for child in PlumeSubagentStore.shared.children(of: tabID) {
+            PlumeSubagentStore.shared.forget(child)
+        }
         policies.removeValue(forKey: tabID)
         childNames.removeValue(forKey: tabID)
         silentChildren.remove(tabID)
@@ -179,14 +185,18 @@ final class ChildSessionCoordinator {
     /// gets their notes folder. A running parent learns the folder from the
     /// `start_session` result instead of restarting.
     static func launchDirectories(for tab: TaskTab) -> [String] {
-        guard !TaskStore.openChildren(of: tab).isEmpty else { return [] }
+        guard !TaskStore.openChildren(of: tab).isEmpty || !PlumeSubagentStore.shared.children(of: tab.id).isEmpty else { return [] }
         return [AppPaths.sideSessionNotesDirectory(parentTabID: tab.id).path]
     }
 
     // MARK: - Tools
 
-    private static func contextRefusal(_ context: StartSessionRequest.Context?, parent: TaskTab) -> ChildSessionError? {
-        guard context == .fork, parent.provider == .codex else { return nil }
+    private static func startRefusal(_ request: StartSessionRequest, parent: TaskTab) -> ChildSessionError? {
+        guard !parent.isPlumeSubagent else { return .failed("A subagent cannot start sessions of its own.") }
+        if request.presentation == .tab, parent.effectiveChildSessionDepth >= TaskTab.maximumChildSessionDepth {
+            return .failed("This tab has reached the child session depth limit of \(TaskTab.maximumChildSessionDepth). Use presentation: subagent.")
+        }
+        guard request.context == .fork, parent.provider == .codex else { return nil }
         return .invalid("A Codex parent can start only fresh sessions. Use context: fresh.")
     }
 
@@ -258,7 +268,8 @@ final class ChildSessionCoordinator {
             title: request.title,
             sessionID: Self.sessionID(of: child),
             name: childNames[child.id] ?? WorkspaceProvisioner.slugify(request.title),
-            notesFolder: AppPaths.sideSessionNotesDirectory(parentTabID: parent.id).path
+            notesFolder: AppPaths.sideSessionNotesDirectory(parentTabID: parent.id).path,
+            presentation: request.presentation
         )
         var notes = [started]
         if request.ignoresWorktreeRequest { notes.append(ChildSessionFormats.forkWorktreeIgnored) }
@@ -283,11 +294,10 @@ final class ChildSessionCoordinator {
         forkCut: String? = nil,
         continuesAfterCancellation: Bool = false
     ) async -> Result<TaskTab, ChildSessionError> {
-        guard !parent.isChildSession else { return .failure(.failed("This session cannot start sessions of its own.")) }
         guard parent.transport == .headless else {
             return .failure(.failed("Only a headless session can start a child session."))
         }
-        if let refusal = Self.contextRefusal(request.context, parent: parent) { return .failure(refusal) }
+        if let refusal = Self.startRefusal(request, parent: parent) { return .failure(refusal) }
         if request.provider == .codex, request.context == .fork {
             return .failure(.invalid(StartSessionRequest.codexForkError))
         }
@@ -328,7 +338,10 @@ final class ChildSessionCoordinator {
         }
 
         let name = request.name ?? WorkspaceProvisioner.slugify(request.title)
-        let child = TaskStore.addChildTab(to: task, parent: parent, provider: request.provider, in: context)
+        let child = switch request.presentation {
+        case .tab: TaskStore.addChildTab(to: task, parent: parent, provider: request.provider, in: context)
+        case .subagent: PlumeSubagentStore.shared.add(to: parent, provider: request.provider)
+        }
         child.title = request.title
         child.titleSource = .custom
         TitleStore.shared.setTitle(request.title, forTab: child.id, source: .custom)
@@ -366,7 +379,8 @@ final class ChildSessionCoordinator {
 
         let notes = AppPaths.sideSessionNotesDirectory(parentTabID: parent.id)
         try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
-        var directories = parent.additionalDirectories
+        let inheritedNotes = parent.parentTabID.map { AppPaths.sideSessionNotesDirectory(parentTabID: $0).path }
+        var directories = parent.additionalDirectories.filter { $0 != inheritedNotes }
         if request.provider == .claudeCode { directories.append(notes.path) }
         child.additionalDirectories = AdditionalDirectories.list(directories, excluding: nil)
 
@@ -392,7 +406,9 @@ final class ChildSessionCoordinator {
             prompt: request.prompt, background: request.background,
             notesFolder: notes.path
         )
-        PendingFirstMessageStore.shared.set(OptimisticFirstMessage(text: brief), forTab: child.id)
+        if request.presentation == .tab {
+            PendingFirstMessageStore.shared.set(OptimisticFirstMessage(text: brief), forTab: child.id)
+        }
 
         AgentLauncher.launch(
             blocks: [],
@@ -406,7 +422,7 @@ final class ChildSessionCoordinator {
         let session = AgentSessionManager.shared.existingSession(for: child.id)
         guard let session, !session.hasExited else {
             let reason = session.map(Self.launchFailure) ?? "no session was created"
-            TaskStore.closeTab(child, in: context)
+            close(child)
             if let proposalID { withProposals(of: parent, prunes: false) { $0.reopen(id: proposalID) } }
             if let worktree { await ChildSessionWorkspace.remove(worktree) }
             return .failure(.failed("The session could not start: \(reason)"))
@@ -419,7 +435,7 @@ final class ChildSessionCoordinator {
         )
         if isFork, forkCut != nil, let session = session as? HeadlessSession {
             session.onCutRefused = { [weak self, weak child] in
-                guard let self, let child, child.isLive, let task = child.task else { return false }
+                guard let self, let child, child.isSessionOpen, let task = child.task ?? self.parent(of: child)?.task else { return false }
                 let relaunched = AgentLauncher.relaunchForkWithoutCut(
                     task: task, tab: child, resumeSessionID: parentSessionID, newSessionID: newSessionID,
                     effort: child.isEffortUserChosen ? child.effort : nil,
@@ -437,6 +453,7 @@ final class ChildSessionCoordinator {
             }
         }
         Self.submit(opening, to: session)
+        if request.presentation == .subagent { PlumeSubagentStore.shared.didLaunch(child) }
         return .success(child)
     }
 
@@ -478,9 +495,8 @@ final class ChildSessionCoordinator {
 
     /// Puts the card up, or says why it can't go up.
     func raiseOffer(_ request: StartSessionRequest, from parent: TaskTab, toolUseID: String) -> ChildSessionError? {
-        guard !parent.isChildSession else { return .failed("This session cannot start sessions of its own.") }
         guard LiveSettings(of: parent).permissionMode != .plan else { return .parentInPlanMode }
-        if let refusal = Self.contextRefusal(request.context, parent: parent) { return refusal }
+        if let refusal = Self.startRefusal(request, parent: parent) { return refusal }
         if let existing = ChildSessionOfferBoard.shared.offer(toolUseID), existing.result == nil {
             return .failed("An offer for this call is already waiting.")
         }
@@ -556,8 +572,7 @@ final class ChildSessionCoordinator {
     func propose(
         _ request: StartSessionRequest, from parent: TaskTab, forkCut: String? = nil, now: Date = .now
     ) -> Result<ChildSessionProposal, ChildSessionError> {
-        guard !parent.isChildSession else { return .failure(.failed("This session cannot start sessions of its own.")) }
-        if let refusal = Self.contextRefusal(request.context, parent: parent) { return .failure(refusal) }
+        if let refusal = Self.startRefusal(request, parent: parent) { return .failure(refusal) }
         guard ChildSessionProposalStore(json: parent.childProposalsJSON).isWritable else {
             return .failure(.failed("This session's stored proposals could not be read, so no new one can be recorded."))
         }
@@ -700,12 +715,9 @@ final class ChildSessionCoordinator {
     /// it, and a Codex child takes it as a steer.
     private func sendMessage(_ request: SendMessageRequest, from sender: TaskTab) async -> Result<String, ChildSessionError> {
         let (to, message) = (request.to, request.message)
-        guard sender.task != nil else { return .failure(.failed("This session's task is gone.")) }
+        guard sender.task != nil || sender.isPlumeSubagent else { return .failure(.failed("This session's task is gone.")) }
 
-        if sender.isChildSession {
-            guard to == "parent" || to.caseInsensitiveCompare(sender.parentTabIDRaw) == .orderedSame else {
-                return .failure(.notRelated(to))
-            }
+        if sender.isChildSession, to == "parent" || to.caseInsensitiveCompare(sender.parentTabIDRaw) == .orderedSame {
             guard let parent = parent(of: sender) else {
                 return .failure(.failed("The session that started this one is closed, so nothing can reach it."))
             }
@@ -722,7 +734,7 @@ final class ChildSessionCoordinator {
             }
             return .success(ChildSessionFormats.delivered(to: TitleStore.shared.chipTitle(for: parent), delivery))
         }
-        guard let id = UUID(uuidString: to), let target = TaskStore.openTab(id, in: sender.modelContext) else {
+        guard let id = UUID(uuidString: to), let target = PlumeSubagentStore.shared.child(id: id) ?? TaskStore.openTab(id, in: sender.modelContext) else {
             return .failure(.unknownSession(to))
         }
         guard target.parentTabID == sender.id else { return .failure(.notRelated(to)) }
@@ -732,10 +744,10 @@ final class ChildSessionCoordinator {
         var sentNow = false
         if working, request.sendNow, let codex = AgentSessionManager.shared.existingSession(for: target.id) as? CodexSession {
             sentNow = await codex.steer(HostMessage(display: [.text(message)], wire: [.text(note)], origin: origin))
-            guard sentNow || target.isLive else { return .failure(.unknownSession(to)) }
+            guard sentNow || target.isSessionOpen else { return .failure(.unknownSession(to)) }
         }
         if !sentNow {
-            guard let targetTask = target.task,
+            guard let targetTask = target.task ?? sender.task,
                   submitFromHost(note, display: message, origin: origin, to: target, in: targetTask)
             else {
                 return .failure(.failed("Session \(to) could not be reached."))
@@ -761,8 +773,8 @@ final class ChildSessionCoordinator {
     func closeSession(
         _ request: CloseSessionRequest, from sender: TaskTab, timeout: Duration = closeInterruptTimeout
     ) async -> Result<String, ChildSessionError> {
-        guard !sender.isChildSession else { return .failure(.failed("This session cannot close sessions.")) }
-        guard let id = UUID(uuidString: request.sessionID), let target = TaskStore.openTab(id, in: sender.modelContext) else {
+        guard !sender.isPlumeSubagent else { return .failure(.failed("This session cannot close sessions.")) }
+        guard let id = UUID(uuidString: request.sessionID), let target = PlumeSubagentStore.shared.child(id: id) ?? TaskStore.openTab(id, in: sender.modelContext) else {
             return .failure(.unknownSession(request.sessionID))
         }
         guard target.parentTabID == sender.id else { return .failure(.notRelated(request.sessionID)) }
@@ -773,10 +785,19 @@ final class ChildSessionCoordinator {
                 return .failure(.failed(ChildSessionFormats.closeTimedOut(title: title, after: timeout)))
             }
         }
-        guard target.isLive, let context = target.modelContext else { return .failure(.unknownSession(request.sessionID)) }
+        guard target.isSessionOpen else { return .failure(.unknownSession(request.sessionID)) }
         let worktree = target.workspace.kind == .worktree ? target.workspace.directory : nil
-        TaskStore.closeTab(target, in: context)
+        close(target)
         return .success(ChildSessionFormats.closed(title: title, worktree: worktree))
+    }
+
+    private func close(_ child: TaskTab) {
+        if child.isPlumeSubagent {
+            childClosing(child)
+            PlumeSubagentStore.shared.forget(child)
+        } else if let context = child.modelContext {
+            TaskStore.closeTab(child, in: context)
+        }
     }
 
     /// Interrupts `tab`'s running turn and waits for it to end. A Codex
@@ -786,7 +807,7 @@ final class ChildSessionCoordinator {
         let finishedBefore = finishedTurns[tab.id, default: 0]
         session.interrupt()
         let deadline = ContinuousClock.now + timeout
-        while session.isWorking, !session.hasExited, tab.isLive, finishedTurns[tab.id, default: 0] == finishedBefore {
+        while session.isWorking, !session.hasExited, tab.isSessionOpen, finishedTurns[tab.id, default: 0] == finishedBefore {
             guard ContinuousClock.now < deadline, !Task.isCancelled else { return false }
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -816,7 +837,7 @@ final class ChildSessionCoordinator {
         }
         // The user's queued message already answered the interrupt.
         let interrupted = outcome.wasInterrupted && !outcome.userTurnFollows
-        guard !tab.isChildSession, interrupted || policies[tab.id] != nil else { return }
+        guard !tab.isPlumeSubagent, interrupted || policies[tab.id] != nil else { return }
         var policy = policies[tab.id] ?? ChildSessionWakePolicy()
         let due = policy.parentTurnFinished(interrupted: interrupted, activity(of: tab))
         policies[tab.id] = policy
@@ -870,7 +891,8 @@ final class ChildSessionCoordinator {
 
     /// The running sessions of `parent`'s open children that are mid-turn.
     private func workingChildren(of parent: TaskTab) -> [(tabID: UUID, workingSince: Date?)] {
-        TaskStore.openChildren(of: parent).compactMap { tab in
+        let children = TaskStore.openChildren(of: parent) + PlumeSubagentStore.shared.children(of: parent.id)
+        return children.compactMap { tab in
             guard let session = AgentSessionManager.shared.existingSession(for: tab.id), !session.hasExited else { return nil }
             if let headless = session as? HeadlessSession, headless.isWorking {
                 return (tab.id, headless.workingSince)
@@ -1016,7 +1038,7 @@ final class ChildSessionCoordinator {
 
     /// The open tab that started `tab`, in any task.
     func parent(of tab: TaskTab) -> TaskTab? {
-        TaskStore.openParent(of: tab)
+        PlumeSubagentStore.shared.parent(of: tab) ?? TaskStore.openParent(of: tab)
     }
 
     /// What the parent's session runs on now, or what its tab records when
@@ -1164,7 +1186,7 @@ nonisolated enum ChildSessionWorkspace {
     /// shares the parent's folder, as a fork always does.
     @MainActor
     static func worktree(for request: StartSessionRequest, parent: TaskTab) async -> Result<Worktree?, ChildSessionError> {
-        guard request.context == .fresh else { return .success(nil) }
+        guard request.context == .fresh, request.presentation == .tab || request.useWorktree == true else { return .success(nil) }
         guard let directory = TabDirectoryStore.shared.directory(for: parent) else {
             return request.useWorktree == true ? .failure(.failed("This session has no folder to cut a worktree from.")) : .success(nil)
         }

@@ -62,7 +62,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
     private(set) var launchDirectory: String?
     private(set) var appliedAdditionalDirectories: [String] = []
     private var additionalDirectories: [String] = []
-    private var childNotesDirectory: String?
+    private var childNotesDirectories: [String] = []
     private var replacesWorkspaceRoots = false
     private var supportsWorkspaceRoots = false
     var hasPendingAdditionalDirectories: Bool {
@@ -71,12 +71,12 @@ final class CodexSession: AgentSession, SideQuestionSession {
 
     func setAdditionalDirectories(_ paths: [String]) {
         additionalDirectories = AdditionalDirectories.list(paths, excluding: launchDirectory)
-            .filter { $0 != childNotesDirectory }
+            .filter { !childNotesDirectories.contains($0) }
         replacesWorkspaceRoots = true
     }
 
     private func workspaceRoots(_ paths: [String]) -> JSONValue {
-        let required = [launchDirectory, childNotesDirectory].compactMap { $0 }
+        let required = [launchDirectory].compactMap { $0 } + childNotesDirectories
         return .array(AdditionalDirectories.list(required + paths, excluding: nil).map(JSONValue.string))
     }
     /// Codex reports tokens, never dollars.
@@ -299,7 +299,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
         permissionProfile: String? = nil,
         defaultPermissionProfile: String = AgentPermissionPreset.codexWorkspace.id,
         isChildSession: Bool = false,
-        childNotesDirectory: String? = nil,
+        childNotesDirectories: [String] = [],
         preserveRemoteConfiguration: Bool = false,
         environment: [String: String],
         threadEnvironment: [String: String] = [:],
@@ -309,9 +309,9 @@ final class CodexSession: AgentSession, SideQuestionSession {
         guard !hasStartedHandshake else { return }
         requestedResumeThreadID = resumeThreadID
         launchDirectory = workingDirectory
-        self.childNotesDirectory = childNotesDirectory
+        self.childNotesDirectories = childNotesDirectories
         self.additionalDirectories = AdditionalDirectories.list(additionalDirectories, excluding: workingDirectory)
-            .filter { $0 != childNotesDirectory }
+            .filter { !childNotesDirectories.contains($0) }
         replacesWorkspaceRoots = !preserveRemoteConfiguration && (replaceAdditionalDirectories || !self.additionalDirectories.isEmpty)
         if preserveRemoteConfiguration { effort = nil }
         if let model, !preserveRemoteConfiguration { self.model = model }
@@ -406,7 +406,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             guard !hasExited else { return }
             if !threadConfiguration.isEmpty { params["config"] = .object(threadConfiguration) }
             let requestedDirectories = additionalDirectories
-            let requestedRoots = !preserveRemoteConfiguration && (replacesWorkspaceRoots || childNotesDirectory != nil)
+            let requestedRoots = !preserveRemoteConfiguration && (replacesWorkspaceRoots || !childNotesDirectories.isEmpty)
             if requestedRoots {
                 params["runtimeWorkspaceRoots"] = workspaceRoots(requestedDirectories)
             }
@@ -435,7 +435,7 @@ final class CodexSession: AgentSession, SideQuestionSession {
             launchDirectory = result["cwd"]?.stringValue ?? result["thread"]?["cwd"]?.stringValue ?? workingDirectory
             if let roots = result["runtimeWorkspaceRoots"]?.arrayValue?.compactMap(\.stringValue) {
                 appliedAdditionalDirectories = AdditionalDirectories.list(roots, excluding: launchDirectory)
-                    .filter { $0 != childNotesDirectory }
+                    .filter { !childNotesDirectories.contains($0) }
                 if !replacesWorkspaceRoots {
                     let declined = Set(declinedDirectories?() ?? [])
                     additionalDirectories = appliedAdditionalDirectories.filter { !declined.contains($0) }

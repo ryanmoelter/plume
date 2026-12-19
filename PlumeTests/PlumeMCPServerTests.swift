@@ -73,8 +73,8 @@ struct PlumeMCPServerTests {
         #expect(instructions.contains("mcp__plume__close_session"))
     }
 
-    @Test func aChildCannotCloseSessions() async {
-        let (server, calls) = makeServer(role: .child(parentID: "p"))
+    @Test func aSubagentCannotCloseSessions() async {
+        let (server, calls) = makeServer(role: .subagent(parentID: "p"))
         let reply = await server.handle(request(5, "tools/call", [
             "name": .string("close_session"), "arguments": .object(["session_id": .string("p")])
         ]))
@@ -98,8 +98,8 @@ struct PlumeMCPServerTests {
         #expect(instructions.contains("mcp__plume__dismiss_task"))
     }
 
-    @Test func aChildCannotDismissProposals() async {
-        let (server, calls) = makeServer(role: .child(parentID: "p"))
+    @Test func aSubagentCannotDismissProposals() async {
+        let (server, calls) = makeServer(role: .subagent(parentID: "p"))
         let reply = await server.handle(request(5, "tools/call", [
             "name": .string("dismiss_task"), "arguments": .object(["task_id": .string("task_00000000")])
         ]))
@@ -123,8 +123,12 @@ struct PlumeMCPServerTests {
         #expect(server.decision(toolName: dismiss, input: [:], permissionMode: .plan) == .allow(updatedInput: [:]))
     }
 
-    @Test func aChildListsOnlySendMessageAndLearnsItsParent() async {
-        let (server, _) = makeServer(role: .child(parentID: "PARENT-ID"))
+    @Test func aSubagentListsOnlySendMessageAndLearnsItsParent() async {
+        let role = PlumeMCPServer.Role.subagent(parentID: "PARENT-ID")
+        let (server, _) = makeServer(role: role)
+        let codex = CodexChildSessionTools(role: role) { _, _ in .success("done") }
+        #expect(codex.definitions.compactMap { $0["name"]?.stringValue } == ["plume_send_message"])
+        #expect(codex.call(.object(["tool": .string("plume_start_session"), "arguments": .object([:])]), toolUseID: nil) == nil)
         #expect(toolNames(await server.handle(request(1, "tools/list"))) == ["send_message"])
         let instructions = await server.handle(request(0, "initialize"))?["result"]?["instructions"]?.stringValue
         #expect(instructions?.contains("PARENT-ID") == true)
@@ -155,8 +159,8 @@ struct PlumeMCPServerTests {
         #expect(reply?["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue == "nope")
     }
 
-    @Test func aChildCannotStartSessions() async {
-        let (server, calls) = makeServer(role: .child(parentID: "p"))
+    @Test func aSubagentCannotStartSessions() async {
+        let (server, calls) = makeServer(role: .subagent(parentID: "p"))
         let reply = await server.handle(request(5, "tools/call", ["name": .string("start_session")]))
         #expect(calls.received.isEmpty)
         #expect(reply?["result"]?["isError"] == .bool(true))

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A `start_session` call that offered a session: its title and brief, with
 /// "New session" and "Do it here" while the call waits on the user, then what
-/// became of it. A started card selects the child's tab.
+/// became of it.
 struct ChildSessionOfferCard: View, ThemedView {
     @Environment(\.theme) var theme
 
@@ -10,6 +10,7 @@ struct ChildSessionOfferCard: View, ThemedView {
     let state: ChildSessionOfferCardState
     let text: (title: String, prompt: String)
     let failure: String?
+    let isSubagent: Bool
 
     /// The card for `call`, or nil when the call failed for another reason
     /// and should render as a plain tool row. `chatTabID` is the tab whose
@@ -25,7 +26,10 @@ struct ChildSessionOfferCard: View, ThemedView {
             turnIsRunning: session.map { $0.isWorking && !$0.hasExited } ?? false
         ) else { return nil }
         let text = live.map { (title: $0.request.title, prompt: $0.request.prompt) } ?? arguments
-        return ChildSessionOfferCard(call: call, state: state, text: text, failure: live?.failure)
+        return ChildSessionOfferCard(
+            call: call, state: state, text: text, failure: live?.failure,
+            isSubagent: live.map { $0.request.presentation == .subagent } ?? call.proposesSubagent
+        )
     }
 
     @State private var isBriefExpanded = false
@@ -34,8 +38,8 @@ struct ChildSessionOfferCard: View, ThemedView {
     var body: some View {
         VStack(alignment: .leading, spacing: DecisionCard.rowSpacing) {
             DecisionCardHeader(
-                title: "Proposed session",
-                symbol: "arrow.turn.down.right",
+                title: isSubagent ? "Proposed subagent" : "Proposed session",
+                symbol: isSubagent ? StatusSymbol.subagents.name : "arrow.turn.down.right",
                 subject: state.isLive ? .inquiry : nil
             )
             Text(text.title)
@@ -76,7 +80,7 @@ struct ChildSessionOfferCard: View, ThemedView {
                 Button("Do it here", action: doItHere)
                     .plumeID(AccessibilityID.offerDoItHereButton, label: call.id, invoke: doItHere)
                     .disabled(isStarting)
-                Button("New session", action: newSession)
+                Button(isSubagent ? "Start subagent" : "New session", action: newSession)
                     .buttonStyle(.borderedProminent)
                     .plumeID(AccessibilityID.offerNewSessionButton, label: call.id, invoke: newSession)
                     .disabled(isStarting)
@@ -85,24 +89,10 @@ struct ChildSessionOfferCard: View, ThemedView {
             .plumeID(AccessibilityID.offerState, label: call.id, value: state.word)
             .chatTextColumn()
         case .started(let sessionID, let name):
-            Button {
-                ChildSessionCoordinator.shared.select(sessionID: sessionID)
-            } label: {
-                Label("Started as \(name)", systemImage: "arrow.turn.down.right")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .help("Show this session")
-            .font(typography.caption.font)
-            .emphasis(.secondary)
-            .plumeID(
-                AccessibilityID.offerState,
-                label: call.id,
-                value: "\(state.word): \(name)",
-                invoke: { ChildSessionCoordinator.shared.select(sessionID: sessionID) }
+            StartedSessionRow(
+                sessionID: sessionID, name: name, isSubagent: isSubagent,
+                control: AccessibilityID.offerState, label: call.id, value: "\(state.word): \(name)"
             )
-            .chatTextColumn()
         case .declined:
             settled("Doing it here")
         case .withdrawn:
