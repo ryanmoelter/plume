@@ -182,6 +182,11 @@ struct PlumeMCPHTTPBridgeTests {
         #expect(PlumeMCPHTTPBridge.parseRequest(from: Data(oversized.utf8)) == .payloadTooLarge)
     }
 
+    @Test func rejectsAChunkSizeThatWouldOverflowTheRunningTotal() {
+        let raw = "POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{\"ok\"\r\n7fffffffffffffff\r\n"
+        #expect(PlumeMCPHTTPBridge.parseRequest(from: Data(raw.utf8)) == .payloadTooLarge)
+    }
+
     @Test func constantTimeEqualsMatchesStrictly() {
         let token = PlumeMCPHTTPBridge.generateBearerToken()
         #expect(token.count == 64)
