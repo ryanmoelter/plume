@@ -333,6 +333,10 @@ struct FakeACPServerTests {
         #expect(slowDefaults.scenario == .slow)
         #expect(slowDefaults.delayMS == 150)
 
+        let subagents = try #require(FakeACPKnobs.fromEnvironment(["PLUME_ACP_FAKE": "subagents"]))
+        #expect(subagents.scenario == .subagents)
+        #expect(subagents.delayMS == 0)
+
         let custom = try #require(FakeACPKnobs.fromEnvironment([
             "PLUME_ACP_FAKE": "tools-and-diffs",
             "PLUME_ACP_FAKE_DELAY_MS": "25",
@@ -563,6 +567,55 @@ struct FakeACPServerTests {
         #expect(turn2Chunks.last?.contains("Step 5:") == true)
         // Single pump across 8 slow frames at 35ms each takes ~280ms; duplicate pumps would finish in ~105ms.
         #expect(turn2Elapsed >= .milliseconds(200))
+    }
+
+    @Test func subagentsScenarioEmitsSubagentAndWorkflowToolCalls() throws {
+        var server = FakeACPServer(scenario: .subagents)
+        _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+        _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+
+        let lines = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+            sessionID: "sess_fake_1",
+            prompt: [.object(["type": .string("text"), "text": .string("Delegate work")])]
+        )))
+
+        let updates: [JSONValue] = lines.compactMap { line in
+            guard case .notification("session/update", let params)? = ACPRPC.decode(line: line) else { return nil }
+            return params["update"] ?? params
+        }
+
+        let subagentStart = try #require(updates.first {
+            $0["sessionUpdate"] == .string("tool_call") && $0["name"] == .string("invoke_subagent")
+        })
+        #expect(subagentStart["status"] == .string("in_progress"))
+        #expect(subagentStart["rawInput"]?["Role"] == .string("Codebase Researcher"))
+        #expect(subagentStart["rawInput"]?["TypeName"] == .string("research"))
+        #expect(subagentStart["rawInput"]?["Prompt"] == .string("Audit providers"))
+        let subagentCallID = try #require(subagentStart["toolCallId"]?.stringValue)
+
+        let subagentDone = try #require(updates.first {
+            $0["sessionUpdate"] == .string("tool_call_update") && $0["toolCallId"] == .string(subagentCallID)
+        })
+        #expect(subagentDone["status"] == .string("completed"))
+        #expect(subagentDone["rawOutput"]?["conversationId"] == .string("fake-subagent-1"))
+
+        let workflowStart = try #require(updates.first {
+            $0["sessionUpdate"] == .string("tool_call") && $0["name"] == .string("run_workflow")
+        })
+        #expect(workflowStart["status"] == .string("in_progress"))
+        #expect(workflowStart["rawInput"]?["Description"] == .string("Verify integration"))
+        let script = try #require(workflowStart["rawInput"]?["Script"]?.stringValue)
+        #expect(script.contains("phase('Scan')"))
+        #expect(script.contains("phase('Verify')"))
+        let workflowCallID = try #require(workflowStart["toolCallId"]?.stringValue)
+
+        let workflowDone = try #require(updates.first {
+            $0["sessionUpdate"] == .string("tool_call_update") && $0["toolCallId"] == .string(workflowCallID)
+        })
+        #expect(workflowDone["status"] == .string("completed"))
+
+        #expect(updates.contains { $0["sessionUpdate"] == .string("agent_message_chunk") })
+        #expect(try decodeResult(try #require(lines.last))["stopReason"] == .string("end_turn"))
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {

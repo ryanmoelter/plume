@@ -11,6 +11,7 @@ final class AntigravityItemStore {
     struct ToolCallSnapshot: Equatable {
         let id: String
         var title: String?
+        var rawToolName: String?
         var kind: String?
         var status: String?
         var content: [JSONValue]
@@ -18,6 +19,7 @@ final class AntigravityItemStore {
         var locations: [JSONValue]
         var rawInput: JSONValue?
         var rawOutput: JSONValue?
+        var workflowRunID: String?
     }
 
     private struct PlanEntry: Equatable {
@@ -319,19 +321,24 @@ final class AntigravityItemStore {
             snapshot = ToolCallSnapshot(
                 id: toolCallID,
                 title: nil,
+                rawToolName: nil,
                 kind: nil,
                 status: nil,
                 content: [],
                 diffs: [],
                 locations: [],
                 rawInput: nil,
-                rawOutput: nil
+                rawOutput: nil,
+                workflowRunID: nil
             )
             state.order.append(toolCallID)
         }
 
         if let title = update["title"]?.stringValue {
             snapshot.title = title
+        }
+        if let rawName = update["name"]?.stringValue {
+            snapshot.rawToolName = rawName
         }
         if let kind = update["kind"]?.stringValue {
             snapshot.kind = kind
@@ -350,9 +357,15 @@ final class AntigravityItemStore {
         }
         if let rawInput = update["rawInput"], rawInput != .null {
             snapshot.rawInput = rawInput
+        } else if let args = update["args"], args != .null {
+            snapshot.rawInput = args
         }
         if let rawOutput = update["rawOutput"], rawOutput != .null {
             snapshot.rawOutput = rawOutput
+        }
+        if snapshot.workflowRunID == nil {
+            snapshot.workflowRunID = update["rawOutput"].flatMap(AntigravityTranscriptParser.extractWorkflowRunID(from:))
+                ?? update["content"].flatMap(AntigravityTranscriptParser.extractWorkflowRunID(from:))
         }
 
         let isLive = Self.isToolCallLive(status: snapshot.status)
@@ -437,8 +450,22 @@ final class AntigravityItemStore {
     }
 
     private static func makeToolCall(from snapshot: ToolCallSnapshot) -> ToolCall {
-        let name = displayToolName(kind: snapshot.kind, title: snapshot.title)
-        let detail = toolDetail(name: name, snapshot: snapshot)
+        let subagentSpawn = isSubagentSpawn(rawToolName: snapshot.rawToolName, title: snapshot.title)
+        let workflow = !subagentSpawn && isWorkflow(rawToolName: snapshot.rawToolName, title: snapshot.title)
+        let name: String
+        if subagentSpawn {
+            name = "Agent"
+        } else if workflow {
+            name = WorkflowLaunch.toolName
+        } else {
+            name = displayToolName(kind: snapshot.kind, title: snapshot.title)
+        }
+        let detail = toolDetail(
+            name: name,
+            snapshot: snapshot,
+            isSubagentSpawn: subagentSpawn,
+            isWorkflow: workflow
+        )
         let detailStyle: ToolCallSummary.DetailStyle = ["Bash", "Edit", "Read", "Delete", "Move", "Search"].contains(name)
             ? .code
             : .prose
@@ -447,13 +474,33 @@ final class AntigravityItemStore {
         let input = makeToolInput(snapshot: snapshot, diffs: parsedContent.diffs)
 
         let rawOutputExtracted = extractRawOutput(snapshot.rawOutput)
-        var resultText = parsedContent.textParts.joined(separator: "\n").nonEmpty ?? rawOutputExtracted.text
+        let contentText = parsedContent.textParts.joined(separator: "\n").nonEmpty
+        var resultText = contentText ?? rawOutputExtracted.text
         let resultImages = parsedContent.images + rawOutputExtracted.images
 
         let didFail = snapshot.status == "failed" || snapshot.status == "error"
         let isFinished = snapshot.status == "completed" || didFail
         if isFinished && resultText == nil && resultImages.isEmpty {
             resultText = didFail ? "Failed" : ""
+        }
+
+        let workflowLaunch: WorkflowLaunch?
+        if workflow {
+            let runID = snapshot.workflowRunID
+                ?? snapshot.rawOutput.flatMap(AntigravityTranscriptParser.extractWorkflowRunID(from:))
+                ?? AntigravityTranscriptParser.extractWorkflowRunID(from: .array(snapshot.content))
+                ?? snapshot.id
+            let description = unquotedStringArg(snapshot.rawInput?["Description"])
+            let scriptPath = unquotedStringArg(snapshot.rawInput?["ScriptPath"])
+                ?? unquotedStringArg(snapshot.rawInput?["scriptPath"])
+            workflowLaunch = WorkflowLaunch(
+                runID: runID,
+                name: description,
+                summary: description,
+                scriptPath: scriptPath
+            )
+        } else {
+            workflowLaunch = nil
         }
 
         return ToolCall(
@@ -463,7 +510,8 @@ final class AntigravityItemStore {
             input: input,
             result: resultText,
             didFail: didFail,
-            resultImages: resultImages
+            resultImages: resultImages,
+            workflowLaunch: workflowLaunch
         )
     }
 
@@ -486,11 +534,53 @@ final class AntigravityItemStore {
         }
     }
 
-    private static func toolDetail(name: String, snapshot: ToolCallSnapshot) -> String? {
-        if let title = snapshot.title?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !title.isEmpty,
-           title != name {
-            return elide(firstLine(of: title))
+    private static func isSubagentSpawn(rawToolName: String?, title: String?) -> Bool {
+        let normalizedName = rawToolName?.trimmedNonEmpty?.lowercased()
+        let normalizedTitle = title?.trimmedNonEmpty?.lowercased()
+        return normalizedName == "invoke_subagent"
+            || normalizedTitle?.contains("invoke_subagent") == true
+            || normalizedTitle?.hasPrefix("subagent:") == true
+    }
+
+    private static func isWorkflow(rawToolName: String?, title: String?) -> Bool {
+        let normalizedName = rawToolName?.trimmedNonEmpty?.lowercased()
+        let normalizedTitle = title?.trimmedNonEmpty?.lowercased()
+        return normalizedName == "run_workflow"
+            || normalizedTitle?.contains("run_workflow") == true
+            || normalizedTitle?.hasPrefix("workflow:") == true
+    }
+
+    private static func toolDetail(
+        name: String,
+        snapshot: ToolCallSnapshot,
+        isSubagentSpawn: Bool = false,
+        isWorkflow: Bool = false
+    ) -> String? {
+        let trimmedTitle = snapshot.title?.trimmedNonEmpty
+        let loweredTitle = trimmedTitle?.lowercased()
+        if isSubagentSpawn {
+            let isGeneric = trimmedTitle == nil
+                || loweredTitle == "invoke_subagent"
+                || loweredTitle == "agent"
+                || loweredTitle == "tool"
+            if isGeneric,
+               let roleOrPrompt = unquotedStringArg(snapshot.rawInput?["Role"])
+                   ?? unquotedStringArg(snapshot.rawInput?["Prompt"]).map(firstLine(of:)) {
+                return elide(roleOrPrompt)
+            }
+        }
+        if isWorkflow {
+            let isGeneric = trimmedTitle == nil
+                || loweredTitle == "run_workflow"
+                || loweredTitle == "workflow"
+                || loweredTitle == "tool"
+            if isGeneric,
+               let description = unquotedStringArg(snapshot.rawInput?["Description"]) {
+                return elide(firstLine(of: description))
+            }
+        }
+        if let trimmedTitle, trimmedTitle != name {
+            return elide(firstLine(of: trimmedTitle))
         }
         if let command = commandText(from: snapshot.rawInput) {
             return elide(firstLine(of: command))
@@ -499,6 +589,10 @@ final class AntigravityItemStore {
             return elide((path as NSString).lastPathComponent)
         }
         return nil
+    }
+
+    private static func unquotedStringArg(_ value: JSONValue?) -> String? {
+        value?.stringValue.map(AntigravityTranscriptParser.unquoteJSONString)?.trimmedNonEmpty
     }
 
     private static func makeToolInput(snapshot: ToolCallSnapshot, diffs: [FileDiff]) -> ToolCallInput {

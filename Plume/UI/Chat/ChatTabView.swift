@@ -230,7 +230,7 @@ struct ChatTabView: View, ThemedView {
         switch tab.provider {
         case .claudeCode: TranscriptStore.shared.subagents(forTab: tab.id)
         case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
-        case .antigravity: []
+        case .antigravity: AntigravitySubagentStore.shared.subagents(forTab: tab.id)
         }
     }
 
@@ -242,14 +242,15 @@ struct ChatTabView: View, ThemedView {
                 switch tab.provider {
                 case .claudeCode: TranscriptStore.shared.subagents(forTab: tab.id)
                 case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
-                case .antigravity: []
+                case .antigravity: AntigravitySubagentStore.shared.subagents(forTab: tab.id)
                 }
             },
             open: { openSubagentID = $0.id },
             workflowRuns: {
                 switch tab.provider {
                 case .claudeCode: TranscriptStore.shared.workflowRuns(forTab: tab.id)
-                case .codex, .antigravity: [:]
+                case .antigravity: AntigravitySubagentStore.shared.workflowRuns(forTab: tab.id)
+                case .codex: [:]
                 }
             }
         )
@@ -305,9 +306,12 @@ struct ChatTabView: View, ThemedView {
     private var openSubagent: SubagentTranscript? {
         guard let openSubagentID else { return nil }
         if let subagent = subagents.first(where: { $0.id == openSubagentID }) { return subagent }
-        guard tab.provider == .claudeCode else { return nil }
-        return TranscriptStore.shared.workflowRuns(forTab: tab.id).values
-            .lazy.flatMap(\.agents).first { $0.id == openSubagentID }
+        let runs: [String: WorkflowRun] = switch tab.provider {
+        case .claudeCode: TranscriptStore.shared.workflowRuns(forTab: tab.id)
+        case .antigravity: AntigravitySubagentStore.shared.workflowRuns(forTab: tab.id)
+        case .codex: [:]
+        }
+        return runs.values.lazy.flatMap(\.agents).first { $0.id == openSubagentID }
     }
 
     /// The transcript's own `cwd` follows the agent, including through
@@ -427,9 +431,11 @@ struct ChatTabView: View, ThemedView {
             : nil
         let family = [tab] + [TaskStore.openParent(of: tab)].compactMap(\.self) + TaskStore.openChildren(of: tab)
         let relations = InfoPaneFacts.directRelations(of: tab.id, in: family, id: \.id, parentID: \.parentTabID)
-        let workflowRuns = tab.provider == .claudeCode
-            ? InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
-            : []
+        let workflowRuns: [WorkflowRun] = switch tab.provider {
+        case .claudeCode: InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
+        case .antigravity: InfoPaneFacts.workflows(AntigravitySubagentStore.shared.workflowRuns(forTab: tab.id))
+        case .codex: []
+        }
         let workflowTaskIDs = Set(workflowRuns.compactMap(\.taskID))
         var stack = InfoPaneFacts.stack(
             snapshot: StackStore.shared.snapshot(for: gitDirectory),

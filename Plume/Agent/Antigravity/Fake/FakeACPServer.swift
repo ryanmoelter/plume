@@ -446,6 +446,15 @@ nonisolated struct FakeACPServer: Sendable {
                 built: buildToolsAndDiffsTurn(sessionID: sessionID, promptRequestID: id, userText: userText, state: state)
             )
 
+        case .subagents:
+            return emitCompletedTurn(
+                sessionID: sessionID,
+                promptRequestID: id,
+                userText: userText,
+                state: state,
+                built: buildSubagentsTurn(sessionID: sessionID, promptRequestID: id, userText: userText, state: state)
+            )
+
         case .slow:
             return emitCompletedTurn(
                 sessionID: sessionID,
@@ -840,6 +849,65 @@ nonisolated struct FakeACPServer: Sendable {
                 .object(["content": .string("Check working tree status"), "status": .string("completed"), "priority": .string("medium")]),
                 .object(["content": .string("Update timeout default in Sources/Config.swift"), "status": .string("completed"), "priority": .string("high")])
             ])
+        ])))
+
+        frames.append(encodeSessionUpdate(sessionID: sessionID, update: .object([
+            "sessionUpdate": .string("agent_message_chunk"),
+            "content": .object(["type": .string("text"), "text": .string(replyText)])
+        ])))
+
+        frames.append(encodeUsageUpdate(sessionID: sessionID, state: state))
+        frames.append(encodePromptEndTurn(id: promptRequestID, state: state))
+        return (frames, replyText)
+    }
+
+    private mutating func buildSubagentsTurn(
+        sessionID: String,
+        promptRequestID: ACPRPC.RequestID,
+        userText: String,
+        state: SessionState
+    ) -> (frames: [String], replyText: String) {
+        let subagentCallID = nextToolCallID()
+        let workflowCallID = nextToolCallID()
+        let replyText = "Delegated provider audit to subagent and completed the integration verification workflow."
+
+        var frames: [String] = []
+        frames.append(encodeSessionUpdate(sessionID: sessionID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string(subagentCallID),
+            "name": .string("invoke_subagent"),
+            "title": .string("Subagent: Codebase Researcher"),
+            "status": .string("in_progress"),
+            "rawInput": .object([
+                "Role": .string("Codebase Researcher"),
+                "TypeName": .string("research"),
+                "Prompt": .string("Audit providers")
+            ])
+        ])))
+        frames.append(encodeSessionUpdate(sessionID: sessionID, update: .object([
+            "sessionUpdate": .string("tool_call_update"),
+            "toolCallId": .string(subagentCallID),
+            "status": .string("completed"),
+            "rawOutput": .object([
+                "conversationId": .string("fake-subagent-1")
+            ])
+        ])))
+
+        frames.append(encodeSessionUpdate(sessionID: sessionID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string(workflowCallID),
+            "name": .string("run_workflow"),
+            "title": .string("Workflow: Verify integration"),
+            "status": .string("in_progress"),
+            "rawInput": .object([
+                "Description": .string("Verify integration"),
+                "Script": .string("with phase('Scan'):\n    pass\nwith phase('Verify'):\n    pass\n")
+            ])
+        ])))
+        frames.append(encodeSessionUpdate(sessionID: sessionID, update: .object([
+            "sessionUpdate": .string("tool_call_update"),
+            "toolCallId": .string(workflowCallID),
+            "status": .string("completed")
         ])))
 
         frames.append(encodeSessionUpdate(sessionID: sessionID, update: .object([

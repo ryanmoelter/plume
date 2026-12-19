@@ -1264,6 +1264,114 @@ struct AntigravitySessionTests {
         }
     }
 
+    @Test func subagentsScenarioPopulatesInjectedSubagentStoreAndStopClosesInProgressChildren() async throws {
+        func makeIsolatedSubagentStore() -> (AntigravitySubagentStore, UserDefaults, String) {
+            let suiteName = "AntigravitySessionSubagentTests-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suiteName)!
+            let engine = StatusEngine(
+                backgroundTasks: BackgroundTaskTracker(),
+                drafts: DraftStore(),
+                hasLiveProcess: { _ in false }
+            )
+            let store = AntigravitySubagentStore(
+                statusEngine: engine,
+                overrides: SubagentStatusOverrides(defaults: defaults),
+                completionTracker: SubagentCompletionTracker(linger: .seconds(30)),
+                pollInterval: .seconds(60)
+            )
+            return (store, defaults, suiteName)
+        }
+
+        // 1. .subagents scenario populates both subagent and workflow run and matches itemStore tool calls.
+        do {
+            let (subagentStore, defaults, suiteName) = makeIsolatedSubagentStore()
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+
+            let itemStore = AntigravityItemStore()
+            let catalogStore = AntigravityCatalogStore()
+            let client = FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .subagents))
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: itemStore,
+                catalogStore: catalogStore,
+                subagentStore: subagentStore
+            )
+            defer {
+                cleanup(session)
+                subagentStore.forget(tabID: session.tabID)
+            }
+
+            session.start(workingDirectory: "/tmp/subagents")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Audit providers and verify")
+            try await waitUntil { !session.isWorking && session.contextUsedTokens != nil }
+
+            let subagents = subagentStore.subagents(forTab: session.tabID)
+            #expect(subagents.count == 1)
+            let subagent = try #require(subagents.first)
+            #expect(subagent.id == "fake-subagent-1")
+            #expect(subagent.status == .done)
+            #expect(subagent.descriptor?.name == "Codebase Researcher")
+            #expect(subagent.descriptor?.agentType == "research")
+            #expect(subagent.descriptor?.toolUseID == "call_fake_1")
+
+            let workflows = subagentStore.workflowRuns(forTab: session.tabID)
+            #expect(workflows.count == 1)
+            let workflow = try #require(workflows["call_fake_2"])
+            #expect(workflow.name == "Verify integration")
+            #expect(workflow.status == .done)
+            #expect(workflow.phases.map(\.title) == ["Scan", "Verify"])
+
+            let toolCalls: [ToolCall] = (itemStore.transcript(forTab: session.tabID)?.messages ?? []).compactMap {
+                if case .toolCall(let call)? = $0.blocks.first { return call }
+                return nil
+            }
+            let agentCall = try #require(toolCalls.first { $0.name == "Agent" })
+            #expect(agentCall.id == subagent.descriptor?.toolUseID)
+            let workflowCall = try #require(toolCalls.first { $0.name == WorkflowLaunch.toolName })
+            #expect(workflowCall.workflowLaunch?.runID == workflow.id)
+        }
+
+        // 2. stop() calls connectionClosed, marking any in-progress child .interrupted.
+        do {
+            let (subagentStore, defaults, suiteName) = makeIsolatedSubagentStore()
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+
+            let client = ACPClient { _ in true }
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore(),
+                subagentStore: subagentStore
+            )
+            defer {
+                cleanup(session)
+                subagentStore.forget(tabID: session.tabID)
+            }
+
+            subagentStore.receiveToolCall(tabID: session.tabID, update: .object([
+                "sessionUpdate": .string("tool_call"),
+                "toolCallId": .string("call_in_flight"),
+                "name": .string("invoke_subagent"),
+                "status": .string("in_progress"),
+                "rawInput": .object([
+                    "Role": .string("In-flight worker"),
+                    "TypeName": .string("research"),
+                    "Prompt": .string("Keep scanning")
+                ])
+            ]))
+            #expect(subagentStore.subagents(forTab: session.tabID).first?.status == .working)
+
+            session.stop()
+            #expect(subagentStore.subagents(forTab: session.tabID).first?.status == .interrupted)
+        }
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<300 {
             if condition() { return }

@@ -11,6 +11,7 @@ final class AntigravitySession: AgentSession {
     let client: ACPClient
     let itemStore: AntigravityItemStore
     let catalogStore: AntigravityCatalogStore
+    let subagentStore: AntigravitySubagentStore
 
     @ObservationIgnored var titleContextProvider: ((UUID) -> (transport: AgentTransport, userTaskName: String?)?)?
 
@@ -99,7 +100,8 @@ final class AntigravitySession: AgentSession {
         taskID: UUID,
         client: ACPClient? = nil,
         itemStore: AntigravityItemStore = .shared,
-        catalogStore: AntigravityCatalogStore = .shared
+        catalogStore: AntigravityCatalogStore = .shared,
+        subagentStore: AntigravitySubagentStore = .shared
     ) {
         let resolvedClient = client ?? ACPClient.makeDefaultClient()
         self.tabID = tabID
@@ -107,6 +109,7 @@ final class AntigravitySession: AgentSession {
         self.client = resolvedClient
         self.itemStore = itemStore
         self.catalogStore = catalogStore
+        self.subagentStore = subagentStore
         self.availableModels = catalogStore.models(for: tabID)
         self.availableEfforts = catalogStore.efforts(for: tabID)
         self.availableModes = catalogStore.modes(for: tabID)
@@ -318,6 +321,7 @@ final class AntigravitySession: AgentSession {
         if let resumeID = trimmedResume, !resumeID.isEmpty {
             if capabilities.loadSession {
                 itemStore.beginReplay(tabID: tabID)
+                subagentStore.beginReplay(tabID: tabID)
                 do {
                     let result = try await client.request(
                         "session/load",
@@ -325,22 +329,27 @@ final class AntigravitySession: AgentSession {
                     )
                     guard !hasExited, !Task.isCancelled else {
                         itemStore.restoreReplay(tabID: tabID)
+                        subagentStore.restoreReplay(tabID: tabID)
                         throw CancellationError()
                     }
                     itemStore.commitReplay(tabID: tabID)
                     itemStore.finishAssistantTurn(tabID: tabID)
+                    subagentStore.commitReplay(tabID: tabID)
                     let resolvedID = result["sessionId"]?.stringValue ?? resumeID
                     return (resolvedID, result, false)
                 } catch let failure as ACPClient.Failure {
                     if case .server = failure {
                         itemStore.discardReplayAndClear(tabID: tabID)
+                        subagentStore.discardReplayAndClear(tabID: tabID)
                         Log.agent.error("Antigravity session/load failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
                     } else {
                         itemStore.restoreReplay(tabID: tabID)
+                        subagentStore.restoreReplay(tabID: tabID)
                         throw failure
                     }
                 } catch {
                     itemStore.restoreReplay(tabID: tabID)
+                    subagentStore.restoreReplay(tabID: tabID)
                     throw error
                 }
             } else if capabilities.supportsResume {
@@ -354,10 +363,12 @@ final class AntigravitySession: AgentSession {
                 } catch let failure as ACPClient.Failure {
                     guard case .server = failure else { throw failure }
                     itemStore.discardReplayAndClear(tabID: tabID)
+                    subagentStore.discardReplayAndClear(tabID: tabID)
                     Log.agent.error("Antigravity session/resume failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
                 }
             } else {
                 itemStore.discardReplayAndClear(tabID: tabID)
+                subagentStore.discardReplayAndClear(tabID: tabID)
             }
         }
 
@@ -384,6 +395,8 @@ final class AntigravitySession: AgentSession {
         cancelPendingPermissions()
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
+        subagentStore.restoreReplay(tabID: tabID)
+        subagentStore.connectionClosed(tabID: tabID)
 
         isReady = false
         isLoadingHistory = false
@@ -945,10 +958,13 @@ final class AntigravitySession: AgentSession {
         case "agent_message_chunk",
              "agent_thought_chunk",
              "user_message_chunk",
-             "tool_call",
-             "tool_call_update",
              "plan":
             itemStore.applySessionUpdate(tabID: tabID, update: update)
+
+        case "tool_call",
+             "tool_call_update":
+            itemStore.applySessionUpdate(tabID: tabID, update: update)
+            subagentStore.receiveToolCall(tabID: tabID, update: update)
 
         case "available_commands_update":
             let commands = (update["availableCommands"]?.arrayValue ?? []).compactMap { entry -> SlashCommand? in
@@ -1079,6 +1095,8 @@ final class AntigravitySession: AgentSession {
 
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
+        subagentStore.restoreReplay(tabID: tabID)
+        subagentStore.connectionClosed(tabID: tabID)
         pendingPermissions.removeAll()
         permissionRequestIDs.removeAll()
         permissionOptionsByID.removeAll()

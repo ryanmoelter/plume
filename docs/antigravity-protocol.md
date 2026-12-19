@@ -36,7 +36,7 @@ A user turn is a `session/prompt` request carrying `{sessionId, prompt: [...]}` 
 | `agent_message_chunk` | Appended to the active live assistant markdown/image item in `AntigravityItemStore` |
 | `agent_thought_chunk` | Appended to the active live thinking item in `AntigravityItemStore` |
 | `user_message_chunk` | Appended as a user message during `session/load` replay |
-| `tool_call`, `tool_call_update` | Created/merged by `toolCallId` (status, title, kind, `diff` -> `FileDiff`, command input, text/image output) |
+| `tool_call`, `tool_call_update` | Created/merged by `toolCallId` (status, title, name, kind, `diff` -> `FileDiff`, command input, `args` fallback for `rawInput`, text/image output). `invoke_subagent` maps to `ToolCall.name == "Agent"` and `run_workflow` maps to `ToolCall.name == "Workflow"` with `workflowLaunch`. Both are forwarded to `AntigravitySubagentStore.receiveToolCall(tabID:update:)`. |
 | `plan` | Rendered as an in-place `## Plan` checklist |
 | `available_commands_update` | Replaces `AntigravitySession.slashCommands` |
 | `current_mode_update` | Updates `currentModePreset` and `permissionMode` |
@@ -97,6 +97,7 @@ Select with `PLUME_ACP_FAKE=<scenario>` (`1` is an alias for `default`; an unkno
 | `default` | Multi-step turn: `available_commands_update`, `agent_thought_chunk`, `read` tool call + output, `edit` tool call + `FileDiff`, streamed markdown reply, `usage_update`, `end_turn`. |
 | `permissions` | Emits a `execute` tool call + `session/request_permission` (`allow_once`, `allow_always`, `reject_once`, `reject_always`), pauses until answered, then runs & succeeds on allow, acknowledges denial on reject, or ends with `stopReason: "cancelled"` on cancel/`session/cancel`. |
 | `tools-and-diffs` | Emits `plan` entries, `read`, `execute`, and `edit` (with `FileDiff`) tool calls, completes the plan, and sends a final summary reply. |
+| `subagents` | Emits an `invoke_subagent` tool call + completion update (`conversationId: "fake-subagent-1"`), a `run_workflow` tool call (`Scan` and `Verify` phases) + completion update, and a final assistant summary reply. |
 | `error` | Fails `session/prompt` with `-32000` by default, or fails whichever method(s) `PLUME_ACP_FAKE_FAIL` names. |
 | `slow` | Streams thought + 5 incremental chunks with a default 150 ms per-frame delay so `session/cancel` interruption can be exercised deterministically. |
 

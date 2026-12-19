@@ -42,7 +42,7 @@ struct SubagentRow: View, ThemedView {
             case .codex:
                 CodexSubagentStore.shared.setOverride(override, tabID: tabID, subagentID: subagent.id)
             case .antigravity:
-                break
+                AntigravitySubagentStore.shared.setOverride(tabID: tabID, subagentID: subagent.id, status: override?.status)
             }
         }
         self.currentOverride = SubagentStatusOverrides.shared.override(tabID: tabID, subagentID: subagent.id)

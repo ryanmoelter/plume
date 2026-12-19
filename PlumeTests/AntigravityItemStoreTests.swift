@@ -274,4 +274,137 @@ struct AntigravityItemStoreTests {
         #expect(committed.messages.count == 1)
         #expect(committed.messages[0].blocks == [.markdown("Committed history")])
     }
+
+    @Test func mapsSubagentAndWorkflowToolCallsToCanonicalRows() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+
+        // 1. invoke_subagent with generic title and `args` fallback maps to "Agent" with Role detail.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_sub_1"),
+            "name": .string("invoke_subagent"),
+            "title": .string("invoke_subagent"),
+            "status": .string("in_progress"),
+            "args": .object([
+                "Role": .string("Codebase Researcher"),
+                "TypeName": .string("research"),
+                "Prompt": .string("Audit providers\nCheck edge cases")
+            ])
+        ]))
+        let subagentSnapshot = try #require(store.toolCall(forTab: tabID, id: "call_sub_1"))
+        #expect(subagentSnapshot.rawToolName == "invoke_subagent")
+
+        // 2. invoke_subagent matched by title prefix keeps specific title.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_sub_2"),
+            "title": .string("Subagent: Build Auditor"),
+            "status": .string("completed")
+        ]))
+
+        // 3. invoke_subagent with no title/Role falls back to first line of Prompt.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_sub_3"),
+            "name": .string("invoke_subagent"),
+            "status": .string("in_progress"),
+            "rawInput": .object([
+                "Prompt": .string("First line task\nSecond line detail")
+            ])
+        ]))
+
+        // 4. run_workflow with explicit runId in rawOutput maps to "Workflow" with matching workflowLaunch.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_wf_1"),
+            "name": .string("run_workflow"),
+            "title": .string("run_workflow"),
+            "status": .string("in_progress"),
+            "rawInput": .object([
+                "Description": .string("Verify integration"),
+                "ScriptPath": .string("/tmp/verify.py")
+            ])
+        ]))
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call_update"),
+            "toolCallId": .string("call_wf_1"),
+            "status": .string("completed"),
+            "rawOutput": .object([
+                "runId": .string("wf_42")
+            ])
+        ]))
+
+        // 5. run_workflow without explicit runId falls back to toolCallId.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_wf_2"),
+            "title": .string("Workflow: Quick check"),
+            "status": .string("in_progress"),
+            "args": .object([
+                "Description": .string("Quick check")
+            ])
+        ]))
+
+        let messages = try #require(store.transcript(forTab: tabID)?.messages)
+        let calls: [ToolCall] = messages.compactMap { message in
+            if case .toolCall(let call)? = message.blocks.first { return call }
+            return nil
+        }
+        #expect(calls.count == 5)
+
+        #expect(calls[0].name == "Agent")
+        #expect(calls[0].summary.detail == "Codebase Researcher")
+
+        #expect(calls[1].name == "Agent")
+        #expect(calls[1].summary.detail == "Subagent: Build Auditor")
+
+        #expect(calls[2].name == "Agent")
+        #expect(calls[2].summary.detail == "First line task")
+
+        #expect(calls[3].name == WorkflowLaunch.toolName)
+        #expect(calls[3].summary.detail == "Verify integration")
+        #expect(calls[3].workflowLaunch == WorkflowLaunch(
+            runID: "wf_42",
+            name: "Verify integration",
+            summary: "Verify integration",
+            scriptPath: "/tmp/verify.py"
+        ))
+
+        #expect(calls[4].name == WorkflowLaunch.toolName)
+        #expect(calls[4].workflowLaunch?.runID == "call_wf_2")
+        #expect(calls[4].workflowLaunch?.name == "Quick check")
+    }
+
+    @Test func cachesWorkflowRunIDAcrossUpdatesThatOmitRunIDAndReadsSiblingKeys() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_wf_meta"),
+            "name": .string("run_workflow"),
+            "status": .string("in_progress"),
+            "rawInput": .object(["Description": .string("Deploy")]),
+            "rawOutput": .object([
+                "content": .string("Starting workflow"),
+                "runId": .string("wf_42")
+            ])
+        ]))
+
+        // Subsequent update replaces rawOutput without runId.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call_update"),
+            "toolCallId": .string("call_wf_meta"),
+            "status": .string("completed"),
+            "rawOutput": .string("Workflow finished")
+        ]))
+
+        let message = try #require(store.transcript(forTab: tabID)?.messages.first)
+        guard case .toolCall(let call)? = message.blocks.first else {
+            Issue.record("expected workflow toolCall block")
+            return
+        }
+        #expect(call.workflowLaunch?.runID == "wf_42")
+    }
 }
