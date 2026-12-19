@@ -606,18 +606,31 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.turnKey(containing: "a3", in: messages) == "q")
     }
 
-    /// Its clock counts from the tab's working clock, the user's answer,
-    /// not from the question.
-    @Test func theTurnAfterAnAnswerCountsFromTheAnswer() {
+    /// The answer has no time, so the turn's clock is the tab's until the
+    /// agent's first message, then counts from that message, as its
+    /// duration does, never from the question. A permission prompt later in
+    /// the turn restarts the tab's clock without moving it.
+    @Test func theTurnAfterAnAnswerNeverCountsTheWait() {
+        let answered = start.addingTimeInterval(65)
+        var waiting = ChatTurnCollapse.plan(for: askedTurn(answered: true).prefix(3).map(\.self), status: .working, policy: .init())
+        waiting.anchorLiveClock(workStartedAt: answered)
+        #expect(waiting.liveTurnStartedAt == nil)
+
         var messages = askedTurn(answered: true)
         messages.removeLast()
         messages[3].isLive = true
-        let answered = start.addingTimeInterval(65)
-        var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(), workStartedAt: answered)
+        var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
         plan.anchorLiveClock(workStartedAt: answered)
         #expect(plan.newest.live?.turnKey == "q")
-        #expect(plan.liveTurnStartedAt == answered)
-        #expect(plan.newest.liveGroup?.startedAt == answered)
+        #expect(plan.liveTurnStartedAt == start.addingTimeInterval(70))
+        #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(70))
+
+        messages[3].isLive = false
+        messages.append(message("a5", .assistant, [toolCall("t3")], at: 80, isLive: true))
+        var prompted = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        prompted.anchorLiveClock(workStartedAt: start.addingTimeInterval(90))
+        #expect(prompted.liveTurnStartedAt == start.addingTimeInterval(70))
+        #expect(prompted.newest.liveGroup?.startedAt == start.addingTimeInterval(70))
     }
 
     @Test func aPlanEndsItsTurnToo() {

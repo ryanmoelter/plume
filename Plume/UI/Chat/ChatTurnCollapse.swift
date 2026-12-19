@@ -322,9 +322,12 @@ enum ChatTurnCollapse {
         var turns = Turns()
         let ending = ending(of: messages[(opener + 1)...], status: status, workStartedAt: workStartedAt)
         if holdsTurnOpen(status), ending == .open, messages.last?.closesTurn != true {
-            turns.liveStartedAt = liveStart(openedBy: messages[opener], policy: policy)
-            let latest = messages[(opener + 1)...].last { $0.role == .assistant && !$0.isLive }
-            turns.liveTurnHadPaused = isAsk(messages[opener]) || latest.map(\.endsTurn) ?? true
+            let work = messages[(opener + 1)...]
+            turns.liveStartedAt = turnStart(openedBy: messages[opener], work: work, policy: policy)
+            let latest = work.last { $0.role == .assistant && !$0.isLive }
+            turns.liveTurnHadPaused = isAsk(messages[opener])
+                ? latest?.endsTurn == true
+                : latest.map(\.endsTurn) ?? true
         }
         if status == .waitingOnSubagents { turns.subagentWaitStartedAt = lastWrite(of: messages[opener...]) }
         let start = workStart(openedAt: opener, in: messages)
@@ -389,7 +392,9 @@ enum ChatTurnCollapse {
         guard folded.hidesWork else { return }
         guard hasStopped else {
             let live = Live(
-                turnKey: key, activity: activity(of: work, status: status), startedAt: liveStart(openedBy: opener, policy: policy)
+                turnKey: key,
+                activity: activity(of: work, status: status),
+                startedAt: turnStart(openedBy: opener, work: work, policy: policy)
             )
             turns.live = live
             turns.liveCalls = calls(in: work)
@@ -400,11 +405,7 @@ enum ChatTurnCollapse {
             }
             return
         }
-        // The user's answer to a question or plan has no time, so the turn
-        // after it counts from the agent's first message.
-        let start = isAsk(opener)
-            ? work.first { $0.role != .user }?.timestamp
-            : policy.sentAt[key] ?? opener.timestamp
+        let start = turnStart(openedBy: opener, work: work, policy: policy)
         turns.toggles[messages[run.lowerBound].id] = Toggle(
             turnKey: key, isExpanded: isExpanded, duration: duration(from: start, through: work)
         )
@@ -612,11 +613,11 @@ enum ChatTurnCollapse {
         askID(of: opener) ?? opener.id
     }
 
-    /// The turn after a question or plan counts from when the tab started
-    /// working on the answer: its start is the question's, which
-    /// `Plan.anchorLiveClock` moves up to the tab's working clock.
-    private static func liveStart(openedBy opener: ChatMessage, policy: Policy) -> Date? {
-        if isAsk(opener) { return opener.lastWrittenAt ?? opener.timestamp }
+    /// The user's answer to a question or plan has no time, so the turn
+    /// after it counts from the agent's first message, and has no start
+    /// before that, which leaves its clock on the tab's working clock.
+    private static func turnStart(openedBy opener: ChatMessage, work: ArraySlice<ChatMessage>, policy: Policy) -> Date? {
+        if isAsk(opener) { return work.first { $0.role == .assistant }?.timestamp }
         return policy.sentAt[opener.id] ?? opener.timestamp
     }
 
