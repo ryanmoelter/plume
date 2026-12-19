@@ -61,6 +61,7 @@ struct ChatComposer: View, ThemedView {
     /// The panel that just closed, kept on screen while it collapses.
     @State private var closingSuggestionPanel: SuggestionPanel?
     @State private var textAreaTop: CGFloat = 0
+    @State private var isRunningCodexCommand = false
     /// Kept until the draft that caused it is edited.
     @State private var sideQuestionError: String?
     @State private var addDirectoryError: (message: String, draft: String)?
@@ -187,12 +188,7 @@ struct ChatComposer: View, ThemedView {
 
     private func availableSlashCommands(prefix: String) -> [SlashCommand] {
         if tab.provider == .codex, tab.transport == .headless {
-            if prefix == "/" {
-                return PlumeSlashCommand.all.filter { $0.name == "add-dir" }
-                    + [SlashCommand(name: "btw", description: "Ask about completed turns in a side chat",
-                                    argumentHint: "<question>", isPlumeProvided: true)]
-            }
-            return availableSkills.map(\.command)
+            return CodexComposerCommand.completions(prefix: prefix, skills: CodexSkillStore.shared.catalog(in: skillDirectory))
         }
         guard tab.provider == .claudeCode, tab.transport == .headless else { return [] }
         let remembered = commandMemory.commands(inDirectory: tabDirectories.directory(for: tab))
@@ -259,6 +255,12 @@ struct ChatComposer: View, ThemedView {
         drafts.setDraft(accepted.text, forTab: tab.id)
         hasSendableText = sendableText(accepted.text)
         pendingCaretLocation = accepted.caretLocation
+    }
+
+    private func updateCommandCompletion(text: String, caretLocation: Int) {
+        let prefix = completionPrefix(in: text)
+        autocomplete.slash.update(text: isCommandMode ? "" : text, caretLocation: caretLocation,
+                                  commands: availableSlashCommands(prefix: prefix), prefix: prefix)
     }
 
     private func updateMentions(text: String, caretLocation: Int) {
@@ -444,14 +446,12 @@ struct ChatComposer: View, ThemedView {
                         changeDirectory.draftChanged(text)
                         sideQuestionError = nil
                         updateCommandMode(for: text)
-                        let prefix = completionPrefix(in: text)
-                        autocomplete.slash.update(text: text, caretLocation: caretLocation,
-                                                  commands: availableSlashCommands(prefix: prefix), prefix: prefix)
+                        updateCommandCompletion(text: text, caretLocation: caretLocation)
                     },
                     onCaretChange: { location in
                         caretLocation = location
                         let text = drafts.draft(forTab: tab.id)
-                        autocomplete.slash.update(text: text, caretLocation: location, commands: availableSlashCommands, prefix: completionPrefix)
+                        updateCommandCompletion(text: text, caretLocation: location)
                         updateMentions(text: text, caretLocation: location)
                     },
                     pendingCaretLocation: $pendingCaretLocation,
@@ -461,6 +461,8 @@ struct ChatComposer: View, ThemedView {
                     onEscape: handleEscape,
                     onTogglePlanMode: togglePlanModeHandler,
                     recognizedSlashCommandNames: Set(availableSlashCommands(prefix: "/").map(\.name)),
+                    recognizedDollarCommandNames: tab.provider == .codex && tab.transport == .headless
+                        ? Set(availableSlashCommands(prefix: "$").filter(\.isPlumeProvided).map(\.name)) : [],
                     recognizedSkillNames: Set(availableSkills.map(\.name)),
                     onAttachImages: attachHandler,
                     isCommandMode: isCommandMode,
@@ -500,6 +502,7 @@ struct ChatComposer: View, ThemedView {
                 .padding(.top, dimensions.panelContentInset)
             }
             .animation(.snappy(duration: 0.2), value: isCommandMode)
+            .animation(.snappy(duration: 0.2), value: sideQuestionError)
             .animation(.snappy(duration: 0.2), value: changeDirectory.prompt)
             .onGeometryChange(for: CGFloat.self) {
                 $0.frame(in: .named(Self.rootSpace)).minY
@@ -581,8 +584,8 @@ struct ChatComposer: View, ThemedView {
         .task(id: skillDirectory) {
             if let directory = skillDirectory { await CodexSkillStore.shared.refresh(directory: directory) }
         }
-        .onChange(of: availableSlashCommands) { _, commands in
-            autocomplete.slash.update(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation, commands: commands, prefix: completionPrefix)
+        .onChange(of: availableSlashCommands) {
+            updateCommandCompletion(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
         }
         // The text view reports only the user's edits, so a draft written from
         // elsewhere — the file load, a prefill, a launch — catches up here.
@@ -592,7 +595,9 @@ struct ChatComposer: View, ThemedView {
             hasSendableText = sendableText(drafts.draft(forTab: tab.id))
         }
         .onChange(of: isCommandMode) {
-            updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
+            let text = drafts.draft(forTab: tab.id)
+            updateCommandCompletion(text: text, caretLocation: caretLocation)
+            updateMentions(text: text, caretLocation: caretLocation)
         }
         .onChange(of: tabDirectories.directory(for: tab)) {
             updateMentions(text: drafts.draft(forTab: tab.id), caretLocation: caretLocation)
@@ -770,10 +775,7 @@ struct ChatComposer: View, ThemedView {
     private func steer() {
         guard canSend, !isCommandMode, let headlessSession else { return }
         let text = drafts.draft(forTab: tab.id)
-        if isCodexSideQuestion(text) {
-            send()
-            return
-        }
+        if handleCodexCommand(text) { return }
         let images = attachedImages
         let blocks: [UserContentBlock] = [.text(expandingMentions(in: text))] + images.map { .image($0) }
         Task {
@@ -794,12 +796,9 @@ struct ChatComposer: View, ThemedView {
         // Plume's own commands act on a session, which a hand-off has none
         // of, so they stay in the draft rather than reaching a new agent as
         // prose.
-        if handOff != nil, PlumeSlashCommand.parse(text) != nil {
+        if handleCodexCommand(text) { return }
+        if handOff != nil, tab.provider != .codex, PlumeSlashCommand.parse(text) != nil {
             NSSound.beep()
-            return
-        }
-        if !isCommandMode, isCodexSideQuestion(text) {
-            sendCodexSideQuestion(text)
             return
         }
         let images = attachedImages
@@ -810,18 +809,6 @@ struct ChatComposer: View, ThemedView {
         // real TUI, where `/rc` already works. And only with a session live —
         // the launch path below is a tab's first message, which has no bridge
         // to attach to, so the command is dropped rather than sent as prose.
-        if !isCommandMode, images.isEmpty, tab.transport == .headless,
-           case .addDirectory(let path)? = PlumeSlashCommand.parse(text) {
-            addDirectory(path, typed: text)
-            return
-        }
-        if !isCommandMode, images.isEmpty, tab.provider == .codex, tab.transport == .headless,
-           case .remoteControl? = PlumeSlashCommand.parse(text) {
-            guard let codex = headlessSession as? CodexSession else { return }
-            let remote = codex.effectiveRemoteControl
-            Task { await remote.setEnabled(!remote.isAvailableForRemoteAccess) }
-            return
-        }
         if !isCommandMode, images.isEmpty, tab.provider == .claudeCode, tab.transport == .headless, let command = PlumeSlashCommand.parse(text) {
             switch command {
             case .addDirectory(let path):
@@ -907,7 +894,8 @@ struct ChatComposer: View, ThemedView {
         }
         let text = drafts.draft(forTab: tab.id)
         var draftBlocks: [UserContentBlock] = []
-        if canSend, !isCommandMode, !isCodexSideQuestion(text), PlumeSlashCommand.parse(text) == nil {
+        let isPlumeCommand = tab.provider == .codex ? codexCommand(in: text) != nil : PlumeSlashCommand.parse(text) != nil
+        if canSend, !isCommandMode, !isPlumeCommand {
             draftBlocks = [.text(CommandModeMatcher.unescaped(expandingMentions(in: text)))]
                 + attachedImages.map { .image($0) }
             drafts.setDraft("", forTab: tab.id)
@@ -987,34 +975,99 @@ struct ChatComposer: View, ThemedView {
         .plumeID(id, value: error)
     }
 
-    private func isCodexSideQuestion(_ text: String) -> Bool {
-        tab.provider == .codex && tab.transport == .headless
-            && text.split(whereSeparator: \.isWhitespace).first == "/btw"
+    private func codexCommand(in text: String) -> CodexComposerCommand? {
+        guard tab.provider == .codex, tab.transport == .headless, !isCommandMode else { return nil }
+        return CodexComposerCommand.resolve(text, skills: CodexSkillStore.shared.catalog(in: skillDirectory))
     }
 
-    private func sendCodexSideQuestion(_ text: String) {
-        guard case .sideQuestion(let question)? = PlumeSlashCommand.parse(text) else {
-            sideQuestionError = "Enter a question after /btw."
-            return
-        }
-        guard question.utf8.count <= CodexSideQuestion.questionBytes else {
-            sideQuestionError = "Shorten the side question to 4,000 bytes."
-            return
+    private func handleCodexCommand(_ text: String) -> Bool {
+        guard let command = codexCommand(in: text) else { return false }
+        guard handOff == nil else {
+            sideQuestionError = "Run this command in a Codex chat."
+            return true
         }
         guard attachedImages.isEmpty else {
-            sideQuestionError = "Remove the attachments to ask a side question."
-            return
+            sideQuestionError = "Remove the attachments to run this command."
+            return true
         }
-        guard let codex = headlessSession as? CodexSession, !codex.hasExited else {
-            sideQuestionError = hasConversation
-                ? "Reconnect this chat before asking a side question."
-                : "Complete a turn in this chat before asking a side question."
-            return
+        guard !isRunningCodexCommand else { return true }
+        let live = headlessSession as? CodexSession
+        switch command {
+        case .invalid(let reason):
+            sideQuestionError = reason
+        case .addDirectory(let path):
+            if path.isEmpty {
+                isRunningCodexCommand = true
+                AddFolderPanel.present(for: tab) { added in
+                    isRunningCodexCommand = false
+                    if added, attachedImages.isEmpty { clearCodexDraft(text) }
+                }
+            } else {
+                runCodexCommand(text) {
+                    await AdditionalDirectoryStore.add([path], to: tab).isEmpty ? nil : "Not a folder: \(path)"
+                }
+            }
+        case .remoteControl:
+            guard let live, !live.hasExited, live.sessionID != nil else {
+                sideQuestionError = "Reconnect this chat before using Remote Control."
+                return true
+            }
+            let remote = live.effectiveRemoteControl
+            runCodexCommand(text) {
+                await remote.setEnabled(!remote.isAvailableForRemoteAccess)
+                return remote.operationError ?? (live.hasExited ? "Codex disconnected." : nil)
+            }
+        case .compact:
+            guard let live else {
+                sideQuestionError = "Connect this chat before compacting."
+                return true
+            }
+            runCodexCommand(text) { await live.compact() }
+        case .sideQuestion(let question):
+            guard let threadID = live?.sessionID ?? tab.agentSessionID, !threadID.isEmpty else {
+                sideQuestionError = "Complete a turn in this chat before asking a side question."
+                return true
+            }
+            let session: CodexSession?
+            if let live, !live.hasExited {
+                session = live
+            } else if tab.agentSessionID == threadID {
+                session = AgentLauncher.relaunchHeadless(
+                    task: tab.task ?? task, tab: tab, requiresEmptyQueue: true
+                ) as? CodexSession
+            } else {
+                session = nil
+            }
+            guard let session else {
+                sideQuestionError = "Reconnect this chat before asking a side question."
+                return true
+            }
+            runCodexCommand(text) {
+                return await session.askSideQuestion(question, threadID: threadID)
+            }
         }
+        return true
+    }
+
+    private func runCodexCommand(_ text: String, operation: @escaping @MainActor () async -> String?) {
+        isRunningCodexCommand = true
+        Task {
+            defer { isRunningCodexCommand = false }
+            let error = await operation()
+            guard drafts.draft(forTab: tab.id) == text, attachedImages.isEmpty else { return }
+            if let error {
+                sideQuestionError = error
+            } else {
+                clearCodexDraft(text)
+            }
+        }
+    }
+
+    private func clearCodexDraft(_ text: String) {
+        guard drafts.draft(forTab: tab.id) == text else { return }
         drafts.setDraft("", forTab: tab.id)
         hasSendableText = false
         sideQuestionError = nil
-        codex.askSideQuestion(question)
     }
 
     /// The session a Plume command runs against. A side question needs a

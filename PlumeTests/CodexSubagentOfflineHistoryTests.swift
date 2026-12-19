@@ -158,6 +158,25 @@ struct CodexSubagentOfflineHistoryTests {
         await store.flush(tabID: tabID)
     }
 
+    @Test(arguments: [1, 2])
+    func cacheKeepsRecentActivityAndRestoresDiscoveryOrder(limit: Int) async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var limits = CodexHistoryCache.Limits()
+        limits.maximumEntries = limit
+        let cache = CodexSubagentHistoryCache(directory: directory, limits: limits)
+        let tab = UUID()
+        let first = CodexSubagentHistoryCache.Child(threadID: "z", status: "done", modifiedAt: .now)
+        let second = CodexSubagentHistoryCache.Child(threadID: "a", status: "done", modifiedAt: .distantPast)
+        await cache.schedule(tabID: tab, parentThreadID: "parent", children: [first, second])
+        await cache.flush(tabID: tab)
+        let store = CodexSubagentStore(cache: cache)
+        await store.restore(tabID: tab, taskID: UUID(), parentThreadID: "parent")
+        #expect(store.subagents(forTab: tab).map(\.id) == (limit == 1 ? ["z"] : ["z", "a"]))
+        await store.flush(tabID: tab)
+        store.forget(tabID: tab)
+    }
+
     @Test func cacheBudgetKeepsIdentityWithNewestRetainedChildItems() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }

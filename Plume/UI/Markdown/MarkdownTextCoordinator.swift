@@ -9,6 +9,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
     private(set) var fontSize: CGFloat = 0
     var placeholder = ""
     var recognizedSlashCommandNames: Set<String> = []
+    var recognizedDollarCommandNames: Set<String> = []
     var recognizedSkillNames: Set<String> = []
     var isCommandMode = false
     var accentTint: SidebarTint?
@@ -144,6 +145,7 @@ class MarkdownTextCoordinator: NSObject, NSTextViewDelegate {
             text: text,
             fontSize: fontSize,
             recognizedSlashCommandNames: recognizedSlashCommandNames,
+            recognizedDollarCommandNames: recognizedDollarCommandNames,
             recognizedSkillNames: recognizedSkillNames,
             isCommandMode: isCommandMode,
             accent: accent,

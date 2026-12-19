@@ -288,5 +288,88 @@ struct CodexItemStoreTests {
         #expect(messages.map(\.id) == ["old-1#same", "old-2#same", "new#live"])
     }
 
+    @Test(arguments: [true, false])
+    func missingSteerPrecedesTheLiveReply(fromHistory: Bool) throws {
+        let store = CodexItemStore()
+        let tab = UUID()
+        func prompt(_ id: String) -> JSONValue {
+            .object(["id": .string(id), "type": .string("userMessage"), "content": .array([
+                .object(["type": .string("text"), "text": .string(id)])
+            ])])
+        }
+        func reply(_ text: String) -> JSONValue {
+            .object(["id": .string("answer"), "type": .string("agentMessage"), "text": .string(text)])
+        }
+        store.upsert(tabID: tab, item: prompt("prompt"), turnID: "old", lifecycle: .completed)
+        store.upsert(tabID: tab, item: prompt("prompt"), turnID: "t", lifecycle: .completed)
+        store.upsert(tabID: tab, item: .object([
+            "id": .string("live"), "type": .string("reasoning"), "summary": .array([.string("Checking")])
+        ]), turnID: "t", lifecycle: .started)
+        store.upsert(tabID: tab, item: reply("Done"), turnID: "t", lifecycle: .completed)
+        store.upsert(tabID: tab, item: prompt("prompt"), turnID: "next", lifecycle: .completed)
+
+        let fallback: [JSONValue] = [
+            prompt("prompt"), prompt("steer"), reply("Stale"),
+            .object(["id": .string("child"), "type": .string("subAgentActivity")])
+        ]
+        if fromHistory {
+            store.mergeHistory(tabID: tab, entries: fallback.map {
+                .object(["turnId": .string("t"), "item": $0])
+            }, since: 0, completedTurns: ["t"])
+        } else {
+            store.completeTurn(tabID: tab, turnID: "t", items: fallback)
+        }
+
+        let snapshot = try #require(store.snapshot(tabID: tab, threadID: "thread"))
+        #expect(snapshot.entries.suffix(2).map(\.stableID) == ["t#child", "next#prompt"])
+        let messages = try #require(store.transcript(forTab: tab)).messages
+        #expect(messages.map(\.id) == ["old#prompt", "t#prompt", "t#live", "t#steer", "t#answer", "next#prompt"])
+        #expect(messages.filter(\.closesTurn).map(\.id) == ["t#answer"])
+        #expect(messages.first { $0.id == "t#answer" }?.blocks == [.markdown("Done")])
+        #expect(ChatTurnCollapse.turnKey(containing: "t#answer", in: messages) == "t#steer")
+    }
+
+    @Test func aSteerFoldsCommentaryAndKeepsTheStreamingFinalAnswer() throws {
+        let store = CodexItemStore()
+        let tab = UUID()
+        func prompt(_ id: String) -> JSONValue {
+            item(["id": .string(id), "type": .string("userMessage"), "content": .array([
+                .object(["type": .string("text"), "text": .string(id)])
+            ])])
+        }
+        func reply(_ id: String, phase: String) -> JSONValue {
+            item(["id": .string(id), "type": .string("agentMessage"), "phase": .string(phase), "text": .string(id)])
+        }
+        let history = [
+            prompt("prompt"), reply("before", phase: "commentary"),
+            prompt("steer"), reply("after", phase: "commentary"), reply("answer", phase: "final_answer")
+        ]
+        for item in history.dropLast() {
+            store.upsert(tabID: tab, item: item, turnID: "t", lifecycle: .completed)
+        }
+        store.upsert(tabID: tab, item: try #require(history.last), turnID: "t", lifecycle: .started)
+        let live = try #require(store.transcript(forTab: tab)).messages
+        let running = ChatTurnCollapse.plan(for: live, status: .working, policy: .init())
+        #expect(running.member("t#before")?.isHidden == true)
+        #expect(running.member("t#after")?.isHidden == true)
+        #expect(running.member("t#answer")?.isHidden == false)
+        #expect(running.toggle(before: "t#before")?.turnKey == "t#prompt")
+        #expect(running.toggle(before: "t#after")?.turnKey == "t#steer")
+        #expect(running.toggle(before: "t#after")?.activity == .working)
+
+        store.completeTurn(tabID: tab, turnID: "t", items: history)
+        let finished = try #require(store.transcript(forTab: tab)).messages
+        #expect(finished.filter(\.closesTurn).map(\.id) == ["t#answer"])
+        let restored = CodexItemStore()
+        restored.mergeHistory(tabID: tab, entries: history.map {
+            .object(["turnId": .string("t"), "item": $0])
+        }, since: 0, completedTurns: ["t"])
+        #expect(restored.transcript(forTab: tab)?.messages == finished)
+        let plan = ChatTurnCollapse.plan(for: finished, status: .awaitingReply, policy: .init())
+        #expect(plan.hiddenBlocks.keys.sorted() == ["t#after", "t#before"])
+        #expect(plan.toggle(before: "t#after")?.activity == nil)
+        #expect(plan.member("t#answer")?.turnKey == "t#steer")
+    }
+
     private func item(_ fields: [String: JSONValue]) -> JSONValue { .object(fields) }
 }

@@ -57,6 +57,7 @@ struct InfoPaneContent: View, ThemedView {
         // A subagent that stops working drops its activity line, so the rows
         // below move with that row as it closes up.
         .animation(InfoPaneLayout.sectionAnimation, value: facts.workingSubagentIDs)
+        .animation(InfoPaneLayout.sectionAnimation, value: facts.turnProgress)
         .font(typography.caption.font)
         .environment(\.infoPaneRowWash, .paneWidth)
         .overlay {
@@ -84,6 +85,8 @@ struct InfoPaneContent: View, ThemedView {
         case .subagents: subagents
         case .workflows: workflows
         case .backgroundTasks: backgroundTasks
+        case .progress:
+            if let progress = facts.turnProgress { CodexProgressSection(progress: progress) }
         case .plan: plan
         case .artifacts: artifacts
         case .sideChat: sideChat
@@ -584,6 +587,8 @@ struct InfoPaneCollapsedIcons: View, ThemedView {
             BackgroundWorkCountGlyphs(count: count)
                 .emphasis(.secondary)
                 .plumeID(AccessibilityID.infoPaneCollapsedBackgroundTaskCounts, value: count.text)
+        case .progress:
+            Image(systemName: "checklist").emphasis(.secondary).help("Progress")
         case .plan:
             Image(systemName: StatusSymbol.plan.name)
                 .emphasis(.secondary)

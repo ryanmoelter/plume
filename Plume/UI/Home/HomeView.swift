@@ -11,17 +11,34 @@ struct HomeView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.modelContext) private var context
     @State private var settings = AppSettings.shared
+    @State private var codexPreviews: [UUID: CodexPreviewResult] = [:]
     @State private var hasRefreshed = false
     @Query(sort: \TaskGroup.orderIndex) private var groups: [TaskGroup]
 
     private var composer: HomeComposerModel { HomeComposerTab.shared.model }
 
     var body: some View {
+        let requests = tasks.filter { !$0.isArchived }.flatMap { task in
+            task.orderedLiveTabs.compactMap(CodexPreviewRequest.init)
+        }
         HomeContent(
-            feed: HomeFeed(tasks: tasks, source: .live),
+            feed: HomeFeed(tasks: tasks, source: .live { tab in
+                guard let cached = codexPreviews[tab.id], cached.request.threadID == tab.agentSessionID,
+                      tab.transport == .headless else { return nil }
+                return cached.text
+            }),
             open: open,
             composer: HomeComposer(model: composer, onSend: start)
         )
+            .task(id: requests) {
+                let active = Set(requests.map(\.tabID))
+                codexPreviews = codexPreviews.filter { active.contains($0.key) }
+                for request in requests where codexPreviews[request.tabID]?.request != request {
+                    let text = await request.preview()
+                    guard !Task.isCancelled else { return }
+                    codexPreviews[request.tabID] = CodexPreviewResult(request: request, text: text)
+                }
+            }
             .task(id: RefreshTrigger(inputs: HomeComposerInputs(tasks: tasks, groups: groups), groupRequests: composer.groupRequests)) {
                 let picksDefaults = !hasRefreshed
                 hasRefreshed = true
@@ -49,6 +66,40 @@ struct HomeView: View {
         home.didStartTask()
         select(task.id)
         return true
+    }
+}
+
+private struct CodexPreviewResult {
+    let request: CodexPreviewRequest
+    let text: String?
+}
+
+nonisolated struct CodexPreviewRequest: Hashable {
+    let tabID: UUID
+    let threadID: String
+    let revision: UInt64?
+
+    @MainActor init?(_ tab: TaskTab) {
+        guard tab.kind == .agent, tab.provider == .codex, tab.transport == .headless,
+              UnreadStore.shared.isUnread(tabID: tab.id),
+              let id = tab.agentSessionID, !id.isEmpty else { return nil }
+        tabID = tab.id
+        threadID = id
+        revision = CodexItemStore.shared.contentRevisions[tab.id]
+    }
+
+    @concurrent func preview() async -> String? {
+        guard let snapshot = await CodexRootHistory.read(tabID: tabID, threadID: threadID) else { return nil }
+        return Self.preview(in: snapshot)
+    }
+
+    static func preview(in snapshot: CodexHistoryCache.Snapshot) -> String? {
+        for entry in snapshot.entries.reversed() {
+            guard let message = CodexItemStore.proseMessage(entry),
+                  let text = HomeFeed.preview(of: [message]) else { continue }
+            return text
+        }
+        return nil
     }
 }
 
@@ -527,6 +578,8 @@ struct HomeRow: View, ThemedView {
                             .emphasis(.secondary)
                             .lineLimit(2)
                             .truncationMode(.tail)
+                            .contentTransition(.opacity)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: reason)
                     }
                     contextLine
                     if !item.sideWork.isEmpty {

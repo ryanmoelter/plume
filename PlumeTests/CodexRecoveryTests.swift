@@ -14,6 +14,7 @@ struct CodexRecoveryTests {
         var failStart = false
         var echoesWorkspaceRoots = true
         var resumedThread: JSONValue?
+        var history: [JSONValue] = []
         var beforeResumeReply: (() -> Void)?
         var beforeHistoryReply: (() -> Void)?
 
@@ -39,6 +40,8 @@ struct CodexRecoveryTests {
                             fields["runtimeWorkspaceRoots"] = request["params"]?["runtimeWorkspaceRoots"]
                         }
                         result = .object(fields)
+                    } else if method == "thread/items/list" {
+                        result = .object(["data": .array(history)])
                     } else {
                         result = .object(["data": .array([])])
                     }
@@ -215,6 +218,32 @@ struct CodexRecoveryTests {
         #expect(outcomes.first?.wasInterrupted == true)
         #expect(session.queue == [followup])
         #expect(replacement.turns.first?["params"]?["input"]?.arrayValue?.first?["text"] == .string("Queued follow-up"))
+    }
+
+    @Test func resumeClosesOnlyFinishedTurns() async throws {
+        let h = Harness()
+        h.resumedThread = .object([
+            "id": .string("thread"), "status": .object(["type": .string("active")]),
+            "turns": .array([
+                .object(["id": .string("old"), "status": .string("completed")]),
+                .object(["id": .string("current"), "status": .string("inProgress")])
+            ])
+        ])
+        h.history = ["old", "current"].map { id in
+            .object(["turnId": .string(id), "item": .object([
+                "type": .string("agentMessage"), "id": .string("reply"), "text": .string(id)
+            ])])
+        }
+        let session = CodexSession(tabID: UUID(), taskID: UUID(), client: h.client)
+        defer { session.stop() }
+        session.start(workingDirectory: nil, resumeThreadID: "thread", model: nil, environment: [:])
+        let store = session.itemStore
+        try await waitFor { store.transcript(forTab: session.tabID)?.messages.count == 2 }
+        let restored = try #require(store.transcript(forTab: session.tabID)).messages
+        #expect(restored.filter(\.closesTurn).map(\.id) == ["old#reply"])
+
+        h.client.receive(#"{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"current","status":"completed"}}}"#)
+        #expect(store.transcript(forTab: session.tabID)?.messages.last?.closesTurn == true)
     }
 
     @Test func resumeRestoresRemoteTurnAndQueuesFollowupUntilItEnds() async throws {

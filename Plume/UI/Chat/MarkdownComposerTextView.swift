@@ -64,6 +64,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
     /// Names of the session's known slash commands, so a recognized leading
     /// `/name` token can be tinted as the user types it.
     var recognizedSlashCommandNames: Set<String> = []
+    var recognizedDollarCommandNames: Set<String> = []
     var recognizedSkillNames: Set<String> = []
     /// Called with images dropped on or pasted into the composer. Nil leaves
     /// both gestures to `NSTextView`.
@@ -101,6 +102,7 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         textView.composerCoordinator = context.coordinator
         context.coordinator.textView = textView
         context.coordinator.recognizedSlashCommandNames = recognizedSlashCommandNames
+        context.coordinator.recognizedDollarCommandNames = recognizedDollarCommandNames
         context.coordinator.recognizedSkillNames = recognizedSkillNames
         context.coordinator.isCommandMode = isCommandMode
         context.coordinator.accentTint = accentTint
@@ -134,8 +136,10 @@ struct MarkdownComposerTextView: NSViewRepresentable {
         textView.setAccessibilityIdentifier(accessibilityIdentifier)
 
         let commandsChanged = context.coordinator.recognizedSlashCommandNames != recognizedSlashCommandNames
+            || context.coordinator.recognizedDollarCommandNames != recognizedDollarCommandNames
             || context.coordinator.recognizedSkillNames != recognizedSkillNames
         context.coordinator.recognizedSlashCommandNames = recognizedSlashCommandNames
+        context.coordinator.recognizedDollarCommandNames = recognizedDollarCommandNames
         context.coordinator.recognizedSkillNames = recognizedSkillNames
         let modeChanged = context.coordinator.isCommandMode != isCommandMode
         context.coordinator.isCommandMode = isCommandMode

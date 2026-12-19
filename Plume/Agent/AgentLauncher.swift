@@ -117,10 +117,12 @@ enum AgentLauncher {
     static func relaunchHeadless(
         task: WorkTask,
         tab: TaskTab,
-        opening: [UserContentBlock] = []
+        opening: [UserContentBlock] = [],
+        requiresEmptyQueue: Bool = false
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = queue(of: previous)
+        guard !requiresEmptyQueue || queued.isEmpty else { return nil }
         if let previous = previous as? HeadlessSession { persistLiveSettings(of: previous, to: tab) }
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
         let launching: (() -> Void)? = opening.hasContent

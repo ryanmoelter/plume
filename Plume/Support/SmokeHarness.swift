@@ -8,6 +8,7 @@ import SwiftUI
 /// environment does not have.
 ///
 /// `PLUME_SEED_TASKS=<n>` creates n tasks and selects the first.
+/// `PLUME_SEED_CODEX_HISTORY=1` gives the last seeded task a saved Codex chat.
 /// `PLUME_SEED_SIDEBAR_FIXTURES=1` seeds the sidebar fixture group; `linear`
 /// seeds only its Linear tasks.
 /// `PLUME_SEED_CHILD_SESSIONS=<cases>` seeds one task per comma-separated
@@ -168,6 +169,36 @@ enum SmokeHarness {
             }
         }
 
+        if let fixture = environment["PLUME_SEED_CODEX_PROGRESS"],
+           let task = tasks.first, let tab = task.orderedTabs.first(where: { $0.kind == .agent }) {
+            tab.provider = .codex
+            tab.transport = .headless
+            let session = AgentSessionManager.shared.session(for: tab.id, taskID: task.id, provider: .codex)
+            (session as? CodexSession)?.seedTurnProgress(completed: fixture == "done")
+        }
+
+        if environment["PLUME_SEED_CODEX_SKILLS"] == "1", let directory = environment["PLUME_SEED_CWD"] {
+            CodexSkillStore.shared.replace(.object(["data": .array([])]), directory: directory)
+        }
+
+        if environment["PLUME_SEED_CODEX_SUBAGENTS"] == "1",
+           let task = tasks.first, let tab = task.orderedTabs.first(where: { $0.kind == .agent && $0.provider == .codex }) {
+            for (name, kind) in [("reviewer", "started"), ("tester", "started"), ("reviewer", "interacted")] {
+                CodexSubagentStore.shared.receiveParentItem(
+                    tabID: tab.id, taskID: task.id, parentThreadID: "fixture-root",
+                    item: .object([
+                        "type": .string("subAgentActivity"), "agentThreadId": .string(name),
+                        "agentPath": .string(name), "kind": .string(kind)
+                    ])
+                )
+            }
+        }
+
+        if environment["PLUME_SEED_CODEX_HISTORY"] == "1",
+           let task = tasks.last, let tab = task.orderedTabs.first(where: { $0.kind == .agent }) {
+            await seedCodexHistory(tab: tab, task: task, unread: tasks.count > 1)
+        }
+
         selection.wrappedValue = tasks.first?.id
         Log.app.info("Smoke harness seeded \(tasks.count) task(s)")
 
@@ -287,6 +318,58 @@ enum SmokeHarness {
             selection.wrappedValue = task.id
             Log.app.info("Smoke harness selected task \(index % tasks.count + 1) of \(tasks.count)")
         }
+    }
+
+    private static func seedCodexHistory(tab: TaskTab, task: WorkTask, unread: Bool) async {
+        let threadID = UUID().uuidString.lowercased()
+        let turnID = "fixture-turn"
+        let items: [[String: JSONValue]] = [
+            [
+                "id": .string("prompt"),
+                "type": .string("userMessage"),
+                "content": .array([.object([
+                    "type": .string("text"),
+                    "text": .string("Check the amber lighthouse fixture.")
+                ])])
+            ],
+            [
+                "id": .string("commentary"),
+                "type": .string("agentMessage"),
+                "phase": .string("commentary"),
+                "text": .string("I'll check the lighthouse marker.")
+            ],
+            [
+                "id": .string("command"),
+                "type": .string("commandExecution"),
+                "command": .string("cat marker.txt"),
+                "exitCode": .number(0),
+                "aggregatedOutput": .string("green lighthouse marker\n")
+            ],
+            [
+                "id": .string("reply"),
+                "type": .string("agentMessage"),
+                "phase": .string("final_answer"),
+                "text": .string("The green lighthouse marker is present.")
+            ]
+        ]
+        let entries = items.compactMap { item -> CodexHistoryCache.Entry? in
+            guard let id = item["id"]?.stringValue else { return nil }
+            return .init(stableID: "\(turnID)#\(id)", turnID: turnID, item: .object(item),
+                         completed: true, historical: true, turnCompleted: true)
+        }
+        let cache = CodexHistoryCache.shared
+        await cache.schedule(tabID: tab.id, snapshot: .init(threadID: threadID, entries: entries))
+        await cache.flush(tabID: tab.id)
+
+        tab.provider = .codex
+        tab.transport = .headless
+        // Auto-resume requires a working directory.
+        tab.workspace = TabWorkspace()
+        tab.sessionJSONLPath = nil
+        tab.agentSessionID = threadID
+        tab.lastStatus = .awaitingReply
+        StatusEngine.shared.restore(tabID: tab.id, taskID: task.id, lastStatus: .awaitingReply)
+        if unread { UnreadStore.shared.markUnread([tab.id]) }
     }
 
     /// Picks the first option of every question, approves a plan, or allows

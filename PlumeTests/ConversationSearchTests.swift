@@ -304,6 +304,44 @@ struct ConversationSearchIndexerTests {
         try Data(text.utf8).write(to: URL(filePath: path))
     }
 
+    @MainActor @Test func codexIndexesTheCurrentRootAndEvictsExpiredHistory() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
+        let cacheFolder = directory.appending(path: "cache")
+        let writer = CodexHistoryCache(directory: cacheFolder)
+        let reader = CodexHistoryCache(directory: cacheFolder)
+        let store = CodexItemStore()
+        var tab = tab(path: nil)
+        tab.isHeadlessCodex = true
+        tab.sessionID = "root"
+        tab.isArchived = true
+        let reply: JSONValue = .object(["type": .string("agentMessage"), "id": .string("same"), "text": .string("Saved needle")])
+        let entries = ["one", "two"].map { turn in
+            CodexHistoryCache.Entry(stableID: turn + "#same", turnID: turn, item: reply)
+        }
+        await writer.schedule(tabID: tab.tabID, snapshot: .init(threadID: "root", entries: entries))
+        await writer.flush()
+        let load: @Sendable (UUID, String) async -> CodexHistoryCache.Snapshot? = { id, thread in
+            await CodexRootHistory.read(tabID: id, threadID: thread, store: store, cache: reader)
+        }
+
+        _ = await ConversationSearchIndexer.refresh([tab], in: index, codexHistory: load)
+        let archived = await index.search("needle", tabs: [tab])
+        #expect(archived.archived.first?.hits.compactMap(\.messageID) == ["two#same", "one#same"])
+
+        tab.sessionID = "new"
+        tab.isArchived = false
+        #expect(await index.search("needle", tabs: [tab]).isEmpty)
+        store.bind(tabID: tab.tabID, threadID: "new")
+        store.upsert(tabID: tab.tabID, item: reply, turnID: "live")
+        _ = await ConversationSearchIndexer.refresh([tab], in: index, codexHistory: load)
+        #expect(await index.search("needle", tabs: [tab]).live.first?.hits.first?.messageID == "live#same")
+
+        store.forget(tabID: tab.tabID)
+        _ = await ConversationSearchIndexer.refresh([tab], in: index, codexHistory: load)
+        #expect(await index.search("needle", tabs: [tab]).isEmpty)
+    }
+
     @Test func indexesOnceThenOnlyWhatChanged() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let index = ConversationSearchIndex(url: directory.appending(path: "index.sqlite"))
@@ -1024,7 +1062,7 @@ struct ChatFindLandingTests {
     }
 }
 
-/// Every tab is searched by title, and only Claude agent tabs with a
+/// Every tab is searched by title, and supported agent tabs with a
 /// conversation by message. A database that can't be searched still shows
 /// title matches.
 @MainActor
@@ -1037,10 +1075,12 @@ struct ConversationSearchTitleScopeTests {
         let task = WorkTask(title: "Mixed", orderIndex: 0)
         context.insert(task)
         let kinds: [(TabKind, AgentProviderKind?, String?)] = [
-            (.agent, .claudeCode, "session"), (.terminal, nil, nil), (.agent, .codex, "thread"), (.agent, .claudeCode, nil),
+            (.agent, .claudeCode, "session"), (.terminal, nil, nil), (.agent, .codex, "thread"),
+            (.agent, .claudeCode, nil), (.agent, .codex, "terminal-thread"),
         ]
         for (index, (kind, provider, session)) in kinds.enumerated() {
             let tab = TaskTab(kind: kind, orderIndex: index, task: task)
+            if session == "terminal-thread" { tab.transport = .terminal }
             tab.providerID = provider?.rawValue
             tab.agentSessionID = session
             context.insert(tab)
@@ -1048,10 +1088,10 @@ struct ConversationSearchTitleScopeTests {
         }
 
         let snapshot = ConversationSearchTab.snapshot(of: [task])
-        #expect(snapshot.count == 4)
-        #expect(snapshot.map(\.indexesMessages) == [true, false, false, false])
-        #expect(snapshot.allSatisfy { !$0.namesTab })
-        #expect(snapshot.map(\.showsChat) == [true, false, true, true])
+        #expect(snapshot.count == 5)
+        #expect(snapshot.map(\.indexesMessages) == [true, false, true, false, false])
+        #expect(snapshot.allSatisfy { $0.namesTab })
+        #expect(snapshot.map(\.showsChat) == [true, false, true, true, false])
     }
 
     @Test func titleMatchesPublishWhenTheDatabaseCannotOpen() async throws {

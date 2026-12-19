@@ -77,7 +77,7 @@ does not implement with a JSON-RPC error rather than silence.
 | `item/fileChange/requestApproval` | apply a patch |
 | `item/permissions/requestApproval` | widen the permission profile |
 | `item/tool/requestUserInput` | ask the user a question |
-| `mcpServer/elicitation/request` | not implemented |
+| `mcpServer/elicitation/request` | answer a form or URL request |
 | `item/tool/call` | run a Plume dynamic tool in the owning thread |
 
 **`item/fileChange/requestApproval` does not carry the patch.** It carries
@@ -151,6 +151,8 @@ images retain a visible placeholder.
 
 ## Subagents
 
+The sidebar and info pane keep Codex subagents in discovery order within each group. Updating a child’s activity leaves its place unchanged. The saved child list retains that order when the tab reopens.
+
 Child threads use the same app-server connection as their parent. Their item,
 delta, turn and `thread/status/changed` notifications carry the child's
 `threadId`; Plume routes those into a separate item table so child messages do
@@ -214,6 +216,10 @@ fictional approval or denial RPCs. During history recovery, a proposal is
 pending only when no later user message exists, so an answered plan does not
 reappear after reconnecting.
 
+The active root turn’s `turn/plan/updated` replaces the Progress checklist. The sidebar shows the current step and completed count while work remains. Completing the turn or disconnecting clears the checklist.
+
+An `agentMessage` with `phase: final_answer` identifies the reply. A `turn/completed` event closes the turn independently of the last item’s type. Plume saves that state as optional `turnCompleted` metadata in its cache. Resume also reads terminal statuses from `thread.turns` when present.
+
 The session publishes the returned thread ID before loading history but does
 not send queued turns until hydration completes. Live updates received during
 hydration win over older history. Completed items replace partial content;
@@ -241,6 +247,8 @@ Sending a discovered reference includes both the text and an explicit
 `{type: "skill", name, path}` input;
 paths come from discovery, never from arbitrary draft text. `skills/changed`
 refreshes the catalog. Claude's slash commands retain their existing behavior.
+
+At the start of a draft, `$btw`, `$add-dir`, `$rc` and `$compact` run locally in Plume. A discovered skill with the same name wins. Until the skill catalog loads, use the slash spelling. The `/` spelling always selects the Plume command. Compact uses `thread/compact/start` on an idle thread. The acknowledgement precedes the turn events, so Plume holds queued messages until compaction finishes.
 
 The resume picker uses a short-lived, read-only app-server connection and
 paginated `thread/list`, filtered to the task directory and repository
@@ -525,6 +533,8 @@ MCP name metadata remains separate from the generic MCP summary. Raw per-item ev
 
 ### Side questions
 
-In a headless Codex chat, `/btw <question>` reads up to twelve recent turns with `thread/turns/list`. Plume keeps text from completed turns and excludes the turn active when the question was asked. The snapshot can omit older messages, tool output, and attachments. The side chat shows the scope as “Completed turns.”
+In a headless Codex chat, `$btw <question>` (also `/btw`) reconnects the saved thread if needed and reads up to twelve recent turns with `thread/turns/list`. Plume keeps text from completed turns and excludes the turn active when the question was asked. The snapshot can omit older messages, tool output, and attachments. The side chat shows the scope as “Completed turns.”
+
+If a disconnected chat has unsent messages, Plume keeps the draft and asks you to reconnect explicitly. A side question must never send the queue.
 
 A separate ephemeral Luna process answers with the same tool-free configuration as title generation. The snapshot goes through stdin. Plume keeps the exchange in memory and cancels outstanding questions when the session closes. The main conversation continues independently.

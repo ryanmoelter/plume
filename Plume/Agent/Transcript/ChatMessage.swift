@@ -24,6 +24,14 @@ nonisolated struct ChatMessage: Identifiable, Equatable {
     /// message that carried one: `end_turn` once the agent paused, `tool_use`
     /// when it went on to call a tool.
     var stopReason: String?
+    /// A final answer can stream before the server closes its turn.
+    enum ReplyPhase: String {
+        case commentary
+        case finalAnswer = "final_answer"
+    }
+    var replyPhase: ReplyPhase?
+    /// The last visible item of a turn the server closed, even if a tool never reported a result.
+    var closesTurn = false
     /// Set while the stream is still writing this message.
     var isLive = false
     /// The uuid the host sent this line under, where the transcript wrote it

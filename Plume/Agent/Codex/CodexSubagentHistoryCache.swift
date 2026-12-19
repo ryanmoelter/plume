@@ -18,6 +18,7 @@ actor CodexSubagentHistoryCache {
         var stoppedByUser: Bool = false
         var status: String
         var modifiedAt: Date?
+        var discoveryIndex: Int?
         var entries: [CodexHistoryCache.Entry] = []
     }
     private nonisolated struct Record: Codable {
@@ -34,8 +35,15 @@ actor CodexSubagentHistoryCache {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
         var records: [CodexHistoryCache.Entry] = []
-        for child in children {
+        // The cache drops a prefix to meet its budget. Keep recent activity
+        // at the end, independently of where a child appears in the list.
+        let byActivity = children.enumerated().sorted {
+            if $0.element.modifiedAt == $1.element.modifiedAt { return $0.offset < $1.offset }
+            return ($0.element.modifiedAt ?? .distantPast) < ($1.element.modifiedAt ?? .distantPast)
+        }
+        for (rank, child) in byActivity {
             var metadata = child
+            metadata.discoveryIndex = rank
             metadata.entries = []
             let entries: [CodexHistoryCache.Entry?] = child.entries.isEmpty ? [nil] : child.entries.map { $0 }
             for (index, entry) in entries.enumerated() {
@@ -65,7 +73,9 @@ actor CodexSubagentHistoryCache {
             }
             if let entry = value.entry { children[value.child.threadID]?.entries.append(entry) }
         }
-        return order.compactMap { children[$0] }
+        return order.compactMap { children[$0] }.sorted {
+            ($0.discoveryIndex ?? .max) < ($1.discoveryIndex ?? .max)
+        }
     }
 
     func flush(tabID: UUID) async { await storage.flush(tabID: tabID) }

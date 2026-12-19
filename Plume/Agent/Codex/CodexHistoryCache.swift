@@ -13,14 +13,16 @@ actor CodexHistoryCache {
         let item: JSONValue
         let completed: Bool
         let historical: Bool
+        let turnCompleted: Bool?
 
         init(stableID: String, turnID: String? = nil, item: JSONValue,
-             completed: Bool = false, historical: Bool = false) {
+             completed: Bool = false, historical: Bool = false, turnCompleted: Bool? = nil) {
             self.stableID = stableID
             self.turnID = turnID
             self.item = item
             self.completed = completed
             self.historical = historical
+            self.turnCompleted = turnCompleted
         }
     }
 
