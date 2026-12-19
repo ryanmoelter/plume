@@ -104,7 +104,7 @@ struct PlumeMCPHTTPBridgeTests {
         let providers = startTool["inputSchema"]?["properties"]?["provider"]?["enum"]?.arrayValue?.compactMap(\.stringValue)
         #expect(providers == ["claude-code", "codex", "antigravity"])
 
-        // 4. tools/call -> invokes handler and synthesizes toolUseID when absent
+        // 4. tools/call -> invokes handler, with no toolUseID when _meta carries none
         let callBody = try JSONEncoder().encode(JSONValue.object([
             "jsonrpc": .string("2.0"),
             "id": .number(3),
@@ -120,7 +120,7 @@ struct PlumeMCPHTTPBridgeTests {
         #expect(callJSON["result"]?["content"]?.arrayValue?.first?["text"] == .string("started"))
         #expect(recorded.calls.count == 1)
         #expect(recorded.calls.first?.tool == .sendMessage)
-        #expect(recorded.calls.first?.toolUseID?.hasPrefix("antigravity-mcp-") == true)
+        #expect(recorded.calls.first?.toolUseID == nil)
 
         // 5. DELETE /mcp -> 200 OK
         let (deleteResp, _) = try await send(url: url, method: "DELETE", authorization: auth)
