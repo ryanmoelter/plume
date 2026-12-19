@@ -22,6 +22,11 @@ struct ClaudeModelCatalogTests {
             AgentModel(id: "claude-fable-5-2[1m]", label: "Fable 5.2"),
             AgentModel(id: "custom/agent", label: "Custom Agent"),
         ])
+        #expect(catalog?.resolvedIDs == [
+            "sonnet": "claude-sonnet-5-5",
+            "claude-fable-5-2[1m]": "claude-fable-5-2",
+            "custom/agent": "custom/agent",
+        ])
     }
 
     @Test func onlyTheDefaultIsDistinctFromAnUnavailableCatalog() {

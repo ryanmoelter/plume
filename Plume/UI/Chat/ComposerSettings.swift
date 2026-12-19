@@ -198,7 +198,9 @@ struct ComposerSettings {
     /// From a model under "More", goes to the first top-level model.
     @discardableResult
     func cycleModel() -> Bool {
-        guard let next = ModelCycle.nextModel(in: ModelCycle.topLevel(models), after: model) else { return false }
+        let resolvedIDs = provider == .codex ? [:] : claudeCatalog?.resolvedIDs ?? [:]
+        guard let next = ModelCycle.nextModel(in: ModelCycle.topLevel(models), after: model, resolvedIDs: resolvedIDs)
+        else { return false }
         setModel(next)
         return true
     }

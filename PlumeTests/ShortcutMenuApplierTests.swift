@@ -34,7 +34,7 @@ struct ShortcutMenuApplierTests {
         ShortcutMenuApplier.apply(ShortcutBindings(), to: menu)
         for action in ShortcutAction.menuActions {
             let found = item(action, in: menu)
-            #expect(found?.keyEquivalent == action.defaultShortcut.map { String($0.key) } ?? "")
+            #expect(found?.keyEquivalent == action.defaultShortcut?.menuItemKeyEquivalent ?? "")
             #expect(found?.keyEquivalentModifierMask == action.defaultShortcut.map { MenuShortcut.appKitFlags($0.modifiers) } ?? [])
         }
     }
