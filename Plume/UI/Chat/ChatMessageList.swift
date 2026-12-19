@@ -290,7 +290,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let id = ChatTurnCollapse.toggleID(key)
         guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let toggle) = row.content
         else { return }
-        commands.hold(pieceID: id, overridingFollow: true)
+        commands.hold(pieceID: id, overridingFollow: toggle.holdsReaderOnToggle)
         // The overrides changing rebuilds the pieces.
         turnExpansion.setExpanded(!toggle.isExpanded, turn: key)
     }

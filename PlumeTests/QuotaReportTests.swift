@@ -25,8 +25,15 @@ struct QuotaReportTests {
             Claude quota, windows last heard 3m ago
             5h: 42% used, resets in 2h 15m (Fri 10:15 AM)
             7d: 61% used, resets in 3d 4h (Mon 12:00 PM)
-            Usage credits: 12.34 USD of 50.00 USD used, 37.66 USD left (heard 3m ago)
+            Usage credits: $12.34 of $50.00 used, $37.66 left (heard 3m ago)
             """)
+    }
+
+    @Test func creditInAZeroDecimalCurrencyHasNoFraction() {
+        var yen = report()
+        yen.credit = .init(usedCents: 1500, limitCents: 20000, remainingCents: 18500, currency: "JPY")
+        let line = yen.text(now: now, timeZone: utc).split(separator: "\n").last.map(String.init)
+        #expect(line == "Usage credits: \u{A5}1,500 of \u{A5}20,000 used, \u{A5}18,500 left")
     }
 
     @Test func windowAgeComesFromTheWindowsNotTheCredit() {

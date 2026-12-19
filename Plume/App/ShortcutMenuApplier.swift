@@ -24,7 +24,7 @@ enum ShortcutMenuApplier {
             guard let item = item(titled: action.label, in: menu) else { continue }
             applied.insert(action)
             if let shortcut = bindings[action] {
-                item.keyEquivalent = String(shortcut.key)
+                item.keyEquivalent = shortcut.menuItemKeyEquivalent
                 item.keyEquivalentModifierMask = MenuShortcut.appKitFlags(shortcut.modifiers)
             } else {
                 item.keyEquivalent = ""

@@ -92,7 +92,10 @@ final class CLICommandHandler {
         return showing ?? windows.lazy.compactMap { $0.window() }.first
     }
 
-    var quotaSnapshot: @MainActor () -> QuotaSnapshot? = { QuotaStore.shared.snapshot }
+    var quotaSnapshot: @MainActor () -> QuotaSnapshot? = {
+        let snapshot = QuotaStore.shared.snapshot
+        return AppSettings.shared.readsClaudeUsage ? snapshot : snapshot?.withoutEndpointReadings()
+    }
 
     var notify: (_ tabID: UUID, _ title: String, _ body: String) -> Bool = { tabID, title, body in
         TerminalAlerts.shared.notify(tabID: tabID, title: title, body: body)

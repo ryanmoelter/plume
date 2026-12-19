@@ -107,8 +107,9 @@ struct ChatComposer: View, ThemedView {
 
     /// What the Send Now menu command runs. Only the visible composer of the
     /// focused pane publishes one, so the command never acts on a hidden tab.
+    /// Home's composer publishes it too, and sends through its hand-off.
     private var sendNowCommand: (() -> Void)? {
-        guard isVisible, isFocused, handOff == nil, tab.transport == .headless else { return nil }
+        guard isVisible, isFocused, tab.transport == .headless else { return nil }
         let hasQueue = !(headlessSession?.queuedMessages.isEmpty ?? true)
         guard canSend || hasQueue else { return nil }
         return sendNow
@@ -117,7 +118,7 @@ struct ChatComposer: View, ThemedView {
     /// What the model cycling commands run. As with Send Now, only the visible
     /// composer of the focused pane publishes them.
     private var modelCycleCommands: ModelCycleCommands? {
-        guard isVisible, isFocused, handOff == nil, !isCommandMode else { return nil }
+        guard isVisible, isFocused, !isCommandMode else { return nil }
         let state = ComposerSettings(session: headlessSession, tab: tab, defaults: .resolved(task: task))
         let installed = AgentCLIInstallation.displayedProviders(AgentCLIAvailability.shared.providers ?? [])
         let hasOtherProvider = installed.contains { $0 != state.provider }

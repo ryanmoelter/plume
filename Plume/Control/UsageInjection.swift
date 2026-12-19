@@ -74,7 +74,9 @@ enum UsageInjection {
 extension InjectUsageResult {
     init(_ snapshot: QuotaSnapshot?, settings: AppSettings, now: Date) {
         let dollars = { (cents: Int?) in cents.map { Double($0) / 100 } }
-        let extras = SidebarQuotaExtras(snapshot: snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota, now: now)
+        let extras = SidebarQuotaExtras(snapshot: snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota,
+            readsUsage: settings.readsClaudeUsage, now: now
+        )
         var shows: [String] = []
         if extras.showsFable { shows.append("fable") }
         if extras.showsCredit { shows.append("credit") }

@@ -32,6 +32,10 @@ That shipped as a complete failure of the feature: every chord recorded in Setti
 
 So `ShortcutMenuApplier` sets `keyEquivalent` and `keyEquivalentModifierMask` on the `NSMenuItem` directly. `AppDelegate` drives it from `AppSettings.shortcutBindingsStream`, once at launch and again on every change. Items are found by title, because a `Commands` `Button` carries no tag or identifier into AppKit — renaming a menu item means renaming `ShortcutAction.label` with it, and `apply` returns the actions it found so a drifted title is visible rather than silent.
 
+## Shift-Tab is backtab
+
+AppKit reports ⇧⇥ as backtab (U+0019) in both `characters` and `charactersIgnoringModifiers`, and a menu item whose key equivalent is a plain tab never matches it. A chord stores Tab as `\t` either way, and `MenuShortcut.menuItemKeyEquivalent` writes backtab onto the item when the chord has Shift. Next Provider (⌥⇧⇥) depends on it; `MenuKeyEquivalentTests` pins it.
+
 ## Composer formatting chords have no menu item
 
 Bold, Italic, Code and Link (⌘B, ⌘I, ⌘E, ⌘K by default) are `ShortcutAction`s too, but `MarkdownComposerTextView.performKeyEquivalent` handles them, reading `AppSettings.shared.shortcutBindings` at event time through `ComposerInlineFormatting.Style.init(characters:flags:bindings:)`. `ShortcutAction.menuActions` is what `ShortcutMenuApplier` walks, and `ShortcutBindings.all` leaves the composer actions out, so the terminal monitor never claims them. Settings ▸ Shortcuts lists them in their own section. Delete is a valid key: it is stored as `MenuShortcut.backspace` and shown as ⌫.

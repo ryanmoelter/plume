@@ -17,7 +17,10 @@ struct ChatTabView: View, ThemedView {
     @Environment(\.contentReadinessOwner) private var readinessOwner
     @State private var settings = AppSettings.shared
     @State private var paneFocus = PaneFocusState()
-    @State private var planPresentation = PlanPresentation.hidden(.closed)
+    private var planPresentation: PlanPresentation {
+        get { PlanPresentationStore.shared.presentation(for: tab.id) }
+        nonmutating set { PlanPresentationStore.shared.set(newValue, for: tab.id) }
+    }
     /// The last plan proposal the user answered here, so the footer can say
     /// where it landed once the live request is gone. Nil until they answer
     /// one in this tab — a plan approved before the app launched reads as

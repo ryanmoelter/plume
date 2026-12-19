@@ -930,6 +930,7 @@ enum TaskStore {
         TabDirectoryStore.shared.forget(tabID: tabID)
         FolderRowsCache.shared.forget(tabID: tabID)
         DraftStore.shared.forget(tabID: tabID)
+        PlanPresentationStore.shared.forget(tabID: tabID)
         CommandModeRuns.shared.forget(tabID: tabID)
         BellStore.shared.forget(tabID: tabID)
         UnreadStore.shared.forget(tabID: tabID)
