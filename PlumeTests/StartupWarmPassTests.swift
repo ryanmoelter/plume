@@ -29,8 +29,9 @@ struct StartupWarmPassTests {
         let context = ModelContext(try container())
         let task = TaskStore.createTask(in: context, siblings: [])
         TaskStore.addTab(to: task, kind: .terminal, in: context).workingDirectoryPath = "/repo/task"
-        TabDirectoryStore.shared.setDirectory("/repo/worktree", forTab: task.orderedTabs[0])
-        defer { TabDirectoryStore.shared.reset() }
+        let agentTab = task.orderedTabs[0]
+        TabDirectoryStore.shared.setDirectory("/repo/worktree", forTab: agentTab)
+        defer { TabDirectoryStore.shared.forget(tabID: agentTab.id) }
 
         let directories = StartupWarmPass.directories(for: [task])
 

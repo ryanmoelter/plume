@@ -400,14 +400,23 @@ struct AntigravityQuotaStoreTests {
     // MARK: - Fetch process
 
     /// A background child keeps stdout open after the shell exits; the timeout
-    /// still has to end the fetch.
-    @Test func fetchTimesOutWhileAnInheritedPipeStaysOpen() async {
-        let clock = ContinuousClock()
-        let start = clock.now
-        await #expect(throws: AntigravityUsagePoller.FetchError.self) {
-            try await AntigravityUsagePoller.runCapturingStdout("sleep 5 & echo hi", timeout: .milliseconds(300))
+    /// still has to end the fetch. Before it, the fetch waited for the child and
+    /// returned its stdout.
+    @Test func fetchTimesOutWhileAnInheritedPipeStaysOpen() async throws {
+        let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent("agy-usage-\(UUID().uuidString).pid")
+        defer {
+            if let pid = (try? String(contentsOf: pidFile, encoding: .utf8)).flatMap({ Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
+                kill(pid, SIGKILL)
+            }
+            try? FileManager.default.removeItem(at: pidFile)
         }
-        #expect(start.duration(to: clock.now) < .seconds(4))
+        let command = "sleep 600 & echo $! > \(shellQuoted(pidFile.path)); echo hi"
+
+        do {
+            _ = try await AntigravityUsagePoller.runCapturingStdout(command, timeout: .milliseconds(300))
+            Issue.record("expected the fetch to time out")
+        } catch AntigravityUsagePoller.FetchError.timedOut {
+        }
     }
 
     @Test func fetchReturnsStdoutOnCleanExit() async throws {
