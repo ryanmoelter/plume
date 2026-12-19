@@ -743,6 +743,7 @@ enum ChatTurnCollapse {
         let replyID = replyMessage(of: work, replyIsFinal: replyIsFinal)?.id
         let candidateID = replyID ?? work.last(where: { $0.role == .assistant })?.id
         var fold = Fold()
+        let askContext = askContext(of: work)
         let pendingMessageID = keepsPendingCall ? work.last.flatMap {
             $0.role == .assistant && $0.replyPhase != .commentary ? $0.id : nil
         } : nil
@@ -752,7 +753,8 @@ enum ChatTurnCollapse {
             let replyStart = isCandidate ? finalReplyStart(of: message.blocks) : message.blocks.count
             var hidden = IndexSet()
             for (index, block) in message.blocks.enumerated()
-            where ChatBlockSpacing.isRendered(block) && !isKept(block) && index != pendingIndex {
+            where ChatBlockSpacing.isRendered(block) && !isKept(block) && index != pendingIndex
+                && askContext[message.id]?.contains(index) != true {
                 if index < replyStart {
                     hidden.insert(index)
                     fold.hidesWork = true
@@ -904,6 +906,26 @@ enum ChatTurnCollapse {
 
     /// Where the closing run of text and images begins, skipping blocks that
     /// draw nothing.
+    /// A turn that ends at a question or plan keeps the run of text and
+    /// images just before the call as its reply, so the question keeps the
+    /// context it was asked in. The run may start in an earlier message.
+    private static func askContext(of work: ArraySlice<ChatMessage>) -> [String: IndexSet] {
+        guard let last = work.last, let ask = askID(of: last),
+              let callIndex = last.blocks.lastIndex(where: { if case .toolCall(let call) = $0 { call.id == ask } else { false } })
+        else { return [:] }
+        var context: [String: IndexSet] = [:]
+        for message in work.reversed() {
+            guard message.role == .assistant else { return context }
+            for index in stride(from: (message.id == last.id ? callIndex : message.blocks.count) - 1, through: 0, by: -1) {
+                switch message.blocks[index] {
+                case .markdown, .image: context[message.id, default: []].insert(index)
+                default: guard !ChatBlockSpacing.isRendered(message.blocks[index]) else { return context }
+                }
+            }
+        }
+        return context
+    }
+
     private static func finalReplyStart(of blocks: [ChatBlock]) -> Int {
         var start = blocks.count
         for index in blocks.indices.reversed() {

@@ -594,9 +594,22 @@ struct ChatTurnCollapseTests {
         #expect(plan.toggle(before: "a1") == Toggle(turnKey: "u1", isExpanded: false, duration: 10))
         #expect(plan.newest.live == nil)
         #expect(plan.member("a2")?.turnKey == "u1")
-        #expect(plan.member("a2")?.hiddenBlocks == [0])
+        #expect(plan.member("a2")?.hiddenBlocks.isEmpty == true)
         #expect(Set(["a1", "a2"]).isSubset(of: plan.finishedMessageIDs))
-        #expect(pieces(messages, status: .questionAsked).map(\.id) == ["u1/0/0", "u1/turn", "a2/1"])
+        #expect(pieces(messages, status: .questionAsked).map(\.id) == ["u1/0/0", "u1/turn", "a2/0/0", "a2/1"])
+    }
+
+    /// The text before the question stays with it even when an earlier
+    /// message wrote it, and only up to the work before that text.
+    @Test func theTextBeforeAQuestionStaysAsItsContext() {
+        let messages = [
+            message("u1", .user, [.markdown("Fix it")], at: 0),
+            message("a1", .assistant, [.markdown("Looking."), toolCall("t1", result: "ok"), .markdown("Two ways to go.")], at: 2),
+            message("a2", .assistant, [toolCall("q", interactive: question)], at: 10)
+        ]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .questionAsked, policy: .init())
+        #expect(plan.member("a1")?.hiddenBlocks == [0, 1])
+        #expect(pieces(messages, status: .questionAsked).map(\.id) == ["u1/0/0", "u1/turn", "a1/2/0", "a2/0"])
     }
 
     @Test func theAnswerOpensATurnKeyedByTheQuestion() {
@@ -605,7 +618,7 @@ struct ChatTurnCollapseTests {
         #expect(plan.toggle(before: "a1")?.turnKey == "u1")
         #expect(plan.toggle(before: "a3") == Toggle(turnKey: "q", isExpanded: false, duration: 30))
         #expect(plan.member("a4")?.turnKey == "q")
-        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a2/1", "q/turn", "a4/0/0"])
+        #expect(pieces(messages).map(\.id) == ["u1/0/0", "u1/turn", "a2/0/0", "a2/1", "q/turn", "a4/0/0"])
         #expect(ChatTurnCollapse.turnKey(containing: "a2", in: messages) == "u1")
         #expect(ChatTurnCollapse.turnKey(containing: "a3", in: messages) == "q")
     }
