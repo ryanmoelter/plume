@@ -178,16 +178,18 @@ final class ClaudeUsagePoller {
     }
 
     private var statusBeforeFirstReply: ClaudeUsageStatus {
-        .beforeFirstReply(alwaysShows: settings.alwaysShowsCreditAndFableQuota, snapshot: store.snapshot, now: store.now)
+        .beforeFirstReply(
+            alwaysShows: settings.alwaysShowsCreditAndFableQuota, snapshot: store.snapshot, now: store.now
+        )
     }
 
     /// The Settings toggle: turning it on polls straight away.
     func setEnabled(_ enabled: Bool) {
         settings.readsClaudeUsage = enabled
+        store.setAcceptsUsageReadings(enabled)
         guard enabled else {
             stop()
             status = .idle
-            store.forgetEndpointReadings()
             return
         }
 #if DEBUG

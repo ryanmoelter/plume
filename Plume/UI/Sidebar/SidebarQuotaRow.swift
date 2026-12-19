@@ -39,7 +39,9 @@ struct SidebarQuotaRow: View, ThemedView {
         let rowIsStale = snapshot.map {
             QuotaFreshness.isStale(receivedAt: $0.lastHeardAt, now: quota.now)
         } ?? false
-        let extras = SidebarQuotaExtras(snapshot: snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota, now: quota.now)
+        let extras = SidebarQuotaExtras(snapshot: snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota,
+            readsUsage: settings.readsClaudeUsage, now: quota.now
+        )
         let windows = snapshot.flatMap { Self.hasWindows($0) ? $0 : nil }
         let isChecking = poller.status == .checking
 
@@ -153,7 +155,13 @@ struct SidebarQuotaExtras: Equatable {
 
     var showsAny: Bool { showsFable || showsCredit }
 
-    init(snapshot: QuotaSnapshot?, alwaysShows: Bool, now: Date) {
+    /// With `readsUsage` off there is nothing to show, "always" included.
+    init(snapshot: QuotaSnapshot?, alwaysShows: Bool, readsUsage: Bool = true, now: Date) {
+        guard readsUsage else {
+            showsFable = false
+            showsCredit = false
+            return
+        }
         showsFable = alwaysShows || (snapshot?.rateLimit.fable?.utilization ?? 0) > 0
         let hasNoLimit = snapshot?.credit.map { $0.limitCents == nil } ?? false
         showsCredit = !hasNoLimit && (alwaysShows || Self.creditIsRelevant(snapshot, now: now))

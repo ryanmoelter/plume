@@ -45,6 +45,12 @@ nonisolated struct RateLimitInfo: Equatable, Codable {
     /// The Fable weekly window, which the stream reports only on a Fable
     /// turn as `seven_day_overage_included`.
     var fable: Window?
+
+    func withoutFable() -> RateLimitInfo {
+        var next = self
+        next.fable = nil
+        return next
+    }
 }
 
 nonisolated struct SessionInit: Equatable {
