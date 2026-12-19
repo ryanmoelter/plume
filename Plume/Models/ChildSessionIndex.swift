@@ -16,6 +16,7 @@ final class ChildSessionIndex {
 
     func record(child: TaskTab, parent: TaskTab) {
         parentsByID[parent.id] = parent
+        StatusEngine.shared.setChild(true, tabID: child.id)
         if childrenByParent[parent.id]?.contains(where: { $0 === child }) != true {
             childrenByParent[parent.id, default: []].append(child)
         }

@@ -151,3 +151,33 @@ struct DraftedStatusTests {
         #expect(engine.status(forTab: tab) == .drafted)
     }
 }
+
+/// A child session's draft shows on its own row but never on its task.
+@MainActor
+struct ChildDraftRollUpTests {
+    @Test func aChildsDraftDoesNotReachTheTask() {
+        let drafts = DraftStore()
+        let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker(), drafts: drafts)
+        let (task, parent, child) = (UUID(), UUID(), UUID())
+        engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
+        engine.setStatus(.awaitingReply, taskID: task, tabID: child)
+        engine.setChild(true, tabID: child)
+
+        drafts.setDraft("later", forTab: child)
+        #expect(engine.status(forTab: child) == .drafted)
+        #expect(engine.status(forTask: task) == .awaitingReply)
+        #expect(engine.status(forTask: task, tabIDs: [parent, child]) == .awaitingReply)
+
+        drafts.setDraft("parent draft", forTab: parent)
+        #expect(engine.status(forTask: task) == .drafted)
+    }
+
+    @Test func aChildsOtherStatusesStillReachTheTask() {
+        let engine = StatusEngine(backgroundTasks: BackgroundTaskTracker(), drafts: DraftStore())
+        let (task, parent, child) = (UUID(), UUID(), UUID())
+        engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
+        engine.setStatus(.questionAsked, taskID: task, tabID: child)
+        engine.setChild(true, tabID: child)
+        #expect(engine.status(forTask: task) == .questionAsked)
+    }
+}
