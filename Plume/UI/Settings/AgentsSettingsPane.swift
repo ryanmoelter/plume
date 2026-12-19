@@ -86,6 +86,7 @@ struct AgentsSettingsPane: View {
                         }
                     )
                     Toggle("Always show credit and Fable quota", isOn: $settings.alwaysShowsCreditAndFableQuota)
+                        .disabled(!settings.readsClaudeUsage)
                         .plumeID(
                             AccessibilityID.settingsAlwaysShowsCreditAndFableQuotaToggle,
                             value: settings.alwaysShowsCreditAndFableQuota ? "on" : "off",

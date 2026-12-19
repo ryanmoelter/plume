@@ -123,7 +123,10 @@ struct StatuslineStripView: View, ThemedView {
 
     private var extras: SidebarQuotaExtras? {
         guard provider == .claudeCode else { return nil }
-        return SidebarQuotaExtras(snapshot: quota.snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota, now: quota.now)
+        return SidebarQuotaExtras(
+            snapshot: quota.snapshot, alwaysShows: settings.alwaysShowsCreditAndFableQuota,
+            readsUsage: settings.readsClaudeUsage, now: quota.now
+        )
     }
 
     private var extrasPresence: [Bool] { [extras?.showsFable ?? false, extras?.showsCredit ?? false] }
@@ -261,7 +264,7 @@ struct StatuslineStripView: View, ThemedView {
                 contextUsedTokens: contextUsedTokens,
                 contextMaxTokens: contextMaxTokens,
                 sections: usagePopoverSections,
-                credit: quota.snapshot?.credit,
+                credit: settings.readsClaudeUsage ? quota.snapshot?.credit : nil,
                 isCreditStale: QuotaFreshness.isCreditStale(quota.snapshot, now: quota.now),
                 headlessSession: headlessSession,
                 compact: compact

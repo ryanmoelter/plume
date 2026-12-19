@@ -60,7 +60,11 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
 
     private static func creditLine(_ credit: Credit, now: Date, timeZone: TimeZone) -> String {
         let code = credit.currency?.uppercased() ?? "USD"
-        func money(_ cents: Int) -> String { String(format: "%.2f %@", Double(cents) / 100, code) }
+        let style = Decimal.FormatStyle.Currency(code: code, locale: Locale(identifier: "en_US"))
+        let digits = Self.minorUnitDigits(currency: code)
+        func money(_ minorUnits: Int) -> String {
+            (Decimal(minorUnits) / pow(Decimal(10), digits)).formatted(style)
+        }
         var line = "Usage credits:"
         switch (credit.usedCents, credit.limitCents) {
         case let (used?, limit?): line += " \(money(used)) of \(money(limit)) used"
@@ -72,6 +76,15 @@ nonisolated struct QuotaReport: Codable, Equatable, Sendable {
         line += resetSuffix(credit.resetsAt, now: now, timeZone: timeZone)
         if let heardAt = credit.heardAt { line += " (heard \(duration(now.timeIntervalSince(heardAt))) ago)" }
         return line
+    }
+
+    /// ISO 4217's minor-unit exponent: 2 for USD, 0 for JPY.
+    private static func minorUnitDigits(currency: String) -> Int {
+        let probe = NumberFormatter()
+        probe.locale = Locale(identifier: "en_US_POSIX")
+        probe.numberStyle = .currencyISOCode
+        probe.currencyCode = currency
+        return probe.maximumFractionDigits
     }
 
     private static func resetSuffix(_ resetsAt: Date?, now: Date, timeZone: TimeZone) -> String {
