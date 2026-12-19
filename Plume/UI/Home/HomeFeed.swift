@@ -86,7 +86,7 @@ struct HomeFeed: Equatable {
                 status: entry.status,
                 isUnread: entry.isUnread,
                 reason: Self.reason(for: entry),
-                workStartedAt: entry.status.isActive ? entry.workStartedAt : nil,
+                workStartedAt: entry.status.showsElapsed ? entry.workStartedAt : nil,
                 iconName: entry.iconName,
                 iconTint: entry.iconTint,
                 barTint: entry.barTint,
@@ -94,7 +94,7 @@ struct HomeFeed: Equatable {
                 isInactive: isUnstarted,
                 sideWork: entry.sideWork
             )
-            if entry.status.isActive {
+            if entry.status.isActive || entry.status.hidesUnread {
                 running.append(item)
             } else if Self.needsYou(status: entry.status, isUnread: entry.isUnread) {
                 needsYou.append((index, item))
@@ -123,7 +123,7 @@ struct HomeFeed: Equatable {
     }
 
     static func needsYou(status: TaskStatus, isUnread: Bool) -> Bool {
-        guard !status.isActive else { return false }
+        guard !status.isActive, !status.hidesUnread else { return false }
         return status.wantsAttention || status == .interruptedByRestart || status == .error || isUnread
     }
 

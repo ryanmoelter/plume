@@ -3,8 +3,9 @@ import Testing
 @testable import Plume
 
 /// A tab whose turn ended while a background task still runs reads
-/// `waitingOnBackgroundTasks`. Every other status outranks it, it outranks the
-/// unread dot, and the tracker alone decides when it starts and stops.
+/// `waitingOnBackgroundTasks`. It ranks just below subagents, it outranks a
+/// draft and the unread dot, and the tracker alone decides when it starts and
+/// stops.
 @MainActor
 struct StatusEngineBackgroundTaskTests {
     private final class LiveProcesses {
@@ -56,11 +57,11 @@ struct StatusEngineBackgroundTaskTests {
         #expect(status == .waitingOnSubagents)
     }
 
-    @Test func aDraftOutranksBackgroundTasks() {
+    @Test func backgroundTasksOutrankADraft() {
         let status = StatusEngine.effectiveStatus(
             own: .awaitingReply, subagentsWorking: false, hasDraft: true, backgroundTasksRunning: true
         )
-        #expect(status == .drafted)
+        #expect(status == .waitingOnBackgroundTasks)
     }
 
     @Test func aDormantTabIgnoresBackgroundTasks() {
@@ -70,10 +71,12 @@ struct StatusEngineBackgroundTaskTests {
         #expect(status == .notStarted)
     }
 
-    @Test func backgroundTasksRankAboveOnlyNotStartedDoneAndMonitoring() {
-        let below: [TaskStatus] = [.notStarted, .done, .monitoring]
+    @Test func backgroundTasksRankJustBelowSubagents() {
+        let above: [TaskStatus] = [
+            .waitingOnSubagents, .working, .permissionNeeded, .questionAsked, .planApproval, .error,
+        ]
         for other in TaskStatus.allCases where other != .waitingOnBackgroundTasks {
-            let winner: TaskStatus = below.contains(other) ? .waitingOnBackgroundTasks : other
+            let winner: TaskStatus = above.contains(other) ? other : .waitingOnBackgroundTasks
             #expect(TaskStatus.aggregate([.waitingOnBackgroundTasks, other]) == winner, "\(other)")
         }
     }
@@ -190,8 +193,8 @@ struct StatusEngineBackgroundTaskTests {
         ) == .drafted)
     }
 
-    @Test func monitoringRanksAboveOnlyNotStartedAndDone() {
-        let below: [TaskStatus] = [.notStarted, .done]
+    @Test func monitoringRanksAboveOnlyTheRestingStates() {
+        let below: [TaskStatus] = [.notStarted, .done, .awaitingReply, .needsTerminalInput]
         for other in TaskStatus.allCases where other != .monitoring {
             let winner: TaskStatus = below.contains(other) ? .monitoring : other
             #expect(TaskStatus.aggregate([.monitoring, other]) == winner, "\(other)")

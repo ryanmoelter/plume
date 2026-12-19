@@ -28,8 +28,10 @@ final class StatusPersistence {
         engine.onTaskStatusChanged = { [weak self] taskID, status in
             self?.record(taskID: taskID, status: status)
         }
+        // A child's summons counts on the badge without changing its task's status.
         engine.setTabStatusObserver("StatusPersistence") { [weak self] _, tabID, status, _ in
             self?.record(tabID: tabID, status: status)
+            self?.updateDockBadge()
         }
     }
 

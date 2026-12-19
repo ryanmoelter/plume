@@ -190,8 +190,8 @@ final class UnreadStore {
 
     /// Whether a task's badge shows the unread dot. A tab that wants the user
     /// outranks it, since that is something to act on rather than to read.
-    /// Waiting on background tasks outranks it too, until the tasks end.
+    /// Delegated work still running hides it too, until the work ends.
     static func showsUnread(taskStatus: TaskStatus, hasUnreadTab: Bool) -> Bool {
-        hasUnreadTab && !taskStatus.wantsAttention && taskStatus != .waitingOnBackgroundTasks
+        hasUnreadTab && !taskStatus.wantsAttention && !taskStatus.hidesUnread
     }
 }

@@ -270,6 +270,86 @@ struct StatusEngineClockTests {
         #expect(engine.workStarted(forTask: task) == nil)
     }
 
+    private func isolatedEngine() -> (StatusEngine, BackgroundTaskTracker) {
+        let tracker = BackgroundTaskTracker()
+        let engine = StatusEngine(backgroundTasks: tracker, drafts: DraftStore(file: nil), hasLiveProcess: { _ in true })
+        return (engine, tracker)
+    }
+
+    private func backgroundEntry() -> BackgroundTaskTracker.Entry {
+        .init(id: "b1", kind: .backgroundCommand, startedAt: Date(), expiresAt: nil)
+    }
+
+    /// Background tasks keep the stretch going, and a turn they wake is part
+    /// of it rather than a fresh start.
+    @Test func backgroundTasksKeepTheClockThroughTheTurnsTheyWake() {
+        let (engine, tracker) = isolatedEngine()
+        let (task, tab) = (UUID(), UUID())
+        engine.setStatus(.working, taskID: task, tabID: tab)
+        let started = engine.workStarted(forTab: tab)
+        tracker.replaceLive(tabID: tab, entries: [backgroundEntry()])
+
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+        #expect(engine.workStarted(forTab: tab) == started)
+
+        engine.setStatus(.working, taskID: task, tabID: tab)
+        #expect(engine.workStarted(forTab: tab) == started)
+    }
+
+    @Test func aTurnAfterBackgroundTasksEndStartsAFreshClock() {
+        let (engine, tracker) = isolatedEngine()
+        let (task, tab) = (UUID(), UUID())
+        engine.setStatus(.working, taskID: task, tabID: tab)
+        let started = engine.workStarted(forTab: tab)
+        tracker.replaceLive(tabID: tab, entries: [backgroundEntry()])
+        engine.setStatus(.awaitingReply, taskID: task, tabID: tab)
+
+        tracker.replaceLive(tabID: tab, entries: [])
+        #expect(engine.workStarted(forTab: tab) == nil)
+
+        engine.setStatus(.working, taskID: task, tabID: tab)
+        let restarted = engine.workStarted(forTab: tab)
+        #expect(restarted != nil)
+        #expect(restarted != started)
+    }
+
+    /// The task row times the parent's stretch, never a child's own clock.
+    @Test func aChildKeepsItsParentsClockAndTheTaskIgnoresTheChilds() {
+        let (engine, _) = isolatedEngine()
+        let (task, parent, child) = (UUID(), UUID(), UUID())
+        engine.setStatus(.working, taskID: task, tabID: parent)
+        let started = engine.workStarted(forTab: parent)
+        engine.setParent(parent, ofChild: child)
+        engine.setStatus(.working, taskID: task, tabID: child)
+
+        engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
+        #expect(engine.workStarted(forTab: parent) == started)
+        #expect(engine.workStarted(forTask: task) == started)
+
+        engine.setStatus(.questionAsked, taskID: task, tabID: child)
+        #expect(engine.workStarted(forTask: task) == started)
+    }
+
+    @Test func parentRestedThenTheChildStarts() throws {
+        let (engine, _) = isolatedEngine()
+        let (task, parent, child) = (UUID(), UUID(), UUID())
+        engine.setParent(parent, ofChild: child)
+        engine.setStatus(.working, taskID: task, tabID: parent)
+        let earlier = try #require(engine.workStarted(forTab: parent))
+        engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
+
+        engine.setStatus(.working, taskID: task, tabID: child)
+        let restarted = try #require(engine.workStarted(forTab: parent))
+        #expect(restarted > earlier)
+
+        engine.setStatus(.working, taskID: task, tabID: parent)
+        #expect(engine.workStarted(forTab: parent) == restarted)
+
+        engine.setStatus(.awaitingReply, taskID: task, tabID: parent)
+        engine.setStatus(.awaitingReply, taskID: task, tabID: child)
+        #expect(engine.workStarted(forTab: parent) == nil)
+    }
+
     @Test func forgettingATabDropsItsClock() {
         let engine = StatusEngine()
         let (task, tab) = (UUID(), UUID())

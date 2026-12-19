@@ -8,6 +8,9 @@ struct StatusBadge: View {
     /// Replaces the status glyph with a dot. The elapsed time stays, since a
     /// task can be reading unread in one tab while still working in another.
     var isUnread = false
+    /// Off when the caller already left out unread tabs whose own delegated
+    /// work is still running, as a task row does for its other tabs' sake.
+    var delegatedWorkHidesUnread = true
     /// Off when the caller places the elapsed time itself.
     var showsElapsed = true
     /// Centers the glyph in a column this wide, so badges of different sizes
@@ -27,11 +30,16 @@ struct StatusBadge: View {
     /// its caller's stack. Changes between glyphs belong to `IconTransition`;
     /// this animates only the badge appearing and disappearing.
     var body: some View {
-        let glyph = Self.glyph(status: status, isUnread: isUnread, showsRestingGlyph: showsRestingGlyph)
+        let glyph = Self.glyph(
+            status: status,
+            isUnread: isUnread,
+            showsRestingGlyph: showsRestingGlyph,
+            delegatedWorkHidesUnread: delegatedWorkHidesUnread
+        )
         Group {
             if glyph != .blank {
                 HStack(spacing: 4) {
-                    if showsElapsed, status.isActive, let workStartedAt {
+                    if showsElapsed, status.showsElapsed, let workStartedAt {
                         ElapsedLabel(since: workStartedAt)
                             .font(.caption)
                             .emphasis(.secondary)
@@ -39,7 +47,7 @@ struct StatusBadge: View {
                     }
                     columnGlyph(glyph)
                 }
-                .animation(.default, value: status.isActive)
+                .animation(.default, value: status.showsElapsed)
                 .transition(.opacity)
             }
         }
@@ -109,8 +117,13 @@ struct StatusBadge: View {
         }
     }
 
-    static func glyph(status: TaskStatus, isUnread: Bool, showsRestingGlyph: Bool) -> Glyph {
-        if isUnread, status != .waitingOnBackgroundTasks { return .unreadDot }
+    static func glyph(
+        status: TaskStatus,
+        isUnread: Bool,
+        showsRestingGlyph: Bool,
+        delegatedWorkHidesUnread: Bool = true
+    ) -> Glyph {
+        if isUnread, !(delegatedWorkHidesUnread && status.hidesUnread) { return .unreadDot }
         switch status {
         // A finished turn the user has read is the resting state, so it
         // draws nothing unless asked; an unread one draws the dot instead.

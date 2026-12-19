@@ -138,8 +138,12 @@ struct HomeFeedTests {
     }
 
     @Test func aWorkingTabBeatsUnread() {
-        let feed = HomeFeed(entries: [entry(.working, isUnread: true), entry(.waitingOnSubagents, isUnread: true)])
-        #expect(feed.running.count == 2)
+        let feed = HomeFeed(entries: [
+            entry(.working, isUnread: true),
+            entry(.waitingOnSubagents, isUnread: true),
+            entry(.waitingOnBackgroundTasks, isUnread: true),
+        ])
+        #expect(feed.running.count == 3)
         #expect(feed.needsYou.isEmpty)
         #expect(HomeFeed.needsYou(status: .working, isUnread: true) == false)
     }
