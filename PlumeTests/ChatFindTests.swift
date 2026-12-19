@@ -656,9 +656,9 @@ struct ChatFindTurnFoldingTests {
             message("u1", .user, "go"),
             ChatMessage(id: "a1", role: .assistant, blocks: [.thinking("hm")], timestamp: nil, isLive: true),
         ]
-        func isExpanded() -> Bool? {
+        func isExpanded() -> Bool {
             ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(overrides: expansion.overrides))
-                .toggle(before: "a1")?.isExpanded
+                .newest.liveGroup == nil
         }
         #expect(isExpanded() == false)
 

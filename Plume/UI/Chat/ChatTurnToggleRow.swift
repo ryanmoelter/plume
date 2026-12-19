@@ -94,7 +94,7 @@ struct ChatTurnToggleRow: View, ThemedView {
         return "· \(ChatTurnCollapse.formatted(duration))"
     }
 
-    private static func glyph(for activity: ChatTurnCollapse.Activity?) -> ChatActivityCaption.Glyph {
+    static func glyph(for activity: ChatTurnCollapse.Activity?) -> ChatActivityCaption.Glyph {
         switch activity {
         case .waitingForYou, nil: .none
         case .tool, .describedTool, .working: .ellipsis

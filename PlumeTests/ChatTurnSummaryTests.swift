@@ -214,15 +214,13 @@ struct ChatTurnSummaryTests {
         #expect(ChatTurnDigest.entries(opener: nothingDone[0], work: nothingDone[1...], isFinished: false).isEmpty)
     }
 
-    /// The model hears whether the turn is still running, so live bullets
-    /// get instructions that keep to what is done.
-    @Test func aLiveTurnIsSummarizedAsWorkInProgress() async {
+    /// A live turn has no toggle row to carry a summary.
+    @Test func aLiveTurnIsNotSummarized() async {
         let model = StubTurnSummaryModel()
         let store = makeStore(model)
-        await annotate(store, liveTurn, status: .working, mode: .bullets)
-        #expect(model.finished == [false])
-        #expect(model.digests.first?.contains("Done: Read: a.swift") == true)
-        #expect(model.digests.first?.contains("Fix the flaky login test") == false)
+        let toggle = await annotate(store, liveTurn, status: .working, mode: .bullets)
+        #expect(toggle == nil)
+        #expect(model.digests.isEmpty)
     }
 
     @Test func everyStepOfAFinishedTurnReachesTheModel() async {
@@ -505,22 +503,6 @@ struct ChatTurnSummaryTests {
         #expect(TurnSummaryReply.bullets("- Ran the tool installer\n- Fixed the tooltip") == ["Ran the tool installer", "Fixed the tooltip"])
     }
 
-    @Test func aReplyOfOnlyProcessKeepsTheLastBullets() async {
-        let model = StubTurnSummaryModel()
-        model.replies = [.success("- Read a.swift")]
-        let clock = Clock(start)
-        let store = makeStore(model, clock: clock)
-        await annotate(store, liveTurn, status: .working, mode: .bullets)
-
-        clock.now = start.addingTimeInterval(21)
-        model.replies = [.success("- Awaiting next call")]
-        var grown = liveTurn
-        grown.append(message("a3", .assistant, [call("t2", detail: "b.swift", result: "ok")]))
-        let toggle = await annotate(store, grown, status: .working, mode: .bullets)
-        #expect(model.digests.count == 2)
-        #expect(toggle?.summary == .bullets(["Read a.swift"]))
-    }
-
     /// The model echoes steps the log never lists, so a live bullet must
     /// share a telling word with a done step. "Check" is in every label, so
     /// it backs nothing.
@@ -530,22 +512,6 @@ struct ChatTurnSummaryTests {
         #expect(TurnSummaryReply.bullets(reply, backedBy: labels) == ["Checked alpha", "Checked beta", "Checked gamma"])
         #expect(TurnSummaryReply.bullets(["Linted the code", "Read b.swift", "Updated the README"], backedBy: ["Bash: make lint", "Read: b.swift"])
             == ["Linted the code", "Read b.swift"])
-    }
-
-    @Test func aLiveReplyOfOnlyFutureStepsKeepsTheLastBullets() async {
-        let model = StubTurnSummaryModel()
-        model.replies = [.success("- Read a.swift")]
-        let clock = Clock(start)
-        let store = makeStore(model, clock: clock)
-        await annotate(store, liveTurn, status: .working, mode: .bullets)
-
-        clock.now = start.addingTimeInterval(21)
-        model.replies = [.success("- Deployed the release")]
-        var grown = liveTurn
-        grown.append(message("a3", .assistant, [call("t2", detail: "b.swift", result: "ok")]))
-        let toggle = await annotate(store, grown, status: .working, mode: .bullets)
-        #expect(model.digests.count == 2)
-        #expect(toggle?.summary == .bullets(["Read a.swift"]))
     }
 
     // MARK: - Job
@@ -615,73 +581,6 @@ struct ChatTurnSummaryTests {
         #expect(model.digests.count == 1)
     }
 
-    @Test func bulletsFollowALiveTurnAtMostEveryInterval() async {
-        let model = StubTurnSummaryModel()
-        model.replies = [.success("- Read a.swift")]
-        let clock = Clock(start)
-        var delays: [TimeInterval] = []
-        let store = makeStore(model, clock: clock, scheduled: { delays.append($0) })
-
-        let first = await annotate(store, liveTurn, status: .working, mode: .bullets)
-        #expect(first?.summary == .bullets(["Read a.swift"]))
-        #expect(model.digests.count == 1)
-
-        clock.now = start.addingTimeInterval(5)
-        var grown = liveTurn
-        grown.append(message("a3", .assistant, [call("t2", detail: "b.swift", result: "ok")]))
-        await annotate(store, grown, status: .working, mode: .bullets)
-        #expect(model.digests.count == 1)
-        #expect(delays == [15])
-
-        clock.now = start.addingTimeInterval(21)
-        model.replies = [.success("- Read a.swift\n- Read b.swift")]
-        let later = await annotate(store, grown, status: .working, mode: .bullets)
-        #expect(model.digests.count == 2)
-        #expect(later?.summary == .bullets(["Read a.swift", "Read b.swift"]))
-    }
-
-    @Test func finishingAsksAtOnceInsideTheInterval() async {
-        let model = StubTurnSummaryModel()
-        let clock = Clock(start)
-        let store = makeStore(model, clock: clock)
-        await annotate(store, liveTurn, status: .working, mode: .bullets)
-        clock.now = start.addingTimeInterval(3)
-        await annotate(store, finishedTurn, status: .awaitingReply, mode: .bullets)
-        #expect(model.digests.count == 2)
-    }
-
-    @Test func workThatLeavesTheDigestAloneIsNotSummarizedAgain() async {
-        let model = StubTurnSummaryModel()
-        model.replies = [.success("- Read a.swift")]
-        let clock = Clock(start)
-        let store = makeStore(model, clock: clock)
-        await annotate(store, liveTurn, status: .working, mode: .bullets)
-        clock.now = start.addingTimeInterval(30)
-        var thought = liveTurn
-        thought.append(message("a3", .assistant, [.thinking("more")]))
-        let toggle = await annotate(store, thought, status: .working, mode: .bullets)
-        #expect(store.requestCount == 2)
-        #expect(model.digests.count == 1)
-        #expect(toggle?.summary == .bullets(["Read a.swift"]))
-    }
-
-    /// A result lands inside its call's block, so only counting answered
-    /// calls notices it.
-    @Test func aCallAnsweringAsksForBulletsAgain() async {
-        let model = StubTurnSummaryModel()
-        let clock = Clock(start)
-        let store = makeStore(model, clock: clock)
-        let pending = liveTurn + [message("a3", .assistant, [call("t2", detail: "b.swift")])]
-        await annotate(store, pending, status: .working, mode: .bullets)
-        #expect(model.digests.count == 1)
-
-        clock.now = start.addingTimeInterval(21)
-        let answered = liveTurn + [message("a3", .assistant, [call("t2", detail: "b.swift", result: "ok")])]
-        await annotate(store, answered, status: .working, mode: .bullets)
-        #expect(model.digests.count == 2)
-        #expect(model.digests.last?.contains("Done: Read: b.swift") == true)
-    }
-
     /// An expanded turn draws no bullets, but its row still shows one line.
     @Test func anExpandedTurnGetsNoBulletsButStillOneLine() async {
         let model = StubTurnSummaryModel()
@@ -712,7 +611,7 @@ struct ChatTurnSummaryTests {
             message("c1", .assistant, [call("t8", detail: "CHANGELOG.md", result: "ok")])
         ]
         store.setVisiblePieceIDs([ChatTurnCollapse.toggleID("u3")])
-        var built = plan(messages, status: .working)
+        var built = plan(messages, status: .awaitingReply)
         store.annotate(&built, messages: messages, mode: .oneLine)
         store.commit()
         #expect(store.candidateKeys == ["u3"])
@@ -720,8 +619,8 @@ struct ChatTurnSummaryTests {
         store.setVisiblePieceIDs([ChatTurnCollapse.toggleID("u1")])
         await store.idle()
         #expect(store.candidateKeys == ["u1", "u3"])
-        #expect(model.digests.count == 1)
-        #expect(model.digests.first?.hasPrefix("Request: Fix the flaky login test") == true)
+        #expect(model.digests.count == 2)
+        #expect(model.digests.contains { $0.hasPrefix("Request: Fix the flaky login test") })
     }
 
     @Test func aRemountReusesTheSummary() async {

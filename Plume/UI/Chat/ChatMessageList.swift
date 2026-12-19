@@ -242,6 +242,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         .onChange(of: pendingToolUseIDs) { rebuildPieces() }
         .onChange(of: rebuildRequest) { rebuildPieces() }
         .onChange(of: turnExpansion.overrides) { rebuildPieces() }
+        .onChange(of: turnExpansion.expandedGroups) { rebuildPieces() }
         .onChange(of: settings.collapsesFinishedTurns) { rebuildPieces() }
         .onChange(of: turnSummaryInputs) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
@@ -295,8 +296,15 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     }
 
     /// Holds the reader on the toggle row, which both directions leave in
-    /// place: the turn's work opens and closes below it.
+    /// place: the turn's work opens and closes below it. `key` is a turn's
+    /// key, or a live turn's group's piece id.
     private func toggleTurn(_ key: String) {
+        if let row = pieces.first(where: { $0.id == key }), case .turnGroup(let group) = row.content {
+            // A live turn grows at the bottom, so a reader following it keeps following.
+            commands.hold(pieceID: key, overridingFollow: false)
+            turnExpansion.setExpanded(!group.isExpanded, group: group.id, turn: group.turnKey)
+            return
+        }
         let id = ChatTurnCollapse.toggleID(key)
         guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let toggle) = row.content
         else { return }
@@ -336,7 +344,8 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         ChatTurnCollapse.Policy(
             collapsesFinishedTurns: settings.collapsesFinishedTurns,
             overrides: turnExpansion.overrides,
-            sentAt: turnExpansion.sentAt
+            sentAt: turnExpansion.sentAt,
+            expandedGroups: turnExpansion.expandedGroups
         )
     }
 

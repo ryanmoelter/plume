@@ -207,21 +207,22 @@ final class ChatActivityPacing {
     var subagentPacers: [String: (work: SubagentLiveWork, pacer: ChatActivityPacer)] = [:]
 
     /// Feeds the newest turn's activity and calls into a copy of the pacer,
-    /// and puts that copy on the live toggle to draw. Nothing is kept until
-    /// `commit`, so a plan the list paces and then throws away, as it does
-    /// while a reply reveals after its turn, never moves the queue.
+    /// and puts that copy on the live turn's newest group to draw. Nothing
+    /// is kept until `commit`, so a plan the list paces and then throws
+    /// away, as it does while a reply reveals after its turn, never moves
+    /// the queue.
     func pace(_ plan: inout ChatTurnCollapse.Plan, at now: Date = Date()) {
-        let live = plan.newest.toggles.first { $0.value.activity != nil }
+        let live = plan.newest.live
         var next = pacer
         next.receive(
-            live?.value.activity,
+            live?.activity,
             calls: live == nil ? [] : plan.newest.liveCalls,
-            turn: live?.value.turnKey,
-            startedAt: live?.value.startedAt,
+            turn: live?.turnKey,
+            startedAt: live?.startedAt,
             at: now
         )
         proposed = next
-        if let live { plan.newest.toggles[live.key]?.pacer = next }
+        if live != nil { plan.newest.updateLiveGroup { $0.pacer = next } }
     }
 
     /// Keeps the pacer the last `pace` proposed, once the list knows which

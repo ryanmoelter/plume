@@ -58,6 +58,7 @@ enum ChatPieceSplitter {
                 followsSlashCommand: previousMessage?.slashCommandText != nil,
                 turnKey: member?.turnKey,
                 hiddenBlocks: member?.hiddenBlocks ?? [],
+                groups: member?.groups ?? [:],
                 dimensions: dimensions
             )
             if let reused = memo?.split(for: key) {
@@ -73,7 +74,7 @@ enum ChatPieceSplitter {
             // follows it, and a message whose only call the dock has taken
             // over draws nothing here and must not count as either.
             if !group.isEmpty {
-                previousMessageKind = ChatBlockSpacing.lastRenderedKind(
+                previousMessageKind = key.endsInGroup ? .toolCall : ChatBlockSpacing.lastRenderedKind(
                     key.shownBlocks,
                     hiddenToolUseIDs: messageHiddenToolUseIDs
                 ) ?? previousMessageKind
@@ -124,7 +125,17 @@ enum ChatPieceSplitter {
         var turnKey: String?
         /// The blocks a collapsed turn leaves out of this message.
         var hiddenBlocks = IndexSet()
+        /// The live turn's group rows, by the block each opens before.
+        var groups: [Int: ChatTurnCollapse.Group] = [:]
         let dimensions: Dimensions
+
+        /// Whether a group row is the last thing the message draws.
+        var endsInGroup: Bool {
+            guard let last = groups.keys.max() else { return false }
+            return !message.blocks.indices.contains {
+                $0 >= last && !hiddenBlocks.contains($0) && ChatBlockSpacing.isRendered(message.blocks[$0])
+            }
+        }
 
         /// The message's blocks less those its collapsed turn hides.
         var shownBlocks: [ChatBlock] {
@@ -159,6 +170,7 @@ enum ChatPieceSplitter {
         let followsSlashCommand: Bool
         let turnKey: String?
         let hiddenBlocks: IndexSet
+        let groups: [Int: ChatTurnCollapse.Group]
         let shownBlocks: [ChatBlock]
         let dimensions: Dimensions
 
@@ -173,6 +185,7 @@ enum ChatPieceSplitter {
             followsSlashCommand = key.followsSlashCommand
             turnKey = key.turnKey
             hiddenBlocks = key.hiddenBlocks
+            groups = key.groups
             shownBlocks = key.shownBlocks
             dimensions = key.dimensions
         }
@@ -261,6 +274,15 @@ enum ChatPieceSplitter {
         var lastMarkdownPieceIndex: Int?
 
         for (blockIndex, block) in message.blocks.enumerated() {
+            if let group = context.groups[blockIndex] {
+                result.append(groupPiece(group, in: context, leading: result.isEmpty
+                    ? ChatBlockSpacing.rowTopInset(previous: context.previousMessageKind, current: .toolCall, dimensions: context.dimensions)
+                    : ChatBlockSpacing.blockTopInset(
+                        previous: previousBlockKind, current: .toolCall, role: message.role, dimensions: context.dimensions
+                    )))
+                previousBlockKind = .toolCall
+                previousWasNote = false
+            }
             // A block that draws nothing takes no item and does not space
             // what follows it — an empty lazy item is exactly the kind of
             // near-zero height the ceiling exists to keep away from.
@@ -696,6 +718,18 @@ enum ChatPieceSplitter {
     /// The row closing a collapsible agent message, under either label, so
     /// the list keeps one row and moves it rather than swapping two.
     static func agentMessageToggleID(_ key: String) -> String { "\(key)/toggle" }
+
+    /// A live turn's run of work, spaced like the tool rows it folds.
+    private static func groupPiece(_ group: ChatTurnCollapse.Group, in context: MessageContext, leading: CGFloat) -> ChatPiece {
+        ChatPiece(
+            id: group.id,
+            messageID: context.message.id,
+            role: context.message.role,
+            content: .turnGroup(group),
+            wash: context.message.role == .assistant ? context.wash : .none,
+            topInset: leading
+        )
+    }
 
     /// The row opening a turn. It stands apart from the user's
     /// message above and spaces what follows it like a tool row, so the

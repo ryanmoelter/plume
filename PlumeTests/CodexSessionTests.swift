@@ -257,8 +257,9 @@ struct CodexSessionTests {
 
         let live = try #require(store.transcript(forTab: tab)).messages
         let running = ChatTurnCollapse.plan(for: live, status: .working, policy: .init())
-        #expect(running.member("a#answer")?.isHidden == true)
-        #expect(running.toggle(before: "a#tool")?.activity != nil)
+        #expect(running.member("a#answer")?.isHidden == false)
+        #expect(running.newest.live?.activity != nil)
+        #expect(running.newest.liveGroup == nil)
 
         client.receive(#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"a","status":"completed","items":[]}}}"#)
         let completed = try #require(store.transcript(forTab: tab)).messages

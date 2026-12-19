@@ -869,7 +869,7 @@ enum ChatReveal {
         case let .listSegment(segment): segment.items.reduce(0) { $0 + length(of: $1.text) }
         case .thinking, .toolCall, .injected, .slashCommandPrompt, .agentPeer, .agentMessageToggle, .notice, .image,
              .working, .waitingOnSubagents: 0
-        case .turnToggle, .turnSummary: 0
+        case .turnToggle, .turnGroup, .turnSummary: 0
         }
     }
 

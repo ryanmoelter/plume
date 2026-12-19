@@ -287,7 +287,7 @@ enum ChatOutlineBuilder {
             toolCallWeight
         case .agentMessageToggle:
             0
-        case .turnToggle, .turnSummary:
+        case .turnToggle, .turnGroup, .turnSummary:
             0
         case .notice(let notice):
             proseWeight(of: notice.title, block: nil)

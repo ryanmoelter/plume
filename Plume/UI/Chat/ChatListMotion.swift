@@ -83,8 +83,8 @@ enum ChatListMotion {
             return [:]
         }
         let row = current.first { piece in
-            guard !previousIDs.contains(piece.id), case .turnToggle(let toggle) = piece.content else { return false }
-            return toggle.activity != nil && !toggle.isExpanded
+            guard !previousIDs.contains(piece.id), case .turnGroup(let group) = piece.content else { return false }
+            return group.activity != nil && !group.isExpanded
         }
         return row.map { [$0.id: indicator.id] } ?? [:]
     }

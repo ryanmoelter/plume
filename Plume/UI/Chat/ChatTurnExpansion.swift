@@ -15,6 +15,9 @@ import Foundation
 @Observable
 final class ChatTurnExpansion {
     private(set) var overrides: [String: Bool] = [:]
+    /// `ChatTurnCollapse.Policy.expandedGroups`: the live turns' groups the
+    /// reader opened.
+    private(set) var expandedGroups: [String: Set<String>] = [:]
     /// `ChatTurnCollapse.Policy.sentAt`: when the user sent each turn whose
     /// optimistic row a transcript copy replaced, keyed by the copy.
     @ObservationIgnored private(set) var sentAt: [String: Date] = [:]
@@ -29,6 +32,12 @@ final class ChatTurnExpansion {
         openedByFind[key] = nil
         guard overrides[key] != isExpanded else { return }
         overrides[key] = isExpanded
+    }
+
+    func setExpanded(_ isExpanded: Bool, group id: String, turn key: String) {
+        var groups = expandedGroups[key] ?? []
+        if isExpanded { groups.insert(id) } else { groups.remove(id) }
+        expandedGroups[key] = groups.isEmpty ? nil : groups
     }
 
     /// Moves the turn an optimistic row opened to the key of the transcript
@@ -55,6 +64,7 @@ final class ChatTurnExpansion {
         let sentTimes = Dictionary(departed.map { ($0.id, $0.timestamp) }) { first, _ in first }
         for (old, new) in ChatListMotion.pairs(departed: ordered, arrived: arrived) {
             if let value = overrides.removeValue(forKey: old) { overrides[new] = value }
+            if let groups = expandedGroups.removeValue(forKey: old) { expandedGroups[new] = groups }
             if let replaced = openedByFind.removeValue(forKey: old) { openedByFind[new] = replaced }
             if let sent = sentTimes[old] ?? nil { sentAt[new] = sent }
             moved[old] = new

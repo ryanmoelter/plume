@@ -136,15 +136,23 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(1)) == .waitingForYou)
     }
 
+    private func livePlan(_ activity: Activity) -> ChatTurnCollapse.Plan {
+        var plan = ChatTurnCollapse.Plan()
+        plan.newest.live = .init(turnKey: "u1", activity: activity)
+        plan.newest.liveGroupPlace = .init(messageID: "a1", block: 0)
+        plan.newest.members["a1"] = .init(turnKey: "u1", groups: [0: .init(
+            id: "a1/0/group", turnKey: "u1", isExpanded: false, label: "Read a file", activity: activity
+        )])
+        return plan
+    }
+
     /// The tab's pacer outlives the list, so coming back after a while
     /// shows the newest activity rather than the backlog it left.
     @Test func aRemountDoesNotReplayTheBacklog() {
         let tabID = UUID()
         defer { ChatActivityPacing.forget(tabID: tabID) }
         func plan(_ activity: Activity) -> ChatTurnCollapse.Plan {
-            var plan = ChatTurnCollapse.Plan()
-            plan.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, activity: activity)
-            return plan
+            livePlan(activity)
         }
         for (index, name) in ["A", "B", "C", "D"].enumerated() {
             var paced = plan(tool(name))
@@ -153,9 +161,9 @@ struct ChatActivityPacerTests {
         }
         var remounted = plan(tool("D"))
         ChatActivityPacing.forTab(tabID).pace(&remounted, at: at(30))
-        let toggle = remounted.newest.toggles["a1"]
-        #expect(toggle?.pacer?.displayed(at: at(30)) == tool("D"))
-        #expect(toggle?.pacer?.nextChange(after: at(30)) == nil)
+        let group = remounted.newest.liveGroup
+        #expect(group?.pacer?.displayed(at: at(30)) == tool("D"))
+        #expect(group?.pacer?.nextChange(after: at(30)) == nil)
     }
 
     @Test func theControlValueNamesWhatShowsAndWhatIsNewest() {
@@ -281,15 +289,13 @@ struct ChatActivityPacerTests {
     /// A plan paced and thrown away leaves the queue as it was.
     @Test func onlyTheCommittedPlanMovesThePacer() {
         let pacing = ChatActivityPacing()
-        var live = ChatTurnCollapse.Plan()
-        live.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, activity: tool("Read"))
+        var live = livePlan(tool("Read"))
         pacing.pace(&live, at: at(0))
         pacing.commit()
         var finished = ChatTurnCollapse.Plan()
         finished.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, duration: 3)
         pacing.pace(&finished, at: at(0.1))
-        var held = ChatTurnCollapse.Plan()
-        held.newest.toggles["a1"] = .init(turnKey: "u1", isExpanded: false, activity: tool("Bash"))
+        var held = livePlan(tool("Bash"))
         pacing.pace(&held, at: at(0.2))
         pacing.commit()
         #expect(pacing.pacer.turnKey == "u1")
