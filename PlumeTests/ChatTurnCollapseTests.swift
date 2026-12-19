@@ -28,6 +28,13 @@ struct ChatTurnCollapseTests {
         )
     }
 
+    @Test func onlyAFinishedTurnHoldsTheReaderOnItsToggle() {
+        let live = Toggle(turnKey: "a", isExpanded: false, activity: .working)
+        let finished = Toggle(turnKey: "b", isExpanded: false, duration: 12)
+        #expect(!live.holdsReaderOnToggle)
+        #expect(finished.holdsReaderOnToggle)
+    }
+
     private let endTurn = "end_turn"
 
     private func toolCall(_ id: String, interactive: InteractiveToolPayload? = nil, result: String? = nil) -> ChatBlock {
