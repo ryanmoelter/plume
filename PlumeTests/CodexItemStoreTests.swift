@@ -70,9 +70,11 @@ struct CodexItemStoreTests {
         try #require(store.isRestoring(forTab: tabID), "the T1 load finished before the rebind could interrupt it")
 
         store.bind(tabID: tabID, threadID: "T2")
+        #expect(!store.isRestoring(forTab: tabID))
         await restore.value
 
         #expect(!store.isRestoring(forTab: tabID))
+        #expect(!store.restoreFoundNoHistory(forTab: tabID))
     }
 
     @Test func completedPlanIsDockedAndRemainsInChatHistory() throws {

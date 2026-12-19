@@ -21,6 +21,7 @@ nonisolated struct DispatchTimeoutScheduler: TimeoutScheduler {
     }
 
     var clock: Clock = .uptime
+    var queue: DispatchQueue = .global()
 
     func schedule(after delay: Duration, _ action: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
         let isCancelled = Mutex(false)
@@ -30,8 +31,8 @@ nonisolated struct DispatchTimeoutScheduler: TimeoutScheduler {
             if !isCancelled.withLock({ $0 }) { action() }
         }
         switch clock {
-        case .uptime: DispatchQueue.global().asyncAfter(deadline: .now() + interval, execute: run)
-        case .wall: DispatchQueue.global().asyncAfter(wallDeadline: .now() + interval, execute: run)
+        case .uptime: queue.asyncAfter(deadline: .now() + interval, execute: run)
+        case .wall: queue.asyncAfter(wallDeadline: .now() + interval, execute: run)
         }
         return { isCancelled.withLock { $0 = true } }
     }
