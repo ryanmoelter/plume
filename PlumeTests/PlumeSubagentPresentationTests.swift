@@ -4,6 +4,28 @@ import Testing
 
 @MainActor
 struct PlumeSubagentPresentationTests {
+    @Test(arguments: [PlumeMCPTool.startSession.qualifiedName, PlumeMCPTool.startSession.codexName])
+    func manualApprovalNamesTheSubagentProvider(_ tool: String) {
+        var input: [String: JSONValue] = [
+            "title": .string("Review"), "prompt": .string("Review the change"),
+            "initiation": .string("user_asked"), "presentation": .string("subagent")
+        ]
+        func title() -> String {
+            PendingPermission(
+                id: "request", toolName: tool, displayName: "Start child session",
+                input: input, description: nil, decisionReason: nil, toolUseID: nil, agentID: nil, interactive: nil
+            ).approvalTitle
+        }
+        #expect(title() == "Start Claude Code subagent")
+        input["provider"] = .string("codex")
+        #expect(title() == "Start Codex subagent")
+        input["proposal_id"] = .string("task_0123abcd")
+        #expect(title() == "Start child session")
+        input["proposal_id"] = nil
+        input["presentation"] = .string("tab")
+        #expect(title() == "Start child session")
+    }
+
     @Test(arguments: AgentProviderKind.allCases)
     func providerAndActivityFollowTheChild(_ provider: AgentProviderKind) {
         let child = TaskTab(kind: .agent, orderIndex: 0)

@@ -1,5 +1,16 @@
 import SwiftUI
 
+extension PendingPermission {
+    var approvalTitle: String {
+        guard PlumeMCPTool.startSession.matches(toolName),
+              StartSessionCall.proposalID(input) == nil,
+              case .success(let request) = StartSessionRequest.parse(input),
+              request.initiation == .userAsked, request.presentation == .subagent
+        else { return displayName }
+        return "Start \(request.provider.displayName) subagent"
+    }
+}
+
 /// One ordinary tool call waiting on approval — Bash, Write, Edit and the
 /// rest, whose request carries no structured interactive payload.
 ///
@@ -72,7 +83,7 @@ struct PermissionRequestRow: View, ThemedView {
 
     private var header: some View {
         DecisionCardHeader(
-            title: permission.displayName,
+            title: permission.approvalTitle,
             symbol: StatusSymbol.permission.name,
             subject: .consequential,
             trailing: permission.agentID == nil

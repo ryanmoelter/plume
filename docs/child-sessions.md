@@ -10,7 +10,7 @@ For example, a Claude Code parent can ask Codex to review a change with `mcp__pl
 
 A tab can start child tabs down to three generations below the original tab. A great-grandchild can still run a subagent. A subagent can message its parent but cannot start sessions. Any tab can send a follow-up to its direct child by session ID, even after the child finishes. A child addresses its own parent as `"parent"`. This relationship works across providers and tasks. Unrelated sessions cannot message one another.
 
-`PlumeSubagentStore` keeps subagents in memory. A subagent has no tab in the task, and its permission requests appear in the parent's chat. Like a native subagent, it uses its parent’s `PLUME_TAB_ID` for CLI commands and device leases. Closing a subagent or its parent releases the subagent. Closing a parent leaves separate child tabs open.
+`PlumeSubagentStore` keeps subagents in memory. A subagent has no tab in the task, and its permission requests appear in the parent's chat. For direct subagent starts, the approval heading names the provider, such as “Start Codex subagent”. Like a native subagent, it uses its parent’s `PLUME_TAB_ID` for CLI commands and device leases. Closing a subagent or its parent releases the subagent. Closing a parent leaves separate child tabs open.
 
 The code lives in `Plume/Agent/ChildSessions/`. Claude Code uses `mcp_message` and Codex uses app-server dynamic tools. See `docs/headless-protocol.md` and `docs/codex-protocol.md` for their wire shapes.
 
