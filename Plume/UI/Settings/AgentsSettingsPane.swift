@@ -137,6 +137,35 @@ struct AgentsSettingsPane: View {
                     Toggle("Show full access", isOn: $settings.showsCodexFullAccess)
                 }
             }
+
+            if isInstalled(.antigravity) {
+                Section {
+                    LabeledContent("Auto-compact limit") {
+                        TextField(
+                            "Auto-compact limit",
+                            text: $settings.antigravityAutoCompactOverride,
+                            prompt: Text("Default (e.g. 300K or 80%)")
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
+                        .frame(width: 220)
+                        .plumeID(
+                            AccessibilityID.settingsAntigravityAutoCompactField,
+                            value: settings.antigravityAutoCompactOverride,
+                            setValue: { settings.antigravityAutoCompactOverride = $0 }
+                        )
+                    }
+                } header: {
+                    Text(AgentProviderKind.antigravity.sectionHeaderTitle)
+                } footer: {
+                    if isAntigravityAutoCompactInvalid {
+                        Text("Use a token count like 300K, 0.5M, 700000, or a percentage like 80%.")
+                            .foregroundStyle(.red)
+                    } else {
+                        Text("Sets AGY_CLI_AUTO_COMPACT_OVERRIDE for new Antigravity sessions. Takes effect on next session start.")
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
     }
@@ -195,6 +224,11 @@ struct AgentsSettingsPane: View {
               let resolved = ClaudeCodeSettingsResolver.resolvedDefaultPermissionMode()
         else { return mode.label }
         return "Follow Claude Code (\(resolved.label))"
+    }
+
+    private var isAntigravityAutoCompactInvalid: Bool {
+        !settings.antigravityAutoCompactOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && settings.validatedAntigravityAutoCompactOverride == nil
     }
 
     private func isInstalled(_ provider: AgentProviderKind) -> Bool {

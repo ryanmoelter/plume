@@ -6,7 +6,13 @@ How Plume talks to `agy acp`. Sibling of `docs/headless-protocol.md` (Claude Cod
 
 ## Transport
 
-`agy acp` speaks newline-delimited JSON-RPC 2.0 over stdin/stdout via `AgentProcess`. `ACPCommand.arguments()` builds `["agy", "acp"]`, and `AgentProcess` wraps it in a login shell so `agy` resolves on `PATH` even when Plume launches from Finder. `ACPCommand.environment(taskID:tabID:)` injects Plume's tab/task/socket environment variables.
+`agy acp` speaks newline-delimited JSON-RPC 2.0 over stdin/stdout via `AgentProcess`. `ACPCommand.arguments()` builds `["agy", "acp"]`, and `AgentProcess` wraps it in a login shell so `agy` resolves on `PATH` even when Plume launches from Finder. `ACPCommand.environment(taskID:tabID:autoCompactOverride:)` injects Plume's tab/task/socket environment variables, and when Settings ▸ Agents ▸ Antigravity (Beta) ▸ Auto-compact limit holds a valid override, sets `AGY_CLI_AUTO_COMPACT_OVERRIDE` for new sessions:
+
+- Percentage (`<unsigned-decimal>%`): `0 < pct <= 100` (e.g. `80%`, `75.5%`, `100%`).
+- Shorthand (`<unsigned-decimal>K`/`k` or `M`/`m`): decimal multipliers (`K` = `1_000`, `M` = `1_000_000`), floored integer in `1...4_294_967_295` (`UInt32.max`) (e.g. `300K`, `0.5M`, `1.25m`).
+- Raw unsigned base-10 integer: in `1...4_294_967_295` (e.g. `700000`).
+
+Blank or invalid values are omitted so Plume leaves `agy`'s default (or any inherited process environment variable) untouched.
 
 Envelope handling lives in `ACPRPC` and `ACPClient` (`Plume/Agent/Antigravity/`):
 

@@ -135,6 +135,7 @@ enum AccessibilityID {
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
     static let settingsAlwaysShowsCreditAndFableQuotaToggle = "settings-always-shows-credit-and-fable-quota-toggle"
     static let settingsReadsClaudeUsageToggle = "settings-reads-claude-usage-toggle"
+    static let settingsAntigravityAutoCompactField = "settings-antigravity-auto-compact-field"
     static let settingsRemoteControlForNewSessionsPicker = "settings-remote-control-for-new-sessions-picker"
     static let settingsSidebarColorsTaskIconsToggle = "settings-sidebar-colors-task-icons-toggle"
     static let settingsSidebarTwoToneIconsToggle = "settings-sidebar-two-tone-icons-toggle"

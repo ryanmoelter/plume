@@ -103,7 +103,9 @@ final class ACPClient {
             }
         )
         try handler.start(
-            arguments: ACPCommand.arguments(),
+            arguments: ACPCommand.arguments(
+                autoCompactOverride: environment[ACPCommand.autoCompactOverrideEnvironmentKey]
+            ),
             workingDirectory: workingDirectory.isEmpty ? nil : workingDirectory,
             environment: environment
         )

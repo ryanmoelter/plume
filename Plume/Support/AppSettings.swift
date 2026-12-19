@@ -94,6 +94,7 @@ final class AppSettings {
         static let showsBypassPermissions = "showsBypassPermissions"
         static let showsCodexFullAccess = "showsCodexFullAccess"
         static let defaultCodexCollaborationModeRaw = "defaultCodexCollaborationModeRaw"
+        static let antigravityAutoCompactOverride = "antigravityAutoCompactOverride"
         static let shortcutBindings = "shortcutBindings"
         static let hasPromptedForFullDiskAccess = "hasPromptedForFullDiskAccess"
         static let bundledSkillsPromptDismissed = "bundledSkillsPromptDismissed"
@@ -194,6 +195,8 @@ final class AppSettings {
 
         self.defaultCodexCollaborationMode = defaults.string(forKey: Key.defaultCodexCollaborationModeRaw)
             .flatMap(CodexCollaborationMode.init(rawValue:)) ?? .default
+
+        self.antigravityAutoCompactOverride = defaults.string(forKey: Key.antigravityAutoCompactOverride) ?? ""
 
         let storedEffort = defaults.string(forKey: Key.defaultEffortRaw)
             .flatMap { raw in AgentEffort.allCases.first { $0.rawValue == raw } } ?? Self.defaultEffort
@@ -597,6 +600,21 @@ final class AppSettings {
         didSet {
             defaults.set(defaultCodexCollaborationMode.rawValue, forKey: Key.defaultCodexCollaborationModeRaw)
         }
+    }
+
+    /// Optional override for `agy`'s `AGY_CLI_AUTO_COMPACT_OVERRIDE` environment
+    /// variable (e.g. `"300K"`, `"0.5M"`, `"700000"`, or `"80%"`). Empty leaves
+    /// `agy`'s default untouched; takes effect on the next session start.
+    var antigravityAutoCompactOverride: String {
+        didSet {
+            defaults.set(antigravityAutoCompactOverride, forKey: Key.antigravityAutoCompactOverride)
+        }
+    }
+
+    /// Validated `antigravityAutoCompactOverride` accepted by `agy`, or `nil`
+    /// when blank or invalid.
+    var validatedAntigravityAutoCompactOverride: String? {
+        ACPCommand.validatedAutoCompactOverride(antigravityAutoCompactOverride)
     }
 
     var defaultCodexPermissionProfile: AgentPermissionPreset {

@@ -201,6 +201,23 @@ struct AppSettingsTests {
         #expect(settings.defaultEffort == .xhigh)
     }
 
+    @Test func antigravityAutoCompactOverrideDefaultsEmptyPersistsAndValidates() {
+        let defaults = makeDefaults()
+        let initial = AppSettings(defaults: defaults)
+        #expect(initial.antigravityAutoCompactOverride == "")
+        #expect(initial.validatedAntigravityAutoCompactOverride == nil)
+
+        initial.antigravityAutoCompactOverride = " 300K \n"
+        let reloadedValid = AppSettings(defaults: defaults)
+        #expect(reloadedValid.antigravityAutoCompactOverride == " 300K \n")
+        #expect(reloadedValid.validatedAntigravityAutoCompactOverride == "300K")
+
+        reloadedValid.antigravityAutoCompactOverride = "100.1%"
+        let reloadedInvalid = AppSettings(defaults: defaults)
+        #expect(reloadedInvalid.antigravityAutoCompactOverride == "100.1%")
+        #expect(reloadedInvalid.validatedAntigravityAutoCompactOverride == nil)
+    }
+
     @Test func showsPullRequestStatusDefaultsToOnWhenUnset() {
         let settings = AppSettings(defaults: makeDefaults())
         #expect(settings.showsPullRequestStatus)
