@@ -72,7 +72,7 @@ nonisolated struct StartSessionRequest: Equatable {
                   let provider = AgentProviderKind(rawValue: raw),
                   supported.contains(provider)
             else {
-                return .failure(.invalid("provider must be \(supported.map(\.rawValue).joined(separator: " or "))"))
+                return .failure(.invalid("provider must be \(Self.formattedList(supported.map(\.rawValue)))"))
             }
             request.provider = provider
         }
@@ -127,6 +127,16 @@ nonisolated struct StartSessionRequest: Equatable {
         }
         request.wakeWhenDone = arguments["wake_when_done"]?.boolValue ?? true
         return .success(request)
+    }
+
+    /// Formats a list like `"a"`, `"a or b"`, or `"a, b, or c"`.
+    private static func formattedList(_ items: [String]) -> String {
+        switch items.count {
+        case 0: ""
+        case 1: items[0]
+        case 2: "\(items[0]) or \(items[1])"
+        default: items.dropLast().joined(separator: ", ") + ", or " + items[items.count - 1]
+        }
     }
 
     /// A fork launches where the parent's transcript is, so it shares the

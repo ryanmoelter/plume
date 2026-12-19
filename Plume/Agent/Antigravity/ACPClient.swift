@@ -50,7 +50,7 @@ final class ACPClient {
     }
 
     private var process: AgentProcess?
-    private let launchesProcess: Bool
+    let launchesProcess: Bool
     private(set) var writeLine: ((String) -> Bool)?
     private var lifecycleGeneration = 0
     private var nextRequestNumber = 0
@@ -114,7 +114,11 @@ final class ACPClient {
     }
 
     @discardableResult
-    func request(_ method: String, params: JSONValue = .object([:])) async throws -> JSONValue {
+    func request(
+        _ method: String,
+        params: JSONValue = .object([:]),
+        onSent: (() -> Void)? = nil
+    ) async throws -> JSONValue {
         nextRequestNumber += 1
         let id = ACPRPC.RequestID.number(nextRequestNumber)
         let line = ACPRPC.encodeRequest(id: id, method: method, params: params)
@@ -124,6 +128,7 @@ final class ACPClient {
                 pending.removeValue(forKey: id)?.resume(throwing: Failure.notRunning)
                 return
             }
+            onSent?()
         }
     }
 

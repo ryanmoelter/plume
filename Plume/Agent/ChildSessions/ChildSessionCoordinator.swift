@@ -124,6 +124,45 @@ final class ChildSessionCoordinator {
         }
     }
 
+    func attach(to session: AntigravitySession, tab: TaskTab) {
+        let tabID = tab.id
+        let role: PlumeMCPServer.Role = tab.isChildSession ? .child(parentID: tab.parentTabIDRaw) : .parent
+        session.mcpServer = PlumeMCPServer(
+            role: { [weak tab] in
+                guard let tab, tab.isChildSession else { return .parent }
+                return .child(parentID: tab.parentTabIDRaw)
+            },
+            parentProvider: .antigravity,
+            eagerForAntigravity: true,
+            proposalPermissionMode: { [weak tab] id in
+                guard let tab else { return nil }
+                let proposal = ChildSessionProposalStore(json: tab.childProposalsJSON).proposal(id: id)
+                return proposal?.permissionMode.flatMap(PermissionMode.recognizing)
+            },
+            callTool: { [weak self, weak tab] call in
+                guard let self, let tab, tab.isLive else { return .failure("This session's tab is closed.") }
+                return await self.handle(call, from: tab, forkCut: nil, approvedByUser: false)
+            }
+        )
+        session.childSessionInstructions = ChildSessionFormats.antigravityInstructions(for: role)
+        session.userMessagePreamble = { [weak self] in self?.takePreamble(forParent: tabID) }
+        session.onHostMessagesWritten = { [weak self, weak tab] messages in
+            guard let self, let tab else { return }
+            self.recordReplies(in: messages, sent: true, toParent: tab)
+        }
+        session.onTurnFinished = { [weak self, weak tab] outcome in
+            guard let self, let tab, tab.isLive else { return }
+            self.turnFinished(in: tab, outcome: outcome)
+        }
+        session.onHostMessagesReturned = { [weak self, weak tab] messages in
+            guard let self, let tab, tab.isLive else { return }
+            self.hostMessagesReturned(messages, by: tab)
+            if messages.contains(where: \.isFromParent), let parent = self.parent(of: tab) {
+                self.recheckWake(of: parent)
+            }
+        }
+    }
+
     func tabForgotten(_ tabID: UUID) {
         for child in PlumeSubagentStore.shared.children(of: tabID) {
             PlumeSubagentStore.shared.forget(child)
@@ -144,7 +183,10 @@ final class ChildSessionCoordinator {
     func childClosing(_ child: TaskTab) {
         guard let parent = parent(of: child) else { return }
         let session = AgentSessionManager.shared.existingSession(for: child.id)
-        let unread = (session as? HeadlessSession)?.unreadHostMessages ?? (session as? CodexSession)?.unreadHostMessages ?? []
+        let unread = (session as? HeadlessSession)?.unreadHostMessages
+            ?? (session as? CodexSession)?.unreadHostMessages
+            ?? (session as? AntigravitySession)?.unreadHostMessages
+            ?? []
         for case .fromParent(let text)? in unread.map(\.origin) {
             let note = ChildSessionFormats.messageRemovedNote(child: participant(child), text: text, .closed)
             hold([.init(childID: child.id, text: note, kind: .message)], for: parent)
@@ -761,10 +803,14 @@ final class ChildSessionCoordinator {
             else {
                 return .failure(.failed("Session \(to) could not be reached."))
             }
-            if working, request.sendNow,
-               let headless = AgentSessionManager.shared.existingSession(for: target.id) as? HeadlessSession {
-                headless.sendNow(appending: [])
-                sentNow = headless.queue.isEmpty
+            if working, request.sendNow {
+                if let headless = AgentSessionManager.shared.existingSession(for: target.id) as? HeadlessSession {
+                    headless.sendNow(appending: [])
+                    sentNow = headless.queue.isEmpty
+                } else if let antigravity = AgentSessionManager.shared.existingSession(for: target.id) as? AntigravitySession {
+                    antigravity.sendNow(appending: [])
+                    sentNow = antigravity.queue.isEmpty
+                }
             }
         }
         let delivery = SendMessageRequest.delivery(working: working, sendNow: request.sendNow, sentNow: sentNow)
@@ -909,6 +955,9 @@ final class ChildSessionCoordinator {
             if let codex = session as? CodexSession, codex.isWorking || codex.hasPendingParentBrief {
                 return (tab.id, codex.workingSince)
             }
+            if let antigravity = session as? AntigravitySession, antigravity.isWorking || antigravity.hasPendingParentBrief {
+                return (tab.id, antigravity.workingSince)
+            }
             return nil
         }
     }
@@ -1037,12 +1086,16 @@ final class ChildSessionCoordinator {
             session.submitFromHost(blocks: message.wire, display: message.display, origin: message.origin)
         } else if let session = session as? CodexSession {
             session.submit(QueuedMessage(parts: [.host(message)]))
+        } else if let session = session as? AntigravitySession {
+            session.submit(QueuedMessage(parts: [.host(message)]))
         }
     }
 
     private func isWorking(_ tab: TaskTab) -> Bool {
         let session = AgentSessionManager.shared.existingSession(for: tab.id)
-        return session?.isWorking == true || (session as? CodexSession)?.hasPendingParentBrief == true
+        return session?.isWorking == true
+            || (session as? CodexSession)?.hasPendingParentBrief == true
+            || (session as? AntigravitySession)?.hasPendingParentBrief == true
     }
 
     /// The open tab that started `tab`, in any task.
@@ -1075,9 +1128,13 @@ final class ChildSessionCoordinator {
                 model = nil
                 effort = nil
             case .antigravity:
-                permissionMode = .manual
-                model = nil
-                effort = nil
+                let session = AgentSessionManager.shared.existingSession(for: tab.id) as? AntigravitySession
+                let running = session.flatMap { $0.hasExited ? nil : $0 }
+                permissionMode = running?.permissionMode
+                    ?? tab.permissionModeRaw.flatMap(AntigravitySession.permissionMode(forModeID:))
+                    ?? .manual
+                model = running?.model ?? tab.model
+                effort = running?.effort ?? tab.effort
             }
         }
 

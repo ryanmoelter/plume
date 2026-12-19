@@ -97,6 +97,17 @@ Model (`category: "model"`), mode (`category: "mode"`), and thought level (`cate
 
 Interrupting a running turn sends the `session/cancel` notification (`{sessionId}`), cancels any pending permission requests with `outcome: "cancelled"`, and waits for the in-flight `session/prompt` request to resolve with `stopReason: "cancelled"`.
 
+## Cross-provider child sessions (`PlumeMCPHTTPBridge`)
+
+Antigravity supports full Claude ↔ Codex ↔ Antigravity child sessions (`AgentProviderKind.antigravity.supportsChildSessions == true`, `supportsFork == false`).
+
+- **HTTP bridge (`Plume/Agent/Antigravity/PlumeMCPHTTPBridge.swift`)**: because `agy acp` advertises `mcpCapabilities.http: true`, each real Antigravity launch with an attached `PlumeMCPServer` starts a loopback-only (`127.0.0.1`, ephemeral port `0`) Streamable HTTP/1.1 MCP server exposing `/mcp`.
+  - Every instance generates a 256-bit random `Bearer` token (`SecRandomCopyBytes`, hex-encoded), checked with constant-time comparison (`401 Unauthorized` on missing/wrong header or scheme).
+  - Handles `POST /mcp` (`200 OK` JSON-RPC reply or `202 Accepted` for notifications; `400` on invalid JSON; `413` above 4 MB body limit for `Content-Length` or `Transfer-Encoding: chunked`), `DELETE /mcp` (`200 OK`), and `GET /mcp` (`405 Method Not Allowed` with `Allow: POST, DELETE`). Other paths return `404 Not Found`.
+  - `acpServerConfig()` emits `{type: "http", name: "plume", url: "http://127.0.0.1:<port>/mcp", headers: [{name: "Authorization", value: "Bearer <token>"}]}`.
+- **Eager loading**: `ACPRPC.sessionNewParams`, `sessionLoadParams`, and `sessionResumeParams` accept `eagerMcpServers: [String]`, setting `_meta.antigravity.eagerMcpServers` (while preserving `_meta.antigravity.systemPrompt.append` on `session/new`). When `PlumeMCPServer` is created with `eagerForAntigravity: true`, every tool returned by `tools/list` includes `_meta["antigravity/alwaysLoad"] = true`, and `tools/call` synthesizes `antigravity-mcp-<UUID>` if `_meta` lacks a tool call id so `offer` cards always have an anchor.
+- **Instructions & turn lifecycle**: `ChildSessionCoordinator.attach(to:tab:)` attaches `PlumeMCPServer(parentProvider: .antigravity, eagerForAntigravity: true)` and `ChildSessionFormats.antigravityInstructions(for:)`, which `AntigravitySession` joins with `ACPCommand.systemPromptAppend()` in `session/new`. `AntigravitySession` tracks `QueuedMessage` parts, `hasPendingParentBrief`, `userMessagePreamble`, `onHostMessagesWritten` (fired synchronously via `ACPClient.request(..., onSent:)` when `session/prompt` hits the wire), `onTurnFinished` (with `replyText` and `replyID` extracted from new assistant markdown items in `AntigravityItemStore`), and `onHostMessagesReturned` (on queue removal, failed pre-write send, `stop()`, and exit).
+
 ## Usage quotas and polling (`agy usage --json`)
 
 Antigravity account quota is polled out-of-band via `agy usage --json` in `AntigravityUsagePoller` (`Plume/Agent/Antigravity/AntigravityUsagePoller.swift`) and persisted in `AntigravityQuotaStore` (`Plume/Agent/Antigravity/AntigravityQuotaStore.swift`).

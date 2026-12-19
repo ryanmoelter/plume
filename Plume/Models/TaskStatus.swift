@@ -279,7 +279,7 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Sendable, Identifiable
     var supportsDynamicEfforts: Bool { self == .codex || self == .antigravity }
     var supportsAdditionalDirectories: Bool { self == .claudeCode || self == .codex }
     var supportsRemoteControl: Bool { self == .claudeCode || self == .codex }
-    var supportsChildSessions: Bool { self == .claudeCode || self == .codex }
+    var supportsChildSessions: Bool { self == .claudeCode || self == .codex || self == .antigravity }
 
     func resolvedTransport(preferring preferred: AgentTransport) -> AgentTransport {
         supportedTransports.contains(preferred) ? preferred : supportedTransports[0]

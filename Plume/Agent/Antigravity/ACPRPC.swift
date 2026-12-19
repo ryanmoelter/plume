@@ -209,24 +209,39 @@ nonisolated enum ACPRPC {
         ])
     }
 
+    private static func antigravityMeta(
+        systemPromptAppend: String? = nil,
+        eagerMcpServers: [String] = []
+    ) -> JSONValue? {
+        var antigravity: [String: JSONValue] = [:]
+        if let append = systemPromptAppend?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !append.isEmpty {
+            antigravity["systemPrompt"] = .object([
+                "append": .string(append)
+            ])
+        }
+        if !eagerMcpServers.isEmpty {
+            antigravity["eagerMcpServers"] = .array(eagerMcpServers.map(JSONValue.string))
+        }
+        guard !antigravity.isEmpty else { return nil }
+        return .object(["antigravity": .object(antigravity)])
+    }
+
     static func sessionNewParams(
         cwd: String,
         mcpServers: [JSONValue] = [],
-        systemPromptAppend: String? = nil
+        systemPromptAppend: String? = nil,
+        eagerMcpServers: [String] = []
     ) -> JSONValue {
         var params: [String: JSONValue] = [
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
         ]
-        if let append = systemPromptAppend?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !append.isEmpty {
-            params["_meta"] = .object([
-                "antigravity": .object([
-                    "systemPrompt": .object([
-                        "append": .string(append)
-                    ])
-                ])
-            ])
+        if let meta = antigravityMeta(
+            systemPromptAppend: systemPromptAppend,
+            eagerMcpServers: eagerMcpServers
+        ) {
+            params["_meta"] = meta
         }
         return .object(params)
     }
@@ -234,25 +249,35 @@ nonisolated enum ACPRPC {
     static func sessionLoadParams(
         sessionID: String,
         cwd: String,
-        mcpServers: [JSONValue] = []
+        mcpServers: [JSONValue] = [],
+        eagerMcpServers: [String] = []
     ) -> JSONValue {
-        .object([
+        var params: [String: JSONValue] = [
             "sessionId": .string(sessionID),
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
-        ])
+        ]
+        if let meta = antigravityMeta(eagerMcpServers: eagerMcpServers) {
+            params["_meta"] = meta
+        }
+        return .object(params)
     }
 
     static func sessionResumeParams(
         sessionID: String,
         cwd: String,
-        mcpServers: [JSONValue] = []
+        mcpServers: [JSONValue] = [],
+        eagerMcpServers: [String] = []
     ) -> JSONValue {
-        .object([
+        var params: [String: JSONValue] = [
             "sessionId": .string(sessionID),
             "cwd": .string(cwd),
             "mcpServers": .array(mcpServers)
-        ])
+        ]
+        if let meta = antigravityMeta(eagerMcpServers: eagerMcpServers) {
+            params["_meta"] = meta
+        }
+        return .object(params)
     }
 
     static func promptBlocks(

@@ -130,7 +130,14 @@ enum AgentLauncher {
         guard !requiresEmptyQueue || queued.isEmpty else { return nil }
         if let previous = previous as? HeadlessSession { persistLiveSettings(of: previous, to: tab) }
         if let previous = previous as? AntigravitySession { persistLiveSettings(of: previous, to: tab) }
-        if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
+        if let antigravity = previous as? AntigravitySession {
+            let savedReturned = antigravity.onHostMessagesReturned
+            antigravity.onHostMessagesReturned = nil
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            antigravity.onHostMessagesReturned = savedReturned
+        } else if previous != nil {
+            AgentSessionManager.shared.closeSession(for: tab.id)
+        }
         let launching: (() -> Void)? = opening.hasContent
             ? { launch(blocks: opening, task: task, tab: tab, resumeSessionID: tab.agentSessionID) }
             : nil
@@ -247,7 +254,7 @@ enum AgentLauncher {
             if resumed.hasExited {
                 resumed.requeue(queued)
             } else {
-                for message in queued { resumed.submit(blocks: message.display) }
+                for message in queued { resumed.submit(message) }
             }
         } else if let resumed {
             for message in queued { resumed.submit(blocks: message.display) }
@@ -259,6 +266,7 @@ enum AgentLauncher {
             }
             (previous as? HeadlessSession)?.onHostMessagesReturned?(parts.hosts)
             (previous as? CodexSession)?.onHostMessagesReturned?(parts.hosts)
+            (previous as? AntigravitySession)?.onHostMessagesReturned?(parts.hosts)
         }
         return resumed
     }
@@ -627,6 +635,8 @@ enum AgentLauncher {
             Log.agent.error("Tab \(tab.id, privacy: .public) already holds another CLI's session")
             return
         }
+
+        ChildSessionCoordinator.shared.attach(to: session, tab: tab)
 
         session.start(
             workingDirectory: workingDirectory,

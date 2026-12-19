@@ -53,6 +53,20 @@ final class AntigravitySession: AgentSession {
     var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
     private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
 
+    var mcpServer: PlumeMCPServer?
+    var childSessionInstructions: String?
+    private var mcpBridge: PlumeMCPHTTPBridge?
+    var unreadHostMessages: [HostMessage] { queue.flatMap { $0.parts.hosts } }
+    var hasPendingParentBrief: Bool { !hasExited && !isReady && unreadHostMessages.contains(where: \.isFromParent) }
+    private var activeHosts: [HostMessage] = []
+    private var activePreamble: [HostMessage] = []
+    private var activeHostsDelivered = false
+    private var turnBaselineMessageIDs: Set<String> = []
+    @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
+    @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
+    @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
+
     /// `sendPrompt` records each user turn into `AntigravityItemStore` synchronously
     /// before issuing `session/prompt`, so the transcript already contains every sent message.
     var sentMessages: [OptimisticSentMessage] { [] }
@@ -227,10 +241,28 @@ final class AntigravitySession: AgentSession {
             agentCapabilities = capabilities
             supportsImages = capabilities.promptCapabilities.image
 
+            var mcpServers: [JSONValue] = []
+            var eagerMcpServers: [String] = []
+            if let mcpServer, client.launchesProcess {
+                let bridge = PlumeMCPHTTPBridge(mcpServer: mcpServer)
+                _ = try await bridge.start()
+                guard !hasExited, !Task.isCancelled else {
+                    bridge.stop()
+                    return
+                }
+                mcpBridge = bridge
+                if let config = bridge.acpServerConfig() {
+                    mcpServers = [config]
+                    eagerMcpServers = [mcpServer.name]
+                }
+            }
+
             let (resolvedID, sessionResult, isFreshSession) = try await openOrResumeSession(
                 workingDirectory: workingDirectory,
                 resumeSessionID: resumeSessionID,
-                capabilities: capabilities
+                capabilities: capabilities,
+                mcpServers: mcpServers,
+                eagerMcpServers: eagerMcpServers
             )
             isLoadingHistory = false
             guard !hasExited, !Task.isCancelled else { return }
@@ -309,10 +341,13 @@ final class AntigravitySession: AgentSession {
                 exitStatus: exitStatus,
                 provider: .antigravity
             )
+            mcpServer?.cancelAllCalls()
+            stopMCPBridge()
             isWorking = false
             workingSince = nil
             isReady = false
             hasExited = true
+            returnUndeliveredHostMessages(includeQueue: true)
             StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
             client.stop()
         }
@@ -321,7 +356,9 @@ final class AntigravitySession: AgentSession {
     private func openOrResumeSession(
         workingDirectory: String,
         resumeSessionID: String?,
-        capabilities: ACPRPC.AgentCapabilities
+        capabilities: ACPRPC.AgentCapabilities,
+        mcpServers: [JSONValue],
+        eagerMcpServers: [String]
     ) async throws -> (sessionID: String, result: JSONValue, isFreshSession: Bool) {
         let trimmedResume = resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let resumeID = trimmedResume, !resumeID.isEmpty {
@@ -331,7 +368,12 @@ final class AntigravitySession: AgentSession {
                 do {
                     let result = try await client.request(
                         "session/load",
-                        params: ACPRPC.sessionLoadParams(sessionID: resumeID, cwd: workingDirectory)
+                        params: ACPRPC.sessionLoadParams(
+                            sessionID: resumeID,
+                            cwd: workingDirectory,
+                            mcpServers: mcpServers,
+                            eagerMcpServers: eagerMcpServers
+                        )
                     )
                     guard !hasExited, !Task.isCancelled else {
                         itemStore.restoreReplay(tabID: tabID)
@@ -362,7 +404,12 @@ final class AntigravitySession: AgentSession {
                 do {
                     let result = try await client.request(
                         "session/resume",
-                        params: ACPRPC.sessionResumeParams(sessionID: resumeID, cwd: workingDirectory)
+                        params: ACPRPC.sessionResumeParams(
+                            sessionID: resumeID,
+                            cwd: workingDirectory,
+                            mcpServers: mcpServers,
+                            eagerMcpServers: eagerMcpServers
+                        )
                     )
                     let resolvedID = result["sessionId"]?.stringValue ?? resumeID
                     return (resolvedID, result, false)
@@ -378,11 +425,17 @@ final class AntigravitySession: AgentSession {
             }
         }
 
+        let combinedPrompt = [ACPCommand.systemPromptAppend(), childSessionInstructions]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
         let result = try await client.request(
             "session/new",
             params: ACPRPC.sessionNewParams(
                 cwd: workingDirectory,
-                systemPromptAppend: ACPCommand.systemPromptAppend()
+                mcpServers: mcpServers,
+                systemPromptAppend: combinedPrompt.isEmpty ? nil : combinedPrompt,
+                eagerMcpServers: eagerMcpServers
             )
         )
         guard let newID = result["sessionId"]?.stringValue, !newID.isEmpty else {
@@ -397,6 +450,9 @@ final class AntigravitySession: AgentSession {
         activePromptTask?.cancel()
         activePromptTask = nil
         promptSequence += 1
+
+        mcpServer?.cancelAllCalls()
+        stopMCPBridge()
 
         cancelPendingPermissions()
         latestPlanMarkdown = nil
@@ -416,6 +472,11 @@ final class AntigravitySession: AgentSession {
         desiredModeID = nil
         desiredEffort = nil
         hasExited = true
+        returnUndeliveredHostMessages(includeQueue: true)
+        activeHosts = []
+        activePreamble = []
+        activeHostsDelivered = false
+        turnBaselineMessageIDs = []
         client.stop()
     }
 
@@ -430,14 +491,25 @@ final class AntigravitySession: AgentSession {
         let normalized = blocks.normalized
         guard normalized.hasContent else { return .queued }
         hasUserSubmitted = true
+        return submit(QueuedMessage(parts: [.user(normalized)]))
+    }
+
+    @discardableResult
+    func submit(_ message: QueuedMessage) -> AgentDelivery {
+        let probe = OutgoingTurn(parts: message.parts)
+        guard probe.wire.hasContent || message.display.hasContent else { return .queued }
+        if message.parts.userBlocks != nil {
+            hasUserSubmitted = true
+        }
 
         guard isReady, !isWorking, !hasExited, let sessionID else {
-            queue.append(QueuedMessage(parts: [.user(normalized)]))
+            queue.append(message)
+            if hasPendingParentBrief, workingSince == nil { workingSince = .now }
             return .queued
         }
 
         queuePaused = false
-        sendPrompt(blocks: normalized, sessionID: sessionID)
+        sendTurn(parts: message.parts, sessionID: sessionID)
         return .sent
     }
 
@@ -454,6 +526,8 @@ final class AntigravitySession: AgentSession {
             hasPendingPlanFeedback = false
         }
         withdrawnQueuedMessages.append(removed.display)
+        if !isWorking, !hasPendingParentBrief { workingSince = nil }
+        if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts) }
         return removed.parts.userBlocks
     }
 
@@ -485,16 +559,31 @@ final class AntigravitySession: AgentSession {
         reportPendingPermissions()
     }
 
-    private func sendPrompt(blocks: [UserContentBlock], sessionID: String) {
-        itemStore.recordUserMessage(tabID: tabID, blocks: blocks)
-        recordFallbackTitleIfNeeded(from: blocks.plainText)
+    private func sendTurn(parts: [QueuedMessage.Part], sessionID: String) {
+        var turn = OutgoingTurn(parts: parts)
+        if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
+            turn.preamble = [preamble]
+        }
+        if turn.display.hasContent {
+            itemStore.recordUserMessage(tabID: tabID, blocks: turn.display)
+        }
+        if turn.userBlocks != nil {
+            recordFallbackTitleIfNeeded(from: turn.display.plainText)
+            hasUserSubmitted = true
+        }
+
+        activeHosts = turn.hosts
+        activePreamble = turn.preamble
+        activeHostsDelivered = false
+        turnBaselineMessageIDs = Set((itemStore.transcript(forTab: tabID)?.messages ?? []).map(\.id))
+        let writtenHosts = turn.preamble + turn.hosts
 
         lastError = nil
         isWorking = true
         if workingSince == nil { workingSince = .now }
         StatusEngine.shared.setStatus(.working, taskID: taskID, tabID: tabID)
 
-        var promptBlocks = ACPRPC.promptBlocks(from: blocks, supportsImages: supportsImages)
+        var promptBlocks = ACPRPC.promptBlocks(from: turn.wire, supportsImages: supportsImages)
         if promptBlocks.isEmpty {
             promptBlocks = [.object(["type": .string("text"), "text": .string("")])]
         }
@@ -506,7 +595,14 @@ final class AntigravitySession: AgentSession {
             do {
                 let result = try await self.client.request(
                     "session/prompt",
-                    params: ACPRPC.sessionPromptParams(sessionID: sessionID, prompt: promptBlocks)
+                    params: ACPRPC.sessionPromptParams(sessionID: sessionID, prompt: promptBlocks),
+                    onSent: { [weak self] in
+                        guard let self, !self.hasExited, self.promptSequence == sequence else { return }
+                        self.activeHostsDelivered = true
+                        if !writtenHosts.isEmpty {
+                            self.onHostMessagesWritten?(writtenHosts)
+                        }
+                    }
                 )
                 guard !self.hasExited, self.promptSequence == sequence else { return }
                 self.finishPrompt(result: result)
@@ -534,13 +630,32 @@ final class AntigravitySession: AgentSession {
         AntigravityUsagePoller.shared.turnEnded()
 
         let stopReason = response.stopReason ?? "end_turn"
+        let reply = lastAssistantReplySinceTurnStart()
+        let userTurnFollows = stopReason == "cancelled"
+            && (sendsQueueAsOneTurn || hasPendingPlanFeedback)
+            && queue.contains { $0.parts.userBlocks != nil }
+        let outcome: AgentTurnOutcome
         switch stopReason {
         case "end_turn":
+            outcome = takeTurnOutcome(
+                text: reply.text,
+                isError: false,
+                wasInterrupted: false,
+                userTurnFollows: false,
+                replyID: reply.id
+            )
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
             queuePaused = false
             hasPendingPlanFeedback = false
             flushQueue()
         case "cancelled":
+            outcome = takeTurnOutcome(
+                text: reply.text,
+                isError: false,
+                wasInterrupted: true,
+                userTurnFollows: userTurnFollows,
+                replyID: reply.id
+            )
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
             if sendsQueueAsOneTurn || hasPendingPlanFeedback {
                 hasPendingPlanFeedback = false
@@ -550,15 +665,31 @@ final class AntigravitySession: AgentSession {
                 queuePaused = true
             }
         case "error":
-            lastError = response.errorMessage ?? "Antigravity stopped with an error."
+            let errorText = response.errorMessage ?? "Antigravity stopped with an error."
+            lastError = errorText
+            outcome = takeTurnOutcome(
+                text: errorText,
+                isError: true,
+                wasInterrupted: false,
+                userTurnFollows: false,
+                replyID: nil
+            )
             queuePaused = true
             sendsQueueAsOneTurn = false
             StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
         default:
+            outcome = takeTurnOutcome(
+                text: reply.text,
+                isError: false,
+                wasInterrupted: false,
+                userTurnFollows: false,
+                replyID: reply.id
+            )
             queuePaused = true
             sendsQueueAsOneTurn = false
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
         }
+        onTurnFinished?(outcome)
     }
 
     private func failPrompt(error: Error) {
@@ -570,12 +701,49 @@ final class AntigravitySession: AgentSession {
 
         queuePaused = true
         sendsQueueAsOneTurn = false
-        if error is CancellationError {
+        let reply = lastAssistantReplySinceTurnStart()
+        let isCancellation = error is CancellationError
+        let text: String?
+        if isCancellation {
+            text = reply.text
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
         } else {
-            lastError = errorMessage(error)
+            let message = errorMessage(error)
+            lastError = message
+            text = message
             StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
         }
+
+        if !activeHostsDelivered {
+            let undelivered = activePreamble + activeHosts
+            activePreamble = []
+            activeHosts = []
+            activeHostsDelivered = false
+            turnBaselineMessageIDs = []
+            if !undelivered.isEmpty {
+                onHostMessagesReturned?(undelivered)
+            }
+            onTurnFinished?(AgentTurnOutcome(
+                text: text,
+                isError: !isCancellation,
+                wasInterrupted: isCancellation,
+                isHostDriven: false,
+                isParentDriven: false,
+                exitedMidTurn: false,
+                userTurnFollows: false,
+                replyID: isCancellation ? reply.id : nil
+            ))
+            return
+        }
+
+        let outcome = takeTurnOutcome(
+            text: text,
+            isError: !isCancellation,
+            wasInterrupted: isCancellation,
+            userTurnFollows: false,
+            replyID: isCancellation ? reply.id : nil
+        )
+        onTurnFinished?(outcome)
     }
 
     private func flushQueue() {
@@ -588,19 +756,20 @@ final class AntigravitySession: AgentSession {
             return
         }
         hasPendingPlanFeedback = false
-        let nextBlocks: [UserContentBlock]
+        let nextParts: [QueuedMessage.Part]
         if sendsQueueAsOneTurn {
             sendsQueueAsOneTurn = false
-            nextBlocks = queue.map(\.display).mergedIntoOneTurn
+            nextParts = queue.flatMap(\.parts)
             queue.removeAll()
         } else {
-            nextBlocks = queue.removeFirst().display
+            nextParts = queue.removeFirst().parts
         }
-        guard nextBlocks.hasContent else {
+        let probe = OutgoingTurn(parts: nextParts)
+        guard probe.wire.hasContent || probe.display.hasContent else {
             flushQueue()
             return
         }
-        sendPrompt(blocks: nextBlocks, sessionID: sessionID)
+        sendTurn(parts: nextParts, sessionID: sessionID)
     }
 
     // MARK: - Settings (Model, Effort, Mode)
@@ -1001,7 +1170,7 @@ final class AntigravitySession: AgentSession {
         }
         queuePaused = false
         hasPendingPlanFeedback = false
-        sendPrompt(blocks: blocks, sessionID: sessionID)
+        sendTurn(parts: [.user(blocks)], sessionID: sessionID)
     }
 
     func answer(_ permission: PendingPermission, answers: [String: String]) {
@@ -1285,6 +1454,10 @@ final class AntigravitySession: AgentSession {
         activePromptTask = nil
         promptSequence += 1
 
+        mcpServer?.cancelAllCalls()
+        stopMCPBridge()
+
+        let wasWorking = isWorking
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
         subagentStore.restoreReplay(tabID: tabID)
@@ -1317,7 +1490,107 @@ final class AntigravitySession: AgentSession {
             exitStatus: status == 0 ? nil : status,
             provider: .antigravity
         )
+        let midTurnOutcome: AgentTurnOutcome?
+        if wasWorking, activeHostsDelivered, !activeHosts.isEmpty {
+            midTurnOutcome = AgentTurnOutcome(
+                text: lastError,
+                isError: true,
+                wasInterrupted: false,
+                isHostDriven: true,
+                isParentDriven: activeHosts.contains(where: \.isFromParent),
+                exitedMidTurn: true,
+                userTurnFollows: false,
+                replyID: nil
+            )
+            activeHosts = []
+            activePreamble = []
+            activeHostsDelivered = false
+            turnBaselineMessageIDs = []
+        } else {
+            midTurnOutcome = nil
+        }
+        returnUndeliveredHostMessages(includeQueue: true)
         StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+        if let midTurnOutcome {
+            onTurnFinished?(midTurnOutcome)
+        }
+    }
+
+    // MARK: - Child-Session Helpers
+
+    private func stopMCPBridge() {
+        mcpBridge?.stop()
+        mcpBridge = nil
+    }
+
+    private func lastAssistantReplySinceTurnStart() -> (text: String?, id: String?) {
+        let messages = itemStore.transcript(forTab: tabID)?.messages ?? []
+        for message in messages.reversed() {
+            guard message.role == .assistant,
+                  !turnBaselineMessageIDs.contains(message.id)
+            else { continue }
+            let markdownParts = message.blocks.compactMap { block -> String? in
+                guard case .markdown(let text) = block else { return nil }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : text
+            }
+            if !markdownParts.isEmpty {
+                return (markdownParts.joined(separator: "\n\n"), message.id)
+            }
+        }
+        return (nil, nil)
+    }
+
+    private func takeTurnOutcome(
+        text: String?,
+        isError: Bool,
+        wasInterrupted: Bool,
+        userTurnFollows: Bool,
+        replyID: String?
+    ) -> AgentTurnOutcome {
+        let hasText = text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let outcome = AgentTurnOutcome(
+            text: text,
+            isError: isError,
+            wasInterrupted: wasInterrupted,
+            isHostDriven: !activeHosts.isEmpty,
+            isParentDriven: activeHosts.contains(where: \.isFromParent),
+            exitedMidTurn: false,
+            userTurnFollows: userTurnFollows,
+            replyID: (!isError && hasText) ? replyID : nil
+        )
+        activeHosts = []
+        activePreamble = []
+        activeHostsDelivered = false
+        turnBaselineMessageIDs = []
+        return outcome
+    }
+
+    private func returnUndeliveredHostMessages(includeQueue: Bool) {
+        var returned: [HostMessage] = []
+        if !activeHostsDelivered {
+            returned.append(contentsOf: activePreamble)
+            returned.append(contentsOf: activeHosts)
+            activePreamble = []
+            activeHosts = []
+            activeHostsDelivered = true
+        }
+        if includeQueue, !queue.isEmpty {
+            let queuedHosts = queue.flatMap { $0.parts.hosts }
+            if !queuedHosts.isEmpty {
+                returned.append(contentsOf: queuedHosts)
+                queue = queue.compactMap { message in
+                    let remaining = message.parts.filter {
+                        if case .host = $0 { return false }
+                        return true
+                    }
+                    return remaining.isEmpty ? nil : QueuedMessage(id: message.id, parts: remaining)
+                }
+            }
+        }
+        if !returned.isEmpty {
+            onHostMessagesReturned?(returned)
+        }
     }
 
     // MARK: - Helpers

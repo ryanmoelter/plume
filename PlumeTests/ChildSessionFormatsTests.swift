@@ -57,6 +57,15 @@ struct ChildSessionFormatsTests {
         #expect(request.effort == .ultra)
     }
 
+    @Test func antigravityRequestsUseAntigravityModelAndEffort() throws {
+        let request = try parse(minimal([
+            "provider": .string("antigravity"), "model": .string("gemini-4-neon"), "effort": .string("xhigh")
+        ])).get()
+        #expect(request.provider == .antigravity)
+        #expect(request.model?.id == "gemini-4-neon")
+        #expect(request.effort == .xhigh)
+    }
+
     @Test func everyOptionalArgumentIsRead() throws {
         let request = try parse(minimal([
             "name": .string("fix-login"),
@@ -85,9 +94,10 @@ struct ChildSessionFormatsTests {
         ["effort": .string("ludicrous")],
         ["prompt": .string("  ")],
         ["provider": .string("unknown")],
-        ["provider": .string("antigravity")],
         ["provider": .string("codex"), "context": .string("fork")],
-        ["provider": .string("codex"), "permission_mode": .string("bypassPermissions")]
+        ["provider": .string("codex"), "permission_mode": .string("bypassPermissions")],
+        ["provider": .string("antigravity"), "context": .string("fork")],
+        ["provider": .string("antigravity"), "permission_mode": .string("bypassPermissions")]
     ])
     func badArgumentsAreRefused(_ bad: [String: JSONValue]) {
         guard case .failure(.invalid) = parse(minimal(bad)) else {

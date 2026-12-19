@@ -78,6 +78,8 @@ final class PlumeMCPServer {
     }
 
     private let role: () -> Role
+    private let parentProvider: AgentProviderKind
+    private let eagerForAntigravity: Bool
     private let callTool: (ToolCall) async -> ToolResult
     /// The `permission_mode` a pending proposal was made with, by its id.
     private let proposalPermissionMode: (String) -> PermissionMode?
@@ -87,10 +89,14 @@ final class PlumeMCPServer {
 
     init(
         role: @escaping () -> Role,
+        parentProvider: AgentProviderKind = .claudeCode,
+        eagerForAntigravity: Bool = false,
         proposalPermissionMode: @escaping (String) -> PermissionMode? = { _ in nil },
         callTool: @escaping (ToolCall) async -> ToolResult
     ) {
         self.role = role
+        self.parentProvider = parentProvider
+        self.eagerForAntigravity = eagerForAntigravity
         self.proposalPermissionMode = proposalPermissionMode
         self.callTool = callTool
     }
@@ -162,8 +168,20 @@ final class PlumeMCPServer {
         case "initialize":
             return Self.result(id: id, initializeResult(params: params))
         case "tools/list":
-            let current = role()
-            return Self.result(id: id, .object(["tools": .array(current.tools.map { Self.definition($0, role: current) })]))
+            let currentRole = role()
+            return Self.result(
+                id: id,
+                .object([
+                    "tools": .array(currentRole.tools.map {
+                        Self.definition(
+                            $0,
+                            role: currentRole,
+                            parentProvider: parentProvider,
+                            eagerForAntigravity: eagerForAntigravity
+                        )
+                    })
+                ])
+            )
         case "tools/call":
             return await callResult(id: id, params: params)
         case "ping":
@@ -194,11 +212,14 @@ final class PlumeMCPServer {
     }
 
     private func initializeResult(params: [String: JSONValue]) -> JSONValue {
-        .object([
+        let instructions = parentProvider == .antigravity
+            ? ChildSessionFormats.antigravityInstructions(for: role())
+            : ChildSessionFormats.instructions(for: role())
+        return .object([
             "protocolVersion": params["protocolVersion"] ?? .string(Self.protocolVersion),
             "capabilities": .object(["tools": .object([:])]),
             "serverInfo": .object(["name": .string(name), "version": .string("1")]),
-            "instructions": .string(ChildSessionFormats.instructions(for: role()))
+            "instructions": .string(instructions)
         ])
     }
 
@@ -209,10 +230,14 @@ final class PlumeMCPServer {
         }
         let result: ToolResult
         if role().tools.contains(tool) {
+            let meta = params["_meta"]?.objectValue
+            let rawToolUseID = meta?["claudecode/toolUseId"]?.stringValue
+                ?? meta?["toolCallId"]?.stringValue
+            let toolUseID = rawToolUseID ?? (eagerForAntigravity ? "antigravity-mcp-\(UUID().uuidString)" : nil)
             let call = ToolCall(
                 tool: tool,
                 arguments: params["arguments"]?.objectValue ?? [:],
-                toolUseID: params["_meta"]?.objectValue?["claudecode/toolUseId"]?.stringValue
+                toolUseID: toolUseID
             )
             let running = Task { await callTool(call) }
             let key = Self.key(id)
@@ -241,11 +266,20 @@ final class PlumeMCPServer {
         ])
     }
 
-    private static func definition(_ tool: PlumeMCPTool, role: Role) -> JSONValue {
-        .object([
+    private static func definition(
+        _ tool: PlumeMCPTool,
+        role: Role,
+        parentProvider: AgentProviderKind,
+        eagerForAntigravity: Bool
+    ) -> JSONValue {
+        var fields: [String: JSONValue] = [
             "name": .string(tool.rawValue),
             "description": .string(ChildSessionFormats.description(of: tool, role: role)),
-            "inputSchema": ChildSessionFormats.inputSchema(of: tool, role: role)
-        ])
+            "inputSchema": ChildSessionFormats.inputSchema(of: tool, role: role, parentProvider: parentProvider)
+        ]
+        if eagerForAntigravity {
+            fields["_meta"] = .object(["antigravity/alwaysLoad": .bool(true)])
+        }
+        return .object(fields)
     }
 }
