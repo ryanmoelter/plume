@@ -112,7 +112,15 @@ final class AntigravitySubagentStore {
     // MARK: - Reading
 
     func subagents(forTab tabID: UUID) -> [SubagentTranscript] {
-        publishedSubagents[tabID] ?? []
+        let native = publishedSubagents[tabID] ?? []
+        guard self === Self.shared else { return native }
+        return native + PlumeSubagentPresentation.transcripts(for: tabID)
+    }
+
+    func hasWorkingNativeSubagents(forTab tabID: UUID) -> Bool {
+        let nativeWorking = (publishedSubagents[tabID] ?? []).contains { $0.status == .working }
+        if nativeWorking { return true }
+        return (publishedWorkflows[tabID] ?? [:]).values.contains { $0.status == .working }
     }
 
     func workflowRuns(forTab tabID: UUID) -> [String: WorkflowRun] {
@@ -269,7 +277,7 @@ final class AntigravitySubagentStore {
         publishedSubagents.removeValue(forKey: tabID)
         publishedWorkflows.removeValue(forKey: tabID)
         ChatActivityPacing.keepSubagentPacers(tabID: tabID, working: [])
-        statusEngine.setSubagentActivity(tabID: tabID, working: false)
+        publishActivity(tabID: tabID, nativeWorking: false)
     }
 
     /// Forces an immediate off-main-actor re-read of all active subagent
@@ -803,7 +811,7 @@ final class AntigravitySubagentStore {
             publishedWorkflows.removeValue(forKey: tabID)
             stopPolling(tabID: tabID)
             ChatActivityPacing.keepSubagentPacers(tabID: tabID, working: [])
-            statusEngine.setSubagentActivity(tabID: tabID, working: false)
+            publishActivity(tabID: tabID, nativeWorking: false)
             return
         }
 
@@ -828,12 +836,24 @@ final class AntigravitySubagentStore {
         completionTracker.observe(applied, tabID: tabID)
 
         let hasWorking = !workingIDs.isEmpty || workflows.values.contains { $0.status == .working }
-        statusEngine.setSubagentActivity(tabID: tabID, working: hasWorking)
+        publishActivity(tabID: tabID, nativeWorking: hasWorking)
 
         if shouldContinuePolling(tabID: tabID, state: state) {
             ensurePolling(tabID: tabID)
         } else {
             stopPolling(tabID: tabID)
+        }
+    }
+
+    private func publishActivity(tabID: UUID, nativeWorking: Bool) {
+        if self === Self.shared {
+            PlumeSubagentStore.shared.publishActivity(
+                tabID: tabID,
+                nativeWorking: nativeWorking,
+                statusEngine: statusEngine
+            )
+        } else {
+            statusEngine.setSubagentActivity(tabID: tabID, working: nativeWorking)
         }
     }
 

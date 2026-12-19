@@ -154,6 +154,7 @@ final class AntigravitySession: AgentSession {
         model: AgentModel? = nil,
         modeID: String? = nil,
         effort: AgentEffort? = nil,
+        cliTabID: UUID? = nil,
         onSessionID: @escaping (String) -> Void = { _ in }
     ) {
         guard !hasStartedHandshake else { return }
@@ -183,7 +184,7 @@ final class AntigravitySession: AgentSession {
         do {
             try client.start(
                 workingDirectory: workingDirectory,
-                environment: ACPCommand.environment(taskID: taskID, tabID: tabID)
+                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID)
             )
         } catch {
             Log.agent.error("Antigravity launch failed: \(error.localizedDescription, privacy: .public)")

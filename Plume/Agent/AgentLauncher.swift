@@ -645,8 +645,9 @@ enum AgentLauncher {
             model: resumeSessionID == nil || tab.isModelUserChosen ? tab.model : nil,
             modeID: tab.permissionModeRaw,
             effort: resolvedEffort,
+            cliTabID: tab.cliTabID,
             onSessionID: { [weak tab] id in
-                guard let tab, tab.isLive else { return }
+                guard let tab, tab.isSessionOpen else { return }
                 recordSessionID(id, on: tab)
             }
         )

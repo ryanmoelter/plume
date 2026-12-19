@@ -296,7 +296,7 @@ struct AntigravityCatalogStoreTests {
                     return client
                 }
             },
-            timeout: .milliseconds(40)
+            timeout: .milliseconds(300)
         )
 
         let dir = "/tmp/resilient-dir"

@@ -216,7 +216,7 @@ struct AntigravityChildSessionTests {
 
     // MARK: - Cross-Provider Coordinator Attachment
 
-    @Test func coordinatorAttachesMCPServerAndInstructionsToAntigravityTabs() throws {
+    @Test func coordinatorAttachesMCPServerAndInstructionsToAntigravityTabs() async throws {
         let context = ModelContext(try ModelContainer(
             for: Schema([TaskGroup.self, WorkTask.self, TaskTab.self]),
             configurations: [ModelConfiguration(isStoredInMemoryOnly: true)]
@@ -244,10 +244,20 @@ struct AntigravityChildSessionTests {
         ChildSessionCoordinator.shared.attach(to: parentSession, tab: parent)
         ChildSessionCoordinator.shared.attach(to: childSession, tab: child)
 
+        func listedToolNames(_ server: PlumeMCPServer) async -> [String] {
+            let reply = await server.handle(.object([
+                "jsonrpc": .string("2.0"),
+                "id": .number(1),
+                "method": .string("tools/list")
+            ]))
+            return reply?["result"]?["tools"]?.arrayValue?.compactMap { $0["name"]?.stringValue } ?? []
+        }
+
         let parentServer = try #require(parentSession.mcpServer)
         let childServer = try #require(childSession.mcpServer)
-        #expect(parentServer.tools(for: .parent) == PlumeMCPTool.allCases)
-        #expect(childServer.tools(for: .child(parentID: parent.id.uuidString)) == [.sendMessage])
+        #expect(await listedToolNames(parentServer) == PlumeMCPTool.allCases.map(\.rawValue))
+        #expect(await listedToolNames(childServer) == PlumeMCPTool.allCases.map(\.rawValue))
+        #expect(PlumeMCPServer.Role.subagent(parentID: parent.id.uuidString).tools == [.sendMessage])
         #expect(parentSession.childSessionInstructions?.contains("start_session") == true)
         #expect(parentSession.childSessionInstructions?.contains("ToolSearch") == false)
         #expect(childSession.childSessionInstructions?.contains(parent.id.uuidString) == true)
@@ -255,5 +265,32 @@ struct AntigravityChildSessionTests {
         #expect(parentSession.onHostMessagesWritten != nil)
         #expect(parentSession.onTurnFinished != nil)
         #expect(parentSession.onHostMessagesReturned != nil)
+
+        // Cross-provider Plume subagent backed by Antigravity attaches with `.subagent` role
+        // and surfaces its AntigravityItemStore transcript through AntigravitySubagentStore.shared.
+        let subagentTab = PlumeSubagentStore.shared.add(to: parent, provider: .antigravity)
+        defer {
+            PlumeSubagentStore.shared.forget(subagentTab)
+            AntigravityItemStore.shared.forget(tabID: subagentTab.id)
+        }
+        let subagentSession = AntigravitySession(
+            tabID: subagentTab.id,
+            taskID: task.id,
+            client: ACPClient { _ in true },
+            itemStore: AntigravityItemStore.shared,
+            catalogStore: AntigravityCatalogStore(),
+            subagentStore: AntigravitySubagentStore()
+        )
+        defer { cleanup(subagentSession) }
+        ChildSessionCoordinator.shared.attach(to: subagentSession, tab: subagentTab)
+        let subagentServer = try #require(subagentSession.mcpServer)
+        #expect(await listedToolNames(subagentServer) == [PlumeMCPTool.sendMessage.rawValue])
+        #expect(subagentSession.childSessionInstructions?.contains("cannot start sessions") == true)
+
+        AntigravityItemStore.shared.recordUserMessage(tabID: subagentTab.id, blocks: [.text("Check subagent")])
+        let surfaced = AntigravitySubagentStore.shared.subagents(forTab: parent.id)
+        let matching = try #require(surfaced.first(where: { $0.id == subagentTab.id.uuidString }))
+        #expect(matching.provider == .antigravity)
+        #expect(matching.transcript.messages.count == 1)
     }
 }

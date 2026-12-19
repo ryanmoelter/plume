@@ -126,11 +126,11 @@ final class ChildSessionCoordinator {
 
     func attach(to session: AntigravitySession, tab: TaskTab) {
         let tabID = tab.id
-        let role: PlumeMCPServer.Role = tab.isChildSession ? .child(parentID: tab.parentTabIDRaw) : .parent
+        let role = PlumeMCPServer.Role(tab: tab, isSubagent: tab.isPlumeSubagent)
         session.mcpServer = PlumeMCPServer(
             role: { [weak tab] in
-                guard let tab, tab.isChildSession else { return .parent }
-                return .child(parentID: tab.parentTabIDRaw)
+                guard let tab else { return .parent }
+                return PlumeMCPServer.Role(tab: tab, isSubagent: tab.isPlumeSubagent)
             },
             parentProvider: .antigravity,
             eagerForAntigravity: true,
@@ -139,8 +139,8 @@ final class ChildSessionCoordinator {
                 let proposal = ChildSessionProposalStore(json: tab.childProposalsJSON).proposal(id: id)
                 return proposal?.permissionMode.flatMap(PermissionMode.recognizing)
             },
-            callTool: { [weak self, weak tab] call in
-                guard let self, let tab, tab.isLive else { return .failure("This session's tab is closed.") }
+            callTool: { [weak self] call in
+                guard let self, tab.isSessionOpen else { return .failure("This session's tab is closed.") }
                 return await self.handle(call, from: tab, forkCut: nil, approvedByUser: false)
             }
         )
@@ -151,11 +151,11 @@ final class ChildSessionCoordinator {
             self.recordReplies(in: messages, sent: true, toParent: tab)
         }
         session.onTurnFinished = { [weak self, weak tab] outcome in
-            guard let self, let tab, tab.isLive else { return }
+            guard let self, let tab, tab.isSessionOpen else { return }
             self.turnFinished(in: tab, outcome: outcome)
         }
         session.onHostMessagesReturned = { [weak self, weak tab] messages in
-            guard let self, let tab, tab.isLive else { return }
+            guard let self, let tab, tab.isSessionOpen else { return }
             self.hostMessagesReturned(messages, by: tab)
             if messages.contains(where: \.isFromParent), let parent = self.parent(of: tab) {
                 self.recheckWake(of: parent)

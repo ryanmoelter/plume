@@ -490,6 +490,7 @@ extension ConversationSearchTab {
         switch tab.provider {
         case .claudeCode: return tab.sessionJSONLPath?.isEmpty == false || tab.agentSessionID?.isEmpty == false
         case .codex: return tab.transport == .headless && tab.agentSessionID?.isEmpty == false
+        case .antigravity: return false
         }
     }
 
