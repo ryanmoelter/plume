@@ -396,4 +396,74 @@ struct AntigravityQuotaStoreTests {
         #expect(!suspended)
         #expect(stub.calls == 0)
     }
+
+    // MARK: - Fetch process
+
+    /// A background child keeps stdout open after the shell exits; the timeout
+    /// still has to end the fetch.
+    @Test func fetchTimesOutWhileAnInheritedPipeStaysOpen() async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        await #expect(throws: AntigravityUsagePoller.FetchError.self) {
+            try await AntigravityUsagePoller.runCapturingStdout("sleep 5 & echo hi", timeout: .milliseconds(300))
+        }
+        #expect(start.duration(to: clock.now) < .seconds(4))
+    }
+
+    @Test func fetchReturnsStdoutOnCleanExit() async throws {
+        let data = try await AntigravityUsagePoller.runCapturingStdout("echo hi", timeout: .seconds(10))
+        #expect(String(data: data, encoding: .utf8) == "hi\n")
+    }
+
+    // MARK: - Fake usage
+
+    @Test func fakeUsageSpendsQuotaPerTurnAndShowsOnTheNextFetch() async throws {
+        let clock = Clock(Self.baseDate)
+        let fake = FakeAntigravityUsage(now: { clock.now }, failsFetches: false)
+        let store = AntigravityQuotaStore()
+        let poller = AntigravityUsagePoller(
+            store: store,
+            isCLIInstalled: { true },
+            fetcher: { try await fake.fetch() },
+            now: { clock.now },
+            canPoll: false
+        )
+
+        #expect(await poller.pollNow())
+        #expect(store.windows.map(\.usedPercent) == [0, 0])
+        #expect(store.credits == AntigravityCredits(remainingCredits: 1_000, planName: "Fake Pro", upgradeURI: nil))
+
+        fake.recordTurn()
+        fake.recordTurn()
+        #expect(store.windows.map(\.usedPercent) == [0, 0])
+
+        #expect(await poller.pollNow())
+        #expect(store.windows.map(\.windowLabel) == ["5h", "7d"])
+        #expect(store.windows.map(\.usedPercent) == [20, 4])
+        #expect(store.windows.first?.resetsAt == Self.baseDate.addingTimeInterval(5 * 3600))
+        #expect(store.credits?.remainingCredits == 950)
+    }
+
+    @Test func fakeUsageRefillsAWindowOnceItElapses() {
+        var server = FakeAntigravityUsageServer()
+        server.recordTurn(at: Self.baseDate)
+
+        let later = server.usageJSON(at: Self.baseDate.addingTimeInterval(5 * 3600))
+        let windows = AntigravityQuotaParser.parse(data: later)?.windows
+
+        #expect(windows?.map(\.usedPercent) == [0, 2])
+    }
+
+    @Test func fakeUsageFailsWhenAsked() async {
+        let fake = FakeAntigravityUsage(now: { Self.baseDate }, failsFetches: true)
+        #expect(throws: AntigravityUsagePoller.FetchError.self) { try fake.fetch() }
+    }
+
+    @Test func fakeUsageIsDeterministic() {
+        var first = FakeAntigravityUsageServer()
+        var second = FakeAntigravityUsageServer()
+        first.recordTurn(at: Self.baseDate)
+        second.recordTurn(at: Self.baseDate)
+        #expect(first.usageJSON(at: Self.baseDate) == second.usageJSON(at: Self.baseDate))
+    }
 }

@@ -44,7 +44,7 @@ final class AntigravityUsagePoller {
         self.isCLIInstalled = isCLIInstalled ?? {
             AgentCLIAvailability.shared.providers?.contains(.antigravity) ?? false
         }
-        self.fetcher = fetcher ?? { try await Self.fetchUsageJSON() }
+        self.fetcher = fetcher ?? Self.defaultFetcher()
         self.now = now
         self.checkInterval = checkInterval
         self.canPoll = canPoll
@@ -153,6 +153,15 @@ final class AntigravityUsagePoller {
         return sentGeneration == generation
     }
 
+    private static func defaultFetcher() -> @Sendable () async throws -> Data {
+#if DEBUG
+        if FakeACPBackend.isEnabled {
+            return { try await FakeAntigravityUsage.shared.fetch() }
+        }
+#endif
+        return { try await Self.fetchUsageJSON() }
+    }
+
     /// Never under a test run, which would otherwise spawn live `agy`.
     private static func shouldPoll() -> Bool {
         QuotaPersistence.sharedDefaults() != nil
@@ -175,10 +184,16 @@ final class AntigravityUsagePoller {
         }
     }
 
-    /// Runs `agy usage --json` inside a non-interactive login shell with a timeout.
+    /// Runs `agy usage --json` in the interactive login shell `AgentCLIInstallation`
+    /// found `agy` through, since a PATH set only in `.zshrc` is otherwise missed.
     nonisolated static func fetchUsageJSON(timeout: Duration = AntigravityUsagePoller.defaultTimeout) async throws -> Data {
         let command = "\(shellQuoted(AgentProviderKind.antigravity.cliCommand)) usage --json"
-        let wrapped = LoginShellCommand.wrapNonInteractive("exec " + command)
+        return try await runCapturingStdout(LoginShellCommand.wrap("exec " + command), timeout: timeout)
+    }
+
+    /// Runs `shellCommand` under `/bin/sh -mc`, resolving with its stdout once it
+    /// exits and both pipes close, or failing at `timeout`.
+    nonisolated static func runCapturingStdout(_ shellCommand: String, timeout: Duration) async throws -> Data {
         let environment = LoginShellCommand.childEnvironment(overrides: [:])
 
         let state = ProcessRunState()
@@ -191,7 +206,7 @@ final class AntigravityUsagePoller {
                 process.executableURL = URL(fileURLWithPath: "/bin/sh")
                 // `-m` places the shell and `agy` in their own process group so
                 // `kill(-pid, ...)` terminates the whole tree on timeout or cancel.
-                process.arguments = ["-mc", wrapped]
+                process.arguments = ["-mc", shellCommand]
                 process.environment = environment
                 process.standardOutput = stdoutPipe
                 process.standardError = stderrPipe
@@ -208,9 +223,11 @@ final class AntigravityUsagePoller {
                     state.timeout()
                 }
 
+                // The timeout stays armed until both pipes close: a background
+                // process that inherited one can hold it open after the shell exits.
                 process.terminationHandler = { terminated in
-                    timeoutTask.cancel()
                     readGroup.notify(queue: .global(qos: .utility)) {
+                        timeoutTask.cancel()
                         if terminated.terminationReason == .exit, terminated.terminationStatus == 0 {
                             state.finish(data: stdoutBuffer.snapshot())
                         } else {
