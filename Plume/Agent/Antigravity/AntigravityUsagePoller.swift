@@ -217,17 +217,13 @@ final class AntigravityUsagePoller {
                 readGroup.enter()
                 readGroup.enter()
 
-                let timeoutTask = Task {
-                    try? await Task.sleep(for: timeout)
-                    guard !Task.isCancelled else { return }
-                    state.timeout()
-                }
+                let timeoutTask = DispatchWorkItem { state.timeout() }
 
                 // The timeout stays armed until both pipes close: a background
                 // process that inherited one can hold it open after the shell exits.
                 process.terminationHandler = { terminated in
-                    readGroup.notify(queue: .global(qos: .utility)) {
-                        timeoutTask.cancel()
+                    readGroup.notify(queue: BlockingWork.timers) {
+                        state.cancelTimeout()
                         if terminated.terminationReason == .exit, terminated.terminationStatus == 0 {
                             state.finish(data: stdoutBuffer.snapshot())
                         } else {
@@ -247,6 +243,11 @@ final class AntigravityUsagePoller {
                     return
                 }
 
+                let (seconds, attoseconds) = timeout.components
+                BlockingWork.timers.asyncAfter(
+                    deadline: .now() + Double(seconds) + Double(attoseconds) / 1e18,
+                    execute: timeoutTask
+                )
                 state.attach(
                     process: process,
                     pid: process.processIdentifier,
@@ -258,12 +259,12 @@ final class AntigravityUsagePoller {
 
                 let stdoutHandle = stdoutPipe.fileHandleForReading
                 let stderrHandle = stderrPipe.fileHandleForReading
-                DispatchQueue.global(qos: .utility).async {
+                BlockingWork.start {
                     let data = stdoutHandle.readDataToEndOfFile()
                     if !data.isEmpty { stdoutBuffer.append(data) }
                     readGroup.leave()
                 }
-                DispatchQueue.global(qos: .utility).async {
+                BlockingWork.start {
                     let data = stderrHandle.readDataToEndOfFile()
                     if !data.isEmpty { stderrBuffer.append(data) }
                     readGroup.leave()
@@ -291,7 +292,7 @@ final class AntigravityUsagePoller {
         private let lock = NSLock()
         private weak var process: Process?
         private var pid: pid_t?
-        private var timeoutTask: Task<Void, Never>?
+        private var timeoutTask: DispatchWorkItem?
         private var continuation: CheckedContinuation<Data, Error>?
         private var finished = false
         private var cancelled = false
@@ -300,12 +301,12 @@ final class AntigravityUsagePoller {
         func attach(
             process: Process,
             pid: pid_t,
-            timeoutTask: Task<Void, Never>,
+            timeoutTask: DispatchWorkItem,
             continuation: CheckedContinuation<Data, Error>
         ) {
             enum Action {
                 case none
-                case cancel(Process, pid_t, CheckedContinuation<Data, Error>, Task<Void, Never>)
+                case cancel(Process, pid_t, CheckedContinuation<Data, Error>, DispatchWorkItem)
                 case resume(CheckedContinuation<Data, Error>, Result<Data, Error>)
             }
             let action: Action = lock.withLock {
@@ -336,8 +337,12 @@ final class AntigravityUsagePoller {
             }
         }
 
+        func cancelTimeout() {
+            lock.withLock { timeoutTask }?.cancel()
+        }
+
         func cancel() {
-            let (targetProcess, targetPID, cont, timeout): (Process?, pid_t?, CheckedContinuation<Data, Error>?, Task<Void, Never>?) = lock.withLock {
+            let (targetProcess, targetPID, cont, timeout): (Process?, pid_t?, CheckedContinuation<Data, Error>?, DispatchWorkItem?) = lock.withLock {
                 cancelled = true
                 guard !finished, let cont = continuation else {
                     return (nil, nil, nil, timeoutTask)
@@ -367,7 +372,7 @@ final class AntigravityUsagePoller {
         private static func terminateProcessGroup(pid: pid_t, process: Process?) {
             kill(-pid, SIGTERM)
             guard let process else { return }
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
+            BlockingWork.timers.asyncAfter(deadline: .now() + 1.0) {
                 if process.isRunning {
                     kill(-pid, SIGKILL)
                 }

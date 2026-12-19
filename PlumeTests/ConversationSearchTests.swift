@@ -504,9 +504,7 @@ struct ConversationSearchModelTests {
         await service.index.prune(keeping: [])
         service.searchesAreStale()
         for model in models {
-            for _ in 0..<200 where model.results?.isEmpty != true {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            await waitForObservedCondition { model.results?.isEmpty == true }
         }
         #expect(before.allSatisfy { $0?.isEmpty == false })
         #expect(models.allSatisfy { $0.results?.isEmpty == true })
