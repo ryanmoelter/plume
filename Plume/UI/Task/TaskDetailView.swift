@@ -125,7 +125,7 @@ struct TaskDetailView: View {
                         TabContentView(
                             task: contentTask,
                             panes: outgoing?.panes ?? panes,
-                            shown: outgoing?.shown ?? shown,
+                            shown: outgoing?.shown ?? TabContentHold.shared.shown(for: task.id) ?? shown,
                             layout: outgoing?.layout ?? live,
                             committedLayout: outgoing?.layout ?? committed,
                             draggedFraction: isOutgoing ? .constant(nil) : $draggedFraction

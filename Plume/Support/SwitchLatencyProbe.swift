@@ -37,6 +37,9 @@ enum SwitchLatencyProbe {
         /// Waits for a switch transition to finish revealing the content.
         var awaitsReveal = false
         var revealed: CFTimeInterval?
+        var marks: [(name: String, at: CFTimeInterval, committed: CFTimeInterval?)] = []
+        /// The measurement runs on at least until this mark is reached.
+        var awaitedMark: String?
     }
 
     private static var run: Run?
@@ -55,6 +58,7 @@ enum SwitchLatencyProbe {
         timeout: TimeInterval = 2,
         awaitingMessageID: String? = nil,
         awaitsReady: Bool = false,
+        awaitingMark: String? = nil,
         completion: ((SwitchLatencyMeasurement) -> Void)? = nil
     ) {
         if run != nil { finish(at: CACurrentMediaTime(), timedOut: true) }
@@ -62,7 +66,7 @@ enum SwitchLatencyProbe {
         run = Run(
             label: label, start: start, tabID: tabID,
             expectsRows: expectsRows, timeout: timeout, completion: completion,
-            awaitedMessageID: awaitingMessageID, turnStart: start, awaitsReady: awaitsReady
+            awaitedMessageID: awaitingMessageID, turnStart: start, awaitsReady: awaitsReady, awaitedMark: awaitingMark
         )
         installObserver()
         // A main thread with nothing to do never ends a turn, so wake it.
@@ -73,6 +77,35 @@ enum SwitchLatencyProbe {
                 turnEnded()
             }
         }
+    }
+
+    /// Times a posted click from just before its mouse-down, marking the
+    /// mouse-down and mouse-up as the app's own event monitors see them. The
+    /// measurement runs on at least until the mouse-up's turn ends.
+    static func measureClick(
+        _ label: String = "click",
+        timeout: TimeInterval,
+        tabID: UUID? = nil,
+        expectsRows: Bool = false,
+        awaitsReady: Bool = false,
+        beforeClick: () -> Void = {},
+        click: () async -> Void
+    ) async -> SwitchLatencyMeasurement? {
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+            mark(event.type == .leftMouseDown ? "mouseDown" : "mouseUp")
+            return event
+        }
+        defer { monitor.map(NSEvent.removeMonitor) }
+        var result: SwitchLatencyMeasurement?
+        var ended = false
+        begin(
+            label, tabID: tabID, expectsRows: expectsRows, timeout: timeout,
+            awaitsReady: awaitsReady, awaitingMark: "mouseUp"
+        ) { result = $0; ended = true }
+        beforeClick()
+        await click()
+        while !ended, run != nil { try? await Task.sleep(for: .milliseconds(10)) }
+        return result
     }
 
     /// Ends the running measurement without reporting it.
@@ -97,6 +130,13 @@ enum SwitchLatencyProbe {
         ScrollHitchProbe.record(name, ms: nil)
         guard run != nil else { return }
         run?.spans[name, default: SwitchLatencySpan(name: name)].count += 1
+    }
+
+    /// Records the first time the running measurement reaches `name`, and the
+    /// end of the turn that reached it, whose commit put it on screen.
+    static func mark(_ name: String) {
+        guard let current = run, !current.marks.contains(where: { $0.name == name }) else { return }
+        run?.marks.append((name, CACurrentMediaTime(), nil))
     }
 
     /// `showsMessage` answers whether a piece of the awaited message is
@@ -153,6 +193,9 @@ enum SwitchLatencyProbe {
         let now = CACurrentMediaTime()
         current.turns += 1
         if current.firstTurnEnd == nil { current.firstTurnEnd = now }
+        for index in current.marks.indices where current.marks[index].committed == nil {
+            current.marks[index].committed = now
+        }
         if let turnStart = current.turnStart {
             let turn = now - turnStart
             current.longestTurn = max(current.longestTurn, turn)
@@ -165,7 +208,8 @@ enum SwitchLatencyProbe {
             current.visible = now
         }
         run = current
-        if current.visible != nil, current.ready != nil || !current.awaitsReady,
+        let reachedMark = current.awaitedMark.map { name in current.marks.contains { $0.name == name } } ?? true
+        if reachedMark, current.visible != nil, current.ready != nil || !current.awaitsReady,
            current.revealed != nil || !current.awaitsReveal {
             finish(at: now, timedOut: false)
         } else if now - current.start > current.timeout {
@@ -193,7 +237,10 @@ enum SwitchLatencyProbe {
             busyMs: current.busy * 1000,
             hitchesOver16: current.hitches.over16,
             hitchesOver33: current.hitches.over33,
-            turnMs: current.turnMs
+            turnMs: current.turnMs,
+            marks: current.marks.isEmpty ? nil : current.marks.map {
+                SwitchLatencyMark(name: $0.name, ms: ms($0.at), committedMs: $0.committed.map(ms))
+            }
         )
         Log.app.info("switch-latency \(measurement.logLine, privacy: .public)")
         current.completion?(measurement)
@@ -211,7 +258,15 @@ nonisolated struct SwitchLatencySpan: Codable, Equatable {
     }
 }
 
-/// One switch, in milliseconds from the selection change.
+nonisolated struct SwitchLatencyMark: Codable, Equatable {
+    var name: String
+    var ms: Double
+    /// The end of the turn that reached the mark.
+    var committedMs: Double?
+}
+
+/// One switch, in milliseconds from the selection change, or from the
+/// mouse-down for a switch made by a click.
 nonisolated struct SwitchLatencyMeasurement: Codable, Equatable {
     var label: String
     /// The end of the first main-thread turn after the selection changed.
@@ -239,6 +294,7 @@ nonisolated struct SwitchLatencyMeasurement: Codable, Equatable {
     var hitchesOver33: Int?
     /// Every main-thread turn's length, in order.
     var turnMs: [Double]? = nil
+    var marks: [SwitchLatencyMark]? = nil
 
     var logLine: String {
         let round = { (value: Double) in Int(value.rounded()) }
@@ -250,6 +306,7 @@ nonisolated struct SwitchLatencyMeasurement: Codable, Equatable {
         parts.append("turns=\(turns)")
         if let longestTurnMs { parts.append("longestTurn=\(round(longestTurnMs))ms") }
         if let hitchesOver16, let hitchesOver33 { parts.append("hitches=\(hitchesOver16)/\(hitchesOver33)") }
+        parts += (marks ?? []).map { "\($0.name)@\(round($0.ms))ms" }
         parts += spans.map { "\($0.name)=\(round($0.ms))ms/\($0.count)" }
         return parts.joined(separator: " ")
     }
@@ -309,6 +366,12 @@ nonisolated struct SwitchLatencyReport: Codable, Equatable {
         var medianCount: Double
     }
 
+    nonisolated struct MarkSummary: Codable, Equatable {
+        var name: String
+        var ms: LatencySummary
+        var committedMs: LatencySummary?
+    }
+
     var samples: [SwitchLatencyMeasurement]
     var timedOut: Int
     var visibleMs: LatencySummary?
@@ -321,6 +384,7 @@ nonisolated struct SwitchLatencyReport: Codable, Equatable {
     var hitchesOver16: LatencySummary?
     var hitchesOver33: LatencySummary?
     var spans: [SpanSummary]
+    var marks: [MarkSummary]? = nil
 
     init(samples: [SwitchLatencyMeasurement]) {
         self.samples = samples
@@ -343,6 +407,14 @@ nonisolated struct SwitchLatencyReport: Codable, Equatable {
             else { return nil }
             return SpanSummary(name: name, ms: ms, medianCount: counts.median)
         }
+        var markNames: [String] = []
+        for mark in complete.flatMap({ $0.marks ?? [] }) where !markNames.contains(mark.name) { markNames.append(mark.name) }
+        let markSummaries = markNames.compactMap { name -> MarkSummary? in
+            let recorded = complete.compactMap { $0.marks?.first { $0.name == name } }
+            guard let ms = LatencySummary(recorded.map(\.ms)) else { return nil }
+            return MarkSummary(name: name, ms: ms, committedMs: LatencySummary(recorded.compactMap(\.committedMs)))
+        }
+        marks = markSummaries.isEmpty ? nil : markSummaries
     }
 }
 #endif

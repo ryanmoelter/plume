@@ -422,6 +422,9 @@ struct MainWindow: View {
     /// A selection the user or a route chose, which Home's composer starts
     /// from. Writing `selection` directly leaves the remembered task alone.
     private func choose(_ newSelection: SidebarSelection?) {
+        #if DEBUG
+        SwitchLatencyProbe.mark("selected")
+        #endif
         let surfaceID = newSelection?.taskID.flatMap { _ in TaskStore.existingReviewsSurface(in: context)?.id }
         let available = newSelection?
             .normalized(reviewsSurfaceID: surfaceID)

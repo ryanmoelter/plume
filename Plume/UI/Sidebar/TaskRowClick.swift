@@ -1,14 +1,14 @@
 import Foundation
 
-/// A click on a nested line also fires the row's own tap, in either order.
-/// The row's tap chooses a tab on a later turn of the main queue, still in
+/// A press on a nested line also fires the row's own press, in either order.
+/// The row's press chooses a tab on a later turn of the main queue, still in
 /// the same frame, and skips that choice if a nested line handled the same
 /// click.
 @MainActor
 enum TaskRowClick {
     private static var isClaimed = false
 
-    /// The flag clears two turns of the main queue later, so a row tap that
+    /// The flag clears two turns of the main queue later, so a row press that
     /// fires after the nested line still sees it, and an `invoke` alone never
     /// leaves it set.
     static func claim() {
