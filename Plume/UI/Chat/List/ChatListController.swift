@@ -188,6 +188,8 @@ final class ChatListCommands {
         guard let turnKey, let tabID = controller?.inputs.tabID else { return false }
         let expansion = ChatTurnExpansion.forTab(tabID)
         if let group { return expansion.expandForFind(group: group, turn: turnKey) }
+        // A live turn has no row, and an override would outlive it.
+        guard controller?.hasToggle(turn: turnKey) == true else { return false }
         return expansion.expandForFind(turn: turnKey)
     }
 }
@@ -868,6 +870,11 @@ final class ChatListController: NSObject {
             guard piece.id == id, case .turnToggle(let toggle) = piece.content else { return false }
             return !toggle.isExpanded
         }
+    }
+
+    func hasToggle(turn key: String) -> Bool {
+        let id = ChatTurnCollapse.toggleID(key)
+        return inputs.pieces.contains { $0.id == id }
     }
 
     func isCollapsed(group id: String) -> Bool {

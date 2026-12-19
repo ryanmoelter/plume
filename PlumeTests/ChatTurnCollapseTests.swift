@@ -1529,13 +1529,51 @@ struct ChatTurnCollapseTests {
         #expect(expansion.expandedGroups.isEmpty)
     }
 
+    /// A piece the live turn shows, such as its text, is in no group.
     @Test func theGroupHidingAPieceOpensAtOrBeforeIt() {
         let groups: Set<String> = ["a1/0/group", "a1/2/group"]
-        #expect(ChatTurnCollapse.groupID(hiding: "a1/0/0", messageID: "a1", in: liveTurn, among: groups) == "a1/0/group")
+        #expect(ChatTurnCollapse.groupID(hiding: "a1/0", messageID: "a1", in: liveTurn, among: groups) == "a1/0/group")
         #expect(ChatTurnCollapse.groupID(hiding: "a1/2", messageID: "a1", in: liveTurn, among: groups) == "a1/2/group")
         #expect(ChatTurnCollapse.groupID(hiding: "a2/0", messageID: "a2", in: liveTurn, among: groups) == "a1/2/group")
+        #expect(ChatTurnCollapse.groupID(hiding: "a1/1/0", messageID: "a1", in: liveTurn, among: groups) == nil)
         #expect(ChatTurnCollapse.groupID(hiding: "u1/0/0", messageID: "u1", in: liveTurn, among: groups) == nil)
         #expect(ChatTurnCollapse.groupID(hiding: "a2/0", messageID: "a2", in: liveTurn, among: []) == nil)
+        let textAfterGroup = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [toolCall("t1"), .markdown("Found it.")], at: 1, isLive: true)
+        ]
+        #expect(ChatTurnCollapse.groupID(hiding: "a1/1/0", messageID: "a1", in: textAfterGroup, among: ["a1/0/group"]) == nil)
+    }
+
+    /// Find never sets a whole-turn override on a turn with no row: one
+    /// would remove every group and outlive the turn.
+    @Test func findNeverOverridesALiveTurn() {
+        let tabID = UUID()
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let controller = ChatListController()
+        defer { controller.tearDown() }
+        let commands = ChatListCommands()
+        commands.controller = controller
+        controller.update(ChatListInputs(pieces: pieces(liveTurn, status: .working), tabID: tabID))
+
+        #expect(!commands.expandTurnForFind("u1"))
+        #expect(!commands.revealMatch(ChatFindMatch(pieceID: "a1/1/0", range: 0..<3), turnKey: "u1", reopening: true, obstructedTop: 0))
+        #expect(ChatTurnExpansion.forTab(tabID).overrides.isEmpty)
+        #expect(ChatTurnExpansion.forTab(tabID).expandedGroups.isEmpty)
+    }
+
+    /// The group naming the live activity mounts with the plan, as the
+    /// working indicator would, not once the text before it has revealed.
+    @Test func theLiveGroupDoesNotWaitForTheReveal() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            message("a1", .assistant, [.markdown("Let me check."), toolCall("t1")], at: 1, isLive: true)
+        ]
+        let live = pieces(messages, status: .working).first { $0.id == "a1/1/group" }
+        #expect(live?.revealOffset == 0)
+        let later = messages + [message("a2", .assistant, [.markdown("Found it.")], at: 3, isLive: true)]
+        let settled = pieces(later, status: .working).first { $0.id == "a1/1/group" }
+        #expect(settled?.revealOffset == "Let me check.".count)
     }
 }
 

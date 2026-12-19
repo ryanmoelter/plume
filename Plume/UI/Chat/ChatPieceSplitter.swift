@@ -780,6 +780,9 @@ enum ChatPieceSplitter {
             guard !piece.content.isActivityIndicator else { return piece }
             piece.selectableLength = ChatReveal.length(of: piece.content)
             guard message.role == .assistant else { return piece }
+            // The group naming the live activity stands in for the working
+            // indicator, which shows without waiting for the reveal.
+            if case .turnGroup(let group) = piece.content, group.activity != nil { return piece }
             piece.revealOffset = offset
             piece.revealLength = piece.selectableLength
             offset += piece.revealLength
