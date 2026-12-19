@@ -58,7 +58,10 @@ final class AntigravitySession: AgentSession {
     var sentMessages: [OptimisticSentMessage] { [] }
     func settleSentMessages(against transcript: [ChatMessage]) {}
 
-    let supportsPlanApproval = false
+    let supportsPlanApproval = true
+
+    private(set) var latestPlanMarkdown: String?
+    private(set) var latestPlanFilePath: String?
 
     private(set) var supportsImages = false
     private(set) var agentCapabilities = ACPRPC.AgentCapabilities()
@@ -68,6 +71,7 @@ final class AntigravitySession: AgentSession {
     private var hasUserSubmitted = false
     private var queuePaused = false
     private var sendsQueueAsOneTurn = false
+    private var hasPendingPlanFeedback = false
     private var promptSequence = 0
 
     private var modelConfigID: String?
@@ -81,6 +85,7 @@ final class AntigravitySession: AgentSession {
     private var confirmedModel: AgentModel?
     private var confirmedEffort: AgentEffort?
     private var confirmedModePreset: AgentPermissionPreset?
+    private var lastNonPlanModePreset: AgentPermissionPreset?
 
     private var modelMutationGeneration = 0
     private var settledModelGeneration = 0
@@ -91,6 +96,7 @@ final class AntigravitySession: AgentSession {
 
     private var permissionRequestIDs: [String: ACPRPC.RequestID] = [:]
     private var permissionOptionsByID: [String: [ACPRPC.PermissionOption]] = [:]
+    private var elicitationRequests: [String: (requestID: ACPRPC.RequestID, form: ACPRPC.ElicitationForm)] = [:]
 
     @ObservationIgnored private var handshakeTask: Task<Void, Never>?
     @ObservationIgnored private var activePromptTask: Task<Void, Never>?
@@ -393,6 +399,8 @@ final class AntigravitySession: AgentSession {
         promptSequence += 1
 
         cancelPendingPermissions()
+        latestPlanMarkdown = nil
+        latestPlanFilePath = nil
         itemStore.restoreReplay(tabID: tabID)
         itemStore.finishAssistantTurn(tabID: tabID)
         subagentStore.restoreReplay(tabID: tabID)
@@ -403,6 +411,7 @@ final class AntigravitySession: AgentSession {
         isWorking = false
         workingSince = nil
         sendsQueueAsOneTurn = false
+        hasPendingPlanFeedback = false
         desiredModel = nil
         desiredModeID = nil
         desiredEffort = nil
@@ -442,6 +451,7 @@ final class AntigravitySession: AgentSession {
         let removed = queue.remove(at: index)
         if queue.isEmpty {
             sendsQueueAsOneTurn = false
+            hasPendingPlanFeedback = false
         }
         withdrawnQueuedMessages.append(removed.display)
         return removed.parts.userBlocks
@@ -469,6 +479,7 @@ final class AntigravitySession: AgentSession {
 
     func interrupt() {
         guard isWorking, !hasExited, let sessionID else { return }
+        hasPendingPlanFeedback = false
         client.notify("session/cancel", params: ACPRPC.sessionCancelParams(sessionID: sessionID))
         cancelPendingPermissions()
         reportPendingPermissions()
@@ -526,10 +537,12 @@ final class AntigravitySession: AgentSession {
         case "end_turn":
             StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
             queuePaused = false
+            hasPendingPlanFeedback = false
             flushQueue()
         case "cancelled":
             StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
-            if sendsQueueAsOneTurn {
+            if sendsQueueAsOneTurn || hasPendingPlanFeedback {
+                hasPendingPlanFeedback = false
                 queuePaused = false
                 flushQueue()
             } else {
@@ -567,11 +580,13 @@ final class AntigravitySession: AgentSession {
     private func flushQueue() {
         if queue.isEmpty {
             sendsQueueAsOneTurn = false
+            hasPendingPlanFeedback = false
             return
         }
         guard isReady, !queuePaused, !hasExited, !isWorking, let sessionID else {
             return
         }
+        hasPendingPlanFeedback = false
         let nextBlocks: [UserContentBlock]
         if sendsQueueAsOneTurn {
             sendsQueueAsOneTurn = false
@@ -617,7 +632,11 @@ final class AntigravitySession: AgentSession {
 
     func setPermissionPreset(_ preset: AgentPermissionPreset) {
         currentModePreset = preset
-        permissionMode = Self.permissionMode(forModeID: preset.id)
+        let resolvedMode = Self.permissionMode(forModeID: preset.id)
+        permissionMode = resolvedMode
+        if resolvedMode != .plan {
+            lastNonPlanModePreset = preset
+        }
         modeMutationGeneration += 1
         let generation = modeMutationGeneration
         guard isReady, !hasExited, let sessionID else {
@@ -715,7 +734,7 @@ final class AntigravitySession: AgentSession {
                 guard !hasExited, !Task.isCancelled else { return }
                 if generation > settledModeGeneration {
                     settledModeGeneration = generation
-                    confirmedModePreset = resolvedModePreset(for: targetModeID)
+                    recordConfirmedMode(targetModeID)
                     if generation == modeMutationGeneration {
                         updateCurrentMode(targetModeID)
                     }
@@ -736,7 +755,7 @@ final class AntigravitySession: AgentSession {
             guard !hasExited, !Task.isCancelled else { return }
             if generation > settledModeGeneration {
                 settledModeGeneration = generation
-                confirmedModePreset = resolvedModePreset(for: targetModeID)
+                recordConfirmedMode(targetModeID)
                 if generation == modeMutationGeneration {
                     updateCurrentMode(targetModeID)
                 }
@@ -821,7 +840,7 @@ final class AntigravitySession: AgentSession {
                 availableModes = modeOption.options.map { AgentPermissionPreset(id: $0.value, label: $0.name) }
             }
             if let current = modeOption.currentValue {
-                confirmedModePreset = resolvedModePreset(for: current)
+                recordConfirmedMode(current)
                 if !modeInFlight && desiredModeID == nil {
                     updateCurrentMode(current)
                 }
@@ -831,11 +850,19 @@ final class AntigravitySession: AgentSession {
                 availableModes = modesState.availableModes.map { AgentPermissionPreset(id: $0.id, label: $0.name) }
             }
             if let current = modesState.currentModeID {
-                confirmedModePreset = resolvedModePreset(for: current)
+                recordConfirmedMode(current)
                 if !modeInFlight && desiredModeID == nil {
                     updateCurrentMode(current)
                 }
             }
+        }
+    }
+
+    private func recordConfirmedMode(_ modeID: String) {
+        let preset = resolvedModePreset(for: modeID)
+        confirmedModePreset = preset
+        if Self.permissionMode(forModeID: modeID) != .plan {
+            lastNonPlanModePreset = preset
         }
     }
 
@@ -850,70 +877,141 @@ final class AntigravitySession: AgentSession {
     }
 
     private func updateCurrentMode(_ modeID: String) {
-        currentModePreset = resolvedModePreset(for: modeID)
-        permissionMode = Self.permissionMode(forModeID: modeID)
+        let preset = resolvedModePreset(for: modeID)
+        currentModePreset = preset
+        let resolvedMode = Self.permissionMode(forModeID: modeID)
+        permissionMode = resolvedMode
+        if resolvedMode != .plan {
+            lastNonPlanModePreset = preset
+        }
     }
 
     // MARK: - Permissions
 
     func resolve(_ permission: PendingPermission, with option: PermissionDecisionOption) {
-        guard let requestID = permissionRequestIDs.removeValue(forKey: permission.id) else { return }
+        _ = resolvePermission(permission, with: option)
+    }
+
+    private func resolvePermission(_ permission: PendingPermission, with option: PermissionDecisionOption) -> Bool {
+        guard let requestID = permissionRequestIDs.removeValue(forKey: permission.id) else { return false }
         permissionOptionsByID.removeValue(forKey: permission.id)
         pendingPermissions.removeAll { $0.id == permission.id }
         client.respond(to: requestID, result: ACPRPC.permissionSelectedResponse(optionID: option.id))
         reportPendingPermissions()
+        return true
     }
 
     func resolve(_ permission: PendingPermission, with decision: PermissionDecision) {
+        _ = resolvePermission(permission, with: decision)
+    }
+
+    private func resolvePermission(_ permission: PendingPermission, with decision: PermissionDecision) -> Bool {
+        if let entry = elicitationRequests.removeValue(forKey: permission.id) {
+            pendingPermissions.removeAll { $0.id == permission.id }
+            switch decision {
+            case .deny:
+                client.respond(to: entry.requestID, result: ACPRPC.elicitationDeclineResult(cancelled: false))
+            case .allow:
+                client.respond(to: entry.requestID, result: ACPRPC.elicitationAcceptResult(content: [:]))
+            }
+            reportPendingPermissions()
+            return true
+        }
+
+        let planRejectionReason: String?
+        if case .plan = permission.interactive, case .deny(let message) = decision {
+            planRejectionReason = PlanResolution.rejectionReason(from: message)
+        } else {
+            planRejectionReason = nil
+        }
+
         let options = permissionOptionsByID[permission.id] ?? []
+        var didResolve = false
         switch decision {
         case .allow:
             if let chosen = options.first(where: { $0.kind == "allow_once" })
                 ?? options.first(where: \.allowsAction) {
-                resolve(permission, with: PermissionDecisionOption(
+                didResolve = resolvePermission(permission, with: PermissionDecisionOption(
                     id: chosen.optionID,
                     label: chosen.name,
                     allowsAction: true
                 ))
-                return
-            }
-            if let fallback = permission.decisions.first(where: \.allowsAction) {
-                resolve(permission, with: fallback)
-                return
+            } else if let fallback = permission.decisions.first(where: \.allowsAction) {
+                didResolve = resolvePermission(permission, with: fallback)
             }
         case .deny:
             if let chosen = options.first(where: { $0.kind == "reject_once" })
                 ?? options.first(where: { !$0.allowsAction }) {
-                resolve(permission, with: PermissionDecisionOption(
+                didResolve = resolvePermission(permission, with: PermissionDecisionOption(
                     id: chosen.optionID,
                     label: chosen.name,
                     allowsAction: false
                 ))
-                return
-            }
-            if let fallback = permission.decisions.first(where: { !$0.allowsAction }) {
-                resolve(permission, with: fallback)
-                return
+            } else if let fallback = permission.decisions.first(where: { !$0.allowsAction }) {
+                didResolve = resolvePermission(permission, with: fallback)
             }
         }
 
-        guard let requestID = permissionRequestIDs.removeValue(forKey: permission.id) else { return }
-        permissionOptionsByID.removeValue(forKey: permission.id)
-        pendingPermissions.removeAll { $0.id == permission.id }
-        client.respond(to: requestID, result: ACPRPC.permissionCancelledResponse())
-        reportPendingPermissions()
+        if !didResolve, let requestID = permissionRequestIDs.removeValue(forKey: permission.id) {
+            permissionOptionsByID.removeValue(forKey: permission.id)
+            pendingPermissions.removeAll { $0.id == permission.id }
+            client.respond(to: requestID, result: ACPRPC.permissionCancelledResponse())
+            reportPendingPermissions()
+            didResolve = true
+        }
+
+        if didResolve, let reason = planRejectionReason {
+            submitPlanFeedback("Revise the proposed plan with this feedback:\n\n\(reason)")
+        }
+        return didResolve
     }
 
     func approvePlan(_ permission: PendingPermission) {
-        resolve(permission, with: .allow(updatedInput: permission.input))
+        _ = approvePlanIfPending(permission)
+    }
+
+    private func approvePlanIfPending(_ permission: PendingPermission) -> Bool {
+        guard resolvePermission(permission, with: .allow(updatedInput: permission.input)) else {
+            return false
+        }
+        if permissionMode == .plan {
+            let targetPreset = lastNonPlanModePreset
+                ?? availableModes.first(where: { Self.permissionMode(forModeID: $0.id) != .plan })
+                ?? .antigravityDefault
+            setPermissionPreset(targetPreset)
+        }
+        return true
     }
 
     func approvePlan(_ permission: PendingPermission, feedback: String) {
-        resolve(permission, with: .allow(updatedInput: permission.input))
+        guard approvePlanIfPending(permission) else { return }
+        let trimmed = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        submitPlanFeedback(trimmed)
+    }
+
+    private func submitPlanFeedback(_ text: String) {
+        let blocks: [UserContentBlock] = [.text(text)]
+        hasUserSubmitted = true
+        guard isReady, !isWorking, !hasExited, let sessionID else {
+            queue.insert(QueuedMessage(parts: [.user(blocks)]), at: 0)
+            hasPendingPlanFeedback = true
+            return
+        }
+        queuePaused = false
+        hasPendingPlanFeedback = false
+        sendPrompt(blocks: blocks, sessionID: sessionID)
     }
 
     func answer(_ permission: PendingPermission, answers: [String: String]) {
-        Log.agent.error("Antigravity ACP does not use interactive question permission replies")
+        if let entry = elicitationRequests.removeValue(forKey: permission.id) {
+            let content = entry.form.encodeAnswers(answers)
+            pendingPermissions.removeAll { $0.id == permission.id }
+            client.respond(to: entry.requestID, result: ACPRPC.elicitationAcceptResult(content: content))
+            reportPendingPermissions()
+            return
+        }
+        Log.agent.error("Antigravity ACP received unexpected non-elicitation question reply")
         resolve(permission, with: .deny(message: ""))
     }
 
@@ -923,20 +1021,22 @@ final class AntigravitySession: AgentSession {
         let requestIDs = permissionRequestIDs
         permissionRequestIDs.removeAll()
         permissionOptionsByID.removeAll()
+        let elicitations = elicitationRequests
+        elicitationRequests.removeAll()
         for permission in active {
             if let requestID = requestIDs[permission.id] {
                 client.respond(to: requestID, result: ACPRPC.permissionCancelledResponse())
+            } else if let elicitation = elicitations[permission.id] {
+                client.respond(to: elicitation.requestID, result: ACPRPC.elicitationDeclineResult(cancelled: true))
             }
         }
     }
 
     private func reportPendingPermissions() {
         guard !hasExited else { return }
-        if !pendingPermissions.isEmpty {
-            StatusEngine.shared.setStatus(.permissionNeeded, taskID: taskID, tabID: tabID)
-        } else {
-            StatusEngine.shared.setStatus(isWorking ? .working : .awaitingReply, taskID: taskID, tabID: tabID)
-        }
+        let status = HeadlessSession.attentionStatus(for: pendingPermissions)
+            ?? (isWorking ? .working : .awaitingReply)
+        StatusEngine.shared.setStatus(status, taskID: taskID, tabID: tabID)
     }
 
     // MARK: - Incoming Notifications & Requests
@@ -979,7 +1079,7 @@ final class AntigravitySession: AgentSession {
 
         case "current_mode_update":
             if let modeID = update["currentModeId"]?.stringValue ?? update["modeId"]?.stringValue, !modeID.isEmpty {
-                confirmedModePreset = resolvedModePreset(for: modeID)
+                recordConfirmedMode(modeID)
                 if settledModeGeneration == modeMutationGeneration && desiredModeID == nil {
                     updateCurrentMode(modeID)
                 }
@@ -1025,25 +1125,88 @@ final class AntigravitySession: AgentSession {
         params: JSONValue
     ) -> Bool {
         guard !hasExited else { return false }
-        guard method == "session/request_permission" else { return false }
+        switch method {
+        case "elicitation/create":
+            return handleElicitationRequest(id: id, params: params)
+        case "session/request_permission":
+            return handlePermissionRequest(id: id, params: params)
+        default:
+            return false
+        }
+    }
 
+    private func handleElicitationRequest(
+        id: ACPRPC.RequestID,
+        params: JSONValue
+    ) -> Bool {
+        if let incomingSessionID = params["sessionId"]?.stringValue,
+           let activeSessionID = sessionID,
+           incomingSessionID != activeSessionID {
+            client.respondError(to: id, code: -32602, message: "Unknown session")
+            return true
+        }
         let key = id.stableKey
-        guard permissionRequestIDs[key] == nil else { return true }
+        guard elicitationRequests[key] == nil, permissionRequestIDs[key] == nil else { return true }
+
+        guard let form = ACPRPC.ElicitationForm(params: params) else {
+            client.respondError(to: id, code: -32602, message: "Invalid elicitation schema")
+            return true
+        }
+
+        let permission = PendingPermission(
+            id: key,
+            toolName: "AskUserQuestion",
+            displayName: "AskUserQuestion",
+            input: [:],
+            description: form.message,
+            decisionReason: nil,
+            toolUseID: form.toolCallID,
+            agentID: nil,
+            interactive: .questions(form.questions),
+            decisions: []
+        )
+
+        elicitationRequests[key] = (requestID: id, form: form)
+        pendingPermissions.append(permission)
+        reportPendingPermissions()
+        return true
+    }
+
+    private func handlePermissionRequest(
+        id: ACPRPC.RequestID,
+        params: JSONValue
+    ) -> Bool {
+        if let incomingSessionID = params["sessionId"]?.stringValue,
+           let activeSessionID = sessionID,
+           incomingSessionID != activeSessionID {
+            client.respondError(to: id, code: -32602, message: "Unknown session")
+            return true
+        }
+        let key = id.stableKey
+        guard permissionRequestIDs[key] == nil, elicitationRequests[key] == nil else { return true }
 
         let toolCall = params["toolCall"] ?? .null
         let toolCallID = toolCall["toolCallId"]?.stringValue
         let cachedToolCall = toolCallID.flatMap { itemStore.toolCall(forTab: tabID, id: $0) }
 
         let title = toolCall["title"]?.stringValue ?? cachedToolCall?.title
+        let rawName = toolCall["name"]?.stringValue ?? cachedToolCall?.rawToolName
         let kind = toolCall["kind"]?.stringValue ?? cachedToolCall?.kind
         let rawInput = (toolCall["rawInput"].flatMap { $0 == .null ? nil : $0 }) ?? cachedToolCall?.rawInput
+        let content = toolCall["content"]?.arrayValue ?? cachedToolCall?.content ?? []
+        let locations = toolCall["locations"]?.arrayValue ?? cachedToolCall?.locations ?? []
 
-        let toolName = AntigravityItemStore.displayToolName(kind: kind, title: title)
-        let displayName = (title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? title!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : toolName
+        let parsedOptions = (params["options"]?.arrayValue ?? []).compactMap(ACPRPC.PermissionOption.init(json:))
+        let isPlanTool = AntigravityItemStore.isExitPlanMode(rawToolName: rawName, title: title)
+        let extractedPlan = AntigravityItemStore.extractPlanProposal(
+            rawInput: rawInput,
+            content: content,
+            locations: locations
+        )
+        let isPlanApproval = (isPlanTool || (kind?.lowercased() == "switch_mode" && extractedPlan.markdown != nil))
+            && (extractedPlan.markdown != nil || extractedPlan.filePath != nil)
 
-        let inputDict: [String: JSONValue]
+        var inputDict: [String: JSONValue]
         if let object = rawInput?.objectValue {
             inputDict = object
         } else if let rawInput {
@@ -1052,17 +1215,45 @@ final class AntigravitySession: AgentSession {
             inputDict = [:]
         }
 
-        let description: String? = rawInput?["command"]?.stringValue
-            ?? rawInput?["CommandLine"]?.stringValue
-            ?? title
+        let toolName: String
+        let displayName: String
+        let description: String?
+        let interactive: InteractiveToolPayload?
+        let decisions: [PermissionDecisionOption]
 
-        let parsedOptions = (params["options"]?.arrayValue ?? []).compactMap(ACPRPC.PermissionOption.init(json:))
-        let decisions = parsedOptions.map { option in
-            PermissionDecisionOption(
-                id: option.optionID,
-                label: option.name,
-                allowsAction: option.allowsAction
-            )
+        if isPlanApproval {
+            toolName = "ExitPlanMode"
+            displayName = "ExitPlanMode"
+            description = nil
+            latestPlanMarkdown = extractedPlan.markdown
+            latestPlanFilePath = extractedPlan.filePath
+            if let markdown = extractedPlan.markdown, inputDict["plan"]?.stringValue == nil {
+                inputDict["plan"] = .string(markdown)
+            }
+            if let filePath = extractedPlan.filePath, inputDict["planFilePath"]?.stringValue == nil {
+                inputDict["planFilePath"] = .string(filePath)
+            }
+            let displayMarkdown = extractedPlan.markdown
+                ?? extractedPlan.filePath.map { ($0 as NSString).lastPathComponent }
+                ?? ""
+            interactive = .plan(markdown: displayMarkdown, filePath: extractedPlan.filePath)
+            decisions = []
+        } else {
+            toolName = AntigravityItemStore.displayToolName(kind: kind, title: title)
+            displayName = (title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? title!.trimmingCharacters(in: .whitespacesAndNewlines)
+                : toolName
+            description = rawInput?["command"]?.stringValue
+                ?? rawInput?["CommandLine"]?.stringValue
+                ?? title
+            interactive = nil
+            decisions = parsedOptions.map { option in
+                PermissionDecisionOption(
+                    id: option.optionID,
+                    label: option.name,
+                    allowsAction: option.allowsAction
+                )
+            }
         }
 
         let permission = PendingPermission(
@@ -1074,7 +1265,7 @@ final class AntigravitySession: AgentSession {
             decisionReason: params["reason"]?.stringValue,
             toolUseID: toolCallID,
             agentID: nil,
-            interactive: nil,
+            interactive: interactive,
             decisions: decisions
         )
 
@@ -1100,6 +1291,7 @@ final class AntigravitySession: AgentSession {
         pendingPermissions.removeAll()
         permissionRequestIDs.removeAll()
         permissionOptionsByID.removeAll()
+        elicitationRequests.removeAll()
         isLoadingHistory = false
 
         hasExited = true

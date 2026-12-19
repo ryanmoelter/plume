@@ -6,6 +6,8 @@ import Foundation
 nonisolated enum FakeACPScenario: String, CaseIterable, Identifiable, Sendable {
     case `default` = "default"
     case permissions = "permissions"
+    case questions = "questions"
+    case planApproval = "plan_approval"
     case toolsAndDiffs = "tools-and-diffs"
     case subagents = "subagents"
     case error = "error"
@@ -17,7 +19,7 @@ nonisolated enum FakeACPScenario: String, CaseIterable, Identifiable, Sendable {
     var defaultDelayMS: Int {
         switch self {
         case .slow: 150
-        case .default, .permissions, .toolsAndDiffs, .subagents, .error: 0
+        case .default, .permissions, .questions, .planApproval, .toolsAndDiffs, .subagents, .error: 0
         }
     }
 

@@ -20,6 +20,8 @@ final class AntigravityItemStore {
         var rawInput: JSONValue?
         var rawOutput: JSONValue?
         var workflowRunID: String?
+        var planMarkdown: String?
+        var planFilePath: String?
     }
 
     private struct PlanEntry: Equatable {
@@ -50,6 +52,7 @@ final class AntigravityItemStore {
         var activeThoughtID: String?
         var activeUserID: String?
         var activePlanID: String?
+        var planFilePath: String?
 
         mutating func nextID(prefix: String) -> String {
             nextSequence += 1
@@ -127,7 +130,7 @@ final class AntigravityItemStore {
             guard let entry = state.entries[id] else { return nil }
             return Self.chatMessage(from: entry)
         }
-        return Transcript(messages: messages)
+        return Transcript(messages: messages, planFilePath: state.planFilePath)
     }
 
     func recordUserMessage(tabID: UUID, blocks: [UserContentBlock], id: String? = nil) {
@@ -314,6 +317,7 @@ final class AntigravityItemStore {
             _ = state.closeActiveStreaming()
         }
 
+        let isNew = state.entries[toolCallID] == nil
         var snapshot: ToolCallSnapshot
         if case .toolCall(let existing)? = state.entries[toolCallID]?.kind {
             snapshot = existing
@@ -329,7 +333,9 @@ final class AntigravityItemStore {
                 locations: [],
                 rawInput: nil,
                 rawOutput: nil,
-                workflowRunID: nil
+                workflowRunID: nil,
+                planMarkdown: nil,
+                planFilePath: nil
             )
             state.order.append(toolCallID)
         }
@@ -366,6 +372,33 @@ final class AntigravityItemStore {
         if snapshot.workflowRunID == nil {
             snapshot.workflowRunID = update["rawOutput"].flatMap(AntigravityTranscriptParser.extractWorkflowRunID(from:))
                 ?? update["content"].flatMap(AntigravityTranscriptParser.extractWorkflowRunID(from:))
+        }
+
+        let extractedPlan = Self.extractPlanProposal(
+            rawInput: snapshot.rawInput,
+            content: snapshot.content,
+            locations: snapshot.locations
+        )
+        let canCaptureFromContent = isInitial || isNew || Self.isToolCallLive(status: snapshot.status)
+        let effectiveExtractedMarkdown = canCaptureFromContent
+            ? extractedPlan.markdown
+            : Self.extractPlanProposal(rawInput: snapshot.rawInput).markdown
+        let candidateMarkdown = snapshot.planMarkdown ?? effectiveExtractedMarkdown
+        if Self.isPlanProposalToolCall(
+            rawToolName: snapshot.rawToolName,
+            title: snapshot.title,
+            kind: snapshot.kind,
+            planMarkdown: candidateMarkdown
+        ) {
+            if snapshot.planMarkdown == nil {
+                snapshot.planMarkdown = effectiveExtractedMarkdown
+            }
+            if snapshot.planFilePath == nil {
+                snapshot.planFilePath = extractedPlan.filePath
+            }
+            if let planPath = snapshot.planFilePath {
+                state.planFilePath = planPath
+            }
         }
 
         let isLive = Self.isToolCallLive(status: snapshot.status)
@@ -452,11 +485,22 @@ final class AntigravityItemStore {
     private static func makeToolCall(from snapshot: ToolCallSnapshot) -> ToolCall {
         let subagentSpawn = isSubagentSpawn(rawToolName: snapshot.rawToolName, title: snapshot.title)
         let workflow = !subagentSpawn && isWorkflow(rawToolName: snapshot.rawToolName, title: snapshot.title)
+        let exitPlan = !subagentSpawn && !workflow && isPlanProposalToolCall(
+            rawToolName: snapshot.rawToolName,
+            title: snapshot.title,
+            kind: snapshot.kind,
+            planMarkdown: snapshot.planMarkdown
+        )
+        let askQuestion = !subagentSpawn && !workflow && !exitPlan && isAskUserQuestion(rawToolName: snapshot.rawToolName, title: snapshot.title)
         let name: String
         if subagentSpawn {
             name = "Agent"
         } else if workflow {
             name = WorkflowLaunch.toolName
+        } else if exitPlan {
+            name = "ExitPlanMode"
+        } else if askQuestion {
+            name = "AskUserQuestion"
         } else {
             name = displayToolName(kind: snapshot.kind, title: snapshot.title)
         }
@@ -471,7 +515,22 @@ final class AntigravityItemStore {
             : .prose
 
         let parsedContent = parseToolContent(content: snapshot.content, extraDiffs: snapshot.diffs)
-        let input = makeToolInput(snapshot: snapshot, diffs: parsedContent.diffs)
+        var input = makeToolInput(snapshot: snapshot, diffs: parsedContent.diffs)
+        var interactive: InteractiveToolPayload?
+
+        if exitPlan {
+            var planObject = snapshot.rawInput?.objectValue ?? [:]
+            if let markdown = snapshot.planMarkdown {
+                planObject["plan"] = .string(markdown)
+            }
+            if let filePath = snapshot.planFilePath {
+                planObject["planFilePath"] = .string(filePath)
+            }
+            if !planObject.isEmpty {
+                input = .json(pretty(.object(planObject)))
+                interactive = InteractiveToolPayload.decoding(name: "ExitPlanMode", input: planObject)
+            }
+        }
 
         let rawOutputExtracted = extractRawOutput(snapshot.rawOutput)
         let contentText = parsedContent.textParts.joined(separator: "\n").nonEmpty
@@ -508,6 +567,7 @@ final class AntigravityItemStore {
             name: name,
             summary: ToolCallSummary(name: name, detail: detail, detailStyle: detailStyle),
             input: input,
+            interactive: interactive,
             result: resultText,
             didFail: didFail,
             resultImages: resultImages,
@@ -548,6 +608,57 @@ final class AntigravityItemStore {
         return normalizedName == "run_workflow"
             || normalizedTitle?.contains("run_workflow") == true
             || normalizedTitle?.hasPrefix("workflow:") == true
+    }
+
+    nonisolated static func isExitPlanMode(rawToolName: String?, title: String?) -> Bool {
+        let normalizedName = rawToolName?.trimmedNonEmpty?.lowercased()
+        let normalizedTitle = title?.trimmedNonEmpty?.lowercased()
+        return normalizedName == "exitplanmode"
+            || normalizedName == "exit_plan_mode"
+            || normalizedTitle == "exitplanmode"
+            || normalizedTitle == "exit_plan_mode"
+    }
+
+    nonisolated static func isPlanProposalToolCall(
+        rawToolName: String?,
+        title: String?,
+        kind: String?,
+        planMarkdown: String?
+    ) -> Bool {
+        isExitPlanMode(rawToolName: rawToolName, title: title)
+            || (kind?.lowercased() == "switch_mode" && planMarkdown != nil)
+    }
+
+    nonisolated static func isAskUserQuestion(rawToolName: String?, title: String?) -> Bool {
+        let normalizedName = rawToolName?.trimmedNonEmpty?.lowercased()
+        let normalizedTitle = title?.trimmedNonEmpty?.lowercased()
+        return normalizedName == "askuserquestion"
+            || normalizedName == "ask_question"
+            || normalizedName == "ask_user_question"
+            || normalizedTitle == "askuserquestion"
+            || normalizedTitle == "ask_question"
+            || normalizedTitle == "ask_user_question"
+    }
+
+    static func extractPlanProposal(
+        rawInput: JSONValue?,
+        content: [JSONValue] = [],
+        locations: [JSONValue] = []
+    ) -> (markdown: String?, filePath: String?) {
+        let inputMarkdown = rawInput?["plan"]?.stringValue
+            ?? rawInput?["planMarkdown"]?.stringValue
+            ?? rawInput?["markdown"]?.stringValue
+        let contentMarkdown: String? = {
+            let parsed = parseToolContent(content: content, extraDiffs: [])
+            return parsed.textParts.joined(separator: "\n").trimmedNonEmpty
+        }()
+        let markdown = inputMarkdown?.trimmedNonEmpty ?? contentMarkdown
+
+        let filePath = rawInput?["planFilePath"]?.stringValue?.trimmedNonEmpty
+            ?? rawInput?["plan_file_path"]?.stringValue?.trimmedNonEmpty
+            ?? locations.first?["path"]?.stringValue?.trimmedNonEmpty
+
+        return (markdown, filePath)
     }
 
     private static func toolDetail(

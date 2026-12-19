@@ -20,7 +20,7 @@ Envelope handling lives in `ACPRPC` and `ACPClient` (`Plume/Agent/Antigravity/`)
 
 `AntigravitySession` runs the handshake sequentially on startup:
 
-1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.resume`, `promptCapabilities.image`).
+1. `initialize` — sends `protocolVersion: 1`, `clientCapabilities: {elicitation: {form: {}}}`, and `clientInfo: {name: "plume", title, version}`. Parses `agentCapabilities` (`loadSession`, `sessionCapabilities.resume`, `promptCapabilities.image`).
 2. Session open or restore:
    - When resuming an existing `sessionID` and `loadSession` is advertised: snapshots and clears `AntigravityItemStore` (`beginReplay`), calls `session/load` (`{sessionId, cwd, mcpServers: []}`), replays streamed `user_message_chunk` / `agent_message_chunk` updates, then commits (`commitReplay`) and finishes the replayed turn. On a transport error or disconnect it restores the snapshot (`restoreReplay`); on a server error before falling back to `session/new` it discards the snapshot and clears partial chunks (`discardReplayAndClear`).
    - Else when resuming and `sessionCapabilities.resume` is advertised: calls `session/resume`.
@@ -36,7 +36,7 @@ A user turn is a `session/prompt` request carrying `{sessionId, prompt: [...]}` 
 | `agent_message_chunk` | Appended to the active live assistant markdown/image item in `AntigravityItemStore` |
 | `agent_thought_chunk` | Appended to the active live thinking item in `AntigravityItemStore` |
 | `user_message_chunk` | Appended as a user message during `session/load` replay |
-| `tool_call`, `tool_call_update` | Created/merged by `toolCallId` (status, title, name, kind, `diff` -> `FileDiff`, command input, `args` fallback for `rawInput`, text/image output). `invoke_subagent` maps to `ToolCall.name == "Agent"` and `run_workflow` maps to `ToolCall.name == "Workflow"` with `workflowLaunch`. Both are forwarded to `AntigravitySubagentStore.receiveToolCall(tabID:update:)`. |
+| `tool_call`, `tool_call_update` | Created/merged by `toolCallId` (status, title, name, kind, `diff` -> `FileDiff`, command input, `args` fallback for `rawInput`, text/image output). `invoke_subagent` maps to `ToolCall.name == "Agent"`, `run_workflow` maps to `ToolCall.name == "Workflow"` with `workflowLaunch`, `ExitPlanMode` / `exit_plan_mode` maps to `ToolCall.name == "ExitPlanMode"` (preserving `plan` / `planFilePath` and recording `Transcript.planFilePath`), and `ask_question` / `AskUserQuestion` maps to `ToolCall.name == "AskUserQuestion"`. Subagents and workflows are forwarded to `AntigravitySubagentStore.receiveToolCall(tabID:update:)`. |
 | `plan` | Rendered as an in-place `## Plan` checklist |
 | `available_commands_update` | Replaces `AntigravitySession.slashCommands` |
 | `current_mode_update` | Updates `currentModePreset` and `permissionMode` |
@@ -49,13 +49,30 @@ When `session/prompt` resolves, `stopReason` drives state transitions:
 - `cancelled` -> `.interrupted` (or immediately flushes a merged turn when triggered by `sendNow`).
 - `error` -> `.error`, pauses queue.
 
-## Permissions
+## Permissions, Plan Approval & Interactive Questions
 
 When a tool requires approval, the server sends a `session/request_permission` request containing `toolCall` and an ordered list of `options` (`allow_once`, `allow_always`, `reject_once`, `reject_always`).
 
-- `AntigravitySession` joins `toolCall.toolCallId` against `AntigravityItemStore`'s cached tool snapshot for missing metadata, publishes a `PendingPermission`, and sets `StatusEngine` to `.permissionNeeded`.
+- `AntigravitySession` joins `toolCall.toolCallId` against `AntigravityItemStore`'s cached tool snapshot for missing metadata, publishes a `PendingPermission`, and updates `StatusEngine` using `HeadlessSession.attentionStatus(for:)` priority (`.planApproval` > `.questionAsked` > `.permissionNeeded`).
 - Answering sends `{outcome: {outcome: "selected", optionId}}`.
 - Cancelling (or interrupting/stopping the session) sends `{outcome: {outcome: "cancelled"}}`.
+
+### Plan Approval
+
+- `ExitPlanMode` / `exit_plan_mode` (or `kind: "switch_mode"` with inline plan markdown in `rawInput` or `content`) is surfaced as a `PendingPermission` with `toolName: "ExitPlanMode"`, `interactive: .plan(markdown:filePath:)`, and `decisions: []`.
+- `AntigravitySession` records `latestPlanMarkdown` and `latestPlanFilePath`, sets `supportsPlanApproval = true`, and `ChatTabView` displays the plan in `PlanDocumentView` even without a file on disk.
+- `approvePlan(_:)` resolves with the first allowing option and transitions out of `plan` mode to the previous non-plan mode (defaulting to the first available non-plan mode). `approvePlan(_:feedback:)` also submits trimmed feedback as a follow-up user turn.
+- Denying a plan resolves with the first rejecting option; if a non-empty rejection reason is supplied via `PlanResolution.denialMessage(reason:)`, the feedback is queued as a follow-up user turn (`"Revise the proposed plan with this feedback:\n\n<reason>"`).
+
+### Interactive Questions (`elicitation/create`)
+
+- Plume advertises `clientCapabilities.elicitation.form: {}` during `initialize`.
+- Incoming `elicitation/create` requests are parsed by `ACPRPC.ElicitationForm` into `InteractiveToolPayload.AskedQuestion` items:
+  - `qN` + optional companion `qN_other` properties are grouped and sorted numerically by `N`, followed by any non-`qN` properties sorted alphabetically.
+  - `oneOf` -> single-select; `type: "array"` + `items.anyOf` -> multi-select; plain `type: "string"` (including standalone `qN_other` with no matching `qN`) -> free-form text.
+  - Malformed or empty `requestedSchema` replies with JSON-RPC `-32602` (`"Invalid elicitation schema"`) so the server can fall back instead of stalling.
+- Answering sends `{action: "accept", content: {...}}` with option titles mapped back to their `const` values and custom "Other" text placed in `<key>_other` when present.
+- Declining sends `{action: "decline"}`; cancelling (on `interrupt()` / `stop()`) sends `{action: "cancel"}`.
 
 ## Config options & pre-launch catalog discovery
 
@@ -96,6 +113,8 @@ Select with `PLUME_ACP_FAKE=<scenario>` (`1` is an alias for `default`; an unkno
 |---|---|
 | `default` | Multi-step turn: `available_commands_update`, `agent_thought_chunk`, `read` tool call + output, `edit` tool call + `FileDiff`, streamed markdown reply, `usage_update`, `end_turn`. |
 | `permissions` | Emits a `execute` tool call + `session/request_permission` (`allow_once`, `allow_always`, `reject_once`, `reject_always`), pauses until answered, then runs & succeeds on allow, acknowledges denial on reject, or ends with `stopReason: "cancelled"` on cancel/`session/cancel`. |
+| `questions` | Emits an `ask_question` tool call + `elicitation/create` form with single-select (`q1` + `q1_other`) and multi-select (`q2` + `q2_other`), pauses until answered, and echoes the received `action` and deterministic `content` JSON in the reply (or cancels on `action: "cancel"` / `session/cancel`). |
+| `plan_approval` | Emits an `ExitPlanMode` tool call + `session/request_permission` carrying inline plan markdown (`allow_once` / `reject_once`), pauses until approved/rejected/cancelled, and echoes the chosen outcome in the reply. |
 | `tools-and-diffs` | Emits `plan` entries, `read`, `execute`, and `edit` (with `FileDiff`) tool calls, completes the plan, and sends a final summary reply. |
 | `subagents` | Emits an `invoke_subagent` tool call + completion update (`conversationId: "fake-subagent-1"`), a `run_workflow` tool call (`Scan` and `Verify` phases) + completion update, and a final assistant summary reply. |
 | `error` | Fails `session/prompt` with `-32000` by default, or fails whichever method(s) `PLUME_ACP_FAKE_FAIL` names. |

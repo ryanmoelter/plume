@@ -626,6 +626,159 @@ struct FakeACPServerTests {
         Issue.record("condition never became true")
     }
 
+    @Test func questionsScenarioHandlesAcceptDeclineCancelAndSessionCancel() throws {
+        // Accept
+        do {
+            var server = FakeACPServer(scenario: .questions)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+            let pre = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Ask")])]
+            )))
+
+            guard case .serverRequest(let elicID, let method, _)? = ACPRPC.decode(line: try #require(pre.last)) else {
+                Issue.record("expected elicitation/create server request")
+                return
+            }
+            #expect(method == "elicitation/create")
+
+            let replyLine = try #require(ACPRPC.encodeResponse(
+                id: elicID,
+                result: ACPRPC.elicitationAcceptResult(content: ["q1": .string("opt_a"), "q2": .array([.string("x")])])
+            ))
+            let post = server.handle(line: replyLine)
+            #expect(try decodeResult(try #require(post.last))["stopReason"] == .string("end_turn"))
+            #expect(post.contains { $0.contains("action: accept") && $0.contains(#"\"q1\":\"opt_a\""#) })
+        }
+
+        // Decline
+        do {
+            var server = FakeACPServer(scenario: .questions)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+            let pre = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Ask")])]
+            )))
+            guard case .serverRequest(let elicID, _, _)? = ACPRPC.decode(line: try #require(pre.last)) else {
+                Issue.record("expected elicitation request")
+                return
+            }
+            let replyLine = try #require(ACPRPC.encodeResponse(id: elicID, result: ACPRPC.elicitationDeclineResult(cancelled: false)))
+            let post = server.handle(line: replyLine)
+            #expect(try decodeResult(try #require(post.last))["stopReason"] == .string("end_turn"))
+            #expect(post.contains { $0.contains("Elicitation declined") })
+        }
+
+        // Cancel
+        do {
+            var server = FakeACPServer(scenario: .questions)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+            let pre = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Ask")])]
+            )))
+            guard case .serverRequest(let elicID, _, _)? = ACPRPC.decode(line: try #require(pre.last)) else {
+                Issue.record("expected elicitation request")
+                return
+            }
+            let replyLine = try #require(ACPRPC.encodeResponse(id: elicID, result: ACPRPC.elicitationDeclineResult(cancelled: true)))
+            let post = server.handle(line: replyLine)
+            #expect(try decodeResult(try #require(post.last))["stopReason"] == .string("cancelled"))
+            #expect(server.sessions["sess_fake_1"]?.history.isEmpty == true)
+        }
+
+        // session/cancel clears pending elicitation and cancels active prompt
+        do {
+            var server = FakeACPServer(scenario: .questions)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+            _ = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Ask")])]
+            )))
+            #expect(server.activeTurn?.pendingElicitation != nil)
+
+            let cancelLine = try #require(ACPRPC.encodeNotification(
+                method: "session/cancel",
+                params: ACPRPC.sessionCancelParams(sessionID: "sess_fake_1")
+            ))
+            let cancelled = server.handle(line: cancelLine)
+            #expect(server.activeTurn == nil)
+            #expect(try decodeResult(try #require(cancelled.first))["stopReason"] == .string("cancelled"))
+        }
+    }
+
+    @Test func planApprovalScenarioHandlesApproveRejectAndCancel() throws {
+        // Approve
+        do {
+            var server = FakeACPServer(scenario: .planApproval)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+            let pre = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Plan")])]
+            )))
+            guard case .serverRequest(let permID, let method, let params)? = ACPRPC.decode(line: try #require(pre.last)) else {
+                Issue.record("expected ExitPlanMode permission request")
+                return
+            }
+            #expect(method == "session/request_permission")
+            #expect(params["toolCall"]?["name"] == .string("ExitPlanMode"))
+
+            let replyLine = try #require(ACPRPC.encodeResponse(
+                id: permID,
+                result: ACPRPC.permissionSelectedResponse(optionID: "allow_once")
+            ))
+            let post = server.handle(line: replyLine)
+            #expect(try decodeResult(try #require(post.last))["stopReason"] == .string("end_turn"))
+            #expect(post.contains { $0.contains("Plan approved") })
+        }
+
+        // Reject
+        do {
+            var server = FakeACPServer(scenario: .planApproval)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+            let pre = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Plan")])]
+            )))
+            guard case .serverRequest(let permID, _, _)? = ACPRPC.decode(line: try #require(pre.last)) else {
+                Issue.record("expected plan approval request")
+                return
+            }
+            let replyLine = try #require(ACPRPC.encodeResponse(
+                id: permID,
+                result: ACPRPC.permissionSelectedResponse(optionID: "reject_once")
+            ))
+            let post = server.handle(line: replyLine)
+            #expect(try decodeResult(try #require(post.last))["stopReason"] == .string("end_turn"))
+            #expect(post.contains { $0.contains("Plan rejected") })
+        }
+
+        // Cancel
+        do {
+            var server = FakeACPServer(scenario: .planApproval)
+            _ = server.handle(line: requestLine(id: 1, method: "initialize", params: ACPRPC.initializeParams()))
+            _ = server.handle(line: requestLine(id: 2, method: "session/new", params: ACPRPC.sessionNewParams(cwd: "/tmp")))
+            let pre = server.handle(line: requestLine(id: 3, method: "session/prompt", params: ACPRPC.sessionPromptParams(
+                sessionID: "sess_fake_1",
+                prompt: [.object(["type": .string("text"), "text": .string("Plan")])]
+            )))
+            guard case .serverRequest(let permID, _, _)? = ACPRPC.decode(line: try #require(pre.last)) else {
+                Issue.record("expected plan approval request")
+                return
+            }
+            let replyLine = try #require(ACPRPC.encodeResponse(id: permID, result: ACPRPC.permissionCancelledResponse()))
+            let post = server.handle(line: replyLine)
+            #expect(try decodeResult(try #require(post.last))["stopReason"] == .string("cancelled"))
+            #expect(server.sessions["sess_fake_1"]?.history.isEmpty == true)
+        }
+    }
+
     // MARK: - Helpers
 
     private func requestLine(id: Int, method: String, params: JSONValue) -> String {

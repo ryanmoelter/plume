@@ -51,10 +51,20 @@ nonisolated struct FakeACPServer: Sendable {
     }
 
     struct PendingPermissionState: Equatable, Sendable {
+        enum Kind: Equatable, Sendable {
+            case command(String)
+            case planApproval
+        }
+
         let requestID: ACPRPC.RequestID
         let toolCallID: String
-        let command: String
+        let kind: Kind
         let allowedOptionIDs: Set<String>
+    }
+
+    struct PendingElicitationState: Equatable, Sendable {
+        let requestID: ACPRPC.RequestID
+        let toolCallID: String
     }
 
     struct ActiveTurn: Equatable, Sendable {
@@ -62,6 +72,7 @@ nonisolated struct FakeACPServer: Sendable {
         let promptRequestID: ACPRPC.RequestID
         let userPromptText: String
         var pendingPermission: PendingPermissionState?
+        var pendingElicitation: PendingElicitationState?
         var queuedFrames: [String]
         var completesWhenQueueDrains: Bool
         var commitsHistoryOnCompletion: Bool
@@ -471,6 +482,20 @@ nonisolated struct FakeACPServer: Sendable {
                 userText: userText
             )
 
+        case .questions:
+            return startQuestionsTurn(
+                sessionID: sessionID,
+                promptRequestID: id,
+                userText: userText
+            )
+
+        case .planApproval:
+            return startPlanApprovalTurn(
+                sessionID: sessionID,
+                promptRequestID: id,
+                userText: userText
+            )
+
         case .error:
             // Reachable only when `failingMethods` named another method (e.g. `session/set_config_option`)
             // while scenario was set to `.error`; complete with the default turn so other flows work.
@@ -505,8 +530,13 @@ nonisolated struct FakeACPServer: Sendable {
         result: JSONValue,
         failed: Bool
     ) -> [String] {
-        guard var turn = activeTurn,
-              let pending = turn.pendingPermission,
+        guard var turn = activeTurn else { return [] }
+
+        if let elicitation = turn.pendingElicitation, elicitation.requestID == id {
+            return handleElicitationReply(turn: &turn, elicitation: elicitation, result: result, failed: failed)
+        }
+
+        guard let pending = turn.pendingPermission,
               pending.requestID == id
         else { return [] }
 
@@ -520,6 +550,10 @@ nonisolated struct FakeACPServer: Sendable {
         let replyText: String
 
         if outcomeKind == "cancelled" {
+            let cancelledText = switch pending.kind {
+            case .command: "Permission request cancelled."
+            case .planApproval: "Plan approval cancelled."
+            }
             frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
                 "sessionUpdate": .string("tool_call_update"),
                 "toolCallId": .string(pending.toolCallID),
@@ -529,7 +563,7 @@ nonisolated struct FakeACPServer: Sendable {
                         "type": .string("content"),
                         "content": .object([
                             "type": .string("text"),
-                            "text": .string("Permission request cancelled.")
+                            "text": .string(cancelledText)
                         ])
                     ])
                 ])
@@ -544,6 +578,15 @@ nonisolated struct FakeACPServer: Sendable {
                 "toolCallId": .string(pending.toolCallID),
                 "status": .string("in_progress")
             ])))
+            let outputText: String
+            switch pending.kind {
+            case .command(let command):
+                outputText = "Test Suite 'ACPTests' passed (12 tests, 0 failures)."
+                replyText = "Permission granted (`\(optionID)`). Ran `\(command)` and all 12 tests passed."
+            case .planApproval:
+                outputText = "Plan approved."
+                replyText = "Plan approved (`\(optionID)`). Proceeding with implementation."
+            }
             frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
                 "sessionUpdate": .string("tool_call_update"),
                 "toolCallId": .string(pending.toolCallID),
@@ -553,12 +596,11 @@ nonisolated struct FakeACPServer: Sendable {
                         "type": .string("content"),
                         "content": .object([
                             "type": .string("text"),
-                            "text": .string("Test Suite 'ACPTests' passed (12 tests, 0 failures).")
+                            "text": .string(outputText)
                         ])
                     ])
                 ])
             ])))
-            replyText = "Permission granted (`\(optionID)`). Ran `\(pending.command)` and all 12 tests passed."
             frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
                 "sessionUpdate": .string("agent_message_chunk"),
                 "content": .object([
@@ -576,6 +618,15 @@ nonisolated struct FakeACPServer: Sendable {
             }
         } else {
             let chosen = selectedOptionID ?? "reject_once"
+            let deniedText: String
+            switch pending.kind {
+            case .command(let command):
+                deniedText = "Permission denied by user (\(chosen))."
+                replyText = "Understood — skipped running `\(command)` after denial (`\(chosen)`)."
+            case .planApproval:
+                deniedText = "Plan rejected by user (\(chosen))."
+                replyText = "Plan rejected (`\(chosen)`). Waiting for updated guidance."
+            }
             frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
                 "sessionUpdate": .string("tool_call_update"),
                 "toolCallId": .string(pending.toolCallID),
@@ -585,12 +636,11 @@ nonisolated struct FakeACPServer: Sendable {
                         "type": .string("content"),
                         "content": .object([
                             "type": .string("text"),
-                            "text": .string("Permission denied by user (\(chosen)).")
+                            "text": .string(deniedText)
                         ])
                     ])
                 ])
             ])))
-            replyText = "Understood — skipped running `\(pending.command)` after denial (`\(chosen)`)."
             frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
                 "sessionUpdate": .string("agent_message_chunk"),
                 "content": .object([
@@ -609,6 +659,119 @@ nonisolated struct FakeACPServer: Sendable {
         }
 
         let shouldCommitHistory = outcomeKind != "cancelled"
+        turn.recordedAssistantReply = replyText
+        turn.completesWhenQueueDrains = true
+        turn.commitsHistoryOnCompletion = shouldCommitHistory
+
+        if streamsStepByStep {
+            turn.queuedFrames.append(contentsOf: frames)
+            activeTurn = turn
+            return []
+        }
+
+        if shouldCommitHistory {
+            commitHistoryIfNeeded(for: turn)
+        }
+        activeTurn = nil
+        return frames
+    }
+
+    private mutating func handleElicitationReply(
+        turn: inout ActiveTurn,
+        elicitation: PendingElicitationState,
+        result: JSONValue,
+        failed: Bool
+    ) -> [String] {
+        turn.pendingElicitation = nil
+        let action = failed ? "cancel" : (result["action"]?.stringValue ?? "cancel")
+
+        var frames: [String] = []
+        let replyText: String
+        if action == "cancel" {
+            frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
+                "sessionUpdate": .string("tool_call_update"),
+                "toolCallId": .string(elicitation.toolCallID),
+                "status": .string("failed"),
+                "content": .array([
+                    .object([
+                        "type": .string("content"),
+                        "content": .object([
+                            "type": .string("text"),
+                            "text": .string("Elicitation cancelled.")
+                        ])
+                    ])
+                ])
+            ])))
+            frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
+                "stopReason": .string("cancelled")
+            ])))
+            replyText = ""
+        } else if action == "decline" {
+            replyText = "Elicitation declined (action: decline)."
+            frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
+                "sessionUpdate": .string("tool_call_update"),
+                "toolCallId": .string(elicitation.toolCallID),
+                "status": .string("failed"),
+                "content": .array([
+                    .object([
+                        "type": .string("content"),
+                        "content": .object([
+                            "type": .string("text"),
+                            "text": .string(replyText)
+                        ])
+                    ])
+                ])
+            ])))
+            frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
+                "sessionUpdate": .string("agent_message_chunk"),
+                "content": .object([
+                    "type": .string("text"),
+                    "text": .string(replyText)
+                ])
+            ])))
+            if let state = sessions[turn.sessionID] {
+                frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+            } else {
+                frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
+                    "stopReason": .string("end_turn")
+                ])))
+            }
+        } else {
+            let contentJSON = encodeDeterministicJSON(result["content"] ?? .object([:]))
+            replyText = "Elicitation accepted (action: \(action), content: \(contentJSON))."
+            frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
+                "sessionUpdate": .string("tool_call_update"),
+                "toolCallId": .string(elicitation.toolCallID),
+                "status": .string("completed"),
+                "content": .array([
+                    .object([
+                        "type": .string("content"),
+                        "content": .object([
+                            "type": .string("text"),
+                            "text": .string(replyText)
+                        ])
+                    ])
+                ])
+            ])))
+            frames.append(encodeSessionUpdate(sessionID: turn.sessionID, update: .object([
+                "sessionUpdate": .string("agent_message_chunk"),
+                "content": .object([
+                    "type": .string("text"),
+                    "text": .string(replyText)
+                ])
+            ])))
+            if let state = sessions[turn.sessionID] {
+                frames.append(encodeUsageUpdate(sessionID: turn.sessionID, state: state))
+                frames.append(encodePromptEndTurn(id: turn.promptRequestID, state: state))
+            } else {
+                frames.append(encodeResponse(id: turn.promptRequestID, result: .object([
+                    "stopReason": .string("end_turn")
+                ])))
+            }
+        }
+
+        let shouldCommitHistory = action != "cancel"
         turn.recordedAssistantReply = replyText
         turn.completesWhenQueueDrains = true
         turn.commitsHistoryOnCompletion = shouldCommitHistory
@@ -1000,7 +1163,7 @@ nonisolated struct FakeACPServer: Sendable {
         let pending = PendingPermissionState(
             requestID: requestID,
             toolCallID: callID,
-            command: command,
+            kind: .command(command),
             allowedOptionIDs: ["allow_once", "allow_always"]
         )
 
@@ -1009,6 +1172,143 @@ nonisolated struct FakeACPServer: Sendable {
             promptRequestID: promptRequestID,
             userPromptText: userText,
             pendingPermission: pending,
+            pendingElicitation: nil,
+            queuedFrames: streamsStepByStep ? frames : [],
+            completesWhenQueueDrains: false,
+            commitsHistoryOnCompletion: true,
+            recordedAssistantReply: ""
+        )
+
+        return streamsStepByStep ? [] : frames
+    }
+
+    private mutating func startQuestionsTurn(
+        sessionID: String,
+        promptRequestID: ACPRPC.RequestID,
+        userText: String
+    ) -> [String] {
+        let callID = nextToolCallID()
+        let requestID = nextServerRequestID()
+
+        var frames: [String] = []
+        frames.append(encodeSessionUpdate(sessionID: sessionID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string(callID),
+            "name": .string("ask_question"),
+            "title": .string("AskUserQuestion"),
+            "status": .string("pending")
+        ])))
+        frames.append(encodeServerRequest(
+            id: requestID,
+            method: "elicitation/create",
+            params: .object([
+                "sessionId": .string(sessionID),
+                "toolCallId": .string(callID),
+                "mode": .string("form"),
+                "message": .string("The agent has a question."),
+                "requestedSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "q1": .object([
+                            "type": .string("string"),
+                            "title": .string("Approach"),
+                            "description": .string("Which approach should I take?"),
+                            "oneOf": .array([
+                                .object(["const": .string("opt_a"), "title": .string("Option A")]),
+                                .object(["const": .string("opt_b"), "title": .string("Option B")])
+                            ])
+                        ]),
+                        "q1_other": .object([
+                            "type": .string("string"),
+                            "description": .string("Optional free-form answer to: Which approach should I take?")
+                        ]),
+                        "q2": .object([
+                            "type": .string("array"),
+                            "title": .string("Checks"),
+                            "description": .string("Which checks should run?"),
+                            "items": .object([
+                                "anyOf": .array([
+                                    .object(["const": .string("x"), "title": .string("Choice X")]),
+                                    .object(["const": .string("y"), "title": .string("Choice Y")])
+                                ])
+                            ])
+                        ]),
+                        "q2_other": .object([
+                            "type": .string("string"),
+                            "description": .string("Optional free-form answer to: Which checks should run?")
+                        ])
+                    ]),
+                    "required": .array([.string("q1")])
+                ])
+            ])
+        ))
+
+        activeTurn = ActiveTurn(
+            sessionID: sessionID,
+            promptRequestID: promptRequestID,
+            userPromptText: userText,
+            pendingPermission: nil,
+            pendingElicitation: PendingElicitationState(requestID: requestID, toolCallID: callID),
+            queuedFrames: streamsStepByStep ? frames : [],
+            completesWhenQueueDrains: false,
+            commitsHistoryOnCompletion: true,
+            recordedAssistantReply: ""
+        )
+
+        return streamsStepByStep ? [] : frames
+    }
+
+    private mutating func startPlanApprovalTurn(
+        sessionID: String,
+        promptRequestID: ACPRPC.RequestID,
+        userText: String
+    ) -> [String] {
+        let callID = nextToolCallID()
+        let requestID = nextServerRequestID()
+        let planMarkdown = "# Plan\n\n1. Step one\n2. Step two"
+
+        var frames: [String] = []
+        frames.append(encodeSessionUpdate(sessionID: sessionID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string(callID),
+            "name": .string("ExitPlanMode"),
+            "title": .string("ExitPlanMode"),
+            "kind": .string("switch_mode"),
+            "status": .string("pending"),
+            "rawInput": .object(["plan": .string(planMarkdown)])
+        ])))
+        frames.append(encodeServerRequest(
+            id: requestID,
+            method: "session/request_permission",
+            params: .object([
+                "sessionId": .string(sessionID),
+                "toolCall": .object([
+                    "toolCallId": .string(callID),
+                    "name": .string("ExitPlanMode"),
+                    "title": .string("ExitPlanMode"),
+                    "kind": .string("switch_mode"),
+                    "rawInput": .object(["plan": .string(planMarkdown)])
+                ]),
+                "options": .array([
+                    .object(["optionId": .string("allow_once"), "name": .string("Approve"), "kind": .string("allow_once")]),
+                    .object(["optionId": .string("reject_once"), "name": .string("Reject"), "kind": .string("reject_once")])
+                ])
+            ])
+        ))
+
+        let pending = PendingPermissionState(
+            requestID: requestID,
+            toolCallID: callID,
+            kind: .planApproval,
+            allowedOptionIDs: ["allow_once"]
+        )
+
+        activeTurn = ActiveTurn(
+            sessionID: sessionID,
+            promptRequestID: promptRequestID,
+            userPromptText: userText,
+            pendingPermission: pending,
+            pendingElicitation: nil,
             queuedFrames: streamsStepByStep ? frames : [],
             completesWhenQueueDrains: false,
             commitsHistoryOnCompletion: true,
@@ -1169,9 +1469,13 @@ nonisolated struct FakeACPServer: Sendable {
     }
 
     private func encodeDeterministic(_ fields: [String: JSONValue]) -> String {
+        encodeDeterministicJSON(.object(fields))
+    }
+
+    private func encodeDeterministicJSON(_ value: JSONValue) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(JSONValue.object(fields)) else { return "{}" }
+        guard let data = try? encoder.encode(value) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
     }
 

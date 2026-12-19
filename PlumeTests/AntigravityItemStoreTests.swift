@@ -407,4 +407,131 @@ struct AntigravityItemStoreTests {
         }
         #expect(call.workflowLaunch?.runID == "wf_42")
     }
+
+    @Test func normalizesExitPlanModeAndAskQuestionAndRecordsPlanFilePath() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_plan"),
+            "name": .string("exit_plan_mode"),
+            "kind": .string("switch_mode"),
+            "status": .string("pending"),
+            "rawInput": .object([
+                "plan": .string("# My Plan\n\n1. Do work"),
+                "planFilePath": .string("/tmp/plan.md")
+            ])
+        ]))
+
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_ask"),
+            "name": .string("ask_question"),
+            "status": .string("pending")
+        ]))
+
+        let transcript = try #require(store.transcript(forTab: tabID))
+        #expect(transcript.planFilePath == "/tmp/plan.md")
+
+        guard case .toolCall(let planCall)? = transcript.messages[0].blocks.first else {
+            Issue.record("expected ExitPlanMode toolCall block")
+            return
+        }
+        #expect(planCall.name == "ExitPlanMode")
+        #expect(planCall.interactive == .plan(markdown: "# My Plan\n\n1. Do work", filePath: "/tmp/plan.md"))
+
+        guard case .toolCall(let askCall)? = transcript.messages[1].blocks.first else {
+            Issue.record("expected AskUserQuestion toolCall block")
+            return
+        }
+        #expect(askCall.name == "AskUserQuestion")
+    }
+
+    @Test func switchModeWithInlinePlanRendersAsExitPlanModeAndCachesPlanAcrossCompletion() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_switch_plan"),
+            "title": .string("Switch mode"),
+            "kind": .string("switch_mode"),
+            "status": .string("pending"),
+            "content": .array([
+                .object([
+                    "type": .string("content"),
+                    "content": .object(["type": .string("text"), "text": .string("# Inline Plan\n\n1. Ship it")])
+                ])
+            ]),
+            "locations": .array([.object(["path": .string("/tmp/inline-plan.md")])])
+        ]))
+
+        let initialTranscript = try #require(store.transcript(forTab: tabID))
+        #expect(initialTranscript.planFilePath == "/tmp/inline-plan.md")
+        guard case .toolCall(let initialCall)? = initialTranscript.messages.first?.blocks.first else {
+            Issue.record("expected ExitPlanMode toolCall block")
+            return
+        }
+        #expect(initialCall.name == "ExitPlanMode")
+        #expect(initialCall.interactive == .plan(markdown: "# Inline Plan\n\n1. Ship it", filePath: "/tmp/inline-plan.md"))
+
+        // Completion update carrying "Plan approved." must not overwrite the cached plan markdown.
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call_update"),
+            "toolCallId": .string("call_switch_plan"),
+            "status": .string("completed"),
+            "content": .array([
+                .object([
+                    "type": .string("content"),
+                    "content": .object(["type": .string("text"), "text": .string("Plan approved.")])
+                ])
+            ])
+        ]))
+
+        let completedTranscript = try #require(store.transcript(forTab: tabID))
+        guard case .toolCall(let completedCall)? = completedTranscript.messages.first?.blocks.first else {
+            Issue.record("expected ExitPlanMode toolCall block after completion")
+            return
+        }
+        #expect(completedCall.name == "ExitPlanMode")
+        #expect(completedCall.result == "Plan approved.")
+        #expect(completedCall.interactive == .plan(markdown: "# Inline Plan\n\n1. Ship it", filePath: "/tmp/inline-plan.md"))
+    }
+
+    @Test func ordinarySwitchModeWithoutPlanDoesNotSetPlanFilePath() throws {
+        let store = AntigravityItemStore()
+        let tabID = UUID()
+
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call"),
+            "toolCallId": .string("call_switch_regular"),
+            "title": .string("Switch mode"),
+            "kind": .string("switch_mode"),
+            "status": .string("in_progress"),
+            "rawInput": .object(["mode": .string("code")]),
+            "locations": .array([.object(["path": .string("/tmp/not-a-plan.swift")])])
+        ]))
+
+        store.applySessionUpdate(tabID: tabID, update: .object([
+            "sessionUpdate": .string("tool_call_update"),
+            "toolCallId": .string("call_switch_regular"),
+            "status": .string("completed"),
+            "content": .array([
+                .object([
+                    "type": .string("content"),
+                    "content": .object(["type": .string("text"), "text": .string("Switched to code mode.")])
+                ])
+            ])
+        ]))
+
+        let transcript = try #require(store.transcript(forTab: tabID))
+        #expect(transcript.planFilePath == nil)
+        guard case .toolCall(let call)? = transcript.messages.first?.blocks.first else {
+            Issue.record("expected SwitchMode toolCall block")
+            return
+        }
+        #expect(call.name == "SwitchMode")
+        #expect(call.interactive == nil)
+    }
 }

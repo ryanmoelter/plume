@@ -23,6 +23,9 @@ struct InteractiveToolRow: View, ThemedView {
     /// approval or denial message; nil while pending or for a question,
     /// which doesn't carry a comparable settled message.
     var resultText: String?
+    /// Whether the settled tool call itself failed (for example, a rejected
+    /// plan whose result text lacks `PlanResolution`'s prefix).
+    var didFail: Bool = false
     /// Non-nil only while a live request backs this row.
     var answer: ((Answer) -> Void)?
     /// Opens the plan panel. Nil leaves the row a plain summary.
@@ -107,12 +110,13 @@ struct InteractiveToolRow: View, ThemedView {
     /// agent continue, which the rest of the transcript already shows.
     @ViewBuilder
     private func settledPlanState() -> some View {
-        if let resultText, PlanResolution.isRejection(resultText) {
+        let isRejected = didFail || (resultText.map(PlanResolution.isRejection) ?? false)
+        if isRejected {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Rejected")
                     .font(typography.caption.semibold)
                     .foregroundStyle(colors.danger)
-                if let reason = PlanResolution.rejectionReason(from: resultText) {
+                if let resultText, let reason = PlanResolution.rejectionReason(from: resultText) {
                     Text(reason)
                         .font(typography.caption.font)
                         .emphasis(.secondary)
@@ -287,10 +291,14 @@ struct InteractiveToolRow: View, ThemedView {
     @ViewBuilder
     private func freeTextRow(for question: InteractiveToolPayload.AskedQuestion) -> some View {
         if isAnswerable {
-            TextField("Or type your own answer…", text: Binding(
-                get: { answerState.freeText(for: question) },
-                set: { answerState.setFreeText($0, for: question) }
-            ), axis: .vertical)
+            TextField(
+                question.options.isEmpty ? "Type your answer…" : "Or type your own answer…",
+                text: Binding(
+                    get: { answerState.freeText(for: question) },
+                    set: { answerState.setFreeText($0, for: question) }
+                ),
+                axis: .vertical
+            )
                 .textFieldStyle(.plain)
                 .font(typography.body.medium)
                 .decisionField(isFilled: !answerState.freeText(for: question).isEmpty)

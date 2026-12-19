@@ -188,16 +188,39 @@ struct ChatTabView: View, ThemedView {
     /// than run inline: this is read from `body`, and touching the filesystem
     /// on every render pass is not free.
     private var planFilePath: String? {
-        guard let path = transcript?.planFilePath else { return nil }
-        return PlanFileExistence.exists(path) ? path : nil
+        if let path = antigravityPlanFilePath, PlanFileExistence.exists(path) {
+            return path
+        }
+        if let path = transcript?.planFilePath, PlanFileExistence.exists(path) {
+            return path
+        }
+        return nil
+    }
+
+    private var antigravityPlanFilePath: String? {
+        (headlessSession as? AntigravitySession)?.latestPlanFilePath
+    }
+
+    private var antigravityPlanMarkdown: String? {
+        if let markdown = (headlessSession as? AntigravitySession)?.latestPlanMarkdown,
+           !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return markdown
+        }
+        if tab.provider == .antigravity,
+           planFilePath == nil,
+           case .plan(let markdown, _)? = pendingPlan?.interactive,
+           !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return markdown
+        }
+        return nil
     }
 
     private var codexPlan: CodexItemStore.PlanProposal? {
         (headlessSession as? CodexSession)?.planProposal
     }
 
-    private var displayedPlanMarkdown: String? { codexPlan?.markdown ?? planFile.content }
-    private var hasPlan: Bool { planFilePath != nil || codexPlan != nil }
+    private var displayedPlanMarkdown: String? { codexPlan?.markdown ?? antigravityPlanMarkdown ?? planFile.content }
+    private var hasPlan: Bool { planFilePath != nil || codexPlan != nil || antigravityPlanMarkdown != nil }
 
     /// The live `ExitPlanMode` request, when the agent is waiting on one.
     private var pendingPlan: PendingPermission? {
@@ -717,8 +740,8 @@ struct ChatTabView: View, ThemedView {
         .onChange(of: headlessSession?.effort) { _, effort in
             persistEffort(effort)
         }
-        .onChange(of: planFilePath) { _, newPath in
-            if newPath == nil { planPresentation = .hidden(.closed) }
+        .onChange(of: hasPlan) { _, hasPlan in
+            if !hasPlan { planPresentation = .hidden(.closed) }
         }
         // A proposal presents itself rather than waiting to be opened.
         // Interrupting a read is fine: the overlay minimizes to a dock bar,

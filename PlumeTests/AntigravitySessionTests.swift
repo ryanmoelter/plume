@@ -1372,6 +1372,564 @@ struct AntigravitySessionTests {
         }
     }
 
+    @Test func questionsFlowHandlesAcceptDeclineCancelAndMalformedSchema() async throws {
+        // 1. Accept path with option const + companion _other
+        do {
+            let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .questions))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/questions-accept")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Ask me")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .questionAsked)
+            let permission = try #require(session.pendingPermissions.first)
+            #expect(permission.toolName == "AskUserQuestion")
+            guard case .questions(let questions)? = permission.interactive else {
+                Issue.record("expected .questions interactive payload")
+                return
+            }
+            #expect(questions.count == 2)
+
+            session.answer(permission, answers: [
+                "Which approach should I take?": "Option A",
+                "Which checks should run?": "Choice X, Extra lint"
+            ])
+            #expect(session.pendingPermissions.isEmpty)
+
+            try await waitUntil { !session.isWorking }
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .awaitingReply)
+            let transcript = try #require(store.transcript(forTab: session.tabID))
+            #expect(transcript.messages.contains { message in
+                if case .markdown(let text)? = message.blocks.first {
+                    return text.contains("action: accept")
+                        && text.contains(#""q1":"opt_a""#)
+                        && text.contains(#""q2":["x"]"#)
+                        && text.contains(#""q2_other":"Extra lint""#)
+                }
+                return false
+            })
+        }
+
+        // 2. Decline path
+        do {
+            let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .questions))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/questions-decline")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Ask me")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            let permission = try #require(session.pendingPermissions.first)
+            session.resolve(permission, with: .deny(message: ""))
+            try await waitUntil { !session.isWorking }
+            let transcript = try #require(store.transcript(forTab: session.tabID))
+            #expect(transcript.messages.contains { message in
+                if case .markdown(let text)? = message.blocks.first {
+                    return text.contains("Elicitation declined (action: decline)")
+                }
+                return false
+            })
+        }
+
+        // 3. Cancel on interrupt() and stop()
+        do {
+            var outboundLines: [String] = []
+            let client = ACPClient { line in
+                outboundLines.append(line)
+                return true
+            }
+            let session = AntigravitySession(
+                tabID: UUID(),
+                taskID: UUID(),
+                client: client,
+                itemStore: AntigravityItemStore(),
+                catalogStore: AntigravityCatalogStore()
+            )
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/questions-cancel")
+            try await waitUntil { outboundLines.contains { $0.contains("initialize") } }
+            client.receive(line: ACPRPC.encodeResponse(id: .number(1), result: .object([:]))!)
+            try await waitUntil { outboundLines.contains { $0.contains("session/new") } }
+            client.receive(line: ACPRPC.encodeResponse(id: .number(2), result: .object(["sessionId": .string("sess_q")]))!)
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Start turn")
+            client.receive(line: ACPRPC.encodeRequest(
+                id: .string("elic_1"),
+                method: "elicitation/create",
+                params: .object([
+                    "mode": .string("form"),
+                    "requestedSchema": .object([
+                        "type": .string("object"),
+                        "properties": .object(["q1": .object(["type": .string("string"), "description": .string("Name?")])])
+                    ])
+                ])
+            )!)
+            try await waitUntil { session.pendingPermissions.count == 1 }
+
+            session.interrupt()
+            #expect(session.pendingPermissions.isEmpty)
+            #expect(outboundLines.contains { line in
+                guard case .response(let id, let result)? = ACPRPC.decode(line: line) else { return false }
+                return id == .string("elic_1") && result["action"] == .string("cancel")
+            })
+
+            // Malformed elicitation/create returns -32602 without stalling.
+            client.receive(line: ACPRPC.encodeRequest(
+                id: .string("elic_bad"),
+                method: "elicitation/create",
+                params: .object([
+                    "mode": .string("form"),
+                    "requestedSchema": .object(["type": .string("object"), "properties": .object([:])])
+                ])
+            )!)
+            try await waitUntil {
+                outboundLines.contains { line in
+                    guard case .failure(let id, let err)? = ACPRPC.decode(line: line) else { return false }
+                    return id == .string("elic_bad") && err.code == -32602
+                }
+            }
+            #expect(session.pendingPermissions.isEmpty)
+        }
+    }
+
+    @Test func planApprovalFlowTransitionsOutOfPlanModeDeliversFeedbackAndHandlesReject() async throws {
+        // 1. Approve exits plan mode back to previous non-plan mode (accept-edits)
+        do {
+            let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .planApproval))
+            defer { cleanup(session) }
+
+            #expect(session.supportsPlanApproval)
+            session.start(workingDirectory: "/tmp/plan-approve")
+            try await waitUntil { session.isReady }
+
+            session.setPermissionPreset(.antigravityAcceptEdits)
+            try await waitUntil { session.permissionMode == .acceptEdits }
+            session.setPermissionPreset(.antigravityPlan)
+            try await waitUntil { session.permissionMode == .plan }
+
+            session.submit(text: "Propose a plan")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .planApproval)
+            let permission = try #require(session.pendingPermissions.first)
+            #expect(permission.toolName == "ExitPlanMode")
+            #expect(permission.decisions.isEmpty)
+            #expect(session.latestPlanMarkdown == "# Plan\n\n1. Step one\n2. Step two")
+            if case .plan(let markdown, _)? = permission.interactive {
+                #expect(markdown == "# Plan\n\n1. Step one\n2. Step two")
+            } else {
+                Issue.record("expected .plan interactive payload")
+            }
+
+            session.approvePlan(permission)
+            try await waitUntil { !session.isWorking && session.permissionMode == .acceptEdits }
+            #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .awaitingReply)
+            let transcript = try #require(store.transcript(forTab: session.tabID))
+            #expect(transcript.messages.contains { message in
+                if case .markdown(let text)? = message.blocks.first {
+                    return text.contains("Plan approved")
+                }
+                return false
+            })
+        }
+
+        // 2. Approve with feedback delivers follow-up user message
+        do {
+            let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .planApproval))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/plan-feedback")
+            try await waitUntil { session.isReady }
+
+            session.setPermissionPreset(.antigravityPlan)
+            try await waitUntil { session.permissionMode == .plan }
+
+            session.submit(text: "Propose a plan")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            let permission = try #require(session.pendingPermissions.first)
+            session.approvePlan(permission, feedback: "Keep changes minimal")
+            try await waitUntil {
+                guard let messages = store.transcript(forTab: session.tabID)?.messages else { return false }
+                return messages.contains { $0.role == .user && $0.blocks == [.markdown("Keep changes minimal")] }
+            }
+            #expect(session.permissionMode == .manual)
+        }
+
+        // 3. Reject plan sends reject option and queues rejection reason when provided
+        do {
+            let (session, store) = makeSession(knobs: FakeACPKnobs(scenario: .planApproval))
+            defer { cleanup(session) }
+
+            session.start(workingDirectory: "/tmp/plan-reject")
+            try await waitUntil { session.isReady }
+
+            session.submit(text: "Propose a plan")
+            try await waitUntil { !session.pendingPermissions.isEmpty }
+
+            let permission = try #require(session.pendingPermissions.first)
+            session.resolve(permission, with: .deny(message: PlanResolution.denialMessage(reason: "Add tests")))
+            try await waitUntil {
+                guard let messages = store.transcript(forTab: session.tabID)?.messages else { return false }
+                return messages.contains { message in
+                    if case .markdown(let text)? = message.blocks.first {
+                        return text.contains("Plan rejected")
+                    }
+                    return false
+                } && messages.contains { message in
+                    message.role == .user && message.blocks == [.markdown("Revise the proposed plan with this feedback:\n\nAdd tests")]
+                }
+            }
+        }
+    }
+
+    @Test func pendingPermissionsRankPlanAboveQuestionAbovePermission() async throws {
+        let client = ACPClient { _ in true }
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        client.receive(line: ACPRPC.encodeRequest(
+            id: .string("perm_1"),
+            method: "session/request_permission",
+            params: .object([
+                "toolCall": .object(["toolCallId": .string("c1"), "title": .string("echo hi"), "kind": .string("execute")]),
+                "options": .array([.object(["optionId": .string("allow_once"), "name": .string("Allow"), "kind": .string("allow_once")])])
+            ])
+        )!)
+        #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .permissionNeeded)
+
+        client.receive(line: ACPRPC.encodeRequest(
+            id: .string("elic_1"),
+            method: "elicitation/create",
+            params: .object([
+                "mode": .string("form"),
+                "requestedSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object(["q1": .object(["type": .string("string"), "description": .string("Which?")])])
+                ])
+            ])
+        )!)
+        #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .questionAsked)
+
+        client.receive(line: ACPRPC.encodeRequest(
+            id: .string("plan_1"),
+            method: "session/request_permission",
+            params: .object([
+                "toolCall": .object([
+                    "toolCallId": .string("c2"),
+                    "name": .string("ExitPlanMode"),
+                    "rawInput": .object(["plan": .string("# My plan")])
+                ]),
+                "options": .array([.object(["optionId": .string("allow_once"), "name": .string("Approve"), "kind": .string("allow_once")])])
+            ])
+        )!)
+        #expect(StatusEngine.shared.agentStatus(forTab: session.tabID) == .planApproval)
+    }
+
+    @Test func sessionIDMismatchReturnsInvalidParamsForElicitationAndPermission() async throws {
+        var outboundLines: [String] = []
+        let client = ACPClient { line in
+            outboundLines.append(line)
+            return true
+        }
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/session-mismatch")
+        try await waitUntil { outboundLines.contains { $0.contains("initialize") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(1), result: .object([:]))!)
+        try await waitUntil { outboundLines.contains { $0.contains("session/new") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(2), result: .object(["sessionId": .string("sess_active")]))!)
+        try await waitUntil { session.isReady }
+
+        client.receive(line: ACPRPC.encodeRequest(
+            id: .string("elic_wrong"),
+            method: "elicitation/create",
+            params: .object([
+                "sessionId": .string("sess_other"),
+                "mode": .string("form"),
+                "requestedSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object(["q1": .object(["type": .string("string"), "description": .string("Name?")])])
+                ])
+            ])
+        )!)
+        client.receive(line: ACPRPC.encodeRequest(
+            id: .string("perm_wrong"),
+            method: "session/request_permission",
+            params: .object([
+                "sessionId": .string("sess_other"),
+                "toolCall": .object(["toolCallId": .string("c1"), "title": .string("echo hi"), "kind": .string("execute")]),
+                "options": .array([.object(["optionId": .string("allow_once"), "name": .string("Allow"), "kind": .string("allow_once")])])
+            ])
+        )!)
+
+        try await waitUntil {
+            let hasElicError = outboundLines.contains { line in
+                guard case .failure(let id, let err)? = ACPRPC.decode(line: line) else { return false }
+                return id == .string("elic_wrong") && err.code == -32602 && err.message == "Unknown session"
+            }
+            let hasPermError = outboundLines.contains { line in
+                guard case .failure(let id, let err)? = ACPRPC.decode(line: line) else { return false }
+                return id == .string("perm_wrong") && err.code == -32602 && err.message == "Unknown session"
+            }
+            return hasElicError && hasPermError
+        }
+        #expect(session.pendingPermissions.isEmpty)
+    }
+
+    @Test func stopCancelsActiveElicitationAndClearsLatestPlanMetadata() async throws {
+        var outboundLines: [String] = []
+        let client = ACPClient { line in
+            outboundLines.append(line)
+            return true
+        }
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/stop-clears")
+        try await waitUntil { outboundLines.contains { $0.contains("initialize") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(1), result: .object([:]))!)
+        try await waitUntil { outboundLines.contains { $0.contains("session/new") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(2), result: .object(["sessionId": .string("sess_stop")]))!)
+        try await waitUntil { session.isReady }
+
+        client.receive(line: ACPRPC.encodeRequest(
+            id: .string("plan_stop"),
+            method: "session/request_permission",
+            params: .object([
+                "sessionId": .string("sess_stop"),
+                "toolCall": .object([
+                    "toolCallId": .string("c_plan"),
+                    "name": .string("ExitPlanMode"),
+                    "rawInput": .object([
+                        "plan": .string("# Draft plan"),
+                        "planFilePath": .string("/tmp/draft-plan.md")
+                    ])
+                ]),
+                "options": .array([.object(["optionId": .string("allow_once"), "name": .string("Approve"), "kind": .string("allow_once")])])
+            ])
+        )!)
+        client.receive(line: ACPRPC.encodeRequest(
+            id: .string("elic_stop"),
+            method: "elicitation/create",
+            params: .object([
+                "sessionId": .string("sess_stop"),
+                "mode": .string("form"),
+                "requestedSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object(["q1": .object(["type": .string("string"), "description": .string("Confirm?")])])
+                ])
+            ])
+        )!)
+        try await waitUntil { session.pendingPermissions.count == 2 }
+        #expect(session.latestPlanMarkdown == "# Draft plan")
+        #expect(session.latestPlanFilePath == "/tmp/draft-plan.md")
+
+        session.stop()
+        #expect(session.pendingPermissions.isEmpty)
+        #expect(session.latestPlanMarkdown == nil)
+        #expect(session.latestPlanFilePath == nil)
+        #expect(outboundLines.contains { line in
+            guard case .response(let id, let result)? = ACPRPC.decode(line: line) else { return false }
+            return id == .string("elic_stop") && result["action"] == .string("cancel")
+        })
+    }
+
+    @Test func duplicateApprovePlanIsNoOpAndFileOnlyPlanLeavesMarkdownNil() async throws {
+        var outboundLines: [String] = []
+        var promptTexts: [String] = []
+        var modeMutations = 0
+        var planApprovalReplies = 0
+        let client = ACPClient { line in
+            outboundLines.append(line)
+            if case .serverRequest(_, let method, let params)? = ACPRPC.decode(line: line) {
+                if method == "session/set_config_option", params["configId"]?.stringValue == "mode" {
+                    modeMutations += 1
+                } else if method == "session/set_mode" {
+                    modeMutations += 1
+                } else if method == "session/prompt",
+                          let text = params["prompt"]?.arrayValue?.first?["text"]?.stringValue {
+                    promptTexts.append(text)
+                }
+            } else if case .response(let id, _)? = ACPRPC.decode(line: line), id == .string("plan_dup") {
+                planApprovalReplies += 1
+            }
+            return true
+        }
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/plan-dup")
+        try await waitUntil { outboundLines.contains { $0.contains("initialize") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(1), result: .object([:]))!)
+        try await waitUntil { outboundLines.contains { $0.contains("session/new") } }
+        client.receive(line: ACPRPC.encodeResponse(id: .number(2), result: .object([
+            "sessionId": .string("sess_dup"),
+            "configOptions": .array([
+                .object([
+                    "id": .string("mode"),
+                    "category": .string("mode"),
+                    "currentValue": .string("plan"),
+                    "options": .array([
+                        .object(["value": .string("default"), "name": .string("Default")]),
+                        .object(["value": .string("plan"), "name": .string("Plan")])
+                    ])
+                ])
+            ])
+        ]))!)
+        try await waitUntil { session.isReady }
+        #expect(session.permissionMode == .plan)
+
+        // File-only plan leaves latestPlanMarkdown == nil and sets latestPlanFilePath.
+        client.receive(line: ACPRPC.encodeRequest(
+            id: .string("plan_dup"),
+            method: "session/request_permission",
+            params: .object([
+                "sessionId": .string("sess_dup"),
+                "toolCall": .object([
+                    "toolCallId": .string("c_file_plan"),
+                    "name": .string("ExitPlanMode"),
+                    "rawInput": .object([
+                        "planFilePath": .string("/tmp/file-only-plan.md")
+                    ])
+                ]),
+                "options": .array([.object(["optionId": .string("allow_once"), "name": .string("Approve"), "kind": .string("allow_once")])])
+            ])
+        )!)
+        try await waitUntil { session.pendingPermissions.count == 1 }
+        let permission = try #require(session.pendingPermissions.first)
+        #expect(session.latestPlanMarkdown == nil)
+        #expect(session.latestPlanFilePath == "/tmp/file-only-plan.md")
+        #expect(permission.interactive == .plan(markdown: "file-only-plan.md", filePath: "/tmp/file-only-plan.md"))
+
+        // Approve twice: only the first call responds, switches mode, and submits feedback.
+        session.approvePlan(permission, feedback: "Proceed now")
+        session.approvePlan(permission, feedback: "Proceed now")
+        try await waitUntil { modeMutations == 1 && promptTexts.count == 1 }
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(planApprovalReplies == 1)
+        #expect(modeMutations == 1)
+        #expect(promptTexts == ["Proceed now"])
+    }
+
+    @Test func planRejectionFeedbackFlushesWhenTurnFinishesCancelled() async throws {
+        @MainActor final class RejectCancelTransport {
+            var promptCount = 0
+            var receivedPrompts: [String] = []
+            var firstPromptID: ACPRPC.RequestID?
+            weak var client: ACPClient?
+
+            func write(_ line: String) -> Bool {
+                switch ACPRPC.decode(line: line) {
+                case .serverRequest(let id, let method, let params)?:
+                    switch method {
+                    case "initialize":
+                        let reply = ACPRPC.encodeResponse(id: id, result: .object([:]))!
+                        Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                    case "session/new":
+                        let reply = ACPRPC.encodeResponse(id: id, result: .object(["sessionId": .string("sess_rej")]))!
+                        Task { @MainActor [weak self] in self?.client?.receive(line: reply) }
+                    case "session/prompt":
+                        promptCount += 1
+                        if let text = params["prompt"]?.arrayValue?.first?["text"]?.stringValue {
+                            receivedPrompts.append(text)
+                        }
+                        if promptCount == 1 {
+                            firstPromptID = id
+                            let perm = ACPRPC.encodeRequest(
+                                id: .string("plan_rej"),
+                                method: "session/request_permission",
+                                params: .object([
+                                    "sessionId": .string("sess_rej"),
+                                    "toolCall": .object([
+                                        "toolCallId": .string("c_rej"),
+                                        "name": .string("ExitPlanMode"),
+                                        "rawInput": .object(["plan": .string("# Original plan")])
+                                    ]),
+                                    "options": .array([
+                                        .object(["optionId": .string("allow_once"), "name": .string("Approve"), "kind": .string("allow_once")]),
+                                        .object(["optionId": .string("reject_once"), "name": .string("Reject"), "kind": .string("reject_once")])
+                                    ])
+                                ])
+                            )!
+                            Task { @MainActor [weak self] in self?.client?.receive(line: perm) }
+                        } else {
+                            let done = ACPRPC.encodeResponse(id: id, result: .object(["stopReason": .string("end_turn")]))!
+                            Task { @MainActor [weak self] in self?.client?.receive(line: done) }
+                        }
+                    default:
+                        break
+                    }
+                case .response(let id, _)? where id == .string("plan_rej"):
+                    if let firstPromptID {
+                        let cancelled = ACPRPC.encodeResponse(id: firstPromptID, result: .object(["stopReason": .string("cancelled")]))!
+                        Task { @MainActor [weak self] in self?.client?.receive(line: cancelled) }
+                    }
+                default:
+                    break
+                }
+                return true
+            }
+        }
+
+        let transport = RejectCancelTransport()
+        let client = ACPClient { transport.write($0) }
+        transport.client = client
+        let session = AntigravitySession(
+            tabID: UUID(),
+            taskID: UUID(),
+            client: client,
+            itemStore: AntigravityItemStore(),
+            catalogStore: AntigravityCatalogStore()
+        )
+        defer { cleanup(session) }
+
+        session.start(workingDirectory: "/tmp/plan-reject-cancel")
+        try await waitUntil { session.isReady }
+
+        session.submit(text: "Propose a plan")
+        try await waitUntil { session.pendingPermissions.count == 1 }
+
+        let permission = try #require(session.pendingPermissions.first)
+        session.resolve(permission, with: .deny(message: PlanResolution.denialMessage(reason: "Use smaller steps")))
+        try await waitUntil { transport.receivedPrompts.count == 2 && !session.isWorking }
+
+        #expect(transport.receivedPrompts[1] == "Revise the proposed plan with this feedback:\n\nUse smaller steps")
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<300 {
             if condition() { return }
