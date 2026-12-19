@@ -584,6 +584,8 @@ enum AccessibilityID {
     static let infoPaneParentSessionToggle = "info-pane-parent-session-toggle"
     static let infoPaneProgressToggle = "info-pane-progress-toggle"
     static let infoPaneProgressStep = "info-pane-progress-step"
+    static let composerProgressToggle = "composer-progress-toggle"
+    static let composerProgressStep = "composer-progress-step"
     static let infoPanePlanRow = "info-pane-plan-row"
     static let infoPaneSideChatRow = "info-pane-side-chat-row"
     static let infoPaneRemoteControlMenu = "info-pane-remote-control-menu"

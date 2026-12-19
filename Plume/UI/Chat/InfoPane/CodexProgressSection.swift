@@ -3,6 +3,8 @@ import SwiftUI
 struct CodexProgressSection: View {
     let progress: CodexTurnProgress
     @State private var isExpanded = true
+    @Environment(\.infoPaneIsOpen) private var isPaneOpen
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         InfoPaneBracketedSection(isExpanded: isExpanded) {
@@ -10,33 +12,113 @@ struct CodexProgressSection: View {
                 title: "Progress", icon: .symbol("checklist"), isExpanded: isExpanded,
                 accessibilityID: AccessibilityID.infoPaneProgressToggle
             ) {
-                withAnimation(InfoPaneLayout.sectionAnimation) { isExpanded.toggle() }
+                withAnimation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation) { isExpanded.toggle() }
             } accessory: {
                 Text(progress.count).monospacedDigit()
             }
         } rows: {
             if isExpanded {
-                ForEach(progress.steps.indices, id: \.self) { index in
-                    let step = progress.steps[index]
-                    HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
-                        InfoPaneIcon { Image(systemName: symbol(for: step.status)) }
-                        Text(step.text)
-                    }
-                    .emphasis(step.status == .inProgress ? .primary : .secondary)
-                    .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(step.text)
-                    .accessibilityValue(step.status.label)
-                    .plumeID(AccessibilityID.infoPaneProgressStep, label: step.text, value: step.status.label)
+                CodexProgressRows(progress: progress, accessibilityID: AccessibilityID.infoPaneProgressStep)
+            }
+        }
+        .preference(key: InfoPaneShowsProgressSteps.self, value: isPaneOpen && isExpanded)
+    }
+}
+
+struct InfoPaneShowsProgressSteps: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+struct CodexComposerProgress: View, ThemedView {
+    @Environment(\.theme) var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
+    let progress: CodexTurnProgress
+    let step: CodexTurnProgress.Step
+    let maxHeight: CGFloat
+
+    init?(progress: CodexTurnProgress?, paneShowsSteps: Bool, maxHeight: CGFloat) {
+        guard !paneShowsSteps, let progress, let step = progress.sidebarStep else { return nil }
+        self.progress = progress
+        self.step = step
+        self.maxHeight = maxHeight
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) {
+                HStack(spacing: InfoPaneLayout.columnSpacing) {
+                    InfoPaneIcon { Image(systemName: step.status.symbol) }
+                    Text(step.text).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(progress.count).monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 }
+                .padding(.vertical, dimensions.panelContentInset)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(isExpanded ? "Collapse progress" : "Expand progress")
+            .accessibilityLabel("Progress, \(step.text), \(progress.count) complete")
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .plumeID(
+                AccessibilityID.composerProgressToggle,
+                label: step.text, value: "\(isExpanded ? "expanded" : "collapsed") \(progress.count)",
+                invoke: toggle
+            )
+            if isExpanded {
+                ScrollView {
+                    CodexProgressRows(progress: progress, accessibilityID: AccessibilityID.composerProgressStep)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: maxHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
+            }
+        }
+        .font(typography.caption.font)
+        .padding(.horizontal, dimensions.composerFieldInset)
+    }
+
+    private func toggle() {
+        withAnimation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation) { isExpanded.toggle() }
+    }
+}
+
+private struct CodexProgressRows: View {
+    let progress: CodexTurnProgress
+    let accessibilityID: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(progress.steps.indices, id: \.self) { index in
+                let step = progress.steps[index]
+                HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
+                    InfoPaneIcon { Image(systemName: step.status.symbol) }
+                    Text(step.text)
+                }
+                .emphasis(step.status == .inProgress ? .primary : .secondary)
+                .padding(.vertical, InfoPaneLayout.rowVerticalPadding)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(step.text)
+                .accessibilityValue(step.status.label)
+                .plumeID(accessibilityID, label: step.text, value: step.status.label)
             }
         }
     }
+}
 
-    private func symbol(for status: CodexTurnProgress.Status) -> String {
-        switch status {
+private extension CodexTurnProgress.Status {
+    var symbol: String {
+        switch self {
         case .pending: "circle"
-        case .inProgress: "circle.inset.filled"
+        case .inProgress: "ellipsis.circle.fill"
         case .completed: "checkmark.circle"
         }
     }

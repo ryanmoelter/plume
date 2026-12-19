@@ -22,7 +22,7 @@ is detected. Missing-CLI download links remain available in Settings.
 
 Type `$` to see skills and Plume commands. Use `$add-dir` to link a folder, `$btw` to ask about completed turns, `$rc` to toggle shared remote control, or `$compact` to free context in an idle conversation. If a skill has the same name, use `/` for the Plume command.
 
-Open the info pane to see the current turn’s checklist when Codex provides one. Search All Conversations includes live and locally saved Codex messages. Older history outside the cache becomes searchable when you reopen the chat.
+When Codex shares a checklist, expand the current step above the composer or open Progress at the top of the info pane. Search All Conversations includes live and locally saved Codex messages. Older history outside the cache becomes searchable when you reopen the chat.
 
 ## Generated files
 

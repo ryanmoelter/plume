@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 /// left (`InfoPaneBracketedSection`).
 struct InfoPaneContent: View, ThemedView {
     @Environment(\.theme) var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let facts: InfoPaneFacts
     let headerButton: InfoPaneHeaderButton?
@@ -57,7 +58,7 @@ struct InfoPaneContent: View, ThemedView {
         // A subagent that stops working drops its activity line, so the rows
         // below move with that row as it closes up.
         .animation(InfoPaneLayout.sectionAnimation, value: facts.workingSubagentIDs)
-        .animation(InfoPaneLayout.sectionAnimation, value: facts.turnProgress)
+        .animation(reduceMotion ? nil : InfoPaneLayout.sectionAnimation, value: facts.turnProgress)
         .font(typography.caption.font)
         .environment(\.infoPaneRowWash, .paneWidth)
         .overlay {

@@ -176,6 +176,7 @@ struct InfoPaneFacts: Equatable {
 
     var sections: [InfoPaneSection] {
         var sections: [InfoPaneSection] = []
+        if turnProgress != nil { sections.append(.progress) }
         if parentSession != nil { sections.append(.parentSession) }
         if !childSessions.isEmpty { sections.append(.childSessions) }
         if !liveSubagents.isEmpty || !completedSubagents.isEmpty { sections.append(.subagents) }
@@ -185,7 +186,6 @@ struct InfoPaneFacts: Equatable {
             sections.append(.pullRequests)
         }
         if linear != nil { sections.append(.linearIssues) }
-        if turnProgress != nil { sections.append(.progress) }
         if planTitle != nil { sections.append(.plan) }
         if !artifacts.isEmpty { sections.append(.artifacts) }
         if sideChatCount > 0 { sections.append(.sideChat) }
