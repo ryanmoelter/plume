@@ -543,14 +543,16 @@ private struct TabChip: View {
                 Button("Move Next to Parent") { TaskStore.moveNextToParent(tab) }
             }
             Divider()
-            if tab.kind == .agent {
-                Button(AgentTabMenu.transportSwitchLabel(for: tab.transport, provider: tab.provider)) {
-                    isConfirmingTransportSwitch = true
+            if offersTransportSwitch || offersRefresh || offersStartFresh {
+                if offersTransportSwitch {
+                    Button(AgentTabMenu.transportSwitchLabel(for: tab.transport, provider: tab.provider)) {
+                        isConfirmingTransportSwitch = true
+                    }
                 }
                 if offersRefresh {
                     Button(AgentTabMenu.refreshLabel, action: requestRefresh)
                 }
-                if let sessionID = tab.agentSessionID, !sessionID.isEmpty {
+                if offersStartFresh {
                     Button("Start Fresh Conversation") { isConfirmingStartFresh = true }
                 }
                 Divider()
@@ -685,13 +687,17 @@ private struct TabChip: View {
                 label: controlLabel,
                 isPresent: offersMoveNextToParent
             ) { TaskStore.moveNextToParent(tab) }
-            .plumeMenuItem(AccessibilityID.tabSwitchTransportMenuItem, label: controlLabel, isPresent: tab.kind == .agent) {
+            .plumeMenuItem(
+                AccessibilityID.tabSwitchTransportMenuItem,
+                label: controlLabel,
+                isPresent: offersTransportSwitch
+            ) {
                 isConfirmingTransportSwitch = true
             }
             .plumeMenuItem(
                 AccessibilityID.tabStartFreshMenuItem,
                 label: controlLabel,
-                isPresent: tab.kind == .agent && !(tab.agentSessionID ?? "").isEmpty
+                isPresent: offersStartFresh
             ) { isConfirmingStartFresh = true }
             .plumeMenuItem(
                 AccessibilityID.tabMoveToNewTaskMenuItem,
@@ -700,6 +706,14 @@ private struct TabChip: View {
                 invoke: moveToNewTask
             )
             .plumeReadStateMenuItem(tabIDs: [tab.id], label: controlLabel)
+    }
+
+    private var offersTransportSwitch: Bool {
+        tab.kind == .agent && tab.provider.supportedTransports.count > 1
+    }
+
+    private var offersStartFresh: Bool {
+        tab.kind == .agent && !(tab.agentSessionID ?? "").isEmpty
     }
 
     private var offersRefresh: Bool {

@@ -104,31 +104,45 @@ struct SidebarFooter: View, ThemedView {
         }
     }
 
-    /// Side by side when the footer is wide enough for both, stacked
-    /// otherwise, so a narrow window never clips one provider's row.
+    /// Side by side when the footer is wide enough for all installed providers,
+    /// stacked otherwise, so a narrow window never clips one provider's row.
     @ViewBuilder
     private var quotaRows: some View {
-        if installedProviders.contains(.claudeCode), installedProviders.contains(.codex) {
+        let providers = [AgentProviderKind.claudeCode, .codex, .antigravity].filter {
+            installedProviders.contains($0)
+        }
+        if providers.count == 1, let provider = providers.first {
+            quotaRow(for: provider)
+        } else if providers.count > 1 {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 0) {
-                    // Without `fixedSize`, the HStack treats both rows as
+                    // Without `fixedSize`, the HStack treats each row as
                     // equally flexible and squeezes whichever needs more
-                    // below its own ideal width, even once the pair fits.
-                    SidebarQuotaRow()
-                        .fixedSize(horizontal: true, vertical: false)
-                    SidebarCodexQuotaRow()
-                        .fixedSize(horizontal: true, vertical: false)
+                    // below its own ideal width, even once the group fits.
+                    ForEach(providers, id: \.self) { provider in
+                        quotaRow(for: provider)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                     Spacer(minLength: 0)
                 }
                 VStack(spacing: 0) {
-                    SidebarQuotaRow()
-                    SidebarCodexQuotaRow()
+                    ForEach(providers, id: \.self) { provider in
+                        quotaRow(for: provider)
+                    }
                 }
             }
-        } else if installedProviders.contains(.claudeCode) {
+        }
+    }
+
+    @ViewBuilder
+    private func quotaRow(for provider: AgentProviderKind) -> some View {
+        switch provider {
+        case .claudeCode:
             SidebarQuotaRow()
-        } else if installedProviders.contains(.codex) {
+        case .codex:
             SidebarCodexQuotaRow()
+        case .antigravity:
+            SidebarAntigravityQuotaRow()
         }
     }
 

@@ -292,6 +292,13 @@ private struct ModelControl: View, ThemedView {
         .plumeMenuItems("composer.model.option", state.models, label: \.label) {
             state.setModel($0)
         }
+        .plumeMenuItems(
+            AccessibilityID.composerProviderOption,
+            state.canChangeProvider ? AgentProviderKind.allCases : [],
+            label: \.rawValue
+        ) { provider in
+            _ = state.setProvider(provider)
+        }
         .popover(isPresented: $isAskingForCustomID) {
             CustomModelIDField(id: $customID) {
                 state.setModel(AgentModel(unrecognizedID: $0), provider: customProvider)
@@ -383,14 +390,32 @@ private struct EffortControl: View, ThemedView {
                 }
             })
         }
-        // Changing effort has no control request, so it sends an ordinary
-        // chat turn — that turn appearing in the transcript is expected.
-        .help(state.provider == .codex
-            ? "Effort: \(state.effort.label) (applies to the next turn)"
-            : "Effort: \(state.effort.label) (changing it sends a message)")
+        // Changing effort has no control request on Claude Code, so it sends
+        // an ordinary chat turn; Codex and Antigravity apply it on the next turn.
+        .help(effortHelp)
         .accessibilityLabel("Effort")
         .accessibilityValue(state.effort.label)
-        .plumeID(AccessibilityID.composerEffortControl)
+        .plumeID(
+            AccessibilityID.composerEffortControl,
+            value: state.effort.label,
+            setValue: { raw in
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let option = state.efforts.first(where: {
+                    $0.rawValue.caseInsensitiveCompare(trimmed) == .orderedSame
+                        || $0.label.caseInsensitiveCompare(trimmed) == .orderedSame
+                }) else { return }
+                state.setEffort(option)
+            }
+        )
+    }
+
+    private var effortHelp: String {
+        switch state.provider {
+        case .claudeCode:
+            "Effort: \(state.effort.label) (changing it sends a message)"
+        case .codex, .antigravity:
+            "Effort: \(state.effort.label) (applies to the next turn)"
+        }
     }
 
     /// Matches `statusline.sh`'s `effort_seg`: `xhigh`/`max` need attention.
@@ -407,14 +432,17 @@ private struct EffortControl: View, ThemedView {
 }
 
 extension AgentPermissionPreset {
-    /// Claude's own modes carry a symbol per case; Codex's danger-level
+    /// Claude's own modes carry a symbol per case; Codex's and Antigravity's
     /// presets have no such enum, so they're matched by id instead.
     var symbol: String {
         if let mode = PermissionMode(rawValue: id) { return mode.symbol }
-        switch self {
-        case .codexReadOnly: return "eye"
-        case .codexWorkspace: return "folder"
-        case .codexDangerFullAccess: return "exclamationmark.triangle.fill"
+        switch id {
+        case Self.codexReadOnly.id: return "eye"
+        case Self.codexWorkspace.id: return "folder"
+        case Self.codexDangerFullAccess.id: return "exclamationmark.triangle.fill"
+        case Self.antigravityDefault.id: return PermissionMode.manual.symbol
+        case Self.antigravityAcceptEdits.id: return PermissionMode.acceptEdits.symbol
+        case Self.antigravityPlan.id: return PermissionMode.plan.symbol
         default: return "lock.shield"
         }
     }

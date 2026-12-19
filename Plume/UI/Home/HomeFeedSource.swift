@@ -92,17 +92,21 @@ extension HomeSideWork {
     /// Reads the stores that already feed `setSubagentActivity` and the
     /// keep-awake reasons; Home tracks nothing of its own.
     static func live(tab: TaskTab) -> [HomeSideWork] {
-        let subagents = switch tab.provider {
+        let subagents: [SubagentTranscript] = switch tab.provider {
         case .claudeCode: TranscriptStore.shared.subagents(forTab: tab.id)
         case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
+        case .antigravity: AntigravitySubagentStore.shared.subagents(forTab: tab.id)
+        }
+        let workflowRuns: [WorkflowRun] = switch tab.provider {
+        case .claudeCode: Array(TranscriptStore.shared.workflowRuns(forTab: tab.id).values)
+        case .antigravity: Array(AntigravitySubagentStore.shared.workflowRuns(forTab: tab.id).values)
+        case .codex: []
         }
         return items(
             subagents: subagents,
             hasSettled: { SubagentCompletionTracker.shared.hasSettled($0, tabID: tab.id) },
             backgroundTasks: BackgroundTaskTracker.shared.inFlight(tabID: tab.id),
-            workflowRuns: tab.provider == .claudeCode
-                ? Array(TranscriptStore.shared.workflowRuns(forTab: tab.id).values)
-                : []
+            workflowRuns: workflowRuns
         )
     }
 }

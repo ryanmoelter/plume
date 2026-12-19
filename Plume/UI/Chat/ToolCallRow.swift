@@ -23,7 +23,13 @@ struct ToolCallRow: View, ThemedView {
 
     var body: some View {
         if let interactive = call.interactive {
-            InteractiveToolRow(payload: interactive, isPending: isPending, resultText: call.result, openPlan: onOpenPlan)
+            InteractiveToolRow(
+                payload: interactive,
+                isPending: isPending,
+                resultText: call.result,
+                didFail: call.didFail,
+                openPlan: onOpenPlan
+            )
         } else if let artifactURL = call.artifactURL {
             artifactButton(artifactURL)
         } else if let sent = call.sentFiles, !call.didFail {

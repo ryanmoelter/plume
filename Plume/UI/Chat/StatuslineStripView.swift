@@ -51,6 +51,11 @@ struct StatuslineStripView: View, ThemedView {
     /// control; the wide layout leaves Codex quota to `CodexQuotaStrip`.
     let codexWindows: [CodexQuotaWindow]
 
+    /// Drawn only by the stacked layout; the wide layout leaves Antigravity
+    /// quota to `AntigravityQuotaStrip`.
+    let antigravityWindows: [AntigravityQuotaWindow]
+    let antigravityCredits: AntigravityCredits?
+
     /// Supplies the context breakdown in the context popovers. Nil
     /// on every tab but a headless Claude one.
     let headlessSession: HeadlessSession?
@@ -74,6 +79,8 @@ struct StatuslineStripView: View, ThemedView {
         contextMaxTokens: Int? = nil,
         sessionCostUSD: Double? = nil,
         codexWindows: [CodexQuotaWindow] = [],
+        antigravityWindows: [AntigravityQuotaWindow] = [],
+        antigravityCredits: AntigravityCredits? = nil,
         headlessSession: HeadlessSession? = nil,
         compact: CompactAction? = nil,
         quota: QuotaStore = .shared,
@@ -90,6 +97,8 @@ struct StatuslineStripView: View, ThemedView {
         self.contextMaxTokens = contextMaxTokens
         self.sessionCostUSD = sessionCostUSD
         self.codexWindows = codexWindows
+        self.antigravityWindows = antigravityWindows
+        self.antigravityCredits = antigravityCredits
         self.headlessSession = headlessSession
         self.compact = compact
     }
@@ -253,6 +262,16 @@ struct StatuslineStripView: View, ThemedView {
                     CodexQuotaStrip(windows: codexWindows, layout: .stacked, isInteractive: false)
                         .transition(.opacity)
                 }
+                if !visibleAntigravityWindows.isEmpty {
+                    AntigravityQuotaStrip(
+                        windows: antigravityWindows,
+                        credits: antigravityCredits,
+                        receivedAt: AntigravityQuotaStore.shared.receivedAt,
+                        layout: .stacked,
+                        isInteractive: false
+                    )
+                    .transition(.opacity)
+                }
             }
             .contentShape(Rectangle())
         }
@@ -266,6 +285,7 @@ struct StatuslineStripView: View, ThemedView {
                 sections: usagePopoverSections,
                 credit: settings.readsClaudeUsage ? quota.snapshot?.credit : nil,
                 isCreditStale: QuotaFreshness.isCreditStale(quota.snapshot, now: quota.now),
+                antigravityCredits: antigravityCredits,
                 headlessSession: headlessSession,
                 compact: compact
             )
@@ -273,9 +293,11 @@ struct StatuslineStripView: View, ThemedView {
         }
         .animation(QuotaTransition.animation, value: quotaPresence)
         .animation(QuotaTransition.animation, value: visibleCodexWindows.map(\.id))
+        .animation(QuotaTransition.animation, value: visibleAntigravityWindows.map(\.id))
     }
 
     private var visibleCodexWindows: [CodexQuotaWindow] { codexWindows.filter { $0.usedPercent > 0 } }
+    private var visibleAntigravityWindows: [AntigravityQuotaWindow] { antigravityWindows.filter { $0.usedPercent > 0 } }
 
     private var usagePopoverSections: [UsagePopoverSection] {
         let claude: [(String, RateLimitInfo.Window?, TimeInterval)] = [
@@ -298,11 +320,15 @@ struct StatuslineStripView: View, ThemedView {
         let codexSummaries = visibleCodexWindows.map {
             CodexQuotaStrip.summary($0, store: .shared, now: quota.now)
         }
+        let antigravitySummaries = visibleAntigravityWindows.map {
+            AntigravityQuotaStrip.summary($0, receivedAt: AntigravityQuotaStore.shared.receivedAt, now: quota.now)
+        }
         return UsagePopoverSection.ordered(
             claude: claudeSummaries,
             fable: fableSummaryWithoutGlyph,
             showsCredit: Self.showsCreditInPopover(showsQuotaGlyphs: showsQuotaGlyphs, extras: extras),
-            codex: codexSummaries
+            codex: codexSummaries,
+            antigravity: antigravitySummaries
         )
     }
 

@@ -259,6 +259,7 @@ enum ControlChildSessionCommands {
         let transcript = switch child.provider {
         case .claudeCode: TranscriptStore.shared.transcript(forTab: child.id)
         case .codex: CodexItemStore.shared.transcript(forTab: child.id)
+        case .antigravity: AntigravityItemStore.shared.transcript(forTab: child.id)
         }
         let messages = transcript?.messages ?? []
         let reply = messages.last { message in

@@ -68,6 +68,8 @@ struct ResumeSessionSheet: View {
                 sessions = await ResumableSessions.load(workingDirectory: workingDirectory, repoPath: repoPath)
             case .codex:
                 sessions = try await codexLoader.load(workingDirectory: workingDirectory, repoPath: repoPath)
+            case .antigravity:
+                sessions = []
             }
         } catch {
             guard !Task.isCancelled else { return }
@@ -83,6 +85,9 @@ struct ResumeSessionSheet: View {
         }
         if sessions?.isEmpty == false {
             return "Every past conversation here is already open in a tab."
+        }
+        if provider == .antigravity {
+            return "Browsing past Antigravity conversations is not supported yet."
         }
         return "No past conversations in this folder."
     }

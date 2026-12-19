@@ -246,7 +246,10 @@ final class TaskTab {
     /// `AppSettings.defaultAgentTransport` onto every agent tab it creates,
     /// right after this initializer runs.
     var transport: AgentTransport {
-        get { transportRaw.flatMap(AgentTransport.init(rawValue:)) ?? .headless }
+        get {
+            let preferred = transportRaw.flatMap(AgentTransport.init(rawValue:)) ?? .headless
+            return provider.resolvedTransport(preferring: preferred)
+        }
         set { transportRaw = newValue.rawValue }
     }
 
@@ -271,7 +274,7 @@ final class TaskTab {
     var effort: AgentEffort? {
         get {
             guard let raw = effortRaw, let effort = AgentEffort.recognizing(raw) else { return nil }
-            return provider == .codex || provider.efforts.contains(effort) ? effort : nil
+            return provider.supportsDynamicEfforts || provider.efforts.contains(effort) ? effort : nil
         }
         set { effortRaw = newValue?.rawValue }
     }

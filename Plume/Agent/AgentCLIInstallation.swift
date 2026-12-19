@@ -3,8 +3,16 @@ import Foundation
 nonisolated enum AgentCLIInstallation {
     static func installedProviders() -> Set<AgentProviderKind> {
         var installed = Set<AgentProviderKind>()
-        if ClaudeCLILocator.isAvailable(commandName: "claude", refresh: true) { installed.insert(.claudeCode) }
-        if ClaudeCLILocator.isAvailable(commandName: "codex", refresh: true) { installed.insert(.codex) }
+        for provider in AgentProviderKind.allCases {
+            if ClaudeCLILocator.isAvailable(commandName: provider.cliCommand, refresh: true) {
+                installed.insert(provider)
+            }
+        }
+        #if DEBUG
+        if FakeACPBackend.isEnabled {
+            installed.insert(.antigravity)
+        }
+        #endif
         return installed
     }
 
@@ -18,12 +26,18 @@ nonisolated enum AgentCLIInstallation {
     }
 
     static func downloadTitle(for provider: AgentProviderKind) -> String {
-        provider == .claudeCode ? "Download Claude Code…" : "Download Codex…"
+        switch provider {
+        case .claudeCode: "Download Claude Code…"
+        case .codex: "Download Codex…"
+        case .antigravity: "Download Antigravity…"
+        }
     }
 
     static func downloadURL(for provider: AgentProviderKind) -> URL {
-        URL(string: provider == .claudeCode
-            ? "https://code.claude.com/docs/en/overview"
-            : "https://learn.chatgpt.com/docs/codex/cli")!
+        switch provider {
+        case .claudeCode: URL(string: "https://code.claude.com/docs/en/overview")!
+        case .codex: URL(string: "https://learn.chatgpt.com/docs/codex/cli")!
+        case .antigravity: URL(string: "https://antigravity.google/docs/cli/reference")!
+        }
     }
 }

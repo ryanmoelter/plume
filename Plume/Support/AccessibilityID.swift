@@ -123,6 +123,7 @@ enum AccessibilityID {
     static let linearStateColorsPreviewButton = "linear-state-colors-preview-button"
 
     static let settingsPane = "settings-pane"
+    static let settingsDefaultProviderPicker = "settings-default-provider-picker"
     static let settingsThemeReloadButton = "settings-theme-reload-button"
     static let settingsAccentSwatch = "settings-accent-swatch"
     static let settingsExtendedPaletteToggle = "settings-extended-palette-toggle"
@@ -134,6 +135,7 @@ enum AccessibilityID {
     static let settingsSidebarBoldAgentAttentionToggle = "settings-sidebar-bold-agent-attention-toggle"
     static let settingsAlwaysShowsCreditAndFableQuotaToggle = "settings-always-shows-credit-and-fable-quota-toggle"
     static let settingsReadsClaudeUsageToggle = "settings-reads-claude-usage-toggle"
+    static let settingsAntigravityAutoCompactField = "settings-antigravity-auto-compact-field"
     static let settingsRemoteControlForNewSessionsPicker = "settings-remote-control-for-new-sessions-picker"
     static let settingsSidebarColorsTaskIconsToggle = "settings-sidebar-colors-task-icons-toggle"
     static let settingsSidebarTwoToneIconsToggle = "settings-sidebar-two-tone-icons-toggle"
@@ -412,6 +414,7 @@ enum AccessibilityID {
     /// One per row; `label` is the issue identifier, `#123`, or the path.
     static let composerMentionRow = "composer-mention-row"
     static let composerModelControl = "composer-model-control"
+    static let composerProviderOption = "composer.provider.option"
     static let composerEffortControl = "composer-effort-control"
     static let composerPermissionModeControl = "composer-permission-mode-control"
     static let composerCollaborationModeControl = "composer-collaboration-mode-control"
@@ -511,6 +514,7 @@ enum AccessibilityID {
     static let elicitationOption = "elicitation-option"
     static let permissionAllowButton = "permission-allow-button"
     static let permissionDenyButton = "permission-deny-button"
+    static let permissionDecisionButton = "permission-decision-button"
     static let permissionSuggestionButton = "permission-suggestion-button"
     static let refreshConversationMenuItem = "refresh-conversation-menu-item"
     static let refreshConversationConfirm = "refresh-conversation-confirm"

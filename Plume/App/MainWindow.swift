@@ -610,10 +610,10 @@ struct MainWindow: View {
                 switch (tab.provider, tab.transport) {
                 case (.claudeCode, .terminal):
                     AgentEventMonitor.shared.watch(taskID: task.id, tabID: tab.id)
-                case (.claudeCode, .headless), (.codex, _):
+                case (.claudeCode, .headless), (.codex, _), (.antigravity, _):
                     // The stream carries status directly once resumed; hook
-                    // events are a Claude Code TUI concern, and Codex has no
-                    // hook mechanism to watch at all.
+                    // events are a Claude Code TUI concern, and Codex / Antigravity
+                    // have no hook mechanism to watch at all.
                     break
                 }
                 StatusEngine.shared.restore(tabID: tab.id, taskID: task.id, lastStatus: tab.lastStatus)

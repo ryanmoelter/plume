@@ -21,8 +21,9 @@ nonisolated enum ComposerShiftTab {
     }
 
     /// Plan mode when `current` is not plan; otherwise the last non-plan mode,
-    /// or auto when the conversation has only been in plan. Nil when the
-    /// presets offer no plan mode, or no mode to return to.
+    /// falling back to auto or the first non-plan preset when the conversation
+    /// has only been in plan. Nil when the presets offer no plan mode, or no
+    /// mode to return to.
     static func togglePlan(
         current: AgentPermissionPreset?,
         lastNonPlan: AgentPermissionPreset?,
@@ -33,6 +34,7 @@ nonisolated enum ComposerShiftTab {
         guard current?.id == plan.id else { return plan }
         if let lastNonPlan, lastNonPlan.id != plan.id, presets.contains(lastNonPlan) { return lastNonPlan }
         return presets.first { $0.id == PermissionMode.auto.rawValue }
+            ?? presets.first { $0.id != plan.id }
     }
 }
 

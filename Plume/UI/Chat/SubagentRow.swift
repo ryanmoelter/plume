@@ -41,6 +41,8 @@ struct SubagentRow: View, ThemedView {
                 TranscriptStore.shared.setOverride(override, tabID: tabID, subagentID: subagent.id)
             case .codex:
                 CodexSubagentStore.shared.setOverride(override, tabID: tabID, subagentID: subagent.id)
+            case .antigravity:
+                AntigravitySubagentStore.shared.setOverride(tabID: tabID, subagentID: subagent.id, status: override?.status)
             }
         }
         self.currentOverride = SubagentStatusOverrides.shared.override(tabID: tabID, subagentID: subagent.id)

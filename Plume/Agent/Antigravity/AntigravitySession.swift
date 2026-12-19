@@ -1,0 +1,1664 @@
+import Foundation
+import Observation
+import os
+
+/// One headless Antigravity ACP conversation driving a Plume tab.
+@MainActor
+@Observable
+final class AntigravitySession: AgentSession {
+    let tabID: UUID
+    var taskID: UUID
+    let client: ACPClient
+    let itemStore: AntigravityItemStore
+    let catalogStore: AntigravityCatalogStore
+    let subagentStore: AntigravitySubagentStore
+
+    @ObservationIgnored var titleContextProvider: ((UUID) -> (transport: AgentTransport, userTaskName: String?)?)?
+
+    var processIdentifier: Int32? { client.processIdentifier }
+
+    private(set) var sessionID: String?
+    private(set) var isReady = false
+    private(set) var isLoadingHistory = false
+    private(set) var isWorking = false
+    private(set) var workingSince: Date?
+    private(set) var hasExited = false
+    private(set) var exitStatus: Int32?
+    private(set) var pendingPermissions: [PendingPermission] = []
+
+    /// Chunks stream directly into `AntigravityItemStore` with `isLive: true`,
+    /// so the trailing overlay stays empty to avoid duplicating prose.
+    let streamingText = ""
+    let streamingThinking = ""
+
+    private(set) var sessionCostUSD: Double?
+    private(set) var contextWindow: Int?
+    private(set) var contextUsedTokens: Int?
+    var nominalContextWindow: Int? { nil }
+    private(set) var slashCommands: [SlashCommand] = []
+    private(set) var lastError: String?
+    private(set) var startFailure: ChatStartFailure?
+
+    private(set) var permissionMode: PermissionMode?
+    private(set) var model: AgentModel?
+    private(set) var effort: AgentEffort?
+    private(set) var hasReportedModeAndModel = false
+
+    private(set) var availableModels: [AgentModel] = AgentModel.antigravitySelectable
+    private(set) var availableEfforts: [AgentEffort] = AgentProviderKind.antigravity.efforts
+    private(set) var availableModes: [AgentPermissionPreset] = AgentPermissionPreset.antigravityPresets
+    private(set) var currentModePreset: AgentPermissionPreset?
+
+    private(set) var queue: [QueuedMessage] = []
+    var queuedMessages: [[UserContentBlock]] { queue.map(\.display) }
+    private(set) var withdrawnQueuedMessages: [[UserContentBlock]] = []
+
+    var mcpServer: PlumeMCPServer?
+    var childSessionInstructions: String?
+    private var mcpBridge: PlumeMCPHTTPBridge?
+    var unreadHostMessages: [HostMessage] { queue.flatMap { $0.parts.hosts } }
+    var hasPendingParentBrief: Bool { !hasExited && !isReady && unreadHostMessages.contains(where: \.isFromParent) }
+    private var activeHosts: [HostMessage] = []
+    private var activePreamble: [HostMessage] = []
+    private var activeHostsDelivered = false
+    private var turnBaselineMessageIDs: Set<String> = []
+    @ObservationIgnored var onTurnFinished: ((AgentTurnOutcome) -> Void)?
+    @ObservationIgnored var onHostMessagesReturned: (([HostMessage]) -> Void)?
+    @ObservationIgnored var onHostMessagesWritten: (([HostMessage]) -> Void)?
+    @ObservationIgnored var userMessagePreamble: (() -> HostMessage?)?
+
+    /// `sendPrompt` records each user turn into `AntigravityItemStore` synchronously
+    /// before issuing `session/prompt`, so the transcript already contains every sent message.
+    var sentMessages: [OptimisticSentMessage] { [] }
+    func settleSentMessages(against transcript: [ChatMessage]) {}
+
+    let supportsPlanApproval = true
+
+    private(set) var latestPlanMarkdown: String?
+    private(set) var latestPlanFilePath: String?
+
+    private(set) var supportsImages = false
+    private(set) var agentCapabilities = ACPRPC.AgentCapabilities()
+
+    private var hasStartedHandshake = false
+    private var activeWorkingDirectory: String?
+    private var hasUserSubmitted = false
+    private var queuePaused = false
+    private var sendsQueueAsOneTurn = false
+    private var hasPendingPlanFeedback = false
+    private var promptSequence = 0
+
+    private var modelConfigID: String?
+    private var effortConfigID: String?
+    private var modeConfigID: String?
+
+    private var desiredModel: AgentModel?
+    private var desiredModeID: String?
+    private var desiredEffort: AgentEffort?
+
+    private var confirmedModel: AgentModel?
+    private var confirmedEffort: AgentEffort?
+    private var confirmedModePreset: AgentPermissionPreset?
+    private var lastNonPlanModePreset: AgentPermissionPreset?
+
+    private var modelMutationGeneration = 0
+    private var settledModelGeneration = 0
+    private var effortMutationGeneration = 0
+    private var settledEffortGeneration = 0
+    private var modeMutationGeneration = 0
+    private var settledModeGeneration = 0
+
+    private var permissionRequestIDs: [String: ACPRPC.RequestID] = [:]
+    private var permissionOptionsByID: [String: [ACPRPC.PermissionOption]] = [:]
+    private var elicitationRequests: [String: (requestID: ACPRPC.RequestID, form: ACPRPC.ElicitationForm)] = [:]
+
+    @ObservationIgnored private var handshakeTask: Task<Void, Never>?
+    @ObservationIgnored private var activePromptTask: Task<Void, Never>?
+
+    init(
+        tabID: UUID,
+        taskID: UUID,
+        client: ACPClient? = nil,
+        itemStore: AntigravityItemStore = .shared,
+        catalogStore: AntigravityCatalogStore = .shared,
+        subagentStore: AntigravitySubagentStore = .shared
+    ) {
+        let resolvedClient = client ?? ACPClient.makeDefaultClient()
+        self.tabID = tabID
+        self.taskID = taskID
+        self.client = resolvedClient
+        self.itemStore = itemStore
+        self.catalogStore = catalogStore
+        self.subagentStore = subagentStore
+        self.availableModels = catalogStore.models(for: tabID)
+        self.availableEfforts = catalogStore.efforts(for: tabID)
+        self.availableModes = catalogStore.modes(for: tabID)
+
+        resolvedClient.onNotification = { [weak self] method, params in
+            self?.handleNotification(method: method, params: params)
+        }
+        resolvedClient.onServerRequest = { [weak self] id, method, params in
+            self?.handleServerRequest(id: id, method: method, params: params) ?? false
+        }
+        resolvedClient.onExit = { [weak self] status, stderr in
+            self?.handleExit(status: status, stderr: stderr)
+        }
+    }
+
+    // MARK: - Lifecycle
+
+    func start(
+        workingDirectory: String,
+        resumeSessionID: String? = nil,
+        initialBlocks: [UserContentBlock] = [],
+        model: AgentModel? = nil,
+        modeID: String? = nil,
+        effort: AgentEffort? = nil,
+        cliTabID: UUID? = nil,
+        onSessionID: @escaping (String) -> Void = { _ in }
+    ) {
+        guard !hasStartedHandshake else { return }
+        hasStartedHandshake = true
+        let normalizedDirectory = workingDirectory.isEmpty ? nil : workingDirectory
+        activeWorkingDirectory = normalizedDirectory
+        availableModels = catalogStore.models(for: tabID, workingDirectory: normalizedDirectory)
+        availableEfforts = catalogStore.efforts(for: tabID, workingDirectory: normalizedDirectory)
+        availableModes = catalogStore.modes(for: tabID, workingDirectory: normalizedDirectory)
+        hasExited = false
+        exitStatus = nil
+        lastError = nil
+        startFailure = nil
+        isReady = false
+        let hasResumeID = resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        isLoadingHistory = hasResumeID
+
+        let normalizedInitial = initialBlocks.normalized
+        if normalizedInitial.hasContent {
+            hasUserSubmitted = true
+            queue.append(QueuedMessage(parts: [.user(normalizedInitial)]))
+        }
+        if desiredModel == nil { desiredModel = model }
+        if desiredModeID == nil { desiredModeID = modeID }
+        if desiredEffort == nil { desiredEffort = effort }
+
+        do {
+            try client.start(
+                workingDirectory: workingDirectory,
+                environment: ACPCommand.environment(taskID: taskID, tabID: cliTabID ?? tabID)
+            )
+        } catch {
+            Log.agent.error("Antigravity launch failed: \(error.localizedDescription, privacy: .public)")
+            lastError = error.localizedDescription
+            startFailure = ChatStartFailure.classify(error: lastError, exitStatus: nil, provider: .antigravity)
+            hasExited = true
+            isLoadingHistory = false
+            isWorking = false
+            StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+            return
+        }
+
+        handshakeTask = Task { [weak self] in
+            await self?.performHandshake(
+                workingDirectory: workingDirectory,
+                resumeSessionID: resumeSessionID,
+                onSessionID: onSessionID
+            )
+        }
+    }
+
+    /// Records a launch failure before the ACP process starts (for example,
+    /// when `agy` is missing on `PATH`), preserving any submitted blocks on the
+    /// queue so a subsequent reconnect delivers them.
+    func failBeforeLaunch(blocks: [UserContentBlock] = [], status: Int32, stderr: String?) {
+        let normalized = blocks.normalized
+        if normalized.hasContent {
+            hasUserSubmitted = true
+            queue.append(QueuedMessage(parts: [.user(normalized)]))
+        }
+        client.simulateExit(status: status, stderr: stderr)
+    }
+
+    private func performHandshake(
+        workingDirectory: String,
+        resumeSessionID: String?,
+        onSessionID: @escaping (String) -> Void
+    ) async {
+        defer {
+            handshakeTask = nil
+            isLoadingHistory = false
+        }
+        guard !hasExited, !Task.isCancelled else { return }
+        do {
+            let initResult = try await client.request(
+                "initialize",
+                params: ACPRPC.initializeParams(
+                    clientName: "plume",
+                    clientTitle: AppIdentity.displayName
+                )
+            )
+            guard !hasExited, !Task.isCancelled else { return }
+
+            let capabilities = ACPRPC.AgentCapabilities(initializeResult: initResult)
+            agentCapabilities = capabilities
+            supportsImages = capabilities.promptCapabilities.image
+
+            var mcpServers: [JSONValue] = []
+            var eagerMcpServers: [String] = []
+            if let mcpServer, client.launchesProcess {
+                let bridge = PlumeMCPHTTPBridge(mcpServer: mcpServer)
+                _ = try await bridge.start()
+                guard !hasExited, !Task.isCancelled else {
+                    bridge.stop()
+                    return
+                }
+                mcpBridge = bridge
+                if let config = bridge.acpServerConfig() {
+                    mcpServers = [config]
+                    eagerMcpServers = [mcpServer.name]
+                }
+            }
+
+            let (resolvedID, sessionResult, isFreshSession) = try await openOrResumeSession(
+                workingDirectory: workingDirectory,
+                resumeSessionID: resumeSessionID,
+                capabilities: capabilities,
+                mcpServers: mcpServers,
+                eagerMcpServers: eagerMcpServers
+            )
+            isLoadingHistory = false
+            guard !hasExited, !Task.isCancelled else { return }
+
+            sessionID = resolvedID
+            onSessionID(resolvedID)
+
+            if !workingDirectory.isEmpty {
+                TabDirectoryStore.shared.setDirectory(workingDirectory, forTab: tabID)
+            }
+
+            applyConfiguration(
+                ACPRPC.SessionConfiguration(json: sessionResult),
+                isInitialHydration: true,
+                capturesDefaults: isFreshSession
+            )
+            hasReportedModeAndModel = true
+
+            // Apply launch-requested or mid-handshake user overrides. Loop so
+            // any change made while an override request is in flight is also applied.
+            while !hasExited, !Task.isCancelled {
+                if let targetModel = desiredModel {
+                    desiredModel = nil
+                    if targetModel.id != confirmedModel?.id {
+                        model = targetModel
+                        modelMutationGeneration += 1
+                        await applyModel(targetModel, sessionID: resolvedID, generation: modelMutationGeneration)
+                        continue
+                    } else {
+                        settledModelGeneration = modelMutationGeneration
+                        model = confirmedModel
+                    }
+                }
+                if let targetModeID = desiredModeID {
+                    desiredModeID = nil
+                    if !targetModeID.isEmpty, targetModeID != confirmedModePreset?.id {
+                        updateCurrentMode(targetModeID)
+                        modeMutationGeneration += 1
+                        await applyModeID(targetModeID, sessionID: resolvedID, generation: modeMutationGeneration)
+                        continue
+                    } else {
+                        settledModeGeneration = modeMutationGeneration
+                        revertToConfirmedMode()
+                    }
+                }
+                if let targetEffort = desiredEffort {
+                    desiredEffort = nil
+                    if targetEffort != confirmedEffort {
+                        effort = targetEffort
+                        effortMutationGeneration += 1
+                        await applyEffort(targetEffort, sessionID: resolvedID, generation: effortMutationGeneration)
+                        continue
+                    } else {
+                        settledEffortGeneration = effortMutationGeneration
+                        effort = confirmedEffort
+                    }
+                }
+                break
+            }
+
+            guard !hasExited, !Task.isCancelled else { return }
+            isReady = true
+            if !isWorking && queue.isEmpty {
+                StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            }
+            flushQueue()
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !hasExited else { return }
+            let message = errorMessage(error)
+            Log.agent.error("Antigravity handshake failed: \(message, privacy: .public)")
+            lastError = message
+            startFailure = ChatStartFailure.classify(
+                error: message,
+                exitStatus: exitStatus,
+                provider: .antigravity
+            )
+            mcpServer?.cancelAllCalls()
+            stopMCPBridge()
+            isWorking = false
+            workingSince = nil
+            isReady = false
+            hasExited = true
+            returnUndeliveredHostMessages(includeQueue: true)
+            StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+            client.stop()
+        }
+    }
+
+    private func openOrResumeSession(
+        workingDirectory: String,
+        resumeSessionID: String?,
+        capabilities: ACPRPC.AgentCapabilities,
+        mcpServers: [JSONValue],
+        eagerMcpServers: [String]
+    ) async throws -> (sessionID: String, result: JSONValue, isFreshSession: Bool) {
+        let trimmedResume = resumeSessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let resumeID = trimmedResume, !resumeID.isEmpty {
+            if capabilities.loadSession {
+                itemStore.beginReplay(tabID: tabID)
+                subagentStore.beginReplay(tabID: tabID)
+                do {
+                    let result = try await client.request(
+                        "session/load",
+                        params: ACPRPC.sessionLoadParams(
+                            sessionID: resumeID,
+                            cwd: workingDirectory,
+                            mcpServers: mcpServers,
+                            eagerMcpServers: eagerMcpServers
+                        )
+                    )
+                    guard !hasExited, !Task.isCancelled else {
+                        itemStore.restoreReplay(tabID: tabID)
+                        subagentStore.restoreReplay(tabID: tabID)
+                        throw CancellationError()
+                    }
+                    itemStore.commitReplay(tabID: tabID)
+                    itemStore.finishAssistantTurn(tabID: tabID)
+                    subagentStore.commitReplay(tabID: tabID)
+                    let resolvedID = result["sessionId"]?.stringValue ?? resumeID
+                    return (resolvedID, result, false)
+                } catch let failure as ACPClient.Failure {
+                    if case .server = failure {
+                        itemStore.discardReplayAndClear(tabID: tabID)
+                        subagentStore.discardReplayAndClear(tabID: tabID)
+                        Log.agent.error("Antigravity session/load failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
+                    } else {
+                        itemStore.restoreReplay(tabID: tabID)
+                        subagentStore.restoreReplay(tabID: tabID)
+                        throw failure
+                    }
+                } catch {
+                    itemStore.restoreReplay(tabID: tabID)
+                    subagentStore.restoreReplay(tabID: tabID)
+                    throw error
+                }
+            } else if capabilities.supportsResume {
+                do {
+                    let result = try await client.request(
+                        "session/resume",
+                        params: ACPRPC.sessionResumeParams(
+                            sessionID: resumeID,
+                            cwd: workingDirectory,
+                            mcpServers: mcpServers,
+                            eagerMcpServers: eagerMcpServers
+                        )
+                    )
+                    let resolvedID = result["sessionId"]?.stringValue ?? resumeID
+                    return (resolvedID, result, false)
+                } catch let failure as ACPClient.Failure {
+                    guard case .server = failure else { throw failure }
+                    itemStore.discardReplayAndClear(tabID: tabID)
+                    subagentStore.discardReplayAndClear(tabID: tabID)
+                    Log.agent.error("Antigravity session/resume failed (\(failure.localizedDescription, privacy: .public)); falling back to session/new")
+                }
+            } else {
+                itemStore.discardReplayAndClear(tabID: tabID)
+                subagentStore.discardReplayAndClear(tabID: tabID)
+            }
+        }
+
+        let combinedPrompt = [ACPCommand.systemPromptAppend(), childSessionInstructions]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        let result = try await client.request(
+            "session/new",
+            params: ACPRPC.sessionNewParams(
+                cwd: workingDirectory,
+                mcpServers: mcpServers,
+                systemPromptAppend: combinedPrompt.isEmpty ? nil : combinedPrompt,
+                eagerMcpServers: eagerMcpServers
+            )
+        )
+        guard let newID = result["sessionId"]?.stringValue, !newID.isEmpty else {
+            throw SessionFailure.missingSessionID
+        }
+        return (newID, result, true)
+    }
+
+    func stop() {
+        handshakeTask?.cancel()
+        handshakeTask = nil
+        activePromptTask?.cancel()
+        activePromptTask = nil
+        promptSequence += 1
+
+        mcpServer?.cancelAllCalls()
+        stopMCPBridge()
+
+        cancelPendingPermissions()
+        latestPlanMarkdown = nil
+        latestPlanFilePath = nil
+        itemStore.restoreReplay(tabID: tabID)
+        itemStore.finishAssistantTurn(tabID: tabID)
+        subagentStore.restoreReplay(tabID: tabID)
+        subagentStore.connectionClosed(tabID: tabID)
+
+        isReady = false
+        isLoadingHistory = false
+        isWorking = false
+        workingSince = nil
+        sendsQueueAsOneTurn = false
+        hasPendingPlanFeedback = false
+        desiredModel = nil
+        desiredModeID = nil
+        desiredEffort = nil
+        hasExited = true
+        returnUndeliveredHostMessages(includeQueue: true)
+        activeHosts = []
+        activePreamble = []
+        activeHostsDelivered = false
+        turnBaselineMessageIDs = []
+        client.stop()
+    }
+
+    // MARK: - Submitting & Queue
+
+    func submit(text: String) {
+        _ = submit(blocks: [.text(text)])
+    }
+
+    @discardableResult
+    func submit(blocks: [UserContentBlock]) -> AgentDelivery {
+        let normalized = blocks.normalized
+        guard normalized.hasContent else { return .queued }
+        hasUserSubmitted = true
+        return submit(QueuedMessage(parts: [.user(normalized)]))
+    }
+
+    @discardableResult
+    func submit(_ message: QueuedMessage) -> AgentDelivery {
+        let probe = OutgoingTurn(parts: message.parts)
+        guard probe.wire.hasContent || message.display.hasContent else { return .queued }
+        if message.parts.userBlocks != nil {
+            hasUserSubmitted = true
+        }
+
+        guard isReady, !isWorking, !hasExited, let sessionID else {
+            queue.append(message)
+            if hasPendingParentBrief, workingSince == nil { workingSince = .now }
+            return .queued
+        }
+
+        queuePaused = false
+        sendTurn(parts: message.parts, sessionID: sessionID)
+        return .sent
+    }
+
+    func requeue(_ messages: [QueuedMessage]) {
+        queue.append(contentsOf: messages)
+    }
+
+    @discardableResult
+    func removeQueuedMessage(at index: Int) -> [UserContentBlock]? {
+        guard queue.indices.contains(index) else { return nil }
+        let removed = queue.remove(at: index)
+        if queue.isEmpty {
+            sendsQueueAsOneTurn = false
+            hasPendingPlanFeedback = false
+        }
+        withdrawnQueuedMessages.append(removed.display)
+        if !isWorking, !hasPendingParentBrief { workingSince = nil }
+        if !removed.parts.hosts.isEmpty { onHostMessagesReturned?(removed.parts.hosts) }
+        return removed.parts.userBlocks
+    }
+
+    func canEditQueuedMessage(at index: Int) -> Bool {
+        queue.indices.contains(index) && queue[index].parts.userBlocks != nil
+    }
+
+    func sendNow(appending blocks: [UserContentBlock]) {
+        let normalized = blocks.normalized
+        if normalized.hasContent {
+            hasUserSubmitted = true
+            queue.append(QueuedMessage(parts: [.user(normalized)]))
+        }
+        guard !queue.isEmpty else { return }
+        sendsQueueAsOneTurn = true
+        queuePaused = false
+        if isWorking {
+            interrupt()
+        } else {
+            flushQueue()
+        }
+    }
+
+    func interrupt() {
+        guard isWorking, !hasExited, let sessionID else { return }
+        hasPendingPlanFeedback = false
+        client.notify("session/cancel", params: ACPRPC.sessionCancelParams(sessionID: sessionID))
+        cancelPendingPermissions()
+        reportPendingPermissions()
+    }
+
+    private func sendTurn(parts: [QueuedMessage.Part], sessionID: String) {
+        var turn = OutgoingTurn(parts: parts)
+        if turn.userBlocks != nil, let preamble = userMessagePreamble?() {
+            turn.preamble = [preamble]
+        }
+        if turn.display.hasContent {
+            itemStore.recordUserMessage(tabID: tabID, blocks: turn.display)
+        }
+        if turn.userBlocks != nil {
+            recordFallbackTitleIfNeeded(from: turn.display.plainText)
+            hasUserSubmitted = true
+        }
+
+        activeHosts = turn.hosts
+        activePreamble = turn.preamble
+        activeHostsDelivered = false
+        turnBaselineMessageIDs = Set((itemStore.transcript(forTab: tabID)?.messages ?? []).map(\.id))
+        let writtenHosts = turn.preamble + turn.hosts
+
+        lastError = nil
+        isWorking = true
+        if workingSince == nil { workingSince = .now }
+        StatusEngine.shared.setStatus(.working, taskID: taskID, tabID: tabID)
+
+        var promptBlocks = ACPRPC.promptBlocks(from: turn.wire, supportsImages: supportsImages)
+        if promptBlocks.isEmpty {
+            promptBlocks = [.object(["type": .string("text"), "text": .string("")])]
+        }
+
+        promptSequence += 1
+        let sequence = promptSequence
+        activePromptTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.client.request(
+                    "session/prompt",
+                    params: ACPRPC.sessionPromptParams(sessionID: sessionID, prompt: promptBlocks),
+                    onSent: { [weak self] in
+                        guard let self, !self.hasExited, self.promptSequence == sequence else { return }
+                        self.activeHostsDelivered = true
+                        if !writtenHosts.isEmpty {
+                            self.onHostMessagesWritten?(writtenHosts)
+                        }
+                    }
+                )
+                guard !self.hasExited, self.promptSequence == sequence else { return }
+                self.finishPrompt(result: result)
+            } catch {
+                guard !self.hasExited, self.promptSequence == sequence else { return }
+                self.failPrompt(error: error)
+            }
+        }
+    }
+
+    private func finishPrompt(result: JSONValue) {
+        activePromptTask = nil
+        let response = ACPRPC.PromptResponse(json: result)
+        if let total = response.totalTokens ?? response.inputTokens {
+            contextUsedTokens = total
+        }
+        if let cost = response.costUSD {
+            sessionCostUSD = cost
+        }
+
+        itemStore.finishAssistantTurn(tabID: tabID)
+        isWorking = false
+        workingSince = nil
+        cancelPendingPermissions()
+        AntigravityUsagePoller.shared.turnEnded()
+
+        let stopReason = response.stopReason ?? "end_turn"
+        let reply = lastAssistantReplySinceTurnStart()
+        let userTurnFollows = stopReason == "cancelled"
+            && (sendsQueueAsOneTurn || hasPendingPlanFeedback)
+            && queue.contains { $0.parts.userBlocks != nil }
+        let outcome: AgentTurnOutcome
+        switch stopReason {
+        case "end_turn":
+            outcome = takeTurnOutcome(
+                text: reply.text,
+                isError: false,
+                wasInterrupted: false,
+                userTurnFollows: false,
+                replyID: reply.id
+            )
+            StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+            queuePaused = false
+            hasPendingPlanFeedback = false
+            flushQueue()
+        case "cancelled":
+            outcome = takeTurnOutcome(
+                text: reply.text,
+                isError: false,
+                wasInterrupted: true,
+                userTurnFollows: userTurnFollows,
+                replyID: reply.id
+            )
+            StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
+            if sendsQueueAsOneTurn || hasPendingPlanFeedback {
+                hasPendingPlanFeedback = false
+                queuePaused = false
+                flushQueue()
+            } else {
+                queuePaused = true
+            }
+        case "error":
+            let errorText = response.errorMessage ?? "Antigravity stopped with an error."
+            lastError = errorText
+            outcome = takeTurnOutcome(
+                text: errorText,
+                isError: true,
+                wasInterrupted: false,
+                userTurnFollows: false,
+                replyID: nil
+            )
+            queuePaused = true
+            sendsQueueAsOneTurn = false
+            StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+        default:
+            outcome = takeTurnOutcome(
+                text: reply.text,
+                isError: false,
+                wasInterrupted: false,
+                userTurnFollows: false,
+                replyID: reply.id
+            )
+            queuePaused = true
+            sendsQueueAsOneTurn = false
+            StatusEngine.shared.setStatus(.awaitingReply, taskID: taskID, tabID: tabID)
+        }
+        onTurnFinished?(outcome)
+    }
+
+    private func failPrompt(error: Error) {
+        activePromptTask = nil
+        itemStore.finishAssistantTurn(tabID: tabID)
+        isWorking = false
+        workingSince = nil
+        cancelPendingPermissions()
+
+        queuePaused = true
+        sendsQueueAsOneTurn = false
+        let reply = lastAssistantReplySinceTurnStart()
+        let isCancellation = error is CancellationError
+        let text: String?
+        if isCancellation {
+            text = reply.text
+            StatusEngine.shared.setStatus(.interrupted, taskID: taskID, tabID: tabID)
+        } else {
+            let message = errorMessage(error)
+            lastError = message
+            text = message
+            StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+        }
+
+        if !activeHostsDelivered {
+            let undelivered = activePreamble + activeHosts
+            activePreamble = []
+            activeHosts = []
+            activeHostsDelivered = false
+            turnBaselineMessageIDs = []
+            if !undelivered.isEmpty {
+                onHostMessagesReturned?(undelivered)
+            }
+            onTurnFinished?(AgentTurnOutcome(
+                text: text,
+                isError: !isCancellation,
+                wasInterrupted: isCancellation,
+                isHostDriven: false,
+                isParentDriven: false,
+                exitedMidTurn: false,
+                userTurnFollows: false,
+                replyID: isCancellation ? reply.id : nil
+            ))
+            return
+        }
+
+        let outcome = takeTurnOutcome(
+            text: text,
+            isError: !isCancellation,
+            wasInterrupted: isCancellation,
+            userTurnFollows: false,
+            replyID: isCancellation ? reply.id : nil
+        )
+        onTurnFinished?(outcome)
+    }
+
+    private func flushQueue() {
+        if queue.isEmpty {
+            sendsQueueAsOneTurn = false
+            hasPendingPlanFeedback = false
+            return
+        }
+        guard isReady, !queuePaused, !hasExited, !isWorking, let sessionID else {
+            return
+        }
+        hasPendingPlanFeedback = false
+        let nextParts: [QueuedMessage.Part]
+        if sendsQueueAsOneTurn {
+            sendsQueueAsOneTurn = false
+            nextParts = queue.flatMap(\.parts)
+            queue.removeAll()
+        } else {
+            nextParts = queue.removeFirst().parts
+        }
+        let probe = OutgoingTurn(parts: nextParts)
+        guard probe.wire.hasContent || probe.display.hasContent else {
+            flushQueue()
+            return
+        }
+        sendTurn(parts: nextParts, sessionID: sessionID)
+    }
+
+    // MARK: - Settings (Model, Effort, Mode)
+
+    func setModel(_ newModel: AgentModel) {
+        model = newModel
+        modelMutationGeneration += 1
+        let generation = modelMutationGeneration
+        guard isReady, !hasExited, let sessionID else {
+            if !hasExited { desiredModel = newModel }
+            return
+        }
+        Task { [weak self] in
+            await self?.applyModel(newModel, sessionID: sessionID, generation: generation)
+        }
+    }
+
+    func setEffort(_ newEffort: AgentEffort) {
+        effort = newEffort
+        effortMutationGeneration += 1
+        let generation = effortMutationGeneration
+        guard isReady, !hasExited, let sessionID else {
+            if !hasExited { desiredEffort = newEffort }
+            return
+        }
+        Task { [weak self] in
+            await self?.applyEffort(newEffort, sessionID: sessionID, generation: generation)
+        }
+    }
+
+    func setPermissionPreset(_ preset: AgentPermissionPreset) {
+        currentModePreset = preset
+        let resolvedMode = Self.permissionMode(forModeID: preset.id)
+        permissionMode = resolvedMode
+        if resolvedMode != .plan {
+            lastNonPlanModePreset = preset
+        }
+        modeMutationGeneration += 1
+        let generation = modeMutationGeneration
+        guard isReady, !hasExited, let sessionID else {
+            if !hasExited { desiredModeID = preset.id }
+            return
+        }
+        Task { [weak self] in
+            await self?.applyModeID(preset.id, sessionID: sessionID, generation: generation)
+        }
+    }
+
+    func setPermissionMode(_ mode: PermissionMode) {
+        let modeID = Self.modeID(for: mode)
+        let preset = availableModes.first(where: { $0.id == modeID })
+            ?? AgentPermissionPreset(id: modeID, label: mode.label)
+        setPermissionPreset(preset)
+    }
+
+    private func applyModel(_ target: AgentModel, sessionID: String, generation: Int) async {
+        if let configID = modelConfigID {
+            do {
+                let response = try await client.request(
+                    "session/set_config_option",
+                    params: ACPRPC.setConfigOptionParams(sessionID: sessionID, configID: configID, value: target.id)
+                )
+                guard !hasExited, !Task.isCancelled else { return }
+                if generation > settledModelGeneration {
+                    settledModelGeneration = generation
+                    confirmedModel = availableModels.first(where: { $0.id == target.id }) ?? target
+                    if generation == modelMutationGeneration {
+                        model = confirmedModel
+                    }
+                    applyConfigOptionResponse(response)
+                }
+                return
+            } catch {
+                guard !hasExited, !Task.isCancelled, generation == modelMutationGeneration else { return }
+                Log.agent.error("Antigravity set_config_option(model) failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        guard !hasExited, !Task.isCancelled, generation == modelMutationGeneration else { return }
+        do {
+            let response = try await client.request(
+                "session/set_model",
+                params: ACPRPC.setModelParams(sessionID: sessionID, modelID: target.id)
+            )
+            guard !hasExited, !Task.isCancelled else { return }
+            if generation > settledModelGeneration {
+                settledModelGeneration = generation
+                confirmedModel = availableModels.first(where: { $0.id == target.id }) ?? target
+                if generation == modelMutationGeneration {
+                    model = confirmedModel
+                }
+                applyConfigOptionResponse(response)
+            }
+        } catch {
+            guard !hasExited, !Task.isCancelled, generation == modelMutationGeneration else { return }
+            settledModelGeneration = generation
+            Log.agent.error("Antigravity session/set_model failed: \(error.localizedDescription, privacy: .public)")
+            model = confirmedModel
+        }
+    }
+
+    private func applyEffort(_ target: AgentEffort, sessionID: String, generation: Int) async {
+        let configID = effortConfigID ?? "thought_level"
+        do {
+            let response = try await client.request(
+                "session/set_config_option",
+                params: ACPRPC.setConfigOptionParams(sessionID: sessionID, configID: configID, value: target.rawValue)
+            )
+            guard !hasExited, !Task.isCancelled else { return }
+            if generation > settledEffortGeneration {
+                settledEffortGeneration = generation
+                confirmedEffort = target
+                if generation == effortMutationGeneration {
+                    effort = target
+                }
+                applyConfigOptionResponse(response)
+            }
+        } catch {
+            guard !hasExited, !Task.isCancelled, generation == effortMutationGeneration else { return }
+            settledEffortGeneration = generation
+            Log.agent.error("Antigravity set_config_option(thought_level) failed: \(error.localizedDescription, privacy: .public)")
+            effort = confirmedEffort
+        }
+    }
+
+    private func applyModeID(_ targetModeID: String, sessionID: String, generation: Int) async {
+        if let configID = modeConfigID {
+            do {
+                let response = try await client.request(
+                    "session/set_config_option",
+                    params: ACPRPC.setConfigOptionParams(sessionID: sessionID, configID: configID, value: targetModeID)
+                )
+                guard !hasExited, !Task.isCancelled else { return }
+                if generation > settledModeGeneration {
+                    settledModeGeneration = generation
+                    recordConfirmedMode(targetModeID)
+                    if generation == modeMutationGeneration {
+                        updateCurrentMode(targetModeID)
+                    }
+                    applyConfigOptionResponse(response)
+                }
+                return
+            } catch {
+                guard !hasExited, !Task.isCancelled, generation == modeMutationGeneration else { return }
+                Log.agent.error("Antigravity set_config_option(mode) failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        guard !hasExited, !Task.isCancelled, generation == modeMutationGeneration else { return }
+        do {
+            let response = try await client.request(
+                "session/set_mode",
+                params: ACPRPC.setModeParams(sessionID: sessionID, modeID: targetModeID)
+            )
+            guard !hasExited, !Task.isCancelled else { return }
+            if generation > settledModeGeneration {
+                settledModeGeneration = generation
+                recordConfirmedMode(targetModeID)
+                if generation == modeMutationGeneration {
+                    updateCurrentMode(targetModeID)
+                }
+                applyConfigOptionResponse(response)
+            }
+        } catch {
+            guard !hasExited, !Task.isCancelled, generation == modeMutationGeneration else { return }
+            settledModeGeneration = generation
+            Log.agent.error("Antigravity session/set_mode failed: \(error.localizedDescription, privacy: .public)")
+            revertToConfirmedMode()
+        }
+    }
+
+    private func applyConfigOptionResponse(_ response: JSONValue) {
+        guard response["configOptions"]?.arrayValue != nil else { return }
+        applyConfiguration(ACPRPC.SessionConfiguration(json: response), capturesDefaults: false)
+    }
+
+    private func applyConfiguration(
+        _ configuration: ACPRPC.SessionConfiguration,
+        isInitialHydration: Bool = false,
+        capturesDefaults: Bool = false
+    ) {
+        catalogStore.replace(
+            tabID: tabID,
+            workingDirectory: activeWorkingDirectory,
+            configuration: configuration,
+            capturesDefaults: capturesDefaults
+        )
+        let modelInFlight = !isInitialHydration && settledModelGeneration < modelMutationGeneration
+        let effortInFlight = !isInitialHydration && settledEffortGeneration < effortMutationGeneration
+        let modeInFlight = !isInitialHydration && settledModeGeneration < modeMutationGeneration
+
+        if let modelOption = configuration.configOption(category: "model", fallbackIDs: ["model"]) {
+            modelConfigID = modelOption.id
+            if !modelOption.options.isEmpty {
+                availableModels = modelOption.options.map { AgentModel(id: $0.value, label: $0.name) }
+            }
+            if let current = modelOption.currentValue {
+                let resolved = availableModels.first(where: { $0.id == current })
+                    ?? AgentModel.recognizing(current, provider: .antigravity)
+                confirmedModel = resolved
+                if !modelInFlight && desiredModel == nil {
+                    model = resolved
+                }
+            }
+        } else if let modelsState = configuration.models {
+            if !modelsState.availableModels.isEmpty {
+                availableModels = modelsState.availableModels.map { AgentModel(id: $0.modelID, label: $0.name) }
+            }
+            if let current = modelsState.currentModelID {
+                let resolved = availableModels.first(where: { $0.id == current })
+                    ?? AgentModel.recognizing(current, provider: .antigravity)
+                confirmedModel = resolved
+                if !modelInFlight && desiredModel == nil {
+                    model = resolved
+                }
+            }
+        }
+
+        if let effortOption = configuration.configOption(
+            category: "thought_level",
+            fallbackIDs: ["thought_level", "effort", "reasoning_effort"]
+        ) {
+            effortConfigID = effortOption.id
+            let mapped = effortOption.options.compactMap { AgentEffort.recognizing($0.value) }
+            if !mapped.isEmpty {
+                availableEfforts = mapped
+            }
+            if let current = effortOption.currentValue {
+                let resolved = AgentEffort.recognizing(current)
+                confirmedEffort = resolved
+                if !effortInFlight && desiredEffort == nil {
+                    effort = resolved
+                }
+            }
+        }
+
+        if let modeOption = configuration.configOption(category: "mode", fallbackIDs: ["mode"]) {
+            modeConfigID = modeOption.id
+            if !modeOption.options.isEmpty {
+                availableModes = modeOption.options.map { AgentPermissionPreset(id: $0.value, label: $0.name) }
+            }
+            if let current = modeOption.currentValue {
+                recordConfirmedMode(current)
+                if !modeInFlight && desiredModeID == nil {
+                    updateCurrentMode(current)
+                }
+            }
+        } else if let modesState = configuration.modes {
+            if !modesState.availableModes.isEmpty {
+                availableModes = modesState.availableModes.map { AgentPermissionPreset(id: $0.id, label: $0.name) }
+            }
+            if let current = modesState.currentModeID {
+                recordConfirmedMode(current)
+                if !modeInFlight && desiredModeID == nil {
+                    updateCurrentMode(current)
+                }
+            }
+        }
+    }
+
+    private func recordConfirmedMode(_ modeID: String) {
+        let preset = resolvedModePreset(for: modeID)
+        confirmedModePreset = preset
+        if Self.permissionMode(forModeID: modeID) != .plan {
+            lastNonPlanModePreset = preset
+        }
+    }
+
+    private func resolvedModePreset(for modeID: String) -> AgentPermissionPreset {
+        availableModes.first(where: { $0.id == modeID })
+            ?? AgentPermissionPreset(id: modeID, label: modeID)
+    }
+
+    private func revertToConfirmedMode() {
+        currentModePreset = confirmedModePreset
+        permissionMode = confirmedModePreset.flatMap { Self.permissionMode(forModeID: $0.id) }
+    }
+
+    private func updateCurrentMode(_ modeID: String) {
+        let preset = resolvedModePreset(for: modeID)
+        currentModePreset = preset
+        let resolvedMode = Self.permissionMode(forModeID: modeID)
+        permissionMode = resolvedMode
+        if resolvedMode != .plan {
+            lastNonPlanModePreset = preset
+        }
+    }
+
+    // MARK: - Permissions
+
+    func resolve(_ permission: PendingPermission, with option: PermissionDecisionOption) {
+        _ = resolvePermission(permission, with: option)
+    }
+
+    private func resolvePermission(_ permission: PendingPermission, with option: PermissionDecisionOption) -> Bool {
+        guard let requestID = permissionRequestIDs.removeValue(forKey: permission.id) else { return false }
+        permissionOptionsByID.removeValue(forKey: permission.id)
+        pendingPermissions.removeAll { $0.id == permission.id }
+        client.respond(to: requestID, result: ACPRPC.permissionSelectedResponse(optionID: option.id))
+        reportPendingPermissions()
+        return true
+    }
+
+    func resolve(_ permission: PendingPermission, with decision: PermissionDecision) {
+        _ = resolvePermission(permission, with: decision)
+    }
+
+    private func resolvePermission(_ permission: PendingPermission, with decision: PermissionDecision) -> Bool {
+        if let entry = elicitationRequests.removeValue(forKey: permission.id) {
+            pendingPermissions.removeAll { $0.id == permission.id }
+            switch decision {
+            case .deny:
+                client.respond(to: entry.requestID, result: ACPRPC.elicitationDeclineResult(cancelled: false))
+            case .allow:
+                client.respond(to: entry.requestID, result: ACPRPC.elicitationAcceptResult(content: [:]))
+            }
+            reportPendingPermissions()
+            return true
+        }
+
+        let planRejectionReason: String?
+        if case .plan = permission.interactive, case .deny(let message) = decision {
+            planRejectionReason = PlanResolution.rejectionReason(from: message)
+        } else {
+            planRejectionReason = nil
+        }
+
+        let options = permissionOptionsByID[permission.id] ?? []
+        var didResolve = false
+        switch decision {
+        case .allow:
+            if let chosen = options.first(where: { $0.kind == "allow_once" })
+                ?? options.first(where: \.allowsAction) {
+                didResolve = resolvePermission(permission, with: PermissionDecisionOption(
+                    id: chosen.optionID,
+                    label: chosen.name,
+                    allowsAction: true
+                ))
+            } else if let fallback = permission.decisions.first(where: \.allowsAction) {
+                didResolve = resolvePermission(permission, with: fallback)
+            }
+        case .deny:
+            if let chosen = options.first(where: { $0.kind == "reject_once" })
+                ?? options.first(where: { !$0.allowsAction }) {
+                didResolve = resolvePermission(permission, with: PermissionDecisionOption(
+                    id: chosen.optionID,
+                    label: chosen.name,
+                    allowsAction: false
+                ))
+            } else if let fallback = permission.decisions.first(where: { !$0.allowsAction }) {
+                didResolve = resolvePermission(permission, with: fallback)
+            }
+        }
+
+        if !didResolve, let requestID = permissionRequestIDs.removeValue(forKey: permission.id) {
+            permissionOptionsByID.removeValue(forKey: permission.id)
+            pendingPermissions.removeAll { $0.id == permission.id }
+            client.respond(to: requestID, result: ACPRPC.permissionCancelledResponse())
+            reportPendingPermissions()
+            didResolve = true
+        }
+
+        if didResolve, let reason = planRejectionReason {
+            submitPlanFeedback("Revise the proposed plan with this feedback:\n\n\(reason)")
+        }
+        return didResolve
+    }
+
+    func approvePlan(_ permission: PendingPermission) {
+        _ = approvePlanIfPending(permission)
+    }
+
+    private func approvePlanIfPending(_ permission: PendingPermission) -> Bool {
+        guard resolvePermission(permission, with: .allow(updatedInput: permission.input)) else {
+            return false
+        }
+        if permissionMode == .plan {
+            let targetPreset = lastNonPlanModePreset
+                ?? availableModes.first(where: { Self.permissionMode(forModeID: $0.id) != .plan })
+                ?? .antigravityDefault
+            setPermissionPreset(targetPreset)
+        }
+        return true
+    }
+
+    func approvePlan(_ permission: PendingPermission, feedback: String) {
+        guard approvePlanIfPending(permission) else { return }
+        let trimmed = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        submitPlanFeedback(trimmed)
+    }
+
+    private func submitPlanFeedback(_ text: String) {
+        let blocks: [UserContentBlock] = [.text(text)]
+        hasUserSubmitted = true
+        guard isReady, !isWorking, !hasExited, let sessionID else {
+            queue.insert(QueuedMessage(parts: [.user(blocks)]), at: 0)
+            hasPendingPlanFeedback = true
+            return
+        }
+        queuePaused = false
+        hasPendingPlanFeedback = false
+        sendTurn(parts: [.user(blocks)], sessionID: sessionID)
+    }
+
+    func answer(_ permission: PendingPermission, answers: [String: String]) {
+        if let entry = elicitationRequests.removeValue(forKey: permission.id) {
+            let content = entry.form.encodeAnswers(answers)
+            pendingPermissions.removeAll { $0.id == permission.id }
+            client.respond(to: entry.requestID, result: ACPRPC.elicitationAcceptResult(content: content))
+            reportPendingPermissions()
+            return
+        }
+        Log.agent.error("Antigravity ACP received unexpected non-elicitation question reply")
+        resolve(permission, with: .deny(message: ""))
+    }
+
+    private func cancelPendingPermissions() {
+        let active = pendingPermissions
+        pendingPermissions.removeAll()
+        let requestIDs = permissionRequestIDs
+        permissionRequestIDs.removeAll()
+        permissionOptionsByID.removeAll()
+        let elicitations = elicitationRequests
+        elicitationRequests.removeAll()
+        for permission in active {
+            if let requestID = requestIDs[permission.id] {
+                client.respond(to: requestID, result: ACPRPC.permissionCancelledResponse())
+            } else if let elicitation = elicitations[permission.id] {
+                client.respond(to: elicitation.requestID, result: ACPRPC.elicitationDeclineResult(cancelled: true))
+            }
+        }
+    }
+
+    private func reportPendingPermissions() {
+        guard !hasExited else { return }
+        let status = HeadlessSession.attentionStatus(for: pendingPermissions)
+            ?? (isWorking ? .working : .awaitingReply)
+        StatusEngine.shared.setStatus(status, taskID: taskID, tabID: tabID)
+    }
+
+    // MARK: - Incoming Notifications & Requests
+
+    private func handleNotification(method: String, params: JSONValue) {
+        guard !hasExited else { return }
+        guard method == "session/update" else { return }
+
+        if let incomingSessionID = params["sessionId"]?.stringValue,
+           let currentSessionID = sessionID,
+           incomingSessionID != currentSessionID {
+            return
+        }
+
+        let update = params["update"] ?? params
+        guard let updateKind = update["sessionUpdate"]?.stringValue else { return }
+
+        switch updateKind {
+        case "agent_message_chunk",
+             "agent_thought_chunk",
+             "user_message_chunk",
+             "plan":
+            itemStore.applySessionUpdate(tabID: tabID, update: update)
+
+        case "tool_call",
+             "tool_call_update":
+            itemStore.applySessionUpdate(tabID: tabID, update: update)
+            subagentStore.receiveToolCall(tabID: tabID, update: update)
+
+        case "available_commands_update":
+            let commands = (update["availableCommands"]?.arrayValue ?? []).compactMap { entry -> SlashCommand? in
+                guard let name = entry["name"]?.stringValue, !name.isEmpty else { return nil }
+                let description = entry["description"]?.stringValue ?? ""
+                let hint = entry["input"]?["hint"]?.stringValue
+                    ?? entry["argumentHint"]?.stringValue
+                    ?? ""
+                return SlashCommand(name: name, description: description, argumentHint: hint)
+            }
+            slashCommands = commands
+
+        case "current_mode_update":
+            if let modeID = update["currentModeId"]?.stringValue ?? update["modeId"]?.stringValue, !modeID.isEmpty {
+                recordConfirmedMode(modeID)
+                if settledModeGeneration == modeMutationGeneration && desiredModeID == nil {
+                    updateCurrentMode(modeID)
+                }
+            }
+
+        case "config_option_update", "config_options_update":
+            applyConfiguration(ACPRPC.SessionConfiguration(json: update), capturesDefaults: false)
+
+        case "session_info_update":
+            if let title = update["title"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !title.isEmpty {
+                TitleStore.shared.setTitle(title, forTab: tabID, source: .reply)
+            }
+
+        case "usage_update":
+            if let used = update["used"]?.intValue
+                ?? update["contextUsedTokens"]?.intValue
+                ?? update["totalTokens"]?.intValue {
+                contextUsedTokens = used
+            }
+            if let size = update["size"]?.intValue
+                ?? update["contextWindow"]?.intValue
+                ?? update["maxTokens"]?.intValue {
+                contextWindow = size
+            }
+            if let cost = update["cost"], let amount = cost["amount"]?.doubleValue {
+                let currency = cost["currency"]?.stringValue
+                if currency == nil || currency == "USD" {
+                    sessionCostUSD = amount
+                }
+            } else if let costUSD = update["costUSD"]?.doubleValue {
+                sessionCostUSD = costUSD
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func handleServerRequest(
+        id: ACPRPC.RequestID,
+        method: String,
+        params: JSONValue
+    ) -> Bool {
+        guard !hasExited else { return false }
+        switch method {
+        case "elicitation/create":
+            return handleElicitationRequest(id: id, params: params)
+        case "session/request_permission":
+            return handlePermissionRequest(id: id, params: params)
+        default:
+            return false
+        }
+    }
+
+    private func handleElicitationRequest(
+        id: ACPRPC.RequestID,
+        params: JSONValue
+    ) -> Bool {
+        if let incomingSessionID = params["sessionId"]?.stringValue,
+           let activeSessionID = sessionID,
+           incomingSessionID != activeSessionID {
+            client.respondError(to: id, code: -32602, message: "Unknown session")
+            return true
+        }
+        let key = id.stableKey
+        guard elicitationRequests[key] == nil, permissionRequestIDs[key] == nil else { return true }
+
+        guard let form = ACPRPC.ElicitationForm(params: params) else {
+            client.respondError(to: id, code: -32602, message: "Invalid elicitation schema")
+            return true
+        }
+
+        let permission = PendingPermission(
+            id: key,
+            toolName: "AskUserQuestion",
+            displayName: "AskUserQuestion",
+            input: [:],
+            description: form.message,
+            decisionReason: nil,
+            toolUseID: form.toolCallID,
+            agentID: nil,
+            interactive: .questions(form.questions),
+            decisions: []
+        )
+
+        elicitationRequests[key] = (requestID: id, form: form)
+        pendingPermissions.append(permission)
+        reportPendingPermissions()
+        return true
+    }
+
+    private func handlePermissionRequest(
+        id: ACPRPC.RequestID,
+        params: JSONValue
+    ) -> Bool {
+        if let incomingSessionID = params["sessionId"]?.stringValue,
+           let activeSessionID = sessionID,
+           incomingSessionID != activeSessionID {
+            client.respondError(to: id, code: -32602, message: "Unknown session")
+            return true
+        }
+        let key = id.stableKey
+        guard permissionRequestIDs[key] == nil, elicitationRequests[key] == nil else { return true }
+
+        let toolCall = params["toolCall"] ?? .null
+        let toolCallID = toolCall["toolCallId"]?.stringValue
+        let cachedToolCall = toolCallID.flatMap { itemStore.toolCall(forTab: tabID, id: $0) }
+
+        let title = toolCall["title"]?.stringValue ?? cachedToolCall?.title
+        let rawName = toolCall["name"]?.stringValue ?? cachedToolCall?.rawToolName
+        let kind = toolCall["kind"]?.stringValue ?? cachedToolCall?.kind
+        let rawInput = (toolCall["rawInput"].flatMap { $0 == .null ? nil : $0 }) ?? cachedToolCall?.rawInput
+        let content = toolCall["content"]?.arrayValue ?? cachedToolCall?.content ?? []
+        let locations = toolCall["locations"]?.arrayValue ?? cachedToolCall?.locations ?? []
+
+        let parsedOptions = (params["options"]?.arrayValue ?? []).compactMap(ACPRPC.PermissionOption.init(json:))
+        let isPlanTool = AntigravityItemStore.isExitPlanMode(rawToolName: rawName, title: title)
+        let extractedPlan = AntigravityItemStore.extractPlanProposal(
+            rawInput: rawInput,
+            content: content,
+            locations: locations
+        )
+        let isPlanApproval = (isPlanTool || (kind?.lowercased() == "switch_mode" && extractedPlan.markdown != nil))
+            && (extractedPlan.markdown != nil || extractedPlan.filePath != nil)
+
+        var inputDict: [String: JSONValue]
+        if let object = rawInput?.objectValue {
+            inputDict = object
+        } else if let rawInput {
+            inputDict = ["input": rawInput]
+        } else {
+            inputDict = [:]
+        }
+
+        let toolName: String
+        let displayName: String
+        let description: String?
+        let interactive: InteractiveToolPayload?
+        let decisions: [PermissionDecisionOption]
+
+        if isPlanApproval {
+            toolName = "ExitPlanMode"
+            displayName = "ExitPlanMode"
+            description = nil
+            latestPlanMarkdown = extractedPlan.markdown
+            latestPlanFilePath = extractedPlan.filePath
+            if let markdown = extractedPlan.markdown, inputDict["plan"]?.stringValue == nil {
+                inputDict["plan"] = .string(markdown)
+            }
+            if let filePath = extractedPlan.filePath, inputDict["planFilePath"]?.stringValue == nil {
+                inputDict["planFilePath"] = .string(filePath)
+            }
+            let displayMarkdown = extractedPlan.markdown
+                ?? extractedPlan.filePath.map { ($0 as NSString).lastPathComponent }
+                ?? ""
+            interactive = .plan(markdown: displayMarkdown, filePath: extractedPlan.filePath)
+            decisions = []
+        } else {
+            toolName = AntigravityItemStore.displayToolName(kind: kind, title: title)
+            displayName = (title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                ? title!.trimmingCharacters(in: .whitespacesAndNewlines)
+                : toolName
+            description = rawInput?["command"]?.stringValue
+                ?? rawInput?["CommandLine"]?.stringValue
+                ?? title
+            interactive = nil
+            decisions = parsedOptions.map { option in
+                PermissionDecisionOption(
+                    id: option.optionID,
+                    label: option.name,
+                    allowsAction: option.allowsAction
+                )
+            }
+        }
+
+        let permission = PendingPermission(
+            id: key,
+            toolName: toolName,
+            displayName: displayName,
+            input: inputDict,
+            description: description,
+            decisionReason: params["reason"]?.stringValue,
+            toolUseID: toolCallID,
+            agentID: nil,
+            interactive: interactive,
+            decisions: decisions
+        )
+
+        permissionRequestIDs[key] = id
+        permissionOptionsByID[key] = parsedOptions
+        pendingPermissions.append(permission)
+        reportPendingPermissions()
+        return true
+    }
+
+    private func handleExit(status: Int32, stderr: String?) {
+        guard !hasExited else { return }
+        handshakeTask?.cancel()
+        handshakeTask = nil
+        activePromptTask?.cancel()
+        activePromptTask = nil
+        promptSequence += 1
+
+        mcpServer?.cancelAllCalls()
+        stopMCPBridge()
+
+        let wasWorking = isWorking
+        itemStore.restoreReplay(tabID: tabID)
+        itemStore.finishAssistantTurn(tabID: tabID)
+        subagentStore.restoreReplay(tabID: tabID)
+        subagentStore.connectionClosed(tabID: tabID)
+        pendingPermissions.removeAll()
+        permissionRequestIDs.removeAll()
+        permissionOptionsByID.removeAll()
+        elicitationRequests.removeAll()
+        isLoadingHistory = false
+
+        hasExited = true
+        exitStatus = status
+        isWorking = false
+        workingSince = nil
+        isReady = false
+        queuePaused = true
+        sendsQueueAsOneTurn = false
+        desiredModel = nil
+        desiredModeID = nil
+        desiredEffort = nil
+
+        if let stderr, !stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            lastError = stderr
+        }
+        if lastError == nil {
+            lastError = "Antigravity disconnected. Reconnect to resume this conversation."
+        }
+        startFailure = ChatStartFailure.classify(
+            error: lastError,
+            exitStatus: status == 0 ? nil : status,
+            provider: .antigravity
+        )
+        let midTurnOutcome: AgentTurnOutcome?
+        if wasWorking, activeHostsDelivered, !activeHosts.isEmpty {
+            midTurnOutcome = AgentTurnOutcome(
+                text: lastError,
+                isError: true,
+                wasInterrupted: false,
+                isHostDriven: true,
+                isParentDriven: activeHosts.contains(where: \.isFromParent),
+                exitedMidTurn: true,
+                userTurnFollows: false,
+                replyID: nil
+            )
+            activeHosts = []
+            activePreamble = []
+            activeHostsDelivered = false
+            turnBaselineMessageIDs = []
+        } else {
+            midTurnOutcome = nil
+        }
+        returnUndeliveredHostMessages(includeQueue: true)
+        StatusEngine.shared.setStatus(.error, taskID: taskID, tabID: tabID, notifiable: hasUserSubmitted)
+        if let midTurnOutcome {
+            onTurnFinished?(midTurnOutcome)
+        }
+    }
+
+    // MARK: - Child-Session Helpers
+
+    private func stopMCPBridge() {
+        mcpBridge?.stop()
+        mcpBridge = nil
+    }
+
+    private func lastAssistantReplySinceTurnStart() -> (text: String?, id: String?) {
+        let messages = itemStore.transcript(forTab: tabID)?.messages ?? []
+        for message in messages.reversed() {
+            guard message.role == .assistant,
+                  !turnBaselineMessageIDs.contains(message.id)
+            else { continue }
+            let markdownParts = message.blocks.compactMap { block -> String? in
+                guard case .markdown(let text) = block else { return nil }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : text
+            }
+            if !markdownParts.isEmpty {
+                return (markdownParts.joined(separator: "\n\n"), message.id)
+            }
+        }
+        return (nil, nil)
+    }
+
+    private func takeTurnOutcome(
+        text: String?,
+        isError: Bool,
+        wasInterrupted: Bool,
+        userTurnFollows: Bool,
+        replyID: String?
+    ) -> AgentTurnOutcome {
+        let hasText = text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let outcome = AgentTurnOutcome(
+            text: text,
+            isError: isError,
+            wasInterrupted: wasInterrupted,
+            isHostDriven: !activeHosts.isEmpty,
+            isParentDriven: activeHosts.contains(where: \.isFromParent),
+            exitedMidTurn: false,
+            userTurnFollows: userTurnFollows,
+            replyID: (!isError && hasText) ? replyID : nil
+        )
+        activeHosts = []
+        activePreamble = []
+        activeHostsDelivered = false
+        turnBaselineMessageIDs = []
+        return outcome
+    }
+
+    private func returnUndeliveredHostMessages(includeQueue: Bool) {
+        var returned: [HostMessage] = []
+        if !activeHostsDelivered {
+            returned.append(contentsOf: activePreamble)
+            returned.append(contentsOf: activeHosts)
+            activePreamble = []
+            activeHosts = []
+            activeHostsDelivered = true
+        }
+        if includeQueue, !queue.isEmpty {
+            let queuedHosts = queue.flatMap { $0.parts.hosts }
+            if !queuedHosts.isEmpty {
+                returned.append(contentsOf: queuedHosts)
+                queue = queue.compactMap { message in
+                    let remaining = message.parts.filter {
+                        if case .host = $0 { return false }
+                        return true
+                    }
+                    return remaining.isEmpty ? nil : QueuedMessage(id: message.id, parts: remaining)
+                }
+            }
+        }
+        if !returned.isEmpty {
+            onHostMessagesReturned?(returned)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func recordFallbackTitleIfNeeded(from text: String) {
+        guard TitleStore.shared.title(forTab: tabID) == nil else { return }
+        if let context = titleContextProvider?(tabID),
+           let userTaskName = context.userTaskName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !userTaskName.isEmpty {
+            return
+        }
+        guard let preview = Self.fallbackTitle(from: text) else { return }
+        TitleStore.shared.setTitle(preview, forTab: tabID, source: .fallback)
+    }
+
+    nonisolated static func fallbackTitle(from text: String) -> String? {
+        let firstLine = text
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        guard let firstLine else { return nil }
+        guard firstLine.count > 60 else { return firstLine }
+        return String(firstLine.prefix(60)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    nonisolated static func permissionMode(forModeID modeID: String) -> PermissionMode? {
+        switch modeID.lowercased() {
+        case "default", "manual", "ask":
+            return .manual
+        case "accept-edits", "acceptedits", "code":
+            return .acceptEdits
+        case "plan", "architect":
+            return .plan
+        case "auto":
+            return .auto
+        case "bypasspermissions", "bypass", "full-access":
+            return .bypassPermissions
+        default:
+            return nil
+        }
+    }
+
+    nonisolated static func modeID(for permissionMode: PermissionMode) -> String {
+        switch permissionMode {
+        case .manual: return AgentPermissionPreset.antigravityDefault.id
+        case .acceptEdits: return AgentPermissionPreset.antigravityAcceptEdits.id
+        case .plan: return AgentPermissionPreset.antigravityPlan.id
+        case .auto: return "auto"
+        case .bypassPermissions: return "bypassPermissions"
+        }
+    }
+
+    private func errorMessage(_ error: Error) -> String {
+        if let failure = error as? ACPClient.Failure {
+            return failure.errorDescription ?? String(describing: failure)
+        }
+        return error.localizedDescription
+    }
+
+    private enum SessionFailure: LocalizedError {
+        case missingSessionID
+
+        var errorDescription: String? {
+            switch self {
+            case .missingSessionID:
+                return "Antigravity did not return a session ID."
+            }
+        }
+    }
+}

@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UpdateController.shared.start()
 
         ClaudeUsagePoller.shared.start()
+        AntigravityUsagePoller.shared.start()
 
         CommandLineHelper.repointLegacyLinks()
 

@@ -30,6 +30,7 @@ final class PlumeSubagentStore {
         let nativeWorking = switch parent.provider {
         case .claudeCode: TranscriptStore.shared.hasWorkingNativeSubagents(forTab: parent.id)
         case .codex: CodexSubagentStore.shared.hasWorkingNativeSubagents(forTab: parent.id)
+        case .antigravity: AntigravitySubagentStore.shared.hasWorkingNativeSubagents(forTab: parent.id)
         }
         publishActivity(tabID: parent.id, nativeWorking: nativeWorking, statusEngine: .shared)
         SubagentCompletionTracker.shared.observe(PlumeSubagentPresentation.transcripts(for: parent.id), tabID: parent.id)

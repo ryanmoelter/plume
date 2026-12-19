@@ -560,8 +560,16 @@ private struct LiveMessageObserver: View {
 
     var body: some View {
         let session = tabID.flatMap { AgentSessionManager.shared.existingSession(for: $0) }
+        // Antigravity streams directly into AntigravityItemStore rather than
+        // exposing a trailing `streamingText` value. Reading its revision here
+        // keeps this tiny observer invalidated without making ChatMessageList
+        // depend on the store or duplicating rows.
+        let antigravityRevision = if let tabID, session is AntigravitySession {
+            AntigravityItemStore.shared.revision(forTab: tabID)
+        } else { -1 }
         Color.clear
             .onChange(of: ChatStreamHandoff.LiveMessage(session: session)) { onChange() }
+            .onChange(of: antigravityRevision) { onChange() }
     }
 }
 

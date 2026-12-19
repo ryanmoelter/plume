@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 struct ChildSessionLifetimeTests {
-    @Test(arguments: [AgentProviderKind.claudeCode, .codex])
+    @Test(arguments: [AgentProviderKind.claudeCode, .codex, .antigravity])
     func aSessionKeepsItsLaunchTabAliveAfterSaving(provider: AgentProviderKind) throws {
         weak var launchTab: TaskTab?
         weak var attachedSession: (any AgentSession)?
@@ -30,6 +30,10 @@ struct ChildSessionLifetimeTests {
                     let codex = CodexSession(tabID: tab.id, taskID: task.id)
                     coordinator.attach(to: codex, tab: tab)
                     session = codex
+                case .antigravity:
+                    let antigravity = AntigravitySession(tabID: tab.id, taskID: task.id)
+                    coordinator.attach(to: antigravity, tab: tab)
+                    session = antigravity
                 }
                 try context.save()
                 return session

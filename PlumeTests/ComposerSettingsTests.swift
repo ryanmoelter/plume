@@ -239,6 +239,13 @@ struct ComposerSettingsTests {
         #expect(tab.provider == .codex)
         #expect(tab.model == codexModel)
         #expect(tab.isModelUserChosen)
+
+        let antigravityModel = AgentModel.antigravitySelectable[0]
+        #expect(makeSettings(session: nil, tab: tab).setModel(antigravityModel, provider: .antigravity))
+
+        #expect(tab.provider == .antigravity)
+        #expect(tab.model == antigravityModel)
+        #expect(tab.isModelUserChosen)
     }
 
     @Test func persistedConversationRejectsCrossProviderModelPick() {
@@ -246,6 +253,7 @@ struct ComposerSettingsTests {
         tab.agentSessionID = "conversation"
 
         #expect(!makeSettings(session: nil, tab: tab).setModel(.codexSelectable[0], provider: .codex))
+        #expect(!makeSettings(session: nil, tab: tab).setModel(.antigravitySelectable[0], provider: .antigravity))
         #expect(tab.provider == .claudeCode)
         #expect(tab.modelRaw == nil)
     }
@@ -278,5 +286,48 @@ struct ComposerSettingsTests {
         let state = makeSettings(session: session, tab: makeTab())
 
         #expect(try #require(state.model).id == "claude-next-7")
+    }
+
+    @Test func antigravityPreLaunchEffortMatchesResolvedProviderDefault() {
+        let tab = makeTab()
+        tab.provider = .antigravity
+        let xhighDefaults = ComposerSettings.Defaults(
+            permissionMode: .auto,
+            effort: .xhigh,
+            model: .fable
+        )
+        let xhighState = ComposerSettings(session: nil, tab: tab, defaults: xhighDefaults)
+
+        #expect(xhighState.effort == .xhigh)
+        #expect(xhighState.effort == AppSettings.resolvedEffort(.xhigh, for: .antigravity))
+
+        let maxDefaults = ComposerSettings.Defaults(
+            permissionMode: .auto,
+            effort: .max,
+            model: .fable
+        )
+        let maxState = ComposerSettings(session: nil, tab: tab, defaults: maxDefaults)
+
+        #expect(maxState.effort == .xhigh)
+        #expect(maxState.effort == AppSettings.resolvedEffort(.max, for: .antigravity))
+    }
+
+    @Test func cycleProviderIncludesAntigravity() {
+        let tab = makeTab()
+        let state = makeSettings(session: nil, tab: tab)
+
+        let allInstalled: Set<AgentProviderKind> = [.claudeCode, .codex, .antigravity]
+        #expect(state.cycleProvider(installed: allInstalled))
+        #expect(tab.provider == .codex)
+        #expect(state.cycleProvider(installed: allInstalled))
+        #expect(tab.provider == .antigravity)
+        #expect(state.cycleProvider(installed: allInstalled))
+        #expect(tab.provider == .claudeCode)
+
+        let withoutCodex: Set<AgentProviderKind> = [.claudeCode, .antigravity]
+        #expect(state.cycleProvider(installed: withoutCodex))
+        #expect(tab.provider == .antigravity)
+        #expect(state.cycleProvider(installed: withoutCodex))
+        #expect(tab.provider == .claudeCode)
     }
 }

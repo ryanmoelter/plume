@@ -50,4 +50,9 @@ struct TaskRemoteControlTests {
         let task = makeTask(tabs: [(.terminal, .claudeCode, .terminal)])
         #expect(TaskRemoteControl.toggleableTab(in: task) == nil)
     }
+
+    @Test func antigravityAgentTabIsNotToggleable() {
+        let task = makeTask(tabs: [(.agent, .antigravity, .headless)])
+        #expect(TaskRemoteControl.toggleableTab(in: task) == nil)
+    }
 }

@@ -105,6 +105,7 @@ struct ChatTabView: View, ThemedView {
             if let cut = claudeSession?.rewoundBeforeMessageID { return stored?.rolledBack(before: cut) }
             return stored
         case .codex: return CodexItemStore.shared.transcript(forTab: tab.id)
+        case .antigravity: return AntigravityItemStore.shared.transcript(forTab: tab.id)
         }
     }
 
@@ -121,14 +122,26 @@ struct ChatTabView: View, ThemedView {
     private var isTranscriptComing: Bool {
         switch tab.provider {
         case .claudeCode:
-            tab.sessionJSONLPath?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
+            return tab.sessionJSONLPath?.isEmpty == false && !TranscriptStore.shared.missingTranscripts.contains(tab.id)
         case .codex:
-            CodexTranscriptArrival.isComing(
+            return CodexTranscriptArrival.isComing(
                 hasThreadID: tab.agentSessionID?.isEmpty == false,
                 isRestoring: CodexItemStore.shared.isRestoring(forTab: tab.id),
                 restoreFoundNoHistory: CodexItemStore.shared.restoreFoundNoHistory(forTab: tab.id),
                 sessionLoadingHistory: AgentSessionManager.shared.existingSession(for: tab.id)
                     .map { ($0 as? CodexSession)?.isLoadingHistory ?? false }
+            )
+        case .antigravity:
+            if let session = AgentSessionManager.shared.existingSession(for: tab.id) {
+                return tab.agentSessionID?.isEmpty == false
+                    && ((session as? AntigravitySession)?.isLoadingHistory ?? false)
+            }
+            guard tab.transport == .headless else { return false }
+            return AgentAutoResume.shouldResume(
+                agentSessionID: tab.agentSessionID,
+                workingDirectoryPath: TabDirectoryStore.shared.directory(for: tab),
+                hasExistingSurfaceSession: false,
+                directoryExists: { FileManager.default.fileExists(atPath: $0) }
             )
         }
     }
@@ -175,16 +188,39 @@ struct ChatTabView: View, ThemedView {
     /// than run inline: this is read from `body`, and touching the filesystem
     /// on every render pass is not free.
     private var planFilePath: String? {
-        guard let path = transcript?.planFilePath else { return nil }
-        return PlanFileExistence.exists(path) ? path : nil
+        if let path = antigravityPlanFilePath, PlanFileExistence.exists(path) {
+            return path
+        }
+        if let path = transcript?.planFilePath, PlanFileExistence.exists(path) {
+            return path
+        }
+        return nil
+    }
+
+    private var antigravityPlanFilePath: String? {
+        (headlessSession as? AntigravitySession)?.latestPlanFilePath
+    }
+
+    private var antigravityPlanMarkdown: String? {
+        if let markdown = (headlessSession as? AntigravitySession)?.latestPlanMarkdown,
+           !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return markdown
+        }
+        if tab.provider == .antigravity,
+           planFilePath == nil,
+           case .plan(let markdown, _)? = pendingPlan?.interactive,
+           !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return markdown
+        }
+        return nil
     }
 
     private var codexPlan: CodexItemStore.PlanProposal? {
         (headlessSession as? CodexSession)?.planProposal
     }
 
-    private var displayedPlanMarkdown: String? { codexPlan?.markdown ?? planFile.content }
-    private var hasPlan: Bool { planFilePath != nil || codexPlan != nil }
+    private var displayedPlanMarkdown: String? { codexPlan?.markdown ?? antigravityPlanMarkdown ?? planFile.content }
+    private var hasPlan: Bool { planFilePath != nil || codexPlan != nil || antigravityPlanMarkdown != nil }
 
     /// The live `ExitPlanMode` request, when the agent is waiting on one.
     private var pendingPlan: PendingPermission? {
@@ -217,6 +253,7 @@ struct ChatTabView: View, ThemedView {
         switch tab.provider {
         case .claudeCode: TranscriptStore.shared.subagents(forTab: tab.id)
         case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
+        case .antigravity: AntigravitySubagentStore.shared.subagents(forTab: tab.id)
         }
     }
 
@@ -228,12 +265,14 @@ struct ChatTabView: View, ThemedView {
                 switch tab.provider {
                 case .claudeCode: TranscriptStore.shared.subagents(forTab: tab.id)
                 case .codex: CodexSubagentStore.shared.subagents(forTab: tab.id)
+                case .antigravity: AntigravitySubagentStore.shared.subagents(forTab: tab.id)
                 }
             },
             open: { openSubagentID = $0.id },
             workflowRuns: {
                 switch tab.provider {
                 case .claudeCode: TranscriptStore.shared.workflowRuns(forTab: tab.id)
+                case .antigravity: AntigravitySubagentStore.shared.workflowRuns(forTab: tab.id)
                 case .codex: [:]
                 }
             }
@@ -290,9 +329,12 @@ struct ChatTabView: View, ThemedView {
     private var openSubagent: SubagentTranscript? {
         guard let openSubagentID else { return nil }
         if let subagent = subagents.first(where: { $0.id == openSubagentID }) { return subagent }
-        guard tab.provider == .claudeCode else { return nil }
-        return TranscriptStore.shared.workflowRuns(forTab: tab.id).values
-            .lazy.flatMap(\.agents).first { $0.id == openSubagentID }
+        let runs: [String: WorkflowRun] = switch tab.provider {
+        case .claudeCode: TranscriptStore.shared.workflowRuns(forTab: tab.id)
+        case .antigravity: AntigravitySubagentStore.shared.workflowRuns(forTab: tab.id)
+        case .codex: [:]
+        }
+        return runs.values.lazy.flatMap(\.agents).first { $0.id == openSubagentID }
     }
 
     /// The transcript's own `cwd` follows the agent, including through
@@ -412,9 +454,11 @@ struct ChatTabView: View, ThemedView {
             : nil
         let family = [tab] + [TaskStore.openParent(of: tab)].compactMap(\.self) + TaskStore.openChildren(of: tab)
         let relations = InfoPaneFacts.directRelations(of: tab.id, in: family, id: \.id, parentID: \.parentTabID)
-        let workflowRuns = tab.provider == .claudeCode
-            ? InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
-            : []
+        let workflowRuns: [WorkflowRun] = switch tab.provider {
+        case .claudeCode: InfoPaneFacts.workflows(TranscriptStore.shared.workflowRuns(forTab: tab.id))
+        case .antigravity: InfoPaneFacts.workflows(AntigravitySubagentStore.shared.workflowRuns(forTab: tab.id))
+        case .codex: []
+        }
         let workflowTaskIDs = Set(workflowRuns.compactMap(\.taskID))
         var stack = InfoPaneFacts.stack(
             snapshot: StackStore.shared.snapshot(for: gitDirectory),
@@ -622,10 +666,13 @@ struct ChatTabView: View, ThemedView {
                     pending: pendingFirstMessageBinding,
                     session: headlessSession
                 ))
+                .onChange(of: (headlessSession as? AntigravitySession)?.currentModePreset) { _, preset in
+                    persistAntigravityModePreset(preset)
+                }
                 .onDrop(
                     of: ComposerImageDropDelegate.acceptedTypes,
                     delegate: ComposerImageDropDelegate(
-                        isEnabled: tab.transport == .headless,
+                        isEnabled: acceptsImageAttachments,
                         attach: { [tabID = tab.id] in DraftStore.shared.attach($0, toTab: tabID) }
                     )
                 )
@@ -693,8 +740,8 @@ struct ChatTabView: View, ThemedView {
         .onChange(of: headlessSession?.effort) { _, effort in
             persistEffort(effort)
         }
-        .onChange(of: planFilePath) { _, newPath in
-            if newPath == nil { planPresentation = .hidden(.closed) }
+        .onChange(of: hasPlan) { _, hasPlan in
+            if !hasPlan { planPresentation = .hidden(.closed) }
         }
         // A proposal presents itself rather than waiting to be opened.
         // Interrupting a read is fine: the overlay minimizes to a dock bar,
@@ -1088,6 +1135,8 @@ struct ChatTabView: View, ThemedView {
                         ?? tab.model?.nominalContextWindow,
                     sessionCostUSD: displayedSessionCost,
                     codexWindows: tab.provider == .codex ? CodexQuotaStore.shared.windows : [],
+                    antigravityWindows: tab.provider == .antigravity ? AntigravityQuotaStore.shared.windows : [],
+                    antigravityCredits: tab.provider == .antigravity ? AntigravityQuotaStore.shared.credits : nil,
                     headlessSession: headlessSession as? HeadlessSession,
                     compact: compactAction
                 )
@@ -1096,11 +1145,24 @@ struct ChatTabView: View, ThemedView {
                     CodexQuotaStrip(windows: CodexQuotaStore.shared.windows)
                         .transition(.opacity)
                 }
+                if meters == .wide, tab.provider == .antigravity,
+                   AntigravityQuotaStore.shared.hasDisplayableUsage {
+                    AntigravityQuotaStrip(
+                        windows: AntigravityQuotaStore.shared.windows,
+                        credits: AntigravityQuotaStore.shared.credits,
+                        receivedAt: AntigravityQuotaStore.shared.receivedAt
+                    )
+                    .transition(.opacity)
+                }
             }
             .fixedSize(horizontal: true, vertical: false)
             .animation(
                 QuotaTransition.animation,
                 value: tab.provider == .codex && CodexQuotaStore.shared.windows.contains(where: { $0.usedPercent > 0 })
+            )
+            .animation(
+                QuotaTransition.animation,
+                value: tab.provider == .antigravity && AntigravityQuotaStore.shared.hasDisplayableUsage
             )
         }
     }
@@ -1856,14 +1918,23 @@ struct ChatTabView: View, ThemedView {
     /// launch again on the next message. The PATH probe is re-run because
     /// installing the CLI is the fix this offers.
     private func retryAfterStartFailure() {
-        if tab.provider == .codex {
+        switch tab.provider {
+        case .codex:
             reconnectAgent()
-            return
+        case .antigravity:
+            ClaudeCLILocator.invalidate()
+            if tab.agentSessionID?.isEmpty == false || !(headlessSession?.queuedMessages.isEmpty ?? true) {
+                reconnectAgent()
+            } else {
+                AgentSessionManager.shared.closeSession(for: tab.id)
+                StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
+            }
+        case .claudeCode:
+            ClaudeCLILocator.invalidate()
+            AgentSessionManager.shared.closeSession(for: tab.id)
+            UntrustedDirectoryStore.shared.clear(tabID: tab.id)
+            StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
         }
-        ClaudeCLILocator.invalidate()
-        AgentSessionManager.shared.closeSession(for: tab.id)
-        UntrustedDirectoryStore.shared.clear(tabID: tab.id)
-        StatusEngine.shared.setStatus(.notStarted, taskID: task.id, tabID: tab.id)
     }
 
     /// The terminal transport gets both watches from `MainWindow`'s hook
@@ -1894,8 +1965,23 @@ struct ChatTabView: View, ThemedView {
     }
 
     private func persistPermissionMode(_ mode: PermissionMode?) {
-        guard let mode, tab.permissionMode != mode else { return }
+        guard tab.provider == .claudeCode, let mode, tab.permissionMode != mode else { return }
         tab.permissionMode = mode
+    }
+
+    private var acceptsImageAttachments: Bool {
+        guard tab.transport == .headless else { return false }
+        if let antigravity = headlessSession as? AntigravitySession,
+           antigravity.isReady,
+           !antigravity.supportsImages {
+            return false
+        }
+        return true
+    }
+
+    private func persistAntigravityModePreset(_ preset: AgentPermissionPreset?) {
+        guard tab.provider == .antigravity, let preset, tab.permissionModeRaw != preset.id else { return }
+        tab.permissionModeRaw = preset.id
     }
 
     private func persistModel(_ model: AgentModel?) {
