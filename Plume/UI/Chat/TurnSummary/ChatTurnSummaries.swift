@@ -8,10 +8,8 @@ import os
 /// A summary is cached per turn with the hash of the digest it came from,
 /// in memory and outliving the chat's views, so a remount never asks again
 /// and a finished turn whose digest is unchanged is never summarized twice.
-/// One line waits for the turn to finish. Bullets follow a live turn, at
-/// most once per `ChatTurnSummaryThrottle.interval` and only when its work
-/// changed, then once more when it finishes, and only while collapsed,
-/// since an expanded turn shows no bullets. Only turns whose rows are on
+/// Only a turn that has stopped has a row to summarize. Bullets show only
+/// while it is collapsed, since an expanded turn shows no bullets. Only turns whose rows are on
 /// screen are asked about, and a rebuild reads only those turns and the
 /// newest, so its cost doesn't grow with the transcript. A failure leaves
 /// the usual label; a model that threw is asked again after the throttle's
@@ -222,7 +220,7 @@ final class ChatTurnSummaries {
             opener: Self.request(openedBy: messages[opener], key: key),
             work: work,
             stamp: ChatTurnSummaryStamp(
-                work: work, isFinished: toggle.activity == nil && work.last?.isLive != true, isInterrupted: isInterrupted
+                work: work, isFinished: true, isInterrupted: isInterrupted
             ),
             isInterrupted: isInterrupted,
             isExpanded: toggle.isExpanded

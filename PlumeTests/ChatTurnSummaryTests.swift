@@ -568,6 +568,16 @@ struct ChatTurnSummaryTests {
             == "collapsed: Worked for 0s, summary: Fixed the flaky login test")
     }
 
+    @Test func aTurnEndedByAStreamingReplyIsSummarizedAsFinished() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.success("Fixed the flaky login test")]
+        let store = makeStore(model)
+        let streaming = liveTurn + [message("a2", .assistant, [.markdown("Fixed the")], stop: "end_turn", isLive: true)]
+        let toggle = await annotate(store, streaming, status: .working, mode: .oneLine)
+        #expect(toggle?.summary == .oneLine("Fixed the flaky login test"))
+        #expect(model.finished == [true])
+    }
+
     @Test func aTurnOffScreenIsNotAskedAbout() async {
         let model = StubTurnSummaryModel()
         let store = makeStore(model)
