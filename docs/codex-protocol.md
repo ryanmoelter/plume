@@ -141,8 +141,14 @@ create approval controls, and cached history never asserts agent activity.
 Writes are debounced and atomic, with explicit flushes after turns and session
 stops. This is a best-effort cache, not an archive: it retains at most 10,000
 items / 8 MiB per tab and 100 files / 128 MiB overall, and an abrupt exit can
-lose the most recent streaming update. Child-thread history still requires
-an app-server after restarting Plume.
+lose the most recent streaming update. Child threads have a separate offline
+cache, described below.
+
+Each tab tracks changes to its own rendered rows. During streaming, a delta
+updates the affected row on the next transcript read. History reconciliation
+and turn completion rebuild the row index. Subagent status changes can update
+the sidebar without reading a transcript. The cache actor builds snapshots
+only on a pending read, a flush, or a debounced write.
 
 User images and image-view, image-generation, MCP, and dynamic-tool results
 render through the shared transcript image views. Data URIs and bounded local
@@ -216,7 +222,7 @@ fictional approval or denial RPCs. During history recovery, a proposal is
 pending only when no later user message exists, so an answered plan does not
 reappear after reconnecting.
 
-The active root turn’s `turn/plan/updated` replaces the Progress checklist. Progress appears first in the info pane. When its checklist is out of view, a disclosure above the composer shows the current step and completed count. Expand it to see the whole list. The sidebar keeps the same summary while work remains. Completing the turn or disconnecting clears the checklist.
+The active root turn’s `turn/plan/updated` replaces the Progress checklist. Progress appears first in the info pane. When the pane is closed or Progress is collapsed, a disclosure above the composer shows the current step and completed count. Expand it to see the whole list. The sidebar keeps the same summary while work remains. Completing the turn or disconnecting clears the checklist.
 
 An `agentMessage` with `phase: final_answer` identifies the reply. A `turn/completed` event closes the turn independently of the last item’s type. Plume saves that state as optional `turnCompleted` metadata in its cache. Resume also reads terminal statuses from `thread.turns` when present.
 

@@ -20,7 +20,7 @@ final class CodexItemStore {
         case completed
     }
 
-    private nonisolated struct Items: Sendable {
+    fileprivate nonisolated struct Items: Sendable {
         var order: [String] = []
         var values: [String: JSONValue] = [:]
         var revision = 0
@@ -34,12 +34,46 @@ final class CodexItemStore {
         var linearOrder: [String] = []
         var linearRevision = 0
 
+        @MainActor
+        func message(for id: String) -> ChatMessage? {
+            guard let item = values[id] else { return nil }
+            let finished = CodexItemStore.turnID(of: id).map { isFinished(turn: $0, item: id) } ?? false
+            let isLive = !finished && !historical.contains(id) && !completed.contains(id) && !cached.contains(id)
+            return CodexItemStore.message(item, isLive: isLive)
+        }
+
         func isFinished(turn: String, item: String) -> Bool {
             completedTurns.contains(turn) || (cached.contains(item) && cachedCompletedTurns.contains(turn))
         }
     }
 
-    private var tabs: [UUID: Items] = [:]
+    @Observable
+    fileprivate final class Tab {
+        var items: Items
+        @ObservationIgnored var rendered: Transcript?
+        @ObservationIgnored var positions: [String: Int] = [:]
+        @ObservationIgnored var changed: Set<String> = []
+
+        init(_ items: Items) { self.items = items }
+
+        func update(_ items: Items, key: String) {
+            if rendered != nil { changed.insert(key) }
+            self.items = items
+        }
+    }
+
+    // Only insertion and removal invalidate other tabs. Streaming edits
+    // invalidate readers of the individual tab's items.
+    private var tabs: [UUID: Tab] = [:]
+
+    private func store(_ items: Items, for tabID: UUID, changed key: String? = nil) {
+        if let key, let tab = tabs[tabID], !tab.items.cached.contains(key) {
+            tab.update(items, key: key)
+        } else {
+            tabs[tabID] = Tab(items)
+        }
+        persist(tabID: tabID)
+    }
     private(set) var contentRevisions: [UUID: UInt64] = [:]
     private var reportedLinearRevisions: [UUID: Int] = [:]
     private let cache: CodexHistoryCache?
@@ -50,6 +84,7 @@ final class CodexItemStore {
     private var savedCopies: Set<UUID> = []
     private var restoredTabs: Set<UUID> = []
     private var restoringTabs: Set<UUID> = []
+    @ObservationIgnored private var pendingWrites: [UUID: @Sendable () -> CodexHistoryCache.Snapshot] = [:]
     @ObservationIgnored private var cacheWrites: [UUID: Task<Void, Never>] = [:]
     /// Reports the ID of a tab's last item the first time it is known and
     /// whenever it changes.
@@ -111,7 +146,7 @@ final class CodexItemStore {
     /// Shared with offline child history; any live item already present wins.
     func restoreSnapshot(tabID: UUID, snapshot: CodexHistoryCache.Snapshot) {
         guard !hydratedTabs.contains(tabID) else { return }
-        var current = tabs[tabID] ?? Items()
+        var current = tabs[tabID]?.items ?? Items()
         var restoredOrder: [String] = []
         var restoredIDs = Set<String>()
         for entry in snapshot.entries {
@@ -128,9 +163,8 @@ final class CodexItemStore {
             refreshLinearEvidence(key: entry.stableID, in: &current)
         }
         current.order = restoredOrder + current.order.filter { !restoredIDs.contains($0) }
-        tabs[tabID] = current
         if !current.cached.isEmpty { savedCopies.insert(tabID) }
-        persist(tabID: tabID)
+        store(current, for: tabID)
     }
 
     /// Called only after all authoritative history pages were received.
@@ -139,7 +173,7 @@ final class CodexItemStore {
         savedCopies.remove(tabID)
         // Cached-only entries absent from the server no longer belong to its
         // authoritative transcript (for example after a rollback).
-        if var items = tabs[tabID] {
+        if var items = tabs[tabID]?.items {
             for key in items.cached {
                 items.values.removeValue(forKey: key)
                 items.completed.remove(key)
@@ -152,7 +186,7 @@ final class CodexItemStore {
             items.order.removeAll { items.cached.contains($0) }
             items.cached.removeAll()
             items.cachedCompletedTurns.removeAll()
-            tabs[tabID] = items
+            tabs[tabID] = Tab(items)
         }
         persist(tabID: tabID)
     }
@@ -163,12 +197,17 @@ final class CodexItemStore {
     }
 
     func boundSnapshotReader(tabID: UUID, threadID: String) -> (@Sendable () -> CodexHistoryCache.Snapshot)? {
-        guard threadIDs[tabID] == threadID, let items = tabs[tabID] else { return nil }
+        guard threadIDs[tabID] == threadID else { return nil }
+        return snapshotReader(tabID: tabID, threadID: threadID)
+    }
+
+    func snapshotReader(tabID: UUID, threadID: String) -> (@Sendable () -> CodexHistoryCache.Snapshot)? {
+        guard let items = tabs[tabID]?.items else { return nil }
         return { Self.snapshot(items: items, threadID: threadID) }
     }
 
     func snapshot(tabID: UUID, threadID: String) -> CodexHistoryCache.Snapshot? {
-        tabs[tabID].map { Self.snapshot(items: $0, threadID: threadID) }
+        tabs[tabID].map { Self.snapshot(items: $0.items, threadID: threadID) }
     }
 
     private nonisolated static func snapshot(items: Items, threadID: String) -> CodexHistoryCache.Snapshot {
@@ -184,23 +223,26 @@ final class CodexItemStore {
     /// The stable ID of the tab's last item, in the form a cached snapshot's
     /// entries carry.
     func latestItemID(forTab tabID: UUID) -> String? {
-        tabs[tabID]?.order.last
+        tabs[tabID]?.items.order.last
     }
 
     private func persist(tabID: UUID) {
         contentRevisions[tabID, default: 0] &+= 1
         reportLatestItem(tabID: tabID)
-        if let revision = tabs[tabID]?.linearRevision, reportedLinearRevisions[tabID] != revision {
+        if let revision = tabs[tabID]?.items.linearRevision, reportedLinearRevisions[tabID] != revision {
             reportedLinearRevisions[tabID] = revision
             linearActivity?.replaceParent(tabID: tabID, evidence: linearEvidence(forTab: tabID))
         }
         guard let cache, let threadID = threadIDs[tabID], tabs[tabID] != nil,
               restoredTabs.contains(tabID) || hydratedTabs.contains(tabID) else { return }
-        guard let snapshot = snapshot(tabID: tabID, threadID: threadID) else { return }
-        let previous = cacheWrites[tabID]
+        guard let readSnapshot = snapshotReader(tabID: tabID, threadID: threadID) else { return }
+        pendingWrites[tabID] = readSnapshot
+        guard cacheWrites[tabID] == nil else { return }
         cacheWrites[tabID] = Task {
-            await previous?.value
-            await cache.schedule(tabID: tabID, snapshot: snapshot)
+            while let read = pendingWrites.removeValue(forKey: tabID) {
+                await cache.schedule(tabID: tabID, readSnapshot: read)
+            }
+            cacheWrites.removeValue(forKey: tabID)
         }
     }
 
@@ -212,17 +254,17 @@ final class CodexItemStore {
     func replace(tabID: UUID, items: [JSONValue]) {
         var replacement = Items()
         for item in items { upsert(item, turnID: nil, lifecycle: .snapshot, into: &replacement) }
-        tabs[tabID] = replacement
         reportedLinearRevisions.removeValue(forKey: tabID)
-        persist(tabID: tabID)
+        store(replacement, for: tabID)
     }
 
-    func revision(forTab tabID: UUID) -> Int { tabs[tabID]?.revision ?? 0 }
+    func revision(forTab tabID: UUID) -> Int { tabs[tabID]?.items.revision ?? 0 }
+    func linearRevision(forTab tabID: UUID) -> Int { tabs[tabID]?.items.linearRevision ?? 0 }
 
     /// History pages contain `{item, turnId}` entries. Notifications can
     /// arrive while pages are loading; preserve those newer values and rows.
     func mergeHistory(tabID: UUID, entries: [JSONValue], since revision: Int, completedTurns: Set<String> = []) {
-        let current = tabs[tabID] ?? Items()
+        let current = tabs[tabID]?.items ?? Items()
         var page = Items()
         for entry in entries {
             let turnID = entry["turnId"]?.stringValue
@@ -258,12 +300,11 @@ final class CodexItemStore {
         let firstLive = current.order.firstIndex { !current.historical.contains($0) } ?? current.order.count
         reconcileOrder(in: &merged, originalCount: current.order.count, incoming: page.order, historyBoundary: firstLive)
         merged.linearOrder = merged.order.filter { merged.linearCalls[$0] != nil }
-        tabs[tabID] = merged
-        persist(tabID: tabID)
+        store(merged, for: tabID)
     }
 
     func completeTurn(tabID: UUID, turnID: String, items: [JSONValue], onlyIfKnown: Bool = false) {
-        var current = tabs[tabID] ?? Items()
+        var current = tabs[tabID]?.items ?? Items()
         if onlyIfKnown, !current.order.contains(where: { Self.turnID(of: $0) == turnID }) { return }
         current.completedTurns.insert(turnID)
         let originalCount = current.order.count
@@ -280,19 +321,19 @@ final class CodexItemStore {
             reconcileOrder(in: &current, originalCount: originalCount, incoming: incoming)
             current.linearOrder = current.order.filter { current.linearCalls[$0] != nil }
         }
-        tabs[tabID] = current
-        persist(tabID: tabID)
+        store(current, for: tabID)
     }
 
     func upsert(tabID: UUID, item: JSONValue, turnID: String? = nil, lifecycle: ItemLifecycle = .snapshot) {
-        var items = tabs[tabID] ?? Items()
+        var items = tabs[tabID]?.items ?? Items()
+        guard let id = item["id"]?.stringValue else { return }
+        let key = stableID(id, turnID: turnID)
         upsert(item, turnID: turnID, lifecycle: lifecycle, into: &items)
-        tabs[tabID] = items
-        persist(tabID: tabID)
+        store(items, for: tabID, changed: key)
     }
 
     func append(tabID: UUID, itemID: String, turnID: String? = nil, field: String, delta: String) {
-        guard var items = tabs[tabID],
+        guard var items = tabs[tabID]?.items,
               let key = resolveKey(itemID, turnID: turnID, in: items),
               (!items.completed.contains(key) || items.cached.contains(key)),
               case .object(var object)? = items.values[key]
@@ -301,15 +342,14 @@ final class CodexItemStore {
         // `object["id"]` is already the resolved key; do not namespace it a
         // second time when a turn id was supplied for the lookup.
         upsert(.object(object), turnID: nil, lifecycle: .snapshot, into: &items)
-        tabs[tabID] = items
-        persist(tabID: tabID)
+        store(items, for: tabID, changed: key)
     }
 
     /// Stream directly into the row reserved by `item/started`, not the
     /// shared trailing-text overlay: tools may start before prose completes.
     func appendText(tabID: UUID, itemID: String, turnID: String? = nil, type: String, field: String, index: Int? = nil, delta: String) {
         guard !delta.isEmpty else { return }
-        var items = tabs[tabID] ?? Items()
+        var items = tabs[tabID]?.items ?? Items()
         let key = resolveKey(itemID, turnID: turnID, in: items) ?? stableID(itemID, turnID: turnID)
         guard !items.completed.contains(key) || items.cached.contains(key) else { return }
         var object: [String: JSONValue]
@@ -331,29 +371,27 @@ final class CodexItemStore {
             object[field] = .string((object[field]?.stringValue ?? "") + delta)
         }
         upsert(.object(object), turnID: nil, lifecycle: .snapshot, into: &items)
-        tabs[tabID] = items
-        persist(tabID: tabID)
+        store(items, for: tabID, changed: key)
     }
 
     func set(tabID: UUID, itemID: String, turnID: String? = nil, field: String, value: JSONValue) {
-        guard var items = tabs[tabID],
+        guard var items = tabs[tabID]?.items,
               let key = resolveKey(itemID, turnID: turnID, in: items),
               (!items.completed.contains(key) || items.cached.contains(key)),
               case .object(var object)? = items.values[key]
         else { return }
         object[field] = value
         upsert(.object(object), turnID: nil, lifecycle: .snapshot, into: &items)
-        tabs[tabID] = items
-        persist(tabID: tabID)
+        store(items, for: tabID, changed: key)
     }
 
     func item(tabID: UUID, id: String) -> JSONValue? {
-        guard let items = tabs[tabID], let key = resolveKey(id, turnID: nil, in: items) else { return nil }
+        guard let items = tabs[tabID]?.items, let key = resolveKey(id, turnID: nil, in: items) else { return nil }
         return items.values[key]
     }
 
     func fileChangeInput(tabID: UUID, itemID: String, turnID: String? = nil) -> [String: JSONValue] {
-        guard let items = tabs[tabID],
+        guard let items = tabs[tabID]?.items,
               let key = resolveKey(itemID, turnID: turnID, in: items),
               let item = items.values[key]
         else { return [:] }
@@ -368,25 +406,51 @@ final class CodexItemStore {
     }
 
     func transcript(forTab tabID: UUID) -> Transcript? {
-        guard let items = tabs[tabID] else { return nil }
+        guard let tab = tabs[tabID] else { return nil }
+        let items = tab.items
+        defer { tab.changed.removeAll(keepingCapacity: true) }
+
+        // A delta can fill an empty row between two tool calls. Rebuild
+        // when visibility changes in the middle or a turn ending moves.
+        if tab.rendered != nil {
+            for id in tab.changed {
+                let message = items.message(for: id)
+                if let index = tab.positions[id], var message {
+                    message.closesTurn = tab.rendered?.messages[index].closesTurn ?? false
+                    tab.rendered?.messages[index] = message
+                } else if tab.positions[id] == nil, message == nil {
+                    continue
+                } else if id == items.order.last, let message,
+                          let index = tab.rendered?.messages.count,
+                          Self.turnID(of: id).map({ !items.isFinished(turn: $0, item: id) }) ?? true {
+                    tab.positions[id] = index
+                    tab.rendered?.messages.append(message)
+                } else {
+                    tab.rendered = nil
+                    break
+                }
+            }
+            if let rendered = tab.rendered { return rendered }
+        }
+        tab.positions.removeAll(keepingCapacity: true)
         var messages: [ChatMessage] = []
         var endings: [String: Int] = [:]
         for id in items.order {
-            guard let item = items.values[id] else { continue }
-            let turnID = Self.turnID(of: id)
-            let finished = turnID.map { items.isFinished(turn: $0, item: id) } ?? false
-            let isLive = !finished && !items.historical.contains(id)
-                && !items.completed.contains(id) && !items.cached.contains(id)
-            guard let message = Self.message(item, isLive: isLive) else { continue }
-            if finished, let turnID { endings[turnID] = messages.count }
+            guard let message = items.message(for: id) else { continue }
+            if let turn = Self.turnID(of: id), items.isFinished(turn: turn, item: id) {
+                endings[turn] = messages.count
+            }
+            tab.positions[id] = messages.count
             messages.append(message)
         }
         for index in endings.values { messages[index].closesTurn = true }
-        return Transcript(messages: messages)
+        let transcript = Transcript(messages: messages)
+        tab.rendered = transcript
+        return transcript
     }
 
     func linearEvidence(forTab tabID: UUID, subagent: LinearSubagentRef? = nil) -> [LinearEvidence] {
-        guard let items = tabs[tabID] else { return [] }
+        guard let items = tabs[tabID]?.items else { return [] }
         return items.linearOrder.flatMap { key in
             (items.linearCalls[key] ?? []).map {
                 LinearEvidence(identifier: $0.identifier, tool: $0.tool, requestedState: $0.requestedState,
@@ -419,7 +483,7 @@ final class CodexItemStore {
         // A saved suffix may contain a later reply that settled a live plan.
         // Wait for authoritative history before offering any proposal action.
         guard !savedCopies.contains(tabID) else { return nil }
-        guard let items = tabs[tabID] else { return nil }
+        guard let items = tabs[tabID]?.items else { return nil }
         for id in items.order.indices.reversed() {
             let key = items.order[id]
             guard let item = items.values[key], !items.cached.contains(key) else { continue }

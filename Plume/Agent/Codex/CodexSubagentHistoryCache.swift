@@ -32,6 +32,16 @@ actor CodexSubagentHistoryCache {
     }
 
     func schedule(tabID: UUID, parentThreadID: String, children: [Child]) async {
+        await schedule(tabID: tabID, parentThreadID: parentThreadID) { children }
+    }
+
+    func schedule(tabID: UUID, parentThreadID: String, readChildren: @escaping @Sendable () -> [Child]) async {
+        await storage.schedule(tabID: tabID) {
+            Self.snapshot(parentThreadID: parentThreadID, children: readChildren())
+        }
+    }
+
+    private nonisolated static func snapshot(parentThreadID: String, children: [Child]) -> CodexHistoryCache.Snapshot {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
         var records: [CodexHistoryCache.Entry] = []
@@ -52,7 +62,7 @@ actor CodexSubagentHistoryCache {
                 records.append(.init(stableID: "\(child.threadID)/\(index)", item: value))
             }
         }
-        await storage.schedule(tabID: tabID, snapshot: .init(threadID: parentThreadID, entries: records))
+        return .init(threadID: parentThreadID, entries: records)
     }
 
     func load(tabID: UUID, parentThreadID: String) async -> [Child]? {

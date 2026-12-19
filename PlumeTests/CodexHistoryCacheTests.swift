@@ -32,6 +32,21 @@ struct CodexHistoryCacheTests {
         #expect(await reopened.load(tabID: tabID, threadID: "thread") == snapshot)
     }
 
+    @Test func supersededSnapshotsAreNeverBuilt() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tabID = UUID()
+        let cache = CodexHistoryCache(directory: directory, debounce: .seconds(60))
+        let latest = CodexHistoryCache.Snapshot(threadID: "thread", entries: [entry("latest")])
+        await cache.schedule(tabID: tabID) {
+            Issue.record("Projected history before the debounce")
+            return latest
+        }
+        await cache.schedule(tabID: tabID) { latest }
+        await cache.flush(tabID: tabID)
+        #expect(await cache.load(tabID: tabID, threadID: "thread") == latest)
+    }
+
     @Test func pendingWritesCoalesceAndDifferentThreadCannotReadOldHistory() async throws {
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }

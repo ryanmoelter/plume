@@ -1,9 +1,49 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import Plume
 
 @MainActor
 struct CodexItemStoreTests {
+    @Test func streamingOnlyInvalidatesTheObservedTab() {
+        let store = CodexItemStore()
+        let first = UUID(), second = UUID()
+        for tab in [first, second] {
+            store.appendText(tabID: tab, itemID: "a", type: "agentMessage", field: "text", delta: "Hello")
+        }
+        let changed = Mutex(false)
+        withObservationTracking {
+            _ = store.transcript(forTab: first)
+        } onChange: { changed.withLock { $0 = true } }
+        store.append(tabID: second, itemID: "a", field: "text", delta: "!")
+        #expect(!changed.withLock { $0 })
+        store.append(tabID: first, itemID: "a", field: "text", delta: "?")
+        #expect(changed.withLock { $0 })
+        #expect(store.transcript(forTab: first)?.messages.first?.blocks == [.markdown("Hello?")])
+    }
+
+    @Test func streamingPreservesOrderAcrossHiddenRowsAndTurnEndings() throws {
+        let store = CodexItemStore(), tab = UUID()
+        func write(_ id: String, _ text: String) {
+            store.appendText(tabID: tab, itemID: id, turnID: "turn", type: "agentMessage", field: "text", delta: text)
+        }
+        write("first", "One")
+        store.upsert(tabID: tab, item: .object(["id": .string("middle"), "type": .string("agentMessage")]), turnID: "turn")
+        #expect(store.transcript(forTab: tab)?.messages.count == 1)
+        write("last", "Three")
+        #expect(store.transcript(forTab: tab)?.messages.count == 2)
+        write("middle", "Two")
+        write("first", "!")
+        let live = try #require(store.transcript(forTab: tab))
+        #expect(live.messages.map(\.blocks) == [[.markdown("One!")], [.markdown("Two")], [.markdown("Three")]])
+        store.completeTurn(tabID: tab, turnID: "turn", items: [])
+        #expect(store.transcript(forTab: tab)?.messages.map(\.closesTurn) == [false, false, true])
+        write("middle", "!")
+        #expect(store.transcript(forTab: tab)?.messages.map(\.closesTurn) == [false, false, true])
+        #expect(live.messages.last?.isLive == true)
+    }
+
     @Test func restoreWithNoSavedHistoryReportsNone() async {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -192,4 +192,20 @@ struct CodexSubagentOfflineHistoryTests {
         await cache.remove(tabID: tabID)
         #expect(await cache.load(tabID: tabID, parentThreadID: "parent") == nil)
     }
+
+    @Test func flushReadsOnlyTheLatestPendingChildren() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = CodexSubagentHistoryCache(directory: directory, debounce: .seconds(60))
+        let tab = UUID()
+        await cache.schedule(tabID: tab, parentThreadID: "parent") {
+            Issue.record("Read superseded child history")
+            return []
+        }
+        let child = savedChild()
+        await cache.schedule(tabID: tab, parentThreadID: "parent") { [child] }
+        await cache.flush(tabID: tab)
+        let saved = await cache.load(tabID: tab, parentThreadID: "parent")
+        #expect(saved?.first?.entries == child.entries)
+    }
 }

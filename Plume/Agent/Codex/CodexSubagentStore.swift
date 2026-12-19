@@ -11,7 +11,7 @@ import Observation
 final class CodexSubagentStore {
     static let shared = CodexSubagentStore(cache: .shared, linearActivity: .shared)
 
-    private struct Child {
+    private nonisolated struct Child: Sendable {
         let storeID: UUID
         var path: String?
         var descriptor: SubagentDescriptor?
@@ -20,6 +20,16 @@ final class CodexSubagentStore {
         var hydrationError: String?
         var revision: Int
         var hasLiveLifecycle: Bool
+        var linearRevision = 0
+        var readHistory: (@Sendable () -> CodexHistoryCache.Snapshot)?
+
+        func snapshot(threadID: String) -> CodexSubagentHistoryCache.Child {
+            .init(threadID: threadID, path: path, description: descriptor?.description,
+                  agentType: descriptor?.agentType, toolUseID: descriptor?.toolUseID,
+                  model: descriptor?.model, stoppedByUser: descriptor?.stoppedByUser ?? false,
+                  status: CodexSubagentStore.offlineStatus(status.rawValue).rawValue, modifiedAt: modifiedAt,
+                  entries: readHistory?().entries ?? [])
+        }
     }
 
     private let items = CodexItemStore()
@@ -36,7 +46,9 @@ final class CodexSubagentStore {
     private var restoredTabs: Set<UUID> = []
     private var parentHydratedTabs: Set<UUID> = []
     private var verifiedChildren: [UUID: Set<String>] = [:]
+    @ObservationIgnored private var pendingWrites: [UUID: @Sendable () async -> Void] = [:]
     @ObservationIgnored private var cacheWrites: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var transcriptRows: [UUID: SubagentTranscript] = [:]
 
     init(
         statusEngine: StatusEngine = .shared,
@@ -85,8 +97,8 @@ final class CodexSubagentStore {
                 child.status = Self.offlineStatus(savedChild.status)
                 child.hasLiveLifecycle = false
             }
-            children[tabID, default: [:]][savedChild.threadID] = child
             items.restoreSnapshot(tabID: child.storeID, snapshot: .init(threadID: savedChild.threadID, entries: savedChild.entries))
+            store(child, tabID: tabID, threadID: savedChild.threadID)
         }
         if firstRestore, !restoredOrder.isEmpty {
             let restored = Set(restoredOrder)
@@ -102,7 +114,10 @@ final class CodexSubagentStore {
         let valid = verifiedChildren[tabID] ?? []
         discoveryOrder[tabID]?.removeAll { !valid.contains($0) }
         for id in children[tabID]?.keys.map({ $0 }) ?? [] where !valid.contains(id) {
-            if let removed = children[tabID]?.removeValue(forKey: id) { items.forget(tabID: removed.storeID) }
+            if let removed = children[tabID]?.removeValue(forKey: id) {
+                items.forget(tabID: removed.storeID)
+                transcriptRows.removeValue(forKey: removed.storeID)
+            }
         }
         publish(tabID: tabID)
     }
@@ -119,23 +134,21 @@ final class CodexSubagentStore {
 
     private func persist(tabID: UUID) {
         guard let cache, let parentThreadID = parentThreadIDs[tabID], restoredTabs.contains(tabID) else { return }
-        let snapshots = orderedChildren(tabID: tabID).map { threadID, child in
-            CodexSubagentHistoryCache.Child(
-                threadID: threadID, path: child.path, description: child.descriptor?.description,
-                agentType: child.descriptor?.agentType, toolUseID: child.descriptor?.toolUseID,
-                model: child.descriptor?.model, stoppedByUser: child.descriptor?.stoppedByUser ?? false,
-                status: Self.offlineStatus(child.status.rawValue).rawValue, modifiedAt: child.modifiedAt,
-                entries: items.snapshot(tabID: child.storeID, threadID: threadID)?.entries ?? []
-            )
+        let children = children[tabID] ?? [:]
+        let order = discoveryOrder[tabID] ?? []
+        pendingWrites[tabID] = {
+            await cache.schedule(tabID: tabID, parentThreadID: parentThreadID) {
+                order.compactMap { id in children[id]?.snapshot(threadID: id) }
+            }
         }
-        let previous = cacheWrites[tabID]
+        guard cacheWrites[tabID] == nil else { return }
         cacheWrites[tabID] = Task {
-            await previous?.value
-            await cache.schedule(tabID: tabID, parentThreadID: parentThreadID, children: snapshots)
+            while let write = pendingWrites.removeValue(forKey: tabID) { await write() }
+            cacheWrites.removeValue(forKey: tabID)
         }
     }
 
-    private static func offlineStatus(_ raw: String) -> TaskStatus {
+    private nonisolated static func offlineStatus(_ raw: String) -> TaskStatus {
         switch TaskStatus(rawValue: raw) {
         case .done: .done
         case .error: .error
@@ -145,6 +158,7 @@ final class CodexSubagentStore {
 
     func subagents(forTab tabID: UUID) -> [SubagentTranscript] {
         let values = orderedChildren(tabID: tabID).map { threadID, child in
+            if let row = transcriptRows[child.storeID] { return row }
             var transcript = items.transcript(forTab: child.storeID) ?? Transcript()
             transcript.model = child.descriptor?.model
             transcript.sessionID = threadID
@@ -155,7 +169,7 @@ final class CodexSubagentStore {
                     timestamp: nil
                 )]
             }
-            return SubagentTranscript(
+            let row = SubagentTranscript(
                 id: threadID,
                 transcript: transcript,
                 modifiedAt: child.modifiedAt,
@@ -163,6 +177,8 @@ final class CodexSubagentStore {
                 status: child.status,
                 provider: .codex
             )
+            transcriptRows[child.storeID] = row
+            return row
         }
         return statusOverrides.applying(values, tabID: tabID)
     }
@@ -286,7 +302,10 @@ final class CodexSubagentStore {
         let forgotten = children.removeValue(forKey: tabID)?.values.map { $0 } ?? []
         discoveryOrder.removeValue(forKey: tabID)
         completionTracker.forget(tabID: tabID)
-        for child in forgotten { items.forget(tabID: child.storeID) }
+        for child in forgotten {
+            items.forget(tabID: child.storeID)
+            transcriptRows.removeValue(forKey: child.storeID)
+        }
         taskIDs.removeValue(forKey: tabID)
         parentThreadIDs.removeValue(forKey: tabID)
         bindings.removeValue(forKey: tabID)
@@ -376,28 +395,48 @@ final class CodexSubagentStore {
         body(&child)
         if advanceRevision { child.revision += 1 }
         child.modifiedAt = .now
+        store(child, tabID: tabID, threadID: threadID)
+    }
+
+    private func store(_ value: Child, tabID: UUID, threadID: String) {
+        var child = value
+        child.linearRevision = items.linearRevision(forTab: child.storeID)
+        if cache != nil { child.readHistory = items.snapshotReader(tabID: child.storeID, threadID: threadID) }
+        transcriptRows.removeValue(forKey: child.storeID)
         children[tabID, default: [:]][threadID] = child
     }
 
     private func touch(tabID: UUID, threadID: String) {
+        var needsPublication = false
         update(tabID: tabID, threadID: threadID) { child in
-            if child.status == .notStarted || !child.hasLiveLifecycle { child.status = .working }
+            needsPublication = child.linearRevision != items.linearRevision(forTab: child.storeID)
+            if child.status == .notStarted || !child.hasLiveLifecycle {
+                child.status = .working
+                needsPublication = true
+            }
             child.hasLiveLifecycle = true
         }
-        publish(tabID: tabID)
+        if needsPublication {
+            publish(tabID: tabID)
+        } else {
+            persist(tabID: tabID)
+        }
     }
 
     private func publish(tabID: UUID) {
-        let subagents = subagents(forTab: tabID)
+        let rows = orderedChildren(tabID: tabID).map { threadID, child in
+            SubagentTranscript(id: threadID, transcript: Transcript(), modifiedAt: child.modifiedAt,
+                               descriptor: child.descriptor, status: child.status, provider: .codex)
+        }
+        let subagents = statusOverrides.applying(rows, tabID: tabID)
         ChatActivityPacing.keepSubagentPacers(
             tabID: tabID,
             working: Set(subagents.filter { $0.status == .working }.map(\.id))
         )
-        let evidence = subagents.flatMap { child in
+        linearActivity?.replaceChildren(tabID: tabID, evidence: subagents.flatMap { child in
             guard let storeID = children[tabID]?[child.id]?.storeID else { return [LinearEvidence]() }
             return items.linearEvidence(forTab: storeID, subagent: LinearSubagentRef(id: child.id, label: child.title))
-        }
-        linearActivity?.replaceChildren(tabID: tabID, evidence: evidence)
+        })
         let historical = Set(subagents.lazy.map(\.id).filter { self.children[tabID]?[$0]?.hasLiveLifecycle == false })
         completionTracker.observe(subagents, tabID: tabID, historicalIDs: historical)
         statusEngine.setSubagentActivity(tabID: tabID, working: subagents.contains { $0.status == .working })
