@@ -154,6 +154,12 @@ final class ChatListCommands {
         controller?.hold(pieceID: pieceID, overridingFollow: overridingFollow)
     }
 
+    /// Keeps a turn's row or group, and what it opens, in view through the
+    /// next change. See `ChatListController.toggle`.
+    func toggle(rowID: String, turnKey: String?, isExpanding: Bool) {
+        controller?.toggle(rowID: rowID, turnKey: turnKey, isExpanding: isExpanding)
+    }
+
     /// Scrolls to a piece that a collapsed turn may be hiding: expands the
     /// turn, then jumps once the piece is in the list. `turnKey` comes from
     /// `ChatTurnCollapse.turnKey(containing:in:)`.
@@ -292,6 +298,10 @@ final class ChatListController: NSObject {
     /// is, captured whenever the reader scrolls, so heights changing above
     /// them move nothing they can see.
     private var readerAnchor: (id: String, distance: CGFloat)?
+    /// A toggle waiting for the rebuild that opens or closes its row.
+    private var pendingToggle: PendingToggle?
+    /// What the last toggle opened, kept in view until its rows measure.
+    private var toggledItem: (rowID: String, endID: String)?
     private var easedOffset: CGFloat?
     private var isOwnScroll = false
     private var isLayingOut = false
@@ -362,6 +372,14 @@ final class ChatListController: NSObject {
         let generation: Int
         /// The row width its content was laid out and measured at.
         var width: CGFloat
+    }
+
+    private struct PendingToggle {
+        var rowID: String
+        var turnKey: String?
+        var isExpanding: Bool
+        var wasFollowing: Bool
+        var previousIDs: Set<String>
     }
 
     private struct Departure {
@@ -550,6 +568,7 @@ final class ChatListController: NSObject {
             next[piece.id] = .piece(piece)
         }
         if allowsDepartures { startDepartures(from: previous, staying: next) }
+        settleToggle()
         var returned: [String] = []
         for id in departing.keys where next[id] != nil {
             departing[id] = nil
@@ -906,6 +925,66 @@ final class ChatListController: NSObject {
         readerAnchor = (id: pieceID, distance: offset - model.slotTop(of: pieceID))
     }
 
+    /// A turn's row or group opening or closing, when the reader can see it.
+    /// If what it opens is the newest thing in the list and the reader was
+    /// following, the reader keeps following. Otherwise the row holds still,
+    /// and an opening then scrolls only as far as it takes to show all it
+    /// opened (`ChatToggleScroll`).
+    func toggle(rowID: String, turnKey: String?, isExpanding: Bool) {
+        pendingToggle = nil
+        toggledItem = nil
+        let offset = scrollView.contentView.bounds.origin.y
+        guard easedOffset == nil, model.visibleIDs(offset: offset).contains(rowID) else { return }
+        pendingToggle = PendingToggle(
+            rowID: rowID,
+            turnKey: turnKey,
+            isExpanding: isExpanding,
+            wasFollowing: isFollowing,
+            previousIDs: Set(inputs.pieces.map(\.id))
+        )
+        if !isFollowing { hold(pieceID: rowID, overridingFollow: true) }
+    }
+
+    /// Decides, from the pieces a toggle's rebuild brings, whether the reader
+    /// keeps following. Runs before those pieces are laid out.
+    private func settleToggle() {
+        guard let toggle = pendingToggle, let rowIndex = inputs.pieces.firstIndex(where: { $0.id == toggle.rowID }),
+              Set(inputs.pieces.map(\.id)) != toggle.previousIDs else { return }
+        pendingToggle = nil
+        let end = ChatToggleScroll.itemEnd(
+            after: rowIndex, in: inputs.pieces, turnKey: toggle.turnKey, previousIDs: toggle.previousIDs
+        )
+        if toggle.wasFollowing {
+            guard !ChatToggleScroll.endsAtBottom(end, in: inputs.pieces) else { return }
+            let offset = scrollView.contentView.bounds.origin.y
+            isFollowing = false
+            followDistance = 0
+            readerAnchor = (id: toggle.rowID, distance: offset - model.slotTop(of: toggle.rowID))
+        }
+        if toggle.isExpanding { toggledItem = (toggle.rowID, inputs.pieces[end].id) }
+    }
+
+    /// Scrolls what a toggle opened into view, again as its rows measure.
+    private func keepToggledItemInView() {
+        guard let item = toggledItem else { return }
+        guard model.index(of: item.rowID) != nil, model.index(of: item.endID) != nil, model.viewportHeight > 0 else {
+            toggledItem = nil
+            return
+        }
+        let offset = animator.scroll.map { resolve($0.target) } ?? scrollView.contentView.bounds.origin.y
+        let current = offset - model.slotTop(of: item.rowID)
+        let desired = ChatToggleScroll.distance(
+            current: current,
+            itemHeight: model.targetSpan(from: item.rowID, through: item.endID),
+            viewport: model.viewportHeight,
+            leadingInset: inputs.leadingInset,
+            trailingInset: inputs.trailingInset
+        )
+        if desired == -inputs.leadingInset || model.allMeasured(from: item.rowID, through: item.endID) { toggledItem = nil }
+        guard abs(desired - current) > 0.5 else { return }
+        scroll(to: .itemOffset(item.rowID, distance: desired), animated: true)
+    }
+
     /// Sets the follow state a finished scroll leaves behind.
     private func land(_ target: ChatListScrollTarget) {
         // Whatever follows the pinned prompt is on screen and measured by
@@ -985,6 +1064,7 @@ final class ChatListController: NSObject {
         pendingJump = nil
         pendingText = nil
         pendingRestore = nil
+        toggledItem = nil
         lastPlacedOffset = offset
         let distance = max(0, model.maxOffset - offset)
         isFollowing = distance <= ChatScrollAnchor.bottomTolerance
@@ -1219,6 +1299,7 @@ final class ChatListController: NSObject {
         model.viewportHeight = viewport
 
         applyPendingMeasurements()
+        keepToggledItemInView()
         if widthChanged, width > 0 { reestimateUnmeasured() }
         if width > 0 { remeasureStaleHosts(offset: clip.bounds.origin.y) }
 

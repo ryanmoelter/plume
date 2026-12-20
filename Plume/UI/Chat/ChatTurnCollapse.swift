@@ -237,11 +237,6 @@ enum ChatTurnCollapse {
         var pacer: ChatActivityPacer?
         /// The on-device summary of the turn. Set by `ChatTurnSummaries`.
         var summary: TurnSummaryDisplay?
-
-        /// A live turn's work grows at the bottom, so a reader following
-        /// the bottom keeps following it; any other turn holds the reader
-        /// on its toggle row.
-        var holdsReaderOnToggle: Bool { activity == nil }
     }
 
     /// What a live turn is doing, as its row names it. The working verb and

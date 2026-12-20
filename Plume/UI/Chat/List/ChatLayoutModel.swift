@@ -184,6 +184,18 @@ struct ChatLayoutModel {
         return CGRect(x: 0, y: top, width: measurementWidth, height: entry.displayHeight)
     }
 
+    /// The height the slots from `first` through `last` take once every
+    /// height has eased to its target.
+    func targetSpan(from first: String, through last: String) -> CGFloat {
+        guard let start = indexByID[first], let end = indexByID[last], start <= end else { return 0 }
+        return entries[start...end].reduce(0) { $0 + $1.item.topInset + $1.targetHeight + $1.item.bottomInset }
+    }
+
+    func allMeasured(from first: String, through last: String) -> Bool {
+        guard let start = indexByID[first], let end = indexByID[last], start <= end else { return true }
+        return entries[start...end].allSatisfy(\.hasMeasurement)
+    }
+
     var contentHeight: CGFloat { prefixSums[entries.count] }
 
     var totalHeight: CGFloat { contentHeight + slack + trailingInset }

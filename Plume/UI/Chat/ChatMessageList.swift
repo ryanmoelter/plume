@@ -295,21 +295,19 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         rebuildPieces()
     }
 
-    /// Holds the reader on the toggle row, which both directions leave in
-    /// place: the turn's work opens and closes below it. `key` is a turn's
-    /// key, or a live turn's group's piece id.
+    /// The turn's work opens and closes below the row, and the list keeps
+    /// what it opened in view (`ChatListController.toggle`). `key` is a
+    /// turn's key, or a live turn's group's piece id.
     private func toggleTurn(_ key: String) {
         if let row = pieces.first(where: { $0.id == key }), case .turnGroup(let group) = row.content {
-            // The group naming the activity grows at the bottom, so a reader
-            // following it keeps following.
-            commands.hold(pieceID: key, overridingFollow: group.activity == nil)
+            commands.toggle(rowID: key, turnKey: nil, isExpanding: !group.isExpanded)
             turnExpansion.setExpanded(!group.isExpanded, group: group.id, turn: group.turnKey)
             return
         }
         let id = ChatTurnCollapse.toggleID(key)
         guard let row = pieces.first(where: { $0.id == id }), case .turnToggle(let toggle) = row.content
         else { return }
-        commands.hold(pieceID: id, overridingFollow: toggle.holdsReaderOnToggle)
+        commands.toggle(rowID: id, turnKey: key, isExpanding: !toggle.isExpanded)
         // The overrides changing rebuilds the pieces.
         turnExpansion.setExpanded(!toggle.isExpanded, turn: key)
     }
