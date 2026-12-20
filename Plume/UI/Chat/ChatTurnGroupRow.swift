@@ -22,30 +22,20 @@ struct ChatTurnGroupRow: View, ThemedView {
 
     private func row(showing activity: ChatTurnCollapse.Activity?, at now: Date) -> some View {
         let live = group.isExpanded ? nil : activity
-        return Button {
-            onToggle?()
-        } label: {
-            HStack(spacing: 4) {
-                ChatActivityCaption(
-                    glyph: ChatTurnToggleRow.glyph(for: live),
-                    caption: caption(for: live),
-                    wipeKey: group.id,
-                    clockStart: live != nil && live != .waitingForYou ? group.startedAt ?? workStartedAt : nil,
-                    verbSeed: workStartedAt ?? group.startedAt,
-                    reservesGlyph: true
-                )
-                Image(systemName: "chevron.right")
-                    .imageScale(.small)
-                    .font(typography.caption.font)
-                    .emphasis(.subtle)
-                    .rotationEffect(.degrees(group.isExpanded ? 90 : 0))
-                    .animation(.easeOut(duration: 0.2), value: group.isExpanded)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+        return ChatTurnRowButton(
+            isExpanded: group.isExpanded,
+            help: group.isExpanded ? "Hide these steps" : "Show these steps",
+            onToggle: onToggle
+        ) {
+            ChatActivityCaption(
+                glyph: ChatTurnToggleRow.glyph(for: live),
+                caption: caption(for: live),
+                wipeKey: group.id,
+                clockStart: live != nil && live != .waitingForYou ? group.startedAt ?? workStartedAt : nil,
+                verbSeed: workStartedAt ?? group.startedAt,
+                reservesGlyph: true
+            )
         }
-        .buttonStyle(.plain)
-        .help(group.isExpanded ? "Hide these steps" : "Show these steps")
         .plumeID(
             AccessibilityID.chatTurnGroup,
             label: group.id,

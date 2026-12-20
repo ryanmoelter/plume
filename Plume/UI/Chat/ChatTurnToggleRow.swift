@@ -24,32 +24,22 @@ struct ChatTurnToggleRow: View, ThemedView {
 
     private func row(showing activity: ChatTurnCollapse.Activity?, at now: Date) -> some View {
         let showsProgress = activity != nil && !toggle.isExpanded
-        return Button {
-            onToggle?()
-        } label: {
-            HStack(spacing: 4) {
-                ChatActivityCaption(
-                    glyph: showsProgress ? Self.glyph(for: activity) : .none,
-                    caption: caption(for: activity),
-                    wipeKey: key,
-                    clockStart: showsProgress && activity != .waitingForYou
-                        ? toggle.startedAt ?? workStartedAt
-                        : nil,
-                    verbSeed: workStartedAt ?? toggle.startedAt,
-                    trailing: summaryTrailer(for: activity)
-                )
-                Image(systemName: "chevron.right")
-                    .imageScale(.small)
-                    .font(typography.caption.font)
-                    .emphasis(.secondary)
-                    .rotationEffect(.degrees(toggle.isExpanded ? 90 : 0))
-                    .animation(.easeOut(duration: 0.2), value: toggle.isExpanded)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+        return ChatTurnRowButton(
+            isExpanded: toggle.isExpanded,
+            help: toggle.isExpanded ? "Hide this turn's work" : "Show this turn's work",
+            onToggle: onToggle
+        ) {
+            ChatActivityCaption(
+                glyph: showsProgress ? Self.glyph(for: activity) : .none,
+                caption: caption(for: activity),
+                wipeKey: key,
+                clockStart: showsProgress && activity != .waitingForYou
+                    ? toggle.startedAt ?? workStartedAt
+                    : nil,
+                verbSeed: workStartedAt ?? toggle.startedAt,
+                trailing: summaryTrailer(for: activity)
+            )
         }
-        .buttonStyle(.plain)
-        .help(toggle.isExpanded ? "Hide this turn's work" : "Show this turn's work")
         .plumeID(
             AccessibilityID.chatTurnToggle,
             label: key,
