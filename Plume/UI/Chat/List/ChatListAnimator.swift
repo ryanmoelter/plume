@@ -15,6 +15,9 @@ final class ChatListAnimator: NSObject {
         var to: CGFloat
         var start: TimeInterval
         var duration: TimeInterval
+        /// Slow at both ends rather than only at the end, so a long fold
+        /// reads as one motion instead of a drop and a crawl.
+        var isSymmetric = false
 
         func value(at now: TimeInterval) -> CGFloat {
             from + (to - from) * progress(at: now)
@@ -22,8 +25,8 @@ final class ChatListAnimator: NSObject {
 
         func progress(at now: TimeInterval) -> CGFloat {
             guard duration > 0 else { return 1 }
-            let t = min(max((now - start) / duration, 0), 1)
-            return ChatListAnimator.easeOut(CGFloat(t))
+            let t = CGFloat(min(max((now - start) / duration, 0), 1))
+            return isSymmetric ? ChatListAnimator.easeInOut(t) : ChatListAnimator.easeOut(t)
         }
 
         func isFinished(at now: TimeInterval) -> Bool {
@@ -85,8 +88,16 @@ final class ChatListAnimator: NSObject {
 
     var isAnimating: Bool { !eases.isEmpty || scroll != nil }
 
-    func ease(_ key: String, from: CGFloat, to: CGFloat, duration: TimeInterval) {
-        eases[key] = Ease(from: from, to: to, start: CACurrentMediaTime(), duration: duration)
+    /// An ease with a `delay` holds at `from` until it starts.
+    func ease(
+        _ key: String,
+        from: CGFloat,
+        to: CGFloat,
+        duration: TimeInterval,
+        delay: TimeInterval = 0,
+        isSymmetric: Bool = false
+    ) {
+        eases[key] = Ease(from: from, to: to, start: CACurrentMediaTime() + delay, duration: duration, isSymmetric: isSymmetric)
         resume()
     }
 

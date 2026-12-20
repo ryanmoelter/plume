@@ -108,6 +108,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     /// brings some, so a piece has time to mount and read it — an id left
     /// here after the row has measured itself does nothing.
     @State private var arrivals: Set<String> = []
+    @State private var delayedArrivals: Set<String> = []
 
     /// The replies still revealing after their turn ended, keyed to where
     /// each is headed. The working indicator stays until they get there.
@@ -215,6 +216,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 workStartedAt: liveTurnStartedAt ?? tabID.flatMap { StatusEngine.shared.workStarted(forTab: $0) },
                 linkDirectory: linkDirectory,
                 arrivals: arrivals,
+                delayedArrivals: delayedArrivals,
                 handoffs: handoffs
             ),
             revealModel: revealModel,
@@ -503,7 +505,10 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         let handoffs = ChatListMotion.handoffs(previous: shownPieces, current: shown) { rows[$0] ?? departing[$0] }
         shownOptimisticRows = rows.filter { OptimisticRow.isOptimistic(messageID: $0.key) }
         let arrived = ChatListMotion.arrivals(previous: previousPieceIDs, current: ids).subtracting(handoffs.keys)
-        if !arrived.isEmpty { arrivals = arrived }
+        if !arrived.isEmpty {
+            arrivals = arrived
+            delayedArrivals = ChatListMotion.delayedArrivals(previous: shownPieces, current: shown, arrivals: arrived)
+        }
         previousPieceIDs = ids
         self.handoffs = ChatListMotion.handoffs(handoffs, carrying: self.handoffs, current: ids)
         shownPieces = shown

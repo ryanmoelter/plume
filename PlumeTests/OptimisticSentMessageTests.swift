@@ -447,7 +447,8 @@ struct OptimisticSentMessageTests {
     @Test func theWorkingIndicatorHandsOffToTheLiveGroup() {
         func row(expanded: Bool, live: Bool = true) -> ChatPiece {
             let group = ChatTurnCollapse.Group(
-                id: "a1/1/group", turnKey: "u1", isExpanded: expanded, label: "Read a file", activity: live ? .working : nil
+                id: "a1/1/group", turnKey: "u1", isExpanded: expanded,
+                first: .init(messageID: "a1", block: 1), last: .init(messageID: "a1", block: 1), activity: live ? .working : nil
             )
             return ChatPiece(id: group.id, messageID: "a1", role: .assistant, content: .turnGroup(group), wash: .none)
         }
@@ -458,6 +459,27 @@ struct OptimisticSentMessageTests {
         #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false)], rows: rows([])) == ["a1/1/group": indicator.id])
         #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: true), indicator], rows: rows([])).isEmpty)
         #expect(ChatListMotion.handoffs(previous: previous, current: [user, row(expanded: false, live: false)], rows: rows([])).isEmpty)
+    }
+
+    /// When text settles the live group and the indicator returns below
+    /// it in one build, the indicator waits out the group's label wipe so
+    /// two working captions never show at once.
+    @Test func theReturningIndicatorWaitsForTheSettlingGroup() {
+        func group(live: Bool) -> ChatPiece {
+            let group = ChatTurnCollapse.Group(
+                id: "a1/1/group", turnKey: "u1", isExpanded: false,
+                first: .init(messageID: "a1", block: 1), last: .init(messageID: "a1", block: 1), activity: live ? .working : nil
+            )
+            return ChatPiece(id: group.id, messageID: "a1", role: .assistant, content: .turnGroup(group), wash: .none)
+        }
+        let indicator = ChatPiece(id: ChatPieceSplitter.workingID, messageID: ChatPieceSplitter.workingID, role: .assistant, content: .working, wash: .none)
+        let text = piece("a2/0", message: "a2", role: .assistant)
+        let current = [group(live: false), text, indicator]
+
+        #expect(ChatListMotion.delayedArrivals(previous: [group(live: true)], current: current, arrivals: [text.id, indicator.id])
+            == [indicator.id])
+        #expect(ChatListMotion.delayedArrivals(previous: [group(live: false)], current: current, arrivals: [text.id, indicator.id]).isEmpty)
+        #expect(ChatListMotion.delayedArrivals(previous: [group(live: true)], current: current, arrivals: [text.id]).isEmpty)
     }
 
     /// The indicator's id returns every turn, so its pair lives only for

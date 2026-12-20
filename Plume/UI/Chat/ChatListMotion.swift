@@ -6,6 +6,49 @@ import Foundation
 /// A piece that has just arrived starts at zero height, and that growth is
 /// what pushes the conversation up.
 enum ChatListMotion {
+    /// How long the working indicator waits to grow in under a live group
+    /// that just settled: about as long as the group's wipe takes to clear
+    /// its live caption (`FadeWipeText.wipe`).
+    static let indicatorHandoffDelay: TimeInterval = 0.3
+
+    /// How long a fold takes to close up `height` points of rows: a
+    /// quick base plus a term in the square root, capped, so a short fold
+    /// stays brisk and a tall one is slower without dragging.
+    static func foldDuration(height: CGFloat) -> TimeInterval {
+        min(foldBase + foldPerRootPoint * sqrt(max(height, 0)), foldCap)
+    }
+
+    static let foldBase: TimeInterval = 0.3
+    static let foldCap: TimeInterval = 0.75
+    /// Reaches the cap at 900 pt, about a laptop viewport of folded rows.
+    static let foldPerRootPoint: TimeInterval = 0.015
+
+    /// A folding row's opacity at `progress` through its close-up. It
+    /// stays readable through the first half and fades over the rest, so
+    /// the rows visibly close up rather than vanish.
+    static func foldOpacity(progress: CGFloat) -> CGFloat {
+        let fade = min(max((progress - 0.5) / 0.5, 0), 1)
+        return 1 - fade * fade
+    }
+
+    /// The arrivals that wait `indicatorHandoffDelay` before growing in:
+    /// the working indicator, when the live group above it settled in the
+    /// same build because text followed it. The group's caption is still
+    /// wiping from the activity to "Worked for", so an indicator growing in
+    /// at once would read live beside it.
+    static func delayedArrivals(previous: [ChatPiece], current: [ChatPiece], arrivals: Set<String>) -> Set<String> {
+        guard arrivals.contains(ChatPieceSplitter.workingID) else { return [] }
+        let wasLive = Set(previous.compactMap { piece -> String? in
+            guard case .turnGroup(let group) = piece.content, group.activity != nil, !group.isExpanded else { return nil }
+            return group.id
+        })
+        let settled = current.contains { piece in
+            guard case .turnGroup(let group) = piece.content else { return false }
+            return wasLive.contains(group.id) && group.activity == nil
+        }
+        return settled ? [ChatPieceSplitter.workingID] : []
+    }
+
     /// The ids in `current` that `previous` did not have.
     ///
     /// Empty on the first build, which has no previous ids: a tab opening

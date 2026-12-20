@@ -23,6 +23,8 @@ struct ChatListInputs: Equatable {
     /// Resolves relative paths in a clicked link.
     var linkDirectory: URL?
     var arrivals: Set<String> = []
+    /// Arrivals that wait `ChatListMotion.indicatorHandoffDelay` first.
+    var delayedArrivals: Set<String> = []
     /// New piece ids keyed to the optimistic pieces they take over from
     /// (`ChatListMotion.handoffs`), for this update only.
     var handoffs: [String: String] = [:]
@@ -388,6 +390,9 @@ final class ChatListController: NSObject {
         /// Its place in the pieces it left, so several departing after the
         /// same piece keep their order.
         let order: Int
+        /// Part of a fold rather than an indicator leaving, so it closes up
+        /// on the fold's curve.
+        let isFold: Bool
         var isCollapsing = false
     }
 
@@ -612,8 +617,16 @@ final class ChatListController: NSObject {
         for id in returned {
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
         }
-        for (id, departure) in departing where !departure.isCollapsing {
-            beginCollapse(id, topInset: departure.piece.paysInsetOutside ? departure.piece.topInset : 0)
+        let starting = departing.filter { !$0.value.isCollapsing }
+        let foldHeight = starting.values.reduce(0) { total, departure in
+            guard departure.isFold else { return total }
+            return total + model.displayHeight(of: departure.piece.id) + insetFoldedIn(departure)
+        }
+        let foldDuration = ChatListMotion.foldDuration(height: foldHeight)
+        for (id, departure) in starting {
+            beginCollapse(
+                id, topInset: insetFoldedIn(departure), duration: departure.isFold ? foldDuration : 0.2, isFold: departure.isFold
+            )
         }
         for id in Array(hosts.keys) where next[id] == nil { free(id, force: true) }
         consumedArrivals = consumedArrivals.intersection(next.keys)
@@ -1132,8 +1145,9 @@ final class ChatListController: NSObject {
                 host.state.containerHeight = value
                 if arriving.contains(key) {
                     host.view.alphaValue = ease.progress(at: now)
-                } else if departing[key] != nil {
-                    host.view.alphaValue = 1 - ease.progress(at: now)
+                } else if let departure = departing[key] {
+                    let progress = ease.progress(at: now)
+                    host.view.alphaValue = departure.isFold ? ChatListMotion.foldOpacity(progress: progress) : 1 - progress
                 }
             } else {
                 model.setDisplayHeight(value, for: key)
@@ -1193,21 +1207,26 @@ final class ChatListController: NSObject {
         guard inputs.animate, model.viewportHeight > 0, documentView.window != nil else { return }
         let handedOver = Set(inputs.handoffs.values)
         let shownTurns = Set(inputs.pieces.lazy.compactMap(\.turnKey))
+        let foldsMove = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var survivor: String?
         for (index, piece) in previous.enumerated() {
             if next[piece.id] != nil {
                 survivor = piece.id
                 continue
             }
-            let departs = !handedOver.contains(piece.id) && piece.content.isActivityIndicator
-                || piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
-                || piece.turnKey.map(shownTurns.contains) == true
-            guard departs, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
-            departing[piece.id] = Departure(piece: piece, after: survivor, order: index)
+            let isIndicator = !handedOver.contains(piece.id) && piece.content.isActivityIndicator
+            let isFold = foldsMove && piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
+                || foldsMove && piece.turnKey.map(shownTurns.contains) == true
+            guard isIndicator || isFold, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
+            departing[piece.id] = Departure(piece: piece, after: survivor, order: index, isFold: isFold)
         }
     }
 
-    private func beginCollapse(_ id: String, topInset: CGFloat) {
+    private func insetFoldedIn(_ departure: Departure) -> CGFloat {
+        departure.piece.paysInsetOutside ? departure.piece.topInset : 0
+    }
+
+    private func beginCollapse(_ id: String, topInset: CGFloat, duration: TimeInterval, isFold: Bool) {
         guard let host = hosts[id] else {
             departing[id] = nil
             return
@@ -1217,7 +1236,7 @@ final class ChatListController: NSObject {
         let from = model.displayHeight(of: id) + topInset
         model.setDisplayHeight(from, for: id)
         host.state.containerHeight = from
-        animator.ease(id, from: from, to: 0, duration: 0.2)
+        animator.ease(id, from: from, to: 0, duration: duration, isSymmetric: isFold)
     }
 
     private func finishArrival(_ id: String) {
@@ -1501,7 +1520,8 @@ final class ChatListController: NSObject {
             model.setDisplayHeight(0, for: id)
             view.alphaValue = 0
             state.containerHeight = 0
-            animator.ease(id, from: 0, to: measured, duration: 0.2)
+            let delay = inputs.delayedArrivals.contains(id) ? ChatListMotion.indicatorHandoffDelay : 0
+            animator.ease(id, from: 0, to: measured, duration: 0.2, delay: delay)
         } else if hadMeasurement, before != measured {
             // Realized again after its state was lost, at a different size.
             animateHeight(of: id, from: before, to: measured)
