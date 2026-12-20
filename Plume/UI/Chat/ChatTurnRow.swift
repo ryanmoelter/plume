@@ -21,6 +21,8 @@ struct ChatTurnRow<Label: ChatTurnCollapse.RowLabel>: View, ThemedView {
     let controlID: String
     let help: (show: String, hide: String)
     let onToggle: (() -> Void)?
+    /// What the row this one took over from read (`caption(of:)`).
+    var wipesFrom: String? = nil
 
     var body: some View {
         TimelineView(ChatActivityPacerSchedule(pacer: label.activity == nil ? nil : label.pacer)) { context in
@@ -42,7 +44,8 @@ struct ChatTurnRow<Label: ChatTurnCollapse.RowLabel>: View, ThemedView {
                         ? label.startedAt ?? workStartedAt
                         : nil,
                     verbSeed: workStartedAt ?? label.startedAt,
-                    trailing: summaryTrailer(for: activity)
+                    trailing: summaryTrailer(for: activity),
+                    wipesFrom: wipesFrom
                 )
                 Image(systemName: "chevron.right")
                     .imageScale(.small)
@@ -61,15 +64,24 @@ struct ChatTurnRow<Label: ChatTurnCollapse.RowLabel>: View, ThemedView {
         .listItemPadding(vertical: false)
     }
 
+    /// The words a row shows at `now`, for a row taking over from it to
+    /// wipe from. Nil while it shows the working verb, which rotates.
+    static func caption(of label: Label, at now: Date = Date()) -> String? {
+        guard let activity = displayedActivity(of: label, at: now) else {
+            return label.summary?.oneLine ?? ChatTurnCollapse.label(duration: label.duration)
+        }
+        return activity == .waitingForYou ? "Waiting for you" : activity.toolLabel
+    }
+
     static func displayedActivity(of label: Label, at now: Date) -> ChatTurnCollapse.Activity? {
         guard let activity = label.activity else { return nil }
         return label.pacer?.displayed(at: now) ?? activity
     }
 
-    /// `collapsed: Worked for 1m 34s`, or `collapsed, live: Bash: npm test`
-    /// while the turn works, naming the activity on screen. While the label
-    /// is still catching up, ` | latest: <activity>` names the newest one.
-    /// A summary the row shows adds `, summary: <text>`.
+    /// `collapsed: Worked for 1m 34s`, or `collapsed, live: Bash: npm test · 3s`
+    /// while the turn works, naming the activity on screen and the clock
+    /// beside it. While the label is still catching up, ` | latest: <activity>`
+    /// names the newest one. A summary the row shows adds `, summary: <text>`.
     static func controlValue(of label: Label, at now: Date = Date()) -> String {
         let state = label.isExpanded ? "expanded" : "collapsed"
         let summary = summaryControlSuffix(of: label)
@@ -77,7 +89,10 @@ struct ChatTurnRow<Label: ChatTurnCollapse.RowLabel>: View, ThemedView {
             return "\(state): \(ChatTurnCollapse.label(duration: label.duration))\(summary)"
         }
         let shown = displayedActivity(of: label, at: now) ?? latest
-        let value = "\(state), live: \(shown.controlDescription)"
+        let clock = label.isExpanded || shown == .waitingForYou
+            ? nil
+            : label.startedAt.map { " · \(ChatTurnCollapse.formatted(max(0, now.timeIntervalSince($0))))" }
+        let value = "\(state), live: \(shown.controlDescription)\(clock ?? "")"
         return (shown == latest ? value : "\(value) | latest: \(latest.controlDescription)") + summary
     }
 

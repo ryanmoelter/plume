@@ -30,6 +30,12 @@ struct ChatPieceView: View, ThemedView {
     /// group whose piece id it is. Nil leaves every turn as the splitter
     /// laid it out.
     var onToggleTurn: ((String) -> Void)? = nil
+    /// Set on a piece folding away, which draws all of its text: the fold
+    /// moves its message's reveal back to what still shows.
+    var showsWhole = false
+    /// What the row this piece took over from read, for a turn's row to
+    /// wipe from.
+    var wipesFrom: String? = nil
 
     @State private var isHovered = false
     @Environment(\.chatRevealModel) private var revealModel
@@ -178,7 +184,8 @@ struct ChatPieceView: View, ThemedView {
                 key: piece.turnKey ?? piece.id,
                 controlID: AccessibilityID.chatTurnToggle,
                 help: ("Show this turn's work", "Hide this turn's work"),
-                onToggle: turnToggle
+                onToggle: turnToggle,
+                wipesFrom: wipesFrom
             )
         case let .turnGroup(group):
             ChatTurnRow(
@@ -216,7 +223,7 @@ struct ChatPieceView: View, ThemedView {
     /// Where this piece sits along its message's reveal. Nil for the
     /// working indicator, which is not part of the message.
     private var reveal: ChatRevealContext? {
-        guard piece.role == .assistant, !piece.content.isActivityIndicator,
+        guard !showsWhole, piece.role == .assistant, !piece.content.isActivityIndicator,
               let messageReveal = revealModel?.reveal(for: piece.messageID) else { return nil }
         return ChatRevealContext(reveal: messageReveal, offset: piece.revealOffset)
     }

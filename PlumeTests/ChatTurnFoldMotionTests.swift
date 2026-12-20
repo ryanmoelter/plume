@@ -52,6 +52,38 @@ struct ChatTurnFoldMotionTests {
         #expect(!controller.realizedIDs.contains(step.id))
     }
 
+    /// Every row of a fold closes up on one symmetric curve, timed by the
+    /// height of all of them together.
+    @Test func aFoldTimesEveryRowByTheirHeightTogether() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let toggle = piece(ChatTurnCollapse.toggleID("u1"), content: .turnToggle(ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: false)))
+        let work = (0..<6).map { index in
+            piece("a\(index)/0", content: .markdown(.paragraph("A step of the turn, long enough to wrap onto a second line here."), index: 0))
+        }
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0))
+        controller.update(ChatListInputs(pieces: work + [reply]))
+        layOut(controller)
+        let shown = work.filter { controller.realizedIDs.contains($0.id) }
+        try #require(shown.count == work.count)
+        let height = shown.reduce(0) { $0 + controller.displayHeight(of: $1.id) }
+        try #require(height > 100)
+
+        controller.update(ChatListInputs(pieces: [toggle, reply]))
+        layOut(controller)
+        let eases = work.compactMap { controller.heightEase(of: $0.id) }
+        #expect(eases.count == work.count)
+        let duration = ChatListMotion.foldDuration(height: height)
+        for ease in eases {
+            #expect(ease.isSymmetric)
+            #expect(abs(ease.duration - duration) < 0.05)
+        }
+    }
+
     private func makeList() -> (ChatListController, NSWindow) {
         let controller = ChatListController()
         let window = NSWindow(

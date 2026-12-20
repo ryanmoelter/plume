@@ -60,4 +60,29 @@ struct ChatListMotionTests {
         #expect(ChatListMotion.foldOpacity(progress: 0.75) == 0.75)
         #expect(ChatListMotion.foldOpacity(progress: 1) == 0)
     }
+
+    /// The turn's last group hands off to the turn's row as the turn folds
+    /// at its end, and the pair is never carried to a later build.
+    @Test func theLastGroupHandsOffToTheTurnRow() {
+        func group(_ message: String) -> ChatPiece {
+            let place = ChatTurnCollapse.GroupPlace(messageID: message, block: 1)
+            let group = ChatTurnCollapse.Group(
+                id: ChatTurnCollapse.Group.id(messageID: message, block: 1), turnKey: "u1",
+                isExpanded: false, first: place, last: place
+            )
+            return ChatPiece(id: group.id, messageID: message, role: .assistant, content: .turnGroup(group), wash: .none)
+        }
+        func text(_ id: String) -> ChatPiece {
+            ChatPiece(id: id, messageID: id, role: .assistant, content: .markdown(.paragraph(id), index: 0), wash: .none)
+        }
+        let toggle = ChatPiece(
+            id: ChatTurnCollapse.toggleID("u1"), messageID: "a1", role: .assistant,
+            content: .turnToggle(ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: false)), wash: .none
+        )
+        let previous = [text("a1/0"), group("a1"), text("a2/0"), group("a2"), text("reply")]
+        let current = [toggle, text("reply")]
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current) { _ in nil }
+        #expect(handoffs == [toggle.id: group("a2").id])
+        #expect(ChatListMotion.handoffs([:], carrying: handoffs, current: current.map(\.id)).isEmpty)
+    }
 }

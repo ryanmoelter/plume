@@ -930,7 +930,7 @@ struct ChatTurnCollapseTests {
         #expect(settled?.duration == 6)
         #expect(settled.map { ChatTurnRow.controlValue(of: $0) } == "collapsed: Worked for 6s")
         #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(20))
-        #expect(plan.newest.liveGroup.map { ChatTurnRow.controlValue(of: $0) } == "collapsed, live: Read: a file")
+        #expect(plan.newest.liveGroup.map { ChatTurnRow.controlValue(of: $0, at: start.addingTimeInterval(25)) } == "collapsed, live: Read: a file · 5s")
     }
 
     /// Codex items carry no times, so a group, like a Codex turn, reads

@@ -35,6 +35,9 @@ struct ChatActivityCaption: View, ThemedView {
     /// Dimmed text after the caption that never truncates, such as a
     /// summarized turn's duration.
     var trailing: String?
+    /// The text a row this one took over from showed, which the caption
+    /// wipes from as it appears.
+    var wipesFrom: String?
 
     /// The glyph's room is part of the wiped line, so a glyph coming or
     /// going moves the text inside the wipe rather than sliding it; the
@@ -56,7 +59,8 @@ struct ChatActivityCaption: View, ThemedView {
         wipeKey: AnyHashable? = nil,
         clockStart: Date? = nil,
         verbSeed: Date? = nil,
-        trailing: String? = nil
+        trailing: String? = nil,
+        wipesFrom: String? = nil
     ) {
         self.glyph = glyph
         self.caption = caption
@@ -64,6 +68,7 @@ struct ChatActivityCaption: View, ThemedView {
         self.clockStart = clockStart
         self.verbSeed = verbSeed
         self.trailing = trailing
+        self.wipesFrom = wipesFrom
         _glyphPresence = State(initialValue: glyph == .none ? 0 : 1)
         _shownGlyph = State(initialValue: glyph)
         _clockPresence = State(initialValue: clockStart == nil ? 0 : 1)
@@ -80,6 +85,7 @@ struct ChatActivityCaption: View, ThemedView {
                 HStack(spacing: 0) {
                     FadeWipeText(
                         Line(glyph: glyph, text: text(at: context.date), trailing: trailing),
+                        from: wipesFrom.map { Line(glyph: glyph, text: $0) },
                         key: wipeKey,
                         width: .follows
                     ) { line in

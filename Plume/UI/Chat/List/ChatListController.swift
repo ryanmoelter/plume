@@ -324,6 +324,9 @@ final class ChatListController: NSObject {
     /// indicator, or the rows a collapsing agent message hides — each keyed
     /// to the nearest piece above it that stays.
     private var departing: [String: Departure] = [:]
+    /// What each turn's row taking over from a group in this rebuild should
+    /// wipe from.
+    private var handedOverCaptions: [String: String] = [:]
     private var publishedVisibleIDs: Set<String> = []
     private var pendingPin: String?
     /// A piece to jump to once a rebuild brings it, from `scrollWhenPresent`.
@@ -386,6 +389,9 @@ final class ChatListController: NSObject {
         /// Part of a fold rather than an indicator leaving, so it closes up
         /// on the fold's curve.
         let isFold: Bool
+        /// An indicator leaving as a fold starts: it drops out of sight at
+        /// once, so it never reads beside the turn's row taking over.
+        var hidesAtOnce = false
         var isCollapsing = false
     }
 
@@ -587,8 +593,12 @@ final class ChatListController: NSObject {
                 layoutItems.append(ChatLayoutItem(id: piece.id, estimatedHeight: 0))
             }
         }
+        handedOverCaptions = [:]
         for piece in inputs.pieces {
             let predecessor = inputs.handoffs[piece.id].flatMap { items[$0] == nil ? nil : $0 }
+            if let predecessor, case .piece(let old) = items[predecessor], case .turnGroup(let group) = old.content {
+                handedOverCaptions[piece.id] = ChatTurnRow.caption(of: group)
+            }
             layoutItems.append(ChatLayoutItem(
                 id: piece.id,
                 topInset: piece.paysInsetOutside ? piece.topInset : 0,
@@ -616,7 +626,9 @@ final class ChatListController: NSObject {
             return total + model.displayHeight(of: departure.piece.id) + insetFoldedIn(departure)
         }
         let foldDuration = ChatListMotion.foldDuration(height: foldHeight)
+        let folds = starting.values.contains(where: \.isFold)
         for (id, departure) in starting {
+            if folds, !departure.isFold { departing[id]?.hidesAtOnce = true }
             beginCollapse(
                 id, topInset: insetFoldedIn(departure), duration: departure.isFold ? foldDuration : 0.2, isFold: departure.isFold
             )
@@ -1140,7 +1152,8 @@ final class ChatListController: NSObject {
                     host.view.alphaValue = ease.progress(at: now)
                 } else if let departure = departing[key] {
                     let progress = ease.progress(at: now)
-                    host.view.alphaValue = departure.isFold ? ChatListMotion.foldOpacity(progress: progress) : 1 - progress
+                    host.view.alphaValue = departure.hidesAtOnce ? 0
+                        : departure.isFold ? ChatListMotion.foldOpacity(progress: progress) : 1 - progress
                 }
             } else {
                 model.setDisplayHeight(value, for: key)
@@ -1207,7 +1220,8 @@ final class ChatListController: NSObject {
                 survivor = piece.id
                 continue
             }
-            let isIndicator = !handedOver.contains(piece.id) && piece.content.isActivityIndicator
+            guard !handedOver.contains(piece.id) else { continue }
+            let isIndicator = piece.content.isActivityIndicator
             let isFold = foldsMove && piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
                 || foldsMove && piece.turnKey.map(shownTurns.contains) == true
             guard isIndicator || isFold, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
@@ -1226,6 +1240,9 @@ final class ChatListController: NSObject {
         }
         departing[id]?.isCollapsing = true
         finishArrival(id)
+        if isFold, let item = items[id] {
+            host.view.rootView = makeRoot(for: item, id: id, state: host.state, generation: host.generation)
+        }
         let from = model.displayHeight(of: id) + topInset
         model.setDisplayHeight(from, for: id)
         host.state.containerHeight = from
@@ -1666,6 +1683,8 @@ final class ChatListController: NSObject {
             }.id(id))
         case let .piece(piece):
             let onOpenPlan = onOpenPlan
+            let showsWhole = departing[id]?.isFold == true
+            let wipesFrom = handedOverCaptions[id]
             // Through the controller rather than captured, so a mounted row
             // calls whichever closure the list holds now.
             let onToggleAgentMessage: (String) -> Void = { [weak self] key in self?.onToggleAgentMessage(key) }
@@ -1677,7 +1696,9 @@ final class ChatListController: NSObject {
                     onNaturalHeight: onMeasure,
                     onOpenPlan: onOpenPlan,
                     onToggleAgentMessage: onToggleAgentMessage,
-                    onToggleTurn: onToggleTurn
+                    onToggleTurn: onToggleTurn,
+                    showsWhole: showsWhole,
+                    wipesFrom: wipesFrom
                 )
                 .listItemPadding(bleed: true, vertical: false)
             }.id(id))

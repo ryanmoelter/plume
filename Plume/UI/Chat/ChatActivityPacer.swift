@@ -12,7 +12,8 @@ import Foundation
 /// the label never falls further behind than that. Once a turn has shown a
 /// call, the label keeps it between calls until the next one arrives, so
 /// the working verb shows only before the turn's first call. Waiting for
-/// the user, waiting on subagents and the turn finishing show at once.
+/// the user, waiting on subagents and the turn finishing show at once, and
+/// the calls left unanswered through a wait arrive once it ends.
 /// A new turn's first call reads as the working verb for `leadIn` first.
 /// A turn met partway through, as when a running task opens after launch,
 /// shows only its newest call (`isMetPartway`), and a turn that stops and wakes again picks
@@ -100,10 +101,16 @@ struct ChatActivityPacer: Equatable {
                 ? now.addingTimeInterval(Self.leadIn)
                 : nil
         }
-        if activity.map(Self.bypassesQueue) ?? true || shown.map(Self.bypassesQueue) ?? false {
-            seenCalls.formUnion(calls.map(\.id))
+        if activity.map(Self.bypassesQueue) ?? true {
+            // A call waiting on the user arrives once it is let through, so
+            // a call approved and answered at once still names itself.
+            seenCalls.formUnion(calls.filter { activity == nil || $0.isAnswered }.map(\.id))
             show(activity, at: now)
             return
+        }
+        if shown.map(Self.bypassesQueue) == true {
+            shown = nil
+            shownAt = .distantPast
         }
         for call in calls where seenCalls.insert(call.id).inserted {
             enqueue(call.activity, at: now)

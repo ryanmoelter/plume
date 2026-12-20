@@ -232,6 +232,7 @@ enum ChatTurnCollapse {
         var summary: TurnSummaryDisplay?
 
         static func id(messageID: String, block: Int) -> String { "\(messageID)/\(block)/group" }
+        static func isID(_ id: String) -> Bool { id.hasSuffix("/group") }
     }
 
     /// What a turn's row and a group's row read: activity while live,
