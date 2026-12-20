@@ -141,7 +141,7 @@ nonisolated enum CommandModeRunner {
             if isFirst { ended.signal() }
         }
         let cancelTimeout = scheduler.schedule(after: timeout) { end(.timedOut) }
-        finished.notify(queue: .global(qos: .userInitiated)) { end(.exited) }
+        finished.notify(queue: BlockingWork.timers) { end(.exited) }
         ended.wait()
         cancelTimeout()
 
