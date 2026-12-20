@@ -9,11 +9,11 @@ import os
 /// in memory and outliving the chat's views, so a remount never asks again
 /// and a finished turn whose digest is unchanged is never summarized twice.
 /// Only a turn that has stopped has a row to summarize. Bullets show only
-/// while it is collapsed, since an expanded turn shows no bullets. Only turns whose rows are on
-/// screen are asked about, and a rebuild reads only those turns and the
-/// newest, so its cost doesn't grow with the transcript. A failure leaves
-/// the usual label; a model that threw is asked again after the throttle's
-/// interval.
+/// while it is collapsed, since an expanded turn shows no bullets. Only
+/// turns whose rows are on screen are asked about, and a rebuild reads only
+/// those turns and the newest, so its cost doesn't grow with the
+/// transcript. A failure leaves the usual label; a model that threw is
+/// asked again after the throttle's interval.
 @MainActor
 @Observable
 final class ChatTurnSummaries {

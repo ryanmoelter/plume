@@ -904,8 +904,6 @@ enum ChatTurnCollapse {
         return last
     }
 
-    /// Where the closing run of text and images begins, skipping blocks that
-    /// draw nothing.
     /// A turn that ends at a question or plan keeps the run of text and
     /// images just before the call as its reply, so the question keeps the
     /// context it was asked in. The run may start in an earlier message.
@@ -926,6 +924,8 @@ enum ChatTurnCollapse {
         return context
     }
 
+    /// Where the closing run of text and images begins, skipping blocks that
+    /// draw nothing.
     private static func finalReplyStart(of blocks: [ChatBlock]) -> Int {
         var start = blocks.count
         for index in blocks.indices.reversed() {
