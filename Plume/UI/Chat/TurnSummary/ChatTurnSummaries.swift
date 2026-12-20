@@ -3,7 +3,7 @@ import Observation
 import os
 
 /// The turn summary for one tab: asks the model about the rows on screen,
-/// a finished turn's or a live turn's group, and puts its answers on them.
+/// a finished turn's or a group's, and puts its answers on them.
 /// A row is keyed by its turn's key or its group's id.
 ///
 /// A summary is cached per row with the hash of the digest it came from,
@@ -157,18 +157,22 @@ final class ChatTurnSummaries {
         }
         visit(&plan.earlier.toggles, always: false)
         visit(&plan.newest.toggles, always: true)
-        for (messageID, member) in plan.newest.members where !member.groups.isEmpty {
-            for (block, group) in member.groups {
-                let key = group.id
-                if group.activity != nil || isVisible(key, rowID: key) || queue.contains(key),
-                   let candidate = candidate(for: group, in: context) {
-                    next[key] = candidate
+        func visitGroups(in turns: inout ChatTurnCollapse.Turns) {
+            for messageID in turns.groupedMessageIDs {
+                for (block, group) in turns.members[messageID]?.groups ?? [:] {
+                    let key = group.id
+                    if group.activity != nil || isVisible(key, rowID: key) || queue.contains(key),
+                       let candidate = candidate(for: group, in: context) {
+                        next[key] = candidate
+                    }
+                    turns.members[messageID]?.groups[block]?.summary = shown(
+                        for: key, mode: mode, isFinished: group.activity == nil
+                    )
                 }
-                plan.newest.members[messageID]?.groups[block]?.summary = shown(
-                    for: key, mode: mode, isFinished: group.activity == nil
-                )
             }
         }
+        visitGroups(in: &plan.earlier)
+        visitGroups(in: &plan.newest)
         proposal = Proposal(mode: mode, candidates: next, context: context)
     }
 
@@ -216,9 +220,11 @@ final class ChatTurnSummaries {
             && isVisible(toggle.turnKey, rowID: ChatTurnCollapse.toggleID(toggle.turnKey)) {
             candidates[toggle.turnKey] = candidate(for: toggle, in: context)
         }
-        for group in context.plan.newest.members.values.lazy.flatMap(\.groups.values)
-        where candidates[group.id] == nil && isVisible(group.id, rowID: group.id) {
-            candidates[group.id] = candidate(for: group, in: context)
+        for turns in [context.plan.earlier, context.plan.newest] {
+            for group in turns.groupedMessageIDs.lazy.compactMap({ turns.members[$0] }).flatMap(\.groups.values)
+            where candidates[group.id] == nil && isVisible(group.id, rowID: group.id) {
+                candidates[group.id] = candidate(for: group, in: context)
+            }
         }
     }
 

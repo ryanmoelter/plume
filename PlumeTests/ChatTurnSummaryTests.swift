@@ -771,21 +771,32 @@ struct ChatTurnSummaryTests {
         #expect(model.digests.last?.contains("Done: Read: b.swift") == true)
     }
 
-    /// An expanded turn draws no bullets, but its row still shows one line.
+    /// An expanded turn draws no bullets, but its row still shows one
+    /// line, and the collapsed groups it shows are summarized like any
+    /// settled group on screen.
     @Test func anExpandedTurnGetsNoBulletsButStillOneLine() async {
         let model = StubTurnSummaryModel()
+        model.replies = [.success("- Read a.swift")]
         let store = makeStore(model)
-        var expanded = plan(finishedTurn, status: .awaitingReply, expanded: true)
-        store.annotate(&expanded, messages: finishedTurn, mode: .bullets)
-        store.commit()
-        await store.idle()
-        #expect(model.digests.isEmpty)
-
-        expanded = plan(finishedTurn, status: .awaitingReply, expanded: true)
-        store.annotate(&expanded, messages: finishedTurn, mode: .oneLine)
-        store.commit()
-        await store.idle()
+        func annotated(_ mode: TurnSummaryMode) async -> ChatTurnCollapse.Plan {
+            var expanded = plan(finishedTurn, status: .awaitingReply, expanded: true)
+            store.annotate(&expanded, messages: finishedTurn, mode: mode)
+            store.commit()
+            await store.idle()
+            expanded = plan(finishedTurn, status: .awaitingReply, expanded: true)
+            store.annotate(&expanded, messages: finishedTurn, mode: mode)
+            return expanded
+        }
+        let bullets = await annotated(.bullets)
+        #expect(toggle(of: bullets)?.summary == nil)
+        #expect(bullets.member("a1")?.groups[0]?.summary == .bullets(["Read a.swift"]))
         #expect(model.digests.count == 1)
+
+        model.replies = [.success("Fixed the race")]
+        let oneLine = await annotated(.oneLine)
+        #expect(toggle(of: oneLine)?.summary == .oneLine("Fixed the race"))
+        #expect(oneLine.member("a1")?.groups[0]?.summary == .oneLine("Fixed the race"))
+        #expect(model.digests.count == 3)
     }
 
     /// A rebuild reads the newest turn and the ones on screen, and a turn

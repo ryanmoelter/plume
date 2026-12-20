@@ -648,26 +648,27 @@ struct ChatFindTurnFoldingTests {
         #expect(model.findOpenedTurns == ["u1"])
     }
 
-    /// Folding a live turn drops find's override rather than writing a
-    /// collapse, so the turn goes back to live-turn collapse's default.
+    /// A live turn shows its work in two steps whatever its override, and
+    /// folding drops find's override rather than writing a collapse, so the
+    /// finished turn goes back to the default.
     @Test func foldingALiveTurnLeavesItToItsDefault() {
         let expansion = ChatTurnExpansion()
         let messages = [
             message("u1", .user, "go"),
             ChatMessage(id: "a1", role: .assistant, blocks: [.thinking("hm")], timestamp: nil, isLive: true),
         ]
-        func isExpanded() -> Bool {
+        func showsGroups() -> Bool {
             ChatTurnCollapse.plan(for: messages, status: .working, policy: .init(overrides: expansion.overrides))
-                .newest.liveGroup == nil
+                .newest.liveGroup != nil
         }
-        #expect(isExpanded() == false)
+        #expect(showsGroups())
 
         #expect(expansion.expandForFind(turn: "u1"))
-        #expect(isExpanded() == true)
+        #expect(showsGroups())
 
         #expect(expansion.foldForFind(turn: "u1"))
         #expect(expansion.overrides.isEmpty)
-        #expect(isExpanded() == false)
+        #expect(showsGroups())
     }
 
     @Test func aTurnFindOpenedMovesWithItsSentRow() {

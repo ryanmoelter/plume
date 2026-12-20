@@ -36,9 +36,10 @@ enum ChatTurnCollapse {
         /// than from when the CLI took the copy in, so its clock never jumps
         /// back at the swap.
         var sentAt: [String: Date] = [:]
-        /// The groups the reader opened in each live turn, by group id, keyed
-        /// by turn.
-        var expandedGroups: [String: Set<String>] = [:]
+        /// Groups the reader expanded (true) or collapsed (false) by hand,
+        /// by group id, keyed by turn. A group starts as the setting says:
+        /// collapsed while `collapsesFinishedTurns` is on.
+        var groupOverrides: [String: [String: Bool]] = [:]
 
         static let disabled = Policy(isEnabled: false)
 
@@ -46,7 +47,7 @@ enum ChatTurnCollapse {
         mutating func moveOverrides(_ moves: [String: String]) {
             for (old, new) in moves {
                 if let value = overrides.removeValue(forKey: old) { overrides[new] = value }
-                if let value = expandedGroups.removeValue(forKey: old) { expandedGroups[new] = value }
+                if let value = groupOverrides.removeValue(forKey: old) { groupOverrides[new] = value }
             }
         }
 
@@ -136,6 +137,9 @@ enum ChatTurnCollapse {
     struct Turns: Equatable {
         /// Every message in a turn's work, by id.
         var members: [String: Member] = [:]
+        /// The members with group rows, in order, so a reader of groups
+        /// skips the rest.
+        var groupedMessageIDs: [String] = []
         /// The toggle row each turn opens with, keyed by the id of the
         /// turn's first message.
         var toggles: [String: Toggle] = [:]
@@ -192,8 +196,8 @@ enum ChatTurnCollapse {
 
     struct Member: Equatable {
         var turnKey: String
-        /// Block indices the collapsed turn leaves out. Empty while the turn
-        /// is expanded.
+        /// Block indices the turn leaves out: all its work while collapsed,
+        /// and what its collapsed groups fold while shown in two steps.
         var hiddenBlocks: IndexSet = []
         /// Every block the message draws is hidden, so the splitter skips it.
         var isHidden = false
@@ -201,7 +205,7 @@ enum ChatTurnCollapse {
         var groups: [Int: Group] = [:]
     }
 
-    /// A run of a live collapsed turn's work between the text it shows,
+    /// A run of a turn's work between the text it shows in two steps,
     /// folded behind one row: everything the turn would hide but text,
     /// across message boundaries, until something the turn shows breaks it.
     /// Its row reads as a turn's does (`RowLabel`).
@@ -385,22 +389,28 @@ enum ChatTurnCollapse {
         // one whose reply the list holds open while it reveals.
         let hasStopped = isFinished || !isNewest || ending == .endedByReply || replyIsFinal
             || work.last?.endsTurn == true && !status.wantsAttention
-        // A turn with nothing but text to fold has nothing to show again.
-        var steps = Steps(hiddenBlocks: folded.hidesWork ? folded.hiddenBlocks : [:])
-        if !hasStopped {
-            steps = folded.hidesWork && !isExpanded
-                ? self.steps(of: work, hiding: folded.hiddenBlocks, turnKey: key, expanded: policy.expandedGroups[key] ?? [])
-                : Steps()
+        // A live turn, and a stopped one the reader expanded, show their
+        // work in two steps: text, and the runs between it behind groups. A
+        // collapsed stopped turn hides all of it. A turn with nothing but
+        // text to fold has nothing to show again.
+        let steps = if !folded.hidesWork {
+            Steps()
+        } else if hasStopped && !isExpanded {
+            Steps(hiddenBlocks: folded.hiddenBlocks)
+        } else {
+            self.steps(
+                of: work, hiding: folded.hiddenBlocks, turnKey: key,
+                overrides: policy.groupOverrides[key] ?? [:], expandedByDefault: !policy.collapsesFinishedTurns
+            )
         }
         for message in work {
             var member = Member(turnKey: key)
-            if !isExpanded {
-                member.groups = steps.groups[message.id] ?? [:]
-                if let blocks = steps.hiddenBlocks[message.id] {
-                    member.hiddenBlocks = blocks
-                    member.isHidden = member.groups.isEmpty && message.blocks.indices.allSatisfy {
-                        blocks.contains($0) || !ChatBlockSpacing.isRendered(message.blocks[$0])
-                    }
+            member.groups = steps.groups[message.id] ?? [:]
+            if !member.groups.isEmpty { turns.groupedMessageIDs.append(message.id) }
+            if let blocks = steps.hiddenBlocks[message.id] {
+                member.hiddenBlocks = blocks
+                member.isHidden = member.groups.isEmpty && message.blocks.indices.allSatisfy {
+                    blocks.contains($0) || !ChatBlockSpacing.isRendered(message.blocks[$0])
                 }
             }
             turns.members[message.id] = member
@@ -604,30 +614,36 @@ enum ChatTurnCollapse {
 
     static func isAsk(_ message: ChatMessage) -> Bool { askID(of: message) != nil }
 
-    /// The group of a live turn that hides a piece: the nearest of
-    /// `groupIDs` opening at or before the piece's block, with nothing the
-    /// live turn shows in between. Nil for a piece the turn shows.
+    /// The group that hides a piece in a turn shown in two steps: the
+    /// group opening at the first block of the piece's run, which nothing
+    /// the turn shows breaks. Nil for a piece the turn shows. `groupIDs`,
+    /// when given, limits the answer to groups the list draws.
+    ///
+    /// It needs no plan, so find can name the group inside a collapsed turn
+    /// before expanding the turn builds it.
     static func groupID(
         hiding pieceID: String,
         messageID: String,
         in messages: [ChatMessage],
-        among groupIDs: Set<String>
+        among groupIDs: Set<String>? = nil
     ) -> String? {
-        guard !groupIDs.isEmpty, pieceID.hasPrefix(messageID + "/"),
+        guard groupIDs?.isEmpty != true, pieceID.hasPrefix(messageID + "/"),
               let index = messages.lastIndex(where: { $0.id == messageID }),
               let block = Int(pieceID.dropFirst(messageID.count + 1).prefix { $0.isNumber }),
               messages[index].blocks.indices.contains(block) else { return nil }
+        var runStart: String?
+        func drawn(_ id: String?) -> String? { id.flatMap { groupIDs?.contains($0) != false ? $0 : nil } }
         for position in stride(from: index, through: 0, by: -1) {
             let message = messages[position]
             let last = position == index ? block : message.blocks.count - 1
             for blockIndex in stride(from: last, through: 0, by: -1) {
-                let id = Group.id(messageID: message.id, block: blockIndex)
-                if groupIDs.contains(id) { return id }
                 let candidate = message.blocks[blockIndex]
-                if ChatBlockSpacing.isRendered(candidate), showsWhileLive(candidate, role: message.role) { return nil }
+                guard ChatBlockSpacing.isRendered(candidate) else { continue }
+                if showsWhileLive(candidate, role: message.role) { return drawn(runStart) }
+                runStart = Group.id(messageID: message.id, block: blockIndex)
             }
         }
-        return nil
+        return drawn(runStart)
     }
 
     /// Whether a collapsed live turn shows the block, which ends a group:
@@ -792,8 +808,8 @@ enum ChatTurnCollapse {
         return fold
     }
 
-    /// What a live collapsed turn hides, and the groups its runs of work
-    /// fold behind, keyed by message.
+    /// What a turn shown in two steps hides, and the groups its runs of
+    /// work fold behind, keyed by message.
     struct Steps: Equatable {
         var hiddenBlocks: [String: IndexSet] = [:]
         var groups: [String: [Int: Group]] = [:]
@@ -801,21 +817,23 @@ enum ChatTurnCollapse {
         var trailing: GroupPlace?
     }
 
-    /// A live collapsed turn shows the text `hidden` would fold, and gathers
-    /// each run of the rest, which anything shown breaks, behind a group row
-    /// before the run's first block. An expanded group hides nothing.
+    /// A turn shown in two steps shows the text `hidden` would fold, and
+    /// gathers each run of the rest, which anything shown breaks, behind a
+    /// group row before the run's first block. An expanded group hides
+    /// nothing.
     static func steps(
         of work: ArraySlice<ChatMessage>,
         hiding hidden: [String: IndexSet],
         turnKey: String,
-        expanded: Set<String>
+        overrides: [String: Bool] = [:],
+        expandedByDefault: Bool = false
     ) -> Steps {
         var steps = Steps()
         var run: [(message: ChatMessage, index: Int)] = []
         func close() {
             guard let first = run.first, let last = run.last else { return }
             let id = Group.id(messageID: first.message.id, block: first.index)
-            let isExpanded = expanded.contains(id)
+            let isExpanded = overrides[id] ?? expandedByDefault
             let span = span(of: run)
             steps.groups[first.message.id, default: [:]][first.index] = Group(
                 id: id,

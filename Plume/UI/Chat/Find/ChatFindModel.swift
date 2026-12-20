@@ -471,10 +471,8 @@ final class ChatFindModel {
     }
 
     private func group(hiding match: ChatFindMatch, turn key: String?) -> String? {
-        guard let key, let commands, let messageID = corpus?.messageIDs[match.pieceID], let inputs else { return nil }
-        return ChatTurnCollapse.groupID(
-            hiding: match.pieceID, messageID: messageID, in: inputs.messages, among: commands.groupIDs(turn: key)
-        )
+        guard key != nil, let messageID = corpus?.messageIDs[match.pieceID], let inputs else { return nil }
+        return ChatTurnCollapse.groupID(hiding: match.pieceID, messageID: messageID, in: inputs.messages)
     }
 
     private func turnKey(of match: ChatFindMatch) -> String? {

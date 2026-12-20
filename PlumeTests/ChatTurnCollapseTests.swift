@@ -113,13 +113,43 @@ struct ChatTurnCollapseTests {
         #expect(!result.contains { $0.messageID == "a1" || $0.messageID == "a2" })
     }
 
-    @Test func expandingRestoresEveryPieceAfterTheRow() {
+    /// An expanded turn shows its work in two steps, as a live one does:
+    /// its text, and each run between behind a collapsed group.
+    @Test func expandingShowsTheTurnInTwoSteps() {
         let expanded = pieces(conversation, policy: .init(overrides: ["u1": true, "u2": true]))
-        let plain = ChatPieceSplitter.pieces(for: conversation, status: .awaitingReply, hiddenToolUseIDs: [], dimensions: dimensions)
-        #expect(expanded.filter { $0.id != "u1/turn" && $0.id != "u2/turn" }.map(\.id) == plain.map(\.id))
+        #expect(expanded.map(\.id) == [
+            "u1/0/0", "u1/turn", "a1/0/group", "a1/1/0", "a1/2/group", "a3/1/0", "a3/1/1",
+            "u2/0/0", "u2/turn", "a4/0/group", "a4/1/0"
+        ])
         let collapsed = pieces(conversation)
         #expect(Set(collapsed.map(\.id)).isSubset(of: Set(expanded.map(\.id))))
+    }
+
+    @Test func expandingEveryGroupRestoresEveryPieceAfterTheRow() {
+        let groups = ["u1": ["a1/0/group": true, "a1/2/group": true], "u2": ["a4/0/group": true]]
+        let expanded = pieces(conversation, policy: .init(overrides: ["u1": true, "u2": true], groupOverrides: groups))
+        let plain = ChatPieceSplitter.pieces(for: conversation, status: .awaitingReply, hiddenToolUseIDs: [], dimensions: dimensions)
+        let rows: Set<String> = ["u1/turn", "u2/turn", "a1/0/group", "a1/2/group", "a4/0/group"]
+        #expect(expanded.filter { !rows.contains($0.id) }.map(\.id) == plain.map(\.id))
         #expect(expanded.firstIndex { $0.id == "u1/turn" } == 1)
+    }
+
+    /// A group the reader opened while the turn worked keeps its id, so
+    /// it is still open when they expand the finished turn.
+    @Test func aGroupOpenedWhileLiveStaysOpenOnceFinished() {
+        let groups = ["u1": ["a1/2/group": true]]
+        let live = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init(groupOverrides: groups))
+        #expect(live.newest.liveGroup?.isExpanded == true)
+        let finished = liveTurn + [message("a9", .assistant, [.markdown("Done.")], at: 40, stop: endTurn)]
+        let collapsed = ChatTurnCollapse.plan(for: finished, status: .awaitingReply, policy: .init(groupOverrides: groups))
+        #expect(collapsed.member("a1")?.groups.isEmpty == true)
+        let expanded = ChatTurnCollapse.plan(
+            for: finished, status: .awaitingReply, policy: .init(overrides: ["u1": true], groupOverrides: groups)
+        )
+        #expect(expanded.member("a1")?.groups[0]?.isExpanded == false)
+        #expect(expanded.member("a1")?.groups[2]?.isExpanded == true)
+        #expect(expanded.member("a1")?.groups[2]?.activity == nil)
+        #expect(expanded.member("a1")?.hiddenBlocks == [0])
     }
 
     @Test func workPiecesAndTheRowCarryTheTurnKey() {
@@ -747,7 +777,7 @@ struct ChatTurnCollapseTests {
         let plan = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
         for id in ["skill", "note", "peer", "event"] { #expect(plan.member(id)?.isHidden == true) }
 
-        let expanded = pieces(messages, policy: .init(overrides: ["u1": true]))
+        let expanded = pieces(messages, policy: .init(overrides: ["u1": true], groupOverrides: ["u1": ["a1/0/group": true]]))
         for id in ["skill", "note", "peer", "event"] { #expect(expanded.contains { $0.messageID == id }) }
     }
 
@@ -869,9 +899,11 @@ struct ChatTurnCollapseTests {
         ))
         #expect(plan.member("a1")?.hiddenBlocks == [0, 2])
         #expect(plan.member("a2")?.isHidden == true)
+        // With collapsing off, groups start expanded, so nothing is hidden.
         let off = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init(collapsesFinishedTurns: false))
         #expect(off.toggle(before: "a1") == nil)
-        #expect(off.member("a1") == ChatTurnCollapse.Member(turnKey: "u1"))
+        #expect(off.member("a1")?.groups.values.map(\.isExpanded) == [true, true])
+        #expect(off.member("a1")?.hiddenBlocks.isEmpty == true)
         #expect(!off.suppressesWorkingIndicator)
     }
 
@@ -936,7 +968,7 @@ struct ChatTurnCollapseTests {
     /// Opening a group shows its steps in place, and the turn's activity
     /// moves to the working indicator while the newest group is open.
     @Test func anOpenedGroupShowsItsSteps() {
-        let policy = ChatTurnCollapse.Policy(expandedGroups: ["u1": ["a1/2/group"]])
+        let policy = ChatTurnCollapse.Policy(groupOverrides: ["u1": ["a1/2/group": true]])
         let plan = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: policy)
         #expect(plan.member("a1")?.hiddenBlocks == [0])
         #expect(plan.member("a2")?.isHidden == false)
@@ -1000,9 +1032,12 @@ struct ChatTurnCollapseTests {
         #expect(ending.map(\.id) == finished.map(\.id))
     }
 
+    /// A live turn shows its work in two steps whatever its override, which
+    /// applies once it stops.
     @Test func anOverrideHoldsWhileLiveAndAfter() {
         let policy = ChatTurnCollapse.Policy(overrides: ["u1": true])
-        #expect(ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: policy).member("a1") == ChatTurnCollapse.Member(turnKey: "u1"))
+        #expect(ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: policy).member("a1")
+            == ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init()).member("a1"))
         let finished = conversation.prefix(4) + [message("u2", .user, [.markdown("Next")], at: 200)]
         #expect(ChatTurnCollapse.plan(for: Array(finished), status: .awaitingReply, policy: policy).toggle(before: "a1")?.isExpanded == true)
     }
@@ -1236,11 +1271,11 @@ struct ChatTurnCollapseTests {
         #expect(!collapsed.contains { $0.content.isActivityIndicator })
         #expect(collapsed.map(\.id) == ["u1/0/0", "a1/0/group", "a1/1/0", "a1/2/group"])
 
-        let opened = pieces(liveTurn, status: .working, policy: .init(expandedGroups: ["u1": ["a1/2/group"]]))
+        let opened = pieces(liveTurn, status: .working, policy: .init(groupOverrides: ["u1": ["a1/2/group": true]]))
         #expect(opened.map(\.id) == ["u1/0/0", "a1/0/group", "a1/1/0", "a1/2/group", "a1/2", "a2/0", ChatPieceSplitter.workingID])
 
-        let expanded = pieces(liveTurn, status: .working, policy: .init(overrides: ["u1": true]))
-        #expect(expanded.last?.id == ChatPieceSplitter.workingID)
+        let overridden = pieces(liveTurn, status: .working, policy: .init(overrides: ["u1": true]))
+        #expect(overridden.map(\.id) == collapsed.map(\.id))
     }
 
     /// The reply streaming under a collapsed row is still in flight, so it
@@ -1277,10 +1312,10 @@ struct ChatTurnCollapseTests {
         var expanded = false
         for _ in 0..<6 {
             expanded.toggle()
-            let result = pieces(liveTurn, status: .working, policy: .init(overrides: ["u1": expanded]))
+            let result = pieces(liveTurn, status: .working, policy: .init(groupOverrides: ["u1": ["a1/2/group": expanded]]))
             #expect(Set(result.map(\.id)).count == result.count)
             #expect(result.contains { $0.content.isActivityIndicator } == expanded)
-            #expect(result.contains { if case .turnGroup = $0.content { true } else { false } } == !expanded)
+            #expect(result.contains { $0.id == "a2/0" } == expanded)
         }
     }
 
@@ -1597,7 +1632,10 @@ struct ChatTurnCollapseTests {
         commands.controller = controller
         let plan = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init())
         controller.update(ChatListInputs(pieces: pieces(liveTurn, status: .working), tabID: tabID))
-        let groups = commands.groupIDs(turn: "u1")
+        let groups = Set(controller.inputs.pieces.compactMap { piece -> String? in
+            guard case .turnGroup(let group) = piece.content else { return nil }
+            return group.id
+        })
         #expect(groups == ["a1/0/group", "a1/2/group"])
         #expect(plan.newest.liveGroup?.id == "a1/2/group")
 
@@ -1605,7 +1643,7 @@ struct ChatTurnCollapseTests {
         #expect(group == "a1/2/group")
         commands.reveal(pieceID: "a2/0", turnKey: "u1", group: group)
         let expansion = ChatTurnExpansion.forTab(tabID)
-        #expect(expansion.expandedGroups == ["u1": ["a1/2/group"]])
+        #expect(expansion.groupOverrides == ["u1": ["a1/2/group": true]])
         #expect(expansion.overrides.isEmpty)
         #expect(controller.awaitedJump == "a2/0")
 
@@ -1613,7 +1651,38 @@ struct ChatTurnCollapseTests {
         #expect(commands.expandTurnForFind("u1", group: "a1/0/group"))
         #expect(expansion.isOpenedByFind(turn: "u1"))
         #expect(expansion.foldForFind(turn: "u1"))
-        #expect(expansion.expandedGroups.isEmpty)
+        #expect(expansion.groupOverrides == ["u1": ["a1/2/group": false]])
+    }
+
+    /// Find reaching into a finished, collapsed turn expands the turn and
+    /// opens only the group holding the match, and folds both back.
+    @Test func findOpensTheTurnAndOnlyTheGroupHoldingTheMatch() {
+        let tabID = UUID()
+        defer { ChatTurnExpansion.forget(tabID: tabID) }
+        let controller = ChatListController()
+        defer { controller.tearDown() }
+        let commands = ChatListCommands()
+        commands.controller = controller
+        controller.update(ChatListInputs(pieces: pieces(conversation), tabID: tabID))
+
+        let group = ChatTurnCollapse.groupID(hiding: "a2/0", messageID: "a2", in: conversation)
+        #expect(group == "a1/2/group")
+        #expect(commands.revealMatch(ChatFindMatch(pieceID: "a2/0", range: 0..<1), turnKey: "u1", group: group, obstructedTop: 0))
+        let expansion = ChatTurnExpansion.forTab(tabID)
+        #expect(expansion.overrides == ["u1": true])
+        #expect(expansion.groupOverrides == ["u1": ["a1/2/group": true]])
+
+        #expect(expansion.foldForFind(turn: "u1"))
+        #expect(expansion.overrides.isEmpty)
+        #expect(expansion.groupOverrides.isEmpty)
+    }
+
+    /// Without the groups the list draws, the group is the one opening at
+    /// the first block of the piece's run.
+    @Test func theGroupHidingAPieceNeedsNoPlan() {
+        #expect(ChatTurnCollapse.groupID(hiding: "a1/0", messageID: "a1", in: liveTurn) == "a1/0/group")
+        #expect(ChatTurnCollapse.groupID(hiding: "a2/0", messageID: "a2", in: liveTurn) == "a1/2/group")
+        #expect(ChatTurnCollapse.groupID(hiding: "a1/1/0", messageID: "a1", in: liveTurn) == nil)
     }
 
     /// A piece the live turn shows, such as its text, is in no group.
@@ -1646,7 +1715,7 @@ struct ChatTurnCollapseTests {
         #expect(!commands.expandTurnForFind("u1"))
         #expect(!commands.revealMatch(ChatFindMatch(pieceID: "a1/1/0", range: 0..<3), turnKey: "u1", reopening: true, obstructedTop: 0))
         #expect(ChatTurnExpansion.forTab(tabID).overrides.isEmpty)
-        #expect(ChatTurnExpansion.forTab(tabID).expandedGroups.isEmpty)
+        #expect(ChatTurnExpansion.forTab(tabID).groupOverrides.isEmpty)
     }
 
     /// The group naming the live activity mounts with the plan, as the

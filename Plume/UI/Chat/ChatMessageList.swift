@@ -244,7 +244,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         .onChange(of: pendingToolUseIDs) { rebuildPieces() }
         .onChange(of: rebuildRequest) { rebuildPieces() }
         .onChange(of: turnExpansion.overrides) { rebuildPieces() }
-        .onChange(of: turnExpansion.expandedGroups) { rebuildPieces() }
+        .onChange(of: turnExpansion.groupOverrides) { rebuildPieces() }
         .onChange(of: settings.collapsesFinishedTurns) { rebuildPieces() }
         .onChange(of: turnSummaryInputs) { rebuildPieces() }
         .background { LiveMessageObserver(tabID: tabID, onChange: scheduleStreamRebuild) }
@@ -346,7 +346,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             collapsesFinishedTurns: settings.collapsesFinishedTurns,
             overrides: turnExpansion.overrides,
             sentAt: turnExpansion.sentAt,
-            expandedGroups: turnExpansion.expandedGroups
+            groupOverrides: turnExpansion.groupOverrides
         )
     }
 

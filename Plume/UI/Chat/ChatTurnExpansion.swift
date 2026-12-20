@@ -15,16 +15,16 @@ import Foundation
 @Observable
 final class ChatTurnExpansion {
     private(set) var overrides: [String: Bool] = [:]
-    /// `ChatTurnCollapse.Policy.expandedGroups`: the live turns' groups the
-    /// reader opened.
-    private(set) var expandedGroups: [String: Set<String>] = [:]
+    /// `ChatTurnCollapse.Policy.groupOverrides`. They outlast the turn
+    /// going from live to finished, since a group's id stays the same.
+    private(set) var groupOverrides: [String: [String: Bool]] = [:]
     /// `ChatTurnCollapse.Policy.sentAt`: when the user sent each turn whose
     /// optimistic row a transcript copy replaced, keyed by the copy.
     @ObservationIgnored private(set) var sentAt: [String: Date] = [:]
     /// The turns find opened, each with the override it replaced.
     @ObservationIgnored private var openedByFind: [String: ReplacedOverride] = [:]
-    /// The live turns' groups find opened, by turn.
-    @ObservationIgnored private var groupsOpenedByFind: [String: Set<String>] = [:]
+    /// The groups find opened, each with the override it replaced, by turn.
+    @ObservationIgnored private var groupsOpenedByFind: [String: [String: ReplacedOverride]] = [:]
 
     private struct ReplacedOverride {
         var value: Bool?
@@ -37,10 +37,9 @@ final class ChatTurnExpansion {
     }
 
     func setExpanded(_ isExpanded: Bool, group id: String, turn key: String) {
-        groupsOpenedByFind[key]?.remove(id)
-        var groups = expandedGroups[key] ?? []
-        if isExpanded { groups.insert(id) } else { groups.remove(id) }
-        expandedGroups[key] = groups.isEmpty ? nil : groups
+        groupsOpenedByFind[key]?[id] = nil
+        guard groupOverrides[key]?[id] != isExpanded else { return }
+        groupOverrides[key, default: [:]][id] = isExpanded
     }
 
     /// Moves the turn an optimistic row opened to the key of the transcript
@@ -67,7 +66,7 @@ final class ChatTurnExpansion {
         let sentTimes = Dictionary(departed.map { ($0.id, $0.timestamp) }) { first, _ in first }
         for (old, new) in ChatListMotion.pairs(departed: ordered, arrived: arrived) {
             if let value = overrides.removeValue(forKey: old) { overrides[new] = value }
-            if let groups = expandedGroups.removeValue(forKey: old) { expandedGroups[new] = groups }
+            if let groups = groupOverrides.removeValue(forKey: old) { groupOverrides[new] = groups }
             if let replaced = openedByFind.removeValue(forKey: old) { openedByFind[new] = replaced }
             if let groups = groupsOpenedByFind.removeValue(forKey: old) { groupsOpenedByFind[new] = groups }
             if let sent = sentTimes[old] ?? nil { sentAt[new] = sent }
@@ -86,12 +85,12 @@ final class ChatTurnExpansion {
         return true
     }
 
-    /// Opens one group of a live turn for find, which folds it again with
-    /// the turn. Returns false when the group is already open.
+    /// Opens one group for find, which folds it again with the turn.
+    /// Returns false when an override already holds it open.
     func expandForFind(group id: String, turn key: String) -> Bool {
-        guard expandedGroups[key]?.contains(id) != true else { return false }
-        expandedGroups[key, default: []].insert(id)
-        groupsOpenedByFind[key, default: []].insert(id)
+        guard groupOverrides[key]?[id] != true else { return false }
+        groupsOpenedByFind[key, default: [:]][id] = ReplacedOverride(value: groupOverrides[key]?[id])
+        groupOverrides[key, default: [:]][id] = true
         return true
     }
 
@@ -99,10 +98,11 @@ final class ChatTurnExpansion {
     /// opened. Returns false, changing nothing, once the turn has passed to
     /// the reader.
     func foldForFind(turn key: String) -> Bool {
-        let groups = groupsOpenedByFind.removeValue(forKey: key) ?? []
+        let groups = groupsOpenedByFind.removeValue(forKey: key) ?? [:]
         if !groups.isEmpty {
-            let remaining = (expandedGroups[key] ?? []).subtracting(groups)
-            expandedGroups[key] = remaining.isEmpty ? nil : remaining
+            var remaining = groupOverrides[key] ?? [:]
+            for (id, replaced) in groups { remaining[id] = replaced.value }
+            groupOverrides[key] = remaining.isEmpty ? nil : remaining
         }
         guard let replaced = openedByFind.removeValue(forKey: key) else { return !groups.isEmpty }
         if overrides[key] != replaced.value { overrides[key] = replaced.value }

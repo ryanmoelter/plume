@@ -120,14 +120,6 @@ final class ChatListCommands {
     var topPieceID: String? { controller?.topPieceID }
     var shownPieceIDs: [String] { controller?.inputs.pieces.map(\.id) ?? [] }
 
-    /// The ids of the live turn's group rows the list shows, open or not.
-    func groupIDs(turn key: String) -> Set<String> {
-        Set(controller?.inputs.pieces.compactMap { piece -> String? in
-            guard case .turnGroup(let group) = piece.content, group.turnKey == key else { return nil }
-            return group.id
-        } ?? [])
-    }
-
     func focusComposer() {
         controller?.focusComposer()
     }
@@ -167,10 +159,10 @@ final class ChatListCommands {
     /// `ChatTurnCollapse.turnKey(containing:in:)`.
     ///
     /// Only a collapsed turn gets an override: an open turn needs none, and
-    /// one on a turn with no row yet would open it once it gains one. A live
-    /// turn has no row, so `group`, the one of its groups hiding the piece
-    /// (`ChatTurnCollapse.groupID(hiding:messageID:in:among:)`), opens
-    /// instead.
+    /// one on a turn with no row yet would open it once it gains one.
+    /// `group`, the group hiding the piece
+    /// (`ChatTurnCollapse.groupID(hiding:messageID:in:among:)`), opens too,
+    /// and alone in a live turn, which has no row.
     func reveal(pieceID: String, turnKey: String?, group: String? = nil) {
         expandIfCollapsed(turnKey, group: group)
         controller?.scrollWhenPresent(to: pieceID)
@@ -180,6 +172,7 @@ final class ChatListCommands {
         guard let turnKey, let controller, let tabID = controller.inputs.tabID else { return }
         if controller.isCollapsed(turn: turnKey) {
             ChatTurnExpansion.forTab(tabID).setExpanded(true, turn: turnKey)
+            if let group { ChatTurnExpansion.forTab(tabID).setExpanded(true, group: group, turn: turnKey) }
         } else if let group, controller.isCollapsed(group: group) {
             ChatTurnExpansion.forTab(tabID).setExpanded(true, group: group, turn: turnKey)
         }
@@ -187,18 +180,18 @@ final class ChatListCommands {
 
     private func expandForFindIfCollapsed(_ turnKey: String?, group: String?) -> Bool {
         guard let turnKey, let controller else { return false }
-        if controller.isCollapsed(turn: turnKey) { return reopenForFind(turnKey, group: nil) }
+        if controller.isCollapsed(turn: turnKey) { return reopenForFind(turnKey, group: group) }
         guard let group, controller.isCollapsed(group: group) else { return false }
-        return reopenForFind(turnKey, group: group)
+        return reopenForFind(turnKey, group: group, opensTurn: false)
     }
 
-    private func reopenForFind(_ turnKey: String?, group: String?) -> Bool {
+    private func reopenForFind(_ turnKey: String?, group: String?, opensTurn: Bool = true) -> Bool {
         guard let turnKey, let tabID = controller?.inputs.tabID else { return false }
         let expansion = ChatTurnExpansion.forTab(tabID)
-        if let group { return expansion.expandForFind(group: group, turn: turnKey) }
         // A live turn has no row, and an override would outlive it.
-        guard controller?.hasToggle(turn: turnKey) == true else { return false }
-        return expansion.expandForFind(turn: turnKey)
+        let openedTurn = opensTurn && controller?.hasToggle(turn: turnKey) == true && expansion.expandForFind(turn: turnKey)
+        let openedGroup = group.map { expansion.expandForFind(group: $0, turn: turnKey) } ?? false
+        return openedTurn || openedGroup
     }
 }
 
