@@ -20,6 +20,23 @@ struct ChatActivityPacerTests {
         .init(id: name, activity: tool(name), isAnswered: true)
     }
 
+    /// The previous group's call held, or still queued, never shows on the
+    /// group past the text after it.
+    @Test func aNewGroupNeverNamesTheCallsBeforeIt() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Cat"), calls: [call("Cat")], turn: "u1", group: "g1", at: at(0))
+        pacer.receive(.working, calls: [call("Cat")], turn: "u1", group: nil, at: at(0.5))
+        pacer.receive(.working, calls: [call("Cat")], turn: "u1", group: "g2", at: at(1))
+        #expect(pacer.displayed(at: at(1)) == .working)
+
+        pacer.receive(tool("Ls"), calls: [call("Cat"), call("Ls")], turn: "u1", group: "g2", at: at(1.2))
+        #expect(pacer.displayed(at: at(1 + ChatActivityPacer.hold)) == tool("Ls"))
+
+        pacer.receive(tool("Rm"), calls: ["Cat", "Ls", "Rm"].map(call), turn: "u1", group: "g3", at: at(5))
+        #expect(pacer.displayed(at: at(5)) == .working)
+        #expect(pacer.displayed(at: at(5 + ChatActivityPacer.leadIn)) == tool("Rm"))
+    }
+
     @Test func eachActivityHoldsLongEnoughToRead() {
         var pacer = ChatActivityPacer()
         pacer.receive(tool("Read"), turn: "u1", at: at(0))

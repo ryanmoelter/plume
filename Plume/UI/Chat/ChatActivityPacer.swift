@@ -16,7 +16,9 @@ import Foundation
 /// A new turn's first call reads as the working verb for `leadIn` first.
 /// A turn met partway through, as when a running task opens after launch,
 /// shows only its newest call (`isMetPartway`), and a turn that stops and wakes again picks
-/// up after the calls it already showed.
+/// up after the calls it already showed. A new live group, past text the
+/// turn showed, starts afresh like a new turn: the calls before that text
+/// belong to the group above it, so the new group never names them.
 ///
 /// A value, so the row reads what to show at any moment with
 /// `displayed(at:)` and never writes state from its body. The per-tab
@@ -44,6 +46,8 @@ struct ChatActivityPacer: Equatable {
     }
 
     private(set) var turnKey: String?
+    /// The live group the label draws on, within `turnKey`.
+    private(set) var groupID: String?
     private(set) var shown: Activity?
     private(set) var shownAt: Date = .distantPast
     private(set) var queue: [Arrival] = []
@@ -61,15 +65,26 @@ struct ChatActivityPacer: Equatable {
     var latest: Activity? { queue.last?.activity ?? shown }
 
     /// `activity` is what the turn is doing now, `calls` every call it has
-    /// made so far, in order, and `startedAt` when the turn began.
+    /// made so far, in order, `group` the live group that draws the label,
+    /// and `startedAt` when the turn began.
     mutating func receive(
         _ activity: Activity?,
         calls: [Call] = [],
         turn key: String?,
+        group: String? = nil,
         startedAt: Date? = nil,
         at now: Date
     ) {
         advance(to: now)
+        defer { groupID = group }
+        if key == turnKey, group != groupID {
+            queue = []
+            shown = nil
+            shownAt = .distantPast
+            leadInUntil = activity.map { $0 != .working && !Self.bypassesQueue($0) } == true
+                ? now.addingTimeInterval(Self.leadIn)
+                : nil
+        }
         if key != turnKey {
             let isNewTurn = key != nil && key != seenCallsTurn
             let isMetPartway = isNewTurn && Self.isMetPartway(calls: calls, startedAt: startedAt, at: now)
@@ -218,6 +233,7 @@ final class ChatActivityPacing {
             live?.activity,
             calls: live == nil ? [] : plan.newest.liveCalls,
             turn: live?.turnKey,
+            group: plan.newest.liveGroup?.id,
             startedAt: live?.startedAt,
             at: now
         )
