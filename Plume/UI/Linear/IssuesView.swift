@@ -290,6 +290,8 @@ struct IssuesMenu: View {
                     Text(item.title).tag(item.id)
                 }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
             Text(value).lineLimit(1)
         }
