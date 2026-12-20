@@ -11,6 +11,7 @@ Plume’s user experience is:
    * Plume shows all of the current state in a way that's easy to read at a glance, and not overwhelming.
    * Plume only shows the information you need for the task at hand, and hides or collapses anything that is currently unnecessary.
    * Plume shows information consistently across screens, keeping iconography, metaphors, and terms the same no matter where in the app they show up. Layouts of the same information should be the same unless there's a reason to adapt it in a new place.
+   * Plume works well at any supported window size, adapting to the space available. If Plume has a minimum size it can work in, it prevents you from making the window smaller than that.
 3. Respectful
    * Plume respects your time and attention. It does not get in the way of doing what you need to do. There are no popups diverting your attention unless something dangerous is happening, only subtle nudges when something is new.
 4. Personal
@@ -19,6 +20,7 @@ Plume’s user experience is:
    * Plume works how you work. It streamlines common workflows but never forces you into them. Where there's no clear "correct" option, it gives you choice.
 5. Helpful
    * AI development is weird and different and can be confusing for people just starting, even if they're an intelligent person and an experienced software engineer. Plume helps you get started.
+   * Plume has sensible defaults and works well out-of-the-box.
    * Plume walks you through setup, highlighting the important preferences to set up to make it feel like home.
    * Plume gives context on advanced AI features so that you can take the best advantage of them and you never feel left behind.
 
