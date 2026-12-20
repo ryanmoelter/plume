@@ -351,7 +351,8 @@ nonisolated enum TranscriptParser {
                             result: nil,
                             artifact: ArtifactToolCall(name: name, input: input),
                             sentFiles: SentUserFiles(name: name, input: input),
-                            agentMessageSend: AgentMessageSend(name: name, input: input)
+                            agentMessageSend: AgentMessageSend(name: name, input: input),
+                            calledAt: entry.timestamp
                         )
                         pendingAssistantBlocks.append(.toolCall(call))
                         pendingToolCalls[id] = .pendingAssistant(blockIndex: pendingAssistantBlocks.count - 1)

@@ -634,7 +634,7 @@ struct ChatTurnCollapseTests {
         running.anchorLiveClock(workStartedAt: start.addingTimeInterval(90))
         #expect(running.newest.live?.turnKey == "q")
         #expect(running.liveTurnStartedAt == answered)
-        #expect(running.newest.liveGroup?.startedAt == answered)
+        #expect(running.newest.liveGroup?.startedAt == start.addingTimeInterval(70))
 
         let finished = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
         #expect(finished.toggle(before: "a3")?.duration == 45)
@@ -648,7 +648,7 @@ struct ChatTurnCollapseTests {
         live[3].isLive = true
         let running = ChatTurnCollapse.plan(for: live, status: .working, policy: .init())
         #expect(running.liveTurnStartedAt == nil)
-        #expect(running.newest.liveGroup?.startedAt == nil)
+        #expect(running.newest.liveGroup?.startedAt == start.addingTimeInterval(70))
         let finished = ChatTurnCollapse.plan(for: askedTurn(answered: true), status: .awaitingReply, policy: .init())
         #expect(finished.toggle(before: "a3")?.duration == 30)
     }
@@ -717,7 +717,7 @@ struct ChatTurnCollapseTests {
         #expect(plan.toggles["a1"] == Toggle(turnKey: "u1", isExpanded: false, duration: 94))
         #expect(plan.toggles["a9"] == nil)
         #expect(plan.newest.live?.startedAt == start.addingTimeInterval(600))
-        #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(600))
+        #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(601))
     }
 
     @Test func aCollapsedTurnKeepsItsUserRoleLinesVisible() {
@@ -856,10 +856,16 @@ struct ChatTurnCollapseTests {
         let plan = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init())
         #expect(plan.toggle(before: "a1") == nil)
         #expect(plan.newest.live == ChatTurnCollapse.Live(turnKey: "u1", activity: .tool(name: "Read", detail: "a file"), startedAt: start))
-        #expect(plan.member("a1")?.groups[0] == ChatTurnCollapse.Group(id: "a1/0/group", turnKey: "u1", isExpanded: false, label: "Thought"))
+        #expect(plan.member("a1")?.groups[0] == ChatTurnCollapse.Group(
+            id: "a1/0/group", turnKey: "u1", isExpanded: false,
+            first: .init(messageID: "a1", block: 0), last: .init(messageID: "a1", block: 0),
+            startedAt: start.addingTimeInterval(2)
+        ))
+        // The run starts with a1, and ends with a2, which only its call writes.
         #expect(plan.newest.liveGroup == ChatTurnCollapse.Group(
-            id: "a1/2/group", turnKey: "u1", isExpanded: false, label: "Read 2 files",
-            activity: .tool(name: "Read", detail: "a file"), startedAt: start
+            id: "a1/2/group", turnKey: "u1", isExpanded: false,
+            first: .init(messageID: "a1", block: 2), last: .init(messageID: "a2", block: 0),
+            duration: 28, activity: .tool(name: "Read", detail: "a file"), startedAt: start.addingTimeInterval(2)
         ))
         #expect(plan.member("a1")?.hiddenBlocks == [0, 2])
         #expect(plan.member("a2")?.isHidden == true)
@@ -869,17 +875,45 @@ struct ChatTurnCollapseTests {
         #expect(!off.suppressesWorkingIndicator)
     }
 
-    @Test func aGroupIsLabelledByWhatItDid() {
-        func call(_ name: String, detail: String? = nil) -> ChatBlock {
-            .toolCall(ToolCall(id: name, name: name, summary: ToolCallSummary(name: name, detail: detail), input: .json("{}")))
+    /// A group's time runs from its first call to its last result, and
+    /// text after the run in the same message is not the run's.
+    @Test func aGroupCountsFromItsFirstCallToItsLastResult() {
+        func call(_ id: String, at called: TimeInterval, answered: TimeInterval?) -> ChatBlock {
+            var call = ToolCall(id: id, name: "Read", summary: ToolCallSummary(name: "Read", detail: "a file"), input: .json("{}"))
+            call.calledAt = start.addingTimeInterval(called)
+            call.answeredAt = answered.map { start.addingTimeInterval($0) }
+            call.result = answered.map { _ in "ok" }
+            return .toolCall(call)
         }
-        #expect(ChatTurnCollapse.groupLabel(of: [.thinking("hm")]) == "Thought")
-        #expect(ChatTurnCollapse.groupLabel(of: [.thinking("hm"), toolCall("t1")]) == "Read: a file")
-        #expect(ChatTurnCollapse.groupLabel(of: [call("Read"), call("Read"), call("Bash"), call("Edit"), call("Write")])
-            == "Read 2 files, ran a command, made 2 edits")
-        #expect(ChatTurnCollapse.groupLabel(of: [call("Grep"), call("WebFetch"), call("Glob")]) == "Searched 2 times, used the web")
-        #expect(ChatTurnCollapse.groupLabel(of: [call("Foo"), call("Bar")]) == "Used 2 tools")
-        #expect(ChatTurnCollapse.groupLabel(of: [call("Bash"), call("Foo")]) == "Ran a command, used another tool")
+        var a1 = message("a1", .assistant, [.markdown("First."), call("t1", at: 3, answered: 5), call("t2", at: 4, answered: 9)], at: 1)
+        a1.lastWrittenAt = start.addingTimeInterval(4)
+        let messages = [
+            message("u1", .user, [.markdown("Go")], at: 0),
+            a1,
+            message("a2", .assistant, [.markdown("Then."), call("t3", at: 20, answered: nil)], at: 15, isLive: true)
+        ]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        let settled = plan.member("a1")?.groups[1]
+        #expect(settled?.startedAt == start.addingTimeInterval(3))
+        #expect(settled?.duration == 6)
+        #expect(settled.map { ChatTurnRow.controlValue(of: $0) } == "collapsed: Worked for 6s")
+        #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(20))
+        #expect(plan.newest.liveGroup.map { ChatTurnRow.controlValue(of: $0) } == "collapsed, live: Read: a file")
+    }
+
+    /// Codex items carry no times, so a group, like a Codex turn, reads
+    /// "Worked" and its live clock falls back to the tab's.
+    @Test func aGroupWithoutTimesReadsWorked() {
+        let messages = [
+            message("u1", .user, [.markdown("Go")]),
+            message("a1", .assistant, [toolCall("t1", result: "ok"), .markdown("Done with that.")]),
+            message("a2", .assistant, [toolCall("t2")], isLive: true)
+        ]
+        let plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+        let settled = plan.member("a1")?.groups[0]
+        #expect(settled?.duration == nil)
+        #expect(settled.map { ChatTurnRow.controlValue(of: $0) } == "collapsed: Worked")
+        #expect(plan.newest.liveGroup?.startedAt == nil)
     }
 
     /// A block the turn keeps, a subagent's call here, ends one group and
@@ -999,7 +1033,7 @@ struct ChatTurnCollapseTests {
         let activity = ChatTurnCollapse.activity(of: work[...], status: .working)
         #expect(activity == .describedTool(name: "Bash", description: "Run the unit tests"))
         #expect(activity.toolLabel == "Run the unit tests")
-        #expect(ChatTurnToggleRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: false, activity: activity))
+        #expect(ChatTurnRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: false, activity: activity))
             == "collapsed, live: Run the unit tests")
     }
 
@@ -1033,7 +1067,7 @@ struct ChatTurnCollapseTests {
         #expect(plan.liveTurnStartedAt == workStart)
         #expect(plan.newest.live?.startedAt == workStart)
         #expect(plan.newest.liveGroup?.id == "a5/0/group")
-        #expect(plan.newest.liveGroup?.startedAt == workStart)
+        #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(601))
     }
 
     /// The tab started working after the turn ended, before the transcript
@@ -1083,7 +1117,7 @@ struct ChatTurnCollapseTests {
         var plan = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: .init())
         plan.anchorLiveClock(workStartedAt: start.addingTimeInterval(30))
         #expect(plan.liveTurnStartedAt == start)
-        #expect(plan.newest.liveGroup?.startedAt == start)
+        #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(2))
         var sent = ChatTurnCollapse.plan(for: Array(liveTurn.prefix(1)), status: .working, policy: .init())
         sent.anchorLiveClock(workStartedAt: start.addingTimeInterval(-1))
         #expect(sent.liveTurnStartedAt == start)
@@ -1177,7 +1211,7 @@ struct ChatTurnCollapseTests {
         let policy = ChatTurnCollapse.Policy(sentAt: ["u1": sent])
         let live = ChatTurnCollapse.plan(for: liveTurn, status: .working, policy: policy)
         #expect(live.liveTurnStartedAt == sent)
-        #expect(live.newest.liveGroup?.startedAt == sent)
+        #expect(live.newest.liveGroup?.startedAt == start.addingTimeInterval(2))
         let finished = ChatTurnCollapse.plan(for: Array(conversation.prefix(4)), status: .awaitingReply, policy: policy)
         #expect(finished.toggle(before: "a1")?.duration == 97)
     }
@@ -1296,11 +1330,11 @@ struct ChatTurnCollapseTests {
     }
 
     @Test func theControlValueSaysWhetherTheTurnIsLive() {
-        #expect(ChatTurnToggleRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: false, duration: 94)) == "collapsed: Worked for 1m 34s")
-        #expect(ChatTurnToggleRow.controlValue(of: Toggle(
+        #expect(ChatTurnRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: false, duration: 94)) == "collapsed: Worked for 1m 34s")
+        #expect(ChatTurnRow.controlValue(of: Toggle(
             turnKey: "u1", isExpanded: false, activity: .tool(name: "Bash", detail: "npm test")
         )) == "collapsed, live: Bash: npm test")
-        #expect(ChatTurnToggleRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: true, activity: .working)) == "expanded, live: working")
+        #expect(ChatTurnRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: true, activity: .working)) == "expanded, live: working")
     }
 
     @Test func theCaptionScheduleTicksOnlyForWhatChangesWithTime() {

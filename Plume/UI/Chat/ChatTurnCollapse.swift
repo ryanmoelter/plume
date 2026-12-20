@@ -129,7 +129,7 @@ enum ChatTurnCollapse {
                   workStartedAt > started else { return }
             newest.liveStartedAt = workStartedAt
             newest.live?.startedAt = workStartedAt
-            newest.updateLiveGroup { $0.startedAt = workStartedAt }
+            newest.updateLiveGroup { $0.startedAt = max($0.startedAt ?? workStartedAt, workStartedAt) }
         }
     }
 
@@ -204,24 +204,45 @@ enum ChatTurnCollapse {
     /// A run of a live collapsed turn's work between the text it shows,
     /// folded behind one row: everything the turn would hide but text,
     /// across message boundaries, until something the turn shows breaks it.
-    struct Group: Equatable {
+    /// Its row reads as a turn's does (`RowLabel`).
+    struct Group: Equatable, RowLabel {
         /// The row's piece id, named by the run's first block.
         var id: String
         var turnKey: String
         var isExpanded: Bool
-        var label: String
+        /// The run's first and last blocks, which bound it.
+        var first: GroupPlace
+        var last: GroupPlace
+        /// From the run's first block to its last block or result. Nil
+        /// where either end has no time, as in Codex.
+        var duration: TimeInterval?
         /// What the turn is doing, on its newest group only, while nothing
         /// the turn shows follows that group.
         var activity: Activity?
-        /// When the turn started, which the newest group's clock counts from.
+        /// When the run's first block was written, which the newest group's
+        /// clock counts from.
         var startedAt: Date?
         /// Paces the activity. Set by `ChatActivityPacing`.
         var pacer: ChatActivityPacer?
+        /// The on-device summary of the run. Set by `ChatTurnSummaries`.
+        var summary: TurnSummaryDisplay?
 
         static func id(messageID: String, block: Int) -> String { "\(messageID)/\(block)/group" }
     }
 
-    struct Toggle: Equatable {
+    /// What a turn's row and a group's row read: activity while live,
+    /// "Worked for 8s" or a summary once settled. `ChatTurnRow` draws both
+    /// from it, so the two always read alike.
+    protocol RowLabel {
+        var isExpanded: Bool { get }
+        var duration: TimeInterval? { get }
+        var activity: Activity? { get }
+        var startedAt: Date? { get }
+        var pacer: ChatActivityPacer? { get }
+        var summary: TurnSummaryDisplay? { get }
+    }
+
+    struct Toggle: Equatable, RowLabel {
         var turnKey: String
         var isExpanded: Bool
         /// Set once the turn has stopped working.
@@ -396,7 +417,7 @@ enum ChatTurnCollapse {
             turns.liveGroupPlace = steps.trailing
             turns.updateLiveGroup { group in
                 group.activity = live.activity
-                group.startedAt = live.startedAt
+                group.startedAt = group.startedAt ?? live.startedAt
             }
             return
         }
@@ -790,16 +811,23 @@ enum ChatTurnCollapse {
         expanded: Set<String>
     ) -> Steps {
         var steps = Steps()
-        var run: [(messageID: String, index: Int, block: ChatBlock)] = []
+        var run: [(message: ChatMessage, index: Int)] = []
         func close() {
-            guard let first = run.first else { return }
-            let id = Group.id(messageID: first.messageID, block: first.index)
+            guard let first = run.first, let last = run.last else { return }
+            let id = Group.id(messageID: first.message.id, block: first.index)
             let isExpanded = expanded.contains(id)
-            steps.groups[first.messageID, default: [:]][first.index] = Group(
-                id: id, turnKey: turnKey, isExpanded: isExpanded, label: groupLabel(of: run.map(\.block))
+            let span = span(of: run)
+            steps.groups[first.message.id, default: [:]][first.index] = Group(
+                id: id,
+                turnKey: turnKey,
+                isExpanded: isExpanded,
+                first: GroupPlace(messageID: first.message.id, block: first.index),
+                last: GroupPlace(messageID: last.message.id, block: last.index),
+                duration: span.start.flatMap { start in span.end.map { max(0, $0.timeIntervalSince(start)) } },
+                startedAt: span.start
             )
             if !isExpanded {
-                for step in run { steps.hiddenBlocks[step.messageID, default: []].insert(step.index) }
+                for step in run { steps.hiddenBlocks[step.message.id, default: []].insert(step.index) }
             }
             run = []
         }
@@ -808,73 +836,43 @@ enum ChatTurnCollapse {
             for (index, block) in message.blocks.enumerated() where ChatBlockSpacing.isRendered(block) {
                 let isText = if case .markdown = block { message.role == .assistant } else { false }
                 if hiddenHere.contains(index), !isText {
-                    run.append((message.id, index, block))
+                    run.append((message, index))
                 } else {
                     close()
                 }
             }
         }
-        if let first = run.first { steps.trailing = GroupPlace(messageID: first.messageID, block: first.index) }
+        if let first = run.first { steps.trailing = GroupPlace(messageID: first.message.id, block: first.index) }
         close()
         return steps
     }
 
-    /// One call names itself; several are counted by kind ("Read 3 files,
-    /// ran 2 commands"). A run with no call is thinking, or input the agent
-    /// received.
-    nonisolated static func groupLabel(of blocks: [ChatBlock]) -> String {
-        let calls = blocks.compactMap { block -> ToolCall? in
-            if case .toolCall(let call) = block { return call }
-            return nil
+    /// A run's start is its first block's time, a call's own or else its
+    /// message's. Its end is the latest call or result in it, or the last
+    /// write of a message of the agent's it holds to the end, the way a
+    /// turn's ends.
+    static func span(of run: [(message: ChatMessage, index: Int)]) -> (start: Date?, end: Date?) {
+        guard let first = run.first else { return (nil, nil) }
+        let start = if case .toolCall(let call) = first.message.blocks[first.index], let calledAt = call.calledAt {
+            calledAt
+        } else {
+            first.message.timestamp
         }
-        if calls.count == 1, let call = calls.first {
-            return activity(of: call).toolLabel ?? call.summary.name
+        var end: Date?
+        func extend(_ date: Date?) {
+            guard let date else { return }
+            end = max(end ?? date, date)
         }
-        guard calls.isEmpty else { return callCounts(calls) }
-        let received = blocks.count { if case .injected = $0 { true } else { false } }
-        guard received > 0 else { return "Thought" }
-        return received == 1 ? "Received a message" : "Received \(received) messages"
-    }
-
-    private nonisolated enum CallKind {
-        case read, edit, command, search, web, other
-
-        init(_ name: String) {
-            switch name {
-            case "Read": self = .read
-            case "Edit", "MultiEdit", "Write", "NotebookEdit": self = .edit
-            case "Bash", "Monitor": self = .command
-            case "Grep", "Glob", "ToolSearch", "LSP": self = .search
-            case "WebFetch", "WebSearch": self = .web
-            default: self = .other
+        for (position, step) in run.enumerated() {
+            let message = step.message
+            if case .toolCall(let call) = message.blocks[step.index] { extend(call.answeredAt ?? call.calledAt) }
+            let endsMessage = position + 1 == run.count || run[position + 1].message.id != message.id
+            let lastRendered = message.blocks.indices.last { ChatBlockSpacing.isRendered(message.blocks[$0]) }
+            if endsMessage, step.index == lastRendered, message.role != .user {
+                extend(message.lastWrittenAt ?? message.timestamp)
             }
         }
-
-        func phrase(_ count: Int, alone: Bool) -> String {
-            let many = count != 1
-            switch self {
-            case .read: return many ? "read \(count) files" : "read a file"
-            case .edit: return many ? "made \(count) edits" : "made an edit"
-            case .command: return many ? "ran \(count) commands" : "ran a command"
-            case .search: return many ? "searched \(count) times" : "searched once"
-            case .web: return many ? "used the web \(count) times" : "used the web"
-            case .other:
-                if alone { return many ? "used \(count) tools" : "used a tool" }
-                return many ? "used \(count) other tools" : "used another tool"
-            }
-        }
-    }
-
-    private nonisolated static func callCounts(_ calls: [ToolCall]) -> String {
-        var order: [CallKind] = []
-        var counts: [CallKind: Int] = [:]
-        for call in calls {
-            let kind = CallKind(call.name)
-            if counts[kind] == nil { order.append(kind) }
-            counts[kind, default: 0] += 1
-        }
-        let joined = order.map { $0.phrase(counts[$0] ?? 0, alone: order.count == 1) }.joined(separator: ", ")
-        return joined.prefix(1).uppercased() + joined.dropFirst()
+        return (start, end)
     }
 
     /// The agent's own traffic: a skill it ran, messages and notes from other

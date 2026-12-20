@@ -679,9 +679,11 @@ enum AccessibilityID {
     /// Any other transcript notice; `value` is its title.
     static let chatNotice = "chat-notice"
     static let chatTurnToggle = "chat-turn-toggle"
-    /// A live turn's run of work, labelled with its piece id.
+    /// A live turn's run of work, labelled with its piece id. Its `value`
+    /// reads as `chatTurnToggle`'s does.
     static let chatTurnGroup = "chat-turn-group"
-    /// A collapsed turn's bulleted summary, labelled with its turn key.
+    /// A collapsed turn's or group's bulleted summary, labelled with its
+    /// turn key or group id.
     /// `value` is the bullets, one per line.
     static let chatTurnSummary = "chat-turn-summary"
     /// Always registered; `value` reads `shown` or `hidden`.

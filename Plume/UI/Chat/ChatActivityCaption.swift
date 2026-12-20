@@ -35,13 +35,12 @@ struct ChatActivityCaption: View, ThemedView {
     /// Dimmed text after the caption that never truncates, such as a
     /// summarized turn's duration.
     var trailing: String?
-    /// Keeps the glyph's width when it goes, so a row that stops being live
-    /// keeps its text where it was.
-    var reservesGlyph = false
 
-    /// The glyph and clock ease out of the line rather than leave it, so
-    /// what follows slides over with them. They keep drawing what they last
-    /// showed until they are gone.
+    /// The glyph's room is part of the wiped line, so a glyph coming or
+    /// going moves the text inside the wipe rather than sliding it; the
+    /// glyph itself fades over that room. The clock eases out of the line,
+    /// so what follows slides over with it. Both keep drawing what they
+    /// last showed until they are gone.
     @State private var glyphPresence: Double
     @State private var shownGlyph: Glyph
     @State private var clockPresence: Double
@@ -57,8 +56,7 @@ struct ChatActivityCaption: View, ThemedView {
         wipeKey: AnyHashable? = nil,
         clockStart: Date? = nil,
         verbSeed: Date? = nil,
-        trailing: String? = nil,
-        reservesGlyph: Bool = false
+        trailing: String? = nil
     ) {
         self.glyph = glyph
         self.caption = caption
@@ -66,7 +64,6 @@ struct ChatActivityCaption: View, ThemedView {
         self.clockStart = clockStart
         self.verbSeed = verbSeed
         self.trailing = trailing
-        self.reservesGlyph = reservesGlyph
         _glyphPresence = State(initialValue: glyph == .none ? 0 : 1)
         _shownGlyph = State(initialValue: glyph)
         _clockPresence = State(initialValue: clockStart == nil ? 0 : 1)
@@ -75,22 +72,17 @@ struct ChatActivityCaption: View, ThemedView {
 
     var body: some View {
         HStack(spacing: 0) {
-            CaptionPresenceSlot(presence: reservesGlyph ? 1 : glyphPresence) {
-                ZStack(alignment: .leading) {
-                    if reservesGlyph { glyphView(.ellipsis, placeholder: true).hidden() }
-                    glyphView(glyph == .none ? shownGlyph : glyph)
-                }
-                .padding(.trailing, 6)
-            }
-            .opacity(glyphPresence)
-            .clipped()
             // Ticks only while something in it changes with time. The digits
             // change without an animation on purpose: animating a `Text` on
             // every tick kept an interpolation running most of the time and
             // cost a measurable share of the main thread.
             TimelineView(ChatActivitySchedule(clockStart: clockStart, verbSeed: caption == .verb ? verbSeed : nil)) { context in
                 HStack(spacing: 0) {
-                    FadeWipeText(Line(text: text(at: context.date), trailing: trailing), key: wipeKey, width: .follows) { line in
+                    FadeWipeText(
+                        Line(glyph: glyph, text: text(at: context.date), trailing: trailing),
+                        key: wipeKey,
+                        width: .follows
+                    ) { line in
                         Self.line(line)
                     }
                     CaptionPresenceSlot(presence: clockPresence, width: clockWidth) {
@@ -112,6 +104,10 @@ struct ChatActivityCaption: View, ThemedView {
                 }
                 .emphasis(.secondary)
             }
+        }
+        .overlay(alignment: .leading) {
+            glyphView(glyph == .none ? shownGlyph : glyph)
+                .opacity(glyphPresence)
         }
         .font(typography.caption.font)
         .monospacedDigit()
@@ -135,12 +131,10 @@ struct ChatActivityCaption: View, ThemedView {
     }
 
     @ViewBuilder
-    private func glyphView(_ glyph: Glyph, placeholder: Bool = false) -> some View {
+    private func glyphView(_ glyph: Glyph) -> some View {
         switch glyph {
         case .none:
             EmptyView()
-        case .ellipsis where placeholder:
-            Image(systemName: "ellipsis")
         case .ellipsis:
             WorkingEllipsis(color: colors.activity)
         case .subagents:
@@ -150,12 +144,16 @@ struct ChatActivityCaption: View, ThemedView {
     }
 
     private struct Line: Equatable {
+        var glyph: Glyph
         var text: String
         var trailing: String?
     }
 
     private static func line(_ line: Line) -> some View {
         HStack(spacing: 4) {
+            if let symbol = line.glyph.symbol {
+                Image(systemName: symbol).hidden().padding(.trailing, 2)
+            }
             Text(line.text).lineLimit(1)
             if let trailing = line.trailing {
                 Text(trailing)
@@ -172,6 +170,17 @@ struct ChatActivityCaption: View, ThemedView {
         case .verb:
             guard let verbSeed else { return "Working…" }
             return "\(WorkingVerb.forTurn(startedAt: verbSeed, elapsed: now.timeIntervalSince(verbSeed)))…"
+        }
+    }
+}
+
+private extension ChatActivityCaption.Glyph {
+    /// The symbol whose room the glyph takes in the line.
+    var symbol: String? {
+        switch self {
+        case .none: nil
+        case .ellipsis: "ellipsis"
+        case .subagents: StatusSymbol.subagents.filled
         }
     }
 }

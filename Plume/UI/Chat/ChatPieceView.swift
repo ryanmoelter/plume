@@ -173,9 +173,21 @@ struct ChatPieceView: View, ThemedView {
         case let .agentMessageToggle(isExpanded):
             AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
         case let .turnToggle(toggle):
-            ChatTurnToggleRow(toggle: toggle, key: piece.turnKey ?? piece.id, onToggle: turnToggle)
+            ChatTurnRow(
+                label: toggle,
+                key: piece.turnKey ?? piece.id,
+                controlID: AccessibilityID.chatTurnToggle,
+                help: ("Show this turn's work", "Hide this turn's work"),
+                onToggle: turnToggle
+            )
         case let .turnGroup(group):
-            ChatTurnGroupRow(group: group, onToggle: onToggleTurn.map { toggle in { toggle(group.id) } })
+            ChatTurnRow(
+                label: group,
+                key: group.id,
+                controlID: AccessibilityID.chatTurnGroup,
+                help: ("Show these steps", "Hide these steps"),
+                onToggle: onToggleTurn.map { toggle in { toggle(group.id) } }
+            )
         case let .turnSummary(bullets):
             ChatTurnSummaryRow(bullets: bullets, key: piece.turnKey ?? piece.id)
         case let .notice(notice):

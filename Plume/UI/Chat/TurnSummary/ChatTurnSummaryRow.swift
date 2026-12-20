@@ -1,23 +1,30 @@
 import SwiftUI
 
-/// The bullets the turn summary puts under a collapsed turn's toggle row,
-/// as a piece of its own so the list measures it.
+/// The bullets the turn summary puts under a collapsed turn's or group's
+/// row, as a piece of its own so the list measures it.
 enum ChatTurnSummaryPiece {
-    static func id(_ turnKey: String) -> String { "\(turnKey)/summary" }
+    /// `key` is the turn's key or the group's id.
+    static func id(_ key: String) -> String { "\(key)/summary" }
 
-    /// The piece after a collapsed toggle that carries bullets, else nil.
-    static func piece(after toggle: ChatTurnCollapse.Toggle, dimensions: Dimensions) -> ChatPiece? {
-        guard !toggle.isExpanded, let bullets = toggle.summary?.bullets, !bullets.isEmpty else { return nil }
-        let id = id(toggle.turnKey)
+    /// The piece after a collapsed row that carries bullets, else nil.
+    static func piece(
+        after label: some ChatTurnCollapse.RowLabel,
+        key: String,
+        turnKey: String,
+        messageID: String? = nil,
+        dimensions: Dimensions
+    ) -> ChatPiece? {
+        guard !label.isExpanded, let bullets = label.summary?.bullets, !bullets.isEmpty else { return nil }
+        let id = id(key)
         var piece = ChatPiece(
             id: id,
-            messageID: id,
+            messageID: messageID ?? id,
             role: .assistant,
             content: .turnSummary(bullets),
             wash: .none,
             topInset: dimensions.toolCallSpacing
         )
-        piece.turnKey = toggle.turnKey
+        piece.turnKey = turnKey
         return piece
     }
 }

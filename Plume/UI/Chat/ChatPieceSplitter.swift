@@ -38,7 +38,11 @@ enum ChatPieceSplitter {
             let messageHiddenToolUseIDs = isLast ? hiddenToolUseIDs : []
             if let toggle = turns.toggle(before: message.id) {
                 result.append(turnTogglePiece(toggle, previous: previousMessageKind, dimensions: dimensions))
-                if let summary = ChatTurnSummaryPiece.piece(after: toggle, dimensions: dimensions) { result.append(summary) }
+                if let summary = ChatTurnSummaryPiece.piece(
+                    after: toggle, key: toggle.turnKey, turnKey: toggle.turnKey, dimensions: dimensions
+                ) {
+                    result.append(summary)
+                }
                 previousMessageKind = .toolCall
             }
             let member = turns.member(message.id)
@@ -282,6 +286,11 @@ enum ChatPieceSplitter {
                     : ChatBlockSpacing.blockTopInset(
                         previous: previousBlockKind, current: .toolCall, role: message.role, dimensions: context.dimensions
                     )))
+                if let summary = ChatTurnSummaryPiece.piece(
+                    after: group, key: group.id, turnKey: group.turnKey, messageID: message.id, dimensions: context.dimensions
+                ) {
+                    result.append(summary)
+                }
                 previousBlockKind = .turnGroup
                 previousWasNote = false
             }
@@ -767,6 +776,7 @@ enum ChatPieceSplitter {
     /// message's pieces for selection.
     private static func revealed(_ pieces: [ChatPiece], of message: ChatMessage) -> [ChatPiece] {
         var offset = 0
+        var followsLiveGroup = false
         return pieces.map { piece in
             var piece = piece
             piece.isLive = message.isLive
@@ -774,8 +784,11 @@ enum ChatPieceSplitter {
             piece.selectableLength = ChatReveal.length(of: piece.content)
             guard message.role == .assistant else { return piece }
             // The group naming the live activity stands in for the working
-            // indicator, which shows without waiting for the reveal.
+            // indicator, which shows without waiting for the reveal, and so
+            // do its bullets.
+            defer { followsLiveGroup = if case .turnGroup(let group) = piece.content { group.activity != nil } else { false } }
             if case .turnGroup(let group) = piece.content, group.activity != nil { return piece }
+            if followsLiveGroup, case .turnSummary = piece.content { return piece }
             piece.revealOffset = offset
             piece.revealLength = piece.selectableLength
             offset += piece.revealLength

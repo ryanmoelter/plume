@@ -158,7 +158,8 @@ struct ChatActivityPacerTests {
         plan.newest.live = .init(turnKey: "u1", activity: activity)
         plan.newest.liveGroupPlace = .init(messageID: "a1", block: 0)
         plan.newest.members["a1"] = .init(turnKey: "u1", groups: [0: .init(
-            id: "a1/0/group", turnKey: "u1", isExpanded: false, label: "Read a file", activity: activity
+            id: "a1/0/group", turnKey: "u1", isExpanded: false,
+            first: .init(messageID: "a1", block: 0), last: .init(messageID: "a1", block: 0), activity: activity
         )])
         return plan
     }
@@ -189,8 +190,8 @@ struct ChatActivityPacerTests {
         pacer.receive(tool("Bash"), turn: "u1", at: at(0.2))
         var toggle = ChatTurnCollapse.Toggle(turnKey: "u1", isExpanded: false, activity: tool("Bash"))
         toggle.pacer = pacer
-        #expect(ChatTurnToggleRow.controlValue(of: toggle, at: at(0.3)) == "collapsed, live: Read | latest: Bash")
-        #expect(ChatTurnToggleRow.controlValue(of: toggle, at: at(2)) == "collapsed, live: Bash")
+        #expect(ChatTurnRow.controlValue(of: toggle, at: at(0.3)) == "collapsed, live: Read | latest: Bash")
+        #expect(ChatTurnRow.controlValue(of: toggle, at: at(2)) == "collapsed, live: Bash")
     }
 
     /// Eight quick Reads that all finished before a rebuild saw them: each
