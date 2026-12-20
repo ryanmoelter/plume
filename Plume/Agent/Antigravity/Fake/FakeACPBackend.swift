@@ -133,6 +133,11 @@ private final class FakeACPTransport {
         return true
     }
 
+    private static func isPrompt(_ line: String) -> Bool {
+        let message = try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
+        return message?["method"]?.stringValue == "session/prompt"
+    }
+
     private func cancelPump() {
         pumpGeneration += 1
         pumpTask?.cancel()
@@ -151,6 +156,9 @@ private final class FakeACPTransport {
             syncFromStore()
             let immediate = server.handle(line: line)
             syncToStore()
+            if store != nil, Self.isPrompt(line), !knobs.failingMethods.contains("session/prompt") {
+                FakeAntigravityUsage.shared.recordTurn()
+            }
             if !server.hasQueuedStreamFrames {
                 cancelPump()
             }

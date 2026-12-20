@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftData
 import Testing
 @testable import Plume
@@ -30,15 +31,8 @@ struct AntigravityChildSessionTests {
         TitleStore.shared.beginNewConversation(forTab: session.tabID)
     }
 
-    private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while !condition() {
-            if ContinuousClock.now >= deadline {
-                Issue.record("Timed out waiting for condition")
-                throw CancellationError()
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+    @Observable final class Outcomes {
+        var values: [AgentTurnOutcome] = []
     }
 
     // MARK: - Provider Capabilities & Request Validation
@@ -132,9 +126,9 @@ struct AntigravityChildSessionTests {
         defer { cleanup(session) }
 
         var written: [[HostMessage]] = []
-        var outcomes: [AgentTurnOutcome] = []
+        let outcomes = Outcomes()
         session.onHostMessagesWritten = { written.append($0) }
-        session.onTurnFinished = { outcomes.append($0) }
+        session.onTurnFinished = { outcomes.values.append($0) }
 
         let opening = HostMessage(
             display: [.text("Investigate bug")],
@@ -147,11 +141,11 @@ struct AntigravityChildSessionTests {
         #expect(session.hasPendingParentBrief)
         #expect(session.workingSince != nil)
 
-        try await waitUntil { session.isReady }
-        try await waitUntil { !outcomes.isEmpty }
+        await waitForObservedCondition { session.isReady }
+        await waitForObservedCondition { !outcomes.values.isEmpty }
 
         #expect(written == [[opening]])
-        let outcome = try #require(outcomes.first)
+        let outcome = try #require(outcomes.values.first)
         #expect(outcome.isHostDriven)
         #expect(outcome.isParentDriven)
         #expect(!outcome.isError)
@@ -172,23 +166,23 @@ struct AntigravityChildSessionTests {
         )
         var preambleProvided = false
         var written: [[HostMessage]] = []
-        var outcomes: [AgentTurnOutcome] = []
+        let outcomes = Outcomes()
 
         session.userMessagePreamble = {
             defer { preambleProvided = true }
             return preambleProvided ? nil : preamble
         }
         session.onHostMessagesWritten = { written.append($0) }
-        session.onTurnFinished = { outcomes.append($0) }
+        session.onTurnFinished = { outcomes.values.append($0) }
 
         session.start(workingDirectory: "/tmp/ag-parent")
-        try await waitUntil { session.isReady }
+        await waitForObservedCondition { session.isReady }
 
         _ = session.submit(blocks: [.text("Continue")])
-        try await waitUntil { !outcomes.isEmpty }
+        await waitForObservedCondition { !outcomes.values.isEmpty }
 
         #expect(written == [[preamble]])
-        let outcome = try #require(outcomes.first)
+        let outcome = try #require(outcomes.values.first)
         #expect(!outcome.isHostDriven)
         #expect(!outcome.isParentDriven)
     }

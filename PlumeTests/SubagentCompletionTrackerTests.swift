@@ -22,6 +22,27 @@ struct SubagentCompletionTrackerTests {
         tracker.observe(ids.map { subagent($0, .working) }, tabID: tabID)
     }
 
+    @Test func nativeAndPlumeReadsKeepEachOthersBadges() {
+        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+
+        tracker.observe([subagent("native", .working)], tabID: tab, source: .native)
+        tracker.observe([subagent("plume", .working)], tabID: tab, source: .plume)
+        tracker.observe([subagent("native", .working)], tabID: tab, source: .native)
+
+        #expect(tracker.visibleBadges(forTab: tab).map(\.id.subagentID) == ["native", "plume"])
+    }
+
+    /// The Plume source reading the tab first must not turn the native
+    /// source's first read of finished history into fresh lingers.
+    @Test func eachSourceTreatsItsOwnFirstReadAsHistory() {
+        let tracker = SubagentCompletionTracker(linger: .seconds(30))
+        tracker.observe([], tabID: tab, source: .plume)
+
+        tracker.observe([subagent("old", .done)], tabID: tab, source: .native)
+
+        #expect(tracker.visibleBadges(forTab: tab).isEmpty)
+    }
+
     @Test func aWorkingSubagentNeverSettles() {
         let tracker = SubagentCompletionTracker(linger: .zero)
         let working = subagent("a1", .working)

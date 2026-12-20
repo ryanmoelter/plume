@@ -33,6 +33,18 @@ final class SubagentCompletionTracker {
         let subagentID: String
     }
 
+    /// A tab's native subagents and its Plume subagents publish separately,
+    /// and each read replaces only its own source's rows.
+    enum Source: Hashable {
+        case native
+        case plume
+    }
+
+    private struct SourceKey: Hashable {
+        let tabID: UUID
+        let source: Source
+    }
+
     struct Badge: Identifiable, Equatable {
         let id: Key
         let title: String
@@ -40,6 +52,7 @@ final class SubagentCompletionTracker {
     }
 
     private var badges: [UUID: [Badge]] = [:]
+    private var sourceBadges: [SourceKey: [Badge]] = [:]
     private var completedAt: [Key: ContinuousClock.Instant] = [:]
     private var timers: [Key: Task<Void, Never>] = [:]
     /// Subagents that were already finished the first time their tab was
@@ -47,7 +60,7 @@ final class SubagentCompletionTracker {
     private var preCompleted: Set<Key> = []
     /// Tabs this store has read at least once, which is what makes the next
     /// read's finishes observed transitions rather than history.
-    private var readTabs: Set<UUID> = []
+    private var readTabs: Set<SourceKey> = []
     /// Bumped when a linger elapses. `hasSettled` reads a clock rather than
     /// stored state, so without an observable change to depend on, SwiftUI
     /// would have no reason to re-render when the moment arrives.
@@ -61,15 +74,21 @@ final class SubagentCompletionTracker {
     /// Records the current statuses and starts a timer for each newly
     /// finished subagent. Call from `.onChange`/`.task` — never from `body`,
     /// which would make the render invalidate itself.
-    func observe(_ subagents: [SubagentTranscript], tabID: UUID, historicalIDs: Set<String> = []) {
+    func observe(
+        _ subagents: [SubagentTranscript], tabID: UUID, historicalIDs: Set<String> = [], source: Source = .native
+    ) {
         let rows = subagents.compactMap { subagent -> Badge? in
             if subagent.status == .notStarted, historicalIDs.contains(subagent.id) { return nil }
             return Badge(id: Key(tabID: tabID, subagentID: subagent.id), title: subagent.title, status: subagent.status)
         }
-        if badges[tabID] != rows { badges[tabID] = rows }
+        let sourceKey = SourceKey(tabID: tabID, source: source)
+        sourceBadges[sourceKey] = rows
+        let combined = (sourceBadges[SourceKey(tabID: tabID, source: .native)] ?? [])
+            + (sourceBadges[SourceKey(tabID: tabID, source: .plume)] ?? [])
+        if badges[tabID] != combined { badges[tabID] = combined }
         let finished = Set(subagents.filter { isFinished($0.status) }.map { Key(tabID: tabID, subagentID: $0.id) })
 
-        if readTabs.insert(tabID).inserted {
+        if readTabs.insert(sourceKey).inserted {
             preCompleted.formUnion(finished)
             return
         }
@@ -130,12 +149,13 @@ final class SubagentCompletionTracker {
     /// clears.
     func forget(tabID: UUID) {
         badges.removeValue(forKey: tabID)
+        for key in sourceBadges.keys where key.tabID == tabID { sourceBadges.removeValue(forKey: key) }
         for key in completedAt.keys where key.tabID == tabID {
             completedAt.removeValue(forKey: key)
             timers.removeValue(forKey: key)?.cancel()
         }
         preCompleted.subtract(preCompleted.filter { $0.tabID == tabID })
-        readTabs.remove(tabID)
+        readTabs = readTabs.filter { $0.tabID != tabID }
     }
 
     private func expire(_ key: Key) {

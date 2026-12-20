@@ -468,7 +468,7 @@ final class PlumeMCPHTTPBridge {
                 return .incomplete
             }
 
-            guard decoded.count + chunkSize <= maxBodyBytes else {
+            guard chunkSize <= maxBodyBytes - decoded.count else {
                 return .payloadTooLarge
             }
 

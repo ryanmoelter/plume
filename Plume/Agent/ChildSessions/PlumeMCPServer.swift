@@ -231,9 +231,9 @@ final class PlumeMCPServer {
         let result: ToolResult
         if role().tools.contains(tool) {
             let meta = params["_meta"]?.objectValue
-            let rawToolUseID = meta?["claudecode/toolUseId"]?.stringValue
+            // Without an id the transcript also carries, an offer card has no row to draw on.
+            let toolUseID = meta?["claudecode/toolUseId"]?.stringValue
                 ?? meta?["toolCallId"]?.stringValue
-            let toolUseID = rawToolUseID ?? (eagerForAntigravity ? "antigravity-mcp-\(UUID().uuidString)" : nil)
             let call = ToolCall(
                 tool: tool,
                 arguments: params["arguments"]?.objectValue ?? [:],

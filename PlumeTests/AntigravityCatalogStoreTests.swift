@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 
 @testable import Plume
@@ -128,7 +129,7 @@ struct AntigravityCatalogStoreTests {
 
         let store = AntigravityCatalogStore(clientFactory: {
             FakeACPBackend.makeClient(environment: env, ephemeral: true) ?? ACPClient()
-        })
+        }, probeDeadline: Self.neverReached)
 
         let dir = "/tmp/prelaunch-probe"
         let tabID = UUID()
@@ -153,54 +154,26 @@ struct AntigravityCatalogStoreTests {
     }
 
     @Test func deduplicatesConcurrentRefreshesAndSkipsRedundantProbesUnlessForced() async throws {
-        @MainActor final class GateProbeTransport {
-            var server = FakeACPServer(scenario: .default)
-            var heldSessionNew: (client: ACPClient, lines: [String])?
-            weak var client: ACPClient?
-
-            func write(_ line: String) -> Bool {
-                let outbound = server.handle(line: line)
-                if case .serverRequest(_, "session/new", _)? = ACPRPC.decode(line: line),
-                   let client {
-                    heldSessionNew = (client, outbound)
-                    return true
-                }
-                Task { @MainActor [weak self] in
-                    for out in outbound { self?.client?.receive(line: out) }
-                }
-                return true
-            }
-
-            func release() {
-                guard let held = heldSessionNew else { return }
-                heldSessionNew = nil
-                for out in held.lines { held.client.receive(line: out) }
-            }
-        }
-
         var factoryCalls = 0
-        var latestTransport: GateProbeTransport?
+        let latest = LatestGateProbe()
         let store = AntigravityCatalogStore(clientFactory: {
             factoryCalls += 1
             let transport = GateProbeTransport()
             let client = ACPClient { transport.write($0) }
             transport.client = client
-            latestTransport = transport
+            latest.transport = transport
             return client
-        })
+        }, probeDeadline: Self.neverReached)
 
         let dir = "/tmp/dedup-dir"
         let first = Task { await store.refresh(in: dir) }
         let second = Task { await store.refresh(in: dir) }
         let third = Task { await store.refresh(in: dir) }
 
-        for _ in 0..<200 {
-            if latestTransport?.heldSessionNew != nil { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        await waitForObservedCondition { latest.transport?.heldSessionNew != nil }
         #expect(factoryCalls == 1)
 
-        latestTransport?.release()
+        latest.transport?.release()
         await first.value
         await second.value
         await third.value
@@ -214,12 +187,9 @@ struct AntigravityCatalogStoreTests {
 
         // Forced refresh re-probes.
         let forced = Task { await store.refresh(in: dir, force: true) }
-        for _ in 0..<200 {
-            if latestTransport?.heldSessionNew != nil { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        await waitForObservedCondition { latest.transport?.heldSessionNew != nil }
         #expect(factoryCalls == 2)
-        latestTransport?.release()
+        latest.transport?.release()
         await forced.value
     }
 
@@ -296,7 +266,9 @@ struct AntigravityCatalogStoreTests {
                     return client
                 }
             },
-            timeout: .milliseconds(300)
+            probeDeadline: {
+                if mode != .hung { try await Self.neverReached() }
+            }
         )
 
         let dir = "/tmp/resilient-dir"
@@ -456,7 +428,7 @@ struct AntigravityCatalogStoreTests {
             let client = ACPClient { transport.write($0) }
             transport.client = client
             return client
-        })
+        }, probeDeadline: Self.neverReached)
 
         let state = ComposerSettings(
             session: nil,
@@ -688,7 +660,7 @@ struct AntigravityCatalogStoreTests {
         let tab = TaskTab(kind: .agent, orderIndex: 0)
         tab.provider = .antigravity
         TabDirectoryStore.shared.setDirectory(dir, forTab: tab.id)
-        let catalogStore = AntigravityCatalogStore(clientFactory: makeTransportClient)
+        let catalogStore = AntigravityCatalogStore(clientFactory: makeTransportClient, probeDeadline: Self.neverReached)
 
         let preLaunch = ComposerSettings(
             session: nil,
@@ -965,7 +937,7 @@ struct AntigravityCatalogStoreTests {
             let client = ACPClient { transport.write($0) }
             transport.client = client
             return client
-        })
+        }, probeDeadline: Self.neverReached)
 
         let settings = ComposerSettings(
             session: nil,
@@ -1026,6 +998,7 @@ struct AntigravityCatalogStoreTests {
                 }
                 return FakeACPBackend.makeClient(knobs: FakeACPKnobs(scenario: .default))
             },
+            probeDeadline: Self.neverReached,
             failureCooldown: 45,
             now: { currentTime }
         )
@@ -1169,10 +1142,41 @@ struct AntigravityCatalogStoreTests {
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        Issue.record("Timed out waiting for condition")
+        await waitForObservedCondition(condition)
     }
+
+    /// A probe deadline for tests that never time out: a loaded run would
+    /// otherwise stop a working probe and read the static lineup.
+    nonisolated static func neverReached() async throws {
+        try await Task.sleep(for: .seconds(86_400))
+    }
+}
+
+@MainActor @Observable private final class GateProbeTransport {
+    @ObservationIgnored var server = FakeACPServer(scenario: .default)
+    var heldSessionNew: (client: ACPClient, lines: [String])?
+    @ObservationIgnored weak var client: ACPClient?
+
+    func write(_ line: String) -> Bool {
+        let outbound = server.handle(line: line)
+        if case .serverRequest(_, "session/new", _)? = ACPRPC.decode(line: line),
+           let client {
+            heldSessionNew = (client, outbound)
+            return true
+        }
+        Task { @MainActor [weak self] in
+            for out in outbound { self?.client?.receive(line: out) }
+        }
+        return true
+    }
+
+    func release() {
+        guard let held = heldSessionNew else { return }
+        heldSessionNew = nil
+        for out in held.lines { held.client.receive(line: out) }
+    }
+}
+
+@MainActor @Observable private final class LatestGateProbe {
+    var transport: GateProbeTransport?
 }

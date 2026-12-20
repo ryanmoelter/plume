@@ -292,6 +292,33 @@ struct AntigravityQuotaStoreTests {
         #expect(!store.hasDisplayableUsage)
     }
 
+    @Test func showsCreditsOnlyWhenNoWindowIsInUseButCreditsArrive() {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AntigravityQuotaStore(defaults: defaults, now: Self.baseDate)
+        let credits = AntigravityCredits(remainingCredits: 500, planName: "Pro", upgradeURI: nil)
+        func window(usedPercent: Int) -> AntigravityQuotaWindow {
+            AntigravityQuotaWindow(
+                id: "w", groupName: "Gemini", bucketName: "5h", description: nil, windowLabel: "5h",
+                usedPercent: usedPercent, remainingAmount: Int64(100 - usedPercent), durationMinutes: 300, resetsAt: nil
+            )
+        }
+
+        #expect(!store.showsCreditsOnly)
+
+        store.inject(windows: [], credits: nil, at: Self.baseDate)
+        #expect(!store.showsCreditsOnly)
+
+        store.inject(windows: [], credits: credits, at: Self.baseDate)
+        #expect(store.showsCreditsOnly)
+
+        store.inject(windows: [window(usedPercent: 0)], credits: credits, at: Self.baseDate)
+        #expect(store.showsCreditsOnly)
+
+        store.inject(windows: [window(usedPercent: 10)], credits: credits, at: Self.baseDate)
+        #expect(!store.showsCreditsOnly)
+    }
+
     // MARK: - Poller
 
     private final class Clock: @unchecked Sendable {
@@ -395,5 +422,103 @@ struct AntigravityQuotaStoreTests {
         let suspended = await poller.pollNow()
         #expect(!suspended)
         #expect(stub.calls == 0)
+    }
+
+    // MARK: - Fetch process
+
+    /// A background child keeps stdout open after the shell exits; the timeout
+    /// still has to end the fetch. Before it, the fetch waited for the child and
+    /// returned its stdout.
+    @Test func fetchTimesOutWhileAnInheritedPipeStaysOpen() async throws {
+        let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent("agy-usage-\(UUID().uuidString).pid")
+        defer {
+            if let pid = (try? String(contentsOf: pidFile, encoding: .utf8)).flatMap({ Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
+                kill(pid, SIGKILL)
+            }
+            try? FileManager.default.removeItem(at: pidFile)
+        }
+        let command = "sleep 600 & echo $! > \(shellQuoted(pidFile.path)); echo hi"
+
+        do {
+            _ = try await AntigravityUsagePoller.runCapturingStdout(command, timeout: .milliseconds(300))
+            Issue.record("expected the fetch to time out")
+        } catch AntigravityUsagePoller.FetchError.timedOut {
+        }
+    }
+
+    @Test func fetchReturnsStdoutOnCleanExit() async throws {
+        let data = try await AntigravityUsagePoller.runCapturingStdout("echo hi", timeout: .seconds(86_400))
+        #expect(String(data: data, encoding: .utf8) == "hi\n")
+    }
+
+    // MARK: - Fake usage
+
+    @Test func fakeUsageSpendsQuotaPerTurnAndShowsOnTheNextFetch() async throws {
+        let clock = Clock(Self.baseDate)
+        let fake = FakeAntigravityUsage(now: { clock.now }, failsFetches: false)
+        let store = AntigravityQuotaStore()
+        let poller = AntigravityUsagePoller(
+            store: store,
+            isCLIInstalled: { true },
+            fetcher: { try await fake.fetch() },
+            now: { clock.now },
+            canPoll: false
+        )
+
+        #expect(await poller.pollNow())
+        #expect(store.windows.map(\.usedPercent) == [0, 0])
+        #expect(store.credits == AntigravityCredits(remainingCredits: 1_000, planName: "Fake Pro", upgradeURI: nil))
+
+        fake.recordTurn()
+        fake.recordTurn()
+        #expect(store.windows.map(\.usedPercent) == [0, 0])
+
+        #expect(await poller.pollNow())
+        #expect(store.windows.map(\.windowLabel) == ["5h", "7d"])
+        #expect(store.windows.map(\.usedPercent) == [20, 4])
+        #expect(store.windows.first?.resetsAt == Self.baseDate.addingTimeInterval(5 * 3600))
+        #expect(store.credits?.remainingCredits == 950)
+    }
+
+    @Test func fakeUsageRefillsAWindowOnceItElapses() {
+        var server = FakeAntigravityUsageServer()
+        server.recordTurn(at: Self.baseDate)
+
+        let later = server.usageJSON(at: Self.baseDate.addingTimeInterval(5 * 3600))
+        let windows = AntigravityQuotaParser.parse(data: later)?.windows
+
+        #expect(windows?.map(\.usedPercent) == [0, 2])
+    }
+
+    @Test func fakeUsageFailsWhenAsked() async {
+        let fake = FakeAntigravityUsage(now: { Self.baseDate }, failsFetches: true)
+        #expect(throws: AntigravityUsagePoller.FetchError.self) { try fake.fetch() }
+    }
+
+    @Test func fakeCreditsOnlyUsageReportsCreditsAndNoWindows() async throws {
+        let fake = FakeAntigravityUsage(server: .creditsOnly, now: { Self.baseDate }, failsFetches: false)
+        let store = AntigravityQuotaStore()
+        let poller = AntigravityUsagePoller(
+            store: store,
+            isCLIInstalled: { true },
+            fetcher: { try await fake.fetch() },
+            now: { Self.baseDate },
+            canPoll: false
+        )
+
+        fake.recordTurn()
+        #expect(await poller.pollNow())
+        #expect(store.windows.isEmpty)
+        #expect(store.credits == AntigravityCredits(remainingCredits: 975, planName: "Fake Pro", upgradeURI: "https://example.com/upgrade"))
+        #expect(store.showsCreditsOnly)
+        #expect(FakeAntigravityUsage.serverFromEnvironment(["PLUME_ACP_FAKE_USAGE": "credits-only"]) == .creditsOnly)
+    }
+
+    @Test func fakeUsageIsDeterministic() {
+        var first = FakeAntigravityUsageServer()
+        var second = FakeAntigravityUsageServer()
+        first.recordTurn(at: Self.baseDate)
+        second.recordTurn(at: Self.baseDate)
+        #expect(first.usageJSON(at: Self.baseDate) == second.usageJSON(at: Self.baseDate))
     }
 }

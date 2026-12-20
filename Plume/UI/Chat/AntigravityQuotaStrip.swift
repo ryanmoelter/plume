@@ -123,6 +123,48 @@ struct AntigravityQuotaStrip: View, ThemedView {
     }
 }
 
+/// The dash a quota row shows with no meter in use, clickable when the
+/// reading carries credits.
+struct AntigravityCreditsDash: View, ThemedView {
+    @Environment(\.theme) var theme
+    @State private var showingDetails = false
+
+    let credits: AntigravityCredits
+    var sidebar = false
+
+    var body: some View {
+        Button(action: showDetails) {
+            Text("\u{2014}")
+                .foregroundStyle(colors.foreground.opacity(colors.emphasis[.secondary]))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .font(typography.caption.font)
+        .help(AntigravityCreditsFormat.summaryLine(credits) ?? "")
+        .accessibilityLabel("Antigravity credits")
+        .accessibilityValue(AntigravityCreditsFormat.summaryLine(credits) ?? "")
+        .popover(isPresented: $showingDetails) {
+            AntigravityQuotaPopover(summaries: [], credits: credits)
+                .environment(\.theme, theme)
+                .plumeID(
+                    sidebar ? "sidebar.antigravity-credits-popover" : "statusline.antigravity-credits-popover",
+                    value: [AntigravityCreditsFormat.summaryLine(credits), credits.upgradeURI]
+                        .compactMap { $0 }
+                        .joined(separator: "\n")
+                )
+        }
+        .plumeID(
+            sidebar ? "sidebar.antigravity-credits" : "statusline.antigravity-credits",
+            value: AntigravityCreditsFormat.summaryLine(credits) ?? "",
+            invoke: showDetails
+        )
+    }
+
+    private func showDetails() {
+        showingDetails = true
+    }
+}
+
 /// Shared formatting for Antigravity credit & plan metadata.
 enum AntigravityCreditsFormat {
     static func summaryLine(_ credits: AntigravityCredits?) -> String? {
@@ -170,6 +212,10 @@ struct AntigravityCreditsSection: View, ThemedView {
                 Text("Plan: ") + Text(plan).bold()
             }
             Text("\(credits.remainingCredits.formatted())").bold() + Text(" remaining")
+            if let upgrade = credits.upgradeURI.flatMap(URL.init(string:)) {
+                Link("Upgrade plan", destination: upgrade)
+                    .plumeID("antigravity.credits-upgrade", value: upgrade.absoluteString)
+            }
         }
     }
 }
