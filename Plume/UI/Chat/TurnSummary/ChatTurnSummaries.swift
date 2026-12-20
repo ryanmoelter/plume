@@ -36,6 +36,9 @@ final class ChatTurnSummaries {
         var work: ArraySlice<ChatMessage>
         var stamp: ChatTurnSummaryStamp
         var isInterrupted: Bool
+        /// The question or plan the turn ended on, whose answer opens the
+        /// next.
+        var asked: ChatTurnDigest.Ask? = nil
         var isExpanded: Bool
         /// A turn's work ends in its reply; a group's never does.
         var endsInReply: Bool
@@ -248,14 +251,16 @@ final class ChatTurnSummaries {
         guard end > opener + 1 else { return nil }
         let work = messages[(opener + 1)..<end]
         let isInterrupted = end < messages.count && messages[end].isInterruption
+        let asked = work.last(where: { $0.role == .assistant }).flatMap(ChatTurnDigest.Ask.init)
         return Candidate(
             rowID: ChatTurnCollapse.toggleID(key),
             opener: Self.request(openedBy: messages[opener], key: key),
             work: work,
             stamp: ChatTurnSummaryStamp(
-                work: work, isFinished: true, isInterrupted: isInterrupted
+                work: work, isFinished: true, isInterrupted: isInterrupted, asked: asked
             ),
             isInterrupted: isInterrupted,
+            asked: asked,
             isExpanded: toggle.isExpanded,
             endsInReply: true
         )
@@ -382,6 +387,7 @@ final class ChatTurnSummaries {
                 isFinished: candidate.stamp.isFinished,
                 isInterrupted: candidate.isInterrupted,
                 endsInReply: candidate.endsInReply,
+                asked: candidate.asked,
                 mode: mode,
                 model: model,
                 previousHash: previous
@@ -416,8 +422,9 @@ nonisolated struct ChatTurnSummaryStamp: Hashable, Sendable {
     var answeredCallCount: Int
     var isFinished: Bool
     var isInterrupted: Bool
+    var asked: ChatTurnDigest.Ask?
 
-    init(work: ArraySlice<ChatMessage>, isFinished: Bool, isInterrupted: Bool = false) {
+    init(work: ArraySlice<ChatMessage>, isFinished: Bool, isInterrupted: Bool = false, asked: ChatTurnDigest.Ask? = nil) {
         messageCount = work.count
         blockCount = work.reduce(0) { $0 + $1.blocks.count }
         answeredCallCount = work.reduce(0) { count, message in
@@ -433,6 +440,7 @@ nonisolated struct ChatTurnSummaryStamp: Hashable, Sendable {
         }
         self.isFinished = isFinished
         self.isInterrupted = isInterrupted
+        self.asked = asked
     }
 }
 

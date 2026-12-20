@@ -605,7 +605,7 @@ enum ChatTurnCollapse {
         askCall(of: message)?.id
     }
 
-    private static func askCall(of message: ChatMessage) -> ToolCall? {
+    nonisolated static func askCall(of message: ChatMessage) -> ToolCall? {
         guard message.role == .assistant else { return nil }
         for case .toolCall(let call) in message.blocks.reversed() where ChatOutlineBuilder.userInputKind(of: call) != nil {
             return call

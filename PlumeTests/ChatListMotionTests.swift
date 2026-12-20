@@ -5,7 +5,7 @@ import Testing
 /// Which pieces grow into place when the chat list rebuilds: the ones that
 /// were not there before, and none at all on a first build; and which
 /// height changes ease, which is any of a point or more; and how long a
-/// fold takes and how its rows fade as they close up.
+/// fold takes.
 @MainActor
 struct ChatListMotionTests {
     private func arrivals(previous: [String], current: [String]) -> Set<String> {
@@ -54,11 +54,13 @@ struct ChatListMotionTests {
         #expect(ChatListMotion.foldDuration(height: -10) == 0.3)
     }
 
-    @Test func aFoldingRowStaysReadableThroughHalfItsCloseUp() {
-        #expect(ChatListMotion.foldOpacity(progress: 0) == 1)
-        #expect(ChatListMotion.foldOpacity(progress: 0.5) == 1)
-        #expect(ChatListMotion.foldOpacity(progress: 0.75) == 0.75)
-        #expect(ChatListMotion.foldOpacity(progress: 1) == 0)
+    /// Three 40 pt rows close from the top: halfway through, the first is
+    /// gone, the second half gone, and the last still whole.
+    @Test func aFoldClosesItsRunFromTheTop() {
+        let heights = [0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 0.5) }
+        #expect(heights == [0, 20, 40])
+        #expect([0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 1) } == [0, 0, 0])
+        #expect([0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 0) } == [40, 40, 40])
     }
 
     /// The turn's last group hands off to the turn's row as the turn folds

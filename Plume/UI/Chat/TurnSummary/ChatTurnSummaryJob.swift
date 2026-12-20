@@ -38,12 +38,14 @@ nonisolated enum ChatTurnSummaryJob {
         isFinished: Bool = true,
         isInterrupted: Bool = false,
         endsInReply: Bool = true,
+        asked: ChatTurnDigest.Ask? = nil,
         mode: TurnSummaryMode,
         model: any TurnSummaryModel,
         previousHash: Int?
     ) async -> Outcome {
         let entries = ChatTurnDigest.entries(
-            opener: opener, work: work, isFinished: isFinished, isInterrupted: isInterrupted, endsInReply: endsInReply
+            opener: opener, work: work, isFinished: isFinished, isInterrupted: isInterrupted, endsInReply: endsInReply,
+            asked: asked
         )
         guard !entries.isEmpty else { return .nothingToSummarize }
         let digestHash = ChatTurnDigest.render(entries).hashValue

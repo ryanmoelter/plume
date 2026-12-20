@@ -150,7 +150,13 @@ struct ChatActivityPacer: Equatable {
     }
 
     private var nextDue: Date? {
-        guard let front = queue.first else { return nil }
+        queue.first.map(due)
+    }
+
+    /// The working verb holds nothing back: a call waiting behind it shows
+    /// as soon as it arrives.
+    private func due(_ front: Arrival) -> Date {
+        guard let shown, shown != .working else { return front.at }
         return min(shownAt.addingTimeInterval(holdForBacklog), front.at.addingTimeInterval(Self.maximumLag))
     }
 
@@ -170,7 +176,7 @@ struct ChatActivityPacer: Equatable {
                 queue.removeFirst()
                 continue
             }
-            let due = min(shownAt.addingTimeInterval(holdForBacklog), front.at.addingTimeInterval(Self.maximumLag))
+            let due = due(front)
             guard now >= due else { return }
             queue.removeFirst()
             shown = front.activity

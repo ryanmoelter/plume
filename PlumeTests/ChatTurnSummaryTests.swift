@@ -312,6 +312,21 @@ struct ChatTurnSummaryTests {
             """])
     }
 
+    @Test func theTurnBeforeAQuestionEndsByAsking() async {
+        let model = StubTurnSummaryModel()
+        let store = makeStore(model)
+        var ask = ToolCall(id: "q1", name: "AskUserQuestion", summary: ToolCallSummary(name: "AskUserQuestion", detail: nil), input: .json("{}"))
+        ask.interactive = .questions([.init(header: "Pick", question: "A or B?", multiSelect: false, options: [])])
+        let messages = [
+            message("u1", .user, [.markdown("Run pwd, then ask me A or B")]),
+            message("a1", .assistant, [call("t1", "Bash", description: "Print working directory", result: "/tmp")], stop: "tool_use"),
+            message("a2", .assistant, [.toolCall(ask)], stop: "tool_use")
+        ]
+        await annotate(store, messages, status: .questionAsked, mode: .oneLine)
+        #expect(model.digests.first?.hasSuffix("Ended: asked the user a question") == true)
+        #expect(model.digests.first?.contains("stopped first") == false)
+    }
+
     /// The model copies an example's nouns into turns that never touched
     /// them, so no instruction may quote an example phrase.
     @Test func theInstructionsQuoteNoExample() {
@@ -386,6 +401,18 @@ struct ChatTurnSummaryTests {
         let messages = [message("u1", .user, [.markdown("Release")]), message("a1", .assistant, [call("t1")], stop: "tool_use")]
         let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...])).split(separator: "\n")
         #expect(lines.last == "Final reply: none, the turn stopped first")
+    }
+
+    /// A turn that hands over with a question or a plan was not cut off,
+    /// though its last row stopped for `tool_use`.
+    @Test func aTurnEndedByAskingSaysSoRatherThanStopped() {
+        let messages = [message("u1", .user, [.markdown("Ask me")]), message("a1", .assistant, [call("t1", result: "ok")], stop: "tool_use")]
+        for (asked, line) in [(ChatTurnDigest.Ask.question, "Ended: asked the user a question"), (.plan, "Ended: presented a plan for the user to approve")] {
+            let lines = ChatTurnDigest.render(ChatTurnDigest.entries(opener: messages[0], work: messages[1...], asked: asked))
+                .split(separator: "\n")
+            #expect(lines.last.map(String.init) == line)
+            #expect(!lines.contains("Final reply: none, the turn stopped first"))
+        }
     }
 
     /// A Stop hook sent the agent on after its reply, and it ended on a

@@ -173,6 +173,17 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(5)) == tool("Bash"))
     }
 
+    /// A group that read the working verb before its call arrived shows
+    /// the call once the lead-in ends, rather than holding the verb.
+    @Test func theVerbNeverHoldsACallBack() {
+        var pacer = ChatActivityPacer()
+        pacer.receive(tool("Read"), calls: [answered("Read")], turn: "u1", group: "g1", at: at(0))
+        pacer.receive(.working, calls: [answered("Read")], turn: "u1", group: "g2", at: at(2))
+        #expect(pacer.displayed(at: at(2)) == .working)
+        pacer.receive(tool("Bash"), calls: [answered("Read"), call("Bash")], turn: "u1", group: "g2", at: at(2.1))
+        #expect(pacer.displayed(at: at(2.1)) == tool("Bash"))
+    }
+
     @Test func finishingAndANewTurnShowAtOnce() {
         var pacer = ChatActivityPacer()
         pacer.receive(tool("Read"), turn: "u1", at: at(0))

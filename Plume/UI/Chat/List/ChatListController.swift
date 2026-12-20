@@ -392,6 +392,13 @@ final class ChatListController: NSObject {
         /// An indicator leaving as a fold starts: it drops out of sight at
         /// once, so it never reads beside the turn's row taking over.
         var hidesAtOnce = false
+        /// Where a folding row sits in its run of folding rows, and the
+        /// run's whole height, both with the insets folded in. The run
+        /// closes from its top, so each row shrinks only once every row
+        /// above it is gone.
+        var foldTop: CGFloat = 0
+        var foldSpan: CGFloat = 0
+        var runSpan: CGFloat = 0
         var isCollapsing = false
     }
 
@@ -578,6 +585,7 @@ final class ChatListController: NSObject {
             departing[id] = nil
             animator.cancelEase(id)
             hosts[id]?.view.alphaValue = 1
+            hosts[id]?.state.alignsBottom = false
             returned.append(id)
         }
         var departuresAfter: [String?: [Departure]] = [:]
@@ -621,10 +629,7 @@ final class ChatListController: NSObject {
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
         }
         let starting = departing.filter { !$0.value.isCollapsing }
-        let foldHeight = starting.values.reduce(0) { total, departure in
-            guard departure.isFold else { return total }
-            return total + model.displayHeight(of: departure.piece.id) + insetFoldedIn(departure)
-        }
+        let foldHeight = placeFoldRuns(starting)
         let foldDuration = ChatListMotion.foldDuration(height: foldHeight)
         let folds = starting.values.contains(where: \.isFold)
         for (id, departure) in starting {
@@ -1142,7 +1147,12 @@ final class ChatListController: NSObject {
 
     private func tickNow(at now: TimeInterval) {
         for (key, ease) in animator.eases {
-            let value = ease.value(at: now)
+            var value = ease.value(at: now)
+            if let departure = departing[key], departure.isFold, departure.runSpan > 0 {
+                value = ChatListMotion.foldingHeight(
+                    top: departure.foldTop, span: departure.foldSpan, run: departure.runSpan, progress: ease.progress(at: now)
+                )
+            }
             if key == Self.insetEaseKey {
                 model.trailingInset = value
             } else if let host = hosts[key] {
@@ -1152,8 +1162,7 @@ final class ChatListController: NSObject {
                     host.view.alphaValue = ease.progress(at: now)
                 } else if let departure = departing[key] {
                     let progress = ease.progress(at: now)
-                    host.view.alphaValue = departure.hidesAtOnce ? 0
-                        : departure.isFold ? ChatListMotion.foldOpacity(progress: progress) : 1 - progress
+                    host.view.alphaValue = departure.hidesAtOnce ? 0 : departure.isFold ? 1 : 1 - progress
                 }
             } else {
                 model.setDisplayHeight(value, for: key)
@@ -1229,6 +1238,42 @@ final class ChatListController: NSObject {
         }
     }
 
+    /// Lays each run of folding rows end to end (`Departure.foldTop`) and
+    /// returns the height on screen, which times the fold. Rows above the
+    /// viewport close beside the run rather than ahead of it, so the rows
+    /// on screen start moving at once.
+    private func placeFoldRuns(_ starting: [String: Departure]) -> CGFloat {
+        struct RunKey: Hashable {
+            var after: String?
+            var isAboveViewport: Bool
+        }
+        let viewportTop = scrollView.contentView.bounds.origin.y
+        var runs: [RunKey: [Departure]] = [:]
+        for departure in starting.values where departure.isFold {
+            let id = departure.piece.id
+            let isAbove = model.slotTop(of: id) + model.displayHeight(of: id) <= viewportTop
+            runs[RunKey(after: departure.after.flatMap { items[$0] == nil ? nil : $0 }, isAboveViewport: isAbove), default: []]
+                .append(departure)
+        }
+        var total: CGFloat = 0
+        for (key, run) in runs {
+            var top: CGFloat = 0
+            var spans: [(id: String, top: CGFloat, span: CGFloat)] = []
+            for departure in run.sorted(by: { $0.order < $1.order }) {
+                let span = model.displayHeight(of: departure.piece.id) + insetFoldedIn(departure)
+                spans.append((departure.piece.id, top, span))
+                top += span
+            }
+            for row in spans {
+                departing[row.id]?.foldTop = row.top
+                departing[row.id]?.foldSpan = row.span
+                departing[row.id]?.runSpan = top
+            }
+            if !key.isAboveViewport { total += top }
+        }
+        return total
+    }
+
     private func insetFoldedIn(_ departure: Departure) -> CGFloat {
         departure.piece.paysInsetOutside ? departure.piece.topInset : 0
     }
@@ -1241,6 +1286,9 @@ final class ChatListController: NSObject {
         departing[id]?.isCollapsing = true
         finishArrival(id)
         if isFold, let item = items[id] {
+            host.state.alignsBottom = true
+            host.state.clipsContent = true
+            host.view.clipsToBounds = true
             host.view.rootView = makeRoot(for: item, id: id, state: host.state, generation: host.generation)
         }
         let from = model.displayHeight(of: id) + topInset
@@ -1630,7 +1678,11 @@ final class ChatListController: NSObject {
     /// A washed piece stays clipped even while live, because its wash follows
     /// the eased height and the text would spill past it.
     private func applyClipping(for item: Item, view: NSHostingView<AnyView>, state: ChatListItemState) {
-        let overflows = if case let .piece(piece) = item { piece.isLive && piece.wash == .none } else { false }
+        let overflows = if case let .piece(piece) = item {
+            piece.isLive && piece.wash == .none && departing[piece.id]?.isFold != true
+        } else {
+            false
+        }
         state.clipsContent = !overflows
         view.clipsToBounds = !overflows
     }
