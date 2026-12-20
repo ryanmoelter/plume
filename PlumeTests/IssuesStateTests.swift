@@ -152,9 +152,11 @@ struct IssuesStateTests {
         let session = try await open(state)
         state.choose(.assignedToMe)
         await state.request?.value
-        session.reload()
+        session.refresh()
         let refresh = session.request
         session.update(.priority(1))
+        #expect(refresh?.isCancelled == true)
+        #expect(!session.refreshing)
         await session.request?.value
         await refresh?.value
         session.update(.state("done"))
@@ -169,6 +171,72 @@ struct IssuesStateTests {
         #expect(state.rows.first == session.detail?.row)
         await state.request?.value
         #expect(state.rows.first == session.detail?.row)
+    }
+
+    @Test func explicitRefreshKeepsCachedDetailAndIgnoresRepeatRequests() async throws {
+        let store = LinearStore(cacheDirectory: nil)
+        let fixture = LinearBrowserFixture(scenario: "standard")
+        store.browserFixture = fixture
+        let state = IssuesState(store: store)
+        state.configure(state.accounts)
+        await state.request?.value
+        let session = try await open(state)
+        let cached = try #require(session.detail)
+        session.draft = "Keep this draft"
+        _ = try await fixture.comment(issueID: cached.row.id, body: "New remote comment")
+
+        session.refresh()
+        let refresh = try #require(session.request)
+        #expect(session.refreshing)
+        #expect(!session.loading)
+        #expect(session.detail == cached)
+        session.refresh()
+        #expect(!refresh.isCancelled)
+
+        await refresh.value
+        #expect(!session.refreshing)
+        #expect(session.detail?.comments.last?.body == "New remote comment")
+        #expect(session.draft == "Keep this draft")
+    }
+
+    @Test func passiveReopenOnlyShowsProgressWhenTheUserRefreshes() async throws {
+        let state = await makeState()
+        let account = try #require(state.account)
+        let session = try await open(state)
+
+        state.open(account, issueID: "APP-123")
+        let background = try #require(session.request)
+        #expect(!session.loading)
+        #expect(!session.refreshing)
+        session.refresh()
+        #expect(session.refreshing)
+        #expect(!background.isCancelled)
+
+        await background.value
+        #expect(!session.refreshing)
+    }
+
+    @Test func secondStartedStateKeepsItsProgressAcrossIssueViews() async throws {
+        let state = await makeState()
+        let account = try #require(state.account)
+        let row = try #require(state.rows.first { $0.id == "APP-122" })
+        #expect(state.issue(for: row, in: account).startedProgress == .threeQuarters)
+        let target = state.tabTarget(for: row, in: account)
+        #expect(target.lastStatus?.progress == .threeQuarters)
+
+        let parent = try await open(state)
+        let related = try #require(parent.detail?.related.first { $0.id == row.id })
+        #expect(state.issue(for: related, in: account).startedProgress == .threeQuarters)
+        #expect(state.tabTarget(for: related, in: account).lastStatus?.progress == .threeQuarters)
+
+        let session = try await open(state, row.id)
+        let detail = try #require(session.detail)
+        #expect(state.issue(for: detail.row, in: account).startedProgress == .threeQuarters)
+        #expect(state.issue(for: row, in: account).startedProgress == .threeQuarters)
+        #expect(state.tabStatus(for: target)?.progress == .threeQuarters)
+        state.keepOpen([])
+        let restored = try JSONDecoder().decode(IssueTabTarget.self, from: JSONEncoder().encode(target))
+        #expect(state.tabStatus(for: restored)?.progress == .threeQuarters)
     }
 
     @Test func tabStatusUsesTheOpeningRowThenTracksWorkflowChanges() async throws {
@@ -244,7 +312,7 @@ struct IssuesStateTests {
         state.descending.toggle()
         #expect(state.rows.map(\.id) == ["APP-121", "APP-122", "APP-123", "APP-120"])
         state.sort = .status
-        #expect(state.rows.map(\.id) == ["APP-121", "APP-122", "APP-123", "APP-120"])
+        #expect(state.rows.map(\.id) == ["APP-121", "APP-123", "APP-122", "APP-120"])
         state.sort = .identifier
         #expect(state.rows.map(\.id) == ["APP-120", "APP-121", "APP-122", "APP-123"])
         state.sort = .updated

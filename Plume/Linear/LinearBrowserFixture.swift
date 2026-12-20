@@ -20,9 +20,10 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         LinearUser(id: "sam", name: "Sam Ellis")
     ]
 
-    private static let states = [
+    static let states = [
         LinearWorkflowState(id: "todo", name: "To Do", type: .unstarted, color: "#a3a3a3", position: 0),
         LinearWorkflowState(id: "started", name: "In Progress", type: .started, color: "#e2b340", position: 1),
+        LinearWorkflowState(id: "review", name: "In Review", type: .started, color: "#e2b340", position: 1.5),
         LinearWorkflowState(id: "done", name: "Done", type: .completed, color: "#6475cb", position: 2),
         LinearWorkflowState(id: "canceled", name: "Canceled", type: .canceled, color: "#95999C", position: 3)
     ]
@@ -103,11 +104,11 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
                                          createdAt: Self.start)
                   ]),
             Issue(number: 122, title: "Support keyboard navigation in search", priority: 3,
-                  state: Self.states[0], assignee: Self.users[1]),
+                  state: Self.states[2], assignee: Self.users[1]),
             Issue(number: 121, title: "Refresh the onboarding screenshots", priority: 0,
                   state: Self.states[0], assignee: nil),
             Issue(number: 120, title: "Fix duplicate notifications", priority: 1,
-                  state: Self.states[2], assignee: Self.users[0]),
+                  state: Self.states[3], assignee: Self.users[0]),
             Issue(number: 119, title: "Add a compact sidebar layout", priority: 4,
                   state: Self.states[0], assignee: Self.users[0], cycle: nil, project: nil, estimate: nil, dueDate: nil)
         ]

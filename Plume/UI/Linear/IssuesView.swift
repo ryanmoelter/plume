@@ -115,7 +115,7 @@ private struct IssuesList: View, ThemedView {
                 Spacer()
                 if state.accounts.count > 1 {
                     IssuesMenu(
-                        id: "issues-account", title: "Workspace", value: account.orgName,
+                        id: "issues-account", title: "Workspace", selectedID: account.id,
                         items: state.accounts.map { .init(id: $0.id, title: $0.orgName) },
                         select: { id in
                             if let account = state.accounts.first(where: { $0.id == id }) { state.choose(account) }
@@ -152,7 +152,7 @@ private struct IssuesList: View, ThemedView {
         let reverse = { state.descending.toggle() }
         return HStack(spacing: 4) {
             IssuesMenu(
-                id: "issues-sort", title: "Sort by", value: state.sort.rawValue,
+                id: "issues-sort", title: "Sort by", selectedID: state.sort.rawValue,
                 items: IssueSort.allCases.map { .init(id: $0.rawValue, title: $0.rawValue) },
                 select: { if let sort = IssueSort(rawValue: $0) { state.sort = sort } }
             )
@@ -190,7 +190,7 @@ private struct IssuesList: View, ThemedView {
     }
 
     private func issueRow(_ row: LinearBrowserIssue, account: LinearAccount) -> some View {
-        let issue = row.issue
+        let issue = state.issue(for: row, in: account)
         let selected = selectedIssue?.orgID == account.id && selectedIssue?.issueID == row.id
         let open = { openIssue(account, row) }
         return Button(action: open) {
@@ -248,7 +248,8 @@ struct IssueTabView: View {
                     }
                     if let session, let detail = session.detail {
                         IssuesDetailView(
-                            state: session, detail: detail, startSession: startSession,
+                            state: session, detail: detail, resolveIssue: { state.issue(for: $0, in: account) },
+                            startSession: startSession,
                             openIssue: { openIssue(account, $0) }
                         )
                     } else if session?.detailError == nil {
@@ -277,15 +278,19 @@ struct IssuesMenu: View {
 
     let id: String
     let title: String
-    let value: String
+    let selectedID: String
     let items: [Item]
     let select: (String) -> Void
 
     var body: some View {
-        let entries = items.map { item in
-            RowMenu.Entry.action(item.title, id + "-item", isEnabled: true) { select(item.id) }
-        }
-        Menu { RowMenuItems(entries: entries) } label: {
+        let value = items.first { $0.id == selectedID }?.title ?? title
+        Menu {
+            Picker(title, selection: Binding(get: { selectedID }, set: select)) {
+                ForEach(items, id: \.id) { item in
+                    Text(item.title).tag(item.id)
+                }
+            }
+        } label: {
             Text(value).lineLimit(1)
         }
         .menuStyle(.borderlessButton)

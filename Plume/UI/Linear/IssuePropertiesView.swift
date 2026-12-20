@@ -3,6 +3,7 @@ import SwiftUI
 struct IssuePropertiesView: View, ThemedView {
     @Environment(\.theme) var theme
     let detail: LinearBrowserDetail
+    let resolveIssue: (LinearBrowserIssue) -> LinearIssue
     let saving: Bool
     let update: (LinearBrowserChange) -> Void
     let openIssue: (LinearBrowserIssue) -> Void
@@ -39,7 +40,7 @@ struct IssuePropertiesView: View, ThemedView {
                     ForEach(detail.related) { other in
                         Button { openIssue(other) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                LinearIssueGlyph(other.issue, changeKey: other.id).frame(width: 16)
+                                LinearIssueGlyph(resolveIssue(other), changeKey: other.id).frame(width: 16)
                                 Text(other.issue.title)
                                     .foregroundStyle(IssuesDetailView.linkColor)
                                     .multilineTextAlignment(.leading)

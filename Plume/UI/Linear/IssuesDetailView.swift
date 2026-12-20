@@ -5,12 +5,13 @@ struct IssuesDetailView: View {
     static let linkColor = Color(nsColor: .linkColor)
     @Bindable var state: IssueDetailState
     let detail: LinearBrowserDetail
+    let resolveIssue: (LinearBrowserIssue) -> LinearIssue
     let startSession: (LinearIssue) -> Void
     let openIssue: (LinearBrowserIssue) -> Void
 
     @Environment(\.openURL) private var openURL
     @FocusState private var editingComment: Bool
-    private var issue: LinearIssue { detail.row.issue }
+    private var issue: LinearIssue { resolveIssue(detail.row) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,19 +62,17 @@ struct IssuesDetailView: View {
     }
 
     private var properties: some View {
-        IssuePropertiesView(detail: detail, saving: state.saving || state.loading, update: state.update, openIssue: openIssue)
+        IssuePropertiesView(
+            detail: detail, resolveIssue: resolveIssue, saving: state.saving || state.loading,
+            update: state.update, openIssue: openIssue
+        )
     }
 
     private var actions: some View {
         HStack(spacing: 14) {
             Text(issue.identifier).font(.headline).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
-            Button("Refresh Issue", systemImage: "arrow.clockwise", action: state.reload)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Refresh Issue")
-                .plumeID("issues-refresh-detail", invoke: state.reload)
-                .disabled(state.loading || state.saving)
+            refreshButton
             Button("Open in Linear", systemImage: "arrow.up.forward.square", action: openExternally)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -84,6 +83,24 @@ struct IssuesDetailView: View {
                 .buttonStyle(.borderedProminent)
                 .plumeID("issues-start-session-button", label: issue.identifier, invoke: start)
         }
+    }
+
+    private var refreshButton: some View {
+        let title = state.refreshing ? "Refreshing Issue" : "Refresh Issue"
+        return Button(action: state.refresh) {
+            Image(systemName: "arrow.clockwise")
+                .opacity(state.refreshing ? 0 : 1)
+                .overlay {
+                    if state.refreshing {
+                        ProgressView().controlSize(.mini).accessibilityHidden(true)
+                    }
+                }
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
+        .help(title)
+        .plumeID("issues-refresh-detail", value: state.refreshing ? "refreshing" : nil, invoke: state.refresh)
+        .disabled(state.loading || state.refreshing || state.saving)
     }
 
     private func start() { startSession(issue) }

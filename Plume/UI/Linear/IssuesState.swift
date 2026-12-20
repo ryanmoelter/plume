@@ -49,6 +49,7 @@ final class IssuesState {
         let id: String
     }
 
+    private var workflows: [LinearAccount: [String: [LinearWorkflowState]]] = [:]
     private var lists: [ListKey: [LinearBrowserIssue]] = [:]
     private var details: [DetailKey: IssueDetailState] = [:]
     @ObservationIgnored private(set) var request: Task<Void, Never>?
@@ -74,6 +75,7 @@ final class IssuesState {
     }
 
     func discardDisconnectedAccounts(_ accounts: [LinearAccount]) {
+        workflows = workflows.filter { accounts.contains($0.key) }
         lists = lists.filter { accounts.contains($0.key.account) }
         for (key, session) in details where !accounts.contains(key.account) {
             session.disconnect()
@@ -137,9 +139,19 @@ final class IssuesState {
         details[DetailKey(account: account, id: issueID)]
     }
 
+    func issue(for row: LinearBrowserIssue, in account: LinearAccount) -> LinearIssue {
+        var issue = row.issue
+        guard issue.stateType == .started, let position = issue.statePosition else { return issue }
+        let teamID = row.snapshot.teamID
+        let states = workflows[account]?[teamID] ?? store.browserStates(orgID: account.orgID, teamID: teamID)
+        let positions = states.filter { $0.type == .started }.compactMap(\.position)
+        issue.startedProgress = LinearStartedProgress(position: position, among: positions)
+        return issue
+    }
+
     func tabTarget(for row: LinearBrowserIssue, in account: LinearAccount) -> IssueTabTarget {
         var target = IssueTabTarget(orgID: account.orgID, issueID: row.id, identifier: row.issue.identifier)
-        let issue = row.issue.resolvingProgress(in: store.catalog(orgID: account.orgID).map { [$0] } ?? [])
+        let issue = issue(for: row, in: account)
         target.lastStatus = IssueTabTarget.Status(issue, updatedAt: row.updatedAt)
         return target
     }
@@ -148,12 +160,7 @@ final class IssuesState {
         guard let account = accounts.first(where: { $0.orgID == target.orgID }) else { return nil }
         let detail = session(for: account, issueID: target.issueID)?.detail
         let live = detail.map { detail in
-            var issue = detail.row.issue
-            if issue.stateType == .started, let position = issue.statePosition {
-                let positions = detail.states.filter { $0.type == .started }.compactMap(\.position)
-                issue.startedProgress = LinearStartedProgress(position: position, among: positions)
-            }
-            return IssueTabTarget.Status(issue, updatedAt: detail.row.updatedAt)
+            IssueTabTarget.Status(issue(for: detail.row, in: account), updatedAt: detail.row.updatedAt)
         }
         return [live, store.tabIssueStatus(for: target), target.lastStatus].compactMap { $0 }
             .max { $0.updatedAt < $1.updatedAt }
@@ -179,6 +186,9 @@ final class IssuesState {
     }
 
     private func reconcile(_ row: LinearBrowserIssue, in account: LinearAccount) {
+        if let detail = session(for: account, issueID: row.id)?.detail, detail.row.snapshot.teamID == row.snapshot.teamID {
+            workflows[account, default: [:]][row.snapshot.teamID] = detail.states
+        }
         for (key, rows) in lists where key.account == account {
             let index = rows.firstIndex { $0.id == row.id }
             if let index, rows[index].updatedAt > row.updatedAt { continue }
@@ -204,6 +214,10 @@ final class IssuesState {
 @MainActor
 @Observable
 final class IssueDetailState {
+    private enum FetchPhase {
+        case initial, background, refresh
+    }
+
     private let store: LinearStore
     let account: LinearAccount
     private let issueID: String
@@ -211,7 +225,7 @@ final class IssueDetailState {
     private(set) var detail: LinearBrowserDetail?
     private(set) var detailError: String?
     private(set) var saveError: String?
-    private(set) var loading = false
+    private var fetchPhase: FetchPhase?
     private(set) var saving = false
     var draft = ""
     @ObservationIgnored private(set) var request: Task<Void, Never>?
@@ -224,10 +238,13 @@ final class IssueDetailState {
     }
 
     var isFixture: Bool { store.isBrowserFixture }
+    var loading: Bool { fetchPhase == .initial }
+    var refreshing: Bool { fetchPhase == .refresh }
     private var connected: Bool { store.browserAccounts.contains(account) }
 
     func disconnect() {
         request?.cancel()
+        fetchPhase = nil
         detail = nil
         draft = ""
     }
@@ -235,22 +252,36 @@ final class IssueDetailState {
     func accept(_ row: LinearBrowserIssue) {
         guard let current = detail?.row, row.updatedAt > current.updatedAt else { return }
         if current.snapshot.teamID != row.snapshot.teamID {
-            reload()
+            guard !saving, connected else { return }
+            startFetch(fetchPhase ?? .background)
         } else {
             detail?.row = row
         }
     }
 
     func reload() {
-        guard !saving, !loading, connected else { return }
+        guard !saving, fetchPhase == nil, connected else { return }
+        startFetch(detail == nil ? .initial : .background)
+    }
+
+    func refresh() {
+        guard detail != nil, !saving, !refreshing, connected else { return }
+        if fetchPhase == .background {
+            fetchPhase = .refresh
+        } else {
+            startFetch(.refresh)
+        }
+    }
+
+    private func startFetch(_ phase: FetchPhase) {
         request?.cancel()
-        loading = detail == nil
+        fetchPhase = phase
         detailError = nil
         request = Task { await fetch() }
     }
 
     private func fetch() async {
-        defer { loading = false }
+        defer { if !Task.isCancelled { fetchPhase = nil } }
         do {
             let result = try await store.browserDetail(orgID: account.id, issueID: issueID)
             guard !Task.isCancelled, connected else { return }
@@ -287,6 +318,7 @@ final class IssueDetailState {
     private func save(_ action: @escaping () async throws -> Void) {
         guard detail != nil, !saving, connected else { return }
         request?.cancel()
+        fetchPhase = nil
         saving = true
         saveError = nil
         request = Task {
@@ -298,7 +330,10 @@ final class IssueDetailState {
             }
             guard !Task.isCancelled else { return }
             saving = false
-            if saveError == nil { await fetch() }
+            if saveError == nil {
+                fetchPhase = .background
+                await fetch()
+            }
         }
     }
 }

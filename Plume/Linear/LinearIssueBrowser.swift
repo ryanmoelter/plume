@@ -127,6 +127,15 @@ nonisolated protocol LinearIssueBrowsing: Sendable {
 }
 
 extension LinearStore {
+    func browserStates(orgID: String, teamID: String) -> [LinearWorkflowState] {
+#if DEBUG
+        if let browserFixture {
+            return browserFixture.account.orgID == orgID && teamID == "app" ? LinearBrowserFixture.states : []
+        }
+#endif
+        return catalog(orgID: orgID)?.teams.first { $0.id == teamID }?.states ?? []
+    }
+
     func browserIssues(orgID: String, filter: LinearBrowserFilter) async throws -> [LinearBrowserIssue] {
         try await browserRequest(orgID: orgID) { client in
             try await client.issues(filter: filter)
