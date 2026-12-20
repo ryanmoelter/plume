@@ -344,9 +344,14 @@ final class ChatRevealModel: NSObject {
             } else {
                 reveal = MessageReveal(position: animates ? 0 : target, target: target)
             }
-            if let rebased = rebasing[id] { reveal.rebase(to: rebased) }
+            // A finished message a fold shortens keeps its position, so the
+            // pieces leaving it still draw what they showed while they go.
+            let staysShown = wasSettled && settling.contains(id)
+            if let rebased = rebasing[id], !staysShown { reveal.rebase(to: rebased) }
             reveal.target = target
-            if !animates || reveal.position > target || (wasSettled && settling.contains(id)) || jumping.contains(id) {
+            if staysShown {
+                if reveal.position < target { reveal.settle() }
+            } else if !animates || reveal.position > target || jumping.contains(id) {
                 reveal.settle()
             }
             next[id] = reveal
@@ -943,7 +948,9 @@ enum ChatReveal {
             let id = piece.messageID
             guard !stopped.contains(id), let reached = position(id) else { continue }
             guard let before = old[piece.id] else {
-                if uncoveredFrom[id] == nil { uncoveredFrom[id] = Double(piece.revealOffset) }
+                // A piece with nothing to reveal, such as the live group,
+                // which stays out of the reveal at offset 0, moves nothing.
+                if piece.revealLength > 0, uncoveredFrom[id] == nil { uncoveredFrom[id] = Double(piece.revealOffset) }
                 continue
             }
             let start = Double(before.revealOffset)
