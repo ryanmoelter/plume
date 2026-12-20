@@ -314,6 +314,8 @@ final class AntigravityQuotaStore {
 
     var hasDisplayableUsage: Bool { windows.contains { $0.usedPercent > 0 } }
     var visibleWindows: [AntigravityQuotaWindow] { windows.filter { $0.usedPercent > 0 } }
+    /// No meter to click, so the dash opens the credits instead.
+    var showsCreditsOnly: Bool { !hasDisplayableUsage && credits != nil }
 
     /// Nil keeps the store in memory only, which is what tests want.
     @ObservationIgnored private let defaults: UserDefaults?

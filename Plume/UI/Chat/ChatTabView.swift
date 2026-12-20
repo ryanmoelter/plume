@@ -1153,6 +1153,11 @@ struct ChatTabView: View, ThemedView {
                         receivedAt: AntigravityQuotaStore.shared.receivedAt
                     )
                     .transition(.opacity)
+                } else if meters == .wide, tab.provider == .antigravity,
+                          AntigravityQuotaStore.shared.showsCreditsOnly,
+                          let credits = AntigravityQuotaStore.shared.credits {
+                    AntigravityCreditsDash(credits: credits)
+                        .transition(.opacity)
                 }
             }
             .fixedSize(horizontal: true, vertical: false)

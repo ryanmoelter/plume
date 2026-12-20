@@ -292,6 +292,33 @@ struct AntigravityQuotaStoreTests {
         #expect(!store.hasDisplayableUsage)
     }
 
+    @Test func showsCreditsOnlyWhenNoWindowIsInUseButCreditsArrive() {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = AntigravityQuotaStore(defaults: defaults, now: Self.baseDate)
+        let credits = AntigravityCredits(remainingCredits: 500, planName: "Pro", upgradeURI: nil)
+        func window(usedPercent: Int) -> AntigravityQuotaWindow {
+            AntigravityQuotaWindow(
+                id: "w", groupName: "Gemini", bucketName: "5h", description: nil, windowLabel: "5h",
+                usedPercent: usedPercent, remainingAmount: Int64(100 - usedPercent), durationMinutes: 300, resetsAt: nil
+            )
+        }
+
+        #expect(!store.showsCreditsOnly)
+
+        store.inject(windows: [], credits: nil, at: Self.baseDate)
+        #expect(!store.showsCreditsOnly)
+
+        store.inject(windows: [], credits: credits, at: Self.baseDate)
+        #expect(store.showsCreditsOnly)
+
+        store.inject(windows: [window(usedPercent: 0)], credits: credits, at: Self.baseDate)
+        #expect(store.showsCreditsOnly)
+
+        store.inject(windows: [window(usedPercent: 10)], credits: credits, at: Self.baseDate)
+        #expect(!store.showsCreditsOnly)
+    }
+
     // MARK: - Poller
 
     private final class Clock: @unchecked Sendable {
@@ -466,6 +493,25 @@ struct AntigravityQuotaStoreTests {
     @Test func fakeUsageFailsWhenAsked() async {
         let fake = FakeAntigravityUsage(now: { Self.baseDate }, failsFetches: true)
         #expect(throws: AntigravityUsagePoller.FetchError.self) { try fake.fetch() }
+    }
+
+    @Test func fakeCreditsOnlyUsageReportsCreditsAndNoWindows() async throws {
+        let fake = FakeAntigravityUsage(server: .creditsOnly, now: { Self.baseDate }, failsFetches: false)
+        let store = AntigravityQuotaStore()
+        let poller = AntigravityUsagePoller(
+            store: store,
+            isCLIInstalled: { true },
+            fetcher: { try await fake.fetch() },
+            now: { Self.baseDate },
+            canPoll: false
+        )
+
+        fake.recordTurn()
+        #expect(await poller.pollNow())
+        #expect(store.windows.isEmpty)
+        #expect(store.credits == AntigravityCredits(remainingCredits: 975, planName: "Fake Pro", upgradeURI: "https://example.com/upgrade"))
+        #expect(store.showsCreditsOnly)
+        #expect(FakeAntigravityUsage.serverFromEnvironment(["PLUME_ACP_FAKE_USAGE": "credits-only"]) == .creditsOnly)
     }
 
     @Test func fakeUsageIsDeterministic() {

@@ -543,6 +543,9 @@ struct SidebarAntigravityQuotaRow: View, ThemedView {
                     )
                 }
                 .transition(.opacity)
+            } else if quota.showsCreditsOnly, let credits = quota.credits {
+                AntigravityCreditsDash(credits: credits, sidebar: true)
+                    .transition(.opacity)
             } else {
                 Text("\u{2014}")
                     .foregroundStyle(colors.foreground.opacity(colors.emphasis[.secondary]))
