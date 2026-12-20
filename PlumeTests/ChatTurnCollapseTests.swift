@@ -1372,6 +1372,39 @@ struct ChatTurnCollapseTests {
         #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["m"]) { _ in 100 } == ["m": 100])
     }
 
+    /// Text after a group sits a block's gap below it, in the same message
+    /// or the next, as it does above one.
+    @Test func textAfterAGroupSitsABlocksGapBelowIt() {
+        let messages = [
+            message("u1", .user, [.markdown("Fix it")], at: 0),
+            message("a1", .assistant, [.markdown("Looking."), toolCall("t1", result: "ok"), .markdown("Found it.")], at: 2),
+            message("a2", .assistant, [toolCall("t2", result: "ok")], at: 4),
+            message("a3", .assistant, [.markdown("Fixing.")], at: 6)
+        ]
+        var live = messages
+        live[3].isLive = true
+        let result = pieces(live, status: .working)
+        let inset = { (id: String) in result.first { $0.id == id }?.topInset }
+        #expect(inset("a1/1/group") == dimensions.messageBlockSpacing)
+        #expect(inset("a1/2/0") == dimensions.messageBlockSpacing)
+        #expect(inset("a3/0/0") == dimensions.messageBlockSpacing)
+    }
+
+    /// The live group a new call opens after the text sits outside the
+    /// reveal, so the text the reader already saw stays revealed.
+    @Test func aMessageKeepsItsRevealedLengthWhenACallIsAppended() {
+        let text = message("a1", .assistant, [.markdown("Looking at the tests now.")], at: 2)
+        var called = text
+        called.blocks.append(toolCall("t1"))
+        let user = message("u1", .user, [.markdown("Fix it")], at: 0)
+        let before = pieces([user, text], status: .working)
+        let after = pieces([user, called], status: .working)
+        #expect(after.contains { $0.id == "a1/1/group" })
+        let length = Double(ChatReveal.targets(of: [text], pieces: before).first?.length ?? 0)
+        #expect(length > 0)
+        #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["a1"]) { _ in length } == ["a1": length])
+    }
+
     @Test func aRebasedRevealPicksUpFromItsNewPosition() {
         guard AppSettings.shared.animateCharacterReveal else { return }
         let model = ChatRevealModel()

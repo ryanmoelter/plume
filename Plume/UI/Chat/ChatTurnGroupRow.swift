@@ -31,7 +31,8 @@ struct ChatTurnGroupRow: View, ThemedView {
                     caption: caption(for: live),
                     wipeKey: group.id,
                     clockStart: live != nil && live != .waitingForYou ? group.startedAt ?? workStartedAt : nil,
-                    verbSeed: workStartedAt ?? group.startedAt
+                    verbSeed: workStartedAt ?? group.startedAt,
+                    reservesGlyph: true
                 )
                 Image(systemName: "chevron.right")
                     .imageScale(.small)

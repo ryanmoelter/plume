@@ -74,7 +74,7 @@ enum ChatPieceSplitter {
             // follows it, and a message whose only call the dock has taken
             // over draws nothing here and must not count as either.
             if !group.isEmpty {
-                previousMessageKind = key.endsInGroup ? .toolCall : ChatBlockSpacing.lastRenderedKind(
+                previousMessageKind = key.endsInGroup ? .turnGroup : ChatBlockSpacing.lastRenderedKind(
                     key.shownBlocks,
                     hiddenToolUseIDs: messageHiddenToolUseIDs
                 ) ?? previousMessageKind
@@ -190,11 +190,13 @@ enum ChatPieceSplitter {
             dimensions = key.dimensions
         }
 
+        /// An assistant message that needs input washes only its pending
+        /// block (`ChatPieceSplitter.isPending`), so the text before it reads
+        /// as the rest of the reply.
         var wash: ChatPiece.Wash {
             switch message.role {
             case .user: isInjectedOnly ? .none : .bubble
-            case .assistant: needsInput ? .attention : .none
-            case .notice: .none
+            case .assistant, .notice: .none
             }
         }
 
@@ -280,7 +282,7 @@ enum ChatPieceSplitter {
                     : ChatBlockSpacing.blockTopInset(
                         previous: previousBlockKind, current: .toolCall, role: message.role, dimensions: context.dimensions
                     )))
-                previousBlockKind = .toolCall
+                previousBlockKind = .turnGroup
                 previousWasNote = false
             }
             // A block that draws nothing takes no item and does not space
@@ -308,13 +310,16 @@ enum ChatPieceSplitter {
                 )
             }
             previousWasNote = isNote
-            let blockPieces = pieces(
+            var blockPieces = pieces(
                 of: block,
                 at: blockIndex,
                 in: context,
                 leading: leading,
                 parse: parse
             )
+            if message.role == .assistant, isPending(blockIndex, in: context) {
+                for index in blockPieces.indices { blockPieces[index].wash = .attention }
+            }
             result += blockPieces
             if MessageContext.prose(of: block) != nil, !blockPieces.isEmpty {
                 lastMarkdownPieceIndex = result.count - 1
@@ -331,9 +336,9 @@ enum ChatPieceSplitter {
                 wash: context.wash,
                 topInset: result.isEmpty
                     ? context.leadingInset
-                    : previousBlockKind == .toolCall
-                        ? context.dimensions.messageBlockSpacing
-                        : context.dimensions.workingIndicatorSpacing
+                    : previousBlockKind == .other && activity != .working
+                        ? context.dimensions.workingIndicatorSpacing
+                        : context.dimensions.messageBlockSpacing
             ))
         }
 
@@ -450,7 +455,7 @@ enum ChatPieceSplitter {
             messageID: context.message.id,
             role: context.message.role,
             content: .agentPeer(link),
-            wash: peerRowWash(in: context),
+            wash: .none,
             topInset: rowFirst ? leading : 0
         )
         return rowFirst ? [row] + bubble : bubble + [row]
@@ -489,7 +494,7 @@ enum ChatPieceSplitter {
             messageID: message.id,
             role: message.role,
             content: .agentPeer(link),
-            wash: peerRowWash(in: context),
+            wash: .none,
             topInset: rowFirst ? leading : 0
         )
         return rowFirst ? [row] + bubble : bubble + [row]
@@ -526,18 +531,6 @@ enum ChatPieceSplitter {
         return nil
     }
 
-    /// A piece holds one wash, so a bubble can't nest inside an attention
-    /// box. In a message that needs attention, the bubble and its row take
-    /// the attention wash instead, and the box contains them rather than
-    /// breaking around them.
-    private static func bubbleWash(in context: MessageContext) -> ChatPiece.Wash {
-        context.wash == .attention ? .attention : .agentBubble
-    }
-
-    private static func peerRowWash(in context: MessageContext) -> ChatPiece.Wash {
-        context.wash == .attention ? .attention : .none
-    }
-
     /// A message between agents as a bubble of markdown pieces. One longer
     /// than `AgentMessageCollapse` allows collapses behind a toggle row, and
     /// every piece then carries `key`.
@@ -554,11 +547,11 @@ enum ChatPieceSplitter {
             idPrefix: key,
             messageID: message.id,
             role: message.role,
-            wash: bubbleWash(in: context),
+            wash: .agentBubble,
             leading: leading,
             dimensions: context.dimensions
         )
-        if !body.isEmpty, body[0].wash == .agentBubble { body[0].startsWashGroup = true }
+        if !body.isEmpty { body[0].startsWashGroup = true }
         let width = context.dimensions.contentWidth
         let lineCounts = body.map { AgentMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
         guard !body.isEmpty, AgentMessageCollapse.isCollapsible(lineCounts: lineCounts) else { return body }
@@ -578,7 +571,7 @@ enum ChatPieceSplitter {
             messageID: message.id,
             role: message.role,
             content: .agentMessageToggle(isExpanded: isExpanded),
-            wash: bubbleWash(in: context),
+            wash: .agentBubble,
             topInset: context.dimensions.messageBlockSpacing
         )
         return (body + [toggle]).map { piece in
@@ -726,7 +719,7 @@ enum ChatPieceSplitter {
             messageID: context.message.id,
             role: context.message.role,
             content: .turnGroup(group),
-            wash: context.message.role == .assistant ? context.wash : .none,
+            wash: .none,
             topInset: leading
         )
     }

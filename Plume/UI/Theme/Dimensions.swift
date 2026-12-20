@@ -97,10 +97,11 @@ struct Dimensions: Equatable {
     /// in a run of messages. Tight enough that a run reads as one list.
     let toolCallSpacing: CGFloat = 4
 
-    /// Gap above the working indicator when it follows prose in the same
-    /// message. Wider than `messageSpacing` so the indicator reads as its own
-    /// footer beneath the reply, never as more of it. After a tool call it
-    /// takes `messageBlockSpacing`, as the next step of the run.
+    /// Gap above the waiting-on-subagents indicator when it follows prose in
+    /// the same message. Wider than `messageSpacing` so the indicator reads
+    /// as its own footer beneath the reply, never as more of it. The working
+    /// indicator takes `messageBlockSpacing`, where the group row that
+    /// replaces it will sit.
     let workingIndicatorSpacing: CGFloat = 56
 
     private let bodySize: CGFloat

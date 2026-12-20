@@ -35,6 +35,9 @@ struct ChatActivityCaption: View, ThemedView {
     /// Dimmed text after the caption that never truncates, such as a
     /// summarized turn's duration.
     var trailing: String?
+    /// Keeps the glyph's width when it goes, so a row that stops being live
+    /// keeps its text where it was.
+    var reservesGlyph = false
 
     /// The glyph and clock ease out of the line rather than leave it, so
     /// what follows slides over with them. They keep drawing what they last
@@ -54,7 +57,8 @@ struct ChatActivityCaption: View, ThemedView {
         wipeKey: AnyHashable? = nil,
         clockStart: Date? = nil,
         verbSeed: Date? = nil,
-        trailing: String? = nil
+        trailing: String? = nil,
+        reservesGlyph: Bool = false
     ) {
         self.glyph = glyph
         self.caption = caption
@@ -62,6 +66,7 @@ struct ChatActivityCaption: View, ThemedView {
         self.clockStart = clockStart
         self.verbSeed = verbSeed
         self.trailing = trailing
+        self.reservesGlyph = reservesGlyph
         _glyphPresence = State(initialValue: glyph == .none ? 0 : 1)
         _shownGlyph = State(initialValue: glyph)
         _clockPresence = State(initialValue: clockStart == nil ? 0 : 1)
@@ -70,9 +75,12 @@ struct ChatActivityCaption: View, ThemedView {
 
     var body: some View {
         HStack(spacing: 0) {
-            CaptionPresenceSlot(presence: glyphPresence) {
-                glyphView(glyph == .none ? shownGlyph : glyph)
-                    .padding(.trailing, 6)
+            CaptionPresenceSlot(presence: reservesGlyph ? 1 : glyphPresence) {
+                ZStack(alignment: .leading) {
+                    if reservesGlyph { glyphView(.ellipsis, placeholder: true).hidden() }
+                    glyphView(glyph == .none ? shownGlyph : glyph)
+                }
+                .padding(.trailing, 6)
             }
             .opacity(glyphPresence)
             .clipped()
@@ -127,10 +135,12 @@ struct ChatActivityCaption: View, ThemedView {
     }
 
     @ViewBuilder
-    private func glyphView(_ glyph: Glyph) -> some View {
+    private func glyphView(_ glyph: Glyph, placeholder: Bool = false) -> some View {
         switch glyph {
         case .none:
             EmptyView()
+        case .ellipsis where placeholder:
+            Image(systemName: "ellipsis")
         case .ellipsis:
             WorkingEllipsis(color: colors.activity)
         case .subagents:

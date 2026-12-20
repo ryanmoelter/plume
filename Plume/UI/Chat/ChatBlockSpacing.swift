@@ -11,6 +11,10 @@ enum ChatBlockSpacing {
     /// What an item is, as far as spacing is concerned.
     enum Kind: Equatable {
         case toolCall
+        /// A live turn's group row. Its run continues into a call below it,
+        /// and the text after it sits a block's gap below, even in the next
+        /// message, so the turn reads as one column.
+        case turnGroup
         case other
     }
 
@@ -53,7 +57,8 @@ enum ChatBlockSpacing {
     /// Gap above one message row. `previous` is nil for the list's first row.
     static func rowTopInset(previous: Kind?, current: Kind, dimensions: Dimensions) -> CGFloat {
         guard let previous else { return dimensions.verticalPadding }
-        return collapses(previous, current) ? dimensions.toolCallSpacing : dimensions.messageSpacing
+        if collapses(previous, current) { return dimensions.toolCallSpacing }
+        return previous == .turnGroup ? dimensions.messageBlockSpacing : dimensions.messageSpacing
     }
 
     /// Gap above each block of a message, in order.
@@ -144,7 +149,7 @@ enum ChatBlockSpacing {
     }
 
     private static func collapses(_ previous: Kind, _ current: Kind) -> Bool {
-        previous == .toolCall && current == .toolCall
+        previous != .other && current == .toolCall
     }
 
     /// Whether a block draws anything.
