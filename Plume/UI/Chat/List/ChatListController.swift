@@ -1106,10 +1106,13 @@ final class ChatListController: NSObject {
 
     /// A working indicator that leaves while showing fades and collapses
     /// rather than vanishing, which would jump everything below it. So do
-    /// the rows of an agent message collapsing, whose toggle row stays.
+    /// the rows of an agent message collapsing, whose toggle row stays, and
+    /// the work a turn still on screen folds away, behind its toggle row or
+    /// one of its groups.
     private func startDepartures(from previous: [ChatPiece], staying next: [String: Item]) {
         guard inputs.animate, model.viewportHeight > 0, documentView.window != nil else { return }
         let handedOver = Set(inputs.handoffs.values)
+        let shownTurns = Set(inputs.pieces.lazy.compactMap(\.turnKey))
         var survivor: String?
         for (index, piece) in previous.enumerated() {
             if next[piece.id] != nil {
@@ -1118,7 +1121,7 @@ final class ChatListController: NSObject {
             }
             let departs = !handedOver.contains(piece.id) && piece.content.isActivityIndicator
                 || piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
-                || piece.turnKey.map { next[ChatTurnCollapse.toggleID($0)] != nil } == true
+                || piece.turnKey.map(shownTurns.contains) == true
             guard departs, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
             departing[piece.id] = Departure(piece: piece, after: survivor, order: index)
         }

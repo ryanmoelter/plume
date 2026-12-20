@@ -2,20 +2,12 @@ import AppKit
 import Testing
 @testable import Plume
 
-/// A row folding away in a collapsed live turn leaves as a departure, fading
-/// and closing up, while the turn's row stays; it never vanishes in one frame.
+/// A row folding away in a turn still on screen leaves as a departure,
+/// fading and closing up; it never vanishes in one frame.
 @MainActor
 struct ChatTurnFoldMotionTests {
     @Test func aFoldedRowDepartsWhileTheTurnRowStays() throws {
-        let controller = ChatListController()
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = controller.scrollView
+        let (controller, window) = makeList()
         defer {
             controller.tearDown()
             window.close()
@@ -35,6 +27,42 @@ struct ChatTurnFoldMotionTests {
         layOut(controller)
         #expect(!controller.realizedIDs.contains(pending.id))
         #expect(controller.realizedIDs.contains(toggle.id))
+    }
+
+    /// A live turn has no toggle row; a group collapsing keeps the group.
+    @Test func aRowAGroupFoldsDepartsWhileTheGroupStays() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let text = piece("a1/0/0", content: .markdown(.paragraph("Looking."), index: 0))
+        let step = piece("a1/2", content: .markdown(.paragraph("A step the group shows."), index: 0))
+        controller.update(ChatListInputs(pieces: [text, step]))
+        layOut(controller)
+        try #require(controller.realizedIDs.contains(step.id))
+
+        controller.update(ChatListInputs(pieces: [text]))
+        layOut(controller)
+        #expect(controller.realizedIDs.contains(step.id))
+
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(!controller.realizedIDs.contains(step.id))
+    }
+
+    private func makeList() -> (ChatListController, NSWindow) {
+        let controller = ChatListController()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = controller.scrollView
+        return (controller, window)
     }
 
     private func piece(_ id: String, content: ChatPiece.Content) -> ChatPiece {
