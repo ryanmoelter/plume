@@ -48,7 +48,7 @@ enum ConversationSearchLanding {
         switch origin.selection {
         case .task(let taskID):
             if let tabID = origin.tabID { openTaskTab?(taskID, tabID) }
-        case .home, .reviews:
+        case .home, .reviews, .issues:
             selection.wrappedValue = origin.selection
         case nil:
             break

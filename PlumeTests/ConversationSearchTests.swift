@@ -1,6 +1,7 @@
 import Foundation
 import SQLite3
 import SwiftData
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -724,6 +725,17 @@ struct ConversationSearchPreviewTests {
         service.composerDidEdit(tabID: edited)
         model.clear()
         #expect(restored == [start])
+    }
+
+    @Test func restoringAnIssuesOriginSelectsIssues() {
+        var selection: SidebarSelection? = .task(UUID())
+        ConversationSearchLanding.restore(
+            ConversationSearchOrigin(selection: .issues),
+            selection: Binding(get: { selection }, set: { selection = $0 }),
+            openTaskTab: nil
+        )
+
+        #expect(selection == .issues)
     }
 }
 
