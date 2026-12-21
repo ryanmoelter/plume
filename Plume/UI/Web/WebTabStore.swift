@@ -225,6 +225,12 @@ final class WebTabPage {
         webView.load(URLRequest(url: url))
     }
 
+    /// Whether the last load failed or stopped before showing its page, so
+    /// opening the same URL again should load it again.
+    var needsReload: Bool {
+        !isLoading && !hasProvisionalNavigation && pendingRequest == nil && (loadError != nil || !hasCommitted)
+    }
+
     var navigationState: WebNavigationState {
         WebNavigationState(
             hasPage: url != nil,
@@ -303,6 +309,13 @@ final class WebTabPage {
         if wantsFocusInWindow { focusPage() }
     }
 
+    /// Answers the request the user saw. A page can replace it before the
+    /// bar redraws, and the click must not approve the new one.
+    func answerPendingRequest(_ id: UUID, allow: Bool) {
+        guard pendingRequest?.id == id else { return }
+        answerPendingRequest(allow: allow)
+    }
+
     /// Allows or ignores what the page asked for.
     func answerPendingRequest(allow: Bool) {
         let answer = answerPending
@@ -356,7 +369,7 @@ final class WebTabPage {
 
     /// Shows `request` until the user answers, replacing, and ignoring, any
     /// request still waiting. `answer` runs exactly once.
-    fileprivate func ask(
+    func ask(
         _ request: WebPendingRequest, holding navigation: WKNavigation? = nil, answer: @escaping (Bool) -> Void
     ) {
         let repeats = pendingRequest?.isRepeated(by: request) ?? false
@@ -475,6 +488,9 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     private var gesturelessRequests = WebGesturelessRequests()
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Downloads whose file name is still being chosen.
+    private var choosingDestination: Set<ObjectIdentifier> = []
 
     private struct RunningDownload {
         let id: UUID
@@ -756,10 +772,32 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         suggestedFilename: String,
         completionHandler: @escaping @MainActor @Sendable (URL?) -> Void
     ) {
-        let running = WebTabStore.shared.downloadingFiles
-        let file = WebDownloads.destination(suggested: suggestedFilename, in: WebDownloads.folder, reserved: running) {
-            FileManager.default.fileExists(atPath: $0.path)
+        let key = ObjectIdentifier(download)
+        choosingDestination.insert(key)
+        Task {
+            let file = await Self.unusedDestination(suggested: suggestedFilename)
+            // The download can fail while its name is being chosen.
+            guard choosingDestination.remove(key) != nil else { return completionHandler(nil) }
+            start(download, writingTo: file)
+            completionHandler(file)
         }
+    }
+
+    /// Checks the disk off the main actor, and again if another download
+    /// took the name meanwhile.
+    private static func unusedDestination(suggested: String) async -> URL {
+        while true {
+            let reserved = WebTabStore.shared.downloadingFiles
+            let file = await Task.detached {
+                WebDownloads.destination(suggested: suggested, in: WebDownloads.folder, reserved: reserved) {
+                    FileManager.default.fileExists(atPath: $0.path)
+                }
+            }.value
+            if !WebTabStore.shared.downloadingFiles.contains(file.standardizedFileURL) { return file }
+        }
+    }
+
+    private func start(_ download: WKDownload, writingTo file: URL) {
         let id = UUID()
         let name = file.lastPathComponent
         let progress = download.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
@@ -770,7 +808,6 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         }
         downloads[ObjectIdentifier(download)] = RunningDownload(id: id, file: file, progress: progress)
         page?.startedDownload(WebDownload(id: id, name: name, state: .running(fraction: nil)))
-        completionHandler(file)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
@@ -786,6 +823,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        choosingDestination.remove(ObjectIdentifier(download))
         let running = downloads.removeValue(forKey: ObjectIdentifier(download))
         running?.progress.invalidate()
         let name = running?.file.lastPathComponent ?? download.originalRequest?.url?.lastPathComponent ?? ""

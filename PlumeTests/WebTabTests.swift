@@ -210,6 +210,40 @@ struct WebTabTests {
         #expect(TaskStore.webTab(showing: url, in: task)?.id == web.id)
     }
 
+    @Test func aTabWhoseFirstLoadStoppedLoadsTheSameURLAgain() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        // Nothing listens on port 1, so the load fails before it commits.
+        let url = URL(string: "http://127.0.0.1:1/page")!
+        let web = TaskStore.openWebTab(url: url, in: task, context: context)
+        defer { WebTabStore.shared.forget(tabID: web.id) }
+        let page = WebTabStore.shared.page(for: web)
+        #expect(!page.needsReload)
+        for _ in 0..<500 where !page.needsReload { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(page.loadError != nil && page.needsReload)
+
+        let again = TaskStore.openWebTab(url: url, in: task, context: context)
+
+        #expect(again.id == web.id)
+        #expect(page.loadError == nil)
+        #expect(!page.needsReload)
+    }
+
+    @Test func anAnswerReachesOnlyTheRequestItWasGivenFor() throws {
+        let page = WebTabPage(tabID: UUID(), didSaveURL: { _ in }, didChangeTitle: { _ in })
+        defer { page.close() }
+        var answers: [String] = []
+        page.ask(WebPendingRequest(kind: .download, name: "a.pdf")) { answers.append("a \($0)") }
+        let shown = try #require(page.pendingRequest)
+        page.ask(WebPendingRequest(kind: .download, name: "b.pdf")) { answers.append("b \($0)") }
+
+        page.answerPendingRequest(shown.id, allow: true)
+        #expect(answers == ["a false"])
+        #expect(page.pendingRequest?.name == "b.pdf")
+
+        page.answerPendingRequest(try #require(page.pendingRequest).id, allow: true)
+        #expect(answers == ["a false", "b true"])
+    }
+
     @Test func requestsThatOnlyLookAlikeArentRepeats() {
         func request(_ url: String) -> WebPendingRequest {
             WebPendingRequest(kind: .openApp, name: "Zoom", target: "zoommtg://x/join", url: URL(string: url))

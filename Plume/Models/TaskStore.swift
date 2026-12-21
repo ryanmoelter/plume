@@ -536,7 +536,8 @@ enum TaskStore {
         url: URL, besideTab: UUID? = nil, focusing: Bool = true, in task: WorkTask, context: ModelContext
     ) -> TaskTab {
         if let existing = webTab(showing: url, in: task) {
-            if let page = WebTabStore.shared.existingPage(for: existing.id), WebAddress.reopens(url, showing: page.url) {
+            if let page = WebTabStore.shared.existingPage(for: existing.id),
+               page.needsReload || WebAddress.reopens(url, showing: page.url) {
                 page.load(url)
             }
             if focusing { selectTab(existing, in: task) }
@@ -552,13 +553,17 @@ enum TaskStore {
     /// Matches the URL a web tab was opened with as well as the one it saved,
     /// since the page may have moved on from it, after signing in, say.
     static func webTab(showing url: URL, in task: WorkTask) -> TaskTab? {
-        task.orderedLiveTabs.first { tab in
-            guard tab.kind == .web else { return false }
+        let tabs = task.orderedLiveTabs.filter { $0.kind == .web }
+        // A tab still on the page wins over one that has moved on from it.
+        let onPage = tabs.first { tab in
+            WebTabStore.shared.existingPage(for: tab.id)?.displayedURL.map { WebAddress.showsSamePage($0, url) } ?? false
+        }
+        return onPage ?? tabs.first { tab in
             let page = WebTabStore.shared.existingPage(for: tab.id)
             let requested = WebTabStore.shared.requestedURL(for: tab.id)
             // The saved URL may lack its query, so it counts only alone.
-            var known = [requested, page?.openedURL, page?.displayedURL].compactMap { $0 }
-            if known.isEmpty { known = [tab.webURL.flatMap(URL.init(string:))].compactMap { $0 } }
+            var known = [requested, page?.openedURL].compactMap { $0 }
+            if known.isEmpty, page?.displayedURL == nil { known = [tab.webURL.flatMap(URL.init(string:))].compactMap { $0 } }
             return known.contains { WebAddress.showsSamePage($0, url) }
         }
     }

@@ -37,7 +37,7 @@ private struct WebTabPageView: View {
             WebNavigationBar(page: page, tab: tab, state: state, isVisible: isVisible)
             WebProgressLine(page: page, isLoading: state.showsLoading)
             if let request = page.pendingRequest {
-                WebRequestBar(label: label, request: request, answer: page.answerPendingRequest)
+                WebRequestBar(label: label, request: request) { page.answerPendingRequest(request.id, allow: $0) }
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             ZStack {
@@ -63,7 +63,7 @@ private struct WebTabPageView: View {
                         .transition(.scale(scale: 0.96).combined(with: .opacity))
                 }
             }
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background { WebChromeBackground() }
             .animation(.easeInOut(duration: 0.2), value: page.loadError)
             .animation(.easeInOut(duration: 0.2), value: page.url == nil)
             .animation(.snappy(duration: 0.2), value: page.pendingDialog)
@@ -171,7 +171,7 @@ private struct WebNavigationBar: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(.bar)
+        .background { WebChromeBackground() }
         .animation(.easeInOut(duration: 0.25), value: page.showsDownloadNotice)
         .animation(.easeInOut(duration: 0.25), value: page.lastDownload)
         // Blurring the field resyncs it, so a page changing its URL never
@@ -432,7 +432,7 @@ private struct WebRequestBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background { WebChromeBackground() }
         .overlay(alignment: .bottom) { Divider() }
         .plumeID(AccessibilityID.webRequestBar, label: label, value: request.kind.rawValue)
         .task(id: request.id) {
@@ -472,13 +472,22 @@ private struct WebProgressLine: View {
     }
 }
 
+/// The theme's background, so the tab matches the chat beside it.
+private struct WebChromeBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ThemeChrome.background(for: colorScheme) ?? Color(nsColor: .windowBackgroundColor)
+    }
+}
+
 private struct WebBlankPage: View {
     var body: some View {
         Image(systemName: "globe")
             .font(.system(size: 40))
             .foregroundStyle(.quaternary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background { WebChromeBackground() }
     }
 }
 
@@ -568,7 +577,7 @@ private struct WebLoadFailure: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
+        .background { WebChromeBackground() }
         .plumeID(AccessibilityID.webLoadError, label: label, value: message)
     }
 }
