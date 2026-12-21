@@ -55,10 +55,16 @@ struct TurnRecoveryBanner: View, ThemedView {
                 .emphasis(.secondary)
             }
         } actions: {
-            Button("Use a reset…", action: openReset)
-                .buttonStyle(.borderless)
-                .help("Spend a limit reset in Claude's usage settings")
-                .plumeID(AccessibilityID.turnRecoveryUseReset, invoke: openReset)
+            Button(action: openReset) {
+                HStack(spacing: 4) {
+                    Text("Use a reset")
+                    LinkOpenIcon()
+                        .accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(.borderless)
+            .help("Spend a limit reset in Claude's usage settings on the web")
+            .plumeID(AccessibilityID.turnRecoveryUseReset, invoke: openReset)
             if recovery.autoContinueAt != nil {
                 Button("Cancel", action: { recovery.cancelAutoContinue() })
                     .help("Don't continue at the reset")
