@@ -15,9 +15,7 @@ final class ChatListAnimator: NSObject {
         var to: CGFloat
         var start: TimeInterval
         var duration: TimeInterval
-        /// Slow at both ends rather than only at the end, so a long fold
-        /// reads as one motion instead of a drop and a crawl.
-        var isSymmetric = false
+        var curve = Curve.easeOut
 
         func value(at now: TimeInterval) -> CGFloat {
             from + (to - from) * progress(at: now)
@@ -26,7 +24,11 @@ final class ChatListAnimator: NSObject {
         func progress(at now: TimeInterval) -> CGFloat {
             guard duration > 0 else { return 1 }
             let t = CGFloat(min(max((now - start) / duration, 0), 1))
-            return isSymmetric ? ChatListAnimator.easeInOut(t) : ChatListAnimator.easeOut(t)
+            switch curve {
+            case .easeOut: return ChatListAnimator.easeOut(t)
+            case .linear: return t
+            case .spring: return CGFloat(HomeSectionReveal.springProgress(Double(t)))
+            }
         }
 
         /// The share of the duration that has passed, uneased.
@@ -38,6 +40,13 @@ final class ChatListAnimator: NSObject {
         func isFinished(at now: TimeInterval) -> Bool {
             now - start >= duration
         }
+    }
+
+    nonisolated enum Curve {
+        case easeOut
+        case linear
+        /// A fold's critically damped spring (`HomeSectionReveal`).
+        case spring
     }
 
     /// A scroll whose destination is a rule, not a number.
@@ -101,9 +110,9 @@ final class ChatListAnimator: NSObject {
         to: CGFloat,
         duration: TimeInterval,
         delay: TimeInterval = 0,
-        isSymmetric: Bool = false
+        curve: Curve = .easeOut
     ) {
-        eases[key] = Ease(from: from, to: to, start: CACurrentMediaTime() + delay, duration: duration, isSymmetric: isSymmetric)
+        eases[key] = Ease(from: from, to: to, start: CACurrentMediaTime() + delay, duration: duration, curve: curve)
         resume()
     }
 

@@ -2,23 +2,12 @@
 import SwiftUI
 
 struct FoldMotionDebugSection: View {
-    @AppStorage(ChatFoldStyle.defaultsKey) private var style = ChatFoldStyle.standard
-    @AppStorage(ChatFoldStyle.speedDefaultsKey) private var speed = 1.0
+    @AppStorage(ChatFoldRun.speedDefaultsKey) private var speed = 1.0
 
     private static let speeds = [1.0, 0.5, 0.25]
 
     var body: some View {
         Section {
-            Picker("Style", selection: $style) {
-                ForEach(ChatFoldStyle.allCases, id: \.self) { style in
-                    Text(style.label).tag(style)
-                }
-            }
-            .plumeID(
-                AccessibilityID.debugFoldStylePicker,
-                value: style.rawValue,
-                setValue: { if let style = ChatFoldStyle(rawValue: $0) { self.style = style } }
-            )
             Picker("Speed", selection: $speed) {
                 ForEach(Self.speeds, id: \.self) { speed in
                     Text("\(speed.formatted())×").tag(speed)
@@ -41,23 +30,12 @@ struct FoldMotionDebugSection: View {
     }
 }
 
-private extension ChatFoldStyle {
-    var label: String {
-        switch self {
-        case .slide: "Slide in, nearest first"
-        case .gather: "Gather"
-        case .fade: "Fade, then close"
-        case .intoRowAbove: "Into the row above"
-        }
-    }
-}
-
 /// Asks every chat on screen to fold its last finished turn again.
 enum ChatFoldReplay {
     static let requested = Notification.Name("PlumeChatFoldReplay")
     /// How long the turn stays open, enough for its rows to grow in and for
     /// its own row to fold away at the chosen speed.
-    static var openTime: Duration { .seconds(0.4 + 0.5 / ChatFoldStyle.speed) }
+    static var openTime: Duration { .seconds(0.4 + 0.5 / ChatFoldRun.speed) }
 
     static func request() {
         NotificationCenter.default.post(name: requested, object: nil)

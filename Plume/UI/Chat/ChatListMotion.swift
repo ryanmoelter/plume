@@ -11,18 +11,6 @@ enum ChatListMotion {
     /// its live caption (`FadeWipeText.wipe`).
     static let indicatorHandoffDelay: TimeInterval = 0.3
 
-    /// How long a fold takes to close up `height` points of rows: a
-    /// quick base plus a term in the square root, capped, so a short fold
-    /// stays brisk and a tall one is slower without dragging.
-    static func foldDuration(height: CGFloat) -> TimeInterval {
-        min(foldBase + foldPerRootPoint * sqrt(max(height, 0)), foldCap)
-    }
-
-    static let foldBase: TimeInterval = 0.3
-    static let foldCap: TimeInterval = 0.75
-    /// Reaches the cap at 900 pt, about a laptop viewport of folded rows.
-    static let foldPerRootPoint: TimeInterval = 0.015
-
     /// The arrivals that wait `indicatorHandoffDelay` before growing in:
     /// the working indicator, when the live group above it settled in the
     /// same build because text followed it. The group's caption is still

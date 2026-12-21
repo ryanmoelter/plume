@@ -44,37 +44,39 @@ struct ChatListMotionTests {
         #expect(!ChatListMotion.easesHeightChange(from: 100, to: 100))
     }
 
-    /// 0.3 s plus 0.015 s per square-root point, capped at 0.75 s: a row
-    /// of 100 pt adds 0.15 s, and 900 pt reaches the cap.
-    @Test func aFoldTakesLongerForMoreHeightButNeverDrags() {
-        #expect(ChatListMotion.foldDuration(height: 0) == 0.3)
-        #expect(abs(ChatListMotion.foldDuration(height: 100) - 0.45) < 0.0001)
-        #expect(abs(ChatListMotion.foldDuration(height: 400) - 0.6) < 0.0001)
-        #expect(abs(ChatListMotion.foldDuration(height: 900) - 0.75) < 0.0001)
-        #expect(ChatListMotion.foldDuration(height: 5_000) == 0.75)
-        #expect(ChatListMotion.foldDuration(height: -10) == 0.3)
-    }
-
-    /// `fade` empties the run before it closes any of it, the row nearest the
-    /// summary row last; `gather` fades and closes every row together.
-    @Test(arguments: [ChatFoldRun.Edge.above, .below]) func onlyTheFadingStylesFade(edge: ChatFoldRun.Edge) {
-        func frames(_ style: ChatFoldStyle, at elapsed: CGFloat) -> [ChatFoldRun.Frame] {
-            let rows = ["a", "b", "c"].map { ChatFoldRun.Row(id: $0, gap: 0, height: 40) }
-            let open = ChatFoldRun.Frame(height: 40, contentTop: 0, opacity: 1)
-            var run = ChatFoldRun(
-                style: style, edge: edge, isOpening: false, rows: rows, start: 0, drawn: [open, open, open]
-            )
-            run.elapsed = elapsed
+    /// A fold runs on a Home section's clock: every row fades out together,
+    /// then the space closes toward the summary row with the rows held
+    /// against it. Opening opens the space from the row, and each row fades
+    /// in once the opening is halfway through it, nearest first.
+    @Test(arguments: [ChatFoldRun.Edge.above, .below]) func aFoldFadesThenCloses(edge: ChatFoldRun.Edge) {
+        let rows = ["a", "b", "c"].map { ChatFoldRun.Row(id: $0, gap: 0, height: 40) }
+        let open = ChatFoldRun.Frame(height: 40, contentTop: 0, opacity: 1)
+        var run = ChatFoldRun(edge: edge, isOpening: false, rows: rows, count: 3, drawn: [open, open, open])
+        let fade = HomeSectionReveal.collapseFadeDuration
+        #expect(abs(run.duration - fade - HomeSectionReveal.collapseDuration(count: 3)) < 0.0001)
+        func frames(at time: TimeInterval) -> [ChatFoldRun.Frame] {
+            run.elapsed = CGFloat(time / run.duration)
             return edge == .above ? run.frames : run.frames.reversed()
         }
-        let fading = frames(.fade, at: 0.2)
+        let fading = frames(at: fade / 2)
         #expect(fading.map(\.height) == [40, 40, 40])
-        #expect(fading[0].opacity > fading[1].opacity && fading[1].opacity > fading[2].opacity)
-        #expect(frames(.fade, at: 0.36).allSatisfy { $0.opacity == 0 })
-        #expect(frames(.gather, at: 0.5) == Array(repeating: frames(.gather, at: 0.5)[0], count: 3))
-        #expect(frames(.gather, at: 0.5)[0].opacity == 0.5)
-        #expect(frames(.slide, at: 0.5).map(\.height) == [0, 20, 40])
-        #expect(frames(.slide, at: 0.5).allSatisfy { $0.opacity == 1 })
+        #expect(fading.allSatisfy { $0.opacity == fading[0].opacity && $0.opacity > 0 && $0.opacity < 1 })
+        let closing = frames(at: fade + HomeSectionReveal.collapseDuration(count: 3) / 3)
+        #expect(closing.allSatisfy { $0.opacity == 0 })
+        // Nearest the summary row first in the list, so the far end goes first.
+        #expect(closing[0].height == 40 && closing[2].height < 40)
+        #expect(frames(at: run.duration).allSatisfy { $0.height == 0 })
+
+        let shut = ChatFoldRun.Frame(height: 0, contentTop: 0, opacity: 0)
+        var opening = ChatFoldRun(edge: edge, isOpening: true, rows: rows, count: 3, drawn: [shut, shut, shut])
+        #expect(opening.edge == .above)
+        #expect(opening.duration > HomeSectionReveal.expandDuration(count: 3))
+        opening.elapsed = CGFloat(HomeSectionReveal.expandDuration(count: 3) / 2 / opening.duration)
+        let midway = opening.frames
+        #expect(midway[0].height == 40 && midway[2].height < 40)
+        #expect(midway[0].opacity > midway[1].opacity && midway[1].opacity >= midway[2].opacity)
+        opening.elapsed = 1
+        #expect(opening.frames == Array(repeating: open, count: 3))
     }
 
     /// A row closed to zero clips everything; one that isn't folding keeps

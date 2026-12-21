@@ -1,12 +1,13 @@
 import CoreGraphics
 import SwiftUI
 
-/// How a collapsible Home section opens and closes. Opening springs the
-/// section's height open while each row waits for the height to reach it,
-/// then fades in. Closing fades the rows out first, then springs the height
-/// shut, so a row is never drawn over the content below it. Every spring is
-/// critically damped, like the chat's word reveal, and the height takes longer
-/// the more rows it moves, up to a cap.
+/// How a collapsible Home section opens and closes, and a chat turn or group
+/// folds (`ChatFoldRun`). Opening springs the section's height open while
+/// each row waits for the height to reach it, then fades in. Closing fades
+/// the rows out first, then springs the height shut, so a row is never drawn
+/// over the content below it. Every spring is critically damped, like the
+/// chat's word reveal, and the height takes longer the more rows it moves, up
+/// to a cap.
 nonisolated enum HomeSectionReveal {
     static let expandBaseDuration = 0.3
     static let expandDurationPerRow = 0.03
@@ -47,6 +48,17 @@ nonisolated enum HomeSectionReveal {
         let progress = min(max((Double(index) + 0.5) / Double(count), 0), 1)
         return time(reaching: progress, duration: expandDuration(count: count))
     }
+
+    /// How far a critically damped spring has gone at `fraction` of its
+    /// duration, scaled to reach exactly 1 at its end, where SwiftUI's is
+    /// at `springEnd` and still creeping.
+    static func springProgress(_ fraction: Double) -> Double {
+        guard fraction > 0 else { return 0 }
+        guard fraction < 1 else { return 1 }
+        return Spring(duration: 1, bounce: 0).value(target: 1.0, time: fraction) / springEnd
+    }
+
+    static let springEnd = Spring(duration: 1, bounce: 0).value(target: 1.0, time: 1)
 
     /// When the opening spring has covered `progress` of the distance.
     static func time(reaching progress: Double, duration: Double) -> Double {

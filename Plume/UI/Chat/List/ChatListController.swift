@@ -328,11 +328,9 @@ final class ChatListController: NSObject {
     private var folds: [String: ChatFoldRun] = [:]
     private var foldOfRow: [String: String] = [:]
     private var foldCount = 0
-    /// Stand in for Settings ▸ Debug in a test.
-    var foldStyleOverride: ChatFoldStyle?
+    /// Stands in for Settings ▸ Debug in a test.
     var foldSpeedOverride: Double?
-    private var foldStyle: ChatFoldStyle { foldStyleOverride ?? .current }
-    private var foldSpeed: Double { foldSpeedOverride ?? ChatFoldStyle.speed }
+    private var foldSpeed: Double { foldSpeedOverride ?? ChatFoldRun.speed }
     /// What each turn's row taking over from a group in this rebuild should
     /// wipe from.
     private var handedOverCaptions: [String: String] = [:]
@@ -595,7 +593,6 @@ final class ChatListController: NSObject {
         for piece in inputs.pieces {
             next[piece.id] = .piece(piece)
         }
-        let foldPositions = foldOfRow.compactMapValues { folds[$0]?.position }
         if allowsDepartures { startDepartures(from: previous, staying: next) }
         settleToggle()
         var returned: Set<String> = []
@@ -666,22 +663,23 @@ final class ChatListController: NSObject {
             if let id = Self.gapEaseID(key), next[id] == nil { animator.cancelEase(key) }
         }
         pruneFolds()
-        let opening = Set(openings.joined().map(\.id))
-        for id in returned where !opening.contains(id) {
+        let openingIDs = Set(openings.joined().map(\.id))
+        for id in returned where !openingIDs.contains(id) {
             hosts[id]?.state.foldContentTop = nil
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
         }
         let starting = departing.filter { !$0.value.isCollapsing }
-        let runs = closingRuns(of: starting, positions: foldPositions, gaps: previousGaps)
-            + openings.map { openingRun(of: $0, positions: foldPositions, drawn: returnedFolds) }
-        let foldDuration = ChatListMotion.foldDuration(height: runs.reduce(0) { $0 + $1.visibleHeight }) / foldSpeed
+        let closing = closingRuns(of: starting, gaps: previousGaps)
+        let opening = openingRuns(of: openings, drawn: returnedFolds)
+        let runs = closing + opening
         if carriesGaps {
-            let closes = runs.contains { !$0.isOpening }
-            let wait = runs.isEmpty ? 0 : foldDuration * foldStyle.closingStart
+            // The gaps move with the space, after the rows fade.
+            let timing = closing.first ?? opening.first
             easeGaps(
-                of: layoutItems.filter { !opening.contains($0.id) && foldOfRow[$0.id] == nil }, from: previousGaps,
-                duration: widensGaps ? foldDuration - wait : 0.2, delay: widensGaps && closes ? wait : 0,
-                isSymmetric: widensGaps
+                of: layoutItems.filter { foldOfRow[$0.id] == nil && !openingIDs.contains($0.id) }, from: previousGaps,
+                duration: widensGaps ? (timing?.spaceDuration ?? HomeSectionReveal.collapseDuration(count: 0)) / foldSpeed : 0.2,
+                delay: (timing?.fadeDuration ?? 0) / foldSpeed,
+                curve: widensGaps ? .spring : .easeOut
             )
         }
         if let anchorGap { keepReader(pastGap: anchorGap) }
@@ -689,7 +687,7 @@ final class ChatListController: NSObject {
             if runs.contains(where: { !$0.isOpening }) { departing[id]?.hidesAtOnce = true }
             fadeOut(id)
         }
-        for run in runs { begin(run, duration: foldDuration) }
+        for run in runs { begin(run) }
         if let scrolledRow { keepScroll(on: scrolledRow) }
         for id in Array(hosts.keys) where next[id] == nil { free(id, force: true) }
         consumedArrivals = consumedArrivals.intersection(next.keys)
@@ -1357,8 +1355,9 @@ final class ChatListController: NSObject {
     /// list pinned to the bottom would otherwise bring what is left of it
     /// into view beside rows that are still closing.
     private func closingRuns(
-        of starting: [String: Departure], positions: [String: CGFloat], gaps: [String: CGFloat]
+        of starting: [String: Departure], gaps: [String: CGFloat]
     ) -> [ChatFoldRun] {
+        let count = starting.values.count(where: \.isFold)
         var groups: [String?: [Departure]] = [:]
         for departure in starting.values where departure.isFold {
             groups[departure.after.flatMap { items[$0] == nil ? nil : $0 }, default: []].append(departure)
@@ -1379,10 +1378,7 @@ final class ChatListController: NSObject {
             let piece = group[0].piece
             var (edge, summary) = foldEdge(of: piece, after: after)
             if rows.reduce(0, { $0 + $1.visible }) < 1 { edge = .above }
-            var run = ChatFoldRun(
-                style: piece.agentMessageKey == nil ? foldStyle : .slide, edge: edge, isOpening: false,
-                rows: rows, start: group.lazy.compactMap { positions[$0.piece.id] }.first ?? 0, drawn: drawn
-            )
+            var run = ChatFoldRun(edge: edge, isOpening: false, rows: rows, count: count, drawn: drawn)
             if run.edge == .below, let summary { run.summary = (summary, gaps[summary] ?? 0) }
             return run
         }
@@ -1430,33 +1426,27 @@ final class ChatListController: NSObject {
         return isFollowing ? pieces.count - count..<pieces.count : 0..<count
     }
 
-    private func openingRun(
-        of pieces: [ChatPiece], positions: [String: CGFloat], drawn: [String: ChatFoldRun.Frame]
-    ) -> ChatFoldRun {
-        let moving = movingRange(of: pieces)
-        let waiting = (pieces[..<moving.lowerBound] + pieces[moving.upperBound...]).map(\.id)
-        let pieces = pieces[moving]
-        var run = ChatFoldRun(
-            style: pieces[moving.lowerBound].agentMessageKey == nil ? foldStyle : .slide, edge: .above, isOpening: true,
-            rows: pieces.map { .init(id: $0.id, gap: Self.outerGap(of: $0), height: model.targetHeight(of: $0.id)) },
-            start: pieces.lazy.compactMap { positions[$0.id] }.first ?? 1,
-            drawn: pieces.map { drawn[$0.id] }
-        )
-        run.waiting = waiting
-        return run
+    private func openingRuns(of openings: [[ChatPiece]], drawn: [String: ChatFoldRun.Frame]) -> [ChatFoldRun] {
+        let moving = openings.map(movingRange(of:))
+        let count = moving.reduce(0) { $0 + $1.count }
+        return zip(openings, moving).map { pieces, moving in
+            var run = ChatFoldRun(
+                edge: .above, isOpening: true,
+                rows: pieces[moving].map { .init(id: $0.id, gap: Self.outerGap(of: $0), height: model.targetHeight(of: $0.id)) },
+                count: count, drawn: pieces[moving].map { drawn[$0.id] }
+            )
+            run.waiting = (pieces[..<moving.lowerBound] + pieces[moving.upperBound...]).map(\.id)
+            return run
+        }
     }
 
     private static func outerGap(of piece: ChatPiece) -> CGFloat { piece.paysInsetOutside ? piece.topInset : 0 }
 
-    private func begin(_ run: ChatFoldRun, duration: TimeInterval) {
+    private func begin(_ run: ChatFoldRun) {
         foldCount += 1
         let key = Self.foldPrefix + String(foldCount)
         folds[key] = run
-        let distance = abs((run.isOpening ? 0 : 1) - run.start)
-        animator.ease(
-            key, from: run.start, to: run.isOpening ? 0 : 1,
-            duration: max(duration * distance, min(duration, 0.2 / foldSpeed)), isSymmetric: true
-        )
+        animator.ease(key, from: 0, to: 1, duration: run.duration / foldSpeed, curve: .linear)
         for row in run.rows {
             foldOfRow[row.id] = key
             animator.cancelEase(row.id)
@@ -1603,13 +1593,13 @@ final class ChatListController: NSObject {
     /// its end moved.
     private func easeGaps(
         of items: [ChatLayoutItem], from shown: [String: CGFloat],
-        duration: TimeInterval, delay: TimeInterval, isSymmetric: Bool
+        duration: TimeInterval, delay: TimeInterval, curve: ChatListAnimator.Curve
     ) {
         for item in items where departing[item.id] == nil {
             guard let gap = shown[item.id], abs(model.displayTopInset(of: item.id) - gap) > 0.01 else { continue }
             let offset = gap - item.topInset
             model.setGapOffset(offset, for: item.id)
-            animator.ease(Self.gapEasePrefix + item.id, from: offset, to: 0, duration: duration, delay: delay, isSymmetric: isSymmetric)
+            animator.ease(Self.gapEasePrefix + item.id, from: offset, to: 0, duration: duration, delay: delay, curve: curve)
         }
     }
 
