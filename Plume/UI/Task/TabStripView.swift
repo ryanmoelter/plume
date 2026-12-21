@@ -452,7 +452,7 @@ private struct TabChip: View {
                     .font(.caption)
                     .accessibilityHidden(true)
             case .issue:
-                IssueTabStatusIcon(tab: tab, label: controlLabel)
+                IssueTabLabel(tab: tab, identifier: chipTitle, label: controlLabel)
             case .reviewQueue:
                 Image(systemName: ReviewQueueTabView.symbol)
                     .font(.caption)
@@ -466,12 +466,14 @@ private struct TabChip: View {
                     .font(.caption)
                     .accessibilityHidden(true)
             }
-            Text(chipTitle)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .font(.callout)
-                .frame(maxWidth: 180, alignment: .leading)
-                .help(tab.kind == .markdown ? (tab.markdownPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
+            if tab.kind != .issue {
+                Text(chipTitle)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .font(.callout)
+                    .frame(maxWidth: 180, alignment: .leading)
+                    .help(tab.kind == .markdown ? (tab.markdownPath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "") : "")
+            }
 
             if hasUnsavedChanges {
                 Circle()
@@ -769,9 +771,10 @@ private struct TabChip: View {
     }
 }
 
-private struct IssueTabStatusIcon: View {
+private struct IssueTabLabel: View {
     @Environment(IssuesState.self) private var issues: IssuesState?
     let tab: TaskTab
+    let identifier: String
     let label: String
 
     var body: some View {
@@ -795,6 +798,22 @@ private struct IssueTabStatusIcon: View {
         .onChange(of: state, initial: true) { _, state in
             if let state { TaskStore.rememberIssueTabStatus(state, in: tab) }
         }
+
+        let title = state?.issueTitle
+        let fullLabel = title.map { "\(identifier) — \($0)" } ?? identifier
+        HStack(spacing: 5) {
+            Text(identifier).layoutPriority(1)
+            if let title {
+                Text(title).foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .lineLimit(1)
+        .frame(maxWidth: 240, alignment: .leading)
+        .help(fullLabel)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(fullLabel)
+        .plumeID("issue-tab-title", label: label, value: title)
     }
 }
 

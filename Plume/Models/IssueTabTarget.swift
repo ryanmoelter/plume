@@ -7,6 +7,7 @@ nonisolated struct IssueTabTarget: Codable, Hashable {
     var lastStatus: Status? = nil
 
     nonisolated struct Status: Codable, Equatable {
+        let issueTitle: String?
         let name: String
         let type: LinearStateType
         let color: String
@@ -14,6 +15,7 @@ nonisolated struct IssueTabTarget: Codable, Hashable {
         let updatedAt: Date
 
         init(_ issue: LinearIssue, updatedAt: Date) {
+            issueTitle = issue.title
             name = issue.stateName
             type = issue.stateType
             color = issue.stateColor
@@ -22,7 +24,8 @@ nonisolated struct IssueTabTarget: Codable, Hashable {
         }
 
         func matchesAppearance(of other: Self) -> Bool {
-            name == other.name && type == other.type && color == other.color && progress == other.progress
+            issueTitle == other.issueTitle && name == other.name && type == other.type
+                && color == other.color && progress == other.progress
         }
     }
 

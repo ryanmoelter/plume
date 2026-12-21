@@ -74,22 +74,27 @@ struct IssuesSurfaceTests {
     }
 
     @Test(arguments: [true, false])
-    func issueTabRetainsItsLastStatusAcrossRestoration(inSurface: Bool) throws {
+    func issueTabRetainsItsStatusAndEditedTitleAcrossRestoration(inSurface: Bool) throws {
         let context = try makeContext()
         let task = inSurface ? TaskStore.issuesSurface(in: context)
             : TaskStore.createTask(in: context, siblings: [], firstTab: .issueQueue)
         let issue = TaskStore.openIssueTab(for: target, in: task, context: context)
-        let done = LinearIssue(
-            identifier: target.identifier, title: "Example", url: "https://linear.app/studio/issue/APP-42",
-            stateName: "Done", stateType: .completed, stateColor: "#6475cb", assigneeName: nil, teamKey: "APP"
-        )
-        let status = IssueTabTarget.Status(done, updatedAt: Date(timeIntervalSince1970: 1))
-        TaskStore.rememberIssueTabStatus(status, in: issue)
+        func status(_ title: String, at time: TimeInterval) -> IssueTabTarget.Status {
+            let done = LinearIssue(
+                identifier: target.identifier, title: title, url: "https://linear.app/studio/issue/APP-42",
+                stateName: "Done", stateType: .completed, stateColor: "#6475cb", assigneeName: nil, teamKey: "APP"
+            )
+            return IssueTabTarget.Status(done, updatedAt: Date(timeIntervalSince1970: time))
+        }
+        TaskStore.rememberIssueTabStatus(status("Example", at: 1), in: issue)
+        let edited = status("Edited title", at: 2)
+        TaskStore.rememberIssueTabStatus(edited, in: issue)
         try context.save()
 
         let reopened = ModelContext(context.container)
         let restored = try #require(TaskStore.existingTab(in: reopened) { $0.id == issue.id })
-        #expect(restored.issueTarget?.lastStatus == status)
+        #expect(restored.issueTarget?.lastStatus == edited)
+        #expect(restored.issueTarget?.lastStatus?.issueTitle == "Edited title")
         #expect(restored.displayTitle == target.identifier)
     }
 
