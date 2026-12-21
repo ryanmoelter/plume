@@ -1,3 +1,4 @@
+import os
 import AppKit
 import SwiftUI
 
@@ -14,7 +15,7 @@ struct ModelMenuButton: NSViewRepresentable {
         button.isBordered = false
         button.title = ""
         button.target = button
-        button.action = #selector(ModelPopupButton.showModels)
+        button.action = #selector(ModelPopupButton.clicked)
         Task { await AgentCLIAvailability.shared.load() }
         return button
     }
@@ -24,6 +25,7 @@ struct ModelMenuButton: NSViewRepresentable {
         button.setAccessibilityValue(label)
         button.setAccessibilityIdentifier(AccessibilityID.composerModelControl)
         button.prepareMenu = { installed in await state.refreshModels(installed: installed) }
+        button.preload(tabID: state.tabID)
         button.makeMenu = { installed in ModelMenu.make(state: state, installed: installed, onOpenSettings: { openSettings() }, onCustomModel: onCustomModel) }
     }
 }
@@ -32,21 +34,69 @@ final class ModelPopupButton: NSButton {
     var prepareMenu: ((Set<AgentProviderKind>) async -> Void)?
     var makeMenu: ((Set<AgentProviderKind>) -> NSMenu)?
     private var checking = false
+    private var refreshing = false
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) }
 
     // The SwiftUI segment beneath this button supplies all its appearance.
     override func draw(_ dirtyRect: NSRect) {}
 
-    @objc func showModels() {
+    #if DEBUG
+    nonisolated static let probeNotification = Notification.Name("PlumeModelMenuProbe")
+    private var probe: NSObjectProtocol?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        probe = window == nil ? nil : NotificationCenter.default.addObserver(forName: Self.probeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showModels(popUp: false) }
+        }
+    }
+    #endif
+
+    @objc func clicked() { showModels(popUp: true) }
+
+    /// Opens from the cached catalogs and refreshes behind the menu; only the
+    /// first ever open waits, for the CLI lookup.
+    func showModels(popUp: Bool) {
+        let start = ContinuousClock.now
+        if let installed = AgentCLIAvailability.shared.providers {
+            finish(installed: installed, popUp: popUp, since: start)
+            refreshInBackground(installed)
+            return
+        }
         guard !checking else { return }
         checking = true
         Task { [weak self] in
             let installed = await AgentCLIAvailability.shared.load()
             await self?.prepareMenu?(installed)
-            guard let self else { return }
-            checking = false
-            showMenu(installed: installed)
+            self?.checking = false
+            self?.finish(installed: installed, popUp: popUp, since: start)
         }
+    }
+
+    /// Warms the catalogs once a tab's composer mounts, at most once a minute per tab.
+    func preload(tabID: UUID) {
+        let now = ContinuousClock.now
+        if let last = Self.lastPreload[tabID], last.duration(to: now) < .seconds(60) { return }
+        Self.lastPreload[tabID] = now
+        Task { [weak self] in
+            let installed = await AgentCLIAvailability.shared.load()
+            self?.refreshInBackground(installed)
+        }
+    }
+
+    private static var lastPreload: [UUID: ContinuousClock.Instant] = [:]
+
+    private func refreshInBackground(_ installed: Set<AgentProviderKind>) {
+        guard !refreshing else { return }
+        refreshing = true
+        Task { [weak self] in
+            await self?.prepareMenu?(installed)
+            self?.refreshing = false
+        }
+    }
+
+    private func finish(installed: Set<AgentProviderKind>, popUp: Bool, since start: ContinuousClock.Instant) {
+        Log.app.info("model menu: click to popup \(start.duration(to: .now), privacy: .public)")
+        if popUp { showMenu(installed: installed) }
     }
 
     private func showMenu(installed: Set<AgentProviderKind>) {

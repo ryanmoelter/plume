@@ -102,6 +102,7 @@ struct ComposerSettings {
         session.map(\.permissionMode) ?? tab.permissionMode ?? defaults.permissionMode
     }
 
+    var tabID: UUID { tab.id }
     var provider: AgentProviderKind { tab.provider }
     var collaborationMode: CodexCollaborationMode {
         (session as? CodexSession)?.collaborationMode ?? tab.codexCollaborationMode

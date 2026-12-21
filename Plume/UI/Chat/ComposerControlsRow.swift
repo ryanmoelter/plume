@@ -274,8 +274,12 @@ private struct ModelControl: View, ThemedView {
         .help(state.modeAndModelHelp(ComposerControlLabels.modelHelp(state)))
         .accessibilityLabel("Model")
         .accessibilityValue(label)
-        // The NSMenu that `invoke` opens can't be driven, so a driver picks a model by name.
-        .plumeID(AccessibilityID.composerModelControl, value: label, setValue: { name in
+        // `invoke` runs the click's data path without popping the menu, which a driver can't dismiss; a driver picks a model by name.
+        .plumeID(AccessibilityID.composerModelControl, value: label, invoke: {
+            #if DEBUG
+            NotificationCenter.default.post(name: ModelPopupButton.probeNotification, object: nil)
+            #endif
+        }, setValue: { name in
             if let option = state.models.first(where: { $0.id == name || $0.label == name }) {
                 state.setModel(option)
                 return
