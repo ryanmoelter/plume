@@ -8,8 +8,11 @@ struct AutoModeBlockedTag: View, ThemedView {
     let toolUseID: String
 
     var body: some View {
-        Label("Blocked by auto mode", systemImage: "hand.raised")
-            .labelStyle(.titleAndIcon)
+        HStack(alignment: .firstTextBaseline, spacing: ToolCallRow.iconSpacing) {
+            Image(systemName: "hand.raised")
+                .frame(width: ToolCallRow.iconWidth)
+            Text("Blocked by auto mode")
+        }
             .lineLimit(1)
             .fixedSize()
             .font(typography.caption.font)

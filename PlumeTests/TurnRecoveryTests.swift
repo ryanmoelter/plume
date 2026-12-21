@@ -1013,26 +1013,27 @@ struct TurnRecoveryTextTests {
         date.formatted(.dateTime.hour().minute())
     }
 
-    @Test func titleNamesTheWindowTheResetAndTheWait() {
+    @Test func titleNamesTheWindow() {
+        #expect(TurnRecoveryText.usageLimitTitle(limit: "5-hour limit") == "5-hour limit reached")
+        #expect(TurnRecoveryText.usageLimitTitle(limit: "weekly limit") == "Weekly limit reached")
+        #expect(TurnRecoveryText.usageLimitTitle(limit: nil) == "Usage limit reached")
+    }
+
+    @Test func statusNamesTheResetAndTheWait() {
         let reset = morning.addingTimeInterval(83 * 60)
-        #expect(TurnRecoveryText.usageLimitTitle(limit: "5-hour limit", continuesAt: reset, now: morning)
-            == "5-hour limit reached · Continues at \(time(reset)), in 1h 23m")
-        #expect(TurnRecoveryText.usageLimitTitle(limit: nil, continuesAt: nil, now: morning) == "Usage limit reached")
-        #expect(TurnRecoveryText.usageLimitTitle(limit: "weekly limit", continuesAt: morning, now: morning)
-            == "Weekly limit reached · Continuing…")
+        #expect(TurnRecoveryText.usageLimitStatus(continuesAt: reset, now: morning) == "Continues at \(time(reset)), in 1h 23m")
+        #expect(TurnRecoveryText.usageLimitStatus(continuesAt: morning, now: morning) == "Continuing…")
     }
 
     @Test func theLastMinuteCountsSeconds() {
         let reset = morning.addingTimeInterval(45)
-        #expect(TurnRecoveryText.usageLimitTitle(limit: "5-hour limit", continuesAt: reset, now: morning)
-            == "5-hour limit reached · Continues at \(time(reset)), in 45s")
+        #expect(TurnRecoveryText.usageLimitStatus(continuesAt: reset, now: morning) == "Continues at \(time(reset)), in 45s")
     }
 
     @Test func aResetOnAnotherDayNamesTheWeekday() {
         let reset = morning.addingTimeInterval((26 * 60 + 5) * 60)
         let weekday = reset.formatted(.dateTime.weekday(.abbreviated))
-        #expect(TurnRecoveryText.usageLimitTitle(limit: nil, continuesAt: reset, now: morning)
-            == "Usage limit reached · Continues \(weekday) at \(time(reset)), in 1d 2h")
+        #expect(TurnRecoveryText.usageLimitStatus(continuesAt: reset, now: morning) == "Continues \(weekday) at \(time(reset)), in 1d 2h")
     }
 
     @Test func controlValueDescribesTheState() {
@@ -1044,16 +1045,17 @@ struct TurnRecoveryTextTests {
         #expect(TurnRecoveryText.controlValue(.classifierAbort, autoContinueAt: nil) == "classifier-abort")
     }
 
-    @Test func anEarlyStopNamesItsCauseAndTheWait() {
+    @Test func anEarlyStopNamesItsCauseUnlessTheErrorDoes() {
+        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .maxTokens, hasDetail: true) == "Reply stopped early · output limit")
+        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .apiError(status: 529), hasDetail: false) == "Reply stopped early · API error 529")
+        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .apiError(status: 529), hasDetail: true) == "Reply stopped early")
+        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .exitedMidTurn, hasDetail: true) == "Reply stopped early")
+    }
+
+    @Test func anEarlyStopCountsDownToItsResume() {
         let now = Date(timeIntervalSince1970: 1_000_000)
-        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .maxTokens, resumesAt: nil, now: now)
-            == "Reply stopped early · output limit")
-        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .apiError(status: 529), resumesAt: now.addingTimeInterval(3), now: now)
-            == "Reply stopped early · API error 529 · Resuming in 3s")
-        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .cutOffByRelaunch, resumesAt: now, now: now)
-            == "Reply stopped early · Plume quit mid-reply · Resuming…")
-        #expect(TurnRecoveryText.stoppedEarlyTitle(cause: .exitedMidTurn, resumesAt: nil, now: now)
-            == "Reply stopped early · Claude exited")
+        #expect(TurnRecoveryText.stoppedEarlyStatus(resumesAt: now.addingTimeInterval(3), now: now) == "Resuming in 3s")
+        #expect(TurnRecoveryText.stoppedEarlyStatus(resumesAt: now, now: now) == "Resuming…")
     }
 
     @Test func anEarlyStopsControlValueNamesItsCause() {
@@ -1072,8 +1074,8 @@ struct TurnRecoveryTextTests {
         var entries = CountdownSchedule.Entries(upcoming: target.addingTimeInterval(-start), target: target)
         var readings: [String] = []
         while let tick = entries.next(), readings.count < 400 {
-            let title = TurnRecoveryText.stoppedEarlyTitle(cause: .maxTokens, resumesAt: target, now: tick)
-            readings.append(title.hasSuffix("Resuming…") ? "now" : String(title.split(separator: " ").last ?? ""))
+            let status = TurnRecoveryText.stoppedEarlyStatus(resumesAt: target, now: tick)
+            readings.append(status == "Resuming…" ? "now" : String(status.split(separator: " ").last ?? ""))
         }
         return readings
     }

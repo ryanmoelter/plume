@@ -40,12 +40,19 @@ struct TurnRecoveryBanner: View, ThemedView {
     }
 
     private func usageLimit(_ recovery: TurnRecovery, rateLimitType: String?, resetsAt: Date?) -> some View {
-        HStack(spacing: 8) {
+        messageAndActions {
             Image(systemName: "hourglass")
                 .imageScale(.small)
                 .foregroundStyle(colors.attention)
-            countdown(recovery, rateLimitType: rateLimitType, resetsAt: resetsAt)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        } message: {
+            Text(TurnRecoveryText.usageLimitTitle(limit: TurnRecoveryText.limitName(rateLimitType)))
+            if let target = recovery.autoContinueAt {
+                countdown(to: target) { TurnRecoveryText.usageLimitStatus(continuesAt: target, now: $0) }
+            } else if resetsAt == nil {
+                Text(TurnRecoveryText.unknownReset)
+                    .emphasis(.secondary)
+            }
+        } actions: {
             Button("Use a reset…", action: openReset)
                 .buttonStyle(.borderless)
                 .help("Spend a limit reset in Claude's usage settings")
@@ -65,19 +72,39 @@ struct TurnRecoveryBanner: View, ThemedView {
         }
     }
 
-    @ViewBuilder
-    private func countdown(_ recovery: TurnRecovery, rateLimitType: String?, resetsAt: Date?) -> some View {
-        let limit = TurnRecoveryText.limitName(rateLimitType)
-        if let target = recovery.autoContinueAt {
-            TimelineView(CountdownSchedule(target: target)) { context in
-                Text(TurnRecoveryText.usageLimitTitle(limit: limit, continuesAt: target, now: context.date))
-                    .lineLimit(1)
-                    .monospacedDigit()
+    /// The actions beside the message, or below it where the message would
+    /// otherwise lose its end, which is where the countdown is.
+    private func messageAndActions(
+        @ViewBuilder icon: () -> some View,
+        @ViewBuilder message: () -> some View,
+        @ViewBuilder actions: () -> some View
+    ) -> some View {
+        let icon = icon()
+        let lines = VStack(alignment: .leading, spacing: 2, content: message)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        let buttons = HStack(spacing: 8, content: actions).fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                icon
+                lines
+                buttons
             }
-        } else {
-            Text(TurnRecoveryText.usageLimitTitle(limit: limit, continuesAt: nil, now: Date()))
-                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                icon
+                VStack(alignment: .leading, spacing: 8) {
+                    lines
+                    buttons.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
         }
+    }
+
+    private func countdown(to target: Date, text: @escaping (Date) -> String) -> some View {
+        TimelineView(CountdownSchedule(target: target)) { context in
+            Text(text(context.date))
+                .monospacedDigit()
+        }
+        .emphasis(.secondary)
     }
 
     private func classifierAbort(_ recovery: TurnRecovery) -> some View {
@@ -102,22 +129,25 @@ struct TurnRecoveryBanner: View, ThemedView {
     }
 
     private func stoppedEarly(_ recovery: TurnRecovery, cause: StoppedEarlyCause) -> some View {
-        HStack(spacing: 8) {
+        // The banner hides the generic error banner, so it carries the error's words.
+        let detail = recovery.coveredError.flatMap { $0.isEmpty ? nil : $0 }
+        return messageAndActions {
             Image(systemName: "pause.circle")
                 .imageScale(.small)
                 .foregroundStyle(colors.attention)
-            VStack(alignment: .leading, spacing: 2) {
-                stoppedEarlyTitle(recovery, cause: cause)
-                // The banner hides the generic error banner, so it carries the error's words.
-                if let detail = recovery.coveredError, !detail.isEmpty {
-                    Text(detail)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                        .emphasis(.secondary)
-                        .help(detail)
-                }
+        } message: {
+            Text(TurnRecoveryText.stoppedEarlyTitle(cause: cause, hasDetail: detail != nil))
+            if let detail {
+                Text(detail)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .emphasis(.secondary)
+                    .help(detail)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let target = recovery.autoContinueAt {
+                countdown(to: target) { TurnRecoveryText.stoppedEarlyStatus(resumesAt: target, now: $0) }
+            }
+        } actions: {
             if recovery.autoContinueAt != nil {
                 Button("Cancel", action: { recovery.cancelAutoContinue() })
                     .help("Don't resume on its own")
@@ -130,20 +160,6 @@ struct TurnRecoveryBanner: View, ThemedView {
                 .buttonStyle(.borderedProminent)
                 .help("Ask Claude to continue where it left off")
                 .plumeID(AccessibilityID.turnRecoveryResume, invoke: { recovery.continueNow() })
-        }
-    }
-
-    @ViewBuilder
-    private func stoppedEarlyTitle(_ recovery: TurnRecovery, cause: StoppedEarlyCause) -> some View {
-        if let target = recovery.autoContinueAt {
-            TimelineView(CountdownSchedule(target: target)) { context in
-                Text(TurnRecoveryText.stoppedEarlyTitle(cause: cause, resumesAt: target, now: context.date))
-                    .lineLimit(1)
-                    .monospacedDigit()
-            }
-        } else {
-            Text(TurnRecoveryText.stoppedEarlyTitle(cause: cause, resumesAt: nil, now: Date()))
-                .lineLimit(1)
         }
     }
 
@@ -205,13 +221,17 @@ enum TurnRecoveryText {
         }
     }
 
-    static func usageLimitTitle(limit: String?, continuesAt: Date?, now: Date, calendar: Calendar = .current) -> String {
-        let reached = limit.map { "\($0.prefix(1).uppercased())\($0.dropFirst()) reached" } ?? "Usage limit reached"
-        guard let continuesAt else { return reached }
+    static let unknownReset = "The reset time is unknown, so Claude won’t continue on its own."
+
+    static func usageLimitTitle(limit: String?) -> String {
+        limit.map { "\($0.prefix(1).uppercased())\($0.dropFirst()) reached" } ?? "Usage limit reached"
+    }
+
+    static func usageLimitStatus(continuesAt: Date, now: Date, calendar: Calendar = .current) -> String {
         // Whole seconds, so a tick a hair before its step still reads its own value.
         let remaining = continuesAt.timeIntervalSince(now).rounded()
-        guard remaining > 0 else { return "\(reached) · Continuing…" }
-        return "\(reached) · Continues \(clockTime(continuesAt, now: now, calendar: calendar)), in \(duration(remaining))"
+        guard remaining > 0 else { return "Continuing…" }
+        return "Continues \(clockTime(continuesAt, now: now, calendar: calendar)), in \(duration(remaining))"
     }
 
     /// Rounded up, so the countdown never reads zero before the send.
@@ -242,12 +262,22 @@ enum TurnRecoveryText {
         }
     }
 
-    static func stoppedEarlyTitle(cause: StoppedEarlyCause, resumesAt: Date?, now: Date) -> String {
-        let stopped = "Reply stopped early · \(stoppedEarlyCause(cause))"
-        guard let resumesAt else { return stopped }
+    /// `hasDetail` when the error's own words follow, which already name an
+    /// API error or an exit.
+    static func stoppedEarlyTitle(cause: StoppedEarlyCause, hasDetail: Bool) -> String {
+        let title = "Reply stopped early"
+        switch cause {
+        case .apiError, .exitedMidTurn:
+            if hasDetail { return title }
+        default:
+            break
+        }
+        return "\(title) · \(stoppedEarlyCause(cause))"
+    }
+
+    static func stoppedEarlyStatus(resumesAt: Date, now: Date) -> String {
         let remaining = resumesAt.timeIntervalSince(now).rounded()
-        guard remaining > 0 else { return "\(stopped) · Resuming…" }
-        return "\(stopped) · Resuming in \(duration(remaining))"
+        return remaining > 0 ? "Resuming in \(duration(remaining))" : "Resuming…"
     }
 
     static func causeToken(_ cause: StoppedEarlyCause) -> String {
