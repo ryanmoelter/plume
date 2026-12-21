@@ -104,7 +104,7 @@ struct AgentsSettingsPane: View {
                     )
                     Toggle(isOn: $settings.autoContinuesStoppedReplies) {
                         Text("Continue replies that stop early")
-                        Text("Claude resumes the reply after a few seconds, without waiting for you. If Plume quit mid-reply, this applies only to a reply active in the last 30 minutes.")
+                        Text("Claude continues the reply after a few seconds, without waiting for you. If Plume quit mid-reply, this applies only to a reply active in the last 30 minutes.")
                     }
                     .plumeID(
                         AccessibilityID.settingsAutoContinuesStoppedRepliesToggle,

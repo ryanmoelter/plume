@@ -48,9 +48,11 @@ struct TurnRecoveryBanner: View, ThemedView {
             Text(TurnRecoveryText.usageLimitTitle(limit: TurnRecoveryText.limitName(rateLimitType)))
             if let target = recovery.autoContinueAt {
                 countdown(to: target) { TurnRecoveryText.usageLimitStatus(continuesAt: target, now: $0) }
-            } else if resetsAt == nil {
-                Text(TurnRecoveryText.unknownReset)
-                    .emphasis(.secondary)
+            } else {
+                TimelineView(.explicit([resetsAt].compactMap(\.self))) { context in
+                    Text(TurnRecoveryText.resetStatus(resetsAt: resetsAt, now: context.date))
+                }
+                .emphasis(.secondary)
             }
         } actions: {
             Button("Use a reset…", action: openReset)
@@ -58,14 +60,14 @@ struct TurnRecoveryBanner: View, ThemedView {
                 .help("Spend a limit reset in Claude's usage settings")
                 .plumeID(AccessibilityID.turnRecoveryUseReset, invoke: openReset)
             if recovery.autoContinueAt != nil {
-                Button("Cancel", action: { recovery.cancel() })
+                Button("Cancel", action: { recovery.cancelAutoContinue() })
                     .help("Don't continue at the reset")
-                    .plumeID(AccessibilityID.turnRecoveryCancel, invoke: { recovery.cancel() })
+                    .plumeID(AccessibilityID.turnRecoveryCancel, invoke: { recovery.cancelAutoContinue() })
             } else {
-                Button("Dismiss", action: { recovery.cancel() })
-                    .plumeID(AccessibilityID.turnRecoveryCancel, invoke: { recovery.cancel() })
+                Button("Dismiss", action: { recovery.dismiss() })
+                    .plumeID(AccessibilityID.turnRecoveryDismiss, invoke: { recovery.dismiss() })
             }
-            Button("Continue now", action: { recovery.continueNow() })
+            Button(TurnRecoveryText.continueLabel(isScheduled: recovery.autoContinueAt != nil), action: { recovery.continueNow() })
                 .buttonStyle(.borderedProminent)
                 .help("Send “continue” to Claude now")
                 .plumeID(AccessibilityID.turnRecoveryContinueNow, invoke: { recovery.continueNow() })
@@ -119,12 +121,12 @@ struct TurnRecoveryBanner: View, ThemedView {
                 .buttonStyle(.borderedProminent)
                 .help("Ask before each action from now on")
                 .plumeID(AccessibilityID.turnRecoverySwitchToManual, invoke: switchToManual(recovery))
-            Button(action: { recovery.cancel() }) {
+            Button(action: { recovery.dismiss() }) {
                 Image(systemName: "xmark")
             }
             .buttonStyle(.borderless)
             .help("Dismiss")
-            .plumeID(AccessibilityID.turnRecoveryDismiss, invoke: { recovery.cancel() })
+            .plumeID(AccessibilityID.turnRecoveryDismiss, invoke: { recovery.dismiss() })
         }
     }
 
@@ -145,18 +147,18 @@ struct TurnRecoveryBanner: View, ThemedView {
                     .help(detail)
             }
             if let target = recovery.autoContinueAt {
-                countdown(to: target) { TurnRecoveryText.stoppedEarlyStatus(resumesAt: target, now: $0) }
+                countdown(to: target) { TurnRecoveryText.stoppedEarlyStatus(continuesAt: target, now: $0) }
             }
         } actions: {
             if recovery.autoContinueAt != nil {
                 Button("Cancel", action: { recovery.cancelAutoContinue() })
-                    .help("Don't resume on its own")
+                    .help("Don't continue on its own")
                     .plumeID(AccessibilityID.turnRecoveryCancel, invoke: { recovery.cancelAutoContinue() })
             } else {
                 Button("Dismiss", action: { recovery.dismiss() })
                     .plumeID(AccessibilityID.turnRecoveryDismiss, invoke: { recovery.dismiss() })
             }
-            Button("Resume", action: { recovery.continueNow() })
+            Button(TurnRecoveryText.continueLabel(isScheduled: recovery.autoContinueAt != nil), action: { recovery.continueNow() })
                 .buttonStyle(.borderedProminent)
                 .help("Ask Claude to continue where it left off")
                 .plumeID(AccessibilityID.turnRecoveryResume, invoke: { recovery.continueNow() })
@@ -166,7 +168,7 @@ struct TurnRecoveryBanner: View, ThemedView {
     private func switchToManual(_ recovery: TurnRecovery) -> () -> Void {
         {
             onSwitchToManual()
-            recovery.cancel()
+            recovery.dismiss()
         }
     }
 
@@ -221,7 +223,16 @@ enum TurnRecoveryText {
         }
     }
 
-    static let unknownReset = "The reset time is unknown, so Claude won’t continue on its own."
+    /// "Now" only where Claude would continue later anyway.
+    static func continueLabel(isScheduled: Bool) -> String {
+        isScheduled ? "Continue now" : "Continue"
+    }
+
+    /// The line under a usage limit with no continue scheduled.
+    static func resetStatus(resetsAt: Date?, now: Date, calendar: Calendar = .current) -> String {
+        guard let resetsAt else { return "The reset time is unknown, so Claude won’t continue on its own." }
+        return resetsAt > now ? "Resets \(clockTime(resetsAt, now: now, calendar: calendar))" : "The limit has reset."
+    }
 
     static func usageLimitTitle(limit: String?) -> String {
         limit.map { "\($0.prefix(1).uppercased())\($0.dropFirst()) reached" } ?? "Usage limit reached"
@@ -275,9 +286,9 @@ enum TurnRecoveryText {
         return "\(title) · \(stoppedEarlyCause(cause))"
     }
 
-    static func stoppedEarlyStatus(resumesAt: Date, now: Date) -> String {
-        let remaining = resumesAt.timeIntervalSince(now).rounded()
-        return remaining > 0 ? "Resuming in \(duration(remaining))" : "Resuming…"
+    static func stoppedEarlyStatus(continuesAt: Date, now: Date) -> String {
+        let remaining = continuesAt.timeIntervalSince(now).rounded()
+        return remaining > 0 ? "Continues in \(duration(remaining))" : "Continuing…"
     }
 
     static func causeToken(_ cause: StoppedEarlyCause) -> String {

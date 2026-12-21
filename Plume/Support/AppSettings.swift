@@ -504,7 +504,7 @@ final class AppSettings {
     }
 
     /// Whether a Claude reply that stops early continues on its own, rather
-    /// than waiting for the banner's Resume. `TurnRecovery` owns the rule.
+    /// than waiting for the banner's Continue. `TurnRecovery` owns the rule.
     var autoContinuesStoppedReplies: Bool {
         didSet {
             defaults.set(autoContinuesStoppedReplies, forKey: Key.autoContinuesStoppedReplies)

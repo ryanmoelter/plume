@@ -150,6 +150,10 @@ final class TurnRecovery {
     /// Told when a turn starts, with its start, and when it ends or the user
     /// lets go of a stopped one, with nil.
     @ObservationIgnored var recordTurnInFlight: @MainActor (Date?) -> Void = { _ in }
+    /// Told when a continue is scheduled to go out on its own.
+    @ObservationIgnored var onSchedule: @MainActor () -> Void = {}
+    /// Told when the user cancels the pending continue or dismisses the banner.
+    @ObservationIgnored var onLetGo: @MainActor () -> Void = {}
     @ObservationIgnored var autoContinuesStoppedReplies: @MainActor () -> Bool = { AppSettings.shared.autoContinuesStoppedReplies }
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let sleep: Sleep
@@ -187,7 +191,7 @@ final class TurnRecovery {
     /// turn, so a relaunch doesn't offer it again.
     func processExited(midTurn: Bool, afterStarting: Bool, error: String?) {
         guard afterStarting, midTurn else {
-            if !afterStarting { cancelAutoContinue() }
+            if !afterStarting { stopTimer() }
             recordTurnInFlight(nil)
             return
         }
@@ -233,6 +237,7 @@ final class TurnRecovery {
     func cancelAutoContinue() {
         stopTimer()
         if reason?.isStoppedEarly == true { recordTurnInFlight(nil) }
+        onLetGo()
     }
 
     /// The user letting go of an early stop also lets go of the cut-off turn,
@@ -241,6 +246,7 @@ final class TurnRecovery {
         let wasStoppedEarly = reason?.isStoppedEarly == true
         cancel()
         if wasStoppedEarly { recordTurnInFlight(nil) }
+        onLetGo()
     }
 
     /// Stops the pending continue but keeps what `inherit(from:)` needs to
@@ -283,6 +289,7 @@ final class TurnRecovery {
     private func scheduleContinue(at date: Date, countsTowardCap: Bool) {
         autoContinueAt = date
         autoContinueCountsTowardCap = countsTowardCap
+        onSchedule()
         autoContinueTask = Task { [weak self] in
             while let self, !Task.isCancelled {
                 let remaining = date.timeIntervalSince(self.now())

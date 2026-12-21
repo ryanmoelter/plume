@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The continue Plume sends after a usage limit or an early stop, as a short
-/// "Continue" bubble in the user's place. A paragraph of prompt in the user's
+/// "Continue" bubble in the user's place that says Plume sent it. A paragraph of prompt in the user's
 /// voice would read as something they wrote; it is a click away.
 ///
 /// The splitter treats it as an injected line, so it draws its own bubble
@@ -17,9 +17,12 @@ struct LimitContinueRow: View, ThemedView {
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
             Button(action: toggle) {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Continue")
                         .font(typography.body.font)
+                    Text("Sent by Plume")
+                        .font(typography.caption.font)
+                        .emphasis(.secondary)
                     Image(systemName: "chevron.right")
                         .imageScale(.small)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))

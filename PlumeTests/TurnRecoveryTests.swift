@@ -731,6 +731,61 @@ struct HeadlessSessionTurnRecoveryTests {
         #expect(session.isWorking)
     }
 
+    private func makeStatusSession() -> (HeadlessSession, () -> TaskStatus) {
+        let store = QuotaStore()
+        store.record(RateLimitInfo(
+            fiveHour: nil, sevenDay: nil, isUsingOverage: false,
+            status: .rejected, rateLimitType: "five_hour", resetsAt: Date().addingTimeInterval(3600)
+        ))
+        let engine = StatusEngine()
+        let session = HeadlessSession(tabID: UUID(), taskID: UUID(), statusEngine: engine, quotaStore: store)
+        session.debugLineSink = { _ in }
+        return (session, { engine.ownStatus(forTab: session.tabID) })
+    }
+
+    @Test func aTabDueToContinueReadsMonitoringUntilCancelled() {
+        let (session, status) = makeStatusSession()
+        session.submit(text: "go")
+
+        session.handle(.result(limitResult()))
+        #expect(status() == .monitoring)
+
+        session.turnRecovery.cancelAutoContinue()
+        #expect(status() == .awaitingReply)
+        #expect(session.turnRecovery.reason?.offersContinue == true)
+        #expect(session.turnRecovery.autoContinueAt == nil)
+
+        session.turnRecovery.continueNow()
+        #expect(status() == .working)
+    }
+
+    @Test func anExitDueToContinueReadsMonitoring() {
+        let (session, status) = makeStatusSession()
+        session.turnRecovery.autoContinuesStoppedReplies = { true }
+        session.submit(text: "go")
+        session.handle(.result(completed()))
+        session.submit(text: "again")
+
+        session.debugExit(status: 1, errorLine: "boom")
+
+        #expect(status() == .monitoring)
+        session.turnRecovery.clear()
+    }
+
+    @Test func anErrorWithNothingScheduledStaysUntilDismissed() {
+        let (session, status) = makeStatusSession()
+        session.turnRecovery.autoContinuesStoppedReplies = { false }
+        session.submit(text: "go")
+        session.handle(.result(completed()))
+        session.submit(text: "again")
+
+        session.debugExit(status: 1, errorLine: "boom")
+        #expect(status() == .error)
+
+        session.turnRecovery.dismiss()
+        #expect(status() == .awaitingReply)
+    }
+
     @Test func aContinuedTurnReportsToTheParentThatStartedIt() {
         let (session, _) = makeSession()
         var outcomes: [AgentTurnOutcome] = []
@@ -1025,6 +1080,18 @@ struct TurnRecoveryTextTests {
         #expect(TurnRecoveryText.usageLimitStatus(continuesAt: morning, now: morning) == "Continuing…")
     }
 
+    @Test func aLimitWithNothingScheduledStillNamesItsReset() {
+        let reset = morning.addingTimeInterval(83 * 60)
+        #expect(TurnRecoveryText.resetStatus(resetsAt: reset, now: morning) == "Resets at \(time(reset))")
+        #expect(TurnRecoveryText.resetStatus(resetsAt: morning, now: morning) == "The limit has reset.")
+        #expect(TurnRecoveryText.resetStatus(resetsAt: nil, now: morning).contains("unknown"))
+    }
+
+    @Test func nowNamesOnlyAContinueThatWouldHappenAnyway() {
+        #expect(TurnRecoveryText.continueLabel(isScheduled: true) == "Continue now")
+        #expect(TurnRecoveryText.continueLabel(isScheduled: false) == "Continue")
+    }
+
     @Test func theLastMinuteCountsSeconds() {
         let reset = morning.addingTimeInterval(45)
         #expect(TurnRecoveryText.usageLimitStatus(continuesAt: reset, now: morning) == "Continues at \(time(reset)), in 45s")
@@ -1054,8 +1121,8 @@ struct TurnRecoveryTextTests {
 
     @Test func anEarlyStopCountsDownToItsResume() {
         let now = Date(timeIntervalSince1970: 1_000_000)
-        #expect(TurnRecoveryText.stoppedEarlyStatus(resumesAt: now.addingTimeInterval(3), now: now) == "Resuming in 3s")
-        #expect(TurnRecoveryText.stoppedEarlyStatus(resumesAt: now, now: now) == "Resuming…")
+        #expect(TurnRecoveryText.stoppedEarlyStatus(continuesAt: now.addingTimeInterval(3), now: now) == "Continues in 3s")
+        #expect(TurnRecoveryText.stoppedEarlyStatus(continuesAt: now, now: now) == "Continuing…")
     }
 
     @Test func anEarlyStopsControlValueNamesItsCause() {
@@ -1074,8 +1141,8 @@ struct TurnRecoveryTextTests {
         var entries = CountdownSchedule.Entries(upcoming: target.addingTimeInterval(-start), target: target)
         var readings: [String] = []
         while let tick = entries.next(), readings.count < 400 {
-            let status = TurnRecoveryText.stoppedEarlyStatus(resumesAt: target, now: tick)
-            readings.append(status == "Resuming…" ? "now" : String(status.split(separator: " ").last ?? ""))
+            let status = TurnRecoveryText.stoppedEarlyStatus(continuesAt: target, now: tick)
+            readings.append(status == "Continuing…" ? "now" : String(status.split(separator: " ").last ?? ""))
         }
         return readings
     }

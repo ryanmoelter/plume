@@ -425,6 +425,16 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         self.usagePoller = usagePoller
         self.backgroundTasks = backgroundTasks
         self.claudeRemoteControlDefault = claudeRemoteControlDefault
+        turnRecovery.onSchedule = { [weak self] in
+            guard let self, !isWorking else { return }
+            reportStatus(.monitoring)
+        }
+        turnRecovery.onLetGo = { [weak self] in
+            guard let self, !isWorking else { return }
+            let own = self.statusEngine.ownStatus(forTab: self.tabID)
+            guard own == .error || own == .monitoring else { return }
+            reportStatus(.awaitingReply, notifiable: false)
+        }
         turnRecovery.send = { [weak self] text in
             self?.submit(QueuedMessage(parts: [.user([.text(text)])], isRecoveryContinue: true))
         }
@@ -2016,6 +2026,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         // Last, so a message the observer sends finds the queue already moved on.
         defer { onTurnFinished?(outcome) }
         isWorking = false
+        if result.isError, !wasInterrupted { lastError = result.text ?? Self.unexplainedTurnFailure }
+        // Before the status, which says whether Claude will continue on its own.
+        turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit(at: Date()), error: lastError)
+        keepHostMessagesToContinue(endedHostMessages)
         // The streamed text is not cleared here — see its declaration.
         if wasInterrupted {
             // The turn ends as an error because it was cut short, but the user
@@ -2023,18 +2037,15 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             // failure that never happened.
             reportStatus(.interrupted)
         } else if result.isError {
-            lastError = result.text ?? Self.unexplainedTurnFailure
-            reportStatus(.error, notifiable: hasUserSubmitted)
+            reportStatus(statusUnlessContinuing(.error), notifiable: hasUserSubmitted)
         } else {
             // The transcript read that would report this lands after the
             // status, so a quit in between would store the previous message.
             if let id = lastAssistantMessageID {
                 TranscriptStore.shared.streamReportedLatestMessage(tabID: tabID, messageID: id)
             }
-            reportStatus(.awaitingReply)
+            reportStatus(statusUnlessContinuing(.awaitingReply))
         }
-        turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit(at: Date()), error: lastError)
-        keepHostMessagesToContinue(endedHostMessages)
         lastAssistantMessageID = nil
         wasInterrupted = false
         hasCompletedTurn = true
@@ -2149,12 +2160,12 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             Log.agent.info("The CLI refused the fork's cut for tab \(self.tabID, privacy: .public); relaunched without it")
             return
         }
-        reportStatus(reported, notifiable: reported != .error || hasUserSubmitted)
         turnRecovery.processExited(
             midTurn: unfinished && !wasInterrupted,
             afterStarting: hasAnsweredInitialize || hasReportedModeAndModel || sessionID != nil || hasCompletedTurn,
             error: lastError
         )
+        reportStatus(statusUnlessContinuing(reported), notifiable: reported != .error || hasUserSubmitted)
         if unfinished {
             keepHostMessagesToContinue(carried)
             onTurnFinished?(AgentTurnOutcome(
@@ -2170,6 +2181,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
 
     private func keepHostMessagesToContinue(_ ended: HostMessageTally) {
         hostMessagesToContinue = turnRecovery.reason?.offersContinue == true ? ended : HostMessageTally()
+    }
+
+    private func statusUnlessContinuing(_ status: TaskStatus) -> TaskStatus {
+        turnRecovery.autoContinueAt == nil ? status : .monitoring
     }
 
     private func reportStatus(_ status: TaskStatus, notifiable: Bool = true) {

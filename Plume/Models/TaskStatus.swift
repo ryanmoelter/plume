@@ -25,7 +25,8 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// The agent's turn is over and its only running work is `Monitor`s,
     /// which start new turns when something happens rather than finishing
     /// work the agent waits on. Derived like `waitingOnBackgroundTasks`,
-    /// which outranks it.
+    /// which outranks it. A session also reports it while a stopped turn is
+    /// due to continue on its own (`TurnRecovery`).
     case monitoring
     /// The one resting state: the agent's turn is over and it is the user's
     /// move. Covers a finished turn and a cleanly exited process alike, which
