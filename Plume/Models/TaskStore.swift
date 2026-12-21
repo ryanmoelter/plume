@@ -517,7 +517,8 @@ enum TaskStore {
         )
         switch placement {
         case .newPane:
-            let tab = addTab(to: task, kind: kind, in: context)
+            // Selecting it first would make the pane it leaves forget its tab.
+            let tab = addTab(to: task, kind: kind, selecting: false, in: context)
             openInSplit(tab, side: .right, in: task)
             return tab
         case .pane(let pane):
@@ -553,10 +554,12 @@ enum TaskStore {
     static func webTab(showing url: URL, in task: WorkTask) -> TaskTab? {
         task.orderedLiveTabs.first { tab in
             guard tab.kind == .web else { return false }
-            let saved = tab.webURL.flatMap(URL.init(string:))
             let page = WebTabStore.shared.existingPage(for: tab.id)
             let requested = WebTabStore.shared.requestedURL(for: tab.id)
-            return [saved, requested, page?.openedURL, page?.displayedURL].contains { $0.map { WebAddress.showsSamePage($0, url) } == true }
+            // The saved URL may lack its query, so it counts only alone.
+            var known = [requested, page?.openedURL, page?.displayedURL].compactMap { $0 }
+            if known.isEmpty { known = [tab.webURL.flatMap(URL.init(string:))].compactMap { $0 } }
+            return known.contains { WebAddress.showsSamePage($0, url) }
         }
     }
 

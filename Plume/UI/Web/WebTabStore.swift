@@ -21,6 +21,11 @@ final class WebTabStore {
         tab.webURL = WebAddress.savedURL(for: url, isProvisional: false)?.absoluteString
     }
 
+    /// Where every tab's running downloads are being written.
+    var downloadingFiles: Set<URL> {
+        pages.values.reduce(into: []) { $0.formUnion($1.downloadingFiles) }
+    }
+
     func requestedURL(for tabID: UUID) -> URL? {
         requestedURLs[tabID]
     }
@@ -316,6 +321,8 @@ final class WebTabPage {
         answer?(text)
     }
 
+    var downloadingFiles: Set<URL> { delegate.downloadingFiles }
+
     func dismissDownloadNotice(_ id: UUID) {
         guard let lastDownload, lastDownload.id == id, !lastDownload.isRunning, showsDownloadNotice else { return }
         showsDownloadNotice = false
@@ -463,6 +470,7 @@ final class WebTabPage {
 private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     weak var page: WebTabPage?
     private var downloads: [ObjectIdentifier: RunningDownload] = [:]
+    var downloadingFiles: Set<URL> { Set(downloads.values.map(\.file.standardizedFileURL)) }
     private var navigationGestures = WebNavigationGestures()
     private var gesturelessRequests = WebGesturelessRequests()
 
@@ -748,7 +756,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         suggestedFilename: String,
         completionHandler: @escaping @MainActor @Sendable (URL?) -> Void
     ) {
-        let running = Set(downloads.values.map(\.file.standardizedFileURL))
+        let running = WebTabStore.shared.downloadingFiles
         let file = WebDownloads.destination(suggested: suggestedFilename, in: WebDownloads.folder, reserved: running) {
             FileManager.default.fileExists(atPath: $0.path)
         }

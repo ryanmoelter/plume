@@ -49,6 +49,25 @@ struct WebTabTests {
         #expect(task.focusedPane == 1)
     }
 
+    @Test func splittingKeepsTheChatShownWhenItIsntTheFirstTab() throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let chat = TaskStore.addTab(to: task, kind: .agent, in: context)
+        #expect(task.selectedTabID == chat.id)
+
+        let web = TaskStore.openWebTab(url: artifact, besideTab: chat.id, in: task, context: context)
+
+        #expect(task.paneSelectedTabIDs == [chat.id, web.id])
+        #expect(task.selectedTabID == web.id)
+    }
+
+    @Test func aPageWithoutTheQueryOfAnOpenOneOpensAnotherTab() {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let results = TaskStore.openWebTab(url: URL(string: "https://example.com/search?q=1")!, in: task, context: context)
+        let bare = TaskStore.openWebTab(url: URL(string: "https://example.com/search")!, in: task, context: context)
+        defer { [results, bare].forEach { WebTabStore.shared.forget(tabID: $0.id) } }
+        #expect(bare.id != results.id)
+    }
+
     @Test func openingBesideASplitChatUsesTheOtherPane() throws {
         let task = TaskStore.createTask(in: context, siblings: [])
         let chat = try #require(task.orderedTabs.first)
