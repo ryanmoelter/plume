@@ -11,9 +11,9 @@ enum ChatBlockSpacing {
     /// What an item is, as far as spacing is concerned.
     enum Kind: Equatable {
         case toolCall
-        /// A live turn's group row. Its run continues into a call below it,
-        /// and the text after it sits a block's gap below, even in the next
-        /// message, so the turn reads as one column.
+        /// A group row in a turn shown in two steps. Its run continues into
+        /// a call below it, and the agent's text after it sits a block's gap
+        /// below, even in the next message, so the turn reads as one column.
         case turnGroup
         case other
     }
@@ -50,15 +50,17 @@ enum ChatBlockSpacing {
                 return 0
             }
             defer { previous = lastRenderedKind(message.blocks, hiddenToolUseIDs: hiddenToolUseIDs) }
-            return rowTopInset(previous: previous, current: current, dimensions: dimensions)
+            return rowTopInset(previous: previous, current: current, role: message.role, dimensions: dimensions)
         }
     }
 
     /// Gap above one message row. `previous` is nil for the list's first row.
-    static func rowTopInset(previous: Kind?, current: Kind, dimensions: Dimensions) -> CGFloat {
+    static func rowTopInset(
+        previous: Kind?, current: Kind, role: ChatMessage.Role = .assistant, dimensions: Dimensions
+    ) -> CGFloat {
         guard let previous else { return dimensions.verticalPadding }
         if collapses(previous, current) { return dimensions.toolCallSpacing }
-        return previous == .turnGroup ? dimensions.messageBlockSpacing : dimensions.messageSpacing
+        return previous == .turnGroup && role == .assistant ? dimensions.messageBlockSpacing : dimensions.messageSpacing
     }
 
     /// Gap above each block of a message, in order.

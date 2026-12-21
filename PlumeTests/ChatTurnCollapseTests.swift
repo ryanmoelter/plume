@@ -1484,6 +1484,26 @@ struct ChatTurnCollapseTests {
         #expect(inset("a3/0/0") == dimensions.messageBlockSpacing)
     }
 
+    /// Only the turn's own text joins the group's column. What the user
+    /// sent, an interruption and a notice keep the message-sized gap.
+    @Test func onlyTheAgentsTextSitsCloseBelowAGroup() {
+        let opening = [
+            message("u1", .user, [.markdown("Fix it")], at: 0),
+            message("a1", .assistant, [.markdown("Looking."), toolCall("t1", result: "ok")], at: 2)
+        ]
+        let expanded = ChatTurnCollapse.Policy(overrides: ["u1": true])
+        for next in [
+            message("next", .user, [.markdown("Wait")], at: 4),
+            injected("next", .interrupted, at: 4),
+            message("next", .notice, [.notice(ChatNotice(kind: .compaction, title: "Compacted", detail: nil))], at: 4)
+        ] {
+            let result = pieces(opening + [next], policy: expanded)
+            #expect(result.contains { $0.id == "a1/1/group" })
+            let below = result.first { $0.messageID == "next" }
+            #expect(below?.topInset == dimensions.messageSpacing + (next.role == .notice ? ChatBlockSpacing.noticeVerticalPadding : 0))
+        }
+    }
+
     /// The live group a new call opens after the text sits outside the
     /// reveal, so the text the reader already saw stays revealed.
     @Test func aMessageKeepsItsRevealedLengthWhenACallIsAppended() {

@@ -264,6 +264,7 @@ enum ChatPieceSplitter {
             return ChatBlockSpacing.rowTopInset(
                 previous: previousMessageKind,
                 current: current,
+                role: message.role,
                 dimensions: dimensions
             )
         }
@@ -308,6 +309,7 @@ enum ChatPieceSplitter {
                 ChatBlockSpacing.rowTopInset(
                     previous: previousBlockKind,
                     current: ChatBlockSpacing.kind(of: block),
+                    role: message.role,
                     dimensions: context.dimensions
                 )
             } else {
