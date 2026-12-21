@@ -167,13 +167,52 @@ struct WebTabTests {
         (.browser, true, true),
     ])
     func anArtifactLinkFollowsTheSettingAndCommandReversesIt(setting: ArtifactLinkOpening, commandHeld: Bool, inTab: Bool) {
-        #expect(ArtifactLinkOpening.opensInWebTab(artifact, setting: setting, commandHeld: commandHeld) == inTab)
+        #expect(ArtifactLinkOpening.opensInWebTab(artifact, setting: setting, labEnabled: true, commandHeld: commandHeld) == inTab)
+    }
+
+    @Test(arguments: ArtifactLinkOpening.allCases, [false, true])
+    func withTheLabOffAnArtifactLinkAlwaysOpensInTheBrowser(setting: ArtifactLinkOpening, commandHeld: Bool) {
+        #expect(!ArtifactLinkOpening.opensInWebTab(artifact, setting: setting, labEnabled: false, commandHeld: commandHeld))
+    }
+
+    @Test func theLabIsOffUntilTurnedOnAndPersists() throws {
+        let defaults = try #require(ScratchDefaults.make(suiteName: "WebTabTests-\(UUID().uuidString)"))
+        let settings = AppSettings(defaults: defaults)
+        #expect(!settings.labsWebTabsEnabled)
+        settings.labsWebTabsEnabled = true
+        #expect(AppSettings(defaults: defaults).labsWebTabsEnabled)
+    }
+
+    @Test func plumeOpenRefusesAURLOnlyWhileTheLabIsOffAndKeepsOpenTabs() async throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let chat = try #require(task.orderedTabs.first)
+        var isEnabled = true
+        let handler = CLICommandHandler()
+        handler.orderedWindows = { [] }
+        handler.webTabsEnabled = { isEnabled }
+        handler.registerWindow(UUID(), .init(
+            window: { nil },
+            task: { id in task.id == id ? task : nil },
+            taskIDForTab: { tabID in task.tabs.contains { $0.id == tabID } ? task.id : nil },
+            context: context,
+            reveal: { _ in }
+        ))
+        let request = CLIRequest.openWeb(.init(url: artifact.absoluteString, tabID: chat.id, select: false))
+
+        let opened = await handler.handle(request)
+        #expect(opened.ok)
+
+        isEnabled = false
+        let refused = await handler.handle(request)
+        #expect(!refused.ok)
+        #expect(refused.error == CLICommandHandler.webTabsOffMessage)
+        #expect(task.liveTabs.filter { $0.kind == .web }.map(\.id) == [opened.tabID])
     }
 
     @Test(arguments: [false, true])
     func anyOtherLinkNeverOpensInAWebTab(commandHeld: Bool) {
         let url = URL(string: "https://example.com/artifact/abc")!
-        #expect(!ArtifactLinkOpening.opensInWebTab(url, setting: .besideChat, commandHeld: commandHeld))
+        #expect(!ArtifactLinkOpening.opensInWebTab(url, setting: .besideChat, labEnabled: true, commandHeld: commandHeld))
     }
 }
 

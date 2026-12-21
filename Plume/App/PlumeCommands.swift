@@ -54,6 +54,8 @@ struct TaskCommands {
     /// The Review lab, carried here because a `Commands` body re-evaluates
     /// for a changed focused value and never for a changed `@Observable`.
     let isReviewEnabled: Bool
+    /// The Web tabs lab.
+    let isWebTabsEnabled: Bool
     let promptOpenPullRequest: () -> Void
     /// Nil unless the selected tab shows a pull request.
     let showPullRequestMode: ((ReviewMode) -> Void)?
@@ -220,9 +222,11 @@ struct PlumeCommands: Commands {
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
                 .disabled(task?.addTab == nil)
 
-            Button("New Web Tab") { task?.addTab?(.web) }
-                .plumeID(AccessibilityID.newWebTabCommand)
-                .disabled(task?.addTab == nil)
+            if task?.isWebTabsEnabled == true {
+                Button("New Web Tab") { task?.addTab?(.web) }
+                    .plumeID(AccessibilityID.newWebTabCommand)
+                    .disabled(task?.addTab == nil)
+            }
 
             Divider()
 
@@ -352,30 +356,32 @@ struct PlumeCommands: Commands {
                 .plumeID(AccessibilityID.nextProviderCommand)
                 .disabled(modelCycle?.nextProvider == nil)
 
-            Divider()
+            if task?.isWebTabsEnabled == true {
+                Divider()
 
-            // Disabled unless a web tab is focused, so the chord falls
-            // through to whatever has focus; terminals never give these up.
-            Button(ShortcutAction.openLocation.label) { web?.openLocation() }
-                .keyboardShortcut(shortcut(for: .openLocation))
-                .plumeID(AccessibilityID.webOpenLocationCommand)
-                .disabled(web == nil)
-            Button(ShortcutAction.reloadPage.label) { web?.reload() }
-                .keyboardShortcut(shortcut(for: .reloadPage))
-                .plumeID(AccessibilityID.webReloadCommand)
-                .disabled(web?.state.canReload != true)
-            Button(ShortcutAction.stopLoading.label) { web?.stop() }
-                .keyboardShortcut(shortcut(for: .stopLoading))
-                .plumeID(AccessibilityID.webStopCommand)
-                .disabled(web?.state.canStop != true)
-            Button(ShortcutAction.goBack.label) { web?.goBack() }
-                .keyboardShortcut(shortcut(for: .goBack))
-                .plumeID(AccessibilityID.webBackCommand)
-                .disabled(web?.state.canGoBack != true)
-            Button(ShortcutAction.goForward.label) { web?.goForward() }
-                .keyboardShortcut(shortcut(for: .goForward))
-                .plumeID(AccessibilityID.webForwardCommand)
-                .disabled(web?.state.canGoForward != true)
+                // Disabled unless a web tab is focused, so the chord falls
+                // through to whatever has focus; terminals never give these up.
+                Button(ShortcutAction.openLocation.label) { web?.openLocation() }
+                    .keyboardShortcut(shortcut(for: .openLocation))
+                    .plumeID(AccessibilityID.webOpenLocationCommand)
+                    .disabled(web == nil)
+                Button(ShortcutAction.reloadPage.label) { web?.reload() }
+                    .keyboardShortcut(shortcut(for: .reloadPage))
+                    .plumeID(AccessibilityID.webReloadCommand)
+                    .disabled(web?.state.canReload != true)
+                Button(ShortcutAction.stopLoading.label) { web?.stop() }
+                    .keyboardShortcut(shortcut(for: .stopLoading))
+                    .plumeID(AccessibilityID.webStopCommand)
+                    .disabled(web?.state.canStop != true)
+                Button(ShortcutAction.goBack.label) { web?.goBack() }
+                    .keyboardShortcut(shortcut(for: .goBack))
+                    .plumeID(AccessibilityID.webBackCommand)
+                    .disabled(web?.state.canGoBack != true)
+                Button(ShortcutAction.goForward.label) { web?.goForward() }
+                    .keyboardShortcut(shortcut(for: .goForward))
+                    .plumeID(AccessibilityID.webForwardCommand)
+                    .disabled(web?.state.canGoForward != true)
+            }
 
             if task?.isReviewEnabled == true {
                 Divider()

@@ -44,12 +44,14 @@ struct ShortcutsSettingsPane: View {
                 Text("Keyboard shortcuts")
             }
 
-            Section {
-                ForEach(ShortcutAction.webTabActions) { action in
-                    recorderRow(action)
+            if settings.labsWebTabsEnabled {
+                Section {
+                    ForEach(ShortcutAction.webTabActions) { action in
+                        recorderRow(action)
+                    }
+                } header: {
+                    Text("Web tabs")
                 }
-            } header: {
-                Text("Web tabs")
             }
 
             Section {

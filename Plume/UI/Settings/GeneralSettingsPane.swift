@@ -47,23 +47,25 @@ struct GeneralSettingsPane: View {
                 Text("Task titles")
             }
 
-            Section {
-                Picker("Open artifact links", selection: $settings.artifactLinkOpening) {
-                    ForEach(ArtifactLinkOpening.allCases) { Text($0.label).tag($0) }
-                }
-                .plumeID(
-                    AccessibilityID.artifactLinkOpeningPicker,
-                    value: settings.artifactLinkOpening.rawValue,
-                    setValue: { raw in
-                        guard let opening = ArtifactLinkOpening(rawValue: raw) else { return }
-                        settings.artifactLinkOpening = opening
+            if settings.labsWebTabsEnabled {
+                Section {
+                    Picker("Open artifact links", selection: $settings.artifactLinkOpening) {
+                        ForEach(ArtifactLinkOpening.allCases) { Text($0.label).tag($0) }
                     }
-                )
-            } header: {
-                Text("Links")
-            } footer: {
-                Text("Hold ⌘ while clicking to open an artifact the other way.")
-                    .foregroundStyle(.secondary)
+                    .plumeID(
+                        AccessibilityID.artifactLinkOpeningPicker,
+                        value: settings.artifactLinkOpening.rawValue,
+                        setValue: { raw in
+                            guard let opening = ArtifactLinkOpening(rawValue: raw) else { return }
+                            settings.artifactLinkOpening = opening
+                        }
+                    )
+                } header: {
+                    Text("Links")
+                } footer: {
+                    Text("Hold ⌘ while clicking to open an artifact the other way.")
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section {

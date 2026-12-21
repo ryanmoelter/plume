@@ -111,9 +111,9 @@ enum ChatLinkOpener {
     /// link opens in Plume when that is the destination and a task is on
     /// screen; `allowsPlume` false, or holding ⌘, sends it to the browser.
     /// A markdown file opens as a tab of that task the same way, and is
-    /// revealed in Finder otherwise. A claude.ai artifact follows
-    /// `AppSettings.artifactLinkOpening`, and ⌘ picks the other destination;
-    /// its web tab opens beside `besideTab`, the chat the link was clicked in.
+    /// revealed in Finder otherwise. With the Web tabs lab on, a claude.ai
+    /// artifact follows `AppSettings.artifactLinkOpening`, and ⌘ picks the
+    /// other destination; its web tab opens beside `besideTab`, the chat the link was clicked in.
     @MainActor
     static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true, besideTab: UUID? = nil) {
         switch target {
@@ -121,6 +121,7 @@ enum ChatLinkOpener {
             if allowsPlume, ArtifactLinkOpening.opensInWebTab(
                 rawURL,
                 setting: AppSettings.shared.artifactLinkOpening,
+                labEnabled: AppSettings.shared.labsWebTabsEnabled,
                 commandHeld: NSEvent.modifierFlags.contains(.command)
             ), WebTabOpening.shared.open(rawURL, besideTab: besideTab) {
                 return

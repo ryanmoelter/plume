@@ -87,6 +87,7 @@ final class AppSettings {
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
         static let labsVMsEnabled = "labsVMsEnabled"
         static let labsReviewEnabled = "labsReviewEnabled"
+        static let labsWebTabsEnabled = "labsWebTabsEnabled"
         static let turnSummaryMode = "PlumeTurnSummaryMode"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
@@ -330,9 +331,11 @@ final class AppSettings {
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
         self.labsReviewEnabled = defaults.bool(forKey: Key.labsReviewEnabled)
+        self.labsWebTabsEnabled = defaults.bool(forKey: Key.labsWebTabsEnabled)
         #if DEBUG
         // Set in init, so the forced value never reaches the defaults.
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
+        if ProcessInfo.processInfo.environment["PLUME_LABS_WEB_TABS"] == "1" { self.labsWebTabsEnabled = true }
         #endif
         self.turnSummaryMode = defaults.string(forKey: Key.turnSummaryMode).flatMap(TurnSummaryMode.init(rawValue:)) ?? .oneLine
         #if DEBUG
@@ -1038,6 +1041,14 @@ final class AppSettings {
     var labsReviewEnabled: Bool {
         didSet {
             defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
+        }
+    }
+
+    /// Labs: web tabs, which show an artifact beside its chat. Off opens no
+    /// new ones and leaves open ones alone.
+    var labsWebTabsEnabled: Bool {
+        didSet {
+            defaults.set(labsWebTabsEnabled, forKey: Key.labsWebTabsEnabled)
         }
     }
 

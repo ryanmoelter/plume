@@ -7,6 +7,7 @@ import SwiftData
 @MainActor
 final class CLICommandHandler {
     static let shared = CLICommandHandler()
+    static let webTabsOffMessage = "web tabs are a Labs feature; turn them on in Settings ▸ Labs"
 
     /// What an open main window offers a request. `MainWindow` registers one
     /// per window, keeping SwiftData queries out of here.
@@ -40,6 +41,7 @@ final class CLICommandHandler {
     var vms: VMManager = .shared
     var physicalDiscovery: PhysicalDeviceDiscovery = .shared
     var remoteDevices = RemoteDeviceDefaults()
+    var webTabsEnabled: () -> Bool = { AppSettings.shared.labsWebTabsEnabled }
     var clock: () -> Date = Date.init
     /// Device tabs a claim opened and the user hasn't changed, with the device each opened on.
     private var claimOpenedDeviceTabs: [UUID: DeviceTarget] = [:]
@@ -657,6 +659,7 @@ final class CLICommandHandler {
     /// Opens beside the calling tab, and leaves focus where it was unless
     /// `select` asks for it: an agent's request never pulls the user away.
     private func openWeb(_ params: CLIRequest.OpenWeb) -> CLIResponse {
+        guard webTabsEnabled() else { return .failure(Self.webTabsOffMessage) }
         guard let url = URL(string: params.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host() != nil else {
             return .failure("not an http or https URL: \(params.url)")
         }

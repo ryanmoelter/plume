@@ -8,6 +8,12 @@ While the user isn't editing it, the field shows only the host and path (`WebAdd
 
 Until a page first paints, the web view is transparent and the pane shows the window background, so a new tab never flashes white. WebKit reports no first paint, so the tab reveals the view, with a short fade, two animation frames after the first commit (`WebTabPage.revealAfterFirstPaint`), or 400 ms after it if the page draws no frame. The view stays mounted and keeps every gesture while transparent. A blank tab shows only a faint globe; the address field's placeholder is its only text.
 
+## The lab
+
+Web tabs are a Labs feature, off by default (Settings ▸ Labs ▸ Web tabs, `AppSettings.labsWebTabsEnabled`). Off, an artifact link opens in the default browser whether or not ⌘ is held, and Plume hides the + menu's Web Tab, File ▸ New Web Tab, the Tab menu's web commands, Settings ▸ General ▸ Links and Settings ▸ Shortcuts ▸ Web tabs. `plume open <URL>` and the control server's `web.open` refuse with "web tabs are a Labs feature; turn them on in Settings ▸ Labs". Turning the lab off never closes an open web tab: it keeps its page and its bar, and a relaunch restores it. In a debug build, `PLUME_LABS_WEB_TABS=1` turns the lab on for one launch without saving it.
+
+The rest of this page describes the lab turned on.
+
 ## Opening one
 
 - **An artifact link.** A claude.ai artifact URL (`ReferenceTarget.artifact`) clicked from a reference chip, a plain chat link, the artifact button on a tool call or an info-pane artifact row follows Settings ▸ General ▸ Links ▸ "Open artifact links" (`AppSettings.artifactLinkOpening`): Beside the chat (the default) or In your browser. Holding ⌘ picks the other one. Every one of those routes goes through `ChatLinkOpener.open`, which asks `ArtifactLinkOpening.opensInWebTab` and then `WebTabOpening`, the per-window registry each `TaskDetailView` joins. Each passes the chat tab the link was clicked in (`chatLinkTabID` in the environment, which `chatLinkHandling(directory:tabID:)` sets), so the web tab opens opposite that chat even when it isn't the focused pane. With no task window to take it, or a surface on screen, the link opens in the browser. Every other web link opens in the browser as before.
@@ -32,8 +38,9 @@ A web view can be in only one window. When the same tab shows in two windows, th
 
 Every web tab shares one persistent `WKWebsiteDataStore(forIdentifier:)` with a fixed UUID, so signing in to claude.ai once signs in every tab, and the session survives a relaunch, for about four weeks. A Debug build has its own store, since WebKit keys it by bundle ID.
 
-- **Passkeys don't work in a `WKWebView`.** Sign in with Google's "Try another way" and a password instead.
-- The user agent ends in `Version/26.0 Safari/605.1.15` (`applicationNameForUserAgent`). Without it, Google refuses to sign in inside an embedded view.
+- **Google sign-in doesn't work.** Google's policy refuses an embedded web view, and forbids claiming another browser's user agent to get past that. Never set `applicationNameForUserAgent` or `customUserAgent` to a browser's name. An account that signs in through Google, workspace SSO included, can't open its private artifacts here yet.
+- **Passkeys don't work in a `WKWebView`.** WebKit allows them only for an app's own associated domains.
+- WebKit keeps the store's cookies in a plain file under `~/Library/WebKit`, which any process running as the user can read.
 - Plume never imports cookies from Safari or any other browser.
 
 ## Navigation policy

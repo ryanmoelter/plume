@@ -118,8 +118,6 @@ final class WebTabPage {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.dataStore
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        // Google refuses sign-in from a user agent that names no browser.
-        configuration.applicationNameForUserAgent = "Version/26.0 Safari/605.1.15"
         webView = WebTabWebView(frame: .zero, configuration: configuration)
         #if DEBUG
         webView.isInspectable = true

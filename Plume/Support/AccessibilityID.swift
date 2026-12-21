@@ -386,6 +386,7 @@ enum AccessibilityID {
     static let vmLabsOff = "vm-labs-off"
     static let labsVMsToggle = "labs-vms-toggle"
     static let labsReviewToggle = "labs-review-toggle"
+    static let labsWebTabsToggle = "labs-web-tabs-toggle"
     /// The turn summary picker. `value` is the mode's raw value (`off`,
     /// `oneLine`, `bullets`); setting it picks one.
     static let turnSummaryPicker = "turn-summary-picker"

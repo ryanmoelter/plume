@@ -254,8 +254,9 @@ nonisolated enum ArtifactLinkOpening: String, CaseIterable, Identifiable, Sendab
         }
     }
 
-    /// Holding ⌘ picks the other destination.
-    static func opensInWebTab(_ url: URL, setting: ArtifactLinkOpening, commandHeld: Bool) -> Bool {
-        WebAddress.isArtifact(url) && (setting == .besideChat) != commandHeld
+    /// Holding ⌘ picks the other destination. With the lab off, every link
+    /// opens in the browser.
+    static func opensInWebTab(_ url: URL, setting: ArtifactLinkOpening, labEnabled: Bool, commandHeld: Bool) -> Bool {
+        labEnabled && WebAddress.isArtifact(url) && (setting == .besideChat) != commandHeld
     }
 }
