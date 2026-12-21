@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Plume
 
@@ -61,6 +62,14 @@ struct ChatListMotionTests {
         #expect(heights == [0, 20, 40])
         #expect([0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 1) } == [0, 0, 0])
         #expect([0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 0) } == [40, 40, 40])
+    }
+
+    /// A row closed to zero clips everything; one that isn't folding keeps
+    /// its overhang for chips.
+    @Test func aClosedFoldingRowDrawsNothing() {
+        let closed = CGRect(x: 0, y: 0, width: 300, height: 0)
+        #expect(OverflowClip(allowsOverflow: false, overhang: 0).path(in: closed).boundingRect.height == 0)
+        #expect(OverflowClip(allowsOverflow: false).path(in: closed).boundingRect.height == 2 * ChatListItemState.overhang)
     }
 
     /// The turn's last group hands off to the turn's row as the turn folds

@@ -47,7 +47,9 @@ struct ChatActivityPacer: Equatable {
     }
 
     private(set) var turnKey: String?
-    /// The live group the label draws on, within `turnKey`.
+    /// The live group the label draws on, within `turnKey`. A build with no
+    /// live group, as while a permission prompt shows the call it is parked
+    /// on, keeps it, so the group coming back is not a new one.
     private(set) var groupID: String?
     private(set) var shown: Activity?
     private(set) var shownAt: Date = .distantPast
@@ -77,8 +79,8 @@ struct ChatActivityPacer: Equatable {
         at now: Date
     ) {
         advance(to: now)
-        defer { groupID = group }
-        if key == turnKey, group != groupID {
+        defer { if let group { groupID = group } }
+        if key == turnKey, let group, group != groupID {
             queue = []
             shown = nil
             shownAt = .distantPast

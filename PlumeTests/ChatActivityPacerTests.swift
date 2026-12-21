@@ -109,7 +109,7 @@ struct ChatActivityPacerTests {
         pacer.receive(tool("A"), turn: "u1", at: at(0))
         pacer.receive(tool("B"), turn: "u1", at: at(0.1))
         let entries = Array(ChatActivityPacerSchedule(pacer: pacer).entries(from: at(5), mode: .normal).prefix(10))
-        #expect(entries == [at(5)])
+        #expect(entries == [at(5), .distantFuture])
     }
 
     @Test func anActivityAfterAQuietSpellShowsAtOnce() {
@@ -182,6 +182,79 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(2)) == .working)
         pacer.receive(tool("Bash"), calls: [answered("Read"), call("Bash")], turn: "u1", group: "g2", at: at(2.1))
         #expect(pacer.displayed(at: at(2.1)) == tool("Bash"))
+    }
+
+    /// A replay of a Haiku turn, timed from its transcript: text, a Bash
+    /// call (in Manual mode parked on a permission prompt, then approved),
+    /// answered within a second, then the next text. Each build renders once, and
+    /// between builds the row renders only at its schedule's entries, minus
+    /// the last future one, which SwiftUI never draws. Through every call the row
+    /// names the pending call after the lead-in, not the working verb, and
+    /// a prompt, which hides the group for a while, never leads in again.
+    @Test(arguments: [true, false]) func aReplayedTurnNamesEachPendingCall(manual: Bool) {
+        func bash(_ id: String, _ folder: String, answered: Bool) -> ChatBlock {
+            var call = ToolCall(
+                id: id, name: "Bash",
+                summary: ToolCallSummary(name: "Bash", detail: "ls \(folder)", description: "List entries in \(folder)"),
+                input: .json("{}")
+            )
+            call.result = answered ? "ok" : nil
+            return .toolCall(call)
+        }
+        func msg(_ id: String, _ blocks: [ChatBlock], _ role: ChatMessage.Role = .assistant) -> ChatMessage {
+            ChatMessage(id: id, role: role, blocks: blocks, timestamp: t0)
+        }
+        struct Build { var at: TimeInterval; var messages: [ChatMessage]; var status: TaskStatus }
+        var builds: [Build] = []
+        var transcript = [msg("u1", [.markdown("List some folders.")], .user)]
+        var clock = 0.0
+        for (index, folder) in ["/usr", "/bin", "/sbin"].enumerated() {
+            let id = "c\(index)"
+            transcript.append(msg("t\(index)", [.markdown("I'll list \(folder).")]))
+            builds.append(Build(at: clock + 0.78, messages: transcript, status: .working))
+            transcript.append(msg("a\(index)", [bash(id, folder, answered: false)]))
+            builds.append(Build(at: clock + 0.91, messages: transcript, status: .working))
+            if manual {
+                builds.append(Build(at: clock + 0.95, messages: transcript, status: .permissionNeeded))
+                builds.append(Build(at: clock + 1.40, messages: transcript, status: .working))
+            }
+            transcript[transcript.count - 1] = msg("a\(index)", [bash(id, folder, answered: true)])
+            builds.append(Build(at: clock + 1.64, messages: transcript, status: .working))
+            clock += 1.45
+        }
+
+        let pacing = ChatActivityPacing()
+        var renders: [(at: TimeInterval, shown: Activity?)] = []
+        for (index, build) in builds.enumerated() {
+            var plan = ChatTurnCollapse.plan(for: build.messages, status: build.status, policy: .init())
+            pacing.pace(&plan, at: at(build.at))
+            pacing.commit()
+            guard let group = plan.newest.liveGroup, group.activity != nil else {
+                renders.append((build.at, nil))
+                continue
+            }
+            let until = index + 1 < builds.count ? builds[index + 1].at : build.at + 10
+            let entries = Array(ChatActivityPacerSchedule(pacer: group.pacer).entries(from: at(build.at), mode: .normal).prefix(50))
+            let drawn = entries.count > 1 ? entries.dropLast() : entries[...]
+            for date in drawn where date < at(until) {
+                renders.append((date.timeIntervalSince(t0), ChatTurnRow.displayedActivity(of: group, at: date)))
+            }
+        }
+        func onScreen(at seconds: TimeInterval) -> Activity? {
+            renders.last { $0.at <= seconds + 0.0001 }?.shown
+        }
+        for (index, folder) in ["/usr", "/bin", "/sbin"].enumerated() {
+            let start = Double(index) * 1.45
+            let call = Activity.describedTool(name: "Bash", description: "List entries in \(folder)")
+            #expect(onScreen(at: start + 0.92) == .working, "\(folder): the lead-in")
+            if manual {
+                #expect(onScreen(at: start + 1.2) == nil, "\(folder): the prompt shows the parked call instead")
+                #expect(onScreen(at: start + 1.5) == call, "\(folder): approved")
+            } else {
+                #expect(onScreen(at: start + 1.2) == call, "\(folder): pending")
+            }
+            #expect(onScreen(at: start + 2.0) == call, "\(folder): answered")
+        }
     }
 
     @Test func finishingAndANewTurnShowAtOnce() {

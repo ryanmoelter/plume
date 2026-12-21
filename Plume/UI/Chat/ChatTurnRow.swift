@@ -134,10 +134,21 @@ struct ChatActivityPacerSchedule: TimelineSchedule {
     var pacer: ChatActivityPacer?
 
     func entries(from startDate: Date, mode: Mode) -> AnyIterator<Date> {
-        var next: Date? = startDate
+        FiniteTimeline.entries(from: startDate) { entry in
+            pacer?.nextChange(after: entry).map { max($0, entry.addingTimeInterval(0.01)) }
+        }
+    }
+}
+
+/// Entries for a schedule that runs out. SwiftUI never draws a schedule's
+/// last future entry: it ends the timeline once the entry after it comes
+/// back nil. So a `distantFuture` entry follows the last real one.
+enum FiniteTimeline {
+    static func entries(from start: Date, next: @escaping (Date) -> Date?) -> AnyIterator<Date> {
+        var upcoming: Date? = start
         return AnyIterator {
-            guard let entry = next else { return nil }
-            next = pacer?.nextChange(after: entry).map { max($0, entry.addingTimeInterval(0.01)) }
+            guard let entry = upcoming else { return nil }
+            upcoming = entry == .distantFuture ? nil : next(entry) ?? .distantFuture
             return entry
         }
     }
@@ -150,15 +161,12 @@ struct SubagentRowSchedule: TimelineSchedule {
     var elapsedSince: Date?
 
     func entries(from startDate: Date, mode: Mode) -> AnyIterator<Date> {
-        var next: Date? = startDate
-        return AnyIterator {
-            guard let entry = next else { return nil }
+        FiniteTimeline.entries(from: startDate) { entry in
             let candidates = [
                 pacer?.nextChange(after: entry),
                 elapsedSince.map { ElapsedTime.nextLabelChange(since: $0, after: entry) },
             ].compactMap { $0 }
-            next = candidates.min().map { max($0, entry.addingTimeInterval(0.01)) }
-            return entry
+            return candidates.min().map { max($0, entry.addingTimeInterval(0.01)) }
         }
     }
 }
