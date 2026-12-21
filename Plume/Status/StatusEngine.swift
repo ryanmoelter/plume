@@ -208,7 +208,7 @@ final class StatusEngine {
         monitorsRunning: Bool = false
     ) -> TaskStatus {
         var status = raised(own, subagentsWorking: (subagentsWorking && !dormant) || childrenWorking)
-        if !dormant, status == .notStarted || status == .awaitingReply {
+        if !dormant, status == .notStarted || status == .awaitingReply || status == .monitoring {
             if backgroundTasksRunning {
                 status = .waitingOnBackgroundTasks
             } else if monitorsRunning {
@@ -225,11 +225,10 @@ final class StatusEngine {
     private static func raised(_ own: TaskStatus, subagentsWorking: Bool) -> TaskStatus {
         guard subagentsWorking else { return own }
         switch own {
-        case .notStarted, .awaitingReply, .waitingOnSubagents:
+        case .notStarted, .awaitingReply, .monitoring, .waitingOnSubagents:
             return .waitingOnSubagents
         case .working, .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput,
-             .error, .interrupted, .interruptedByRestart, .done, .drafted, .waitingOnBackgroundTasks,
-             .monitoring:
+             .error, .interrupted, .interruptedByRestart, .done, .drafted, .waitingOnBackgroundTasks:
             return own
         }
     }

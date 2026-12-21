@@ -250,7 +250,7 @@ nonisolated enum ChatTurnDigest {
         case .taskNotification:
             let summary = raw.firstMatch(of: /<summary>([^<]*)<\/summary>/).map { ": \($0.1)" } ?? ""
             return (kind.markerLabel ?? "") + summary
-        case .shellCommand, .sideSessionEvent:
+        case .shellCommand, .sideSessionEvent, .limitContinue:
             return kind.markerLabel
         case .skill, .commandOutput, .commandCaveat, .shellOutput, .systemNote, .compactSummary:
             return nil

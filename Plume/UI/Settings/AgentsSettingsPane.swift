@@ -102,6 +102,15 @@ struct AgentsSettingsPane: View {
                             settings.newSessionRemoteControl = choice
                         }
                     )
+                    Toggle(isOn: $settings.autoContinuesStoppedReplies) {
+                        Text("Continue replies that stop early")
+                        Text("Claude continues the reply after a few seconds, without waiting for you. If Plume quit mid-reply, this applies only to a reply active in the last 30 minutes.")
+                    }
+                    .plumeID(
+                        AccessibilityID.settingsAutoContinuesStoppedRepliesToggle,
+                        value: settings.autoContinuesStoppedReplies ? "on" : "off",
+                        invoke: { settings.autoContinuesStoppedReplies.toggle() }
+                    )
                     Toggle("Always show credit and Fable quota", isOn: $settings.alwaysShowsCreditAndFableQuota)
                         .plumeID(
                             AccessibilityID.settingsAlwaysShowsCreditAndFableQuotaToggle,

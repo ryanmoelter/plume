@@ -559,6 +559,7 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
+                call.isBlockedByAutoMode = AutoModeDenial.blocks(result: content, isError: isError)
                 if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
                 call.directoryMove = directoryMove
                 pendingAssistantBlocks[blockIndex] = .toolCall(call)
@@ -570,6 +571,7 @@ nonisolated enum TranscriptParser {
                 call.result = content
                 call.resultImages = images
                 call.didFail = isError
+                call.isBlockedByAutoMode = AutoModeDenial.blocks(result: content, isError: isError)
                 if call.name == WorkflowLaunch.toolName { call.workflowLaunch = workflowLaunch?.named(fallback: call.summary.detail) }
                 call.directoryMove = directoryMove
                 transcript.messages[messageIndex].blocks[blockIndex] = .toolCall(call)

@@ -865,7 +865,7 @@ struct ChatTabView: View, ThemedView {
     /// is what keeps the measurement from feeding back into itself.
     private func bottomChrome(transcript: Transcript) -> some View {
         VStack(spacing: dimensions.panelContentInset) {
-            if let error = headlessSession?.lastError, !error.isEmpty {
+            if let error = headlessSession?.lastError, !error.isEmpty, !isErrorCoveredByRecovery(error) {
                 HStack(alignment: .top) {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .textSelection(.enabled)
@@ -894,6 +894,8 @@ struct ChatTabView: View, ThemedView {
                 .listItemPadding(vertical: false)
             RewindFailureToast(tabID: tab.id)
                 .listItemPadding(vertical: false)
+            TurnRecoveryBanner(tabID: tab.id, onSwitchToManual: switchToManualMode)
+                .listItemPadding(vertical: false)
             if !commandRuns.isEmpty {
                 commandRunsView
             }
@@ -918,6 +920,8 @@ struct ChatTabView: View, ThemedView {
             }
             composerPanel(transcript: transcript)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.reason)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: claudeSession?.turnRecovery.autoContinueAt)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             panelHeight = height
             ChatPanelHeights.record(height, forTab: tab.id)

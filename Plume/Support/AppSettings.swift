@@ -21,6 +21,7 @@ final class AppSettings {
         static let confirmSystemInitiatedQuit = "confirmSystemInitiatedQuit"
         static let composerSendKeyRaw = "composerSendKeyRaw"
         static let escapeInterruptsTurn = "escapeInterruptsTurn"
+        static let autoContinuesStoppedReplies = "autoContinuesStoppedReplies"
         static let summarizesTaskTitles = "summarizesTaskTitles"
         static let keepsPlumeShortcutsOnMac = "keepsPlumeShortcutsOnMac"
         static let recentRemoteDeviceModels = "recentRemoteDeviceModels"
@@ -170,6 +171,7 @@ final class AppSettings {
         self.escapeInterruptsTurn = defaults.object(forKey: Key.escapeInterruptsTurn) == nil
             ? true
             : defaults.bool(forKey: Key.escapeInterruptsTurn)
+        self.autoContinuesStoppedReplies = defaults.bool(forKey: Key.autoContinuesStoppedReplies)
         self.summarizesTaskTitles = defaults.object(forKey: Key.summarizesTaskTitles) == nil
             ? true
             : defaults.bool(forKey: Key.summarizesTaskTitles)
@@ -498,6 +500,14 @@ final class AppSettings {
     var escapeInterruptsTurn: Bool {
         didSet {
             defaults.set(escapeInterruptsTurn, forKey: Key.escapeInterruptsTurn)
+        }
+    }
+
+    /// Whether a Claude reply that stops early continues on its own, rather
+    /// than waiting for the banner's Continue. `TurnRecovery` owns the rule.
+    var autoContinuesStoppedReplies: Bool {
+        didSet {
+            defaults.set(autoContinuesStoppedReplies, forKey: Key.autoContinuesStoppedReplies)
         }
     }
 

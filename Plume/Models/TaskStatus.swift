@@ -25,7 +25,8 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// The agent's turn is over and its only running work is `Monitor`s,
     /// which start new turns when something happens rather than finishing
     /// work the agent waits on. Derived like `waitingOnBackgroundTasks`,
-    /// which outranks it.
+    /// which outranks it. A session also reports it while a stopped turn is
+    /// due to continue on its own (`TurnRecovery`).
     case monitoring
     /// The one resting state: the agent's turn is over and it is the user's
     /// move. Covers a finished turn and a cleanly exited process alike, which
@@ -154,16 +155,18 @@ nonisolated enum TaskStatus: String, CaseIterable, Sendable {
     /// - A tab that was waiting on an answer never got one, and quitting is
     ///   what stopped it. That reads as `interruptedByRestart` — the question
     ///   or plan is still there in the transcript, unanswered.
-    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks`,
-    ///   `monitoring` and `awaitingReply` claimed a live process and say nothing that outlives
+    /// - A stored `monitoring` is a stopped turn that was due to continue,
+    ///   which quitting drops, so it reads as `interruptedByRestart` too.
+    /// - `working`, `waitingOnSubagents`, `waitingOnBackgroundTasks` and
+    ///   `awaitingReply` claimed a live process and say nothing that outlives
     ///   it, so they read as `notStarted`.
     /// - `drafted` reads as `notStarted` too: the draft is persisted on its
     ///   own, and `StatusEngine` derives `drafted` from it again.
     var afterRelaunch: TaskStatus {
         switch self {
         case .interrupted, .interruptedByRestart, .error, .done: self
-        case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput: .interruptedByRestart
-        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .monitoring, .awaitingReply, .drafted:
+        case .planApproval, .questionAsked, .permissionNeeded, .needsTerminalInput, .monitoring: .interruptedByRestart
+        case .notStarted, .working, .waitingOnSubagents, .waitingOnBackgroundTasks, .awaitingReply, .drafted:
             .notStarted
         }
     }

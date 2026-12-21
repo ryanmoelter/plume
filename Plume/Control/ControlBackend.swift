@@ -160,6 +160,14 @@ enum ControlDispatcher {
                 )
             case .injectUsage(let params):
                 result = .injectUsage(try await backend.injectUsage(params))
+            case .injectTurnEnd(let params):
+                result = .turnEnd(
+                    try await ControlTurnRecoveryCommands.injectTurnEnd(params, in: try ControlTabCommands.frontmostContext())
+                )
+            case .markTurnCutOff(let params):
+                result = .turnCutOff(
+                    try await ControlTurnRecoveryCommands.markTurnCutOff(params, in: try ControlTabCommands.frontmostContext())
+                )
             case .scrollTo(let params): result = .scrollTo(try backend.scrollTo(params))
             case .sidebarWidth(let params): result = .sidebarWidth(try backend.sidebarWidth(params))
             case .appearance(let params): result = .appearance(try ControlAppCommands.appearance(params))

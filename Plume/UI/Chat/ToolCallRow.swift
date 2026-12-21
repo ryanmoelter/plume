@@ -116,6 +116,9 @@ struct ToolCallRow: View, ThemedView {
                         .truncationMode(.tail)
                         .padding(.leading, Self.iconWidth + Self.iconSpacing)
                 }
+                if call.isBlockedByAutoMode {
+                    AutoModeBlockedTag(toolUseID: call.id)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .font(typography.caption.font)
@@ -158,8 +161,8 @@ struct ToolCallRow: View, ThemedView {
         return true
     }
 
-    private static let iconWidth: CGFloat = 16
-    private static let iconSpacing: CGFloat = 4
+    static let iconWidth: CGFloat = 16
+    static let iconSpacing: CGFloat = 4
 
     /// Whether the call has been sent and nothing has come back, which the
     /// collapsed line says with a working indicator so a slow command reads
