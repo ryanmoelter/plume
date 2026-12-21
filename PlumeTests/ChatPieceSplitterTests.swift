@@ -371,10 +371,11 @@ struct ChatPieceSplitterTests {
     }
 
     /// Another agent's message folds behind its own toggle at three lines,
-    /// so the user's fold leaves it alone.
+    /// so the user's fold leaves it alone, even with all twenty lines open.
     @Test func aUserMessageCarryingAnAgentMessageFoldsOnlyOnce() {
-        let result = agentPieces(longAgentMessage)
+        let result = agentPieces(longAgentMessage, expanded: true)
         #expect(!result.contains { $0.kindName == "userMessageToggle" })
+        #expect(result.map(\.id) == (0..<20).map { "m/0/\($0)" } + ["m/0/toggle", "m/0"])
     }
 
     @Test func userMessageCollapseCutsAtTheLineLimit() {

@@ -102,7 +102,7 @@ A long message from another agent, or to one, collapses to its first few pieces,
 
 ## Collapsing the user's own message
 
-A user message longer than about ten lines (`UserMessageCollapse.lineLimit`) folds the same way, inside its own bubble. Only a typed bubble folds: an injected-only or note-only message never does, and neither does a message that carries another agent's message, which folds on its own terms. The fold is keyed by the message id rather than a block key, and its toggle row is `<message>/toggle`. The hold, the departures and the reader anchor all work as above.
+A user message longer than about ten lines (`UserMessageCollapse.lineLimit`) folds the same way, inside its own bubble. Only a typed bubble folds: an injected-only or note-only message never does, and neither does a message that carries another agent's message, which folds on its own terms. The fold is keyed by the message id rather than a block key, and its toggle row is `<message>/toggle`. The hold, the departures and the reader anchor all work as above, with one difference: expanding a user message never stops a reader following the bottom. The prompt is the user's own and usually still in view while the reply streams below it, so no new text opens below the anchor that the hold would need to protect. Both directions hold the reader only after they have scrolled up.
 
 The toggle row carries the message's footer in both states, so the footer never moves between pieces as the message opens and closes. Its copy button copies the whole message, because `messageCopySource` comes from every markdown block of the message, not from the pieces that survive the fold. The hidden lines are in no piece, so Find and drag-selection skip them until the message is unfolded.
 

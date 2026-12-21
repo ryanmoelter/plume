@@ -383,6 +383,20 @@ struct OptimisticSentMessageTests {
         #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0", "u1/turn": oldToggle])
     }
 
+    /// The optimistic row is open and its copy is folded, so by position
+    /// the copy's toggle would take over a paragraph.
+    @Test func aFoldedMessagesToggleHandsOffToItsCopysToggle() {
+        let optimistic = sent("next", uuid: "s1")
+        let oldToggle = ChatPieceSplitter.userMessageToggleID(optimistic.id)
+        let previous = (0..<3).map { piece("\(optimistic.id)/0/\($0)", message: optimistic.id, role: .user) }
+            + [piece(oldToggle, message: optimistic.id, role: .user)]
+        let current = [piece("u1/0/0", message: "u1", role: .user), piece("u1/toggle", message: "u1", role: .user)]
+
+        let handoffs = ChatListMotion.handoffs(previous: previous, current: current, rows: rows([optimistic.message, user("u1", "next", sentID: "s1")]))
+
+        #expect(handoffs == ["u1/0/0": "\(optimistic.id)/0/0", "u1/toggle": oldToggle])
+    }
+
     /// So does the turn's summary, under its row.
     @Test func theTurnSummaryHandsOffWithItsRow() {
         let optimistic = sent("next", uuid: "s1")

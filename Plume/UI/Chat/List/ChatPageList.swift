@@ -111,7 +111,7 @@ struct ChatPageList: View, ThemedView {
         if expandedUserMessages.contains(messageID) {
             commands.hold(pieceID: ChatPieceSplitter.userMessageToggleID(messageID), overridingFollow: false)
         } else if let tail = pieces.last(where: { $0.messageID == messageID && $0.collapsedTail != nil }) {
-            commands.hold(pieceID: tail.id, overridingFollow: true)
+            commands.hold(pieceID: tail.id, overridingFollow: false)
         }
         expandedUserMessages.formSymmetricDifference([messageID])
         rebuildPieces()

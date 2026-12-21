@@ -310,7 +310,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         if expandedUserMessages.contains(messageID) {
             commands.hold(pieceID: ChatPieceSplitter.userMessageToggleID(messageID), overridingFollow: false)
         } else if let tail = pieces.last(where: { $0.messageID == messageID && $0.collapsedTail != nil }) {
-            commands.hold(pieceID: tail.id, overridingFollow: true)
+            commands.hold(pieceID: tail.id, overridingFollow: false)
         }
         expandedUserMessages.formSymmetricDifference([messageID])
         rebuildPieces()
@@ -431,6 +431,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
             tabID.map(ChatActivityPacing.forTab)?.moveTurn(movedTurns)
             self.turnSummaries?.moveTurns(movedTurns)
             tabID.map(ChatFindModel.forTab)?.moveTurns(movedTurns)
+            for (old, new) in movedTurns where expandedUserMessages.remove(old) != nil {
+                expandedUserMessages.insert(new)
+            }
         }
         let cache = tabID.map(ChatPieceCache.forTab) ?? untabbedCache
         let store = ReferenceChipStore.shared
