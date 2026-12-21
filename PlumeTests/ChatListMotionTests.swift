@@ -64,6 +64,17 @@ struct ChatListMotionTests {
         #expect([0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, progress: 0) } == [40, 40, 40])
     }
 
+    /// The first 60 pt sat above the viewport, so only the other 60 close
+    /// over the fold.
+    @Test func aFoldStartsWithTheHiddenPartOfItsRunClosed() {
+        func heights(at progress: CGFloat) -> [CGFloat] {
+            [0, 40, 80].map { ChatListMotion.foldingHeight(top: $0, span: 40, run: 120, hidden: 60, progress: progress) }
+        }
+        #expect(heights(at: 0) == [0, 20, 40])
+        #expect(heights(at: 0.5) == [0, 0, 30])
+        #expect(heights(at: 1) == [0, 0, 0])
+    }
+
     /// A row closed to zero clips everything; one that isn't folding keeps
     /// its overhang for chips.
     @Test func aClosedFoldingRowDrawsNothing() {

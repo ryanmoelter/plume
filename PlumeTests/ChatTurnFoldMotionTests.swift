@@ -84,6 +84,103 @@ struct ChatTurnFoldMotionTests {
         }
     }
 
+    /// The list follows the bottom, so rows above the viewport come into
+    /// view as the fold closes. They must already be gone by then: the rows
+    /// still open are always the last ones, whole but for the first.
+    @Test func aFoldPastTheViewportTopClosesInOrder() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = (0..<30).map { piece("e\($0)/0", content: .markdown(.paragraph("Said earlier."), index: 0)) }
+        let prompt = piece("u1/0/0", content: .markdown(.paragraph("The prompt."), index: 0))
+        let work = (0..<16).map { index in
+            piece("a\(index)/0", content: .markdown(.paragraph("A step of the turn, long enough to wrap onto a second line here."), index: 0))
+        }
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0))
+        controller.update(ChatListInputs(pieces: earlier + [prompt] + work + [reply]))
+        layOut(controller)
+        layOut(controller)
+        let realized = work.map(\.id).filter(controller.realizedIDs.contains)
+        let above = realized.filter { id in
+            controller.hostFrame(of: id).map { $0.maxY <= controller.scrollView.contentView.bounds.minY } == true
+        }
+        try #require(!above.isEmpty)
+        let bottom = try #require(controller.hostFrame(of: reply.id)).maxY - controller.scrollView.contentView.bounds.maxY
+        let full = Dictionary(uniqueKeysWithValues: realized.map { ($0, controller.displayHeight(of: $0)) })
+
+        controller.update(ChatListInputs(pieces: earlier + [prompt, reply]))
+        layOut(controller)
+        let ease = try #require(realized.last.flatMap(controller.heightEase(of:)))
+        for fraction in [0.0, 0.2, 0.4, 0.5, 0.6, 0.8] {
+            controller.runAnimationFrame(at: ease.start + ease.duration * fraction)
+            let open = realized.filter { controller.displayHeight(of: $0) > 0 }
+            #expect(open == Array(realized.suffix(open.count)), "at \(fraction)")
+            #expect(open.dropFirst().allSatisfy { controller.displayHeight(of: $0) == full[$0] }, "at \(fraction)")
+            #expect(above.allSatisfy { controller.displayHeight(of: $0) == 0 }, "at \(fraction)")
+            let nowBottom = try #require(controller.hostFrame(of: reply.id)).maxY - controller.scrollView.contentView.bounds.maxY
+            #expect(abs(nowBottom - bottom) < 1, "at \(fraction)")
+        }
+    }
+
+    /// A reader partway up a folding turn keeps the row under the top edge
+    /// where it is when the fold starts.
+    @Test func aFoldStartsWithoutMovingAReaderWhoIsNotFollowing() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let prompt = piece("u1/0/0", content: .markdown(.paragraph("The prompt."), index: 0))
+        let work = (0..<40).map { index in
+            piece("a\(index)/0", content: .markdown(.paragraph("A step of the turn, long enough to wrap onto a second line here."), index: 0))
+        }
+        let after = (0..<40).map { index in
+            piece("b\(index)/0", content: .markdown(.paragraph("Something said after it, long enough to wrap onto a second line."), index: 0))
+        }
+        controller.update(ChatListInputs(pieces: [prompt] + work + after))
+        layOut(controller)
+        controller.scroll(to: .itemOffset("a30/0", distance: 10), animated: false)
+        layOut(controller)
+        layOut(controller)
+        let clip = controller.scrollView.contentView
+        let before = try #require(controller.hostFrame(of: "a32/0")).minY - clip.bounds.minY
+
+        controller.update(ChatListInputs(pieces: [prompt] + after))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a32/0"))
+        controller.runAnimationFrame(at: ease.start)
+        #expect(abs(try #require(controller.hostFrame(of: "a32/0")).minY - clip.bounds.minY - before) < 1)
+        #expect(controller.displayHeight(of: "a29/0") == 0)
+    }
+
+    /// The working indicator can still be waiting to grow in when the turn
+    /// ends. It must not show for the frame the fold starts on.
+    @Test func aWaitingIndicatorNeverShowsAsAFoldStarts() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let work = piece("a1/0", content: .markdown(.paragraph("A step of the turn."), index: 0))
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0))
+        let indicator = piece(ChatPieceSplitter.workingID, content: .working)
+        controller.update(ChatListInputs(pieces: [work, reply]))
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: [work, reply, indicator], arrivals: [indicator.id], delayedArrivals: [indicator.id]))
+        layOut(controller)
+        try #require(controller.opacity(of: indicator.id) == 0)
+
+        controller.update(ChatListInputs(pieces: [reply]))
+        #expect(controller.opacity(of: indicator.id) == 0)
+        layOut(controller)
+        #expect(controller.opacity(of: indicator.id) == 0)
+    }
+
     private func makeList() -> (ChatListController, NSWindow) {
         let controller = ChatListController()
         let window = NSWindow(

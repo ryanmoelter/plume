@@ -26,8 +26,11 @@ enum ChatListMotion {
     /// A folding row's height at `progress` through its fold: the row
     /// spans `top` to `top + span` of a run `run` high, and the run closes
     /// from its top, so the row shrinks only once the rows above it are gone.
-    static func foldingHeight(top: CGFloat, span: CGFloat, run: CGFloat, progress: CGFloat) -> CGFloat {
-        min(max(top + span - run * progress, 0), span)
+    /// The run's first `hidden` points are gone from the start.
+    static func foldingHeight(
+        top: CGFloat, span: CGFloat, run: CGFloat, hidden: CGFloat = 0, progress: CGFloat
+    ) -> CGFloat {
+        min(max(top + span - hidden - (run - hidden) * progress, 0), span)
     }
 
     /// The arrivals that wait `indicatorHandoffDelay` before growing in:

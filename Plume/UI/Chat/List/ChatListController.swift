@@ -399,6 +399,10 @@ final class ChatListController: NSObject {
         var foldTop: CGFloat = 0
         var foldSpan: CGFloat = 0
         var runSpan: CGFloat = 0
+        /// How much of the row sat above the viewport as it left, and how
+        /// much of its run did.
+        var hiddenSpan: CGFloat = 0
+        var runHidden: CGFloat = 0
         var isCollapsing = false
     }
 
@@ -1150,7 +1154,8 @@ final class ChatListController: NSObject {
             var value = ease.value(at: now)
             if let departure = departing[key], departure.isFold, departure.runSpan > 0 {
                 value = ChatListMotion.foldingHeight(
-                    top: departure.foldTop, span: departure.foldSpan, run: departure.runSpan, progress: ease.progress(at: now)
+                    top: departure.foldTop, span: departure.foldSpan, run: departure.runSpan,
+                    hidden: departure.runHidden, progress: ease.progress(at: now)
                 )
             }
             if key == Self.insetEaseKey {
@@ -1195,7 +1200,13 @@ final class ChatListController: NSObject {
         tick(at: .infinity)
     }
 
+    /// Runs the frame at `now`, so a test can stop partway through.
+    func runAnimationFrame(at now: TimeInterval) {
+        tick(at: now)
+    }
+
     var realizedIDs: Set<String> { Set(hosts.keys) }
+    func opacity(of id: String) -> CGFloat? { hosts[id]?.view.alphaValue }
     func hostFrame(of id: String) -> CGRect? { hosts[id]?.view.frame }
     func displayHeight(of id: String) -> CGFloat { model.displayHeight(of: id) }
     func containerHeight(of id: String) -> CGFloat? { hosts[id]?.state.containerHeight }
@@ -1234,44 +1245,53 @@ final class ChatListController: NSObject {
             let isFold = foldsMove && piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
                 || foldsMove && piece.turnKey.map(shownTurns.contains) == true
             guard isIndicator || isFold, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
-            departing[piece.id] = Departure(piece: piece, after: survivor, order: index, isFold: isFold)
+            var departure = Departure(piece: piece, after: survivor, order: index, isFold: isFold)
+            // The offset still belongs to the pieces the list is leaving.
+            departure.hiddenSpan = max(scrollView.contentView.bounds.origin.y - model.slotTop(of: piece.id), 0)
+            departing[piece.id] = departure
         }
     }
 
     /// Lays each run of folding rows end to end (`Departure.foldTop`) and
-    /// returns the height on screen, which times the fold. Rows above the
-    /// viewport close beside the run rather than ahead of it, so the rows
-    /// on screen start moving at once.
+    /// returns the height on screen, which times the fold. The part above
+    /// the viewport closes before the first frame, where nobody sees it: a
+    /// list pinned to the bottom would otherwise bring what is left of it
+    /// into view above rows that are still closing.
     private func placeFoldRuns(_ starting: [String: Departure]) -> CGFloat {
-        struct RunKey: Hashable {
-            var after: String?
-            var isAboveViewport: Bool
-        }
-        let viewportTop = scrollView.contentView.bounds.origin.y
-        var runs: [RunKey: [Departure]] = [:]
+        var runs: [String?: [Departure]] = [:]
         for departure in starting.values where departure.isFold {
-            let id = departure.piece.id
-            let isAbove = model.slotTop(of: id) + model.displayHeight(of: id) <= viewportTop
-            runs[RunKey(after: departure.after.flatMap { items[$0] == nil ? nil : $0 }, isAboveViewport: isAbove), default: []]
-                .append(departure)
+            runs[departure.after.flatMap { items[$0] == nil ? nil : $0 }, default: []].append(departure)
         }
         var total: CGFloat = 0
-        for (key, run) in runs {
+        for run in runs.values {
             var top: CGFloat = 0
+            var hidden: CGFloat = 0
             var spans: [(id: String, top: CGFloat, span: CGFloat)] = []
             for departure in run.sorted(by: { $0.order < $1.order }) {
                 let span = model.displayHeight(of: departure.piece.id) + insetFoldedIn(departure)
                 spans.append((departure.piece.id, top, span))
                 top += span
+                let hiddenSpan = min(departure.hiddenSpan, span)
+                hidden += hiddenSpan
+                keepReader(closing: hiddenSpan, of: departure.piece.id)
             }
             for row in spans {
                 departing[row.id]?.foldTop = row.top
                 departing[row.id]?.foldSpan = row.span
                 departing[row.id]?.runSpan = top
+                departing[row.id]?.runHidden = hidden
             }
-            if !key.isAboveViewport { total += top }
+            total += top - hidden
         }
         return total
+    }
+
+    /// Takes height closing above the viewport off the reader's anchor when
+    /// it counts from that row or one above, so the rows on screen hold still.
+    private func keepReader(closing height: CGFloat, of id: String) {
+        guard height > 0, let anchor = readerAnchor, let anchored = model.index(of: anchor.id),
+              let row = model.index(of: id), anchored <= row else { return }
+        readerAnchor = (id: anchor.id, distance: anchor.distance - height)
     }
 
     private func insetFoldedIn(_ departure: Departure) -> CGFloat {
@@ -1284,14 +1304,22 @@ final class ChatListController: NSObject {
             return
         }
         departing[id]?.isCollapsing = true
+        let isWaitingToArrive = arriving.contains(id) && host.view.alphaValue == 0
+        if isWaitingToArrive { departing[id]?.hidesAtOnce = true }
         finishArrival(id)
+        if departing[id]?.hidesAtOnce == true { host.view.alphaValue = 0 }
         if isFold, let item = items[id] {
             host.state.alignsBottom = true
             host.state.clipsContent = true
             host.view.clipsToBounds = true
             host.view.rootView = makeRoot(for: item, id: id, state: host.state, generation: host.generation)
         }
-        let from = model.displayHeight(of: id) + topInset
+        var from = model.displayHeight(of: id) + topInset
+        if let departure = departing[id], departure.isFold {
+            from = ChatListMotion.foldingHeight(
+                top: departure.foldTop, span: departure.foldSpan, run: departure.runSpan, hidden: departure.runHidden, progress: 0
+            )
+        }
         model.setDisplayHeight(from, for: id)
         host.state.containerHeight = from
         animator.ease(id, from: from, to: 0, duration: duration, isSymmetric: isFold)
