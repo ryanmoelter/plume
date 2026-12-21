@@ -334,6 +334,15 @@ struct ChatLayoutModelTests {
         #expect(model.visibleIDs(offset: 50) == ["b", "c"])
     }
 
+    @Test func visibleIDsLeaveOutWithheldRows() {
+        var model = ChatLayoutModel()
+        model.setItems([item("a", 40), item("b", 40), item("c", 40)])
+        model.viewportHeight = 100
+        model.setWithheld(true, for: ["b"])
+
+        #expect(model.visibleIDs(offset: 0) == ["a", "c"])
+    }
+
     // MARK: - Preservation
 
     @Test func readerAnchorFindsTheItemStraddlingTheViewportTop() {

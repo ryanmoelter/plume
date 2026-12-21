@@ -311,7 +311,7 @@ struct ChatLayoutModel {
         let windowEnd = offset + viewportHeight - trailingInset
         guard windowEnd > windowStart else { return [] }
         var result: [String] = []
-        for index in entries.indices {
+        for index in entries.indices where !entries[index].isWithheld {
             let entry = entries[index]
             let top = prefixSums[index] + entry.displayTopInset
             let bottom = top + entry.displayHeight
