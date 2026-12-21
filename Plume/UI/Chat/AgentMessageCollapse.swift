@@ -48,8 +48,8 @@ enum AgentMessageCollapse {
 }
 
 extension View {
-    /// Fades out the last piece a collapsed agent message shows, clipped to
-    /// its line limit where it has one.
+    /// Fades out the last piece a collapsed message shows, clipped to its
+    /// line limit where it has one.
     func collapsedTail(_ tail: ChatPiece.CollapsedTail?) -> some View {
         modifier(CollapsedTailFade(tail: tail))
     }

@@ -26,6 +26,8 @@ struct ChatPieceView: View, ThemedView {
     /// Collapses or expands the agent message keyed by the argument. Nil
     /// leaves every agent message as the splitter laid it out.
     var onToggleAgentMessage: ((String) -> Void)? = nil
+    /// Folds or unfolds the user message whose id is the argument.
+    var onToggleUserMessage: ((String) -> Void)? = nil
     /// Folds or unfolds the turn keyed by the argument, or the group whose
     /// piece id it is. Nil leaves every turn as the splitter laid it out.
     var onToggleTurn: ((String) -> Void)? = nil
@@ -179,6 +181,8 @@ struct ChatPieceView: View, ThemedView {
             AgentPeerRow(link: link)
         case let .agentMessageToggle(isExpanded):
             AgentMessageToggleRow(isExpanded: isExpanded, key: piece.agentMessageKey ?? piece.id, toggle: agentMessageToggle)
+        case let .userMessageToggle(isExpanded):
+            UserMessageToggleRow(isExpanded: isExpanded, key: piece.messageID, toggle: userMessageToggle)
         case let .turnToggle(toggle):
             ChatTurnRow(
                 label: toggle,
@@ -214,6 +218,12 @@ struct ChatPieceView: View, ThemedView {
     private var agentMessageToggle: (() -> Void)? {
         guard let key = piece.agentMessageKey, let onToggleAgentMessage else { return nil }
         return { onToggleAgentMessage(key) }
+    }
+
+    private var userMessageToggle: (() -> Void)? {
+        guard let onToggleUserMessage else { return nil }
+        let messageID = piece.messageID
+        return { onToggleUserMessage(messageID) }
     }
 
     private var turnToggle: (() -> Void)? {

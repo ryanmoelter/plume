@@ -306,6 +306,89 @@ struct ChatPieceSplitterTests {
         #expect(result.map(\.kindName) == ["markdown.paragraph", "agentPeer"])
     }
 
+    // MARK: - Folding the user's own message
+
+    private func lines(_ count: Int) -> String {
+        (1...count).map { "Line \($0)." }.joined(separator: "\n\n")
+    }
+
+    private func userPieces(_ blocks: [ChatBlock], role: ChatMessage.Role = .user, expanded: Bool = false) -> [ChatPiece] {
+        ChatPieceSplitter.pieces(
+            for: [ChatMessage(id: "u", role: role, blocks: blocks, timestamp: Date(timeIntervalSince1970: 100))],
+            status: .awaitingReply,
+            hiddenToolUseIDs: [],
+            expandedUserMessages: expanded ? ["u"] : [],
+            dimensions: dimensions
+        )
+    }
+
+    @Test func aLongUserMessageFoldsToItsFirstTenLines() {
+        let result = userPieces([.markdown(lines(20))])
+        #expect(result.map(\.id) == (0..<10).map { "u/0/\($0)" } + ["u/toggle"])
+        #expect(result.last?.content == .userMessageToggle(isExpanded: false))
+        #expect(result.filter { $0.collapsedTail != nil }.map(\.id) == ["u/0/9"])
+        #expect(result.allSatisfy { $0.wash == .bubble })
+        #expect(result.last?.segment == .last)
+    }
+
+    @Test func anUnfoldedUserMessageShowsEveryPieceAndAHideRow() {
+        let result = userPieces([.markdown(lines(20))], expanded: true)
+        #expect(result.map(\.id) == (0..<20).map { "u/0/\($0)" } + ["u/toggle"])
+        #expect(result.last?.content == .userMessageToggle(isExpanded: true))
+        #expect(result.allSatisfy { $0.collapsedTail == nil })
+    }
+
+    /// The toggle row carries the footer in both states, and it copies every
+    /// line, not just the ones a fold leaves showing.
+    @Test func aFoldedUserMessageStillCopiesWhole() {
+        let text = lines(20)
+        for expanded in [false, true] {
+            let result = userPieces([.markdown(text)], expanded: expanded)
+            #expect(result.last?.messageCopySource == text)
+            #expect(result.last?.timestamp == Date(timeIntervalSince1970: 100))
+            #expect(result.dropLast().allSatisfy { $0.messageCopySource == nil && $0.timestamp == nil })
+        }
+    }
+
+    /// 13 lines is one short of the ten shown plus the four a fold must hide.
+    @Test func aShortUserMessageHasNoToggle() {
+        for expanded in [false, true] {
+            let result = userPieces([.markdown(lines(13))], expanded: expanded)
+            #expect(result.count == 13)
+            #expect(result.allSatisfy { $0.collapsedTail == nil })
+            #expect(!result.contains { $0.kindName == "userMessageToggle" })
+            #expect(result.last?.messageCopySource == lines(13))
+        }
+    }
+
+    @Test func onlyTheUserBubbleFolds() {
+        let assistant = userPieces([.markdown(lines(20))], role: .assistant)
+        #expect(assistant.count == 20)
+        #expect(!assistant.contains { $0.kindName == "userMessageToggle" || $0.collapsedTail != nil })
+
+        let injected = userPieces([.injected(.skill(name: "review"), text: lines(40))])
+        #expect(!injected.contains { $0.kindName == "userMessageToggle" })
+    }
+
+    /// Another agent's message folds behind its own toggle at three lines,
+    /// so the user's fold leaves it alone.
+    @Test func aUserMessageCarryingAnAgentMessageFoldsOnlyOnce() {
+        let result = agentPieces(longAgentMessage)
+        #expect(!result.contains { $0.kindName == "userMessageToggle" })
+    }
+
+    @Test func userMessageCollapseCutsAtTheLineLimit() {
+        #expect(!UserMessageCollapse.isCollapsible(lineCounts: [13]))
+        #expect(UserMessageCollapse.isCollapsible(lineCounts: [10, 4]))
+        #expect(UserMessageCollapse.cut(lineCounts: [4, 6, 5]) == (2, nil))
+        #expect(UserMessageCollapse.cut(lineCounts: [4, 4, 5]) == (3, 2))
+        // One line left over is too little to show, so the cut drops that piece.
+        #expect(UserMessageCollapse.cut(lineCounts: [9, 5]) == (1, nil))
+        #expect(UserMessageCollapse.cut(lineCounts: [30]) == (1, 10))
+        #expect(UserMessageCollapse.estimatedLines("a\n\nb", width: 700) == 2)
+        #expect(UserMessageCollapse.estimatedLines(String(repeating: "x", count: 250), width: 700) == 3)
+    }
+
     /// Past three lines but not by enough to be worth a "Show more" row.
     @Test func anAgentMessageJustPastTheLimitStaysWhole() {
         let text = "<agent-message from=\"a1\">\n\((1...6).map { "Line \($0)." }.joined(separator: "\n\n"))\n</agent-message>"

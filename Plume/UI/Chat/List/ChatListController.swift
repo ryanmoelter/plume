@@ -213,6 +213,7 @@ final class ChatListController: NSObject {
     let documentView = ChatListDocumentView()
 
     var onToggleAgentMessage: (String) -> Void = { _ in }
+    var onToggleUserMessage: (String) -> Void = { _ in }
     var onToggleTurn: (String) -> Void = { _ in }
     /// Nil makes plan rows non-clickable. It sits outside the `inputs` diff,
     /// so a change between nil and non-nil refreshes mounted rows itself.
@@ -1361,9 +1362,9 @@ final class ChatListController: NSObject {
 
     /// A working indicator that leaves while showing fades and collapses
     /// rather than vanishing, which would jump everything below it. So do
-    /// the rows of an agent message collapsing, whose toggle row stays, and
-    /// the work a turn still on screen folds away, behind its toggle row or
-    /// one of its groups.
+    /// the rows of an agent or user message collapsing, whose toggle row
+    /// stays, and the work a turn still on screen folds away, behind its
+    /// toggle row or one of its groups.
     private func startDepartures(from previous: [ChatPiece], staying next: [String: Item]) {
         guard inputs.animate, model.viewportHeight > 0, documentView.window != nil else { return }
         let foldsMove = foldsMove
@@ -1378,6 +1379,7 @@ final class ChatListController: NSObject {
             guard !handedOver.contains(piece.id) else { continue }
             let isIndicator = piece.content.isActivityIndicator
             let isFold = foldsMove && piece.agentMessageKey.map { next[ChatPieceSplitter.agentMessageToggleID($0)] != nil } == true
+                || foldsMove && piece.role == .user && next[ChatPieceSplitter.userMessageToggleID(piece.messageID)] != nil
                 || foldsMove && piece.turnKey.map(shownTurns.contains) == true
             guard isIndicator || isFold, hosts[piece.id] != nil, departing[piece.id] == nil else { continue }
             var departure = Departure(piece: piece, after: survivor, order: index, isFold: isFold)
@@ -2242,6 +2244,7 @@ final class ChatListController: NSObject {
             // Through the controller rather than captured, so a mounted row
             // calls whichever closure the list holds now.
             let onToggleAgentMessage: (String) -> Void = { [weak self] key in self?.onToggleAgentMessage(key) }
+            let onToggleUserMessage: (String) -> Void = { [weak self] id in self?.onToggleUserMessage(id) }
             let onToggleTurn: (String) -> Void = { [weak self] key in self?.onToggleTurn(key) }
             return AnyView(ChatListItemRoot(state: state, width: width, environment: environment) { state in
                 ChatPieceView(
@@ -2250,6 +2253,7 @@ final class ChatListController: NSObject {
                     onNaturalHeight: onMeasure,
                     onOpenPlan: onOpenPlan,
                     onToggleAgentMessage: onToggleAgentMessage,
+                    onToggleUserMessage: onToggleUserMessage,
                     onToggleTurn: onToggleTurn,
                     showsWhole: showsWhole,
                     wipesFrom: wipesFrom

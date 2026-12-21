@@ -49,7 +49,8 @@ struct ChatPiece: Identifiable, Equatable {
     /// otherwise. Nil for a piece that is not markdown at all.
     var copySource: String?
     /// The markdown of every block in this piece's message, set only on the
-    /// message's last markdown piece so one footer copies the whole reply.
+    /// message's last markdown piece, or a folded user message's toggle row,
+    /// so one footer copies the whole message.
     var messageCopySource: String?
     /// When the message was sent, shown beside the copy button in the footer.
     /// Set on the same piece as `messageCopySource`, and nil where the
@@ -58,7 +59,7 @@ struct ChatPiece: Identifiable, Equatable {
     /// Set on every piece of another agent's message: the key its collapsed
     /// or expanded state is kept under, shared by all of the message's pieces.
     var agentMessageKey: String?
-    /// Set on the last piece a collapsed agent message shows.
+    /// Set on the last piece a collapsed agent or user message shows.
     var collapsedTail: CollapsedTail?
     /// Set on every piece of a turn's work and on its toggle row: the key
     /// `ChatTurnCollapse` keeps the turn's state under.
@@ -88,6 +89,8 @@ struct ChatPiece: Identifiable, Equatable {
         case agentPeer(AgentPeerLink)
         /// "Show more" or "Hide message", closing a collapsible agent message.
         case agentMessageToggle(isExpanded: Bool)
+        /// "Show more" or "Hide message", closing the user's own long message.
+        case userMessageToggle(isExpanded: Bool)
         /// The row opening a stopped turn whose work it folds, "Worked for
         /// 1m 34s".
         case turnToggle(ChatTurnCollapse.Toggle)
@@ -167,6 +170,7 @@ struct ChatPiece: Identifiable, Equatable {
         case .slashCommandPrompt: "slashCommandPrompt"
         case .agentPeer: "agentPeer"
         case .agentMessageToggle: "agentMessageToggle"
+        case .userMessageToggle: "userMessageToggle"
         case .turnToggle: "turnToggle"
         case .turnGroup: "turnGroup"
         case .turnSummary: "turnSummary"

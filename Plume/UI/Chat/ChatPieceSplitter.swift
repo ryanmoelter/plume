@@ -14,6 +14,7 @@ enum ChatPieceSplitter {
         status: TaskStatus,
         hiddenToolUseIDs: Set<String>,
         expandedAgentMessages: Set<String> = [],
+        expandedUserMessages: Set<String> = [],
         turns: ChatTurnCollapse.Plan = .empty,
         dimensions: Dimensions,
         parse: (String) -> [MarkdownBlock.Parsed] = MarkdownBlock.parseWithSources,
@@ -59,6 +60,7 @@ enum ChatPieceSplitter {
                 expandedAgentMessages: memo == nil
                     ? expandedAgentMessages
                     : Self.agentMessageKeys(of: message, in: expandedAgentMessages),
+                isExpandedUserMessage: expandedUserMessages.contains(message.id),
                 followsSlashCommand: previousMessage?.slashCommandText != nil,
                 turnKey: member?.turnKey,
                 hiddenBlocks: member?.hiddenBlocks ?? [],
@@ -122,6 +124,9 @@ enum ChatPieceSplitter {
         let hiddenToolUseIDs: Set<String>
         let previousMessageKind: ChatBlockSpacing.Kind?
         let expandedAgentMessages: Set<String>
+        /// Whether the reader has unfolded this message, when it is the
+        /// user's own and long enough to fold.
+        let isExpandedUserMessage: Bool
         /// Whether the message above ran a slash command, whose expanded
         /// prompt this message may be.
         let followsSlashCommand: Bool
@@ -171,6 +176,7 @@ enum ChatPieceSplitter {
         let hiddenToolUseIDs: Set<String>
         let previousMessageKind: ChatBlockSpacing.Kind?
         let expandedAgentMessages: Set<String>
+        let isExpandedUserMessage: Bool
         let followsSlashCommand: Bool
         let turnKey: String?
         let hiddenBlocks: IndexSet
@@ -186,6 +192,7 @@ enum ChatPieceSplitter {
             hiddenToolUseIDs = key.hiddenToolUseIDs
             previousMessageKind = key.previousMessageKind
             expandedAgentMessages = key.expandedAgentMessages
+            isExpandedUserMessage = key.isExpandedUserMessage
             followsSlashCommand = key.followsSlashCommand
             turnKey = key.turnKey
             hiddenBlocks = key.hiddenBlocks
@@ -367,7 +374,54 @@ enum ChatPieceSplitter {
                 result[index].turnKey = turnKey
             }
         }
-        return result
+        return folded(result, in: context)
+    }
+
+    /// The user's own message, cut to `UserMessageCollapse.lineLimit` lines
+    /// behind a toggle row when it runs longer. The toggle row carries the
+    /// footer in both states, so the copy button still copies every line and
+    /// stays put as the message opens and closes.
+    private static func folded(_ pieces: [ChatPiece], in context: MessageContext) -> [ChatPiece] {
+        let message = context.message
+        // A message carrying another agent's message folds that bubble on
+        // its own terms.
+        guard message.role == .user, context.wash == .bubble, !pieces.isEmpty,
+              !pieces.contains(where: { $0.agentMessageKey != nil })
+        else { return pieces }
+        let width = context.dimensions.contentWidth
+        let lineCounts = pieces.map { UserMessageCollapse.estimatedLines($0.copySource ?? "", width: width) }
+        guard UserMessageCollapse.isCollapsible(lineCounts: lineCounts) else { return pieces }
+        var body = pieces
+        let footerIndex = body.lastIndex { $0.messageCopySource != nil }
+        let copySource = footerIndex.flatMap { body[$0].messageCopySource }
+        let timestamp = footerIndex.flatMap { body[$0].timestamp }
+        if let footerIndex {
+            body[footerIndex].messageCopySource = nil
+            body[footerIndex].timestamp = nil
+        }
+        let isExpanded = context.isExpandedUserMessage
+        if !isExpanded {
+            let cut = UserMessageCollapse.cut(lineCounts: lineCounts)
+            body.removeSubrange(cut.count...)
+            var tailLineLimit = cut.tailLineLimit
+            if body.count > 1, body[body.count - 1].copySource?.hasPrefix("#") == true {
+                body.removeLast()
+                tailLineLimit = nil
+            }
+            body[body.count - 1].collapsedTail = ChatPiece.CollapsedTail(lineLimit: tailLineLimit)
+        }
+        var toggle = ChatPiece(
+            id: userMessageToggleID(message.id),
+            messageID: message.id,
+            role: message.role,
+            content: .userMessageToggle(isExpanded: isExpanded),
+            wash: context.wash,
+            topInset: context.dimensions.messageBlockSpacing
+        )
+        toggle.messageCopySource = copySource
+        toggle.timestamp = timestamp
+        toggle.turnKey = context.turnKey
+        return body + [toggle]
     }
 
     private static func pieces(
@@ -734,6 +788,10 @@ enum ChatPieceSplitter {
             topInset: leading
         )
     }
+
+    /// The row closing a foldable user message. A block's pieces are named
+    /// by its index, so `toggle` never meets one of them.
+    static func userMessageToggleID(_ messageID: String) -> String { "\(messageID)/toggle" }
 
     /// The row opening a turn. It stands apart from the user's
     /// message above and spaces what follows it like a tool row, so the
