@@ -38,7 +38,7 @@ struct ChatPiece: Identifiable, Equatable {
     /// units `Text.Layout` counts. Zero outside an assistant message.
     var revealOffset = 0
     var revealLength = 0
-    /// The live group and its bullets, which show without waiting for their
+    /// A group row and its bullets, which show without waiting for their
     /// message's reveal and hold no place along it.
     var isOutsideReveal = false
     /// How much of the piece the transcript's selection can cover, in every

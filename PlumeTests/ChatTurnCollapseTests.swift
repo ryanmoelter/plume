@@ -1573,6 +1573,32 @@ struct ChatTurnCollapseTests {
         }
     }
 
+    /// Text in the next message settles a group while the text above it is
+    /// still revealing.
+    @Test(arguments: [false, true])
+    func aGroupThatSettlesMidRevealStaysOnScreen(isExpanded: Bool) throws {
+        guard AppSettings.shared.animateCharacterReveal else { return }
+        let user = message("u1", .user, [.markdown("Fix it")], at: 0)
+        let policy = ChatTurnCollapse.Policy(groupOverrides: ["u1": ["a1/1/group": isExpanded]])
+        let model = ChatRevealModel()
+        model.screensDidWake()
+        func update(_ messages: [ChatMessage]) -> [ChatPiece] {
+            let pieces = pieces(messages, status: .working, policy: policy)
+            model.update(targets: ChatReveal.targets(of: messages, pieces: pieces))
+            return pieces
+        }
+        _ = update([user, message("a1", .assistant, [.markdown("L")], at: 1, isLive: true)])
+        let work = message("a1", .assistant, [.markdown("Looking at the tests now."), toolCall("t1", result: "ok")], at: 1)
+        let live = try #require(update([user, work]).first { $0.id == "a1/1/group" })
+        try #require(model.reveal(for: "a1")?.isSettled == false)
+        #expect(model.hasReached(live))
+
+        let next = message("a2", .assistant, [.markdown("Found it.")], at: 2, isLive: true)
+        let settled = try #require(update([user, work, next]).first { $0.id == "a1/1/group" })
+        try #require(model.reveal(for: "a1")?.isSettled == false)
+        #expect(model.hasReached(settled))
+    }
+
     /// Opening a group puts back work the reader has already passed, so its
     /// turn's messages jump rather than reveal it.
     @Test func togglingAGroupNamesItsTurnsMessages() {
@@ -1878,9 +1904,9 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnExpansion.forTab(tabID).groupOverrides.isEmpty)
     }
 
-    /// The group naming the live activity mounts with the plan, as the
-    /// working indicator would, not once the text before it has revealed.
-    @Test func theLiveGroupDoesNotWaitForTheReveal() {
+    /// A group mounts with the plan, as the working indicator would, not
+    /// once the text before it has revealed.
+    @Test func aGroupDoesNotWaitForTheReveal() {
         let messages = [
             message("u1", .user, [.markdown("Go")], at: 0),
             message("a1", .assistant, [.markdown("Let me check."), toolCall("t1")], at: 1, isLive: true)
@@ -1889,7 +1915,7 @@ struct ChatTurnCollapseTests {
         #expect(live?.revealOffset == 0)
         let later = messages + [message("a2", .assistant, [.markdown("Found it.")], at: 3, isLive: true)]
         let settled = pieces(later, status: .working).first { $0.id == "a1/1/group" }
-        #expect(settled?.revealOffset == "Let me check.".count)
+        #expect(settled?.revealOffset == 0)
     }
 }
 

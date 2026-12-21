@@ -778,20 +778,17 @@ enum ChatPieceSplitter {
     /// message's pieces for selection.
     private static func revealed(_ pieces: [ChatPiece], of message: ChatMessage) -> [ChatPiece] {
         var offset = 0
-        var followsLiveGroup = false
         return pieces.map { piece in
             var piece = piece
             piece.isLive = message.isLive
             guard !piece.content.isActivityIndicator else { return piece }
             piece.selectableLength = ChatReveal.length(of: piece.content)
             guard message.role == .assistant else { return piece }
-            // The group naming the live activity stands in for the working
-            // indicator, which shows without waiting for the reveal, and so
-            // do its bullets.
-            defer { followsLiveGroup = if case .turnGroup(let group) = piece.content { group.activity != nil } else { false } }
+            // A live group stands in for the working indicator, which shows
+            // without waiting for the reveal. A settled one does the same, so
+            // settling while the text above still reveals doesn't hide it.
             piece.isOutsideReveal = switch piece.content {
-            case .turnGroup(let group): group.activity != nil
-            case .turnSummary: followsLiveGroup
+            case .turnGroup, .turnSummary: true
             default: false
             }
             guard !piece.isOutsideReveal else { return piece }
