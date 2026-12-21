@@ -330,7 +330,7 @@ final class ChatListController: NSObject {
     private var foldCount = 0
     /// Where the text of each row back from a fold without opening as one
     /// sat in its frame. It settles as the row's height eases.
-    private var returningContentTops: [String: CGFloat] = [:]
+    private var returningContentTops: [String: (top: CGFloat, easeStart: TimeInterval)] = [:]
     /// The far gap a run's first row drew as it came back from the run, which
     /// the run's next row takes only as that row's own gap settles.
     private var farHandovers: [String: (row: String, gap: CGFloat, start: TimeInterval, duration: TimeInterval)] = [:]
@@ -565,6 +565,7 @@ final class ChatListController: NSObject {
                 let leaving = !departing.isEmpty
                 for key in Array(folds.keys) { finishFold(key, at: .infinity) }
                 for key in animator.eases.keys { animator.cancelEase(key) }
+                for id in Array(returningContentTops.keys) { settleReturningText(id) }
                 if leaving {
                     departing.removeAll()
                     _ = rebuildItems(previous: new.pieces)
@@ -685,8 +686,8 @@ final class ChatListController: NSObject {
         farHandovers = farHandovers.filter { !openingIDs.contains($0.value.row) }
         for id in returned where !openingIDs.contains(id) {
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
-            if animator.eases[id] != nil, let top = hosts[id]?.state.foldContentTop {
-                returningContentTops[id] = top
+            if let ease = animator.eases[id], let top = hosts[id]?.state.foldContentTop {
+                returningContentTops[id] = (top, ease.start)
             } else {
                 hosts[id]?.state.foldContentTop = nil
             }
@@ -1240,6 +1241,7 @@ final class ChatListController: NSObject {
 
     private func tickNow(at now: TimeInterval) {
         lastFrame = now
+        for id in returningContentTops.keys where animator.eases[id] == nil { settleReturningText(id) }
         for (key, ease) in animator.eases where folds[key] == nil {
             let value = ease.value(at: now)
             if key == Self.insetEaseKey {
@@ -1251,7 +1253,9 @@ final class ChatListController: NSObject {
             } else if let host = hosts[key] {
                 model.setDisplayHeight(value, for: key)
                 host.state.containerHeight = value
-                if let top = returningContentTops[key] { host.state.foldContentTop = top * (1 - ease.progress(at: now)) }
+                if let returning = returningContentTops[key] {
+                    host.state.foldContentTop = returning.top * (1 - ease.progress(at: now))
+                }
                 if arriving.contains(key) {
                     host.view.alphaValue = ease.progress(at: now)
                 } else if let departure = departing[key] {
@@ -1284,7 +1288,7 @@ final class ChatListController: NSObject {
                 continue
             }
             finishArrival(key)
-            if returningContentTops.removeValue(forKey: key) != nil { hosts[key]?.state.foldContentTop = nil }
+            settleReturningText(key)
             if departing.removeValue(forKey: key) != nil { departed = true }
         }
         animator.prune(at: now)
@@ -1539,6 +1543,12 @@ final class ChatListController: NSObject {
             }
         }
         return ended
+    }
+
+    /// Draws a returning row's text where it rests, unless a run now draws it.
+    private func settleReturningText(_ id: String) {
+        guard returningContentTops.removeValue(forKey: id) != nil, foldOfRow[id] == nil else { return }
+        hosts[id]?.state.foldContentTop = nil
     }
 
     /// Draws a run where it stands.
@@ -2095,6 +2105,7 @@ final class ChatListController: NSObject {
         // only smear the reflow.
         model.setDisplayHeight(measured, for: id)
         animator.cancelEase(id)
+        settleReturningText(id)
         finishArrival(id)
         host.state.containerHeight = inputs.animate ? measured : nil
     }
@@ -2116,6 +2127,7 @@ final class ChatListController: NSObject {
             guard force else { return }
             window.makeFirstResponder(nil)
         }
+        settleReturningText(id)
         hosts[id] = nil
         selection.release(id)
         finishArrival(id)
