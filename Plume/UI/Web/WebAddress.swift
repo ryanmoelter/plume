@@ -254,6 +254,14 @@ nonisolated enum ArtifactLinkOpening: String, CaseIterable, Identifiable, Sendab
         }
     }
 
+    /// Where holding ⌘ sends the link instead, for the setting's caption.
+    var commandHint: String {
+        switch self {
+        case .besideChat: "Hold ⌘ while clicking to open an artifact in your browser instead."
+        case .browser: "Hold ⌘ while clicking to open an artifact beside the chat instead."
+        }
+    }
+
     /// Holding ⌘ picks the other destination. With the lab off, every link
     /// opens in the browser, and so does one carrying a user name or password.
     static func opensInWebTab(_ url: URL, setting: ArtifactLinkOpening, labEnabled: Bool, commandHeld: Bool) -> Bool {

@@ -41,7 +41,7 @@ struct LabsSettingsPane: View {
             Section {
                 Toggle(isOn: $settings.labsWebTabsEnabled) {
                     Text("Web tabs")
-                    Text("Open Claude artifacts in a tab beside the chat. Google sign-in doesn't work there.")
+                    Text("Open Claude artifacts and other web pages in a tab beside the chat. Google sign-in doesn't work there.")
                 }
                 .plumeID(
                     AccessibilityID.labsWebTabsToggle,

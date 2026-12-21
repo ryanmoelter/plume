@@ -63,7 +63,7 @@ struct GeneralSettingsPane: View {
                 } header: {
                     Text("Links")
                 } footer: {
-                    Text("Hold ⌘ while clicking to open an artifact the other way.")
+                    Text(settings.artifactLinkOpening.commandHint)
                         .foregroundStyle(.secondary)
                 }
             }

@@ -442,7 +442,7 @@ struct InfoPaneContent: View, ThemedView {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                LinkOpenIcon()
+                LinkOpenIcon(opensInPlume: ChatLinkOpener.opensInWebTab(artifact.url))
             }
         }
         .buttonStyle(InfoPaneRowButtonStyle())

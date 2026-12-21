@@ -103,6 +103,16 @@ enum ChatLinkOpener {
         }
     }
 
+    /// Whether clicking `url` opens a web tab beside the chat.
+    static func opensInWebTab(_ url: URL, commandHeld: Bool = false) -> Bool {
+        ArtifactLinkOpening.opensInWebTab(
+            url,
+            setting: AppSettings.shared.artifactLinkOpening,
+            labEnabled: AppSettings.shared.labsWebTabsEnabled,
+            commandHeld: commandHeld
+        )
+    }
+
     /// Hands the target to the system off the main thread — `NSWorkspace`
     /// blocks its caller while Launch Services starts the handler.
     ///
@@ -118,12 +128,8 @@ enum ChatLinkOpener {
     static func open(_ target: Target, directory: URL? = nil, allowsPlume: Bool = true, besideTab: UUID? = nil) {
         switch target {
         case .web(let rawURL):
-            if allowsPlume, ArtifactLinkOpening.opensInWebTab(
-                rawURL,
-                setting: AppSettings.shared.artifactLinkOpening,
-                labEnabled: AppSettings.shared.labsWebTabsEnabled,
-                commandHeld: NSEvent.modifierFlags.contains(.command)
-            ), WebTabOpening.shared.open(rawURL, besideTab: besideTab) {
+            if allowsPlume, opensInWebTab(rawURL, commandHeld: NSEvent.modifierFlags.contains(.command)),
+               WebTabOpening.shared.open(rawURL, besideTab: besideTab) {
                 return
             }
             let configuration = AppSettings.shared.projectsConfiguration

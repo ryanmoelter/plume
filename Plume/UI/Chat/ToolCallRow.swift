@@ -260,7 +260,7 @@ struct ToolCallRow: View, ThemedView {
                 Text(call.artifact?.title ?? "Untitled artifact")
                     .lineLimit(1)
                     .truncationMode(.tail)
-                LinkOpenIcon(isFilled: true)
+                LinkOpenIcon(isFilled: true, opensInPlume: ChatLinkOpener.opensInWebTab(url))
             }
             .font(typography.body.font)
             .padding(.horizontal, 14)
