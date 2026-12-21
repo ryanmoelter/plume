@@ -187,6 +187,7 @@ struct PlumeCommands: Commands {
     @FocusedValue(\.sendNowAction) private var sendNow
     @FocusedValue(\.modelCycleCommands) private var modelCycle
     @FocusedValue(\.chatFindCommands) private var chatFind
+    @FocusedValue(\.webPageCommands) private var web
 
     /// The chord this menu is *built* with. SwiftUI never re-evaluates a
     /// `Commands` body for a changed binding, so `ShortcutMenuApplier` writes
@@ -217,6 +218,10 @@ struct PlumeCommands: Commands {
 
             Button("New Device Tab") { task?.addTab?(.device) }
                 .plumeID(AccessibilityID.newAndroidDeviceTabCommand)
+                .disabled(task?.addTab == nil)
+
+            Button("New Web Tab") { task?.addTab?(.web) }
+                .plumeID(AccessibilityID.newWebTabCommand)
                 .disabled(task?.addTab == nil)
 
             Divider()
@@ -346,6 +351,31 @@ struct PlumeCommands: Commands {
                 .keyboardShortcut(shortcut(for: .nextProvider))
                 .plumeID(AccessibilityID.nextProviderCommand)
                 .disabled(modelCycle?.nextProvider == nil)
+
+            Divider()
+
+            // Disabled unless a web tab is focused, so the chord falls
+            // through to whatever has focus; terminals never give these up.
+            Button(ShortcutAction.openLocation.label) { web?.openLocation() }
+                .keyboardShortcut(shortcut(for: .openLocation))
+                .plumeID(AccessibilityID.webOpenLocationCommand)
+                .disabled(web == nil)
+            Button(ShortcutAction.reloadPage.label) { web?.reload() }
+                .keyboardShortcut(shortcut(for: .reloadPage))
+                .plumeID(AccessibilityID.webReloadCommand)
+                .disabled(web?.state.canReload != true)
+            Button(ShortcutAction.stopLoading.label) { web?.stop() }
+                .keyboardShortcut(shortcut(for: .stopLoading))
+                .plumeID(AccessibilityID.webStopCommand)
+                .disabled(web?.state.canStop != true)
+            Button(ShortcutAction.goBack.label) { web?.goBack() }
+                .keyboardShortcut(shortcut(for: .goBack))
+                .plumeID(AccessibilityID.webBackCommand)
+                .disabled(web?.state.canGoBack != true)
+            Button(ShortcutAction.goForward.label) { web?.goForward() }
+                .keyboardShortcut(shortcut(for: .goForward))
+                .plumeID(AccessibilityID.webForwardCommand)
+                .disabled(web?.state.canGoForward != true)
 
             if task?.isReviewEnabled == true {
                 Divider()

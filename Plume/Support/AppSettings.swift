@@ -25,6 +25,7 @@ final class AppSettings {
         static let keepsPlumeShortcutsOnMac = "keepsPlumeShortcutsOnMac"
         static let recentRemoteDeviceModels = "recentRemoteDeviceModels"
         static let queuedMessageDeliveryRaw = "queuedMessageDeliveryRaw"
+        static let artifactLinkOpeningRaw = "artifactLinkOpeningRaw"
         static let defaultAgentTransportRaw = "defaultAgentTransportRaw"
         static let defaultPermissionModeRaw = "defaultPermissionModeRaw"
         static let defaultClaudeModelRaw = "defaultClaudeModelRaw"
@@ -179,6 +180,8 @@ final class AppSettings {
         self.recentRemoteDeviceModels = defaults.stringArray(forKey: Key.recentRemoteDeviceModels) ?? []
         self.queuedMessageDelivery = defaults.string(forKey: Key.queuedMessageDeliveryRaw)
             .flatMap(QueuedMessageDelivery.init(rawValue:)) ?? .endOfTurn
+        self.artifactLinkOpening = defaults.string(forKey: Key.artifactLinkOpeningRaw)
+            .flatMap(ArtifactLinkOpening.init(rawValue:)) ?? .besideChat
 
         self.defaultAgentTransport = defaults.string(forKey: Key.defaultAgentTransportRaw)
             .flatMap(AgentTransport.init(rawValue:)) ?? .headless
@@ -564,6 +567,12 @@ final class AppSettings {
         let resolved: ComposerSendKey = isExistingInstall ? .commandReturn : .returnKey
         defaults.set(resolved.rawValue, forKey: Key.composerSendKeyRaw)
         return resolved
+    }
+
+    var artifactLinkOpening: ArtifactLinkOpening {
+        didSet {
+            defaults.set(artifactLinkOpening.rawValue, forKey: Key.artifactLinkOpeningRaw)
+        }
     }
 
     /// Transport a new agent tab starts with. The TUI stays reachable as an

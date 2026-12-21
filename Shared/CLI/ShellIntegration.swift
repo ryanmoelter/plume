@@ -39,7 +39,7 @@ nonisolated enum ShellIntegration {
                 '--select[Select the new tab]'
             fi
             """),
-        Command(name: "open", summary: "Open a markdown file in an editor tab", completion: """
+        Command(name: "open", summary: "Open a markdown file or a web page in a tab", completion: """
             _arguments \\
               '--task[Task ID]:task ID:' \\
               '--select[Select the new tab]' \\

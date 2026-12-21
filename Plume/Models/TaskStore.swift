@@ -501,21 +501,62 @@ enum TaskStore {
         in context: ModelContext
     ) -> TaskTab {
         let previous = focusedTab(of: task)
+        let tab = addTabInOtherPane(to: task, kind: kind, besideTab: launchingTabID, in: context)
+        if let previous { selectTab(previous, in: task) }
+        return tab
+    }
+
+    /// A new tab in the pane `deviceTabPlacement` picks, selected.
+    private static func addTabInOtherPane(
+        to task: WorkTask, kind: TabKind, besideTab launchingTabID: UUID?, in context: ModelContext
+    ) -> TaskTab {
         let placement = deviceTabPlacement(
-            launchingPane: task.tabs.first { $0.id == launchingTabID }?.paneIndex,
+            launchingPane: launchingTabID.flatMap { id in task.tabs.first { $0.id == id }?.paneIndex },
             focusedPane: task.focusedPane,
             paneCount: task.paneCount
         )
-        let tab: TaskTab
         switch placement {
         case .newPane:
-            tab = addTab(to: task, kind: kind, in: context)
+            let tab = addTab(to: task, kind: kind, in: context)
             openInSplit(tab, side: .right, in: task)
+            return tab
         case .pane(let pane):
-            tab = addTab(to: task, kind: kind, pane: pane, in: context)
+            return addTab(to: task, kind: kind, pane: pane, in: context)
         }
-        if let previous { selectTab(previous, in: task) }
+    }
+
+    /// The task's web tab already showing `url`, loading it again if the tab
+    /// has since followed a link away, or a new one in the pane beside
+    /// `besideTab` (the focused pane when nil), splitting the task when it
+    /// has one pane. `focusing` selects the tab and focuses its pane; a
+    /// user's click focuses, while an agent's request leaves focus where it was.
+    @discardableResult
+    static func openWebTab(
+        url: URL, besideTab: UUID? = nil, focusing: Bool = true, in task: WorkTask, context: ModelContext
+    ) -> TaskTab {
+        if let existing = webTab(showing: url, in: task) {
+            if let page = WebTabStore.shared.existingPage(for: existing.id), WebAddress.reopens(url, showing: page.url) {
+                page.load(url)
+            }
+            if focusing { selectTab(existing, in: task) }
+            return existing
+        }
+        let previous = focusedTab(of: task)
+        let tab = addTabInOtherPane(to: task, kind: .web, besideTab: besideTab, in: context)
+        tab.webURL = url.absoluteString
+        if !focusing, let previous { selectTab(previous, in: task) }
         return tab
+    }
+
+    /// Matches the URL a web tab was opened with as well as the one it saved,
+    /// since the page may have moved on from it, after signing in, say.
+    static func webTab(showing url: URL, in task: WorkTask) -> TaskTab? {
+        task.orderedLiveTabs.first { tab in
+            guard tab.kind == .web else { return false }
+            let saved = tab.webURL.flatMap(URL.init(string:))
+            let opened = WebTabStore.shared.existingPage(for: tab.id)?.openedURL
+            return [saved, opened].contains { $0.map { WebAddress.showsSamePage($0, url) } == true }
+        }
     }
 
     /// Selects the task's review tab for `target`, or adds one right after
@@ -965,6 +1006,7 @@ enum TaskStore {
         LinkedPullRequestStore.shared.release(owner: tabID)
         LinearStore.shared.forgetLinks(ownerID: tabID)
         MarkdownDocumentStore.shared.forget(tabID: tabID)
+        WebTabStore.shared.forget(tabID: tabID)
     }
 
     /// Deleting a group would cascade to its tasks, so move them to Ungrouped first.

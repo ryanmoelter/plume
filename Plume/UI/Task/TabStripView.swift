@@ -234,6 +234,11 @@ struct TabStripView: View {
             Button(action: openMarkdownFile) {
                 Label("Markdown File…", systemImage: "doc.text")
             }
+            Button {
+                addTab(.web)
+            } label: {
+                Label("Web Tab", systemImage: "globe")
+            }
         } label: {
             Image(systemName: "plus")
                 .frame(width: 22, height: 22)
@@ -248,6 +253,7 @@ struct TabStripView: View {
         .plumeMenuItem(AccessibilityID.newTerminalTabMenuItem, label: paneLabel) { addTab(.terminal) }
         .plumeMenuItem(AccessibilityID.newAndroidDeviceTabMenuItem, label: paneLabel) { addTab(.device) }
         .plumeMenuItem(AccessibilityID.newMarkdownTabMenuItem, label: paneLabel, invoke: openMarkdownFile)
+        .plumeMenuItem(AccessibilityID.newWebTabMenuItem, label: paneLabel) { addTab(.web) }
     }
 
     private func openMarkdownFile() {
@@ -440,6 +446,10 @@ private struct TabChip: View {
                     .accessibilityHidden(true)
             case .markdown:
                 Image(systemName: "doc.text")
+                    .font(.caption)
+                    .accessibilityHidden(true)
+            case .web:
+                Image(systemName: "globe")
                     .font(.caption)
                     .accessibilityHidden(true)
             }

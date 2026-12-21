@@ -185,6 +185,13 @@ struct TabContentView: View {
             } else {
                 Color.clear
             }
+        case .web:
+            // The page keeps its web view, so a hidden tab unmounts.
+            if isVisible {
+                WebTabView(tab: tab, isVisible: isVisible, isFocused: isFocused)
+            } else {
+                Color.clear
+            }
         }
     }
 }

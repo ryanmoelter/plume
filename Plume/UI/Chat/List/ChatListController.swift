@@ -1513,6 +1513,7 @@ final class ChatListController: NSObject {
             paneFocus: paneFocus,
             workStartedAt: inputs.workStartedAt,
             linkDirectory: inputs.linkDirectory,
+            linkTabID: inputs.tabID,
             redoContext: redoContext,
             subagentOpener: subagentOpener,
             sessionDirectory: sessionDirectory,
@@ -2046,6 +2047,7 @@ struct ChatListItemEnvironment {
     /// environment, so the link handler has to be rebuilt here rather than
     /// reaching the row from the chat's own.
     var linkDirectory: URL?
+    var linkTabID: UUID?
     /// What a user message's redo and fork buttons act on. Nil where the tab
     /// has no live session to rewind.
     var redoContext: MessageRedoContext?
@@ -2082,7 +2084,7 @@ struct ChatListItemRoot<Content: View>: View {
             .environment(\.chatSelectionSpan, environment.selectionSpan)
             .environment(\.markdownSourceTrust, environment.sourceTrust)
             .environment(\.markdownIsInTranscript, true)
-            .chatLinkHandling(directory: environment.linkDirectory)
+            .chatLinkHandling(directory: environment.linkDirectory, tabID: environment.linkTabID)
             .plumeTheme(bodySize: environment.chatFontSize)
             .coordinateSpace(.named(ChatSelectionGeometry.rowSpace))
     }

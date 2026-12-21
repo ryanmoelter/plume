@@ -112,6 +112,9 @@ final class TaskTab {
     /// The file a `.markdown` tab edits.
     var markdownPath: String? = nil
 
+    /// The page a `.web` tab last committed, so a relaunch reopens it.
+    var webURL: String? = nil
+
     /// A chat tab's unread mark: the ID of the conversation's latest message
     /// when the mark was set. Nil reads as read. `UnreadPersistence` owns it.
     var unreadMessageID: String? = nil
@@ -353,6 +356,8 @@ final class TaskTab {
         case .reviewQueue: return "Reviews"
         case .markdown:
             return markdownPath.map { ($0 as NSString).lastPathComponent } ?? "Markdown"
+        case .web:
+            return webURL.flatMap { URL(string: $0)?.host() } ?? "Web"
         }
     }
 }
