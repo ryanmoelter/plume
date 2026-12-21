@@ -1564,14 +1564,15 @@ final class ChatListController: NSObject {
             foldOfRow[row.id] = nil
             if run.isOpening { rest(row.id) } else { departing[row.id] = nil }
         }
-        release(run)
+        release(run, key)
         if let summary = run.summary { setGap(summaryGap(of: summary.id, at: now), of: summary.id) }
     }
 
     /// Gives the rows waiting on an opening run their place.
-    private func release(_ run: ChatFoldRun) {
-        for id in run.waiting { foldOfRow[id] = nil }
-        model.setWithheld(false, for: run.waiting)
+    private func release(_ run: ChatFoldRun, _ key: String) {
+        let waiting = run.waiting.filter { foldOfRow[$0] == key }
+        for id in waiting { foldOfRow[id] = nil }
+        model.setWithheld(false, for: waiting)
     }
 
     private func rest(_ id: String) {
@@ -1601,13 +1602,18 @@ final class ChatListController: NSObject {
             if isOpening {
                 for row in run.rows { model.setGapOffset(-row.gap, for: row.id) }
             }
+            run.waiting.removeAll { id in
+                guard items[id] == nil || foldOfRow[id] != key else { return false }
+                if foldOfRow[id] == key { foldOfRow[id] = nil }
+                return true
+            }
             let kept = Set(run.rows.map(\.id))
             for row in folds[key]?.rows ?? [] where !kept.contains(row.id) { foldOfRow[row.id] = nil }
             folds[key] = run
             guard run.rows.isEmpty else { continue }
             folds[key] = nil
             animator.cancelEase(key)
-            release(run)
+            release(run, key)
             if let summary = run.summary { model.setGapOffset(0, for: summary.id) }
         }
     }
