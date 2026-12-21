@@ -110,6 +110,11 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     @State private var arrivals: Set<String> = []
     @State private var delayedArrivals: Set<String> = []
 
+    #if DEBUG
+    /// The finished turn drawn as if it were still live, for `ChatFoldReplay`.
+    @State private var replayedTurn: String?
+    #endif
+
     /// The replies still revealing after their turn ended, keyed to where
     /// each is headed. The working indicator stays until they get there.
     @State private var heldTurnTargets: [String: Double] = [:]
@@ -263,6 +268,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
                 jump(to: id)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: ChatFoldReplay.requested)) { _ in replayLastFold() }
         #endif
         .overlay(alignment: .bottom) {
             ChatJumpToBottomButton(visibility: jumpButton, bottomInset: floatingPanelHeight) {
@@ -314,6 +320,27 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         turnExpansion.setExpanded(!toggle.isExpanded, turn: key)
     }
 
+    #if DEBUG
+    /// Opens the last finished turn without its row, the way it looked live,
+    /// then lets go of it, so the list folds it as it does at a turn's end.
+    private func replayLastFold() {
+        guard replayedTurn == nil, !ChatTurnCollapse.holdsTurnOpen(status), heldTurnTargets.isEmpty else { return }
+        let key = shownPieces.lazy.reversed().compactMap { piece -> String? in
+            if case .turnToggle(let toggle) = piece.content { toggle.turnKey } else { nil }
+        }.first
+        guard let key else { return }
+        replayedTurn = key
+        turnExpansion.setExpanded(false, turn: key)
+        jumpToBottom(animated: false)
+        rebuildRequest += 1
+        Task { @MainActor in
+            try? await Task.sleep(for: ChatFoldReplay.openTime)
+            replayedTurn = nil
+            rebuildRequest += 1
+        }
+    }
+    #endif
+
     private var turnExpansion: ChatTurnExpansion {
         tabID.map(ChatTurnExpansion.forTab) ?? untabbedTurns
     }
@@ -342,9 +369,13 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
     }
 
     private var turnPolicy: ChatTurnCollapse.Policy {
-        ChatTurnCollapse.Policy(
+        var overrides = turnExpansion.overrides
+        #if DEBUG
+        if let replayedTurn { overrides[replayedTurn] = true }
+        #endif
+        return ChatTurnCollapse.Policy(
             collapsesFinishedTurns: settings.collapsesFinishedTurns,
-            overrides: turnExpansion.overrides,
+            overrides: overrides,
             sentAt: turnExpansion.sentAt,
             groupOverrides: turnExpansion.groupOverrides
         )
@@ -471,6 +502,9 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
         turnSummaries?.commit()
         liveTurnStartedAt = turns.liveTurnStartedAt ?? turns.subagentWaitStartedAt
         builtHiddenBlocks = turns.hiddenBlocks
+        #if DEBUG
+        if let replayedTurn { rebuilt.removeAll { $0.id == ChatTurnCollapse.toggleID(replayedTurn) } }
+        #endif
         pieces = rebuilt
         showRevealedPieces()
         outline = cache.outline
