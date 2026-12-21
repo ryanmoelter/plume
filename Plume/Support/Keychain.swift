@@ -3,9 +3,16 @@ import Security
 import Synchronization
 
 nonisolated protocol SecretStore: Sendable {
-    func read(account: String) -> String?
+    /// Nil when nothing is saved; throws when the store can't be read.
+    func load(account: String) throws -> String?
     func write(_ secret: String, account: String) throws
     func delete(account: String) throws
+}
+
+nonisolated extension SecretStore {
+    func read(account: String) -> String? {
+        (try? load(account: account)) ?? nil
+    }
 }
 
 nonisolated struct KeychainError: LocalizedError, Equatable {
@@ -22,8 +29,10 @@ nonisolated struct KeychainSecretStore: SecretStore {
     /// the installed app's key or deletes it.
 #if DEBUG
     static let linearService = "com.ryanmoelter.Plume.linear.debug"
+    static let webCookiesService = "com.ryanmoelter.Plume.web-cookies.debug"
 #else
     static let linearService = "com.ryanmoelter.Plume.linear"
+    static let webCookiesService = "com.ryanmoelter.Plume.web-cookies"
 #endif
 
     let service: String
@@ -40,15 +49,16 @@ nonisolated struct KeychainSecretStore: SecretStore {
         ]
     }
 
-    func read(account: String) -> String? {
+    func load(account: String) throws -> String? {
         var query = identity(account: account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data
-        else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw KeychainError(status: status) }
+        guard let secret = String(data: data, encoding: .utf8) else { throw KeychainError(status: errSecDecode) }
+        return secret
     }
 
     func write(_ secret: String, account: String) throws {
@@ -82,7 +92,7 @@ nonisolated final class InMemorySecretStore: SecretStore {
 
     init() {}
 
-    func read(account: String) -> String? {
+    func load(account: String) throws -> String? {
         secrets.withLock { $0[account] }
     }
 

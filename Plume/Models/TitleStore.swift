@@ -136,7 +136,8 @@ final class TitleStore {
     /// The tab whose title stands in for the task: its one top-level agent
     /// tab when it has exactly one, child sessions under it and a title
     /// (`hasTitle`), else the last agent tab the user focused, else the
-    /// selected tab, else the first.
+    /// selected tab, else the first. A web tab never stands in, since its
+    /// title is the page's, not the task's.
     ///
     /// The sole top-level tab wins so opening one of its child sessions never
     /// renames the task. Preferring the last-focused *agent* tab keeps the
@@ -147,7 +148,7 @@ final class TitleStore {
         if nested.count > 1, let topLevel = TaskStore.soleTopLevelAgentTab(in: nested), hasTitle(topLevel) {
             return topLevel
         }
-        let tabs = task.orderedTabs
+        let tabs = task.orderedTabs.filter { $0.kind != .web }
         if let id = task.lastFocusedAgentTabID, let tab = tabs.first(where: { $0.id == id }) {
             return tab
         }

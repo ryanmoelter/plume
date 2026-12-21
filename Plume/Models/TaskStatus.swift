@@ -213,6 +213,8 @@ nonisolated enum TabKind: String, CaseIterable, Sendable {
     case reviewQueue
     /// Edits one markdown file, `TaskTab.markdownPath`.
     case markdown
+    /// A web page, mainly a claude.ai artifact; `TaskTab.webURL` is the page last shown.
+    case web
 }
 
 /// What a `.device` tab mirrors. Persisted on `TaskTab.devicePlatformRaw`.

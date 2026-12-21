@@ -17,6 +17,7 @@ struct ToolCallRow: View, ThemedView {
 
     @Environment(\.chatSubagentOpener) private var subagentOpener
     @Environment(\.chatProposalBoard) private var proposalBoard
+    @Environment(\.chatLinkTabID) private var linkTabID
 
     @State private var expanded = false
     @State private var isHoveringArtifact = false
@@ -254,7 +255,7 @@ struct ToolCallRow: View, ThemedView {
     /// opens it, since opening it is the reason to look at the row at all.
     private func artifactButton(_ url: URL) -> some View {
         Button {
-            ChatLinkOpener.open(.web(url))
+            ChatLinkOpener.open(.web(url), besideTab: linkTabID)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: ArtifactSymbol.filled)
@@ -262,7 +263,7 @@ struct ToolCallRow: View, ThemedView {
                 Text(call.artifact?.title ?? "Untitled artifact")
                     .lineLimit(1)
                     .truncationMode(.tail)
-                LinkOpenIcon(isFilled: true)
+                LinkOpenIcon(isFilled: true, opensInPlume: ChatLinkOpener.opensInWebTab(url))
             }
             .font(typography.body.font)
             .padding(.horizontal, 14)
@@ -278,7 +279,7 @@ struct ToolCallRow: View, ThemedView {
         .plumeHover { isHoveringArtifact = $0 }
         .help(url.absoluteString)
         .plumeID(AccessibilityID.toolCallArtifactLink, label: call.id, value: url.absoluteString) {
-            ChatLinkOpener.open(.web(url))
+            ChatLinkOpener.open(.web(url), besideTab: linkTabID)
         }
         // Half the gap between prose and a tool call, so the button stands
         // apart from the calls around it.

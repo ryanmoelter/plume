@@ -11,6 +11,7 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     case notify(Notify)
     case newTab(NewTab)
     case openMarkdown(OpenMarkdown)
+    case openWeb(OpenWeb)
     case newTask(NewTask)
     case openSettings(OpenSettings)
     case showDevice(ShowDevice)
@@ -52,6 +53,16 @@ nonisolated enum CLIRequest: Equatable, Sendable {
     /// already open on it. `select` also selects the tab and shows its task.
     struct OpenMarkdown: Codable, Equatable, Sendable {
         var path: String
+        var taskID: UUID?
+        var tabID: UUID?
+        var select: Bool
+    }
+
+    /// Opens `url`, an http(s) URL, in a web tab of the task `taskID` names,
+    /// or of the task holding `tabID`, beside that tab, or selects the tab
+    /// already showing it. `select` also selects the tab and shows its task.
+    struct OpenWeb: Codable, Equatable, Sendable {
+        var url: String
         var taskID: UUID?
         var tabID: UUID?
         var select: Bool
@@ -183,6 +194,7 @@ nonisolated extension CLIRequest: Codable {
         case ping, notify, quota
         case newTab = "tab.new"
         case openMarkdown = "markdown.open"
+        case openWeb = "web.open"
         case newTask = "task.new"
         case openSettings = "settings.open"
         case showDevice = "devices.show"
@@ -216,6 +228,7 @@ nonisolated extension CLIRequest: Codable {
         case .notify: self = .notify(try container.decode(Notify.self, forKey: .params))
         case .newTab: self = .newTab(try container.decode(NewTab.self, forKey: .params))
         case .openMarkdown: self = .openMarkdown(try container.decode(OpenMarkdown.self, forKey: .params))
+        case .openWeb: self = .openWeb(try container.decode(OpenWeb.self, forKey: .params))
         case .newTask: self = .newTask(try container.decode(NewTask.self, forKey: .params))
         case .openSettings: self = .openSettings(try container.decode(OpenSettings.self, forKey: .params))
         case .showDevice: self = .showDevice(try container.decode(ShowDevice.self, forKey: .params))
@@ -251,6 +264,9 @@ nonisolated extension CLIRequest: Codable {
             try container.encode(params, forKey: .params)
         case .openMarkdown(let params):
             try container.encode(Command.openMarkdown, forKey: .command)
+            try container.encode(params, forKey: .params)
+        case .openWeb(let params):
+            try container.encode(Command.openWeb, forKey: .command)
             try container.encode(params, forKey: .params)
         case .newTask(let params):
             try container.encode(Command.newTask, forKey: .command)

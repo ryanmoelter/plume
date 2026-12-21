@@ -38,6 +38,18 @@ struct LabsSettingsPane: View {
                     setValue: { settings.labsReviewEnabled = ($0 == "true" || $0 == "1") }
                 )
             }
+            Section {
+                Toggle(isOn: $settings.labsWebTabsEnabled) {
+                    Text("Web tabs")
+                    Text("Open Claude artifacts and other web pages in a tab beside the chat. Google sign-in doesn't work there.")
+                }
+                .plumeID(
+                    AccessibilityID.labsWebTabsToggle,
+                    value: String(settings.labsWebTabsEnabled),
+                    setValue: { settings.labsWebTabsEnabled = ($0 == "true" || $0 == "1") }
+                )
+                if settings.labsWebTabsEnabled { WebSignInRow() }
+            }
         }
         .formStyle(.grouped)
     }

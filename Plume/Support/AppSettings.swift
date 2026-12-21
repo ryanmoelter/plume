@@ -26,6 +26,7 @@ final class AppSettings {
         static let keepsPlumeShortcutsOnMac = "keepsPlumeShortcutsOnMac"
         static let recentRemoteDeviceModels = "recentRemoteDeviceModels"
         static let queuedMessageDeliveryRaw = "queuedMessageDeliveryRaw"
+        static let artifactLinkOpeningRaw = "artifactLinkOpeningRaw"
         static let defaultAgentTransportRaw = "defaultAgentTransportRaw"
         static let defaultPermissionModeRaw = "defaultPermissionModeRaw"
         static let defaultClaudeModelRaw = "defaultClaudeModelRaw"
@@ -87,6 +88,7 @@ final class AppSettings {
         static let keepsAwakeWithLidClosed = "keepsAwakeWithLidClosed"
         static let labsVMsEnabled = "labsVMsEnabled"
         static let labsReviewEnabled = "labsReviewEnabled"
+        static let labsWebTabsEnabled = "labsWebTabsEnabled"
         static let turnSummaryMode = "PlumeTurnSummaryMode"
         static let keepsAwakeForRemoteControl = "keepsAwakeForRemoteControl"
         static let keepsAwakeForRemoteControlOnBattery = "keepsAwakeForRemoteControlOnBattery"
@@ -181,6 +183,8 @@ final class AppSettings {
         self.recentRemoteDeviceModels = defaults.stringArray(forKey: Key.recentRemoteDeviceModels) ?? []
         self.queuedMessageDelivery = defaults.string(forKey: Key.queuedMessageDeliveryRaw)
             .flatMap(QueuedMessageDelivery.init(rawValue:)) ?? .endOfTurn
+        self.artifactLinkOpening = defaults.string(forKey: Key.artifactLinkOpeningRaw)
+            .flatMap(ArtifactLinkOpening.init(rawValue:)) ?? .besideChat
 
         self.defaultAgentTransport = defaults.string(forKey: Key.defaultAgentTransportRaw)
             .flatMap(AgentTransport.init(rawValue:)) ?? .headless
@@ -329,9 +333,11 @@ final class AppSettings {
         self.keepsAwakeWithLidClosed = defaults.bool(forKey: Key.keepsAwakeWithLidClosed)
         self.labsVMsEnabled = defaults.bool(forKey: Key.labsVMsEnabled)
         self.labsReviewEnabled = defaults.bool(forKey: Key.labsReviewEnabled)
+        self.labsWebTabsEnabled = defaults.bool(forKey: Key.labsWebTabsEnabled)
         #if DEBUG
         // Set in init, so the forced value never reaches the defaults.
         if ProcessInfo.processInfo.environment["PLUME_LABS_REVIEW"] == "1" { self.labsReviewEnabled = true }
+        if ProcessInfo.processInfo.environment["PLUME_LABS_WEB_TABS"] == "1" { self.labsWebTabsEnabled = true }
         #endif
         self.turnSummaryMode = defaults.string(forKey: Key.turnSummaryMode).flatMap(TurnSummaryMode.init(rawValue:)) ?? .oneLine
         #if DEBUG
@@ -574,6 +580,12 @@ final class AppSettings {
         let resolved: ComposerSendKey = isExistingInstall ? .commandReturn : .returnKey
         defaults.set(resolved.rawValue, forKey: Key.composerSendKeyRaw)
         return resolved
+    }
+
+    var artifactLinkOpening: ArtifactLinkOpening {
+        didSet {
+            defaults.set(artifactLinkOpening.rawValue, forKey: Key.artifactLinkOpeningRaw)
+        }
     }
 
     /// Transport a new agent tab starts with. The TUI stays reachable as an
@@ -1039,6 +1051,14 @@ final class AppSettings {
     var labsReviewEnabled: Bool {
         didSet {
             defaults.set(labsReviewEnabled, forKey: Key.labsReviewEnabled)
+        }
+    }
+
+    /// Labs: web tabs, which show an artifact beside its chat. Off opens no
+    /// new ones and leaves open ones alone.
+    var labsWebTabsEnabled: Bool {
+        didSet {
+            defaults.set(labsWebTabsEnabled, forKey: Key.labsWebTabsEnabled)
         }
     }
 

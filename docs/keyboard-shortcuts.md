@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Plume binds two kinds of chord. The fixed ones (⌘W, ⌘S, ⌘O, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. The rest are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob: the four new-item commands, the four cycling commands (next/previous tab, next/previous task), Send Now, Home and the composer's four formatting keys.
+Plume binds two kinds of chord. The fixed ones (⌘W, ⌘S, ⌘O, ⌘1…⌘9, `⌘\` to split or close the split, `⌥⌘\` to focus the other pane) live as `static let`s on `PlumeShortcuts`. The rest are rebindable, stored per action in `ShortcutBindings` and persisted to `UserDefaults` as one JSON blob: the four new-item commands, the four cycling commands (next/previous tab, next/previous task), Send Now, Home, the web tab's five commands and the composer's four formatting keys.
 
 The new-item commands pair agent with terminal by modifier. ⌘N (New Agent Task) selects Home and focuses its composer, filling the destination from the selected task. ⌥⌘N (New Terminal Task) creates a task at once with a terminal as its first tab. ⌘T (New Chat Tab) and ⌥⌘T (New Terminal Tab) add a tab to the selected task. ⇧⌘N stays unbound. A stored blob from before an action existed has no entry for it, so the action decodes onto its default.
 
@@ -36,9 +36,15 @@ So `ShortcutMenuApplier` sets `keyEquivalent` and `keyEquivalentModifierMask` on
 
 AppKit reports ⇧⇥ as backtab (U+0019) in both `characters` and `charactersIgnoringModifiers`, and a menu item whose key equivalent is a plain tab never matches it. A chord stores Tab as `\t` either way, and `MenuShortcut.menuItemKeyEquivalent` writes backtab onto the item when the chord has Shift. Next Provider (⌥⇧⇥) depends on it; `MenuKeyEquivalentTests` pins it.
 
+## Web tab commands stay with the terminal
+
+Open Location… (⌘L), Reload Page (⌘R), Stop Loading (⌘.), Back and Forward sit in the Tab menu and act on the focused pane's web tab through the `webPageCommands` focused scene value, so they read disabled anywhere else. They are `ShortcutAction.webTabActions`, outside `menuActions`, so `ShortcutBindings.all` leaves them out and `TerminalShortcutMonitor` never claims them: a focused terminal's program keeps ⌘L and ⌘R. A disabled item declines the chord, so it also falls through to whatever else has focus. `ShortcutMenuApplier` walks `menuActions` and `webTabActions` both, and Settings ▸ Shortcuts lists them in their own section.
+
+Back and Forward ship with no chord. Safari's ⌘[ and ⌘] are Previous Task and Next Task here, and a default never takes a chord another action holds.
+
 ## Composer formatting chords have no menu item
 
-Bold, Italic, Code and Link (⌘B, ⌘I, ⌘E, ⌘K by default) are `ShortcutAction`s too, but `MarkdownComposerTextView.performKeyEquivalent` handles them, reading `AppSettings.shared.shortcutBindings` at event time through `ComposerInlineFormatting.Style.init(characters:flags:bindings:)`. `ShortcutAction.menuActions` is what `ShortcutMenuApplier` walks, and `ShortcutBindings.all` leaves the composer actions out, so the terminal monitor never claims them. Settings ▸ Shortcuts lists them in their own section. Delete is a valid key: it is stored as `MenuShortcut.backspace` and shown as ⌫.
+Bold, Italic, Code and Link (⌘B, ⌘I, ⌘E, ⌘K by default) are `ShortcutAction`s too, but `MarkdownComposerTextView.performKeyEquivalent` handles them, reading `AppSettings.shared.shortcutBindings` at event time through `ComposerInlineFormatting.Style.init(characters:flags:bindings:)`. Neither `ShortcutAction.menuActions`, which `ShortcutMenuApplier` walks, nor `ShortcutBindings.all` includes the composer actions, so the terminal monitor never claims them. Settings ▸ Shortcuts lists them in their own section. Delete is a valid key: it is stored as `MenuShortcut.backspace` and shown as ⌫.
 
 ## An Option chord is a usable binding
 

@@ -365,6 +365,7 @@ struct MainWindow: View {
                         toggleSplit: splitToggle,
                         focusOtherPane: task.isSplit ? { TaskStore.focusOtherPane(in: task) } : nil,
                         isReviewEnabled: AppSettings.shared.labsReviewEnabled,
+                        isWebTabsEnabled: AppSettings.shared.labsWebTabsEnabled,
                         promptOpenPullRequest: { OpenPullRequestPrompt.shared.taskID = task.id },
                         showPullRequestMode: task.orderedTabs.first(where: { $0.id == task.selectedTabID }).flatMap { tab in
                             guard AppSettings.shared.labsReviewEnabled, tab.kind == .review, case .pullRequest = tab.reviewTarget else { return nil }
