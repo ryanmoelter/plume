@@ -440,7 +440,7 @@ enum ChatTurnCollapse {
         guard hasStopped else {
             let live = Live(
                 turnKey: key,
-                activity: activity(of: work, status: status),
+                activity: activity(of: work, status: status, liveGroup: steps.trailing),
                 startedAt: startedAt
             )
             turns.live = live
@@ -489,10 +489,10 @@ enum ChatTurnCollapse {
         status == .working || status.wantsAttention
     }
 
-    /// What the live turn's row names, most pressing first.
-    static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus) -> Activity {
+    /// What the live group names, most pressing first.
+    static func activity(of work: ArraySlice<ChatMessage>, status: TaskStatus, liveGroup: GroupPlace?) -> Activity {
         if status.wantsAttention { return .waitingForYou }
-        return newestUnansweredCall(in: work).map(activity(of:)) ?? .working
+        return newestUnansweredCall(in: work, from: liveGroup).map(activity(of:)) ?? .working
     }
 
     /// Every call `work` made, in order, for `ChatActivityPacer`.
@@ -521,13 +521,19 @@ enum ChatTurnCollapse {
         return .tool(name: call.summary.name, detail: call.summary.shortDetail)
     }
 
-    /// Across the whole turn, since a quick call can answer after a long
-    /// one that is still running beside it.
-    private static func newestUnansweredCall(in work: ArraySlice<ChatMessage>) -> ToolCall? {
-        for message in work.reversed() where message.role == .assistant {
-            for case .toolCall(let call) in message.blocks.reversed() where call.result == nil && call.resultImages.isEmpty {
-                return call
+    /// Across the whole live group, since a quick call can answer while a
+    /// long one before it still runs. A call above the group is not its own.
+    private static func newestUnansweredCall(in work: ArraySlice<ChatMessage>, from group: GroupPlace?) -> ToolCall? {
+        guard let group else { return nil }
+        for message in work.reversed() {
+            let first = message.id == group.messageID ? group.block : 0
+            if message.role == .assistant {
+                for case .toolCall(let call) in message.blocks.dropFirst(first).reversed()
+                    where call.result == nil && call.resultImages.isEmpty {
+                    return call
+                }
             }
+            if message.id == group.messageID { return nil }
         }
         return nil
     }

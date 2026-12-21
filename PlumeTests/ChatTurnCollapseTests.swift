@@ -481,7 +481,7 @@ struct ChatTurnCollapseTests {
         ]
         let plan = ChatTurnCollapse.plan(for: stale, status: .working, policy: .init())
         #expect(plan.toggle(before: "a4") == nil)
-        #expect(plan.newest.live?.activity == .tool(name: "Read", detail: "a file"))
+        #expect(plan.newest.live?.turnKey == "u2")
         #expect(plan.member("plume.optimistic.sent.x")?.turnKey == "u2")
         #expect(ChatTurnCollapse.turnKey(containing: "plume.optimistic.sent.x", in: stale) == "u2")
 
@@ -579,7 +579,7 @@ struct ChatTurnCollapseTests {
         #expect(!plan.finishedMessageIDs.contains("a4"))
         messages[5].stopReason = nil
         let streaming = ChatTurnCollapse.plan(for: messages, status: .awaitingReply, policy: .init())
-        #expect(streaming.newest.live?.activity == .tool(name: "Read", detail: "a file"))
+        #expect(streaming.newest.live?.activity == .working)
         #expect(streaming.toggles["a4"] == nil)
     }
 
@@ -719,7 +719,7 @@ struct ChatTurnCollapseTests {
             message("a2", .assistant, [toolCall("t2"), .markdown("Done")], at: 5)
         ]
         let running = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
-        #expect(running.newest.live?.activity == .tool(name: "Read", detail: "a file"))
+        #expect(running.newest.live?.turnKey == "u1")
         #expect(running.members["skill"]?.turnKey == "u1")
         #expect(running.members["a2"]?.turnKey == "u1")
         #expect(ChatTurnCollapse.turnKey(containing: "skill", in: messages) == "u1")
@@ -1086,7 +1086,7 @@ struct ChatTurnCollapseTests {
             message("a1", .assistant, [toolCall("t1", result: "done")], at: 1),
             message("a2", .assistant, [.markdown("Next"), toolCall("t2", result: callAnswered ? "done" : nil)], at: 2)
         ]
-        #expect(ChatTurnCollapse.activity(of: work[...], status: status) == expected)
+        #expect(ChatTurnCollapse.activity(of: work[...], status: status, liveGroup: .init(messageID: "a2", block: 1)) == expected)
     }
 
     @Test func aPendingCallWithADescriptionNamesOnlyThat() {
@@ -1097,7 +1097,7 @@ struct ChatTurnCollapseTests {
             input: .json("{}")
         )
         let work = [message("a1", .assistant, [.toolCall(call)], at: 1)]
-        let activity = ChatTurnCollapse.activity(of: work[...], status: .working)
+        let activity = ChatTurnCollapse.activity(of: work[...], status: .working, liveGroup: .init(messageID: "a1", block: 0))
         #expect(activity == .describedTool(name: "Bash", description: "Run the unit tests"))
         #expect(activity.toolLabel == "Run the unit tests")
         #expect(ChatTurnRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: false, activity: activity))
@@ -1111,7 +1111,23 @@ struct ChatTurnCollapseTests {
             message("a1", .assistant, [.toolCall(bash), toolCall("t2", result: "ok")], at: 1),
             message("a2", .assistant, [.thinking("hm")], at: 2)
         ]
-        #expect(ChatTurnCollapse.activity(of: work[...], status: .working) == .tool(name: "Bash", detail: "make"))
+        #expect(ChatTurnCollapse.activity(of: work[...], status: .working, liveGroup: .init(messageID: "a1", block: 0)) == .tool(name: "Bash", detail: "make"))
+    }
+
+    /// An `Agent` call shows on its own, so it ends the group before it.
+    @Test func theLiveGroupNeverNamesACallAboveIt() {
+        let bash = ToolCall(id: "t1", name: "Bash", summary: ToolCallSummary(name: "Bash", detail: "make"), input: .json("{}"))
+        let agent = ToolCall(id: "t2", name: "Agent", summary: ToolCallSummary(name: "Agent", detail: "explore"), input: .json("{}"))
+        func liveGroup(readResult: String?) -> ChatTurnCollapse.Group? {
+            let messages = [
+                message("u1", .user, [.markdown("Go")], at: 0),
+                message("a1", .assistant, [.toolCall(bash), .toolCall(agent), toolCall("t3", result: readResult)], at: 1)
+            ]
+            return ChatTurnCollapse.plan(for: messages, status: .working, policy: .init()).newest.liveGroup
+        }
+        #expect(liveGroup(readResult: nil)?.id == "a1/2/group")
+        #expect(liveGroup(readResult: nil)?.activity == .tool(name: "Read", detail: "a file"))
+        #expect(liveGroup(readResult: "ok")?.activity == .working)
     }
 
     /// The row counts from the message that opened the turn, which the
@@ -1402,6 +1418,20 @@ struct ChatTurnCollapseTests {
             turnKey: "u1", isExpanded: false, activity: .tool(name: "Bash", detail: "npm test")
         )) == "collapsed, live: Bash: npm test")
         #expect(ChatTurnRow.controlValue(of: Toggle(turnKey: "u1", isExpanded: true, activity: .working)) == "expanded, live: working")
+    }
+
+    /// Opening either live row moves its clock to the indicator at the tail.
+    @Test func anOpenLiveRowShowsNoClockWhetherTurnOrGroup() {
+        let place = ChatTurnCollapse.GroupPlace(messageID: "a1", block: 0)
+        for (isExpanded, value) in [(false, "collapsed, live: working · 3s"), (true, "expanded, live: working")] {
+            let toggle = Toggle(turnKey: "u1", isExpanded: isExpanded, activity: .working, startedAt: start)
+            let group = ChatTurnCollapse.Group(
+                id: "a1/0/group", turnKey: "u1", isExpanded: isExpanded, first: place, last: place,
+                activity: .working, startedAt: start
+            )
+            #expect(ChatTurnRow.controlValue(of: toggle, at: start.addingTimeInterval(3)) == value)
+            #expect(ChatTurnRow.controlValue(of: group, at: start.addingTimeInterval(3)) == value)
+        }
     }
 
     @Test func theCaptionScheduleTicksOnlyForWhatChangesWithTime() {
