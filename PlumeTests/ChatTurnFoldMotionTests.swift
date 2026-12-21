@@ -544,42 +544,6 @@ struct ChatTurnFoldMotionTests {
         }
     }
 
-    /// Opening a turn while its end still folds turns every row around from
-    /// where it is, though the fold then goes to the row's other side.
-    @Test(arguments: [0.2, 0.6]) func openingATurnAsItsEndFoldsJumpsNothing(fraction: Double) throws {
-        let (controller, window) = makeList()
-        defer {
-            controller.tearDown()
-            window.close()
-        }
-
-        let earlier = said("e", 30)
-        let work = said("a", 5, topInset: 8)
-        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
-        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
-        layOut(controller)
-        layOut(controller)
-        let toggle = turnRow(isExpanded: false)
-        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
-        layOut(controller)
-        let ease = try #require(controller.heightEase(of: "a0/0"))
-        controller.runAnimationFrame(at: ease.start + ease.duration * fraction)
-        let was = work.map { ($0.id, controller.displayHeight(of: $0.id), controller.opacity(of: $0.id)) }
-
-        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + [reply]))
-        layOut(controller)
-        let back = try #require(controller.heightEase(of: "a0/0"))
-        controller.runAnimationFrame(at: back.start)
-        for (id, height, opacity) in was {
-            #expect(abs(controller.displayHeight(of: id) - height) < 1, "\(id)")
-            #expect(abs(controller.opacity(of: id)! - opacity!) < 0.05, "\(id)")
-        }
-        controller.finishAnimations()
-        layOut(controller)
-        #expect(work.allSatisfy { controller.displayGap(of: $0.id) == 8 && controller.foldContentTop(of: $0.id) == nil })
-        #expect(controller.displayGap(of: toggle.id) == 40)
-    }
-
     /// Turning motion off mid-fold leaves no folded row behind.
     @Test func turningMotionOffEndsAFold() throws {
         let (controller, window) = makeList()
@@ -747,6 +711,48 @@ struct ChatTurnFoldMotionTests {
         rebuilt.finishAnimations()
         layOut(rebuilt)
         #expect(rebuilt.displayGap(of: toggle.id) == 40)
+    }
+
+    /// Opening a turn while its end still folds into its row from above
+    /// ends that fold, and opens the turn from the row like any other.
+    @Test(arguments: [0.2, 0.6]) func openingATurnAsItsEndFoldsOpensItFromTheRow(fraction: Double) throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: ease.start + ease.duration * fraction)
+
+        controller.toggle(rowID: toggle.id, turnKey: "u1", isExpanding: true)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: true)] + work + [reply]))
+        layOut(controller)
+        let opening = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: opening.start)
+        #expect(work.allSatisfy { controller.displayHeight(of: $0.id) < 0.5 && controller.opacity(of: $0.id)! < 0.01 })
+        for step in 1...10 {
+            controller.runAnimationFrame(at: opening.start + opening.duration * Double(step) / 10)
+            layOut(controller)
+            let row = try #require(rowFrame(of: toggle.id, in: controller))
+            for id in work.map(\.id) where controller.displayHeight(of: id) > 0 {
+                #expect(try #require(rowFrame(of: id, in: controller)).minY >= row.maxY - 0.5, "\(id) at step \(step)")
+            }
+        }
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(work.allSatisfy { controller.displayGap(of: $0.id) == 8 && controller.foldContentTop(of: $0.id) == nil })
+        #expect(work.allSatisfy { controller.opacity(of: $0.id) == 1 })
+        #expect(controller.displayGap(of: toggle.id) == 40)
     }
 
     /// A row's own frame, without the room its host keeps for chips.

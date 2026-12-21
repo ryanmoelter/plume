@@ -598,7 +598,7 @@ final class ChatListController: NSObject {
         if allowsDepartures { startDepartures(from: previous, staying: next) }
         let toggledRow = pendingToggle.flatMap { $0.isExpanding ? $0.rowID : nil }
         settleToggle()
-        var returned: Set<String> = []
+        var returned = endFoldsIntoOpenedRows(next)
         var returnedFolds: [String: ChatFoldRun.Frame] = [:]
         for (id, departure) in departing where next[id] != nil {
             if departure.isFold, foldsMove, let host = hosts[id] {
@@ -1484,6 +1484,24 @@ final class ChatListController: NSObject {
         }
         model.setWithheld(true, for: run.waiting)
         applyFold(key, at: CACurrentMediaTime())
+    }
+
+    /// Ends at once each run folding into a summary row from above that now
+    /// opens, since the row's work opens below it. Returns the run's rows
+    /// that stay, to open from the row like any other.
+    private func endFoldsIntoOpenedRows(_ next: [String: Item]) -> Set<String> {
+        var ended: Set<String> = []
+        for (key, run) in folds where !run.isOpening {
+            guard let summary = run.summary, case .piece(let piece)? = next[summary.id],
+                  piece.content.isExpandedFoldSummary else { continue }
+            finishFold(key, at: lastFrame ?? CACurrentMediaTime())
+            for row in run.rows where next[row.id] != nil {
+                model.setGapOffset(0, for: row.id)
+                hosts[row.id]?.view.alphaValue = 1
+                ended.insert(row.id)
+            }
+        }
+        return ended
     }
 
     /// Draws a run where it stands.
