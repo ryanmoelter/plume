@@ -593,11 +593,18 @@ enum ChatTurnCollapse {
     /// and for a slash command's expansion after it, which no turn hides. A
     /// question or plan belongs to the turn it ends.
     static func turnKey(containing messageID: String, in messages: [ChatMessage]) -> String? {
-        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return nil }
+        guard let index = messages.firstIndex(where: { $0.id == messageID }),
+              let opener = openerIndex(ofWorkAt: index, in: messages) else { return nil }
+        return turnKey(openedBy: messages[opener])
+    }
+
+    /// The index of the message opening the turn whose work holds the one
+    /// at `index`.
+    private static func openerIndex(ofWorkAt index: Int, in messages: [ChatMessage]) -> Int? {
         let openers = openerIndices(in: messages)
         guard isAsk(messages[index]) || !openers.contains(index), let opener = openers.last(where: { $0 < index }),
               index >= workStart(openedAt: opener, in: messages) else { return nil }
-        return turnKey(openedBy: messages[opener])
+        return opener
     }
 
     /// The id of the question or plan call that ends a turn, which keys the
@@ -618,7 +625,8 @@ enum ChatTurnCollapse {
 
     /// The group that hides a piece in a turn shown in two steps: the
     /// group opening at the first block of the piece's run, which nothing
-    /// the turn shows breaks. Nil for a piece the turn shows. `groupIDs`,
+    /// the turn shows breaks and which starts no earlier than the turn's
+    /// work. Nil for a piece the turn shows. `groupIDs`,
     /// when given, limits the answer to groups the list draws.
     ///
     /// It needs no plan, so find can name the group inside a collapsed turn
@@ -632,10 +640,11 @@ enum ChatTurnCollapse {
         guard groupIDs?.isEmpty != true, pieceID.hasPrefix(messageID + "/"),
               let index = messages.lastIndex(where: { $0.id == messageID }),
               let block = Int(pieceID.dropFirst(messageID.count + 1).prefix { $0.isNumber }),
-              messages[index].blocks.indices.contains(block) else { return nil }
+              messages[index].blocks.indices.contains(block),
+              let opener = openerIndex(ofWorkAt: index, in: messages) else { return nil }
         var runStart: String?
         func drawn(_ id: String?) -> String? { id.flatMap { groupIDs?.contains($0) != false ? $0 : nil } }
-        for position in stride(from: index, through: 0, by: -1) {
+        for position in (workStart(openedAt: opener, in: messages)...index).reversed() {
             let message = messages[position]
             let last = position == index ? block : message.blocks.count - 1
             for blockIndex in stride(from: last, through: 0, by: -1) {

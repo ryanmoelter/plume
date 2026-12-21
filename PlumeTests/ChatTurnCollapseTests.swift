@@ -1722,6 +1722,47 @@ struct ChatTurnCollapseTests {
         #expect(ChatTurnCollapse.groupID(hiding: "a1/1/0", messageID: "a1", in: liveTurn) == nil)
     }
 
+    /// The run stops where the turn's work starts, so work right after an
+    /// input that opened the turn, or a command's expansion, never names a
+    /// group in the message that did. Each answer is a group the list draws.
+    @Test func theGroupHidingAPieceNeverReachesPastItsTurnsWork() {
+        let work = message("a1", .assistant, [toolCall("t1")], at: 5)
+        let note = injected("note", .taskNotification, at: 4)
+        let woken = [
+            message("u0", .user, [.markdown("Go")], at: 0),
+            message("a0", .assistant, [.markdown("Started it.")], at: 1, stop: endTurn),
+            note, work
+        ]
+        let command = [
+            message("u1", .user, [.injected(.slashCommand(name: "/debug"), text: "<command-name>/debug</command-name>")], at: 0),
+            injected("body", .skill(name: "debug"), at: 1),
+            work
+        ]
+        for messages in [woken, command] {
+            let drawn = pieces(messages, status: .working).map(\.id)
+            #expect(drawn.contains("a1/0/group"))
+            #expect(ChatTurnCollapse.groupID(hiding: "a1/0", messageID: "a1", in: messages) == "a1/0/group")
+        }
+        #expect(ChatTurnCollapse.groupID(hiding: "note/0", messageID: "note", in: woken) == nil)
+        #expect(ChatTurnCollapse.groupID(hiding: "body/0", messageID: "body", in: command) == nil)
+    }
+
+    /// A question ends the turn before it, its message's later calls
+    /// included, so the next turn's work never names a group there.
+    @Test func callsAfterAQuestionInItsOwnMessageStayInTheTurnItEnds() {
+        var messages = askedTurn(answered: true)
+        messages[2].blocks.append(toolCall("late", result: "ok"))
+        messages.insert(message("b1", .assistant, [toolCall("t9", result: "ok")], at: 65), at: 3)
+        let late = messages[2].blocks.count - 1
+        let ask = messages[2].id
+        let drawn = pieces(messages, policy: .init(overrides: ["u1": true, "q": true])).map(\.id)
+        for (id, block) in [(ask, late), ("b1", 0)] {
+            let group = ChatTurnCollapse.groupID(hiding: "\(id)/\(block)", messageID: id, in: messages)
+            #expect(group == "\(id)/\(block)/group")
+            #expect(drawn.contains("\(id)/\(block)/group"))
+        }
+    }
+
     /// A piece the live turn shows, such as its text, is in no group.
     @Test func theGroupHidingAPieceOpensAtOrBeforeIt() {
         let groups: Set<String> = ["a1/0/group", "a1/2/group"]
