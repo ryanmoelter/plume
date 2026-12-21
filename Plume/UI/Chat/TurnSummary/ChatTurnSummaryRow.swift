@@ -4,7 +4,13 @@ import SwiftUI
 /// row, as a piece of its own so the list measures it.
 enum ChatTurnSummaryPiece {
     /// `key` is the turn's key or the group's id.
-    static func id(_ key: String) -> String { "\(key)/summary" }
+    static func id(_ key: String) -> String { "\(key)\(idSuffix)" }
+    private static let idSuffix = "/summary"
+
+    /// The key a bullets piece's id names, or `pieceID` itself.
+    static func key(of pieceID: String) -> String {
+        pieceID.hasSuffix(idSuffix) ? String(pieceID.dropLast(idSuffix.count)) : pieceID
+    }
 
     /// The piece after a collapsed row that carries bullets, else nil.
     static func piece(

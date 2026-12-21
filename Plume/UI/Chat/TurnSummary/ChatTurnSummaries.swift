@@ -155,23 +155,21 @@ final class ChatTurnSummaries {
                    let candidate = candidate(for: toggle, in: context) {
                     next[key] = candidate
                 }
-                toggles[id]?.summary = shown(for: key, mode: mode, isFinished: toggle.activity == nil)
+                let summary = shown(for: key, mode: mode, isFinished: toggle.activity == nil)
+                if toggle.summary != summary { toggles[id]?.summary = summary }
             }
         }
         visit(&plan.earlier.toggles, always: false)
         visit(&plan.newest.toggles, always: true)
+        // By id, and written only where one has a summary: a write copies
+        // the plan, which every earlier turn shares with `PlanCache`.
+        let read = visibleGroupIDs.union(queue).union([plan.newest.liveGroup?.id].compactMap(\.self))
         func visitGroups(in turns: inout ChatTurnCollapse.Turns) {
-            for messageID in turns.groupedMessageIDs {
-                for (block, group) in turns.members[messageID]?.groups ?? [:] {
-                    let key = group.id
-                    if group.activity != nil || isVisible(key, rowID: key) || queue.contains(key),
-                       let candidate = candidate(for: group, in: context) {
-                        next[key] = candidate
-                    }
-                    turns.members[messageID]?.groups[block]?.summary = shown(
-                        for: key, mode: mode, isFinished: group.activity == nil
-                    )
-                }
+            for key in read.union(summaries.keys) {
+                guard let (place, group) = turns.group(id: key) else { continue }
+                if read.contains(key), let candidate = candidate(for: group, in: context) { next[key] = candidate }
+                let summary = shown(for: key, mode: mode, isFinished: group.activity == nil)
+                if group.summary != summary { turns.members[place.messageID]?.groups[place.block]?.summary = summary }
             }
         }
         visitGroups(in: &plan.earlier)
@@ -223,12 +221,15 @@ final class ChatTurnSummaries {
             && isVisible(toggle.turnKey, rowID: ChatTurnCollapse.toggleID(toggle.turnKey)) {
             candidates[toggle.turnKey] = candidate(for: toggle, in: context)
         }
-        for turns in [context.plan.earlier, context.plan.newest] {
-            for group in turns.groupedMessageIDs.lazy.compactMap({ turns.members[$0] }).flatMap(\.groups.values)
-            where candidates[group.id] == nil && isVisible(group.id, rowID: group.id) {
-                candidates[group.id] = candidate(for: group, in: context)
-            }
+        for id in visibleGroupIDs where candidates[id] == nil {
+            guard let group = (context.plan.newest.group(id: id) ?? context.plan.earlier.group(id: id))?.group else { continue }
+            candidates[id] = candidate(for: group, in: context)
         }
+    }
+
+    /// The groups whose row or bullets are on screen.
+    private var visibleGroupIDs: Set<String> {
+        Set(visiblePieceIDs.lazy.map(ChatTurnSummaryPiece.key(of:)).filter(ChatTurnCollapse.Group.isID))
     }
 
     private func isVisible(_ key: String, rowID: String) -> Bool {
@@ -241,7 +242,8 @@ final class ChatTurnSummaries {
         index(of: key, in: messages) ?? messages.lastIndex(where: { ChatTurnCollapse.askID(of: $0) == key })
     }
 
-    /// The turn's work: the messages after the one that opened it.
+    /// The turn's work: the messages after the one that opened it. Nil
+    /// while its reply streams, since each chunk would ask again.
     private func candidate(for toggle: ChatTurnCollapse.Toggle, in context: Context) -> Candidate? {
         let key = toggle.turnKey
         let messages = context.messages
@@ -250,6 +252,7 @@ final class ChatTurnSummaries {
         while end < messages.count, context.plan.member(messages[end].id)?.turnKey == key { end += 1 }
         guard end > opener + 1 else { return nil }
         let work = messages[(opener + 1)..<end]
+        guard work.last?.isLive != true else { return nil }
         let isInterrupted = end < messages.count && messages[end].isInterruption
         let asked = work.last(where: { $0.role == .assistant }).flatMap(ChatTurnDigest.Ask.init)
         return Candidate(

@@ -708,14 +708,51 @@ struct ChatTurnSummaryTests {
             == "collapsed: Worked for 0s, summary: Fixed the flaky login test")
     }
 
-    @Test func aTurnEndedByAStreamingReplyIsSummarizedAsFinished() async {
+    /// The turn has its row while its reply still streams, and every chunk
+    /// changes its work. The one ask waits for the whole reply, and is a
+    /// finished turn's though the tab still reads working.
+    @Test func aStreamingReplyIsSummarizedOnceItEnds() async {
         let model = StubTurnSummaryModel()
         model.replies = [.success("Fixed the flaky login test")]
         let store = makeStore(model)
-        let streaming = liveTurn + [message("a2", .assistant, [.markdown("Fixed the")], stop: "end_turn", isLive: true)]
-        let toggle = await annotate(store, streaming, status: .working, mode: .oneLine)
+        for text in ["Fixed", "Fixed the", "Fixed the race"] {
+            let streaming = liveTurn + [message("a2", .assistant, [.markdown(text)], stop: "end_turn", isLive: true)]
+            let toggle = await annotate(store, streaming, status: .working, mode: .oneLine)
+            #expect(toggle != nil)
+            #expect(toggle?.summary == nil)
+        }
+        #expect(store.requestCount == 0)
+
+        let toggle = await annotate(store, finishedTurn, status: .working, mode: .oneLine)
         #expect(toggle?.summary == .oneLine("Fixed the flaky login test"))
         #expect(model.finished == [true])
+    }
+
+    /// A group off screen keeps its summary for when it is scrolled to, and
+    /// a group scrolled to before the next rebuild is asked about.
+    @Test func onlyVisibleGroupsOfAnExpandedTurnAreRead() async {
+        let model = StubTurnSummaryModel()
+        model.replies = [.success("Read the test")]
+        let store = makeStore(model)
+        let messages = finishedTurn + [
+            message("u2", .user, [.markdown("Now the docs")]),
+            message("b1", .assistant, [call("t9", detail: "README.md", result: "ok")])
+        ]
+        func annotated() -> ChatTurnCollapse.Plan {
+            var built = plan(messages, status: .awaitingReply, expanded: true)
+            store.annotate(&built, messages: messages, mode: .oneLine)
+            store.commit()
+            return built
+        }
+        store.setVisiblePieceIDs([])
+        _ = annotated()
+        #expect(store.candidateKeys == ["u2"])
+        store.setVisiblePieceIDs(["a1/0/group"])
+        #expect(store.candidateKeys == ["u2", "a1/0/group"])
+        await store.idle()
+        store.setVisiblePieceIDs([])
+        #expect(annotated().member("a1")?.groups[0]?.summary == .oneLine("Read the test"))
+        #expect(store.candidateKeys == ["u2"])
     }
 
     @Test func aTurnOffScreenIsNotAskedAbout() async {

@@ -138,9 +138,6 @@ enum ChatTurnCollapse {
     struct Turns: Equatable {
         /// Every message in a turn's work, by id.
         var members: [String: Member] = [:]
-        /// The members with group rows, in order, so a reader of groups
-        /// skips the rest.
-        var groupedMessageIDs: [String] = []
         /// The toggle row each turn opens with, keyed by the id of the
         /// turn's first message.
         var toggles: [String: Toggle] = [:]
@@ -167,6 +164,11 @@ enum ChatTurnCollapse {
             liveGroupPlace.flatMap { members[$0.messageID]?.groups[$0.block] }
         }
 
+        func group(id: String) -> (place: GroupPlace, group: Group)? {
+            guard let place = GroupPlace(groupID: id), let group = members[place.messageID]?.groups[place.block] else { return nil }
+            return (place, group)
+        }
+
         mutating func updateLiveGroup(_ change: (inout Group) -> Void) {
             guard let place = liveGroupPlace, var group = members[place.messageID]?.groups[place.block] else { return }
             change(&group)
@@ -186,6 +188,19 @@ enum ChatTurnCollapse {
     struct GroupPlace: Equatable {
         var messageID: String
         var block: Int
+
+        init(messageID: String, block: Int) {
+            self.messageID = messageID
+            self.block = block
+        }
+
+        /// The place `Group.id(messageID:block:)` names. Nil for any other id.
+        init?(groupID: String) {
+            guard Group.isID(groupID) else { return nil }
+            let path = groupID.dropLast(Group.idSuffix.count)
+            guard let slash = path.lastIndex(of: "/"), let block = Int(path[path.index(after: slash)...]) else { return nil }
+            self.init(messageID: String(path[..<slash]), block: block)
+        }
     }
 
     /// One call of the live turn, as its row would name it.
@@ -235,8 +250,9 @@ enum ChatTurnCollapse {
         /// The on-device summary of the run. Set by `ChatTurnSummaries`.
         var summary: TurnSummaryDisplay?
 
-        static func id(messageID: String, block: Int) -> String { "\(messageID)/\(block)/group" }
-        static func isID(_ id: String) -> Bool { id.hasSuffix("/group") }
+        static let idSuffix = "/group"
+        static func id(messageID: String, block: Int) -> String { "\(messageID)/\(block)\(idSuffix)" }
+        static func isID(_ id: String) -> Bool { id.hasSuffix(idSuffix) }
     }
 
     /// What a turn's row and a group's row read: activity while live,
@@ -412,7 +428,6 @@ enum ChatTurnCollapse {
         for message in work {
             var member = Member(turnKey: key)
             member.groups = steps.groups[message.id] ?? [:]
-            if !member.groups.isEmpty { turns.groupedMessageIDs.append(message.id) }
             if let blocks = steps.hiddenBlocks[message.id] {
                 member.hiddenBlocks = blocks
                 member.isHidden = member.groups.isEmpty && message.blocks.indices.allSatisfy {
