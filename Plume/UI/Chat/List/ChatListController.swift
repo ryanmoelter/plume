@@ -329,7 +329,8 @@ final class ChatListController: NSObject {
     private var foldOfRow: [String: String] = [:]
     private var foldCount = 0
     /// Where the text of each row back from a fold without opening as one
-    /// sat in its frame. It settles as the row's height eases.
+    /// sat in its frame, and the start of the height ease it settles on. A
+    /// new ease carries on from where the text is drawn.
     private var returningContentTops: [String: (top: CGFloat, easeStart: TimeInterval)] = [:]
     /// The far gap a run's first row drew as it came back from the run, which
     /// the run's next row takes only as that row's own gap settles.
@@ -1254,7 +1255,9 @@ final class ChatListController: NSObject {
                 model.setDisplayHeight(value, for: key)
                 host.state.containerHeight = value
                 if let returning = returningContentTops[key] {
-                    host.state.foldContentTop = returning.top * (1 - ease.progress(at: now))
+                    let top = returning.easeStart == ease.start ? returning.top : host.state.foldContentTop ?? 0
+                    returningContentTops[key] = (top, ease.start)
+                    host.state.foldContentTop = top * (1 - ease.progress(at: now))
                 }
                 if arriving.contains(key) {
                     host.view.alphaValue = ease.progress(at: now)

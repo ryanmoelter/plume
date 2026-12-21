@@ -956,6 +956,31 @@ struct ChatTurnFoldMotionTests {
         #expect(controller.foldContentTop(of: id) == nil)
     }
 
+    /// A new height ease mid-settle carries the text on from where it is.
+    @Test func reEasingAReturningRowKeepsItsText() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let id = try bringBackByJump(into: controller)
+        let full = try #require(controller.foldContentTop(of: id))
+        let ease = try #require(controller.heightEase(of: id))
+        controller.runAnimationFrame(at: ease.start + ease.duration / 2)
+        let half = try #require(controller.foldContentTop(of: id))
+        try #require(half < full - 0.5)
+        controller.reportMeasurement(controller.displayHeight(of: id) + 30, for: id)
+        layOut(controller)
+        let again = try #require(controller.heightEase(of: id))
+        try #require(again.start != ease.start)
+        controller.runAnimationFrame(at: again.start)
+        #expect(abs(try #require(controller.foldContentTop(of: id)) - half) < 0.5)
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(controller.foldContentTop(of: id) == nil)
+    }
+
     /// A row's own frame, without the room its host keeps for chips.
     private func rowFrame(of id: String, in controller: ChatListController) -> CGRect? {
         controller.hostFrame(of: id)?.insetBy(dx: 0, dy: ChatListItemState.overhang)
