@@ -75,15 +75,16 @@ struct AntigravityQuotaStrip: View, ThemedView {
         let width = sidebar
             ? (short ? StatuslineMeterWidth.sidebarShortQuota : StatuslineMeterWidth.sidebarQuota)
             : (short ? StatuslineMeterWidth.shortQuota : StatuslineMeterWidth.quota)
+        let pacing = window.windowLength.flatMap {
+            QuotaFreshness.pacing(resetsAt: window.resetsAt, now: clock.now, window: $0)
+        }
         return StackedMeter(
             reading: "\(QuotaFreshness.resetLabel(resetsAt: window.resetsAt, now: clock.now, fallback: window.windowLabel)) \(window.usedPercent)%",
             fraction: StatuslineMeterMath.fraction(percent: Double(window.usedPercent)),
             barWidth: width,
-            attention: StatuslineAttention.attention(percent: Double(window.usedPercent)),
+            attention: StatuslineAttention.quotaAttention(percent: Double(window.usedPercent), pacing: pacing),
             showsReading: showsReading,
-            pacing: window.windowLength.flatMap {
-                QuotaFreshness.pacing(resetsAt: window.resetsAt, now: clock.now, window: $0)
-            },
+            pacing: pacing,
             readingAlignment: sidebar ? .leading : .center,
             isStale: isStale
         )

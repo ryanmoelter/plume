@@ -42,3 +42,25 @@ struct StatuslineAttentionTests {
         #expect(StatuslineAttention.attention(contextTokens: nil, percent: nil) == .neutral)
     }
 }
+
+@MainActor
+struct QuotaAttentionTests {
+    @Test func behindPaceStaysNeutralInTheYellowBand() {
+        #expect(StatuslineAttention.quotaAttention(percent: 80, pacing: 0.95) == .neutral)
+    }
+
+    @Test func aheadOfOrOnPaceKeepsYellow() {
+        #expect(StatuslineAttention.quotaAttention(percent: 80, pacing: 0.5) == .yellow)
+        #expect(StatuslineAttention.quotaAttention(percent: 80, pacing: 0.8) == .yellow)
+    }
+
+    @Test func nearTheLimitStaysRedBehindPace() {
+        #expect(StatuslineAttention.quotaAttention(percent: 92, pacing: 0.97) == .red)
+    }
+
+    @Test func unknownPaceUsesThePlainThreshold() {
+        #expect(StatuslineAttention.quotaAttention(percent: 80, pacing: nil) == .yellow)
+        #expect(StatuslineAttention.quotaAttention(percent: 95, pacing: nil) == .red)
+        #expect(StatuslineAttention.quotaAttention(percent: 10, pacing: 0.0) == .neutral)
+    }
+}
