@@ -55,6 +55,7 @@ enum ChatTurnCollapse {
             isEnabled != other.isEnabled
                 || collapsesFinishedTurns != other.collapsesFinishedTurns
                 || overrides[key] != other.overrides[key]
+                || groupOverrides[key] ?? [:] != other.groupOverrides[key] ?? [:]
         }
     }
 

@@ -944,12 +944,10 @@ enum ChatReveal {
         // piece starts.
         var uncoveredFrom: [String: Double] = [:]
         for piece in current where changed.contains(piece.messageID) && piece.role == .assistant
-            && !piece.content.isActivityIndicator {
+            && !piece.content.isActivityIndicator && !piece.isOutsideReveal {
             let id = piece.messageID
             guard !stopped.contains(id), let reached = position(id) else { continue }
-            guard let before = old[piece.id] else {
-                // A piece with nothing to reveal, such as the live group,
-                // which stays out of the reveal at offset 0, moves nothing.
+            guard let before = old[piece.id], !before.isOutsideReveal else {
                 if piece.revealLength > 0, uncoveredFrom[id] == nil { uncoveredFrom[id] = Double(piece.revealOffset) }
                 continue
             }

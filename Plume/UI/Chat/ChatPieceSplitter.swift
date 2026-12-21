@@ -787,8 +787,12 @@ enum ChatPieceSplitter {
             // indicator, which shows without waiting for the reveal, and so
             // do its bullets.
             defer { followsLiveGroup = if case .turnGroup(let group) = piece.content { group.activity != nil } else { false } }
-            if case .turnGroup(let group) = piece.content, group.activity != nil { return piece }
-            if followsLiveGroup, case .turnSummary = piece.content { return piece }
+            piece.isOutsideReveal = switch piece.content {
+            case .turnGroup(let group): group.activity != nil
+            case .turnSummary: followsLiveGroup
+            default: false
+            }
+            guard !piece.isOutsideReveal else { return piece }
             piece.revealOffset = offset
             piece.revealLength = piece.selectableLength
             offset += piece.revealLength

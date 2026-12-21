@@ -1467,6 +1467,43 @@ struct ChatTurnCollapseTests {
         #expect(ChatReveal.rebasedPositions(previous: before, current: after, changed: ["a1"]) { _ in length } == ["a1": length])
     }
 
+    /// The live group stands outside the reveal, so nothing it does moves
+    /// the text above it: a second call landing, the reader opening it, or a
+    /// prompt on its last call being answered.
+    @Test func aMessageKeepsItsRevealWhileItsLiveGroupChanges() {
+        let user = message("u1", .user, [.markdown("Fix it")], at: 0)
+        func reply(_ calls: [ChatBlock]) -> ChatMessage {
+            message("a1", .assistant, [.markdown("Looking at the tests now.")] + calls, at: 2)
+        }
+        let one = pieces([user, reply([toolCall("t1")])], status: .working)
+        let two = [user, reply([toolCall("t1"), toolCall("t2")])]
+        let parked = pieces(two, status: .permissionNeeded)
+        let folded = pieces(two, status: .working)
+        let opened = pieces(two, status: .working, policy: .init(groupOverrides: ["u1": ["a1/1/group": true]]))
+        #expect(parked.contains { $0.id == "a1/2" })
+        #expect(opened.contains { $0.id == "a1/2" })
+        let length = Double("Looking at the tests now.".utf16.count)
+        for (before, after) in [(one, folded), (parked, folded), (folded, opened), (opened, folded)] {
+            for position in [length, 7] {
+                let rebased = ChatReveal.rebasedPositions(previous: before, current: after, changed: ["a1"]) { _ in position }
+                #expect(rebased == ["a1": position])
+            }
+        }
+    }
+
+    /// Opening a group puts back work the reader has already passed, so its
+    /// turn's messages jump rather than reveal it.
+    @Test func togglingAGroupNamesItsTurnsMessages() {
+        let policy = ChatTurnCollapse.Policy(overrides: ["u1": true])
+        var opened = policy
+        opened.groupOverrides = ["u1": ["a1/2/group": true]]
+        let plan = ChatTurnCollapse.plan(for: conversation, status: .awaitingReply, policy: opened)
+        #expect(plan.messageIDs(toggledSince: policy, by: opened) == ["a1", "a2", "a3"])
+        var emptied = policy
+        emptied.groupOverrides = ["u1": [:]]
+        #expect(plan.messageIDs(toggledSince: policy, by: emptied).isEmpty)
+    }
+
     @Test func aRebasedRevealPicksUpFromItsNewPosition() {
         guard AppSettings.shared.animateCharacterReveal else { return }
         let model = ChatRevealModel()
