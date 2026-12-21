@@ -615,8 +615,9 @@ final class ChatListController: NSObject {
         let openings = allowsDepartures && foldsMove
             ? openingPieces(previous: previous, returned: Set(returnedFolds.keys), toggled: toggledRow) : []
         var departuresAfter: [String?: [Departure]] = [:]
+        // One leaving after a piece that leaves too goes right after it.
         for departure in departing.values {
-            let after = departure.after.flatMap { next[$0] == nil ? nil : $0 }
+            let after = departure.after.flatMap { next[$0] != nil || departing[$0] != nil ? $0 : nil }
             departuresAfter[after, default: []].append(departure)
         }
         func appendDepartures(after id: String?) {
@@ -625,6 +626,7 @@ final class ChatListController: NSObject {
                 // Its inset is folded into the collapsing height, so the
                 // content below closes up continuously.
                 layoutItems.append(ChatLayoutItem(id: piece.id, estimatedHeight: 0))
+                appendDepartures(after: piece.id)
             }
         }
         handedOverCaptions = [:]

@@ -755,6 +755,35 @@ struct ChatTurnFoldMotionTests {
         #expect(controller.displayGap(of: toggle.id) == 40)
     }
 
+    /// Closing a turn while one of its groups still folds keeps that group's
+    /// rows where they were, above the turn's row.
+    @Test func closingATurnMidGroupFoldKeepsTheGroupsRowsInPlace() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let text = piece("a0/0", content: .markdown(.paragraph("Looking."), index: 0))
+        let step = piece("a1/0", content: .markdown(.paragraph("A step the group shows."), index: 0))
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + [text, step]))
+        layOut(controller)
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: earlier + [text]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: step.id))
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.05)
+        try #require(controller.realizedIDs.contains(step.id))
+
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: false), reply]))
+        layOut(controller)
+        let replyTop = try #require(rowFrame(of: reply.id, in: controller)).minY
+        #expect(try #require(rowFrame(of: step.id, in: controller)).maxY <= replyTop + 0.5)
+        #expect(try #require(rowFrame(of: step.id, in: controller)).minY >= #require(rowFrame(of: text.id, in: controller)).minY)
+    }
+
     /// A row's own frame, without the room its host keeps for chips.
     private func rowFrame(of id: String, in controller: ChatListController) -> CGRect? {
         controller.hostFrame(of: id)?.insetBy(dx: 0, dy: ChatListItemState.overhang)
