@@ -594,6 +594,7 @@ final class ChatListController: NSObject {
             next[piece.id] = .piece(piece)
         }
         if allowsDepartures { startDepartures(from: previous, staying: next) }
+        let toggledRow = pendingToggle.flatMap { $0.isExpanding ? $0.rowID : nil }
         settleToggle()
         var returned: Set<String> = []
         var returnedFolds: [String: ChatFoldRun.Frame] = [:]
@@ -610,7 +611,7 @@ final class ChatListController: NSObject {
             returned.insert(id)
         }
         let openings = allowsDepartures && foldsMove
-            ? openingPieces(previous: previous, returned: Set(returnedFolds.keys)) : []
+            ? openingPieces(previous: previous, returned: Set(returnedFolds.keys), toggled: toggledRow) : []
         var departuresAfter: [String?: [Departure]] = [:]
         for departure in departing.values {
             let after = departure.after.flatMap { next[$0] == nil ? nil : $0 }
@@ -1384,9 +1385,11 @@ final class ChatListController: NSObject {
         }
     }
 
-    /// The runs of pieces a summary row the reader just expanded brings
-    /// back, those still folding away included.
-    private func openingPieces(previous: [ChatPiece], returned: Set<String>) -> [[ChatPiece]] {
+    /// The runs of pieces the summary row the reader just expanded brings
+    /// back, those still folding away included. Rows any other summary row
+    /// opens arrive the plain way, so a setting that opens every turn moves
+    /// nothing.
+    private func openingPieces(previous: [ChatPiece], returned: Set<String>, toggled: String?) -> [[ChatPiece]] {
         // A jump into what opens needs its rows in place.
         guard !previous.isEmpty, pendingJump == nil, pendingText == nil else { return [] }
         var before: [String: ChatPiece] = [:]
@@ -1404,7 +1407,8 @@ final class ChatListController: NSObject {
             if !run.isEmpty { runs.append(run) }
             run = []
             if case .turnGroup? = opener?.content { opener = nil }
-            if piece.content.isExpandedFoldSummary, let was = before[piece.id], !was.content.isExpandedFoldSummary {
+            if piece.id == toggled, piece.content.isExpandedFoldSummary, let was = before[piece.id],
+               !was.content.isExpandedFoldSummary {
                 opener = piece
             }
         }

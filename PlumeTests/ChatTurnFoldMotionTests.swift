@@ -519,6 +519,7 @@ struct ChatTurnFoldMotionTests {
         controller.finishAnimations()
         layOut(controller)
 
+        controller.toggle(rowID: turnRow(isExpanded: true).id, turnKey: "u1", isExpanding: true)
         controller.update(ChatListInputs(pieces: open, arrivals: Set(work.map(\.id))))
         layOut(controller)
         let ease = try #require(controller.heightEase(of: "a0/0"))
@@ -663,6 +664,39 @@ struct ChatTurnFoldMotionTests {
         } else {
             #expect(abs(try #require(rowFrame(of: row, in: controller)).minY - 40 - clip.bounds.minY) < 41)
         }
+    }
+
+    /// Opening every turn at once, as turning off "Collapse each turn's
+    /// work" does, moves only the turn the reader toggled.
+    @Test func onlyTheToggledRowOpensInMotion() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        func turn(_ key: String, isExpanded: Bool) -> (row: ChatPiece, work: [ChatPiece], reply: ChatPiece) {
+            var row = turnRow(isExpanded: isExpanded)
+            row.id = ChatTurnCollapse.toggleID(key)
+            row.content = .turnToggle(ChatTurnCollapse.Toggle(turnKey: key, isExpanded: isExpanded, duration: 9))
+            var pieces = said("\(key)a", 2, topInset: 8) + [piece("\(key)r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)]
+            for index in pieces.indices { pieces[index].turnKey = key }
+            row.turnKey = key
+            return (row, Array(pieces.dropLast()), pieces.last!)
+        }
+        let (first, second) = (turn("u1", isExpanded: false), turn("u2", isExpanded: false))
+        controller.update(ChatListInputs(pieces: said("e", 3) + [first.row, first.reply, second.row, second.reply]))
+        layOut(controller)
+        layOut(controller)
+
+        let (opened, alsoOpened) = (turn("u1", isExpanded: true), turn("u2", isExpanded: true))
+        controller.toggle(rowID: opened.row.id, turnKey: "u1", isExpanding: true)
+        controller.update(ChatListInputs(
+            pieces: said("e", 3) + [opened.row] + opened.work + [opened.reply, alsoOpened.row] + alsoOpened.work + [alsoOpened.reply]
+        ))
+        layOut(controller)
+        #expect(opened.work.allSatisfy { controller.foldContentTop(of: $0.id) != nil })
+        #expect(alsoOpened.work.allSatisfy { controller.foldContentTop(of: $0.id) == nil && controller.heightEase(of: $0.id) == nil })
     }
 
     /// A row's own frame, without the room its host keeps for chips.
