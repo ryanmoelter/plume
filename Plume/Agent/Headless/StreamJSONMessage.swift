@@ -45,6 +45,34 @@ nonisolated struct RateLimitInfo: Equatable, Codable {
     /// The Fable weekly window, which the stream reports only on a Fable
     /// turn as `seven_day_overage_included`.
     var fable: Window?
+
+    nonisolated enum Status: String, Equatable {
+        case allowed
+        case allowedWarning = "allowed_warning"
+        case rejected
+    }
+
+    /// Nil for a payload that predates it, or a value added since.
+    var status: Status?
+    /// Which limit `status` and `resetsAt` describe: `five_hour` or
+    /// `seven_day`, among others.
+    var rateLimitType: String?
+    var resetsAt: Date?
+    /// `allowed` while extra usage can carry the session past a `rejected`
+    /// window.
+    var overageStatus: String?
+
+    /// A `rejected` window holds the account only when overage can't take
+    /// over: a session on overage reports `rejected` and keeps working.
+    var isBlocked: Bool {
+        status == .rejected && overageStatus != "allowed" && !isUsingOverage
+    }
+
+    /// The limit state stays off disk: a persisted `rejected` could outlive
+    /// its reset across a relaunch.
+    private enum CodingKeys: String, CodingKey {
+        case fiveHour, sevenDay, isUsingOverage, fable
+    }
 }
 
 nonisolated struct SessionInit: Equatable {
@@ -153,7 +181,15 @@ nonisolated struct TurnResult {
     let cacheReadInputTokens: Int?
     let cacheCreationInputTokens: Int?
     let outputTokens: Int?
-    let permissionDenials: Int
+    var permissionDenials: [PermissionDenial] = []
+    /// The API's `stop_reason` for the turn's last reply, such as `end_turn`.
+    var stopReason: String? = nil
+    /// Why the CLI ended the turn: `completed`, `blocking_limit`,
+    /// `max_turns`, `api_error`… — `docs/headless-protocol.md` lists them.
+    var terminalReason: String? = nil
+    /// The HTTP status of the API error that ended the turn, 429 for a
+    /// rate limit.
+    var apiErrorStatus: Int? = nil
 
     var contextUsedTokens: Int? {
         ContextUsage.total(
@@ -163,6 +199,14 @@ nonisolated struct TurnResult {
             output: outputTokens
         )
     }
+}
+
+/// A tool call the CLI refused without asking the host — a deny rule,
+/// `dontAsk`, or the auto mode classifier — from `result.permission_denials`.
+nonisolated struct PermissionDenial: Equatable {
+    let toolName: String
+    let toolUseID: String?
+    let input: [String: JSONValue]
 }
 
 /// Everything occupying the context window after a turn, from the four token

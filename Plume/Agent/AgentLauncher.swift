@@ -128,7 +128,10 @@ enum AgentLauncher {
         }
         let queued = queue(of: previous)
         guard !requiresEmptyQueue || queued.isEmpty else { return nil }
-        if let previous = previous as? HeadlessSession { persistLiveSettings(of: previous, to: tab) }
+        if let previous = previous as? HeadlessSession {
+            persistLiveSettings(of: previous, to: tab)
+            previous.carryTurnRecoveryToRelaunch()
+        }
         if let previous = previous as? AntigravitySession { persistLiveSettings(of: previous, to: tab) }
         if let antigravity = previous as? AntigravitySession {
             let savedReturned = antigravity.onHostMessagesReturned
@@ -163,6 +166,7 @@ enum AgentLauncher {
     ) -> (any AgentSession)? {
         let previous = AgentSessionManager.shared.existingSession(for: tab.id)
         let queued = resending + carriedQueue(queue(of: previous), resending: resending)
+        (previous as? HeadlessSession)?.carryTurnRecoveryToRelaunch()
         if previous != nil { AgentSessionManager.shared.closeSession(for: tab.id) }
         return resume(task: task, tab: tab, inheriting: previous, queued: queued) {
             launch(
@@ -457,6 +461,7 @@ enum AgentLauncher {
                 break
             }
         }
+        TurnCutOff.attach(to: session, tab: tab, isResuming: resumeSessionID != nil && fork == nil && !blocks.hasContent)
         if blocks.hasContent {
             session.submit(blocks: blocks)
         }

@@ -116,6 +116,10 @@ struct ToolCallRow: View, ThemedView {
                         .truncationMode(.tail)
                         .padding(.leading, Self.iconWidth + Self.iconSpacing)
                 }
+                if call.isBlockedByAutoMode {
+                    AutoModeBlockedTag(toolUseID: call.id)
+                        .padding(.leading, 4)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .font(typography.caption.font)

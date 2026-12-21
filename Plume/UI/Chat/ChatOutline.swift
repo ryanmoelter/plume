@@ -235,6 +235,7 @@ enum ChatOutlineBuilder {
             // rather than writing in it, and it marks where a turn was cut
             // short — which is exactly what a reader scans back for.
             if content == .interrupted { return .interruption }
+            if content == .limitContinue { return .prompt(content.markerLabel ?? "") }
             // A `!` command is the user acting on the conversation, not the
             // agent producing output, so it anchors the map the way a prompt
             // does. Only the command — its output is the agent's half.
