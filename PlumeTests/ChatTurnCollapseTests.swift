@@ -889,7 +889,7 @@ struct ChatTurnCollapseTests {
         #expect(plan.member("a1")?.groups[0] == ChatTurnCollapse.Group(
             id: "a1/0/group", turnKey: "u1", isExpanded: false,
             first: .init(messageID: "a1", block: 0), last: .init(messageID: "a1", block: 0),
-            startedAt: start.addingTimeInterval(2)
+            startedAt: start
         ))
         // The run starts with a1, and ends with a2, which only its call writes.
         #expect(plan.newest.liveGroup == ChatTurnCollapse.Group(
@@ -931,6 +931,38 @@ struct ChatTurnCollapseTests {
         #expect(settled.map { ChatTurnRow.controlValue(of: $0) } == "collapsed: Worked for 6s")
         #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(20))
         #expect(plan.newest.liveGroup.map { ChatTurnRow.controlValue(of: $0, at: start.addingTimeInterval(25)) } == "collapsed, live: Read: a file · 5s")
+    }
+
+    /// The transcript dates thinking by when it ended, and streaming
+    /// thinking not at all. The group counts from when what came before it
+    /// ended either way, so its clock never jumps as the thinking lands.
+    @Test func aGroupStartingWithThinkingCountsFromWhatCameBeforeIt() {
+        func messages(thoughtAt: TimeInterval?, then calls: [ChatBlock] = []) -> [ChatMessage] {
+            [
+                message("u1", .user, [.markdown("Go")], at: 0),
+                message("a1", .assistant, [toolCall("t1", result: "ok", answeredAt: start.addingTimeInterval(8))], at: 5),
+                message("a2", .assistant, [.markdown("Found it.")], at: 30),
+                message("a3", .assistant, [.thinking("hm")] + calls, at: thoughtAt, isLive: thoughtAt == nil)
+            ]
+        }
+        func started(_ messages: [ChatMessage]) -> TimeInterval? {
+            ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+                .newest.liveGroup?.startedAt?.timeIntervalSince(start)
+        }
+        #expect(started(messages(thoughtAt: nil)) == 30)
+        #expect(started(messages(thoughtAt: 50)) == 30)
+        #expect(started(messages(thoughtAt: 50, then: [toolCall("t2")])) == 30)
+    }
+
+    /// The turn's first thinking starts with the turn.
+    @Test func aTurnsFirstThinkingCountsFromTheTurnsStart() {
+        for (thoughtAt, isLive) in [(nil, true), (20, false)] as [(TimeInterval?, Bool)] {
+            let plan = ChatTurnCollapse.plan(for: [
+                message("u1", .user, [.markdown("Go")], at: 0),
+                message("a1", .assistant, [.thinking("hm")], at: thoughtAt, isLive: isLive)
+            ], status: .working, policy: .init())
+            #expect(plan.newest.liveGroup?.startedAt == start)
+        }
     }
 
     /// Codex items carry no times, so a group, like a Codex turn, reads
@@ -1102,7 +1134,7 @@ struct ChatTurnCollapseTests {
         #expect(plan.liveTurnStartedAt == workStart)
         #expect(plan.newest.live?.startedAt == workStart)
         #expect(plan.newest.liveGroup?.id == "a5/0/group")
-        #expect(plan.newest.liveGroup?.startedAt == start.addingTimeInterval(601))
+        #expect(plan.newest.liveGroup?.startedAt == workStart)
     }
 
     /// The tab started working after the turn ended, before the transcript

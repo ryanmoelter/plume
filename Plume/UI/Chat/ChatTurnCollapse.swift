@@ -193,6 +193,9 @@ enum ChatTurnCollapse {
         var id: String
         var activity: Activity
         var isAnswered = false
+        /// Made before the live group's run, or with no live group. The
+        /// group never names it.
+        var precedesLiveGroup = false
     }
 
     struct Member: Equatable {
@@ -395,13 +398,14 @@ enum ChatTurnCollapse {
         // work in two steps: text, and the runs between it behind groups. A
         // collapsed stopped turn hides all of it. A turn with nothing but
         // text to fold has nothing to show again.
+        let startedAt = turnStart(openedBy: opener, work: work, isLive: !hasStopped, policy: policy)
         let steps = if !folded.hidesWork {
             Steps()
         } else if hasStopped && !isExpanded {
             Steps(hiddenBlocks: folded.hiddenBlocks)
         } else {
             self.steps(
-                of: work, hiding: folded.hiddenBlocks, turnKey: key,
+                of: work, hiding: folded.hiddenBlocks, turnKey: key, startedAt: startedAt,
                 overrides: policy.groupOverrides[key] ?? [:], expandedByDefault: !policy.collapsesFinishedTurns
             )
         }
@@ -422,20 +426,16 @@ enum ChatTurnCollapse {
             let live = Live(
                 turnKey: key,
                 activity: activity(of: work, status: status),
-                startedAt: turnStart(openedBy: opener, work: work, isLive: true, policy: policy)
+                startedAt: startedAt
             )
             turns.live = live
-            turns.liveCalls = calls(in: work)
+            turns.liveCalls = calls(in: work, liveGroup: steps.trailing)
             turns.liveGroupPlace = steps.trailing
-            turns.updateLiveGroup { group in
-                group.activity = live.activity
-                group.startedAt = group.startedAt ?? live.startedAt
-            }
+            turns.updateLiveGroup { $0.activity = live.activity }
             return
         }
-        let start = turnStart(openedBy: opener, work: work, isLive: false, policy: policy)
         turns.toggles[messages[run.lowerBound].id] = Toggle(
-            turnKey: key, isExpanded: isExpanded, duration: duration(from: start, through: work)
+            turnKey: key, isExpanded: isExpanded, duration: duration(from: startedAt, through: work)
         )
         if isNewest, !isFinished || ending == .endedByReply { turns.isEndedByReply = true }
         if isFinished { turns.finishedMessageIDs.formUnion(work.map(\.id)) }
@@ -481,17 +481,22 @@ enum ChatTurnCollapse {
     }
 
     /// Every call `work` made, in order, for `ChatActivityPacer`.
-    static func calls(in work: ArraySlice<ChatMessage>) -> [Call] {
-        work.flatMap { message in
-            message.role != .assistant ? [] : message.blocks.compactMap { block -> Call? in
-                guard case .toolCall(let call) = block else { return nil }
-                return Call(
+    static func calls(in work: ArraySlice<ChatMessage>, liveGroup: GroupPlace?) -> [Call] {
+        var calls: [Call] = []
+        var isInLiveGroup = false
+        for message in work where message.role == .assistant || message.id == liveGroup?.messageID {
+            for (index, block) in message.blocks.enumerated() {
+                if liveGroup == GroupPlace(messageID: message.id, block: index) { isInLiveGroup = true }
+                guard message.role == .assistant, case .toolCall(let call) = block else { continue }
+                calls.append(Call(
                     id: call.id,
                     activity: activity(of: call),
-                    isAnswered: call.result != nil || !call.resultImages.isEmpty
-                )
+                    isAnswered: call.result != nil || !call.resultImages.isEmpty,
+                    precedesLiveGroup: !isInLiveGroup
+                ))
             }
         }
+        return calls
     }
 
     nonisolated static func activity(of call: ToolCall) -> Activity {
@@ -836,16 +841,25 @@ enum ChatTurnCollapse {
         of work: ArraySlice<ChatMessage>,
         hiding hidden: [String: IndexSet],
         turnKey: String,
+        startedAt: Date? = nil,
         overrides: [String: Bool] = [:],
         expandedByDefault: Bool = false
     ) -> Steps {
         var steps = Steps()
         var run: [(message: ChatMessage, index: Int)] = []
+        // When what the turn has done so far ended, and when it had as the
+        // run began.
+        var reached = startedAt
+        var reachedBeforeRun: Date?
+        func reach(_ date: Date?) {
+            guard let date else { return }
+            reached = max(reached ?? date, date)
+        }
         func close() {
             guard let first = run.first, let last = run.last else { return }
             let id = Group.id(messageID: first.message.id, block: first.index)
             let isExpanded = overrides[id] ?? expandedByDefault
-            let span = span(of: run)
+            let span = span(of: run, after: reachedBeforeRun)
             steps.groups[first.message.id, default: [:]][first.index] = Group(
                 id: id,
                 turnKey: turnKey,
@@ -865,11 +879,15 @@ enum ChatTurnCollapse {
             for (index, block) in message.blocks.enumerated() where ChatBlockSpacing.isRendered(block) {
                 let isText = if case .markdown = block { message.role == .assistant } else { false }
                 if hiddenHere.contains(index), !isText {
+                    if run.isEmpty { reachedBeforeRun = reached }
                     run.append((message, index))
                 } else {
                     close()
                 }
+                reach(message.timestamp)
+                if case .toolCall(let call) = block { reach(call.answeredAt ?? call.calledAt) }
             }
+            reach(message.lastWrittenAt)
         }
         if let first = run.first { steps.trailing = GroupPlace(messageID: first.message.id, block: first.index) }
         close()
@@ -877,15 +895,17 @@ enum ChatTurnCollapse {
     }
 
     /// A run's start is its first block's time, a call's own or else its
-    /// message's. Its end is the latest call or result in it, or the last
-    /// write of a message of the agent's it holds to the end, the way a
-    /// turn's ends.
-    static func span(of run: [(message: ChatMessage, index: Int)]) -> (start: Date?, end: Date?) {
+    /// message's. A run opening with thinking starts when what came before
+    /// it ended, since the transcript dates thinking by when it stopped, and
+    /// so does one whose first block has no time yet. Its end is the latest
+    /// call or result in it, or the last write of a message of the agent's
+    /// it holds to the end, the way a turn's ends.
+    static func span(of run: [(message: ChatMessage, index: Int)], after previousEnd: Date?) -> (start: Date?, end: Date?) {
         guard let first = run.first else { return (nil, nil) }
-        let start = if case .toolCall(let call) = first.message.blocks[first.index], let calledAt = call.calledAt {
-            calledAt
-        } else {
-            first.message.timestamp
+        let start = switch first.message.blocks[first.index] {
+        case .toolCall(let call): call.calledAt ?? first.message.timestamp ?? previousEnd
+        case .thinking: [previousEnd, first.message.timestamp].compactMap(\.self).min()
+        default: first.message.timestamp ?? previousEnd
         }
         var end: Date?
         func extend(_ date: Date?) {

@@ -114,7 +114,7 @@ struct ChatActivityPacer: Equatable {
             shown = nil
             shownAt = .distantPast
         }
-        for call in calls where seenCalls.insert(call.id).inserted {
+        for call in calls where seenCalls.insert(call.id).inserted && !call.precedesLiveGroup {
             enqueue(call.activity, at: now)
         }
         if let activity, activity != .working {

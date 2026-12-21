@@ -71,6 +71,40 @@ struct ChatActivityPacerTests {
         #expect(pacer.displayed(at: at(5 + ChatActivityPacer.leadIn)) == tool("Rm"))
     }
 
+    /// Groups came and went while the chat was away. The new live group
+    /// goes straight to its own call rather than flipping through theirs.
+    @Test func aGroupMetAfterATaskSwitchSkipsTheGroupsBeforeIt() {
+        func call(_ id: String, answered: Bool) -> ChatBlock {
+            var call = ToolCall(id: id, name: "Bash", summary: ToolCallSummary(name: "Bash", detail: id), input: .json("{}"))
+            call.result = answered ? "ok" : nil
+            return .toolCall(call)
+        }
+        let pacing = ChatActivityPacing()
+        func group(_ blocks: [ChatBlock], at seconds: TimeInterval) -> ChatTurnCollapse.Group? {
+            let messages = [
+                ChatMessage(id: "u1", role: .user, blocks: [.markdown("Go")], timestamp: t0),
+                ChatMessage(id: "a1", role: .assistant, blocks: blocks, timestamp: t0)
+            ]
+            var plan = ChatTurnCollapse.plan(for: messages, status: .working, policy: .init())
+            pacing.pace(&plan, at: at(seconds))
+            pacing.commit()
+            return plan.newest.liveGroup
+        }
+        _ = group([call("c1", answered: false)], at: 0)
+        let met = group([
+            call("c1", answered: true), .markdown("Next."),
+            call("c2", answered: true), call("c3", answered: true), .markdown("Then."),
+            call("c4", answered: false)
+        ], at: 60)
+        let shown = stride(from: 60.0, through: 64, by: 0.1).compactMap { time in
+            met.flatMap { ChatTurnRow.displayedActivity(of: $0, at: at(time)) }
+        }
+        #expect(!shown.isEmpty)
+        #expect(shown.allSatisfy { $0 == .working || $0 == .tool(name: "Bash", detail: "c4") })
+        #expect(met.flatMap { ChatTurnRow.displayedActivity(of: $0, at: at(60 + ChatActivityPacer.leadIn)) }
+            == .tool(name: "Bash", detail: "c4"))
+    }
+
     @Test func eachActivityHoldsLongEnoughToRead() {
         var pacer = ChatActivityPacer()
         pacer.receive(tool("Read"), turn: "u1", at: at(0))
