@@ -6,17 +6,17 @@ struct IssueDueDateButton: View {
 
     @State private var showingPicker = false
     @State private var date = Date()
+    @State private var hovering = false
 
     var body: some View {
-        let selected = value.flatMap(Self.parse)
+        let title = value.flatMap(Self.parse)?.formatted(date: .abbreviated, time: .omitted) ?? "Set due date"
         Button(action: show) {
-            HStack(spacing: 7) {
-                Image(systemName: "calendar").foregroundStyle(.secondary).frame(width: 16)
-                Text(selected?.formatted(date: .abbreviated, time: .omitted) ?? "Set due date")
+            IssuePropertyLabel(value: title, hovering: hovering) {
+                Image(systemName: "calendar").foregroundStyle(.secondary)
             }
-            .frame(minHeight: 24)
         }
         .buttonStyle(.plain)
+        .plumeHover { hovering = $0 }
         .help("Due date")
         .accessibilityLabel("Due date")
         .accessibilityValue(value ?? "None")
@@ -45,6 +45,7 @@ struct IssueDueDateButton: View {
             .fixedSize()
             .padding()
         }
+        .padding(.horizontal, -5)
     }
 
     private func show() {

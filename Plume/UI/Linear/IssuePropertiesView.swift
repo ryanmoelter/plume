@@ -1,10 +1,15 @@
 import SwiftUI
 
 struct IssuePropertiesView: View, ThemedView {
+    enum Placement {
+        case header, stacked, sidebar
+    }
+
     @Environment(\.theme) var theme
     let detail: LinearBrowserDetail
     let resolveIssue: (LinearBrowserIssue) -> LinearIssue
     let saving: Bool
+    let placement: Placement
     let update: (LinearBrowserChange) -> Void
     let openIssue: (LinearBrowserIssue) -> Void
 
@@ -13,6 +18,21 @@ struct IssuePropertiesView: View, ThemedView {
     private var issue: LinearIssue { row.issue }
 
     var body: some View {
+        switch placement {
+        case .header: statusAndAssignee
+        case .stacked, .sidebar: properties
+        }
+    }
+
+    private var statusAndAssignee: some View {
+        FlowLayout(spacing: 18, lineSpacing: 7) {
+            statusMenu
+            assigneeMenu
+        }
+        .disabled(saving)
+    }
+
+    private var properties: some View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 7) {
                 section("Properties")
@@ -61,12 +81,13 @@ struct IssuePropertiesView: View, ThemedView {
         Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
     }
 
-    private func property(_ title: String, _ value: String, _ symbol: String, color: Color = .secondary) -> some View {
+    private func property(_ title: String, _ value: String, _ symbol: String) -> some View {
         HStack(spacing: 7) {
-            Image(systemName: symbol).foregroundStyle(color).frame(width: 16)
+            Image(systemName: symbol).frame(width: 16)
             Text(value).lineLimit(2)
         }
         .frame(minHeight: 24)
+        .foregroundStyle(.secondary)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(value)
@@ -88,21 +109,29 @@ struct IssuePropertiesView: View, ThemedView {
             .map(Color.init) ?? .secondary
     }
 
-    @ViewBuilder private var menus: some View {
-        let users = [person(nil)] + detail.users.map { person($0) }
+    private var statusMenu: some View {
         IssuePropertyMenu(
             id: "issues-status", title: "Status", current: status(row.snapshot.state),
             choices: detail.states.map(status), select: { update(.state($0)) }
         )
+    }
+
+    private var assigneeMenu: some View {
+        IssuePropertyMenu(
+            id: "issues-assignee", title: "Assignee", current: person(row.snapshot.assignee),
+            choices: [person(nil)] + detail.users.map { person($0) },
+            select: { update(.assignee($0.isEmpty ? nil : $0)) }
+        )
+    }
+
+    @ViewBuilder private var menus: some View {
+        if placement == .sidebar { statusMenu }
         IssuePropertyMenu(
             id: "issues-priority", title: "Priority", current: priority(row.priority),
             choices: LinearPriority.names.indices.map(priority),
             select: { if let value = Int($0) { update(.priority(value)) } }
         )
-        IssuePropertyMenu(
-            id: "issues-assignee", title: "Assignee", current: person(row.snapshot.assignee),
-            choices: users, select: { update(.assignee($0.isEmpty ? nil : $0)) }
-        )
+        if placement == .sidebar { assigneeMenu }
         if !detail.estimates.isEmpty || row.estimate != nil {
             IssuePropertyMenu(
                 id: "issues-estimate", title: "Estimate",

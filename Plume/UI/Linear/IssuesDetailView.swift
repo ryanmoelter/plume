@@ -26,23 +26,26 @@ struct IssuesDetailView: View {
                 ScrollView {
                     HStack(alignment: .top, spacing: narrow ? 16 : 32) {
                         VStack(alignment: .leading, spacing: 18) {
-                            Text(issue.title)
-                                .font(.title.bold())
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(issue.title)
+                                    .font(.title.bold())
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if stacked { properties(.header) }
+                            }
                             if let description = detail.description, !description.isEmpty {
                                 IssueMarkdownView(source: description)
                                     .plumeID("issues-description", value: description)
                             }
                             if !detail.links.isEmpty { links }
-                            if stacked { properties }
+                            if stacked { properties(.stacked) }
                             Divider().padding(.top, 8)
                             IssueActivityView(detail: detail)
                             composer
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if !stacked {
-                            properties
+                            properties(.sidebar)
                                 .frame(width: min(290, geometry.size.width * 0.3), alignment: .leading)
                         }
                     }
@@ -61,10 +64,10 @@ struct IssuesDetailView: View {
         .plumeID("issues-detail", label: issue.identifier, value: issue.title)
     }
 
-    private var properties: some View {
+    private func properties(_ placement: IssuePropertiesView.Placement) -> some View {
         IssuePropertiesView(
             detail: detail, resolveIssue: resolveIssue, saving: state.saving || state.loading,
-            update: state.update, openIssue: openIssue
+            placement: placement, update: state.update, openIssue: openIssue
         )
     }
 

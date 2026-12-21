@@ -88,15 +88,9 @@ struct IssuePropertyMenu: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 7) {
-            current.icon.label.frame(width: 16, height: 16)
-            Text(current.title).lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
-                .opacity(hovering ? 1 : 0)
+        IssuePropertyLabel(value: current.title, hovering: hovering) {
+            current.icon.label
         }
-        .frame(minHeight: 24)
-        .padding(.horizontal, 5)
-        .background(.primary.opacity(hovering ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 5))
         .overlay { Popup(title: title, value: current.title, makeMenu: makeMenu) }
         .plumeHover { hovering = $0 }
         .help("\(title) · \(current.title)")
@@ -138,5 +132,27 @@ struct IssuePropertyMenu: View {
             button.isEnabled = context.environment.isEnabled
             button.makeMenu = makeMenu
         }
+    }
+}
+
+struct IssuePropertyLabel<Icon: View>: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let value: String
+    let hovering: Bool
+    @ViewBuilder let icon: Icon
+
+    var body: some View {
+        HStack(spacing: 7) {
+            icon.frame(width: 16, height: 16)
+            Text(value).lineLimit(1)
+            Image(systemName: "chevron.down")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 24)
+        .padding(.horizontal, 5)
+        .background(.primary.opacity(hovering && isEnabled ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 5))
+        .contentShape(Rectangle())
     }
 }
