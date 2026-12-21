@@ -1087,6 +1087,14 @@ struct TurnRecoveryTextTests {
         #expect(TurnRecoveryText.resetStatus(resetsAt: nil, now: morning).contains("unknown"))
     }
 
+    @Test func aCancelledLimitReadsAsResetOnlyOnceItHas() {
+        let reset = morning.addingTimeInterval(83 * 60)
+        let readings = TurnRecoveryText.resetStatusDates(resetsAt: reset, now: morning)
+            .map { TurnRecoveryText.resetStatus(resetsAt: reset, now: $0) }
+        #expect(readings == ["Resets at \(time(reset))", "The limit has reset."])
+        #expect(TurnRecoveryText.resetStatusDates(resetsAt: morning, now: reset) == [reset])
+    }
+
     @Test func nowNamesOnlyAContinueThatWouldHappenAnyway() {
         #expect(TurnRecoveryText.continueLabel(isScheduled: true) == "Continue now")
         #expect(TurnRecoveryText.continueLabel(isScheduled: false) == "Continue")

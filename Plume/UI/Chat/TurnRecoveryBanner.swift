@@ -49,7 +49,7 @@ struct TurnRecoveryBanner: View, ThemedView {
             if let target = recovery.autoContinueAt {
                 countdown(to: target) { TurnRecoveryText.usageLimitStatus(continuesAt: target, now: $0) }
             } else {
-                TimelineView(.explicit([resetsAt].compactMap(\.self))) { context in
+                TimelineView(.explicit(TurnRecoveryText.resetStatusDates(resetsAt: resetsAt, now: Date()))) { context in
                     Text(TurnRecoveryText.resetStatus(resetsAt: resetsAt, now: context.date))
                 }
                 .emphasis(.secondary)
@@ -226,6 +226,13 @@ enum TurnRecoveryText {
     /// "Now" only where Claude would continue later anyway.
     static func continueLabel(isScheduled: Bool) -> String {
         isScheduled ? "Continue now" : "Continue"
+    }
+
+    /// When `resetStatus` changes. Starts at `now`, because a timeline first
+    /// draws with its first date, even one still to come.
+    static func resetStatusDates(resetsAt: Date?, now: Date) -> [Date] {
+        guard let resetsAt, resetsAt > now else { return [now] }
+        return [now, resetsAt]
     }
 
     /// The line under a usage limit with no continue scheduled.
