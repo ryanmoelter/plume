@@ -229,6 +229,7 @@ final class WebTabPage {
         setError(nil)
         // The view's URL changes before WebKit reports the navigation.
         hasProvisionalNavigation = true
+        provisionalClaudeDestination = Self.claudeDestination(nil, headingTo: url)
         waitingLoad?.cancel()
         guard !WebCookieJar.shared.isRestored else {
             webView.load(URLRequest(url: url))
@@ -272,7 +273,11 @@ final class WebTabPage {
         if let destinationAfterSignIn {
             start(destinationAfterSignIn)
         } else {
-            reload()
+            // `reload` would retry a failed load rather than the page shown.
+            answerPendingRequest(allow: false)
+            answerDialog(nil)
+            setError(nil)
+            webView.reload()
         }
     }
 
