@@ -543,7 +543,7 @@ enum TaskStore {
         }
         let previous = focusedTab(of: task)
         let tab = addTabInOtherPane(to: task, kind: .web, besideTab: besideTab, in: context)
-        tab.webURL = url.absoluteString
+        WebTabStore.shared.request(url, for: tab)
         if !focusing, let previous { selectTab(previous, in: task) }
         return tab
     }
@@ -554,8 +554,9 @@ enum TaskStore {
         task.orderedLiveTabs.first { tab in
             guard tab.kind == .web else { return false }
             let saved = tab.webURL.flatMap(URL.init(string:))
-            let opened = WebTabStore.shared.existingPage(for: tab.id)?.openedURL
-            return [saved, opened].contains { $0.map { WebAddress.showsSamePage($0, url) } == true }
+            let page = WebTabStore.shared.existingPage(for: tab.id)
+            let requested = WebTabStore.shared.requestedURL(for: tab.id)
+            return [saved, requested, page?.openedURL, page?.displayedURL].contains { $0.map { WebAddress.showsSamePage($0, url) } == true }
         }
     }
 

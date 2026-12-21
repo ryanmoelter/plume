@@ -11,6 +11,19 @@ final class WebTabStore {
     static let shared = WebTabStore()
 
     private var pages: [UUID: WebTabPage] = [:]
+    /// What a tab not shown yet should load, whole. `TaskTab.webURL` leaves
+    /// out what may be secret.
+    private var requestedURLs: [UUID: URL] = [:]
+
+    /// Has `tab`, which has no page yet, load `url` when it is first shown.
+    func request(_ url: URL, for tab: TaskTab) {
+        requestedURLs[tab.id] = url
+        tab.webURL = WebAddress.savedURL(for: url, isProvisional: false)?.absoluteString
+    }
+
+    func requestedURL(for tabID: UUID) -> URL? {
+        requestedURLs[tabID]
+    }
 
     /// The tab's page, created and loaded from `TaskTab.webURL` the first time
     /// the tab is shown, so a tab restored at launch loads nothing until then.
@@ -28,7 +41,7 @@ final class WebTabStore {
             }
         )
         pages[tab.id] = page
-        if let url = tab.webURL.flatMap(URL.init(string:)) { page.load(url) }
+        if let url = requestedURLs.removeValue(forKey: tab.id) ?? tab.webURL.flatMap(URL.init(string:)) { page.load(url) }
         return page
     }
 
@@ -37,6 +50,7 @@ final class WebTabStore {
     }
 
     func forget(tabID: UUID) {
+        requestedURLs[tabID] = nil
         pages.removeValue(forKey: tabID)?.close()
     }
 }
@@ -338,7 +352,7 @@ final class WebTabPage {
     fileprivate func ask(
         _ request: WebPendingRequest, holding navigation: WKNavigation? = nil, answer: @escaping (Bool) -> Void
     ) {
-        let repeats = pendingRequest.map { $0.kind == request.kind && $0.name == request.name && $0.target == request.target } ?? false
+        let repeats = pendingRequest?.isRepeated(by: request) ?? false
         let previous = answerPending
         answerPending = answer
         pendingNavigation = navigation
@@ -484,7 +498,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         if navigationAction.shouldPerformDownload, policy == .allowInTab {
             let userActivated = spendGesture(in: webView)
             decideDownload(
-                WebAddress.downloadPolicy(userActivated: userActivated), named: Self.fileName(in: url), in: webView
+                WebAddress.downloadPolicy(userActivated: userActivated), named: Self.fileName(in: url), from: url, in: webView
             ) {
                 decisionHandler($0 ? .download : .cancel)
             }
@@ -529,7 +543,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         else { return }
         var name = FileManager.default.displayName(atPath: app.path)
         if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
-        let request = WebPendingRequest(kind: .openApp, name: name, target: WebAddress.requestTarget(for: url))
+        let request = WebPendingRequest(kind: .openApp, name: name, target: WebAddress.requestTarget(for: url), url: url)
         page?.ask(request) { allow in
             if allow { NSWorkspace.shared.open(url) }
         }
@@ -542,7 +556,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
 
     /// An ask to download only ever comes without a gesture.
     private func decideDownload(
-        _ policy: WebAddress.ResponsePolicy, named name: String?, holding navigation: WKNavigation? = nil,
+        _ policy: WebAddress.ResponsePolicy, named name: String?, from url: URL?, holding navigation: WKNavigation? = nil,
         in webView: WKWebView, decide: @escaping (Bool) -> Void
     ) {
         switch policy {
@@ -550,7 +564,7 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
             decide(true)
         case .askToDownload:
             guard let page, admitsRequest(in: webView, userActivated: false) else { return decide(false) }
-            page.ask(WebPendingRequest(kind: .download, name: name), holding: navigation, answer: decide)
+            page.ask(WebPendingRequest(kind: .download, name: name, url: url), holding: navigation, answer: decide)
         case .allow, .cancel:
             decide(false)
         }
@@ -583,7 +597,10 @@ private final class WebTabPageDelegate: NSObject, WKNavigationDelegate, WKUIDele
         case .cancel:
             decisionHandler(.cancel)
         case .download, .askToDownload:
-            decideDownload(policy, named: navigationResponse.response.suggestedFilename, holding: navigation, in: webView) {
+            decideDownload(
+                policy, named: navigationResponse.response.suggestedFilename, from: navigationResponse.response.url,
+                holding: navigation, in: webView
+            ) {
                 decisionHandler($0 ? .download : .cancel)
             }
         }

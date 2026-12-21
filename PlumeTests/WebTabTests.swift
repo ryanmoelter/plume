@@ -175,6 +175,30 @@ struct WebTabTests {
         #expect(!ArtifactLinkOpening.opensInWebTab(artifact, setting: setting, labEnabled: false, commandHeld: commandHeld))
     }
 
+    @Test func anArtifactLinkCarryingAPasswordNeverOpensInAWebTab() {
+        let url = URL(string: "https://user:secret@claude.ai/artifact/abc-123")!
+        #expect(!ArtifactLinkOpening.opensInWebTab(url, setting: .besideChat, labEnabled: true, commandHeld: false))
+    }
+
+    @Test func aTabNotShownYetSavesNoQueryButStillLoadsIt() throws {
+        let task = TaskStore.createTask(in: context, siblings: [])
+        let url = URL(string: "https://example.com/file?token=secret")!
+        let web = TaskStore.openWebTab(url: url, focusing: false, in: task, context: context)
+        defer { WebTabStore.shared.forget(tabID: web.id) }
+
+        #expect(web.webURL == "https://example.com/file")
+        #expect(WebTabStore.shared.requestedURL(for: web.id) == url)
+        #expect(TaskStore.webTab(showing: url, in: task)?.id == web.id)
+    }
+
+    @Test func requestsThatOnlyLookAlikeArentRepeats() {
+        func request(_ url: String) -> WebPendingRequest {
+            WebPendingRequest(kind: .openApp, name: "Zoom", target: "zoommtg://x/join", url: URL(string: url))
+        }
+        #expect(request("zoommtg://x/join?id=1").isRepeated(by: request("zoommtg://x/join?id=1")))
+        #expect(!request("zoommtg://x/join?id=1").isRepeated(by: request("zoommtg://x/join?id=2")))
+    }
+
     @Test func theLabIsOffUntilTurnedOnAndPersists() throws {
         let defaults = try #require(ScratchDefaults.make(suiteName: "WebTabTests-\(UUID().uuidString)"))
         let settings = AppSettings(defaults: defaults)

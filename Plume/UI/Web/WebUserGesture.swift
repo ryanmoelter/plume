@@ -194,11 +194,20 @@ nonisolated struct WebPendingRequest: Identifiable, Equatable {
     let name: String?
     /// What an app would be asked to open (`WebAddress.requestTarget`).
     let target: String?
+    /// The whole URL it would open or download, which the bar never shows.
+    let url: URL?
 
-    init(kind: Kind, name: String?, target: String? = nil) {
+    init(kind: Kind, name: String?, target: String? = nil, url: URL? = nil) {
         self.kind = kind
         self.name = name.map(WebDownloads.withoutInvisibles)
         self.target = target
+        self.url = url
+    }
+
+    /// Whether `other` asks for the very same thing. Requests that only look
+    /// alike in the bar don't count, or a click could approve the wrong one.
+    func isRepeated(by other: WebPendingRequest) -> Bool {
+        kind == other.kind && name == other.name && target == other.target && url != nil && url == other.url
     }
 
     /// How long the bar's Open and Download stay disabled after it appears,

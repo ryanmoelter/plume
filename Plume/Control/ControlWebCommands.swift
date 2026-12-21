@@ -71,7 +71,7 @@ nonisolated struct WebDownloadState: Encodable, Equatable {
 enum ControlWebCommands {
     static func open(_ params: WebOpenParams) throws -> WebStateResult {
         guard CLICommandHandler.shared.webTabsEnabled() else { throw ControlError.badParams(CLICommandHandler.webTabsOffMessage) }
-        guard let url = WebAddress.url(fromTyped: params.url) else { throw ControlError.badParams("not a web address: \(params.url)") }
+        guard let url = WebAddress.url(fromTyped: params.url) else { throw ControlError.badParams("not a web address, or one that carries a user name or password") }
         guard let window = CLICommandHandler.shared.frontmostWindow else { throw ControlError.noWindow }
         let task: WorkTask
         if let name = params.taskID {
