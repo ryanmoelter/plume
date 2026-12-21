@@ -116,7 +116,7 @@ enum ChatPieceSplitter {
         /// tab is active.
         let activity: ChatPiece.Content?
         /// Whether the working indicator closes the message. Not while the
-        /// live turn's collapsed row stands in for it, though the message
+        /// live turn's collapsed group stands in for it, though the message
         /// is still in flight.
         let drawsIndicator: Bool
         let hiddenToolUseIDs: Set<String>
@@ -129,7 +129,7 @@ enum ChatPieceSplitter {
         var turnKey: String?
         /// The blocks a collapsed turn leaves out of this message.
         var hiddenBlocks = IndexSet()
-        /// The live turn's group rows, by the block each opens before.
+        /// The turn's group rows, by the block each opens before.
         var groups: [Int: ChatTurnCollapse.Group] = [:]
         let dimensions: Dimensions
 
@@ -723,7 +723,7 @@ enum ChatPieceSplitter {
     /// the list keeps one row and moves it rather than swapping two.
     static func agentMessageToggleID(_ key: String) -> String { "\(key)/toggle" }
 
-    /// A live turn's run of work, spaced like the tool rows it folds.
+    /// A run of a turn's work, spaced like the tool rows it folds.
     private static func groupPiece(_ group: ChatTurnCollapse.Group, in context: MessageContext, leading: CGFloat) -> ChatPiece {
         ChatPiece(
             id: group.id,

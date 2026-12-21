@@ -65,8 +65,8 @@ final class ChatListCommands {
     ///
     /// `reopening` expands a turn find folded whose rebuild may not have
     /// reached the list yet, so its pieces would still read as shown.
-    /// `group` is the live turn's group hiding the match, which opens in
-    /// place of the turn.
+    /// `group` is the group hiding the match, which opens too, and alone in
+    /// a live turn, which has no row.
     @discardableResult
     func revealMatch(
         _ match: ChatFindMatch,

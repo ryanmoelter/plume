@@ -4,9 +4,9 @@ import Foundation
 /// `ChatTurnCollapse`'s default. Kept per tab in memory, like the reading
 /// position, so a turn opened before a task switch is still open after it;
 /// never persisted. Observable, so a change made from outside the list
-/// rebuilds it. `ChatListCommands.reveal(pieceID:turnKey:)` makes one: it
-/// expands the turn holding a piece and scrolls to the piece once the
-/// rebuild brings it.
+/// rebuilds it. `ChatListCommands.reveal(pieceID:turnKey:group:)` makes one:
+/// it expands the turn or group holding a piece and scrolls to the piece
+/// once the rebuild brings it.
 ///
 /// A turn find opens (`expandForFind`) remembers the override it replaced,
 /// and folding puts exactly that back. Any other change to the turn hands it

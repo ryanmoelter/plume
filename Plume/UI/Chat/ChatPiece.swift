@@ -16,7 +16,7 @@ struct ChatPiece: Identifiable, Equatable {
     /// one. Every component is an `Int`, so no shorter path can collide with a
     /// longer one — except a collapsible agent message's
     /// `<message>/<block>/toggle`, a sent message's
-    /// `<message>/<block>/recipient`, a live turn's group
+    /// `<message>/<block>/recipient`, a group
     /// `<message>/<block>/group` and a turn's `<message>/turn`, whose last
     /// components no index can equal. A duplicate here is a hang rather than
     /// a visible glitch, so `ChatPieceSplitterTests` asserts it.
@@ -88,10 +88,11 @@ struct ChatPiece: Identifiable, Equatable {
         case agentPeer(AgentPeerLink)
         /// "Show more" or "Hide message", closing a collapsible agent message.
         case agentMessageToggle(isExpanded: Bool)
-        /// The row opening a turn whose work it folds: what the live turn is
-        /// doing, then "Worked for 1m 34s".
+        /// The row opening a stopped turn whose work it folds, "Worked for
+        /// 1m 34s".
         case turnToggle(ChatTurnCollapse.Toggle)
-        /// A live turn's run of work between its text, folded behind one row.
+        /// A run of a turn's work between the text it shows in two steps,
+        /// folded behind one row.
         case turnGroup(ChatTurnCollapse.Group)
         /// The turn summary's bullets under a collapsed turn's toggle row.
         case turnSummary([String])

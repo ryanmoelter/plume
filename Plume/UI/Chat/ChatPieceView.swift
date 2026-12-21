@@ -26,9 +26,8 @@ struct ChatPieceView: View, ThemedView {
     /// Collapses or expands the agent message keyed by the argument. Nil
     /// leaves every agent message as the splitter laid it out.
     var onToggleAgentMessage: ((String) -> Void)? = nil
-    /// Folds or unfolds the turn keyed by the argument, or the live turn's
-    /// group whose piece id it is. Nil leaves every turn as the splitter
-    /// laid it out.
+    /// Folds or unfolds the turn keyed by the argument, or the group whose
+    /// piece id it is. Nil leaves every turn as the splitter laid it out.
     var onToggleTurn: ((String) -> Void)? = nil
     /// Set on a piece folding away, which draws all of its text: the fold
     /// moves its message's reveal back to what still shows.

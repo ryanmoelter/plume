@@ -75,8 +75,8 @@ enum ChatListMotion {
     /// opened hands off to the new row's, since the turn's key is the id of
     /// the message that opened it.
     ///
-    /// The working indicator also hands off to the collapsed live turn's
-    /// row when the row replaces it, so the line stays put rather than
+    /// The working indicator also hands off to the live group
+    /// when the group replaces it, so the line stays put rather than
     /// fading out while the row grows in beside it. And a turn's last group
     /// row hands off to the turn's row when the turn folds at its end: the
     /// group sits where the turn's row lands, right above the reply, so one

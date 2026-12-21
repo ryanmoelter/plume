@@ -299,7 +299,7 @@ struct ChatMessageList<SidePane: View>: View, ThemedView {
 
     /// The turn's work opens and closes below the row, and the list keeps
     /// what it opened in view (`ChatListController.toggle`). `key` is a
-    /// turn's key, or a live turn's group's piece id.
+    /// turn's key, or a group's piece id.
     private func toggleTurn(_ key: String) {
         if let row = pieces.first(where: { $0.id == key }), case .turnGroup(let group) = row.content {
             commands.toggle(rowID: key, turnKey: nil, isExpanding: !group.isExpanded)

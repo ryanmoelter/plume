@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The row folding a turn's work, or a live turn's run of work between its
+/// The row folding a turn's work, or a run of it between the turn's
 /// text (`ChatTurnCollapse.RowLabel`). A click folds or unfolds what sits in
 /// the rows below it rather than inside this one.
 ///
