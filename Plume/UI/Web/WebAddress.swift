@@ -75,7 +75,7 @@ nonisolated enum WebAddress {
         return !isSignIn(url)
     }
 
-    private static func isClaude(_ url: URL) -> Bool {
+    static func isClaude(_ url: URL) -> Bool {
         guard let host = url.host()?.lowercased() else { return false }
         return host == "claude.ai" || host.hasSuffix(".claude.ai")
     }
@@ -84,7 +84,7 @@ nonisolated enum WebAddress {
         "auth.workos.com", "api.workos.com", "sso.claude.com", "accounts.google.com",
     ]
 
-    private static func isSignIn(_ url: URL) -> Bool {
+    static func isSignIn(_ url: URL) -> Bool {
         guard let host = url.host()?.lowercased() else { return false }
         if signInHosts.contains(host) { return true }
         guard isClaude(url) else { return false }

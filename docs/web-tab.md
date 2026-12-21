@@ -36,12 +36,25 @@ A web view can be in only one window. When the same tab shows in two windows, th
 
 ## Sign-in
 
-Every web tab shares one persistent `WKWebsiteDataStore(forIdentifier:)` with a fixed UUID, so signing in to claude.ai once signs in every tab, and the session survives a relaunch, for about four weeks. A Debug build has its own store, since WebKit keys it by bundle ID.
+Every web tab shares one in-memory `WKWebsiteDataStore`, owned by `WebCookieJar.shared`, so signing in to claude.ai once signs in every tab. WebKit's own persistent store would write its cookies to a plain file under `~/Library/WebKit`, which any process running as the user can read. The jar instead saves the cookies as one Keychain item (service `com.ryanmoelter.Plume.web-cookies`, with `.debug` added in a debug build) and puts them back before the first page loads, so a sign-in survives a relaunch.
 
-- **Google sign-in doesn't work.** Google's policy refuses an embedded web view, and forbids claiming another browser's user agent to get past that. Never set `applicationNameForUserAgent` or `customUserAgent` to a browser's name. An account that signs in through Google, workspace SSO included, can't open its private artifacts here yet.
+- The item's account is `AppPaths.directoryName`, so each worktree's debug build has its own sign-in.
+- The jar saves 300 ms after the last cookie change. It leaves out cookies that end with the session and partitioned ones (`WebCookie`).
+- **Everything but cookies lasts until Plume quits**: local storage, IndexedDB and the cache. An artifact that keeps state in local storage starts fresh after a relaunch.
+- **Google sign-in doesn't work.** Google's policy refuses an embedded web view, and forbids claiming another browser's user agent to get past that. Never set `applicationNameForUserAgent` or `customUserAgent` to a browser's name.
 - **Passkeys don't work in a `WKWebView`.** WebKit allows them only for an app's own associated domains.
-- WebKit keeps the store's cookies in a plain file under `~/Library/WebKit`, which any process running as the user can read.
-- Plume never imports cookies from Safari or any other browser.
+
+### Importing from Firefox
+
+A user who signs in through Google imports the sign-in from Firefox instead. The import runs only on a click: "Use Firefox Sign-In" in the bar a signed-out claude.ai page shows, or "Import from Firefox" under Settings ▸ Labs ▸ Web tabs. Both show only when Firefox has a profile. Remove, in the same Settings row, deletes every web tab cookie and leaves the browser signed in.
+
+- `FirefoxCookies` reads a private copy of each profile's `cookies.sqlite` (`SQLitePrivateCopy`), since Firefox may be writing to it. Firefox doesn't encrypt it.
+- **It imports only claude.ai cookies, and of those only the ones a sign-in needs** (`signInNames`). Never widen the query to another site.
+- Profiles and Firefox containers can each hold a different account. The import takes the one container that used its sign-in last, and never mixes two.
+- Plume and Firefox then share one Claude session, so signing out on claude.ai in either may sign out both.
+- Safari and Chrome aren't supported.
+
+**An agent never imports the user's real sign-in.** Launch a debug build with `PLUME_FIREFOX_DIR=<folder>` pointing at a made-up Firefox folder: a `profiles.ini` with a `Path=` line, and a `cookies.sqlite` in that folder with the `moz_cookies` columns `FirefoxCookiesTests` creates.
 
 ## Navigation policy
 
@@ -74,6 +87,6 @@ The Tab menu holds Open Location… (⌘L, which focuses the address field and s
 ## Driving it from an agent
 
 - The control server's `web.open` and `web.state` (`docs/control-server.md`).
-- Every control is labelled with its tab ID, since two panes can each show a web tab: `web-back-button`, `web-forward-button`, `web-reload-button` (`value` `reload` or `stop`), `web-address-field` (`value` is the displayed URL; `setValue` types an address and navigates), `web-open-in-browser-button`, `web-progress`, `web-view` (`value` is the displayed URL), `web-load-error` with `web-try-again-button`, `web-show-here-button`, and the download notice `web-download-notice` (`value` is `downloading`, the finished file's name, or `failed`) with `web-download-progress` (`value` 0–1, absent while the size is unknown) and `web-download-show-in-finder-button`. The request bar is `web-request-bar` (`value` `openApp` or `download`) with `web-request-allow-button` (Open or Download, disabled for its first 500 ms) and `web-request-ignore-button`. A page's dialog is `web-dialog` (`value` `alert`, `confirm` or `prompt`) with `web-dialog-ok-button`, `web-dialog-cancel-button` and, for a prompt, `web-dialog-text-field` (`setValue` replaces its text). `web.state` reports the tab's latest download as `lastDownload`, a request waiting on the user as `pendingRequest`, and a dialog as `pendingDialog`. The Tab menu's items are `web-open-location-command`, `web-reload-command`, `web-stop-command`, `web-back-command` and `web-forward-command`; the focused web tab also registers `web-open-location-invoke`, `web-reload-invoke`, `web-stop-invoke`, `web-back-invoke` and `web-forward-invoke`, labelled with its tab ID, which a hidden scratch instance can invoke. The + menu registers `new-web-tab-menu-item`, the File menu `new-web-tab-command`, and Settings the `artifact-link-opening-picker`.
+- Every control is labelled with its tab ID, since two panes can each show a web tab: `web-back-button`, `web-forward-button`, `web-reload-button` (`value` `reload` or `stop`), `web-address-field` (`value` is the displayed URL; `setValue` types an address and navigates), `web-open-in-browser-button`, `web-progress`, `web-view` (`value` is the displayed URL), `web-load-error` with `web-try-again-button`, `web-show-here-button`, and the download notice `web-download-notice` (`value` is `downloading`, the finished file's name, or `failed`) with `web-download-progress` (`value` 0–1, absent while the size is unknown) and `web-download-show-in-finder-button`. The request bar is `web-request-bar` (`value` `openApp` or `download`) with `web-request-allow-button` (Open or Download, disabled for its first 500 ms) and `web-request-ignore-button`. A page's dialog is `web-dialog` (`value` `alert`, `confirm` or `prompt`) with `web-dialog-ok-button`, `web-dialog-cancel-button` and, for a prompt, `web-dialog-text-field` (`setValue` replaces its text). `web.state` reports the tab's latest download as `lastDownload`, a request waiting on the user as `pendingRequest`, and a dialog as `pendingDialog`. The Tab menu's items are `web-open-location-command`, `web-reload-command`, `web-stop-command`, `web-back-command` and `web-forward-command`; the focused web tab also registers `web-open-location-invoke`, `web-reload-invoke`, `web-stop-invoke`, `web-back-invoke` and `web-forward-invoke`, labelled with its tab ID, which a hidden scratch instance can invoke. The signed-out bar is `web-sign-in-offer` (`value` is the last import's error) with `web-import-sign-in-button`, and Settings ▸ Labs has `labs-web-import-sign-in-button` (`value` is the sign-in status) and `labs-web-clear-sign-in-button`. The + menu registers `new-web-tab-menu-item`, the File menu `new-web-tab-command`, and Settings the `artifact-link-opening-picker`.
 - `plume open <URL>` from a tab.
 - A click on an artifact link (`clickSpan`) opens a web tab in an inactive debug instance too, as long as one window is open. With the lab off, or holding ⌘, it opens the user's real browser, so don't drive those.

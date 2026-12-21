@@ -48,6 +48,7 @@ struct LabsSettingsPane: View {
                     value: String(settings.labsWebTabsEnabled),
                     setValue: { settings.labsWebTabsEnabled = ($0 == "true" || $0 == "1") }
                 )
+                if settings.labsWebTabsEnabled { WebSignInRow() }
             }
         }
         .formStyle(.grouped)

@@ -319,6 +319,10 @@ enum AccessibilityID {
     static let webOpenInBrowserButton = "web-open-in-browser-button"
     /// `value` is the load progress, 0–1, while the page loads.
     static let webProgress = "web-progress"
+    static let webSignInOffer = "web-sign-in-offer"
+    static let webImportSignInButton = "web-import-sign-in-button"
+    static let labsWebImportSignInButton = "labs-web-import-sign-in-button"
+    static let labsWebClearSignInButton = "labs-web-clear-sign-in-button"
     /// The page itself; `value` is its URL.
     static let webView = "web-view"
     static let webLoadError = "web-load-error"

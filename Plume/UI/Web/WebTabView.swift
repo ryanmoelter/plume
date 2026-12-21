@@ -40,6 +40,7 @@ private struct WebTabPageView: View {
                 WebRequestBar(label: label, request: request) { page.answerPendingRequest(request.id, allow: $0) }
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
+            WebSignInOffer(page: page, label: label)
             ZStack {
                 WebViewSlot(page: page)
                 if let error = page.loadError {
@@ -446,6 +447,61 @@ private struct WebRequestBar: View {
         answer(true)
     }
     private func ignore() { answer(false) }
+}
+
+/// Offers the browser's Claude sign-in while the tab is signed out, since
+/// Google refuses to sign in inside a web view.
+private struct WebSignInOffer: View {
+    let page: WebTabPage
+    let label: String
+
+    @State private var importer = FirefoxImport()
+
+    var body: some View {
+        let isOffered = importer.isAvailable && page.wantsClaudeSignIn && WebCookieJar.shared.isSignedInToClaude == false
+        VStack(spacing: 0) {
+            if isOffered {
+                bar.transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: isOffered)
+        .task { await importer.checkAvailability() }
+    }
+
+    private var bar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "person.crop.circle.badge.questionmark")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("You're signed out of Claude here")
+                Text(importer.error ?? "Google sign-in doesn't work in Plume.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Button("Use Firefox Sign-In", action: importSignIn)
+                .plumeID(AccessibilityID.webImportSignInButton, label: label, invoke: importSignIn)
+                .disabled(importer.isImporting)
+                .help("Copies only your claude.ai sign-in from Firefox, and keeps it in your Keychain")
+                .layoutPriority(1)
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background { WebChromeBackground() }
+        .overlay(alignment: .bottom) { Divider() }
+        .animation(.easeInOut(duration: 0.2), value: importer.error)
+        .plumeID(AccessibilityID.webSignInOffer, label: label, value: importer.error)
+    }
+
+    private func importSignIn() {
+        importer.run { page.reloadAfterSignIn() }
+    }
 }
 
 /// A thin line under the bar that fills as the page loads, and fades once it has.

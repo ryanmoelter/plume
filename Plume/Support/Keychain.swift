@@ -22,8 +22,10 @@ nonisolated struct KeychainSecretStore: SecretStore {
     /// the installed app's key or deletes it.
 #if DEBUG
     static let linearService = "com.ryanmoelter.Plume.linear.debug"
+    static let webCookiesService = "com.ryanmoelter.Plume.web-cookies.debug"
 #else
     static let linearService = "com.ryanmoelter.Plume.linear"
+    static let webCookiesService = "com.ryanmoelter.Plume.web-cookies"
 #endif
 
     let service: String

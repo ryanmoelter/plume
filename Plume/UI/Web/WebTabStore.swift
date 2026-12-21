@@ -66,12 +66,6 @@ final class WebTabStore {
 @MainActor
 @Observable
 final class WebTabPage {
-    /// Every web tab shares one persistent store, so signing in to claude.ai
-    /// once signs in every tab, and the session survives a relaunch.
-    private static let dataStore = WKWebsiteDataStore(
-        forIdentifier: UUID(uuidString: "6B0E5C1A-3F0C-4A43-9E61-2C7D2B5F9A10")!
-    )
-
     let tabID: UUID
     /// The view's URL, which names a navigation's destination as soon as it
     /// starts. Only internal state reads it; the user sees `displayedURL`.
@@ -126,6 +120,8 @@ final class WebTabPage {
     /// Until a navigation commits, the view's URL names only a page that may
     /// never show, even once loading stops.
     @ObservationIgnored private var hasCommitted = false
+    /// A load held until the saved cookies are back.
+    @ObservationIgnored private var waitingLoad: Task<Void, Never>?
     @ObservationIgnored private var lastCrash: Date?
     @ObservationIgnored private let didSaveURL: (URL) -> Void
     @ObservationIgnored private let didChangeTitle: (String) -> Void
@@ -135,7 +131,7 @@ final class WebTabPage {
         self.didSaveURL = didSaveURL
         self.didChangeTitle = didChangeTitle
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = Self.dataStore
+        configuration.websiteDataStore = WebCookieJar.shared.dataStore
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         webView = WebTabWebView(frame: .zero, configuration: configuration)
         #if DEBUG
@@ -222,13 +218,47 @@ final class WebTabPage {
         setError(nil)
         // The view's URL changes before WebKit reports the navigation.
         hasProvisionalNavigation = true
-        webView.load(URLRequest(url: url))
+        waitingLoad?.cancel()
+        guard !WebCookieJar.shared.isRestored else {
+            webView.load(URLRequest(url: url))
+            return
+        }
+        self.url = url
+        waitingLoad = Task { [weak self] in
+            await WebCookieJar.shared.restore()
+            guard !Task.isCancelled else { return }
+            self?.webView.load(URLRequest(url: url))
+        }
+    }
+
+    /// Whether to offer the browser's Claude sign-in: on claude.ai, or on
+    /// the way to it through a sign-in page.
+    var wantsClaudeSignIn: Bool {
+        guard let displayedURL else { return false }
+        return WebAddress.isClaude(displayedURL)
+            || WebAddress.isSignIn(displayedURL) && openedURL.map(WebAddress.isClaude) == true
+    }
+
+    /// Loads what the tab was opened for again, now that the sign-in is there.
+    func reloadAfterSignIn() {
+        if let displayedURL, WebAddress.isSignIn(displayedURL), let openedURL {
+            start(openedURL)
+        } else {
+            reload()
+        }
     }
 
     /// Whether the last load failed or stopped before showing its page, so
     /// opening the same URL again should load it again.
     var needsReload: Bool {
         !isLoading && !hasProvisionalNavigation && pendingRequest == nil && (loadError != nil || !hasCommitted)
+    }
+
+    private func cancelWaitingLoad() {
+        guard let waitingLoad else { return }
+        waitingLoad.cancel()
+        self.waitingLoad = nil
+        if !webView.isLoading { hasProvisionalNavigation = false }
     }
 
     var navigationState: WebNavigationState {
@@ -257,6 +287,7 @@ final class WebTabPage {
     }
 
     func stop() {
+        cancelWaitingLoad()
         webView.stopLoading()
         answerPendingRequest(allow: false)
     }
@@ -342,6 +373,7 @@ final class WebTabPage {
     }
 
     func close() {
+        cancelWaitingLoad()
         answerPendingRequest(allow: false)
         answerDialog(nil)
         delegate.dismissPanels()
