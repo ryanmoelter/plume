@@ -75,8 +75,13 @@ private struct IssuesList: View, ThemedView {
                                         .padding(.vertical, 8)
                                 }
                                 ForEach(rows) { row in
-                                    issueRow(row, account: account)
-                                        .focused($focusedID, equals: row.id)
+                                    if state.sort == .updated {
+                                        TimelineView(.everyMinute) { _ in
+                                            issueRow(row, account: account)
+                                        }
+                                    } else {
+                                        issueRow(row, account: account)
+                                    }
                                 }
                             }
                             .environment(\.infoPaneRowWash, InfoPaneRowWash(
@@ -246,6 +251,7 @@ private struct IssuesList: View, ThemedView {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(InfoPaneRowButtonStyle(isSelected: selected))
+        .focused($focusedID, equals: row.id)
         .help(issue.title)
         .accessibilityValue(Text(sortMetadata ?? ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
