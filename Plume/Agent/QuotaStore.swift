@@ -116,6 +116,8 @@ final class QuotaStore {
 
     private func recordLimit(_ rateLimit: RateLimitInfo) {
         guard let status = rateLimit.status else { return }
+        // A server throttle reports a bare `rejected`, which says nothing about the account.
+        if status == .rejected, rateLimit.rateLimitType == nil, rateLimit.resetsAt == nil { return }
         let limit = rateLimit.isBlocked ? RejectedLimit(rateLimit) : nil
 #if DEBUG
         injection?.realRejection = limit

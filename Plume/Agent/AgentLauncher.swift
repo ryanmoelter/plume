@@ -461,7 +461,11 @@ enum AgentLauncher {
                 break
             }
         }
-        TurnCutOff.attach(to: session, tab: tab, isResuming: resumeSessionID != nil && fork == nil && !blocks.hasContent)
+        if tab.isPlumeSubagent {
+            session.turnRecovery.isEnabled = false
+        } else {
+            TurnCutOff.attach(to: session, tab: tab, isResuming: resumeSessionID != nil && fork == nil && !blocks.hasContent)
+        }
         if blocks.hasContent {
             session.submit(blocks: blocks)
         }

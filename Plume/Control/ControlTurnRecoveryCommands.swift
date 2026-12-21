@@ -16,6 +16,7 @@ nonisolated struct InjectTurnEndParams: Decodable, Equatable {
     var isError: Bool?
     var text: String?
     var apiErrorStatus: Int?
+    var apiError: String?
     var denials: [Denial]?
 
     nonisolated struct Denial: Decodable, Equatable {
@@ -41,7 +42,8 @@ nonisolated struct InjectTurnEndParams: Decodable, Equatable {
             },
             stopReason: stopReason,
             terminalReason: terminalReason,
-            apiErrorStatus: apiErrorStatus
+            apiErrorStatus: apiErrorStatus,
+            apiError: apiError
         )
     }
 }

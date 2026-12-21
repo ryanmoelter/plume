@@ -190,6 +190,9 @@ nonisolated struct TurnResult {
     /// The HTTP status of the API error that ended the turn, 429 for a
     /// rate limit.
     var apiErrorStatus: Int? = nil
+    /// The CLI's own kind for that error, such as `usage_limit_reached`. Nil
+    /// for an error it has no kind for, and from a CLI that predates it.
+    var apiError: String? = nil
 
     var contextUsedTokens: Int? {
         ContextUsage.total(

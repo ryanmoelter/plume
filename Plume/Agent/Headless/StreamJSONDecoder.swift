@@ -151,7 +151,8 @@ nonisolated enum StreamJSONDecoder {
             permissionDenials: (root["permission_denials"]?.arrayValue ?? []).compactMap(permissionDenial(from:)),
             stopReason: root["stop_reason"]?.stringValue,
             terminalReason: root["terminal_reason"]?.stringValue,
-            apiErrorStatus: root["api_error_status"]?.doubleValue.map(Int.init)
+            apiErrorStatus: root["api_error_status"]?.doubleValue.map(Int.init),
+            apiError: root["api_error"]?.stringValue
         )
     }
 

@@ -393,6 +393,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
     /// Host messages still on their way in when a held turn end stopped
     /// waiting for them, so the turn the CLI begins next answers them.
     @ObservationIgnored private var hostMessagesAwaitingTurn = HostMessageTally()
+    /// The host messages of a stopped turn `turnRecovery` offers to continue.
+    /// The continue's turn finishes their work, so its end reports to whoever
+    /// sent them.
+    @ObservationIgnored private var hostMessagesToContinue = HostMessageTally()
 
     @ObservationIgnored private let statusEngine: StatusEngine
     @ObservationIgnored private let quotaStore: QuotaStore
@@ -766,6 +770,8 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         }
         recordSent(turn, uuid: uuid, liveMessageID: liveMessageID)
         turnHostMessages += HostMessageTally(turn.hosts)
+        if turn.isRecoveryContinue { turnHostMessages += hostMessagesToContinue }
+        hostMessagesToContinue = HostMessageTally()
         onHostMessagesWritten?(turn.preamble + turn.hosts)
         return true
     }
@@ -1137,6 +1143,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
         contextWindow = contextWindow ?? previous.contextWindow
         contextUsedTokens = contextUsedTokens ?? previous.contextUsedTokens
         if previous.restartedAtTurnEnd { requestTitleIfDue() }
+        hostMessagesToContinue = previous.hostMessagesToContinue
         turnRecovery.inherit(from: previous.turnRecovery)
     }
 
@@ -2004,6 +2011,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             replyID: (result.isError && !wasInterrupted) || (result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? nil : lastReplyMessageID
         )
+        let endedHostMessages = turnHostMessages
         turnHostMessages = HostMessageTally()
         // Last, so a message the observer sends finds the queue already moved on.
         defer { onTurnFinished?(outcome) }
@@ -2026,6 +2034,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             reportStatus(.awaitingReply)
         }
         turnRecovery.turnEnded(result, wasInterrupted: wasInterrupted, rejectedLimit: quotaStore.rejectedLimit(at: Date()), error: lastError)
+        keepHostMessagesToContinue(endedHostMessages)
         lastAssistantMessageID = nil
         wasInterrupted = false
         hasCompletedTurn = true
@@ -2147,6 +2156,7 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
             error: lastError
         )
         if unfinished {
+            keepHostMessagesToContinue(carried)
             onTurnFinished?(AgentTurnOutcome(
                 text: lastError ?? "claude exited with status \(status)",
                 isError: !wasInterrupted,
@@ -2156,6 +2166,10 @@ final class HeadlessSession: AgentSession, SideQuestionSession {
                 exitedMidTurn: true
             ))
         }
+    }
+
+    private func keepHostMessagesToContinue(_ ended: HostMessageTally) {
+        hostMessagesToContinue = turnRecovery.reason?.offersContinue == true ? ended : HostMessageTally()
     }
 
     private func reportStatus(_ status: TaskStatus, notifiable: Bool = true) {

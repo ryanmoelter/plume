@@ -731,6 +731,46 @@ struct HeadlessSessionTurnRecoveryTests {
         #expect(session.isWorking)
     }
 
+    @Test func aContinuedTurnReportsToTheParentThatStartedIt() {
+        let (session, _) = makeSession()
+        var outcomes: [AgentTurnOutcome] = []
+        session.onTurnFinished = { outcomes.append($0) }
+        session.submitFromHost(blocks: [.text("framed")], origin: .fromParent(text: "Run the tests"))
+        session.handle(.result(limitResult()))
+
+        session.turnRecovery.continueNow()
+        session.handle(.result(completed()))
+        session.submit(text: "thanks")
+        session.handle(.result(completed()))
+
+        #expect(outcomes.map(\.isParentDriven) == [true, true, false])
+    }
+
+    @Test func aMessageInPlaceOfTheContinueDoesNotReportToTheParent() {
+        let (session, _) = makeSession()
+        var outcomes: [AgentTurnOutcome] = []
+        session.onTurnFinished = { outcomes.append($0) }
+        session.submitFromHost(blocks: [.text("framed")], origin: .fromParent(text: "Run the tests"))
+        session.handle(.result(limitResult()))
+
+        session.submit(text: "do something else")
+        session.handle(.result(completed()))
+
+        #expect(outcomes.map(\.isParentDriven) == [true, false])
+    }
+
+    @Test func aSessionWithNoChatShowsAndSchedulesNothing() {
+        let (session, _) = makeSession()
+        session.turnRecovery.isEnabled = false
+        session.submit(text: "go")
+
+        session.handle(.result(limitResult()))
+
+        #expect(session.turnRecovery.reason == nil)
+        #expect(session.turnRecovery.autoContinueTask == nil)
+        #expect(session.lastError != nil)
+    }
+
     @Test func theUserSendingAMessageClearsTheRecovery() {
         let (session, _) = makeSession()
         session.submit(text: "go")

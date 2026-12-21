@@ -34,6 +34,36 @@ struct TurnResultDecodingTests {
         #expect(result.apiErrorStatus == 429)
     }
 
+    /// Lines from CLI 2.1.353 answered 429, trimmed of usage and stats: once
+    /// with the account's rejected 5-hour headers, once with none.
+    @Test func aRealLimitAndARealThrottleAreToldApart() throws {
+        let store = QuotaStore()
+        func record(_ line: String) throws {
+            guard case .rateLimit(let info) = try #require(StreamJSONDecoder.decode(line: line)) else { throw DecodingFailure() }
+            store.record(info, at: Date(timeIntervalSince1970: 1_797_812_619))
+        }
+        try record(#"""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}
+        """#)
+        let throttled = try decode(#"""
+        {"type":"result","subtype":"success","is_error":true,"stop_reason":"stop_sequence","terminal_reason":"api_error","api_error_status":429,"api_error_type":"rate_limit_error","permission_denials":[],"result":"API Error: Server is temporarily limiting requests (not your usage limit) · This request would exceed your account's rate limit. Please try again later."}
+        """#)
+        #expect(store.rejectedLimit == nil)
+        #expect(TurnRecoveryReason.classify(throttled, wasInterrupted: false, rejectedLimit: store.rejectedLimit) == .stoppedEarly(.apiError(status: 429)))
+
+        try record(#"""
+        {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1797817564,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":1,"resetsAt":1797817564,"status":"rejected"},"seven_day":{"utilization":0.4,"resetsAt":1798017564,"status":"allowed"}}}}
+        """#)
+        let limited = try decode(#"""
+        {"type":"result","subtype":"success","is_error":true,"stop_reason":"stop_sequence","terminal_reason":"api_error","api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","permission_denials":[],"result":"You've hit your 5-hour limit · resets 5:46pm (America/Los_Angeles)"}
+        """#)
+        #expect(limited.apiError == "usage_limit_reached")
+        #expect(
+            TurnRecoveryReason.classify(limited, wasInterrupted: false, rejectedLimit: store.rejectedLimit)
+                == .usageLimit(rateLimitType: "five_hour", resetsAt: Date(timeIntervalSince1970: 1_797_817_564))
+        )
+    }
+
     @Test func eachDenialKeepsItsToolCallAndInput() throws {
         let result = try decode(#"""
         {"type":"result","subtype":"success","is_error":false,"result":"Blocked.","terminal_reason":"completed","permission_denials":[{"tool_name":"Bash","tool_use_id":"toolu_01","tool_input":{"command":"git push --force","description":"Force-push"}},{"tool_name":"Write","tool_use_id":"toolu_02","tool_input":{"file_path":"/etc/hosts"}}]}

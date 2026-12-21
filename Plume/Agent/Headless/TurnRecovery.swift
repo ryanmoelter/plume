@@ -6,7 +6,7 @@ enum StoppedEarlyCause: Equatable {
     /// The reply ran out of output tokens (`stop_reason: max_tokens`).
     case maxTokens
     case maxTurns
-    /// An API error other than a 429, which is a usage limit.
+    /// A server error, or a 429 that is a throttle rather than a usage limit.
     case apiError(status: Int?)
     case modelError
     /// The CLI abandoned the stream or the tool calls it was running.
@@ -54,10 +54,10 @@ enum TurnRecoveryReason: Equatable {
         return false
     }
 
-    /// The CLI has no limit-reached `result` subtype, so a limit is read from
-    /// a 429, or from an error naming a limit while the stream says the
-    /// account is held at one. `terminal_reason: blocking_limit` is a full
-    /// context window, not a usage limit.
+    /// A usage limit is `api_error: usage_limit_reached`. A CLI too old to
+    /// send that is read from a 429, or from an error naming a limit while the
+    /// stream says the account is held at one. `terminal_reason:
+    /// blocking_limit` is a full context window, not a usage limit.
     static func classify(
         _ result: TurnResult,
         wasInterrupted: Bool,
@@ -67,9 +67,9 @@ enum TurnRecoveryReason: Equatable {
         let text = result.text?.lowercased() ?? ""
         let endedAbnormally = result.isError || (result.terminalReason ?? "completed") != "completed"
         if endedAbnormally, text.contains(classifierAbortText) { return .classifierAbort }
-        let isLimit = (result.isError && result.apiErrorStatus == 429)
-            || (result.isError && rejectedLimit != nil && text.contains("limit"))
-        if isLimit {
+        let mayBeUntypedLimit = result.apiError == nil && !isServerThrottle(result)
+            && (result.apiErrorStatus == 429 || (rejectedLimit != nil && text.contains("limit")))
+        if result.isError, result.apiError == "usage_limit_reached" || mayBeUntypedLimit {
             return .usageLimit(rateLimitType: rejectedLimit?.rateLimitType, resetsAt: rejectedLimit?.resetsAt)
         }
         return stoppedEarlyCause(of: result).map { .stoppedEarly($0) }
@@ -82,14 +82,20 @@ enum TurnRecoveryReason: Equatable {
         switch result.terminalReason ?? "completed" {
         case "max_turns": return .maxTurns
         case "api_error":
-            // A 4xx is the request's own fault and would fail again; a 429 is a usage limit.
+            // A 4xx is the request's own fault and would fail again, except a throttle.
             guard let status = result.apiErrorStatus else { return .apiError(status: nil) }
-            return (500...599).contains(status) ? .apiError(status: status) : nil
+            return (500...599).contains(status) || isServerThrottle(result) ? .apiError(status: status) : nil
         case "model_error", "malformed_tool_use_exhausted": return .modelError
         case "aborted_streaming", "aborted_tools", "rapid_refill_breaker": return .streamAborted
         case "completed": return result.stopReason == "max_tokens" ? .maxTokens : nil
         default: return nil
         }
+    }
+
+    /// A 429 the server sends when it is busy, which the CLI words as "Server
+    /// is temporarily limiting requests (not your usage limit)".
+    private static func isServerThrottle(_ result: TurnResult) -> Bool {
+        result.apiErrorStatus == 429 && result.text?.contains("not your usage limit") == true
     }
 
     /// From the CLI's "Agent aborted: too many classifier denials in headless mode".
@@ -137,6 +143,9 @@ final class TurnRecovery {
     /// Early-stop continues sent on their own since the user last sent.
     private(set) var consecutiveAutoContinues = 0
 
+    /// False for a session with no chat to show the banner in, whose turn end
+    /// is its parent's to deal with.
+    @ObservationIgnored var isEnabled = true
     @ObservationIgnored var send: (String) -> Void = { _ in }
     /// Told when a turn starts, with its start, and when it ends or the user
     /// lets go of a stopped one, with nil.
@@ -189,7 +198,7 @@ final class TurnRecovery {
     /// for a caller that decides that itself.
     func show(_ reason: TurnRecoveryReason?, error: String?, allowsAutoContinue: Bool = true) {
         clear()
-        guard let reason else { return }
+        guard isEnabled, let reason else { return }
         self.reason = reason
         coveredError = error
         switch reason {
