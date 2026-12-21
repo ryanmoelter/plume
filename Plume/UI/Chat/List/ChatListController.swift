@@ -328,6 +328,9 @@ final class ChatListController: NSObject {
     private var folds: [String: ChatFoldRun] = [:]
     private var foldOfRow: [String: String] = [:]
     private var foldCount = 0
+    /// Where the text of each row back from a fold without opening as one
+    /// sat in its frame. It settles as the row's height eases.
+    private var returningContentTops: [String: CGFloat] = [:]
     /// When the animator last drew, which every run's `elapsed` counts to.
     private var lastFrame: TimeInterval?
     /// Stands in for Settings ▸ Debug in a test.
@@ -670,8 +673,12 @@ final class ChatListController: NSObject {
         pruneFolds()
         let openingIDs = Set(openings.joined().map(\.id))
         for id in returned where !openingIDs.contains(id) {
-            hosts[id]?.state.foldContentTop = nil
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
+            if animator.eases[id] != nil, let top = hosts[id]?.state.foldContentTop {
+                returningContentTops[id] = top
+            } else {
+                hosts[id]?.state.foldContentTop = nil
+            }
         }
         let starting = departing.filter { !$0.value.isCollapsing }
         let closing = closingRuns(of: starting, gaps: previousGaps)
@@ -1230,6 +1237,7 @@ final class ChatListController: NSObject {
             } else if let host = hosts[key] {
                 model.setDisplayHeight(value, for: key)
                 host.state.containerHeight = value
+                if let top = returningContentTops[key] { host.state.foldContentTop = top * (1 - ease.progress(at: now)) }
                 if arriving.contains(key) {
                     host.view.alphaValue = ease.progress(at: now)
                 } else if let departure = departing[key] {
@@ -1262,6 +1270,7 @@ final class ChatListController: NSObject {
                 continue
             }
             finishArrival(key)
+            if returningContentTops.removeValue(forKey: key) != nil { hosts[key]?.state.foldContentTop = nil }
             if departing.removeValue(forKey: key) != nil { departed = true }
         }
         animator.prune(at: now)
@@ -1463,6 +1472,7 @@ final class ChatListController: NSObject {
         animator.ease(key, from: 0, to: 1, duration: run.duration / foldSpeed, curve: .linear)
         for row in run.rows {
             foldOfRow[row.id] = key
+            returningContentTops[row.id] = nil
             animator.cancelEase(row.id)
             animator.cancelEase(Self.gapEasePrefix + row.id)
             // The run's heights carry the rows' gaps.

@@ -784,6 +784,52 @@ struct ChatTurnFoldMotionTests {
         #expect(try #require(rowFrame(of: step.id, in: controller)).minY >= #require(rowFrame(of: text.id, in: controller)).minY)
     }
 
+    /// Rows a jump brings back from a fold come back without moving their
+    /// text, though they open the plain way rather than as a fold.
+    @Test func rowsAJumpBringsBackFromAFoldKeepTheirText() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        let open = earlier + [turnRow(isExpanded: true)] + work + [reply]
+        controller.update(ChatListInputs(pieces: open))
+        layOut(controller)
+        layOut(controller)
+        controller.update(ChatListInputs(pieces: earlier + [turnRow(isExpanded: false), reply]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.6)
+        layOut(controller)
+        let row = turnRow(isExpanded: true).id
+        func textTops() throws -> [String: CGFloat] {
+            let rowTop = try #require(rowFrame(of: row, in: controller)).minY
+            var tops: [String: CGFloat] = [:]
+            for id in work.map(\.id) where controller.displayHeight(of: id) > 0.5 {
+                tops[id] = try #require(rowFrame(of: id, in: controller)).minY + (controller.foldContentTop(of: id) ?? 0) - rowTop
+            }
+            return tops
+        }
+        let was = try textTops()
+        try #require(!was.isEmpty)
+
+        let target = piece("x/0", content: .markdown(.paragraph("Found."), index: 0))
+        controller.scrollWhenPresent(to: target.id)
+        controller.update(ChatListInputs(pieces: open + [target]))
+        layOut(controller)
+        let now = try textTops()
+        for (id, top) in was {
+            #expect(abs(try #require(now[id]) - top) < 0.5, "\(id)")
+        }
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(work.allSatisfy { controller.foldContentTop(of: $0.id) == nil && controller.displayGap(of: $0.id) == 8 })
+    }
+
     /// A row's own frame, without the room its host keeps for chips.
     private func rowFrame(of id: String, in controller: ChatListController) -> CGRect? {
         controller.hostFrame(of: id)?.insetBy(dx: 0, dy: ChatListItemState.overhang)
