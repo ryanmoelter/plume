@@ -174,10 +174,22 @@ struct FirefoxCookiesTests {
         #expect(secrets.inner.read(account: "test")?.contains("sessionKeyV3") == true)
 
         secrets.isLocked.withLock { $0 = false }
-        try await jar.importFromFirefox(folder: folder)
-        #expect(jar.isSaved)
+        await #expect(throws: KeychainError.self) { try await jar.importFromFirefox(folder: folder) }
+        #expect(secrets.read(account: "test")?.contains("sessionKeyV3") == true)
+
+        let relaunched = WebCookieJar(secrets: secrets, account: "test")
+        try await relaunched.importFromFirefox(folder: folder)
+        #expect(relaunched.isSaved)
         let kept = try JSONDecoder().decode([WebCookie].self, from: Data(try #require(secrets.read(account: "test")).utf8))
         #expect(kept.map(\.name).sorted() == ["sessionKey", "site"])
+
+        secrets.isLocked.withLock { $0 = true }
+        let refused = WebCookieJar(secrets: secrets, account: "test")
+        await refused.restore()
+        secrets.isLocked.withLock { $0 = false }
+        try await refused.clear()
+        #expect(refused.isSaved)
+        #expect(secrets.read(account: "test") == nil)
     }
 
     @MainActor

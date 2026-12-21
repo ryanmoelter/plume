@@ -36,7 +36,7 @@ A web view can be in only one window. When the same tab shows in two windows, th
 
 ## Sign-in
 
-Every web tab shares one in-memory `WKWebsiteDataStore`, owned by `WebCookieJar.shared`, so signing in to claude.ai once signs in every tab. WebKit's own persistent store would write its cookies to a plain file under `~/Library/WebKit`, which any process running as the user can read. The jar instead saves the cookies as one Keychain item (service `com.ryanmoelter.Plume.web-cookies`, with `.debug` added in a debug build) and puts them back before the first page loads, so a sign-in survives a relaunch. If the Keychain can't be read, the jar writes nothing until a later read succeeds, because a write would replace the saved cookies.
+Every web tab shares one in-memory `WKWebsiteDataStore`, owned by `WebCookieJar.shared`, so signing in to claude.ai once signs in every tab. WebKit's own persistent store would write its cookies to a plain file under `~/Library/WebKit`, which any process running as the user can read. The jar instead saves the cookies as one Keychain item (service `com.ryanmoelter.Plume.web-cookies`, with `.debug` added in a debug build) and puts them back before the first page loads, so a sign-in survives a relaunch. If the Keychain can't be read, the jar writes nothing until the next launch, because a write would replace the saved cookies. Clear Web Data deletes them and starts saving again.
 
 - The item's account is `AppPaths.directoryName`, so each worktree's debug build has its own sign-in.
 - The jar saves 300 ms after the last cookie change, and on quit. It leaves out cookies that end with the session and partitioned ones (`WebCookie`).
@@ -54,7 +54,7 @@ A user who signs in through Google imports the sign-in from Firefox instead. The
 - Plume and Firefox then share one Claude session, so signing out on claude.ai in either may sign out both.
 - Safari and Chrome aren't supported.
 
-**An agent never imports the user's real sign-in.** Launch a debug build with `PLUME_FIREFOX_DIR=<folder>` pointing at a made-up Firefox folder: a `profiles.ini` with a `Path=` line, and a `cookies.sqlite` in that folder with the `moz_cookies` columns `FirefoxCookiesTests` creates.
+**An agent never imports the user's real sign-in.** Launch a debug build with `PLUME_FIREFOX_DIR=<folder>` pointing at a made-up Firefox folder: a `profiles.ini` with a `Path=` line, and a `cookies.sqlite` in that folder with the `moz_cookies` columns `FirefoxCookiesTests` creates. Also set `PLUME_WEB_COOKIES_ACCOUNT=<name>`, which saves the cookies under that Keychain account instead of the one the user's own debug run of the worktree uses, and delete that item afterwards.
 
 ## Navigation policy
 

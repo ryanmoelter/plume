@@ -15,8 +15,15 @@ final class WebCookieJar: NSObject {
         secrets: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
             ? KeychainSecretStore(service: KeychainSecretStore.webCookiesService)
             : InMemorySecretStore(),
-        account: AppPaths.directoryName
+        account: savedAccount
     )
+
+    private static var savedAccount: String {
+        #if DEBUG
+        if let account = ProcessInfo.processInfo.environment["PLUME_WEB_COOKIES_ACCOUNT"], !account.isEmpty { return account }
+        #endif
+        return AppPaths.directoryName
+    }
 
     /// Whether web tabs hold a claude.ai sign-in; nil until the saved
     /// cookies are back.
@@ -28,9 +35,9 @@ final class WebCookieJar: NSObject {
     @ObservationIgnored private let vault: WebCookieVault
     @ObservationIgnored private var restoration: Task<Void, Never>?
     @ObservationIgnored private(set) var isRestored = false
-    /// Whether the saved cookies were read. Until they are, nothing is
-    /// written, since a write would replace them.
-    @ObservationIgnored private var hasLoadedSaved = false
+    /// Why the saved cookies couldn't be read. Nothing is written after
+    /// that, since a write would replace them, until a clear deletes them.
+    @ObservationIgnored private var readFailure: (any Error)?
     @ObservationIgnored private var pendingSave: Task<Void, Never>?
     /// What the vault should hold, numbered so a late write never replaces a newer one.
     @ObservationIgnored private var latest: (version: Int, cookies: [WebCookie]) = (0, [])
@@ -45,10 +52,11 @@ final class WebCookieJar: NSObject {
     /// Puts the saved cookies back, once.
     func restore() async {
         if let restoration { return await restoration.value }
-        let task = Task {
+        let task = Task { [vault] in
             do {
-                try await loadSaved()
+                await add(try await Task.detached { try vault.read() }.value)
             } catch {
+                readFailure = error
                 isSaved = false
                 Log.app.error("Couldn't read web tab cookies: \(error.localizedDescription, privacy: .public)")
             }
@@ -58,21 +66,6 @@ final class WebCookieJar: NSObject {
         }
         restoration = task
         await task.value
-    }
-
-    /// Adds the saved cookies to those set since launch, which win. A saved
-    /// Claude sign-in is dropped when there is a newer one, so two accounts
-    /// never mix.
-    private func loadSaved() async throws {
-        guard !hasLoadedSaved else { return }
-        let saved = try await Task.detached { [vault] in try vault.read() }.value
-        let current = await cookieStore.allCookies().compactMap(WebCookie.init)
-        let hasNewerSignIn = current.contains { $0.signsInToClaude(at: .now) }
-        await add(saved.filter { cookie in
-            !(hasNewerSignIn && WebCookie.isClaudeDomain(cookie.domain))
-                && !current.contains { ($0.domain, $0.path, $0.name) == (cookie.domain, cookie.path, cookie.name) }
-        })
-        hasLoadedSaved = true
     }
 
     /// Replaces the claude.ai cookies with the ones Firefox is signed in with.
@@ -102,7 +95,7 @@ final class WebCookieJar: NSObject {
         let version = latest.version
         do {
             try await Task.detached { [vault] in try vault.clear(version: version) }.value
-            hasLoadedSaved = true
+            readFailure = nil
             isSaved = true
         } catch {
             isSaved = false
@@ -119,10 +112,7 @@ final class WebCookieJar: NSObject {
 
     private func writeLatest() async throws {
         do {
-            if !hasLoadedSaved {
-                try await loadSaved()
-                await refresh()
-            }
+            if let readFailure { throw readFailure }
             let (version, cookies) = latest
             try await Task.detached { [vault] in try vault.write(cookies, version: version) }.value
             if !isSaved { isSaved = true }
@@ -134,7 +124,7 @@ final class WebCookieJar: NSObject {
 
     /// Writes what a quit would otherwise drop, on the calling thread.
     static func flushForQuit() {
-        guard shared.isRestored, shared.hasLoadedSaved else { return }
+        guard shared.isRestored, shared.readFailure == nil else { return }
         try? shared.vault.write(shared.latest.cookies, version: shared.latest.version)
     }
 

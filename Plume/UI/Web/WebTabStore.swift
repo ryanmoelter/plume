@@ -206,6 +206,7 @@ final class WebTabPage {
               )
         else { return }
         if displayedURL != settled { displayedURL = settled }
+        headed(to: settled)
         if let saved = WebAddress.savedURL(for: settled, isProvisional: false) { didSaveURL(saved) }
     }
 
