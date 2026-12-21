@@ -58,10 +58,13 @@ struct ClaudeQuotaGlyphs: View, ThemedView {
             )
         }
         let percent = (fable?.utilization ?? 0) * 100
+        let pacing = fable.flatMap {
+            QuotaFreshness.pacing(resetsAt: $0.resetsAt, now: now, window: QuotaWindowLength.sevenDay)
+        }
         return SidebarQuotaGlyph(
             symbol: "f.circle",
             fraction: StatuslineMeterMath.fraction(percent: percent),
-            fill: glyphFill(percent: percent),
+            fill: glyphFill(percent: percent, pacing: pacing),
             isStale: isStale,
             isPulsing: isChecking,
             help: summary?.text ?? "Fable weekly quota: no reading yet",
@@ -87,7 +90,7 @@ struct ClaudeQuotaGlyphs: View, ThemedView {
         return SidebarQuotaGlyph(
             symbol: "dollarsign.circle",
             fraction: fraction ?? 0,
-            fill: glyphFill(percent: (fraction ?? 0) * 100),
+            fill: glyphFill(percent: (fraction ?? 0) * 100, pacing: UsageCreditFormat.pacing(credit, now: now)),
             isStale: isStale,
             isPulsing: isChecking,
             help: UsageCreditFormat.tooltip(credit),
@@ -103,8 +106,8 @@ struct ClaudeQuotaGlyphs: View, ThemedView {
 
     /// Full foreground rather than the meters' secondary, so the drawn arc
     /// stands clear of the track at a glance.
-    private func glyphFill(percent: Double) -> Color {
-        switch StatuslineAttention.attention(percent: percent) {
+    private func glyphFill(percent: Double, pacing: Double?) -> Color {
+        switch StatuslineAttention.quotaAttention(percent: percent, pacing: pacing) {
         case .neutral: colors.foreground
         case let attention: StatuslineColors.meter(for: attention, colors: colors)
         }

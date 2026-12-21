@@ -24,4 +24,14 @@ enum StatuslineAttention {
         if tokens >= 300_000 || pct >= 70 { return .yellow }
         return .neutral
     }
+
+    /// A quota window's color. Using less than the elapsed share of the window
+    /// is no pressure, so a yellow band stays neutral behind pace; only the
+    /// red band, near the limit, tints regardless. Without a pace it falls
+    /// back to the plain threshold.
+    static func quotaAttention(percent: Double?, pacing: Double?) -> StatuslineAttention {
+        let base = attention(percent: percent)
+        guard base == .yellow, let pacing, (percent ?? 0) / 100 < pacing else { return base }
+        return .neutral
+    }
 }

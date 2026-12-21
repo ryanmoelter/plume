@@ -289,12 +289,13 @@ struct UsageCreditSection: View, ThemedView {
         VStack(alignment: .leading, spacing: 2) {
             Text("Usage credits").font(.headline)
             if let fraction {
-                let attention = StatuslineAttention.attention(percent: fraction * 100)
+                let pacing = UsageCreditFormat.pacing(credit, now: .now)
+                let attention = StatuslineAttention.quotaAttention(percent: fraction * 100, pacing: pacing)
                 MeterView(
                     fraction: fraction,
                     color: StatuslineColors.meter(for: attention, colors: colors),
                     attention: attention,
-                    pacing: UsageCreditFormat.pacing(credit, now: .now),
+                    pacing: pacing,
                     isStale: isStale,
                     height: PacingMark.barHeight * 2
                 )

@@ -603,15 +603,16 @@ struct StatuslineMeterSegment: View, ThemedView {
 
     private var meter: some View {
         let percent = utilization * 100
+        let pacing = windowLength.flatMap {
+            QuotaFreshness.pacing(resetsAt: resetsAt, now: now, window: $0)
+        }
         return StackedMeter(
             reading: "\(resetLabel) \(Int(percent.rounded()))%",
             fraction: StatuslineMeterMath.fraction(percent: percent),
             barWidth: barWidth,
-            attention: StatuslineAttention.attention(percent: percent),
+            attention: StatuslineAttention.quotaAttention(percent: percent, pacing: pacing),
             showsReading: showsReading,
-            pacing: windowLength.flatMap {
-                QuotaFreshness.pacing(resetsAt: resetsAt, now: now, window: $0)
-            },
+            pacing: pacing,
             readingAlignment: readingAlignment,
             isStale: isStale
         )
@@ -680,12 +681,13 @@ struct QuotaSummarySection: View, ThemedView {
     /// finer than a pixel matters.
     private func bar(for summary: QuotaWindowSummary) -> some View {
         let percent = Double(summary.usagePercent)
-        let attention = StatuslineAttention.attention(percent: percent)
+        let pacing = summary.elapsedPercent.map { Double($0) / 100 }
+        let attention = StatuslineAttention.quotaAttention(percent: percent, pacing: pacing)
         return MeterView(
             fraction: StatuslineMeterMath.fraction(percent: percent),
             color: StatuslineColors.meter(for: attention, colors: colors),
             attention: attention,
-            pacing: summary.elapsedPercent.map { Double($0) / 100 },
+            pacing: pacing,
             isStale: summary.lastHeard != nil,
             height: PacingMark.barHeight * 2
         )
