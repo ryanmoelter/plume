@@ -831,8 +831,9 @@ struct ChatTurnFoldMotionTests {
     }
 
     /// The first row of a run folding into the row below it, coming back
-    /// on its own, keeps the far gap it drew and hands it to the rows still
-    /// folding as it settles, whether or not the reader reads from it.
+    /// on its own, leaves the run's far gap to the rows still folding, so
+    /// nothing drawn moves, whether a jump brings it or the reader reads
+    /// from it.
     @Test(arguments: [false, true]) func aRowBackFromATurnEndFoldLeavesItsGapToTheRun(anchored: Bool) throws {
         let (controller, window) = makeList()
         defer {
@@ -869,116 +870,88 @@ struct ChatTurnFoldMotionTests {
             try #require(rowFrame(of: toggle.id, in: controller)).minY - #require(rowFrame(of: "e29/0", in: controller)).maxY
         }
         func top() throws -> CGFloat {
-            let reference = anchored ? clip.bounds.minY : try #require(rowFrame(of: "e29/0", in: controller)).maxY
-            return try #require(rowFrame(of: "a0/0", in: controller)).minY - reference
+            try #require(rowFrame(of: toggle.id, in: controller)).minY - clip.bounds.minY
         }
         let was = (spacing: try spacing(), top: try top())
 
-        let target = piece("x/0", content: .markdown(.paragraph("Found."), index: 0))
-        controller.scrollWhenPresent(to: target.id)
-        controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply] + after + [target]))
+        if anchored {
+            controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply] + after))
+        } else {
+            let target = piece("x/0", content: .markdown(.paragraph("Found."), index: 0))
+            controller.scrollWhenPresent(to: target.id)
+            controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply] + after + [target]))
+        }
         layOut(controller)
         #expect(abs(try spacing() - was.spacing) < 0.5)
         #expect(abs(try top() - was.top) < 0.5)
-        #expect(abs(controller.displayGap(of: "a0/0") - far) < 0.5)
+        // Faded out, so its own move shows nothing.
+        #expect(controller.opacity(of: "a0/0")! < 0.01)
         controller.finishAnimations()
         layOut(controller)
         #expect(controller.displayGap(of: "a0/0") == 8)
     }
 
-    /// A row a jump brings back from a fold, with its text still settling
-    /// toward where it rests. Returns the row's id.
-    private func bringBackByJump(into controller: ChatListController, earlier: Int = 30, after: Int = 0) throws -> String {
-        let work = said("a", 5, topInset: 8)
-        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
-        let open = said("e", earlier) + [turnRow(isExpanded: true)] + work + [reply] + said("b", after)
-        controller.update(ChatListInputs(pieces: open))
-        layOut(controller)
-        layOut(controller)
-        if after > 0 {
-            controller.scroll(to: .itemOffset("a0/0", distance: -100), animated: false)
-            layOut(controller)
-            layOut(controller)
+    enum JumpReturn: CaseIterable { case wholeRun, noOuterGap, nearTheEnd, besideAnotherFold, twice }
+
+    /// Rows a jump brings back from a turn's end fold, whatever else the
+    /// fold is doing, move the rows around them continuously.
+    @Test(arguments: JumpReturn.allCases) func rowsAJumpBringsBackFromATurnEndFoldMoveNothingAtOnce(_ kind: JumpReturn) throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
         }
-        controller.update(ChatListInputs(pieces: said("e", earlier) + [turnRow(isExpanded: false), reply] + said("b", after)))
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: kind == .noOuterGap ? 0 : 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
         layOut(controller)
         let ease = try #require(controller.heightEase(of: "a0/0"))
-        controller.runAnimationFrame(at: ease.start + ease.duration * 0.6)
-        layOut(controller)
+        // On the real clock, so the eases the return starts share the fold's.
+        let midway = ease.start + ease.duration * (kind == .nearTheEnd ? 0.9 : 0.6)
+        while CACurrentMediaTime() < midway { usleep(1000) }
+        let start = CACurrentMediaTime()
+        controller.runAnimationFrame(at: start)
+        func spacing() throws -> CGFloat {
+            try #require(rowFrame(of: toggle.id, in: controller)).minY - #require(rowFrame(of: "e29/0", in: controller)).maxY
+        }
+        var last = try spacing()
+
         let target = piece("x/0", content: .markdown(.paragraph("Found."), index: 0))
         controller.scrollWhenPresent(to: target.id)
-        controller.update(ChatListInputs(pieces: open + [target]))
-        layOut(controller)
-        let id = try #require(work.map(\.id).first { (controller.foldContentTop(of: $0) ?? 0) > 1 })
-        try #require(controller.heightEase(of: id) != nil)
-        return id
-    }
-
-    /// A returning row freed mid-settle comes back with its text at rest.
-    @Test func aReturningRowFreedMidSettleComesBackAtRest() throws {
-        let (controller, window) = makeList()
-        defer {
-            controller.tearDown()
-            window.close()
+        let back: [ChatPiece] = switch kind {
+        case .wholeRun: work
+        case .noOuterGap, .nearTheEnd, .twice: [work[0]]
+        case .besideAnotherFold: [work[0]]
         }
-
-        let id = try bringBackByJump(into: controller, earlier: 80, after: 80)
-        controller.scroll(to: .offset(0), animated: false)
+        let staying: [ChatPiece] = kind == .besideAnotherFold ? [toggle] : [toggle, reply]
+        controller.update(ChatListInputs(pieces: earlier + back + staying + [target]))
         layOut(controller)
-        layOut(controller)
-        try #require(!controller.realizedIDs.contains(id))
-        controller.scroll(to: .itemOffset(id, distance: -100), animated: false)
-        layOut(controller)
-        layOut(controller)
-        try #require(controller.realizedIDs.contains(id))
-        controller.reportMeasurement(controller.displayHeight(of: id) + 30, for: id)
-        layOut(controller)
-        let ease = try #require(controller.heightEase(of: id))
-        controller.runAnimationFrame(at: ease.start + ease.duration / 2)
-        #expect(controller.foldContentTop(of: id) == nil)
-    }
-
-    /// Remeasuring a returning row, as a resize does, rests its text.
-    @Test func remeasuringAReturningRowRestsItsText() throws {
-        let (controller, window) = makeList()
-        defer {
-            controller.tearDown()
-            window.close()
+        #expect(abs(try spacing() - last) < 0.5, "at the return")
+        last = try spacing()
+        for step in 1...400 {
+            let now = start + 0.002 * Double(step)
+            if kind == .twice, step == 15 {
+                controller.update(ChatListInputs(pieces: earlier + Array(work.prefix(2)) + staying + [target]))
+                layOut(controller)
+                #expect(abs(try spacing() - last) < 0.5, "at the second return")
+            }
+            controller.runAnimationFrame(at: now)
+            let now2 = try spacing()
+            #expect(abs(now2 - last) < 6, "step \(step): \(last) to \(now2)")
+            last = now2
         }
-
-        let id = try bringBackByJump(into: controller)
-        window.setContentSize(NSSize(width: 320, height: 600))
-        layOut(controller)
-        layOut(controller)
-        #expect(controller.foldContentTop(of: id) == nil)
         controller.finishAnimations()
         layOut(controller)
-        #expect(controller.foldContentTop(of: id) == nil)
-    }
-
-    /// A new height ease mid-settle carries the text on from where it is.
-    @Test func reEasingAReturningRowKeepsItsText() throws {
-        let (controller, window) = makeList()
-        defer {
-            controller.tearDown()
-            window.close()
+        for row in back where kind != .twice || row.id == "a0/0" {
+            #expect(controller.displayGap(of: row.id) == row.topInset, "\(row.id)")
         }
-
-        let id = try bringBackByJump(into: controller)
-        let full = try #require(controller.foldContentTop(of: id))
-        let ease = try #require(controller.heightEase(of: id))
-        controller.runAnimationFrame(at: ease.start + ease.duration / 2)
-        let half = try #require(controller.foldContentTop(of: id))
-        try #require(half < full - 0.5)
-        controller.reportMeasurement(controller.displayHeight(of: id) + 30, for: id)
-        layOut(controller)
-        let again = try #require(controller.heightEase(of: id))
-        try #require(again.start != ease.start)
-        controller.runAnimationFrame(at: again.start)
-        #expect(abs(try #require(controller.foldContentTop(of: id)) - half) < 0.5)
-        controller.finishAnimations()
-        layOut(controller)
-        #expect(controller.foldContentTop(of: id) == nil)
+        #expect(controller.displayGap(of: toggle.id) == 40)
     }
 
     /// A row's own frame, without the room its host keeps for chips.
