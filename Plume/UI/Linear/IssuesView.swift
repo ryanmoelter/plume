@@ -57,40 +57,42 @@ private struct IssuesList: View, ThemedView {
             }
         } else if let account = state.account, state.accounts.contains(account) {
             let rows = state.rows
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        header(account)
-                        if let error = state.listError {
-                            Text(error).emphasis(.secondary).padding(.vertical, 8)
-                                .plumeID("issues-error", label: "List", value: error)
-                        }
-                        if rows.isEmpty, state.listError == nil {
-                            Text(state.loading ? "Loading issues…" : emptyMessage)
-                                .emphasis(.secondary)
-                                .padding(.vertical, 8)
-                        }
-                        ForEach(rows) { row in
-                            issueRow(row, account: account)
-                                .focused($focusedID, equals: row.id)
-                        }
+            VStack(spacing: 0) {
+                listColumn(header(account))
+                    .plumeID("issues-list-controls")
+                    .padding(.top, 40)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        listColumn(
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                if let error = state.listError {
+                                    Text(error).emphasis(.secondary).padding(.vertical, 8)
+                                        .plumeID("issues-error", label: "List", value: error)
+                                }
+                                if rows.isEmpty, state.listError == nil {
+                                    Text(state.loading ? "Loading issues…" : emptyMessage)
+                                        .emphasis(.secondary)
+                                        .padding(.vertical, 8)
+                                }
+                                ForEach(rows) { row in
+                                    issueRow(row, account: account)
+                                        .focused($focusedID, equals: row.id)
+                                }
+                            }
+                            .environment(\.infoPaneRowWash, InfoPaneRowWash(
+                                inset: ReviewQueueRow.horizontalPadding, cornerRadius: SidebarMetrics.selectionCornerRadius
+                            ))
+                        )
+                        .padding(.bottom, 40)
                     }
-                    .environment(\.infoPaneRowWash, InfoPaneRowWash(
-                        inset: ReviewQueueRow.horizontalPadding, cornerRadius: SidebarMetrics.selectionCornerRadius
-                    ))
-                    .padding(.horizontal, ReviewQueueRow.horizontalPadding)
-                    .frame(maxWidth: dimensions.contentWidth, alignment: .leading)
-                    .padding(.horizontal, dimensions.horizontalEdgePadding)
-                    .padding(.vertical, 40)
-                    .frame(maxWidth: .infinity)
-                }
-                .onMoveCommand { direction in
-                    guard direction == .up || direction == .down, !rows.isEmpty else { return }
-                    let current = rows.firstIndex { $0.id == (focusedID ?? selectedIssue?.issueID) }
-                    let next = current.map { $0 + (direction == .down ? 1 : -1) } ?? 0
-                    guard rows.indices.contains(next) else { return }
-                    proxy.scrollTo(rows[next].id)
-                    focusedID = rows[next].id
+                    .onMoveCommand { direction in
+                        guard direction == .up || direction == .down, !rows.isEmpty else { return }
+                        let current = rows.firstIndex { $0.id == (focusedID ?? selectedIssue?.issueID) }
+                        let next = current.map { $0 + (direction == .down ? 1 : -1) } ?? 0
+                        guard rows.indices.contains(next) else { return }
+                        proxy.scrollTo(rows[next].id)
+                        focusedID = rows[next].id
+                    }
                 }
             }
         } else {
@@ -100,6 +102,14 @@ private struct IssuesList: View, ThemedView {
 
     private var emptyMessage: String {
         state.filter == .currentCycle ? "No issues in the current cycle." : "No issues assigned to you."
+    }
+
+    private func listColumn<Content: View>(_ content: Content) -> some View {
+        content
+            .padding(.horizontal, ReviewQueueRow.horizontalPadding)
+            .frame(maxWidth: dimensions.contentWidth, alignment: .leading)
+            .padding(.horizontal, dimensions.horizontalEdgePadding)
+            .frame(maxWidth: .infinity)
     }
 
     private func connect() {
@@ -192,6 +202,11 @@ private struct IssuesList: View, ThemedView {
     private func issueRow(_ row: LinearBrowserIssue, account: LinearAccount) -> some View {
         let issue = state.issue(for: row, in: account)
         let selected = selectedIssue?.orgID == account.id && selectedIssue?.issueID == row.id
+        let priorityTitle = state.sort == .priority ? LinearPriority.title(row.priority) : nil
+        let updatedText = state.sort == .updated
+            ? row.updatedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+            : nil
+        let sortMetadata = priorityTitle.map { "Priority \($0)" } ?? updatedText.map { "Updated \($0)" }
         let open = { openIssue(account, row) }
         return Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: InfoPaneLayout.columnSpacing) {
@@ -210,6 +225,19 @@ private struct IssuesList: View, ThemedView {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                if priorityTitle != nil {
+                    IssuePropertyMenu.Icon.priority(row.priority).label
+                        .font(typography.caption.font)
+                        .frame(width: InfoPaneLayout.iconColumnWidth, height: InfoPaneLayout.iconColumnWidth)
+                        .accessibilityHidden(true)
+                }
+                if let updatedText {
+                    Text(updatedText)
+                        .font(typography.caption.font)
+                        .emphasis(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityHidden(true)
+                }
                 Image(systemName: "chevron.forward")
                     .foregroundStyle(colors.selection)
                     .font(typography.caption.font)
@@ -219,10 +247,11 @@ private struct IssuesList: View, ThemedView {
         }
         .buttonStyle(InfoPaneRowButtonStyle(isSelected: selected))
         .help(issue.title)
+        .accessibilityValue(Text(sortMetadata ?? ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .plumeID(
             "issues-row", label: issue.identifier,
-            value: [issue.title, issue.stateName, issue.assigneeName, selected ? "selected" : nil]
+            value: [issue.title, issue.stateName, issue.assigneeName, sortMetadata, selected ? "selected" : nil]
                 .compactMap { $0 }.joined(separator: " · "),
             invoke: open
         )

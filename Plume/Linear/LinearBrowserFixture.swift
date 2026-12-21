@@ -81,6 +81,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
     private let failure: String?
     private let delay: UInt64
     private let readOnly: Bool
+    private let referenceDate: Date
     private var remoteComment: String?
     private var nextID = 1
 
@@ -92,16 +93,19 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         self.delay = delay
         self.remoteComment = remoteComment
         readOnly = scenario == "read-only"
+        let longList = scenario == "long-list"
+        let referenceDate = longList ? Date.now : Self.start
+        self.referenceDate = referenceDate
         estimates = LinearBrowserEstimate.choices(
             type: scenario == "no-estimates" ? "notUsed" : scenario == "fibonacci" ? "fibonacci" : "tShirt",
             extended: scenario != "fibonacci", allowZero: scenario != "fibonacci"
         )
-        let issues = [
+        var issues = [
             Issue(number: 123, title: "Restore the last window size on launch", priority: 2,
                   state: Self.states[1], assignee: Self.users[0], labelIDs: ["bug", "mac"], comments: [
                     LinearBrowserComment(id: "initial", author: Self.users[1].name,
                                          body: "This also happens after disconnecting a display. See https://example.com/video",
-                                         createdAt: Self.start)
+                                         createdAt: referenceDate.addingTimeInterval(longList ? -300 : 0))
                   ]),
             Issue(number: 122, title: "Support keyboard navigation in search", priority: 3,
                   state: Self.states[2], assignee: Self.users[1]),
@@ -112,6 +116,19 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
             Issue(number: 119, title: "Add a compact sidebar layout", priority: 4,
                   state: Self.states[0], assignee: Self.users[0], cycle: nil, project: nil, estimate: nil, dueDate: nil)
         ]
+        if longList {
+            for index in issues.indices {
+                issues[index].updatedAt = referenceDate.addingTimeInterval(-300 * Double(index + 1))
+            }
+            issues += (200..<240).map { number in
+                Issue(
+                    number: number, title: "Review sync diagnostics for workspace \(number - 199)",
+                    priority: number % 5, state: Self.states[number % Self.states.count],
+                    assignee: Self.users[number % Self.users.count],
+                    updatedAt: referenceDate.addingTimeInterval(-1_800 * Double(number - 199))
+                )
+            }
+        }
         records = scenario == "empty" ? [:] : Dictionary(uniqueKeysWithValues: issues.map { ($0.row.id, $0) })
     }
 
@@ -150,13 +167,13 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         var activity = [
             LinearBrowserActivity(
                 id: "created", author: Self.users[0].name, action: "created this issue",
-                createdAt: Self.start.addingTimeInterval(-86_400)
+                createdAt: referenceDate.addingTimeInterval(-86_400)
             )
         ]
         if rich {
             activity.append(LinearBrowserActivity(
                 id: "started", author: Self.users[0].name, action: "moved from To Do to In Progress",
-                createdAt: Self.start.addingTimeInterval(-3_600)
+                createdAt: referenceDate.addingTimeInterval(-3_600)
             ))
         }
         let related = rich ? ["APP-122", "APP-121"] : ["APP-122", "APP-121"].contains(issueID) ? ["APP-123"] : []
@@ -233,7 +250,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
             action = date.map { "set due date to \($0)" } ?? "removed the due date"
             issue.dueDate = date
         }
-        issue.updatedAt = Self.start.addingTimeInterval(Double(nextID))
+        issue.updatedAt = referenceDate.addingTimeInterval(Double(nextID))
         issue.history.append(LinearBrowserActivity(
             id: "history-\(nextID)", author: account.viewerName, action: action, createdAt: issue.updatedAt
         ))
@@ -255,7 +272,7 @@ actor LinearBrowserFixture: LinearIssueBrowsing {
         }
         let comment = LinearBrowserComment(
             id: "comment-\(nextID)", author: author.name, body: body,
-            createdAt: Self.start.addingTimeInterval(Double(nextID))
+            createdAt: referenceDate.addingTimeInterval(Double(nextID))
         )
         nextID += 1
         issue.comments.append(comment)

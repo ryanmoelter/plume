@@ -87,6 +87,7 @@ open -g -n --env PLUME_LABS_ISSUES=1 --env PLUME_ISSUES_FIXTURE=standard /path/t
 The fixture replaces the browser’s client only. Other Linear features still use their configured accounts. The sample workspace starts fresh at launch. Changes persist across reads within that run.
 
 - `standard` includes APP-123 with a timeline, related issues, a project, comments, labels and a link, an unassigned issue, another team member’s issue, a completed issue, and assigned work outside the cycle.
+- `long-list` adds 40 issues with distinct update times so you can check sorting and scrolling.
 - `standard` uses extended T-shirt sizes and allows zero. `fibonacci` uses five numeric values. `no-estimates` disables estimates. APP-123 starts in Cycle 24. Move it to Cycle 25 to see it leave Current Cycle.
 - `empty` returns no issues. `error` fails the list request. `read-only` rejects writes.
 - `PLUME_ISSUES_FAIL=list|detail|update|comment` fails one operation. `PLUME_ISSUES_DELAY_MS=500` delays each operation.

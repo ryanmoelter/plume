@@ -13,6 +13,19 @@ struct LinearBrowserFixtureTests {
         #expect(initial == cycle)
     }
 
+    @Test func longListExtendsTheStandardCycleWithOpenableRows() async throws {
+        let standard = try await LinearBrowserFixture(scenario: "standard").issues(filter: .currentCycle)
+        let fixture = LinearBrowserFixture(scenario: "long-list")
+        let cycle = try await fixture.issues(filter: .currentCycle)
+        #expect(cycle.count == 44)
+        #expect(cycle.prefix(standard.count).map(\.issue) == standard.map(\.issue))
+        #expect(Set(cycle.map(\.updatedAt)).count == cycle.count)
+        let last = try #require(cycle.last)
+        #expect(last.id == "APP-239")
+        let detail = try await fixture.detail(issueID: last.id)
+        #expect(detail.row == last)
+    }
+
     @Test func changesSurviveRefetchAndAffectMembership() async throws {
         let fixture = LinearBrowserFixture(scenario: "standard")
         _ = try await fixture.update(issueID: "APP-123", change: .state("done"))
