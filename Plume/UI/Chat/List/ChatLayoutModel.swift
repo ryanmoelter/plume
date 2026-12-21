@@ -25,8 +25,13 @@ struct ChatLayoutModel {
         var item: ChatLayoutItem
         var targetHeight: CGFloat
         var displayHeight: CGFloat
+        /// How far the gap above the item, as drawn, is from its
+        /// `topInset` while it eases there.
+        var gapOffset: CGFloat = 0
         var generation: Int = 0
         var hasMeasurement: Bool = false
+
+        var displayTopInset: CGFloat { item.topInset + gapOffset }
     }
 
     let overscan: CGFloat
@@ -130,9 +135,22 @@ struct ChatLayoutModel {
         invalidate()
     }
 
+    /// The gap drawn above the item now, on its way to its `topInset`.
+    func displayTopInset(of id: String) -> CGFloat {
+        guard let index = indexByID[id] else { return 0 }
+        return entries[index].displayTopInset
+    }
+
+    mutating func setGapOffset(_ offset: CGFloat, for id: String) {
+        guard let index = indexByID[id] else { return }
+        entries[index].gapOffset = offset
+        invalidate()
+    }
+
     mutating func snapDisplayHeights() {
         for index in entries.indices {
             entries[index].displayHeight = entries[index].targetHeight
+            entries[index].gapOffset = 0
         }
         invalidate()
     }
@@ -180,12 +198,12 @@ struct ChatLayoutModel {
     func frame(of id: String) -> CGRect? {
         guard let index = indexByID[id] else { return nil }
         let entry = entries[index]
-        let top = prefixSums[index] + entry.item.topInset
+        let top = prefixSums[index] + entry.displayTopInset
         return CGRect(x: 0, y: top, width: measurementWidth, height: entry.displayHeight)
     }
 
     /// The height the slots from `first` through `last` take once every
-    /// height has eased to its target.
+    /// height and gap has eased to its target.
     func targetSpan(from first: String, through last: String) -> CGFloat {
         guard let start = indexByID[first], let end = indexByID[last], start <= end else { return 0 }
         return entries[start...end].reduce(0) { $0 + $1.item.topInset + $1.targetHeight + $1.item.bottomInset }
@@ -268,7 +286,7 @@ struct ChatLayoutModel {
         var result: [String] = []
         for index in entries.indices {
             let entry = entries[index]
-            let top = prefixSums[index] + entry.item.topInset
+            let top = prefixSums[index] + entry.displayTopInset
             let bottom = top + entry.displayHeight
             if bottom > windowStart, top < windowEnd {
                 result.append(entry.item.id)
@@ -313,7 +331,7 @@ struct ChatLayoutModel {
         sums.reserveCapacity(entries.count + 1)
         var running: CGFloat = 0
         for entry in entries {
-            running += entry.item.topInset + entry.displayHeight + entry.item.bottomInset
+            running += entry.displayTopInset + entry.displayHeight + entry.item.bottomInset
             sums.append(running)
         }
         prefixSums = sums

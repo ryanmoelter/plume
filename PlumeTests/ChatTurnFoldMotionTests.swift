@@ -157,6 +157,97 @@ struct ChatTurnFoldMotionTests {
         #expect(controller.displayHeight(of: "a29/0") == 0)
     }
 
+    /// The turn's row and the reply take wider gaps than the group and the
+    /// text they follow, and the list hangs from its bottom, so a gap that
+    /// widened at once would throw every row above it up as the fold starts.
+    @Test func theGapsAFoldWidensOpenWithIt() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = (0..<30).map { piece("e\($0)/0", content: .markdown(.paragraph("Said earlier."), index: 0)) }
+        let work = (0..<3).map { index in
+            piece("a\(index)/0", content: .markdown(.paragraph("A step of the turn, long enough to wrap onto a second line here."), index: 0), topInset: 8)
+        }
+        let group = piece("a3/0/group", content: .turnGroup(ChatTurnCollapse.Group(
+            id: "a3/0/group", turnKey: "u1", isExpanded: false,
+            first: .init(messageID: "a3", block: 0), last: .init(messageID: "a3", block: 0), duration: 3
+        )), topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 8)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+
+        let onScreen = { (id: String) in
+            controller.hostFrame(of: id).map { $0.minY - controller.scrollView.contentView.bounds.minY }
+        }
+        let before = try (["e28/0", "e29/0", group.id, reply.id]).map { try #require(onScreen($0)) }
+
+        let toggle = piece(ChatTurnCollapse.toggleID("u1"), content: .turnToggle(ChatTurnCollapse.Toggle(
+            turnKey: "u1", isExpanded: false, duration: 9
+        )), topInset: 40)
+        var farReply = reply
+        farReply.topInset = 40
+        controller.update(ChatListInputs(pieces: earlier + [toggle, farReply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+
+        let rows = ["e28/0", "e29/0", toggle.id, reply.id]
+        var last = before
+        for step in 0...60 {
+            controller.runAnimationFrame(at: ease.start + ease.duration * Double(step) / 60)
+            let now = try rows.map { try #require(onScreen($0)) }
+            for (row, (was, now)) in zip(rows, zip(last, now)) {
+                #expect(abs(now - was) < (step == 0 ? 1 : 8), "\(row) at step \(step)")
+            }
+            last = now
+        }
+
+        controller.finishAnimations()
+        layOut(controller)
+        for (above, below) in [("e29/0", toggle.id), (toggle.id, reply.id)] {
+            let bottom = try #require(controller.hostFrame(of: above)).minY + controller.displayHeight(of: above)
+            #expect(abs(try #require(controller.hostFrame(of: below)).minY - bottom - 40) < 1, "above \(below)")
+        }
+    }
+
+    /// A turn that made one run of calls folds no rows at its end: its row
+    /// takes over the group's, and only the gaps around it widen.
+    @Test func theGapsOpenWhenOnlyTheGroupsRowChangesHands() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = (0..<40).map { piece("e\($0)/0", content: .markdown(.paragraph("Said earlier."), index: 0)) }
+        let group = piece("a3/0/group", content: .turnGroup(ChatTurnCollapse.Group(
+            id: "a3/0/group", turnKey: "u1", isExpanded: false,
+            first: .init(messageID: "a3", block: 0), last: .init(messageID: "a3", block: 0), duration: 3
+        )), topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 8)
+        controller.update(ChatListInputs(pieces: earlier + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let clip = controller.scrollView.contentView
+        let before = try #require(controller.hostFrame(of: "e39/0")).minY - clip.bounds.minY
+
+        let toggle = piece(ChatTurnCollapse.toggleID("u1"), content: .turnToggle(ChatTurnCollapse.Toggle(
+            turnKey: "u1", isExpanded: false, duration: 9
+        )), topInset: 40)
+        var farReply = reply
+        farReply.topInset = 40
+        controller.update(ChatListInputs(pieces: earlier + [toggle, farReply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        #expect(abs(try #require(controller.hostFrame(of: "e39/0")).minY - clip.bounds.minY - before) < 8)
+
+        controller.finishAnimations()
+        layOut(controller)
+        #expect(abs(try #require(controller.hostFrame(of: "e39/0")).minY - clip.bounds.minY - before + 64) < 1)
+    }
+
     /// The working indicator can still be waiting to grow in when the turn
     /// ends. It must not show for the frame the fold starts on.
     @Test func aWaitingIndicatorNeverShowsAsAFoldStarts() throws {
@@ -194,9 +285,10 @@ struct ChatTurnFoldMotionTests {
         return (controller, window)
     }
 
-    private func piece(_ id: String, content: ChatPiece.Content) -> ChatPiece {
+    private func piece(_ id: String, content: ChatPiece.Content, topInset: CGFloat = 0) -> ChatPiece {
         var piece = ChatPiece(id: id, messageID: id, role: .assistant, content: content, wash: .none)
         piece.turnKey = "u1"
+        piece.topInset = topInset
         return piece
     }
 
