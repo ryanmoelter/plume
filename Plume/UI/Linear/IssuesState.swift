@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum IssueSort: String, CaseIterable {
-    case updated = "Recently Updated"
+    case updated = "Updated"
     case priority = "Priority"
     case status = "Status"
     case identifier = "Identifier"
@@ -59,6 +59,11 @@ final class IssuesState {
     }
 
     var accounts: [LinearAccount] { store.browserAccounts }
+
+    var loadingFirstPage: Bool {
+        guard let account else { return !accounts.isEmpty }
+        return loading && lists[ListKey(account: account, filter: filter)] == nil
+    }
 
     var rows: [LinearBrowserIssue] {
         guard let account, let rows = lists[ListKey(account: account, filter: filter)] else { return [] }

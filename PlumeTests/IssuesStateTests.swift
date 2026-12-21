@@ -111,8 +111,10 @@ struct IssuesStateTests {
         let state = await makeState()
         let cycle = state.rows
         state.choose(.assignedToMe)
+        #expect(state.loadingFirstPage)
         let old = state.request
         state.choose(.currentCycle)
+        #expect(!state.loadingFirstPage)
         #expect(state.rows == cycle)
         await state.request?.value
         await old?.value
@@ -360,6 +362,9 @@ struct IssuesStateTests {
         let empty = await makeState("empty")
         #expect(empty.rows.isEmpty)
         #expect(empty.listError == nil)
+        empty.reload()
+        #expect(!empty.loadingFirstPage)
+        await empty.request?.value
         let failed = await makeState("error")
         #expect(failed.listError != nil)
         let missing = await makeState(failure: "detail")

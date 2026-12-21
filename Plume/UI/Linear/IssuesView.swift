@@ -37,6 +37,39 @@ private struct IssueTabContent<Content: View>: View {
     }
 }
 
+private struct IssueLoadReveal: ViewModifier {
+    let loading: Bool
+    let label: String
+    @State private var showIndicator = false
+
+    func body(content: Content) -> some View {
+        let fade = SwitchEasing.fade.animation(duration: SwitchTransitionStyle.duration(SwitchTransitionStyle.tabDuration))
+        ZStack {
+            if !loading {
+                content.transition(.opacity)
+            } else if showIndicator {
+                SwitchLoadingIndicator()
+                    .fixedSize()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(label))
+                    .plumeID("issues-loading", label: label)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(loading ? nil : fade, value: loading)
+        .task(id: loading) {
+            showIndicator = false
+            guard loading else { return }
+            do {
+                try await Task.sleep(for: .seconds(SwitchReveal.indicatorDelay * SwitchTransitionStyle.slowFactor))
+                try Task.checkCancellation()
+                withAnimation(fade) { showIndicator = true }
+            } catch {}
+        }
+    }
+}
+
 private struct IssuesList: View, ThemedView {
     let state: IssuesState
     let selectedIssue: IssueTabTarget?
@@ -70,7 +103,7 @@ private struct IssuesList: View, ThemedView {
                                         .plumeID("issues-error", label: "List", value: error)
                                 }
                                 if rows.isEmpty, state.listError == nil {
-                                    Text(state.loading ? "Loading issues…" : emptyMessage)
+                                    Text(emptyMessage)
                                         .emphasis(.secondary)
                                         .padding(.vertical, 8)
                                 }
@@ -90,6 +123,7 @@ private struct IssuesList: View, ThemedView {
                         )
                         .padding(.bottom, 40)
                     }
+                    .modifier(IssueLoadReveal(loading: state.loadingFirstPage, label: "Loading issues"))
                     .onMoveCommand { direction in
                         guard direction == .up || direction == .down, !rows.isEmpty else { return }
                         let current = rows.firstIndex { $0.id == (focusedID ?? selectedIssue?.issueID) }
@@ -101,7 +135,7 @@ private struct IssuesList: View, ThemedView {
                 }
             }
         } else {
-            ProgressView("Loading issues…")
+            Color.clear
         }
     }
 
@@ -287,10 +321,11 @@ struct IssueTabView: View {
                             startSession: startSession,
                             openIssue: { openIssue(account, $0) }
                         )
-                    } else if session?.detailError == nil {
-                        ProgressView("Loading issue…")
                     }
                 }
+                .modifier(IssueLoadReveal(
+                    loading: session?.detail == nil && session?.detailError == nil, label: "Loading issue"
+                ))
                 .onChange(of: account, initial: true) { _, account in
                     state.open(account, issueID: target.issueID)
                 }
