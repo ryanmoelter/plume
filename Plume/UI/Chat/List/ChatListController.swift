@@ -614,6 +614,10 @@ final class ChatListController: NSObject {
             animator.cancelEase(id)
             hosts[id]?.view.alphaValue = 1
             returned.insert(id)
+            // The far side of a summary row's gap moves on to the run's next row.
+            if folds.values.contains(where: { $0.summary != nil && $0.rows.first?.id == id }) {
+                model.setGapOffset(0, for: id)
+            }
         }
         let openings = allowsDepartures && foldsMove
             ? openingPieces(previous: previous, returned: Set(returnedFolds.keys), toggled: toggledRow) : []

@@ -830,6 +830,40 @@ struct ChatTurnFoldMotionTests {
         #expect(work.allSatisfy { controller.foldContentTop(of: $0.id) == nil && controller.displayGap(of: $0.id) == 8 })
     }
 
+    /// The first row of a run folding into the row below it, coming back
+    /// on its own, leaves the run's far gap to the rows still folding.
+    @Test func aRowBackFromATurnEndFoldLeavesItsGapToTheRun() throws {
+        let (controller, window) = makeList()
+        defer {
+            controller.tearDown()
+            window.close()
+        }
+
+        let earlier = said("e", 30)
+        let work = said("a", 5, topInset: 8)
+        let reply = piece("r/0", content: .markdown(.paragraph("The reply."), index: 0), topInset: 40)
+        controller.update(ChatListInputs(pieces: earlier + work + [group, reply]))
+        layOut(controller)
+        layOut(controller)
+        let toggle = turnRow(isExpanded: false)
+        controller.update(ChatListInputs(pieces: earlier + [toggle, reply], handoffs: [toggle.id: group.id]))
+        layOut(controller)
+        let ease = try #require(controller.heightEase(of: "a0/0"))
+        controller.runAnimationFrame(at: ease.start + ease.duration * 0.6)
+        layOut(controller)
+        func spacing() throws -> CGFloat {
+            try #require(rowFrame(of: toggle.id, in: controller)).minY - #require(rowFrame(of: "e29/0", in: controller)).maxY
+        }
+        let was = try spacing()
+        try #require(controller.displayGap(of: "a0/0") > 1)
+
+        let target = piece("x/0", content: .markdown(.paragraph("Found."), index: 0))
+        controller.scrollWhenPresent(to: target.id)
+        controller.update(ChatListInputs(pieces: earlier + [work[0], toggle, reply, target]))
+        layOut(controller)
+        #expect(abs(try spacing() - was) < 0.5)
+    }
+
     /// A row's own frame, without the room its host keeps for chips.
     private func rowFrame(of id: String, in controller: ChatListController) -> CGRect? {
         controller.hostFrame(of: id)?.insetBy(dx: 0, dy: ChatListItemState.overhang)
