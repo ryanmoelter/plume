@@ -141,6 +141,8 @@ struct ChatLayoutModel {
         return entries[index].displayTopInset
     }
 
+    var hasGapOffsets: Bool { entries.contains { $0.gapOffset != 0 } }
+
     mutating func setGapOffset(_ offset: CGFloat, for id: String) {
         guard let index = indexByID[id] else { return }
         entries[index].gapOffset = offset

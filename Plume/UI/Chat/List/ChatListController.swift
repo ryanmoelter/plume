@@ -353,6 +353,9 @@ final class ChatListController: NSObject {
     private static let insetEaseKey = "plume.trailingInset"
     /// Prefixes a row's id to key the ease of the gap above it.
     private static let gapEasePrefix = "plume.gap/"
+    private static func gapEaseID(_ key: String) -> String? {
+        key.hasPrefix(gapEasePrefix) ? String(key.dropFirst(gapEasePrefix.count)) : nil
+    }
     private static let poolLimit = 40
 
     /// About a line or two of body text left showing above a freshly pinned
@@ -593,7 +596,6 @@ final class ChatListController: NSObject {
             departing[id] = nil
             animator.cancelEase(id)
             hosts[id]?.view.alphaValue = 1
-            hosts[id]?.state.alignsBottom = false
             returned.append(id)
         }
         var departuresAfter: [String?: [Departure]] = [:]
@@ -636,22 +638,36 @@ final class ChatListController: NSObject {
         // row takes over from that group and widens the gaps all the same.
         let widensGaps = foldsMove
             && (!handedOverCaptions.isEmpty || departing.values.contains { $0.isFold && !$0.isCollapsing })
-        let previousGaps = widensGaps ? shownGaps(of: layoutItems) : [:]
+        // Gaps still easing when their rows change ends, and those of rows
+        // coming back from a fold, carry on from what is drawn too.
+        let carriesGaps = widensGaps || model.hasGapOffsets || !returned.isEmpty
+        let previousGaps = carriesGaps ? shownGaps(of: layoutItems) : [:]
+        let scrolledRow = scrolledRow(staying: next)
+        let anchorGap = readerAnchor.map { shownGap(of: $0.id) }
         model.setItems(layoutItems)
+        for key in animator.eases.keys {
+            if let id = Self.gapEaseID(key), next[id] == nil { animator.cancelEase(key) }
+        }
         for id in returned {
             animateHeight(of: id, from: model.displayHeight(of: id), to: model.targetHeight(of: id))
+            // Opens the way it closed, against the bottom of its frame.
+            if animator.eases[id] == nil { hosts[id]?.state.alignsBottom = false }
         }
         let starting = departing.filter { !$0.value.isCollapsing }
         let foldHeight = placeFoldRuns(starting)
         let foldDuration = ChatListMotion.foldDuration(height: foldHeight)
         let folds = starting.values.contains(where: \.isFold)
-        if widensGaps { easeGaps(of: layoutItems, from: previousGaps, duration: foldDuration) }
+        if carriesGaps {
+            easeGaps(of: layoutItems, from: previousGaps, duration: widensGaps ? foldDuration : 0.2, isSymmetric: widensGaps)
+        }
+        if let anchorGap { keepReader(pastGap: anchorGap) }
         for (id, departure) in starting {
             if folds, !departure.isFold { departing[id]?.hidesAtOnce = true }
             beginCollapse(
                 id, topInset: departure.gap, duration: departure.isFold ? foldDuration : 0.2, isFold: departure.isFold
             )
         }
+        if let scrolledRow { keepScroll(on: scrolledRow) }
         for id in Array(hosts.keys) where next[id] == nil { free(id, force: true) }
         consumedArrivals = consumedArrivals.intersection(next.keys)
 
@@ -1170,8 +1186,10 @@ final class ChatListController: NSObject {
             }
             if key == Self.insetEaseKey {
                 model.trailingInset = value
-            } else if key.hasPrefix(Self.gapEasePrefix) {
-                model.setGapOffset(value, for: String(key.dropFirst(Self.gapEasePrefix.count)))
+            } else if let id = Self.gapEaseID(key) {
+                let gap = model.displayTopInset(of: id)
+                model.setGapOffset(value, for: id)
+                if readerAnchor?.id == id { keepReader(pastGap: gap) }
             } else if let host = hosts[key] {
                 model.setDisplayHeight(value, for: key)
                 host.state.containerHeight = value
@@ -1197,6 +1215,7 @@ final class ChatListController: NSObject {
         var departed = false
         for key in animator.eases.keys where animator.eases[key]!.isFinished(at: now) {
             finishArrival(key)
+            hosts[key]?.state.alignsBottom = false
             if departing.removeValue(forKey: key) != nil { departed = true }
         }
         animator.prune(at: now)
@@ -1221,6 +1240,8 @@ final class ChatListController: NSObject {
     func opacity(of id: String) -> CGFloat? { hosts[id]?.view.alphaValue }
     func hostFrame(of id: String) -> CGRect? { hosts[id]?.view.frame }
     func displayHeight(of id: String) -> CGFloat { model.displayHeight(of: id) }
+    func displayGap(of id: String) -> CGFloat { model.displayTopInset(of: id) }
+    var isEasingGaps: Bool { animator.eases.keys.contains { $0.hasPrefix(Self.gapEasePrefix) } }
     func containerHeight(of id: String) -> CGFloat? { hosts[id]?.state.containerHeight }
     func heightEase(of id: String) -> ChatListAnimator.Ease? { animator.eases[id] }
     var pinnedID: String? { model.anchorID }
@@ -1308,22 +1329,52 @@ final class ChatListController: NSObject {
     /// taking over from another starts from that row's gap, and one new to
     /// the list from none.
     private func shownGaps(of next: [ChatLayoutItem]) -> [String: CGFloat] {
-        Dictionary(next.map { item in
-            let shown = model.index(of: item.id) == nil ? inputs.handoffs[item.id] ?? item.id : item.id
-            return (item.id, model.displayTopInset(of: shown))
-        }, uniquingKeysWith: { first, _ in first })
+        Dictionary(next.map { ($0.id, shownGap(of: $0.id)) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func shownGap(of id: String) -> CGFloat {
+        model.displayTopInset(of: model.index(of: id) == nil ? inputs.handoffs[id] ?? id : id)
     }
 
     /// Opens or closes the gaps a fold changes on the fold's own curve, so
     /// its first frame moves nothing. A gap already easing carries on unless
     /// its end moved.
-    private func easeGaps(of items: [ChatLayoutItem], from shown: [String: CGFloat], duration: TimeInterval) {
+    private func easeGaps(of items: [ChatLayoutItem], from shown: [String: CGFloat], duration: TimeInterval, isSymmetric: Bool) {
         for item in items where departing[item.id] == nil {
             guard let gap = shown[item.id], abs(model.displayTopInset(of: item.id) - gap) > 0.01 else { continue }
             let offset = gap - item.topInset
             model.setGapOffset(offset, for: item.id)
-            animator.ease(Self.gapEasePrefix + item.id, from: offset, to: 0, duration: duration, isSymmetric: true)
+            animator.ease(Self.gapEasePrefix + item.id, from: offset, to: 0, duration: duration, isSymmetric: isSymmetric)
         }
+    }
+
+    /// Moves the reader's anchor with the gap above its row, which was `gap`
+    /// before it changed, when the viewport's top is below that gap, so the
+    /// text there holds still. A departing row's height carries its gap.
+    private func keepReader(pastGap gap: CGFloat) {
+        guard let anchor = readerAnchor, anchor.distance > gap, departing[anchor.id] == nil else { return }
+        readerAnchor = (id: anchor.id, distance: anchor.distance + model.displayTopInset(of: anchor.id) - gap)
+    }
+
+    /// The first row starting on or below the offset a scroll in flight has
+    /// reached that stays through a rebuild, and where it starts.
+    private func scrolledRow(staying next: [String: Item]) -> (id: String, top: CGFloat)? {
+        guard let easedOffset, animator.scroll != nil else { return nil }
+        return model.ids.lazy.map { (id: $0, top: self.model.slotTop(of: $0)) }
+            .first { $0.top >= easedOffset && next[$0.id] != nil }
+    }
+
+    /// Moves a scroll in flight by as far as a rebuild moved the row it had
+    /// reached, so what is on screen holds still, and carries on to its
+    /// target from there.
+    private func keepScroll(on row: (id: String, top: CGFloat)) {
+        let shift = model.slotTop(of: row.id) - row.top
+        guard abs(shift) > 0.01, let easedOffset, let scroll = animator.scroll else { return }
+        let offset = easedOffset + shift
+        self.easedOffset = offset
+        var target = scroll.target
+        if case let .offset(value) = target { target = .offset(value + shift) }
+        animator.redirectScroll(to: target, passing: offset, destination: resolve(target))
     }
 
     /// Takes height closing above the viewport off the reader's anchor when

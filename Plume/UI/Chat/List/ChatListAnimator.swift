@@ -114,6 +114,16 @@ final class ChatListAnimator: NSObject {
         resume()
     }
 
+    /// Has the scroll in flight reach `offset` now and carry on to `target`,
+    /// which resolves to `destination`, in the time it had left.
+    func redirectScroll(to target: ChatListScrollTarget, passing offset: CGFloat, destination: CGFloat) {
+        guard var scroll else { return }
+        let progress = scroll.progress(at: CACurrentMediaTime())
+        scroll.target = target
+        if progress < 0.999 { scroll.from = (offset - destination * progress) / (1 - progress) }
+        self.scroll = scroll
+    }
+
     func cancelScroll() {
         scroll = nil
     }
